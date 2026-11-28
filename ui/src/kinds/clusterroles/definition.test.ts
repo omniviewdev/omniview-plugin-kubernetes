@@ -11,9 +11,12 @@ import { clusterRoleRow, clusterRoleSearchText, type ClusterRoleRow } from './ro
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): ClusterRoleRow => clusterRoleRow(hostRecord(object, 'row:1', clusterRoleDefinition.type));
-const role = (rules: unknown, extra: Record<string, unknown> = {}) => row({ metadata: { name: 'view', creationTimestamp: '2026-11-17T20:00:00Z' }, rules, ...extra });
-const cell = (id: string, target: ClusterRoleRow) => clusterRoleDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const row = (object: unknown): ClusterRoleRow =>
+  clusterRoleRow(hostRecord(object, 'row:1', clusterRoleDefinition.type));
+const role = (rules: unknown, extra: Record<string, unknown> = {}) =>
+  row({ metadata: { name: 'view', creationTimestamp: '2026-11-17T20:00:00Z' }, rules, ...extra });
+const cell = (id: string, target: ClusterRoleRow) =>
+  clusterRoleDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
 
 const rule = (resources: readonly string[]) => ({ verbs: ['get'], apiGroups: [''], resources });
 
@@ -28,8 +31,14 @@ describe('the definition', () => {
     });
   });
 
-  it('lists the columns of the mock\'s default set: the identity, Rules, Resources, Age', () => {
-    expect(clusterRoleDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden])).toEqual([
+  it("lists the columns of the mock's default set: the identity, Rules, Resources, Age", () => {
+    expect(
+      clusterRoleDefinition.columns.map((column) => [
+        column.id,
+        column.label,
+        column.defaultHidden,
+      ]),
+    ).toEqual([
       ['name', 'Name', false],
       ['rules', 'Rules', false],
       ['resources', 'Resources', false],
@@ -38,16 +47,26 @@ describe('the definition', () => {
   });
 
   it('gives each column the fit, width, alignment and sort of the mock: the count to the right, the resources take what is left', () => {
-    const by = Object.fromEntries(clusterRoleDefinition.columns.map((column) => [column.id, column]));
+    const by = Object.fromEntries(
+      clusterRoleDefinition.columns.map((column) => [column.id, column]),
+    );
 
-    expect(by.name).toMatchObject({ fit: 'id', width: 160, align: 'left', sort: 'text', required: true });
+    expect(by.name).toMatchObject({
+      fit: 'id',
+      width: 160,
+      align: 'left',
+      sort: 'text',
+      required: true,
+    });
     expect(by.rules).toMatchObject({ fit: 'fixed', width: 54, align: 'right', sort: 'number' });
     expect(by.resources).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
   it('has one field for each column, in the same order', () => {
-    expect(clusterRoleDefinition.fields.map((field) => field.id)).toEqual(clusterRoleDefinition.columns.map((column) => column.id));
+    expect(clusterRoleDefinition.fields.map((field) => field.id)).toEqual(
+      clusterRoleDefinition.columns.map((column) => column.id),
+    );
   });
 
   it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
@@ -56,40 +75,61 @@ describe('the definition', () => {
     expect(clusterRoleDefinition.list.identity.tail(role([]))).toBe(0);
   });
 
-  it('sorts by name, first, and has no second line: a ClusterRole lives in no namespace', () => {
+  it('sorts by name first', () => {
     expect(clusterRoleDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
-    expect(clusterRoleDefinition.list.identity.second(role([]))).toBeNull();
   });
 });
 
 describe('the row: the rules, and the resources they reach', () => {
   it('counts the rules and names the resources of each, in order', () => {
-    expect(role([rule(['pods', 'pods/log']), rule(['services'])])).toMatchObject({ name: 'view', namespace: '', rules: 2, resources: ['pods', 'pods/log', 'services'] });
+    expect(role([rule(['pods', 'pods/log']), rule(['services'])])).toMatchObject({
+      name: 'view',
+      namespace: '',
+      rules: 2,
+      resources: ['pods', 'pods/log', 'services'],
+    });
   });
 
   it('names each resource once, at its first appearance', () => {
-    expect(role([rule(['pods', 'services']), rule(['services', 'pods', 'nodes'])]).resources).toEqual(['pods', 'services', 'nodes']);
+    expect(
+      role([rule(['pods', 'services']), rule(['services', 'pods', 'nodes'])]).resources,
+    ).toEqual(['pods', 'services', 'nodes']);
   });
 
   it('names the non-resource URLs of a rule that has no resources, after the resources of the rules before it', () => {
-    expect(role([rule(['pods']), { verbs: ['get'], nonResourceURLs: ['/healthz', '/version'] }])).toMatchObject({ rules: 2, resources: ['pods', '/healthz', '/version'] });
+    expect(
+      role([rule(['pods']), { verbs: ['get'], nonResourceURLs: ['/healthz', '/version'] }]),
+    ).toMatchObject({ rules: 2, resources: ['pods', '/healthz', '/version'] });
   });
 
   it('keeps `*` as a name like any other', () => {
-    expect(role([rule(['*']), { verbs: ['*'], nonResourceURLs: ['*'] }])).toMatchObject({ rules: 2, resources: ['*'] });
+    expect(role([rule(['*']), { verbs: ['*'], nonResourceURLs: ['*'] }])).toMatchObject({
+      rules: 2,
+      resources: ['*'],
+    });
   });
 
   it('does not fall back to the URLs for a rule whose resources are an empty list', () => {
-    expect(role([{ verbs: ['get'], resources: [], nonResourceURLs: ['/healthz'] }])).toMatchObject({ rules: 1, resources: [] });
+    expect(role([{ verbs: ['get'], resources: [], nonResourceURLs: ['/healthz'] }])).toMatchObject({
+      rules: 1,
+      resources: [],
+    });
   });
 
   it('counts a rule that names nothing, and reads the names that are texts of one that names some', () => {
-    expect(role([{ verbs: ['get'] }, 'odd', null, { resources: ['pods', 7, null] }])).toMatchObject({ rules: 4, resources: ['pods'] });
+    expect(role([{ verbs: ['get'] }, 'odd', null, { resources: ['pods', 7, null] }])).toMatchObject(
+      { rules: 4, resources: ['pods'] },
+    );
   });
 
   it('reads the rules the aggregation controller filled in, and none of the aggregation rule', () => {
-    const aggregationRule = { clusterRoleSelectors: [{ matchLabels: { 'k2b2.example.com/aggregate-to': 'reader' } }] };
-    expect(role([rule(['events'])], { aggregationRule })).toMatchObject({ rules: 1, resources: ['events'] });
+    const aggregationRule = {
+      clusterRoleSelectors: [{ matchLabels: { 'k2b2.example.com/aggregate-to': 'reader' } }],
+    };
+    expect(role([rule(['events'])], { aggregationRule })).toMatchObject({
+      rules: 1,
+      resources: ['events'],
+    });
     expect(role(null, { aggregationRule })).toMatchObject({ rules: 0, resources: [] });
   });
 
@@ -106,7 +146,13 @@ describe('the row: the rules, and the resources they reach', () => {
 
   it('says nothing of the rules for a body that is not an object', () => {
     for (const body of ['not an object', null, 7, ['a']]) {
-      expect(row(body), JSON.stringify(body)).toMatchObject({ name: '', namespace: '', rules: undefined, resources: undefined, createdAt: undefined });
+      expect(row(body), JSON.stringify(body)).toMatchObject({
+        name: '',
+        namespace: '',
+        rules: undefined,
+        resources: undefined,
+        createdAt: undefined,
+      });
     }
   });
 
@@ -118,7 +164,11 @@ describe('the row: the rules, and the resources they reach', () => {
 });
 
 describe('the cells', () => {
-  const several = role([rule(['pods', 'pods/log']), rule(['services', 'configmaps']), rule(['deployments'])]);
+  const several = role([
+    rule(['pods', 'pods/log']),
+    rule(['services', 'configmaps']),
+    rule(['deployments']),
+  ]);
 
   it('draws the number of rules in the code face, zero included', () => {
     expect(cell('rules', several)).toEqual({ kind: 'text', text: '3', mono: true });
@@ -126,8 +176,15 @@ describe('the cells', () => {
   });
 
   it('draws the first three resources and the number of the rest, with every name in the tip', () => {
-    expect(cell('resources', several)).toEqual({ kind: 'text', text: 'pods, pods/log, services +2', tip: 'pods, pods/log, services, configmaps, deployments' });
-    expect(cell('resources', role([rule(['pods', 'services', 'nodes'])]))).toEqual({ kind: 'text', text: 'pods, services, nodes' });
+    expect(cell('resources', several)).toEqual({
+      kind: 'text',
+      text: 'pods, pods/log, services +2',
+      tip: 'pods, pods/log, services, configmaps, deployments',
+    });
+    expect(cell('resources', role([rule(['pods', 'services', 'nodes'])]))).toEqual({
+      kind: 'text',
+      text: 'pods, services, nodes',
+    });
     expect(cell('resources', role([rule(['*'])]))).toEqual({ kind: 'text', text: '*' });
   });
 
@@ -138,18 +195,39 @@ describe('the cells', () => {
   });
 
   it('draws dashes that say why for rules that could not be read', () => {
-    expect(cell('rules', role('pods'))).toEqual({ kind: 'none', reason: 'The role\'s rules could not be read.' });
-    expect(cell('resources', role('pods'))).toEqual({ kind: 'none', reason: 'The role\'s rules could not be read.' });
+    expect(cell('rules', role('pods'))).toEqual({
+      kind: 'none',
+      reason: "The role's rules could not be read.",
+    });
+    expect(cell('resources', role('pods'))).toEqual({
+      kind: 'none',
+      reason: "The role's rules could not be read.",
+    });
   });
 
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
-    expect(cell('age', several)).toEqual({ kind: 'age', createdAt: Date.UTC(2026, 10, 17, 20, 0, 0), text: '2d', long: '2026-11-17 20:00 UTC · 2 days ago' });
-    expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({ kind: 'none', reason: 'The ClusterRole has no creation time.' });
+    expect(cell('age', several)).toEqual({
+      kind: 'age',
+      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
+      text: '2d',
+      long: '2026-11-17 20:00 UTC · 2 days ago',
+    });
+    expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
+      kind: 'none',
+      reason: 'The ClusterRole has no creation time.',
+    });
   });
 
   it('sorts by the number of rules and by the names, with a missing value last', () => {
-    const sortOf = (id: string, target: ClusterRoleRow) => clusterRoleDefinition.fields.find((field) => field.id === id)!.sortValue(target);
-    expect([sortOf('rules', several), sortOf('resources', several)]).toEqual([3, 'pods, pods/log, services, configmaps, deployments']);
-    expect([sortOf('rules', role('x')), sortOf('resources', role('x'))]).toEqual([undefined, undefined]);
+    const sortOf = (id: string, target: ClusterRoleRow) =>
+      clusterRoleDefinition.fields.find((field) => field.id === id)!.sortValue(target);
+    expect([sortOf('rules', several), sortOf('resources', several)]).toEqual([
+      3,
+      'pods, pods/log, services, configmaps, deployments',
+    ]);
+    expect([sortOf('rules', role('x')), sortOf('resources', role('x'))]).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });

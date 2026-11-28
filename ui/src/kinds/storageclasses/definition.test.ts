@@ -11,12 +11,21 @@ import { storageClassRow, storageClassSearchText, type StorageClassRow } from '.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): StorageClassRow => storageClassRow(hostRecord(object, 'row:1', storageClassDefinition.type));
-const storageClass = (extra: Record<string, unknown>) => row({ metadata: { name: 'fast', creationTimestamp: '2026-11-17T20:00:00Z' }, ...extra });
-const cell = (id: string, target: StorageClassRow) => storageClassDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
-const sortOf = (id: string, target: StorageClassRow) => storageClassDefinition.fields.find((field) => field.id === id)!.sortValue(target);
+const row = (object: unknown): StorageClassRow =>
+  storageClassRow(hostRecord(object, 'row:1', storageClassDefinition.type));
+const storageClass = (extra: Record<string, unknown>) =>
+  row({ metadata: { name: 'fast', creationTimestamp: '2026-11-17T20:00:00Z' }, ...extra });
+const cell = (id: string, target: StorageClassRow) =>
+  storageClassDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const sortOf = (id: string, target: StorageClassRow) =>
+  storageClassDefinition.fields.find((field) => field.id === id)!.sortValue(target);
 
-const full = storageClass({ provisioner: 'example.com/fast', reclaimPolicy: 'Retain', volumeBindingMode: 'WaitForFirstConsumer', allowVolumeExpansion: true });
+const full = storageClass({
+  provisioner: 'example.com/fast',
+  reclaimPolicy: 'Retain',
+  volumeBindingMode: 'WaitForFirstConsumer',
+  allowVolumeExpansion: true,
+});
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -29,8 +38,14 @@ describe('the definition', () => {
     });
   });
 
-  it('lists the columns of the mock\'s default set: the identity, Provisioner, Reclaim policy, Binding mode, Expansion, Age', () => {
-    expect(storageClassDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden])).toEqual([
+  it("lists the columns of the mock's default set: the identity, Provisioner, Reclaim policy, Binding mode, Expansion, Age", () => {
+    expect(
+      storageClassDefinition.columns.map((column) => [
+        column.id,
+        column.label,
+        column.defaultHidden,
+      ]),
+    ).toEqual([
       ['name', 'Name', false],
       ['provisioner', 'Provisioner', false],
       ['reclaimPolicy', 'Reclaim policy', false],
@@ -41,9 +56,17 @@ describe('the definition', () => {
   });
 
   it('gives each column the fit, width, alignment and sort of the mock', () => {
-    const by = Object.fromEntries(storageClassDefinition.columns.map((column) => [column.id, column]));
+    const by = Object.fromEntries(
+      storageClassDefinition.columns.map((column) => [column.id, column]),
+    );
 
-    expect(by.name).toMatchObject({ fit: 'id', width: 160, align: 'left', sort: 'text', required: true });
+    expect(by.name).toMatchObject({
+      fit: 'id',
+      width: 160,
+      align: 'left',
+      sort: 'text',
+      required: true,
+    });
     expect(by.provisioner).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
     expect(by.reclaimPolicy).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
     expect(by.binding).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
@@ -52,11 +75,12 @@ describe('the definition', () => {
   });
 
   it('has one field per column, in the same order', () => {
-    expect(storageClassDefinition.fields.map((field) => field.id)).toEqual(storageClassDefinition.columns.map((column) => column.id));
+    expect(storageClassDefinition.fields.map((field) => field.id)).toEqual(
+      storageClassDefinition.columns.map((column) => column.id),
+    );
   });
 
-  it('has no second line under the name (it lives in no namespace), no tail to keep, no quick filters and no detail page yet', () => {
-    expect(storageClassDefinition.list.identity.second(full)).toBeNull();
+  it('keeps no name tail and has no quick filters or detail page', () => {
     expect(storageClassDefinition.list.identity.tail(full)).toBe(0);
     expect(storageClassDefinition.list.quickFilters).toEqual([]);
     expect(storageClassDefinition.detail).toBeUndefined();
@@ -76,7 +100,7 @@ describe('the row: the provisioner, the two policies and whether the class expan
     });
   });
 
-  it('says No for an object that states no allowVolumeExpansion: the API omits it when it is false (the mock\'s `falsy: true` reads it so), and kubectl prints false', () => {
+  it("says No for an object that states no allowVolumeExpansion: the API omits it when it is false (the mock's `falsy: true` reads it so), and kubectl prints false", () => {
     expect(storageClass({ provisioner: 'example.com/bare' }).expansion).toBe(false);
     expect(storageClass({ allowVolumeExpansion: false }).expansion).toBe(false);
   });
@@ -86,13 +110,28 @@ describe('the row: the provisioner, the two policies and whether the class expan
   });
 
   it('has nothing for the provisioner and the two policies when the object states none, or states an empty text', () => {
-    expect(storageClass({})).toMatchObject({ provisioner: undefined, reclaimPolicy: undefined, binding: undefined });
-    expect(storageClass({ provisioner: '', reclaimPolicy: '', volumeBindingMode: '' })).toMatchObject({ provisioner: undefined, reclaimPolicy: undefined, binding: undefined });
-    expect(storageClass({ provisioner: 7, reclaimPolicy: [], volumeBindingMode: {} })).toMatchObject({ provisioner: undefined, reclaimPolicy: undefined, binding: undefined });
+    expect(storageClass({})).toMatchObject({
+      provisioner: undefined,
+      reclaimPolicy: undefined,
+      binding: undefined,
+    });
+    expect(
+      storageClass({ provisioner: '', reclaimPolicy: '', volumeBindingMode: '' }),
+    ).toMatchObject({ provisioner: undefined, reclaimPolicy: undefined, binding: undefined });
+    expect(
+      storageClass({ provisioner: 7, reclaimPolicy: [], volumeBindingMode: {} }),
+    ).toMatchObject({ provisioner: undefined, reclaimPolicy: undefined, binding: undefined });
   });
 
   it('says nothing for a body that is not an object: dashes, never a No made up', () => {
-    expect(row('not an object')).toMatchObject({ name: '', provisioner: undefined, reclaimPolicy: undefined, binding: undefined, expansion: undefined, createdAt: undefined });
+    expect(row('not an object')).toMatchObject({
+      name: '',
+      provisioner: undefined,
+      reclaimPolicy: undefined,
+      binding: undefined,
+      expansion: undefined,
+      createdAt: undefined,
+    });
     expect(row(null).expansion).toBeUndefined();
   });
 
@@ -120,15 +159,35 @@ describe('the cells', () => {
 
   it('draws a dash that says why where the object states nothing', () => {
     const bare = storageClass({});
-    expect(cell('provisioner', bare)).toEqual({ kind: 'none', reason: 'The StorageClass states no provisioner.' });
-    expect(cell('reclaimPolicy', bare)).toEqual({ kind: 'none', reason: 'The StorageClass states no reclaim policy.' });
-    expect(cell('binding', bare)).toEqual({ kind: 'none', reason: 'The StorageClass states no volume binding mode.' });
-    expect(cell('expansion', row('not an object'))).toEqual({ kind: 'none', reason: 'The StorageClass cannot be read.' });
-    expect(cell('age', row({}))).toEqual({ kind: 'none', reason: 'The StorageClass has no creation time.' });
+    expect(cell('provisioner', bare)).toEqual({
+      kind: 'none',
+      reason: 'The StorageClass states no provisioner.',
+    });
+    expect(cell('reclaimPolicy', bare)).toEqual({
+      kind: 'none',
+      reason: 'The StorageClass states no reclaim policy.',
+    });
+    expect(cell('binding', bare)).toEqual({
+      kind: 'none',
+      reason: 'The StorageClass states no volume binding mode.',
+    });
+    expect(cell('expansion', row('not an object'))).toEqual({
+      kind: 'none',
+      reason: 'The StorageClass cannot be read.',
+    });
+    expect(cell('age', row({}))).toEqual({
+      kind: 'none',
+      reason: 'The StorageClass has no creation time.',
+    });
   });
 
   it('sorts by the texts, by Yes and No as words, and by the age', () => {
-    expect([sortOf('provisioner', full), sortOf('reclaimPolicy', full), sortOf('binding', full), sortOf('expansion', full)]).toEqual(['example.com/fast', 'Retain', 'WaitForFirstConsumer', 'Yes']);
+    expect([
+      sortOf('provisioner', full),
+      sortOf('reclaimPolicy', full),
+      sortOf('binding', full),
+      sortOf('expansion', full),
+    ]).toEqual(['example.com/fast', 'Retain', 'WaitForFirstConsumer', 'Yes']);
     expect(sortOf('expansion', storageClass({}))).toBe('No');
     expect(sortOf('expansion', row('not an object'))).toBeUndefined();
     expect(sortOf('age', full)).toBe(Date.UTC(2026, 10, 17, 20, 0, 0));

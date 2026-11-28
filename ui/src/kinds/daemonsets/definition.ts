@@ -15,6 +15,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   identity,
   type: typeOf(identity),
   kind: 'DaemonSet',
+  namespaced: true,
   nouns: { one: 'DaemonSet', other: 'DaemonSets' },
   page: 'daemonsets',
   tile: { icon: 'server-cog', tone: 'blue' },
@@ -30,23 +31,73 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     // The kind's own split of its state words (MOCK `bar`): Scaled to zero is in All and in no filter.
     quickFilters: [
-      { id: 'available', label: 'Available', tone: 'success', test: (row) => row.status?.word === 'Available' },
-      { id: 'progressing', label: 'Progressing', tone: 'info', test: (row) => row.status?.word === 'Progressing' },
-      { id: 'partial', label: 'Partially ready', tone: 'warning', test: (row) => row.status?.word === 'Partially ready' },
-      { id: 'unavailable', label: 'Unavailable', tone: 'error', test: (row) => row.status?.word === 'Unavailable' },
+      {
+        id: 'available',
+        label: 'Available',
+        tone: 'success',
+        test: (row) => row.status?.word === 'Available',
+      },
+      {
+        id: 'progressing',
+        label: 'Progressing',
+        tone: 'info',
+        test: (row) => row.status?.word === 'Progressing',
+      },
+      {
+        id: 'partial',
+        label: 'Partially ready',
+        tone: 'warning',
+        test: (row) => row.status?.word === 'Partially ready',
+      },
+      {
+        id: 'unavailable',
+        label: 'Unavailable',
+        tone: 'error',
+        test: (row) => row.status?.word === 'Unavailable',
+      },
     ],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'status', sortValue: (row) => row.status?.word, display: ({ status }) => statusCell(status, NO_STATUS) },
-    { id: 'desired', sortValue: (row) => row.desired, display: ({ desired }) => countCell(desired, NO_STATUS) },
-    { id: 'ready', sortValue: (row) => row.ready, display: ({ ready }) => countCell(ready, NO_STATUS) },
-    { id: 'updated', sortValue: (row) => row.updated, display: ({ updated }) => countCell(updated, NO_STATUS) },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The DaemonSet has no creation time.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'status',
+      sortValue: (row) => row.status?.word,
+      display: ({ status }) => statusCell(status, NO_STATUS),
+    },
+    {
+      id: 'desired',
+      sortValue: (row) => row.desired,
+      display: ({ desired }) => countCell(desired, NO_STATUS),
+    },
+    {
+      id: 'ready',
+      sortValue: (row) => row.ready,
+      display: ({ ready }) => countCell(ready, NO_STATUS),
+    },
+    {
+      id: 'updated',
+      sortValue: (row) => row.updated,
+      display: ({ updated }) => countCell(updated, NO_STATUS),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) =>
+        ageCell(createdAt, now, 'The DaemonSet has no creation time.'),
+    },
   ],
   // The page of one DaemonSet (`./detail.ts`), drawn by the generic detail page.
-  detail: { page: 'daemonset', identity: ['namespace', 'name'], overview: daemonSetOverview, commands: daemonSetCommands },
+  detail: {
+    page: 'daemonset',
+    identity: ['namespace', 'name'],
+    overview: daemonSetOverview,
+    commands: daemonSetCommands,
+  },
 };

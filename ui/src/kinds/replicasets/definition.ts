@@ -15,6 +15,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ReplicaSet',
+  namespaced: true,
   nouns: { one: 'ReplicaSet', other: 'ReplicaSets' },
   page: 'replicasets',
   tile: { icon: 'copy', tone: 'blue' },
@@ -30,15 +31,40 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: (row) => row.nameTail },
+    identity: { tail: (row) => row.nameTail },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'status', sortValue: (row) => row.status?.word, display: ({ status }) => statusCell(status, NO_COUNT) },
-    { id: 'desired', sortValue: (row) => row.desired, display: ({ desired }) => countCell(desired, NO_COUNT) },
-    { id: 'current', sortValue: (row) => row.current, display: ({ current }) => countCell(current, NO_COUNT) },
-    { id: 'ready', sortValue: (row) => row.ready, display: ({ ready }) => countCell(ready, NO_COUNT) },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The ReplicaSet has no creation time.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'status',
+      sortValue: (row) => row.status?.word,
+      display: ({ status }) => statusCell(status, NO_COUNT),
+    },
+    {
+      id: 'desired',
+      sortValue: (row) => row.desired,
+      display: ({ desired }) => countCell(desired, NO_COUNT),
+    },
+    {
+      id: 'current',
+      sortValue: (row) => row.current,
+      display: ({ current }) => countCell(current, NO_COUNT),
+    },
+    {
+      id: 'ready',
+      sortValue: (row) => row.ready,
+      display: ({ ready }) => countCell(ready, NO_COUNT),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) =>
+        ageCell(createdAt, now, 'The ReplicaSet has no creation time.'),
+    },
   ],
 };

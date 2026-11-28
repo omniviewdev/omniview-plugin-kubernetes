@@ -13,6 +13,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Ingress',
+  namespaced: true,
   nouns: { one: 'Ingress', other: 'Ingresses' },
   page: 'ingresses',
   tile: { icon: 'globe', tone: 'blue' },
@@ -27,17 +28,42 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'class', sortValue: (row) => row.className, display: ({ className }) => textCell(className, 'The Ingress names no class.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'class',
+      sortValue: (row) => row.className,
+      display: ({ className }) => textCell(className, 'The Ingress names no class.'),
+    },
     // Every host, joined by a comma and a space; the column cuts what does not fit.
-    { id: 'hosts', sortValue: (row) => row.hosts?.join(', '), display: ({ hosts }) => namesCell(hosts, Infinity, 'The Ingress has no rules.') },
+    {
+      id: 'hosts',
+      sortValue: (row) => row.hosts?.join(', '),
+      display: ({ hosts }) => namesCell(hosts, Infinity, 'The Ingress has no rules.'),
+    },
     // The first two addresses and the number of the rest, in the code face, as the mock's `addresses` cell; the whole list is the tip.
-    { id: 'address', sortValue: (row) => row.address?.join(', '), display: ({ address }) => namesCell(address, 2, 'No controller has given the Ingress an address.', true) },
-    { id: 'ports', sortValue: (row) => row.ports, display: ({ ports }) => textCell(ports, 'The Ingress states no spec.') },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Ingress has no creation time.') },
+    {
+      id: 'address',
+      sortValue: (row) => row.address?.join(', '),
+      display: ({ address }) =>
+        namesCell(address, 2, 'No controller has given the Ingress an address.', true),
+    },
+    {
+      id: 'ports',
+      sortValue: (row) => row.ports,
+      display: ({ ports }) => textCell(ports, 'The Ingress states no spec.'),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Ingress has no creation time.'),
+    },
   ],
 };

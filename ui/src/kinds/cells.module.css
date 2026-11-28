@@ -1,8 +1,8 @@
-/* What a Pods row puts in its cells, drawn the way the design mock draws them (its `.namecell`, `.cell2` and mono rules), from kit atoms. Plugin
+/* Shared list cells drawn from kit atoms. Plugin
    CSS: the build folds it into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always wins
    over this file. */
 
-/* A tile and a name over a second line. */
+/* Keep the tile fixed and let the name shrink. */
 .identity {
   display: flex;
   align-items: center;
@@ -14,26 +14,27 @@
   flex: none;
 }
 
-/* The two lines: the name and its namespace. Each clips on its own, as the mock's `.fx .cell2 > *` does. */
-.lines {
+.name {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
-  gap: 0;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-.lines > * {
+.name > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.second {
-  color: var(--ov-fg-muted);
-  font-size: var(--ov-fs-12);
-  line-height: var(--ov-lh-16);
+.text,
+.mono {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A count in the code face, as the mock draws Ready and Restarts. */

@@ -14,7 +14,9 @@ import { nodeRow } from './row';
 // of the cluster's one Node: as it is, cordoned (`kubectl cordon`: kubectl prints `Ready,SchedulingDisabled`), and with its kubelet stopped (`systemctl stop kubelet` in the node: the Ready condition
 // goes Unknown, and kubectl prints `NotReady`). kubectl prints the cordon as a second word after a comma; the list has one word for it (K61.1: Scheduling disabled).
 
-const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/nodes-table.json'), 'utf8')) as { captures: readonly Capture[] };
+const golden = JSON.parse(
+  readFileSync(path.join(import.meta.dirname, 'fixtures/nodes-table.json'), 'utf8'),
+) as { captures: readonly Capture[] };
 
 const field = (id: string) => nodeDefinition.fields.find((candidate) => candidate.id === id)!;
 
@@ -28,7 +30,8 @@ for (const capture of golden.captures) {
   describe(`kubectl, ${capture.label}`, () => {
     const now = Date.parse(capture.serverDate);
     const columns = capture.columns;
-    const cell = (cells: readonly (string | number)[], name: string) => String(cells[columns.indexOf(name)]);
+    const cell = (cells: readonly (string | number)[], name: string) =>
+      String(cells[columns.indexOf(name)]);
 
     for (const { cells, object } of capture.rows) {
       const id = idOf(object);
@@ -43,14 +46,20 @@ for (const capture of golden.captures) {
         it('Version: the kubelet version kubectl prints, three numbers in the cell and the whole in the tip', () => {
           const printed = cell(cells, 'Version');
           expect(row.version).toBe(printed);
-          expect(field('version').display(row, now)).toMatchObject({ kind: 'text', text: /^v?\d+\.\d+\.\d+/.exec(printed)?.[0] });
+          expect(field('version').display(row, now)).toMatchObject({
+            kind: 'text',
+            text: /^v?\d+\.\d+\.\d+/.exec(printed)?.[0],
+          });
         });
 
-        it('The address under the name: the Internal-IP kubectl prints with -o wide', () => {
-          expect(nodeDefinition.list.identity.second(row)).toBe(cell(cells, 'Internal-IP'));
+        it('Internal IP: the address kubectl prints with -o wide', () => {
+          expect(field('address').display(row, now)).toMatchObject({
+            kind: 'text',
+            text: cell(cells, 'Internal-IP'),
+          });
         });
 
-        it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
+        it("Age: kubectl's age lies in the span our one unit stands for", () => {
           const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
@@ -72,14 +81,25 @@ for (const capture of golden.captures) {
 
 describe('the fixture covers the states the list has to show', () => {
   it('holds the three captures, each with its own word: Ready, Scheduling disabled and NotReady', () => {
-    const words = golden.captures.map((capture) => capture.rows.map(({ object }) => nodeRow(hostRecord(object, undefined, nodeDefinition.type)).status?.word));
+    const words = golden.captures.map((capture) =>
+      capture.rows.map(
+        ({ object }) => nodeRow(hostRecord(object, undefined, nodeDefinition.type)).status?.word,
+      ),
+    );
     expect(words).toEqual([['Ready'], ['Scheduling disabled'], ['NotReady']]);
   });
 
   it('counts the quick filters over the rows of each capture', () => {
     const counts = golden.captures.map((capture) => {
-      const rows = capture.rows.map(({ object }) => nodeRow(hostRecord(object, undefined, nodeDefinition.type)));
-      return Object.fromEntries(nodeDefinition.list.quickFilters.map((filter) => [filter.id, rows.filter(filter.test).length]));
+      const rows = capture.rows.map(({ object }) =>
+        nodeRow(hostRecord(object, undefined, nodeDefinition.type)),
+      );
+      return Object.fromEntries(
+        nodeDefinition.list.quickFilters.map((filter) => [
+          filter.id,
+          rows.filter(filter.test).length,
+        ]),
+      );
     });
 
     expect(counts).toEqual([
