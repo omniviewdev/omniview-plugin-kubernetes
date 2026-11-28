@@ -8,14 +8,19 @@ import { roleBindingRow, roleBindingRows, roleBindingSearchText, type RoleBindin
 // Role and an age, so the list gets Role, Subjects (the mock's `members`) and Age after the name. The mock has no quick filters for it, and its Users, Groups and Service accounts columns wait for the Columns
 // chooser.
 
-const identity = { group: 'rbac.authorization.k8s.io', version: 'v1', resource: 'rolebindings' } as const;
+const identity = {
+  group: 'rbac.authorization.k8s.io',
+  version: 'v1',
+  resource: 'rolebindings',
+} as const;
 
-const UNREADABLE = 'The binding\'s subjects could not be read.';
+const UNREADABLE = "The binding's subjects could not be read.";
 
 export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
   identity,
   type: typeOf(identity),
   kind: 'RoleBinding',
+  namespaced: true,
   nouns: { one: 'RoleBinding', other: 'RoleBindings' },
   page: 'rolebindings',
   // The mock's glyph is a chain link (Lucide `link-2`), which the kit's registry does not have yet: the generic tile stands for it.
@@ -29,15 +34,37 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
     // A Role, which a RoleBinding implies, is the name with `Role/name` in the tip; a ClusterRole is whole.
-    { id: 'role', sortValue: ({ role }) => (role === undefined ? undefined : `${role.kind}/${role.name}`), display: ({ role }) => roleCell(role, 'Role') },
+    {
+      id: 'role',
+      sortValue: ({ role }) => (role === undefined ? undefined : `${role.kind}/${role.name}`),
+      display: ({ role }) => roleCell(role, 'Role'),
+    },
     // The first two names and the number of the rest, as the mock's `listText` with `max: 2`; the whole list is the tip.
-    { id: 'subjects', sortValue: (row) => row.subjects?.join(', '), display: ({ subjects }) => namesCell(subjects, 2, subjects === undefined ? UNREADABLE : 'The binding has no subjects.') },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The RoleBinding has no creation time.') },
+    {
+      id: 'subjects',
+      sortValue: (row) => row.subjects?.join(', '),
+      display: ({ subjects }) =>
+        namesCell(
+          subjects,
+          2,
+          subjects === undefined ? UNREADABLE : 'The binding has no subjects.',
+        ),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) =>
+        ageCell(createdAt, now, 'The RoleBinding has no creation time.'),
+    },
   ],
 };

@@ -1,5 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
-import { ageCell, countCell, none, ratioCell, statusCell } from '../display';
+import { ageCell, countCell, none, ratioCell, statusCell, textCell } from '../display';
 
 import { podRow, podRows, podSearchText, type PodRow } from './row';
 
@@ -12,6 +12,7 @@ export const podDefinition: KindDefinition<PodRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Pod',
+  namespaced: true,
   nouns: { one: 'Pod', other: 'Pods' },
   page: 'pods',
   tile: { icon: 'box', tone: 'blue' },
@@ -22,29 +23,98 @@ export const podDefinition: KindDefinition<PodRow> = {
     column('status', 'Status', 'fixed', 157, 'left', 'text'),
     column('restarts', 'Restarts', 'fixed', 72, 'right', 'number'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
-    column('node', 'Node', 'flex', 72, 'left', 'text', { defaultHidden: true }),
-    column('ip', 'IP', 'fixed', 113, 'left', 'text', { defaultHidden: true }),
+    column('node', 'Node', 'fixed', 180, 'left', 'text'),
+    column('ip', 'IP', 'fixed', 144, 'left', 'text'),
+    column('containers', 'Containers', 'flex', 128, 'left', 'text'),
+    column('controlledBy', 'Controlled By', 'flex', 136, 'left', 'text'),
+    column('qos', 'QoS', 'fixed', 92, 'left', 'text'),
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: (row) => row.nameTail },
+    identity: { tail: (row) => row.nameTail },
     // Counted over the rows after search and facets, before the chosen filter (plan 1.3). Running is the word, Pending and Failed are roles.
     quickFilters: [
-      { id: 'running', label: 'Running', tone: 'success', test: (row) => row.status?.word === 'Running' },
-      { id: 'pending', label: 'Pending', tone: 'warning', test: (row) => row.status?.role === 'progress' },
+      {
+        id: 'running',
+        label: 'Running',
+        tone: 'success',
+        test: (row) => row.status?.word === 'Running',
+      },
+      {
+        id: 'pending',
+        label: 'Pending',
+        tone: 'warning',
+        test: (row) => row.status?.role === 'progress',
+      },
       { id: 'failed', label: 'Failed', tone: 'error', test: (row) => row.status?.role === 'error' },
-      { id: 'completed', label: 'Completed', tone: 'muted', test: (row) => row.status?.word === 'Completed' || row.status?.word === 'Succeeded' },
+      {
+        id: 'completed',
+        label: 'Completed',
+        tone: 'muted',
+        test: (row) => row.status?.word === 'Completed' || row.status?.word === 'Succeeded',
+      },
     ],
     facets: [{ id: 'node', label: 'Node', all: 'All nodes', value: (row) => row.node }],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'ready', sortValue: (row) => row.ready, display: ({ ready }) => ratioCell(ready, 'The Pod lists no containers.') },
-    { id: 'status', sortValue: (row) => row.status?.word, display: ({ status }) => statusCell(status, 'The Pod reports no phase.') },
-    { id: 'restarts', sortValue: (row) => row.restarts, display: ({ restarts }) => countCell(restarts, 'No container has reported a restart count yet.') },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Pod has no creation time.') },
-    { id: 'node', sortValue: (row) => row.node, display: ({ node }) => (node === undefined ? none('Not scheduled to a node yet.') : { kind: 'text', text: node }) },
-    { id: 'ip', sortValue: (row) => row.ip, display: ({ ip }) => (ip === undefined ? none('No address assigned yet.') : { kind: 'text', text: ip, mono: true }) },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'ready',
+      sortValue: (row) => row.ready,
+      display: ({ ready }) => ratioCell(ready, 'The Pod lists no containers.'),
+    },
+    {
+      id: 'status',
+      sortValue: (row) => row.status?.word,
+      display: ({ status }) => statusCell(status, 'The Pod reports no phase.'),
+    },
+    {
+      id: 'restarts',
+      sortValue: (row) => row.restarts,
+      display: ({ restarts }) =>
+        countCell(restarts, 'No container has reported a restart count yet.'),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Pod has no creation time.'),
+    },
+    {
+      id: 'node',
+      sortValue: (row) => row.node,
+      display: ({ node }) =>
+        node === undefined ? none('Not scheduled to a node yet.') : { kind: 'text', text: node },
+    },
+    {
+      id: 'ip',
+      sortValue: (row) => row.ip,
+      display: ({ ip }) =>
+        ip === undefined
+          ? none('No address assigned yet.')
+          : { kind: 'text', text: ip, mono: true },
+    },
+    {
+      id: 'containers',
+      sortValue: (row) => row.containers?.text,
+      display: ({ containers }) =>
+        containers === undefined
+          ? none('The Pod lists no named containers.')
+          : { kind: 'text', ...containers },
+    },
+    {
+      id: 'controlledBy',
+      sortValue: (row) => row.controlledBy,
+      display: ({ controlledBy }) => textCell(controlledBy, 'The Pod has no controlling owner.'),
+    },
+    {
+      id: 'qos',
+      sortValue: (row) => row.qos,
+      display: ({ qos }) => textCell(qos, 'The Pod reports no QoS class.'),
+    },
   ],
   // The Pod's page (`ui/src/pod/`), which is the plugin's own and not the generic one: it has no overview here. A row with no namespace has no identity to open.
   detail: { page: 'pod', identity: ['namespace', 'name'] },

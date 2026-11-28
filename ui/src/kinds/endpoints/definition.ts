@@ -12,6 +12,7 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Endpoints',
+  namespaced: true,
   // Endpoints is its own plural: the mock's `kindLabel` keeps it (ch17 K60.4).
   nouns: { one: 'Endpoints', other: 'Endpoints' },
   page: 'endpoints',
@@ -24,13 +25,27 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
     // The first two entries and the number of the rest, in the code face, as the mock's `addresses` cell; the whole list is the tip.
-    { id: 'endpoints', sortValue: (row) => row.endpoints?.join(', '), display: ({ endpoints }) => namesCell(endpoints, 2, 'The Endpoints name no ready address.', true) },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Endpoints have no creation time.') },
+    {
+      id: 'endpoints',
+      sortValue: (row) => row.endpoints?.join(', '),
+      display: ({ endpoints }) =>
+        namesCell(endpoints, 2, 'The Endpoints name no ready address.', true),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) =>
+        ageCell(createdAt, now, 'The Endpoints have no creation time.'),
+    },
   ],
 };

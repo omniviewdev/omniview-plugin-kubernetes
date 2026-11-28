@@ -13,6 +13,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Secret',
+  namespaced: true,
   nouns: { one: 'Secret', other: 'Secrets' },
   page: 'secrets',
   tile: { icon: 'key-round', tone: 'blue' },
@@ -25,13 +26,29 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'type', sortValue: (row) => row.type, display: ({ type }) => textCell(type, 'The Secret states no type.') },
-    { id: 'keys', sortValue: (row) => row.keys, display: ({ keys }) => countCell(keys, 'The Secret\'s keys could not be read.') },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Secret has no creation time.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'type',
+      sortValue: (row) => row.type,
+      display: ({ type }) => textCell(type, 'The Secret states no type.'),
+    },
+    {
+      id: 'keys',
+      sortValue: (row) => row.keys,
+      display: ({ keys }) => countCell(keys, "The Secret's keys could not be read."),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Secret has no creation time.'),
+    },
   ],
 };

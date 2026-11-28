@@ -2,7 +2,17 @@
 // the world they read change. They read the world on purpose (that is what they fake), so this module is not compiled.
 'use no memo';
 
-import type { AccessRoute, ConnectionReadinessPhase, Count, HostRecord, HostSourcePage, QueryScope, ResolvedResourceTarget, ResourceType, UseResourcesOptions } from '@omniviewdev/runtime/ui/v1';
+import type {
+  AccessRoute,
+  ConnectionReadinessPhase,
+  Count,
+  HostRecord,
+  HostSourcePage,
+  QueryScope,
+  ResolvedResourceTarget,
+  ResourceType,
+  UseResourcesOptions,
+} from '@omniviewdev/runtime/ui/v1';
 import { act } from '@testing-library/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -15,7 +25,9 @@ import { vi } from 'vitest';
 // stays in flight until the test answers it, and it is DROPPED when its last observer leaves. Every read is kept, so a test can say how many were made, of what, and how many were in flight at once.
 
 /** What a read answers: the page's count and records, or the error it failed with. The count is left out for a page that carries none. */
-export type Outcome = { readonly count?: Count | undefined; readonly records?: readonly HostRecord[] } | { readonly error: unknown };
+export type Outcome =
+  | { readonly count?: Count | undefined; readonly records?: readonly HostRecord[] }
+  | { readonly error: unknown };
 
 export type FakeRead = {
   readonly id: number;
@@ -38,16 +50,15 @@ export type FakeRead = {
 const NAME = { name: 'name', allowEmpty: false };
 const NAMESPACE = { name: 'namespace', allowEmpty: false };
 
-/** The kinds that live in no namespace: their catalog type has no namespace among its query dimensions. */
-const CLUSTER_SCOPED: Readonly<Record<string, true>> = { Node: true, Namespace: true, PersistentVolume: true, StorageClass: true, IngressClass: true, ClusterRole: true, ClusterRoleBinding: true };
+type CatalogKind = { readonly type: string; readonly kind: string; readonly namespaced: boolean };
 
 /** What the plugin's catalog says of a kind it serves (`native_catalog.go`): a namespaced type has the namespace and the name for query dimensions, a cluster-scoped one the name. */
-export function catalogType(kind: { readonly type: string; readonly kind: string }): ResourceType {
+export function catalogType(kind: CatalogKind): ResourceType {
   return {
     type: kind.type,
     displayName: kind.kind,
-    identityDimensions: CLUSTER_SCOPED[kind.kind] === true ? [] : [NAMESPACE],
-    queryDimensions: CLUSTER_SCOPED[kind.kind] === true ? [NAME] : [NAMESPACE, NAME],
+    identityDimensions: kind.namespaced ? [NAMESPACE] : [],
+    queryDimensions: kind.namespaced ? [NAMESPACE, NAME] : [NAME],
     representations: [],
     capabilities: [{ operation: 'enumerate', scope: [] }],
   };
@@ -65,7 +76,13 @@ type Metadata = {
   error: unknown;
 };
 
-const NO_METADATA: Metadata = { supported: undefined, transportAvailable: false, snapshot: undefined, isLoading: false, error: undefined };
+const NO_METADATA: Metadata = {
+  supported: undefined,
+  transportAvailable: false,
+  snapshot: undefined,
+  isLoading: false,
+  error: undefined,
+};
 
 type World = {
   phase: ConnectionReadinessPhase;
@@ -78,7 +95,14 @@ type World = {
   metadata: Metadata;
 };
 
-const initial = (): World => ({ phase: 'connected', message: undefined, connections: [{ id: 'kind-a' }], connectionsPending: false, types: everything, metadata: NO_METADATA });
+const initial = (): World => ({
+  phase: 'connected',
+  message: undefined,
+  connections: [{ id: 'kind-a' }],
+  connectionsPending: false,
+  types: everything,
+  metadata: NO_METADATA,
+});
 
 let world = initial();
 let version = 0;
@@ -118,11 +142,18 @@ function notify(): void {
 /** A read of one object: the count read of the sidebar. */
 export const isCount = (read: FakeRead): boolean => read.pageSize === 1 && !read.collection;
 
-const inFlight = (): readonly FakeRead[] => reads.filter((read) => read.state === 'pending' && read.observers > 0);
+const inFlight = (): readonly FakeRead[] =>
+  reads.filter((read) => read.state === 'pending' && read.observers > 0);
 
 /** What a request key says: the key is the JSON of the request and whether it is a collection (a read of the same key is one read). */
 type ReadKey = {
-  readonly request: { readonly targetId: string; readonly request: { readonly pageSize: number; readonly target: { readonly type: string; readonly route: { readonly connection: string } } } };
+  readonly request: {
+    readonly targetId: string;
+    readonly request: {
+      readonly pageSize: number;
+      readonly target: { readonly type: string; readonly route: { readonly connection: string } };
+    };
+  };
   readonly collection: boolean;
 };
 
@@ -170,32 +201,74 @@ function useWorld(): void {
 
 function useFakeConnections(_options: { readonly plugin: string }) {
   useWorld();
-  return { connections: { data: world.connectionsPending ? undefined : world.connections, isPending: world.connectionsPending } };
+  return {
+    connections: {
+      data: world.connectionsPending ? undefined : world.connections,
+      isPending: world.connectionsPending,
+    },
+  };
 }
 
-function useFakeReadiness({ enabled = true }: { readonly pluginID?: string; readonly connectionID: string; readonly enabled?: boolean }) {
+function useFakeReadiness({
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly connectionID: string;
+  readonly enabled?: boolean;
+}) {
   useWorld();
   return { phase: enabled ? world.phase : 'checking', message: world.message, connect, retry };
 }
 
 /** The facts of a connection, as the runtime's hook answers them: nothing for a connection it is not asked about. */
-function useFakeMetadata({ connectionID, enabled = true }: { readonly pluginID?: string; readonly connectionID: string | undefined; readonly enabled?: boolean }) {
+function useFakeMetadata({
+  connectionID,
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly connectionID: string | undefined;
+  readonly enabled?: boolean;
+}) {
   useWorld();
-  return { ...(connectionID === undefined || !enabled ? NO_METADATA : world.metadata), refresh: metadataRefresh };
+  return {
+    ...(connectionID === undefined || !enabled ? NO_METADATA : world.metadata),
+    refresh: metadataRefresh,
+  };
 }
 
-function useFakeResourceTypes({ enabled = true }: { readonly pluginID?: string; readonly route: AccessRoute; readonly enabled?: boolean }) {
+function useFakeResourceTypes({
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly route: AccessRoute;
+  readonly enabled?: boolean;
+}) {
   useWorld();
   return { resourceTypes: { data: enabled ? world.types : undefined, error: null, refetch } };
 }
 
-function useFakeTarget({ route, type, scope, enabled = true }: { readonly pluginID?: string; readonly route: AccessRoute; readonly type: string; readonly scope?: QueryScope; readonly enabled?: boolean }) {
+function useFakeTarget({
+  route,
+  type,
+  scope,
+  enabled = true,
+}: {
+  readonly pluginID?: string;
+  readonly route: AccessRoute;
+  readonly type: string;
+  readonly scope?: QueryScope;
+  readonly enabled?: boolean;
+}) {
   useWorld();
   const failure = enabled ? targetErrors.get(type) : undefined;
   const error = failure?.error ?? null;
   // A target that failed stays in the runtime's cache with its error while it is resolved again: `isFetching` is how the hook says the answer is on its way.
   const isFetching = failure?.fetching ?? false;
-  const served = enabled && failure === undefined && world.phase === 'connected' && (world.types ?? []).some((candidate) => candidate.type === type);
+  const served =
+    enabled &&
+    failure === undefined &&
+    world.phase === 'connected' &&
+    (world.types ?? []).some((candidate) => candidate.type === type);
   if (!served) {
     return { data: undefined, error, isFetching, refetch };
   }
@@ -203,7 +276,14 @@ function useFakeTarget({ route, type, scope, enabled = true }: { readonly plugin
   const targetId = JSON.stringify([route.connection, type, scope ?? null]);
   const target = targets.get(targetId) ?? {
     targetId,
-    target: { route, provider: 'kubernetes', authority: 'local:test', type, scope: scope ?? [{ dimension: 'namespace', match: 'any' }], representation: 'kubernetes.object.v1/v1' },
+    target: {
+      route,
+      provider: 'kubernetes',
+      authority: 'local:test',
+      type,
+      scope: scope ?? [{ dimension: 'namespace', match: 'any' }],
+      representation: 'kubernetes.object.v1/v1',
+    },
     authority: { continuity: 'connectionLocal', limitations: [] },
     catalogRevision: 'revision-1',
   };
@@ -250,17 +330,24 @@ export const hooks = {
 
 const DEFAULT_COUNT: Outcome = { count: { kind: 'exact', value: '1' } };
 
-function pageOf(outcome: { readonly count?: Count | undefined; readonly records?: readonly HostRecord[] }): HostSourcePage {
+function pageOf(outcome: {
+  readonly count?: Count | undefined;
+  readonly records?: readonly HostRecord[];
+}): HostSourcePage {
   return {
     records: outcome.records ?? [],
-    sourcePage: { ...(outcome.count === undefined ? {} : { count: outcome.count }), coverage: { kind: 'complete', paths: [] }, consistency: 'snapshot' },
+    sourcePage: {
+      ...(outcome.count === undefined ? {} : { count: outcome.count }),
+      coverage: { kind: 'complete', paths: [] },
+      consistency: 'snapshot',
+    },
   } as HostSourcePage;
 }
 
 /** The world the fake runtime holds, and the reads it has seen. */
 export const fake = {
   /** Back to a connected connection, `kind-a`, that serves every kind it is given, with no read ever made. Call it before each test. */
-  reset(kinds: ReadonlyArray<{ readonly type: string; readonly kind: string }>): void {
+  reset(kinds: readonly CatalogKind[]): void {
     everything = kinds.map(catalogType);
     world = initial();
     reads = [];
@@ -288,7 +375,7 @@ export const fake = {
   },
 
   /** The kinds the catalog serves, from now on. */
-  serve(kinds: ReadonlyArray<{ readonly type: string; readonly kind: string }>): void {
+  serve(kinds: readonly CatalogKind[]): void {
     fake.set({ types: kinds.map(catalogType) });
   },
 
@@ -298,7 +385,11 @@ export const fake = {
   },
 
   /** The type's target cannot be resolved: the hook says why. With `fetching` it is being resolved again, and the error is the one it failed with before. Call it inside `act` once components are mounted. */
-  failTarget(type: string, error: unknown, { fetching = false }: { readonly fetching?: boolean } = {}): void {
+  failTarget(
+    type: string,
+    error: unknown,
+    { fetching = false }: { readonly fetching?: boolean } = {},
+  ): void {
     targetErrors.set(type, { error, fetching });
     notify();
   },

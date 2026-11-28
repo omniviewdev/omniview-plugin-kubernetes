@@ -16,6 +16,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   identity,
   type: typeOf(identity),
   kind: 'CronJob',
+  namespaced: true,
   nouns: { one: 'CronJob', other: 'CronJobs' },
   page: 'cronjobs',
   tile: { icon: 'calendar-clock', tone: 'blue' },
@@ -31,21 +32,61 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     // The kind's own split of its state words (MOCK `bar`): the two words of a CronJob, each a filter.
     quickFilters: [
-      { id: 'active', label: 'Active', tone: 'success', test: (row) => row.status?.word === 'Active' },
-      { id: 'suspended', label: 'Suspended', tone: 'muted', test: (row) => row.status?.word === 'Suspended' },
+      {
+        id: 'active',
+        label: 'Active',
+        tone: 'success',
+        test: (row) => row.status?.word === 'Active',
+      },
+      {
+        id: 'suspended',
+        label: 'Suspended',
+        tone: 'muted',
+        test: (row) => row.status?.word === 'Suspended',
+      },
     ],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'schedule', sortValue: (row) => row.schedule, display: ({ schedule }) => textCell(schedule, NO_SCHEDULE) },
-    { id: 'status', sortValue: (row) => row.status?.word, display: ({ status }) => statusCell(status, NO_SCHEDULE) },
-    { id: 'active', sortValue: (row) => row.active, display: ({ active }) => countCell(active, 'The CronJob reports no status yet.') },
-    { id: 'lastSchedule', sortValue: (row) => row.lastScheduleAt, display: ({ lastScheduleAt }, now) => ageCell(lastScheduleAt, now, 'The CronJob has not run yet.') },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The CronJob has no creation time.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'schedule',
+      sortValue: (row) => row.schedule,
+      display: ({ schedule }) => textCell(schedule, NO_SCHEDULE),
+    },
+    {
+      id: 'status',
+      sortValue: (row) => row.status?.word,
+      display: ({ status }) => statusCell(status, NO_SCHEDULE),
+    },
+    {
+      id: 'active',
+      sortValue: (row) => row.active,
+      display: ({ active }) => countCell(active, 'The CronJob reports no status yet.'),
+    },
+    {
+      id: 'lastSchedule',
+      sortValue: (row) => row.lastScheduleAt,
+      display: ({ lastScheduleAt }, now) =>
+        ageCell(lastScheduleAt, now, 'The CronJob has not run yet.'),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The CronJob has no creation time.'),
+    },
   ],
   // The page of one CronJob (`./detail.ts`), drawn by the generic detail page.
-  detail: { page: 'cronjob', identity: ['namespace', 'name'], overview: cronJobOverview, commands: cronJobCommands },
+  detail: {
+    page: 'cronjob',
+    identity: ['namespace', 'name'],
+    overview: cronJobOverview,
+    commands: cronJobCommands,
+  },
 };

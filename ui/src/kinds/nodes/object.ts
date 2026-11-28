@@ -2,7 +2,7 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
 import { bodyOf, flag, isObject, metadataOf, objects, text, type ObjectMeta } from '../object';
 
-// The part of a Node that the list reads: its conditions (the Ready one), whether it is cordoned, its addresses and its kubelet version. Anything the object does not hold is absent here, and stays
+// The part of a Node that the list reads: conditions, whether it is cordoned, addresses and node info. Anything the object does not hold is absent here, and stays
 // absent downstream (`../object.ts`).
 
 export type NodeCondition = {
@@ -22,6 +22,7 @@ export type NodeObject = {
     readonly conditions?: readonly NodeCondition[];
     readonly addresses?: readonly NodeAddress[];
     readonly kubeletVersion?: string;
+    readonly osImage?: string;
   };
 };
 
@@ -32,15 +33,23 @@ function toNode(value: unknown): NodeObject {
   }
 
   const { metadata, spec, status } = value;
+  const info = isObject(status) && isObject(status.nodeInfo) ? status.nodeInfo : undefined;
   return {
     metadata: metadataOf(metadata),
     spec: isObject(spec) ? { unschedulable: flag(spec.unschedulable) } : undefined,
     status: isObject(status)
       ? {
-        conditions: objects(status.conditions)?.map((condition) => ({ type: text(condition.type), status: text(condition.status) })),
-        addresses: objects(status.addresses)?.map((address) => ({ type: text(address.type), address: text(address.address) })),
-        kubeletVersion: isObject(status.nodeInfo) ? text(status.nodeInfo.kubeletVersion) : undefined,
-      }
+          conditions: objects(status.conditions)?.map((condition) => ({
+            type: text(condition.type),
+            status: text(condition.status),
+          })),
+          addresses: objects(status.addresses)?.map((address) => ({
+            type: text(address.type),
+            address: text(address.address),
+          })),
+          kubeletVersion: text(info?.kubeletVersion),
+          osImage: text(info?.osImage) || undefined,
+        }
       : undefined,
   };
 }

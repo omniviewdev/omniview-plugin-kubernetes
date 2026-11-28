@@ -28,6 +28,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   identity,
   type: typeOf(identity),
   kind: 'Job',
+  namespaced: true,
   nouns: { one: 'Job', other: 'Jobs' },
   page: 'jobs',
   tile: { icon: 'clipboard-check', tone: 'blue' },
@@ -42,31 +43,74 @@ export const jobDefinition: KindDefinition<JobRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: (row) => row.nameTail },
+    identity: { tail: (row) => row.nameTail },
     // The kind's own split of its state words (MOCK `bar`): the four words of a Job, each a filter.
     quickFilters: [
-      { id: 'running', label: 'Running', tone: 'info', test: (row) => row.status?.word === 'Running' },
-      { id: 'complete', label: 'Complete', tone: 'success', test: (row) => row.status?.word === 'Complete' },
-      { id: 'failed', label: 'Failed', tone: 'error', test: (row) => row.status?.word === 'Failed' },
-      { id: 'suspended', label: 'Suspended', tone: 'muted', test: (row) => row.status?.word === 'Suspended' },
+      {
+        id: 'running',
+        label: 'Running',
+        tone: 'info',
+        test: (row) => row.status?.word === 'Running',
+      },
+      {
+        id: 'complete',
+        label: 'Complete',
+        tone: 'success',
+        test: (row) => row.status?.word === 'Complete',
+      },
+      {
+        id: 'failed',
+        label: 'Failed',
+        tone: 'error',
+        test: (row) => row.status?.word === 'Failed',
+      },
+      {
+        id: 'suspended',
+        label: 'Suspended',
+        tone: 'muted',
+        test: (row) => row.status?.word === 'Suspended',
+      },
     ],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'status', sortValue: (row) => row.status?.word, display: ({ status }) => statusCell(status, 'The Job reports no state.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'status',
+      sortValue: (row) => row.status?.word,
+      display: ({ status }) => statusCell(status, 'The Job reports no state.'),
+    },
     {
       id: 'completions',
       sortValue: (row) => row.completions,
-      display: ({ completions }) => (completions === undefined ? none('The Job states no completions.') : mono(completionsText(completions))),
+      display: ({ completions }) =>
+        completions === undefined
+          ? none('The Job states no completions.')
+          : mono(completionsText(completions)),
     },
     {
       id: 'duration',
       // A Job that has not finished is read against now: this runs when the user sorts, never in render.
-      sortValue: ({ startedAt, finishedAt }) => (startedAt === undefined ? undefined : Math.floor(((finishedAt ?? Date.now()) - startedAt) / 1000)),
+      sortValue: ({ startedAt, finishedAt }) =>
+        startedAt === undefined
+          ? undefined
+          : Math.floor(((finishedAt ?? Date.now()) - startedAt) / 1000),
       display: durationCell,
     },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Job has no creation time.') },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Job has no creation time.'),
+    },
   ],
   // The page of one Job (`./detail.ts`), drawn by the generic detail page.
-  detail: { page: 'job', identity: ['namespace', 'name'], overview: jobOverview, commands: jobCommands },
+  detail: {
+    page: 'job',
+    identity: ['namespace', 'name'],
+    overview: jobOverview,
+    commands: jobCommands,
+  },
 };

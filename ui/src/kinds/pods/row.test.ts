@@ -7,14 +7,29 @@ import { podRow, podRows, podSearchText } from './row';
 // The row model: one PodRow per HostRecord object, computed once (a WeakMap, plan 3.3), keyed by the host's key.
 
 const cartApi = {
-  metadata: { name: 'cart-api-86bf766589-78whc', namespace: 'checkout', creationTimestamp: '2026-11-16T19:54:00Z', resourceVersion: '937' },
+  metadata: {
+    name: 'cart-api-86bf766589-78whc',
+    namespace: 'checkout',
+    creationTimestamp: '2026-11-16T19:54:00Z',
+    resourceVersion: '937',
+  },
   spec: { nodeName: 'ui1a2-control-plane', containers: [{ name: 'app' }, { name: 'proxy' }] },
   status: {
     phase: 'Running',
     podIP: '10.244.0.6',
     containerStatuses: [
-      { name: 'app', ready: true, restartCount: 0, state: { running: { startedAt: '2026-11-16T19:54:05Z' } } },
-      { name: 'proxy', ready: true, restartCount: 2, state: { running: { startedAt: '2026-11-16T19:54:06Z' } } },
+      {
+        name: 'app',
+        ready: true,
+        restartCount: 0,
+        state: { running: { startedAt: '2026-11-16T19:54:05Z' } },
+      },
+      {
+        name: 'proxy',
+        ready: true,
+        restartCount: 2,
+        state: { running: { startedAt: '2026-11-16T19:54:06Z' } },
+      },
     ],
   },
 };
@@ -34,13 +49,29 @@ describe('podRow', () => {
       createdAt: Date.UTC(2026, 10, 16, 19, 54, 0),
       node: 'ui1a2-control-plane',
       ip: '10.244.0.6',
+      containers: { text: 'app, proxy', tip: 'app (app): Running; proxy (app): Running' },
+      controlledBy: undefined,
+      qos: undefined,
     });
   });
 
   it('holds a missing value as undefined, field by field', () => {
-    const row = podRow(hostRecord({ metadata: { name: 'unschedulable', namespace: 'checkout' }, spec: { containers: [{ name: 'app' }] }, status: { phase: 'Pending' } }, 'row:1'));
+    const row = podRow(
+      hostRecord(
+        {
+          metadata: { name: 'unschedulable', namespace: 'checkout' },
+          spec: { containers: [{ name: 'app' }] },
+          status: { phase: 'Pending' },
+        },
+        'row:1',
+      ),
+    );
 
-    expect(row).toMatchObject({ name: 'unschedulable', ready: { ready: 0, total: 1 }, status: { word: 'Pending', role: 'progress' } });
+    expect(row).toMatchObject({
+      name: 'unschedulable',
+      ready: { ready: 0, total: 1 },
+      status: { word: 'Pending', role: 'progress' },
+    });
     expect(row.restarts).toBeUndefined();
     expect(row.node).toBeUndefined();
     expect(row.ip).toBeUndefined();
@@ -48,9 +79,19 @@ describe('podRow', () => {
   });
 
   it('carries a status word that has no role without one', () => {
-    const gated = { metadata: { name: 'gated', namespace: 'states' }, spec: { containers: [{ name: 'app' }] }, status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'SchedulingGated' }] } };
+    const gated = {
+      metadata: { name: 'gated', namespace: 'states' },
+      spec: { containers: [{ name: 'app' }] },
+      status: {
+        phase: 'Pending',
+        conditions: [{ type: 'PodScheduled', status: 'False', reason: 'SchedulingGated' }],
+      },
+    };
 
-    expect(podRow(hostRecord(gated, 'row:2')).status).toEqual({ word: 'SchedulingGated', role: undefined });
+    expect(podRow(hostRecord(gated, 'row:2')).status).toEqual({
+      word: 'SchedulingGated',
+      role: undefined,
+    });
   });
 
   it('does not throw on a body that is not a Pod: empty identity, nothing else', () => {
@@ -65,7 +106,10 @@ describe('podRow', () => {
 
   it('computes a row once per record object, and a changed record gets a new row', () => {
     const record = hostRecord(cartApi, 'row:a');
-    const changed = hostRecord({ ...cartApi, status: { ...cartApi.status, phase: 'Failed' } }, 'row:a');
+    const changed = hostRecord(
+      { ...cartApi, status: { ...cartApi.status, phase: 'Failed' } },
+      'row:a',
+    );
 
     expect(podRow(record)).toBe(podRow(record));
     expect(podRow(changed)).not.toBe(podRow(record));
@@ -81,7 +125,11 @@ describe('podRows', () => {
     const third = hostRecord({ metadata: { name: 'zeta', namespace: 'batch' } }, 'row:c');
     const after = podRows([first, second, third]);
 
-    expect(after.map((row) => row.name)).toEqual(['cart-api-86bf766589-78whc', 'crashloop', 'zeta']);
+    expect(after.map((row) => row.name)).toEqual([
+      'cart-api-86bf766589-78whc',
+      'crashloop',
+      'zeta',
+    ]);
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toBe(before[1]);
   });
@@ -94,7 +142,7 @@ describe('podRows', () => {
 });
 
 describe('podSearchText: what a person can read in the row, lower case, built once', () => {
-  it('holds the name, namespace, ready, status, restarts, node and address', () => {
+  it('holds the name, namespace, ready, status, restarts, node, address and containers', () => {
     const text = podSearchText(podRow(hostRecord(cartApi, 'row:a')));
 
     expect(text).toContain('cart-api-86bf766589-78whc');
@@ -103,6 +151,7 @@ describe('podSearchText: what a person can read in the row, lower case, built on
     expect(text).toContain('running');
     expect(text).toContain('ui1a2-control-plane');
     expect(text).toContain('10.244.0.6');
+    expect(text).toContain('app, proxy');
     expect(text).toBe(text.toLowerCase());
   });
 

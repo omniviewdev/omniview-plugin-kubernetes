@@ -11,11 +11,20 @@ import { networkPolicyRow, networkPolicySearchText, type NetworkPolicyRow } from
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): NetworkPolicyRow => networkPolicyRow(hostRecord(object, 'row:1', networkPolicyDefinition.type));
+const row = (object: unknown): NetworkPolicyRow =>
+  networkPolicyRow(hostRecord(object, 'row:1', networkPolicyDefinition.type));
 const policy = (spec: Record<string, unknown> | undefined) =>
-  row({ metadata: { name: 'allow-web', namespace: 'checkout', creationTimestamp: '2026-11-17T20:00:00Z' }, ...(spec === undefined ? {} : { spec }) });
+  row({
+    metadata: {
+      name: 'allow-web',
+      namespace: 'checkout',
+      creationTimestamp: '2026-11-17T20:00:00Z',
+    },
+    ...(spec === undefined ? {} : { spec }),
+  });
 const selecting = (podSelector: unknown) => policy({ podSelector, policyTypes: ['Ingress'] });
-const cell = (id: string, target: NetworkPolicyRow) => networkPolicyDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: NetworkPolicyRow) =>
+  networkPolicyDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
 
 const web = selecting({ matchLabels: { app: 'web', tier: 'frontend' } });
 const empty = selecting({});
@@ -39,8 +48,14 @@ describe('the definition', () => {
     });
   });
 
-  it('lists the columns of the mock\'s default set: the identity, Pod selector, Age', () => {
-    expect(networkPolicyDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden])).toEqual([
+  it("lists the columns of the mock's default set: the identity, Pod selector, Age", () => {
+    expect(
+      networkPolicyDefinition.columns.map((column) => [
+        column.id,
+        column.label,
+        column.defaultHidden,
+      ]),
+    ).toEqual([
       ['name', 'Name', false],
       ['podSelector', 'Pod selector', false],
       ['age', 'Age', false],
@@ -48,16 +63,22 @@ describe('the definition', () => {
   });
 
   it('gives each column the fit, width, alignment and sort of the mock: the selector takes what is left', () => {
-    const by = Object.fromEntries(networkPolicyDefinition.columns.map((column) => [column.id, column]));
+    const by = Object.fromEntries(
+      networkPolicyDefinition.columns.map((column) => [column.id, column]),
+    );
 
-    expect(by.name).toMatchObject({ fit: 'id', width: 160, align: 'left', sort: 'text', required: true });
+    expect(by.name).toMatchObject({
+      fit: 'id',
+      width: 160,
+      align: 'left',
+      sort: 'text',
+      required: true,
+    });
     expect(by.podSelector).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('puts the namespace under the name, has no quick filters and no detail page yet, and keeps no tail of a name that was not generated', () => {
-    expect(networkPolicyDefinition.list.identity.second(web)).toBe('checkout');
-    expect(networkPolicyDefinition.list.identity.second(row({ metadata: { name: 'allow-web' } }))).toBeNull();
+  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
     expect(networkPolicyDefinition.list.identity.tail(web)).toBe(0);
     expect(networkPolicyDefinition.list.quickFilters).toEqual([]);
     expect(networkPolicyDefinition.detail).toBeUndefined();
@@ -66,20 +87,35 @@ describe('the definition', () => {
 
 describe('the row: the selector of the Pods the policy applies to', () => {
   it('says each label as key=value, in the order the object holds them', () => {
-    expect(web).toMatchObject({ name: 'allow-web', namespace: 'checkout', podSelector: 'app=web, tier=frontend' });
-    expect(selecting({ matchLabels: { tier: 'frontend', app: 'web' } }).podSelector).toBe('tier=frontend, app=web');
+    expect(web).toMatchObject({
+      name: 'allow-web',
+      namespace: 'checkout',
+      podSelector: 'app=web, tier=frontend',
+    });
+    expect(selecting({ matchLabels: { tier: 'frontend', app: 'web' } }).podSelector).toBe(
+      'tier=frontend, app=web',
+    );
   });
 
-  it('says each expression as the mock\'s `selectorLines` does: the key, the operator, and the values in parentheses when there are any, in the order the object holds them', () => {
-    expect(expressions.podSelector).toBe('app In (web, api), env NotIn (dev), tier Exists, zone DoesNotExist');
+  it("says each expression as the mock's `selectorLines` does: the key, the operator, and the values in parentheses when there are any, in the order the object holds them", () => {
+    expect(expressions.podSelector).toBe(
+      'app In (web, api), env NotIn (dev), tier Exists, zone DoesNotExist',
+    );
   });
 
   it('says the labels first and then the expressions', () => {
-    expect(selecting({ matchExpressions: [{ key: 'zone', operator: 'DoesNotExist' }], matchLabels: { role: 'db' } }).podSelector).toBe('role=db, zone DoesNotExist');
+    expect(
+      selecting({
+        matchExpressions: [{ key: 'zone', operator: 'DoesNotExist' }],
+        matchLabels: { role: 'db' },
+      }).podSelector,
+    ).toBe('role=db, zone DoesNotExist');
   });
 
   it('says what a selector made of expressions alone requires, never All pods: the mock reads only the labels and would say it of such a selector, and it is false', () => {
-    expect(selecting({ matchExpressions: [{ key: 'tier', operator: 'Exists' }] }).podSelector).toBe('tier Exists');
+    expect(selecting({ matchExpressions: [{ key: 'tier', operator: 'Exists' }] }).podSelector).toBe(
+      'tier Exists',
+    );
   });
 
   it('says All pods for an empty selector: it selects every Pod of the Namespace', () => {
@@ -99,17 +135,30 @@ describe('the row: the selector of the Pods the policy applies to', () => {
   it('does not read a label that is not text, nor an expression that names no key or no operator, nor a value that is not text: the API accepts none of them', () => {
     const odd = selecting({
       matchLabels: { app: 'web', replicas: 7 },
-      matchExpressions: [{ key: 'x' }, { operator: 'Exists' }, 'tier', { key: 'zone', operator: 'In', values: ['a', 7, 'b'] }],
+      matchExpressions: [
+        { key: 'x' },
+        { operator: 'Exists' },
+        'tier',
+        { key: 'zone', operator: 'In', values: ['a', 7, 'b'] },
+      ],
     });
     expect(odd.podSelector).toBe('app=web, zone In (a, b)');
   });
 
   it('does not throw on a body that is not a NetworkPolicy: an empty identity and nothing else', () => {
     for (const body of [{}, null, 'text', 7, [], { metadata: { name: 7 } }]) {
-      expect(row(body), JSON.stringify(body)).toMatchObject({ name: '', namespace: '', nameTail: 0, podSelector: undefined, createdAt: undefined });
+      expect(row(body), JSON.stringify(body)).toMatchObject({
+        name: '',
+        namespace: '',
+        nameTail: 0,
+        podSelector: undefined,
+        createdAt: undefined,
+      });
     }
 
-    expect(networkPolicyObject(hostRecord('text', 'row:x', networkPolicyDefinition.type))).toEqual({});
+    expect(networkPolicyObject(hostRecord('text', 'row:x', networkPolicyDefinition.type))).toEqual(
+      {},
+    );
   });
 
   it('searches the name, the namespace and the selector, All pods included', () => {
@@ -126,7 +175,10 @@ describe('the row: the selector of the Pods the policy applies to', () => {
 describe('the cells', () => {
   it('draws the selector as plain text, and the age', () => {
     expect(cell('podSelector', web)).toEqual({ kind: 'text', text: 'app=web, tier=frontend' });
-    expect(cell('podSelector', expressions)).toEqual({ kind: 'text', text: 'app In (web, api), env NotIn (dev), tier Exists, zone DoesNotExist' });
+    expect(cell('podSelector', expressions)).toEqual({
+      kind: 'text',
+      text: 'app In (web, api), env NotIn (dev), tier Exists, zone DoesNotExist',
+    });
     expect(cell('age', web)).toMatchObject({ kind: 'age', text: '2d' });
   });
 
@@ -135,12 +187,19 @@ describe('the cells', () => {
   });
 
   it('draws a dash that says why for a policy that states no pod selector, and for a body with no creation time', () => {
-    expect(cell('podSelector', policy({}))).toEqual({ kind: 'none', reason: 'The policy states no pod selector.' });
-    expect(cell('age', row({ metadata: { name: 'allow-web' } }))).toEqual({ kind: 'none', reason: 'The policy has no creation time.' });
+    expect(cell('podSelector', policy({}))).toEqual({
+      kind: 'none',
+      reason: 'The policy states no pod selector.',
+    });
+    expect(cell('age', row({ metadata: { name: 'allow-web' } }))).toEqual({
+      kind: 'none',
+      reason: 'The policy has no creation time.',
+    });
   });
 
   it('sorts by the text of the selector (All pods is a text like another), by the time of creation, and puts a policy with no selector nowhere: its value is missing', () => {
-    const sortOf = (id: string, target: NetworkPolicyRow) => networkPolicyDefinition.fields.find((field) => field.id === id)!.sortValue(target);
+    const sortOf = (id: string, target: NetworkPolicyRow) =>
+      networkPolicyDefinition.fields.find((field) => field.id === id)!.sortValue(target);
     expect(sortOf('podSelector', web)).toBe('app=web, tier=frontend');
     expect(sortOf('podSelector', empty)).toBe('All pods');
     expect(sortOf('podSelector', policy({}))).toBeUndefined();

@@ -16,33 +16,46 @@ import { persistentVolumeRow } from './row';
 // Presentation mappings, said where they happen below: kubectl's Capacity is a quantity (`1536Mi`) that the list says in the mock's units (`1.5 GiB`); kubectl prints the empty string for no claim and no
 // class, the list a dash that says why. A PersistentVolume lives in no namespace, so the object has none and the row has none.
 
-const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/persistentvolumes-table.json'), 'utf8')) as { captures: readonly Capture[] };
+const golden = JSON.parse(
+  readFileSync(path.join(import.meta.dirname, 'fixtures/persistentvolumes-table.json'), 'utf8'),
+) as { captures: readonly Capture[] };
 
-const field = (id: string) => persistentVolumeDefinition.fields.find((candidate) => candidate.id === id)!;
+const field = (id: string) =>
+  persistentVolumeDefinition.fields.find((candidate) => candidate.id === id)!;
 
 for (const capture of golden.captures) {
   describe(`kubectl, ${capture.label}`, () => {
     const now = Date.parse(capture.serverDate);
     const columns = capture.columns;
-    const cell = (cells: readonly (string | number)[], name: string) => String(cells[columns.indexOf(name)]);
+    const cell = (cells: readonly (string | number)[], name: string) =>
+      String(cells[columns.indexOf(name)]);
 
     for (const { cells, object } of capture.rows) {
       const id = idOf(object);
 
       describe(id, () => {
-        const row = persistentVolumeRow(hostRecord(object, undefined, persistentVolumeDefinition.type));
+        const row = persistentVolumeRow(
+          hostRecord(object, undefined, persistentVolumeDefinition.type),
+        );
 
-        it('Capacity: the quantity kubectl prints, in the mock\'s units (the mapping: `1536Mi` is `1.5 GiB`)', () => {
+        it("Capacity: the quantity kubectl prints, in the mock's units (the mapping: `1536Mi` is `1.5 GiB`)", () => {
           const printed = quantityOf(cell(cells, 'Capacity'));
 
           expect(printed).toBeDefined();
           expect(row.capacity).toBe(printed);
-          expect(field('capacity').display(row, now)).toEqual({ kind: 'text', text: bytesText(printed!) });
+          expect(field('capacity').display(row, now)).toEqual({
+            kind: 'text',
+            text: bytesText(printed!),
+          });
         });
 
         it('Status: the word kubectl prints, with the role the table gives it', () => {
           expect(row.status?.word).toBe(cell(cells, 'Status'));
-          expect(field('status').display(row, now)).toMatchObject({ kind: 'status', raw: cell(cells, 'Status'), label: cell(cells, 'Status') });
+          expect(field('status').display(row, now)).toMatchObject({
+            kind: 'status',
+            raw: cell(cells, 'Status'),
+            label: cell(cells, 'Status'),
+          });
         });
 
         it('Claim: namespace/name as kubectl prints it; the empty string kubectl prints for no claim is our dash', () => {
@@ -50,7 +63,10 @@ for (const capture of golden.captures) {
 
           if (printed === '') {
             expect(row.claim).toBeUndefined();
-            expect(field('claim').display(row, now)).toEqual({ kind: 'none', reason: 'The volume is not claimed.' });
+            expect(field('claim').display(row, now)).toEqual({
+              kind: 'none',
+              reason: 'The volume is not claimed.',
+            });
           } else {
             expect(row.claim).toBe(printed);
             expect(field('claim').display(row, now)).toEqual({ kind: 'text', text: printed });
@@ -62,14 +78,20 @@ for (const capture of golden.captures) {
 
           if (printed === '') {
             expect(row.storageClass).toBeUndefined();
-            expect(field('storageClass').display(row, now)).toEqual({ kind: 'none', reason: 'The volume names no storage class.' });
+            expect(field('storageClass').display(row, now)).toEqual({
+              kind: 'none',
+              reason: 'The volume names no storage class.',
+            });
           } else {
             expect(row.storageClass).toBe(printed);
-            expect(field('storageClass').display(row, now)).toEqual({ kind: 'text', text: printed });
+            expect(field('storageClass').display(row, now)).toEqual({
+              kind: 'text',
+              text: printed,
+            });
           }
         });
 
-        it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
+        it("Age: kubectl's age lies in the span our one unit stands for", () => {
           const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
@@ -78,12 +100,11 @@ for (const capture of golden.captures) {
           expect(printed).toBeLessThan(to + 1);
         });
 
-        it('Name: the identity kubectl prints, in no namespace and with no second line and no tail', () => {
+        it('Name: the identity kubectl prints, in no namespace and with no generated tail', () => {
           expect(row.name).toBe(cell(cells, 'Name'));
           expect(row.name).toBe(object.metadata.name);
           expect(object.metadata.namespace).toBeUndefined();
           expect(row.namespace).toBe('');
-          expect(persistentVolumeDefinition.list.identity.second(row)).toBeNull();
           expect(row.nameTail).toBe(0);
         });
       });
@@ -93,16 +114,22 @@ for (const capture of golden.captures) {
 
 describe('the fixture covers what the list has to show', () => {
   const captured = golden.captures.flatMap((capture) => capture.rows);
-  const rows = captured.map(({ object }) => persistentVolumeRow(hostRecord(object, undefined, persistentVolumeDefinition.type)));
+  const rows = captured.map(({ object }) =>
+    persistentVolumeRow(hostRecord(object, undefined, persistentVolumeDefinition.type)),
+  );
   const named = (name: string) => rows.find((row) => row.name === name)!;
 
   it('holds the five words, the volume that is being deleted among them', () => {
-    expect(new Set(rows.map((row) => row.status?.word))).toEqual(new Set(['Available', 'Bound', 'Released', 'Failed', 'Terminating']));
+    expect(new Set(rows.map((row) => row.status?.word))).toEqual(
+      new Set(['Available', 'Bound', 'Released', 'Failed', 'Terminating']),
+    );
     expect(named('pv-terminating').status?.word).toBe('Terminating');
   });
 
   it('holds a volume being deleted whose phase is still Bound: the deletion timestamp says the word, as kubectl does', () => {
-    const object = captured.find(({ object: candidate }) => candidate.metadata.name === 'pv-terminating')!.object as { metadata: { deletionTimestamp?: string }; status?: { phase?: string } };
+    const object = captured.find(
+      ({ object: candidate }) => candidate.metadata.name === 'pv-terminating',
+    )!.object as { metadata: { deletionTimestamp?: string }; status?: { phase?: string } };
 
     expect(object.metadata.deletionTimestamp).toBeDefined();
     expect(object.status?.phase).toBe('Bound');
@@ -125,7 +152,12 @@ describe('the fixture covers what the list has to show', () => {
   });
 
   it('counts the quick filters over the rows: a Terminating volume is in All and in no chip', () => {
-    const counts = Object.fromEntries(persistentVolumeDefinition.list.quickFilters.map((filter) => [filter.id, rows.filter(filter.test).length]));
+    const counts = Object.fromEntries(
+      persistentVolumeDefinition.list.quickFilters.map((filter) => [
+        filter.id,
+        rows.filter(filter.test).length,
+      ]),
+    );
 
     expect(counts).toEqual({ available: 3, bound: 4, released: 1, failed: 1 });
     expect(rows).toHaveLength(10);

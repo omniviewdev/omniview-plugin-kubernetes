@@ -13,6 +13,7 @@ export const limitRangeDefinition: KindDefinition<LimitRangeRow> = {
   identity,
   type: typeOf(identity),
   kind: 'LimitRange',
+  namespaced: true,
   nouns: { one: 'LimitRange', other: 'LimitRanges' },
   page: 'limitranges',
   tile: { icon: 'ruler', tone: 'blue' },
@@ -25,14 +26,31 @@ export const limitRangeDefinition: KindDefinition<LimitRangeRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'items', sortValue: (row) => row.items, display: ({ items }) => countCell(items, 'The LimitRange states no limits.') },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'items',
+      sortValue: (row) => row.items,
+      display: ({ items }) => countCell(items, 'The LimitRange states no limits.'),
+    },
     // The first three types and the number of the rest, as the mock's `listText` with `max: 3`; the whole list is the tip.
-    { id: 'types', sortValue: (row) => row.types?.join(', '), display: ({ types }) => namesCell(types, 3, 'The LimitRange names no types.') },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The LimitRange has no creation time.') },
+    {
+      id: 'types',
+      sortValue: (row) => row.types?.join(', '),
+      display: ({ types }) => namesCell(types, 3, 'The LimitRange names no types.'),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) =>
+        ageCell(createdAt, now, 'The LimitRange has no creation time.'),
+    },
   ],
 };

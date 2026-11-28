@@ -11,11 +11,21 @@ import { roleBindingRow, roleBindingSearchText, type RoleBindingRow } from './ro
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): RoleBindingRow => roleBindingRow(hostRecord(object, 'row:1', roleBindingDefinition.type));
-const binding = (extra: Record<string, unknown>) => row({ metadata: { name: 'read-pods', namespace: 'access', creationTimestamp: '2026-11-17T20:00:00Z' }, ...extra });
-const cell = (id: string, target: RoleBindingRow) => roleBindingDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const row = (object: unknown): RoleBindingRow =>
+  roleBindingRow(hostRecord(object, 'row:1', roleBindingDefinition.type));
+const binding = (extra: Record<string, unknown>) =>
+  row({
+    metadata: { name: 'read-pods', namespace: 'access', creationTimestamp: '2026-11-17T20:00:00Z' },
+    ...extra,
+  });
+const cell = (id: string, target: RoleBindingRow) =>
+  roleBindingDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
 
-const roleRef = (kind: string, name: string) => ({ apiGroup: 'rbac.authorization.k8s.io', kind, name });
+const roleRef = (kind: string, name: string) => ({
+  apiGroup: 'rbac.authorization.k8s.io',
+  kind,
+  name,
+});
 const user = (name: string) => ({ kind: 'User', apiGroup: 'rbac.authorization.k8s.io', name });
 const group = (name: string) => ({ kind: 'Group', apiGroup: 'rbac.authorization.k8s.io', name });
 const account = (name: string, namespace: string) => ({ kind: 'ServiceAccount', name, namespace });
@@ -31,8 +41,14 @@ describe('the definition', () => {
     });
   });
 
-  it('lists the columns of the mock\'s default set: the identity, Role, Subjects, Age', () => {
-    expect(roleBindingDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden])).toEqual([
+  it("lists the columns of the mock's default set: the identity, Role, Subjects, Age", () => {
+    expect(
+      roleBindingDefinition.columns.map((column) => [
+        column.id,
+        column.label,
+        column.defaultHidden,
+      ]),
+    ).toEqual([
       ['name', 'Name', false],
       ['role', 'Role', false],
       ['subjects', 'Subjects', false],
@@ -41,16 +57,26 @@ describe('the definition', () => {
   });
 
   it('gives each column the fit, width, alignment and sort of the mock: the role and the subjects take what is left', () => {
-    const by = Object.fromEntries(roleBindingDefinition.columns.map((column) => [column.id, column]));
+    const by = Object.fromEntries(
+      roleBindingDefinition.columns.map((column) => [column.id, column]),
+    );
 
-    expect(by.name).toMatchObject({ fit: 'id', width: 160, align: 'left', sort: 'text', required: true });
+    expect(by.name).toMatchObject({
+      fit: 'id',
+      width: 160,
+      align: 'left',
+      sort: 'text',
+      required: true,
+    });
     expect(by.role).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
     expect(by.subjects).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
   it('has one field for each column, in the same order', () => {
-    expect(roleBindingDefinition.fields.map((field) => field.id)).toEqual(roleBindingDefinition.columns.map((column) => column.id));
+    expect(roleBindingDefinition.fields.map((field) => field.id)).toEqual(
+      roleBindingDefinition.columns.map((column) => column.id),
+    );
   });
 
   it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
@@ -59,16 +85,19 @@ describe('the definition', () => {
     expect(roleBindingDefinition.list.identity.tail(binding({}))).toBe(0);
   });
 
-  it('sorts by name, first, and puts the namespace under it', () => {
+  it('sorts by name first', () => {
     expect(roleBindingDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
-    expect(roleBindingDefinition.list.identity.second(binding({}))).toBe('access');
-    expect(roleBindingDefinition.list.identity.second(row({ metadata: { name: 'odd' } }))).toBeNull();
   });
 });
 
 describe('the row: the role it binds and the subjects it binds it to', () => {
   it('holds the kind and name of the role, and the name of each subject, in order', () => {
-    expect(binding({ roleRef: roleRef('Role', 'pod-reader'), subjects: [user('alice'), group('devs'), account('builder', 'access')] })).toMatchObject({
+    expect(
+      binding({
+        roleRef: roleRef('Role', 'pod-reader'),
+        subjects: [user('alice'), group('devs'), account('builder', 'access')],
+      }),
+    ).toMatchObject({
       name: 'read-pods',
       namespace: 'access',
       role: { kind: 'Role', name: 'pod-reader' },
@@ -77,11 +106,16 @@ describe('the row: the role it binds and the subjects it binds it to', () => {
   });
 
   it('names each subject once, at its first appearance: a User and a ServiceAccount of the same name, or the same account of two namespaces, are one name', () => {
-    expect(binding({ subjects: [user('ci'), account('ci', 'a'), account('ci', 'b'), group('devs')] }).subjects).toEqual(['ci', 'devs']);
+    expect(
+      binding({ subjects: [user('ci'), account('ci', 'a'), account('ci', 'b'), group('devs')] })
+        .subjects,
+    ).toEqual(['ci', 'devs']);
   });
 
   it('skips a subject with no name, and keeps the others', () => {
-    expect(binding({ subjects: [{ kind: 'User' }, 'odd', null, user('alice')] }).subjects).toEqual(['alice']);
+    expect(binding({ subjects: [{ kind: 'User' }, 'odd', null, user('alice')] }).subjects).toEqual([
+      'alice',
+    ]);
   });
 
   it('has no subjects for a binding without any: the API sends null, or nothing', () => {
@@ -100,12 +134,23 @@ describe('the row: the role it binds and the subjects it binds it to', () => {
 
   it('says nothing of the role and the subjects for a body that is not an object', () => {
     for (const body of ['not an object', null, 7, ['a']]) {
-      expect(row(body), JSON.stringify(body)).toMatchObject({ name: '', namespace: '', role: undefined, subjects: undefined, createdAt: undefined });
+      expect(row(body), JSON.stringify(body)).toMatchObject({
+        name: '',
+        namespace: '',
+        role: undefined,
+        subjects: undefined,
+        createdAt: undefined,
+      });
     }
   });
 
   it('searches the name, the namespace, the role as Kind/name and the subjects', () => {
-    const text = roleBindingSearchText(binding({ roleRef: roleRef('ClusterRole', 'view'), subjects: [group('devs'), account('builder', 'access')] }));
+    const text = roleBindingSearchText(
+      binding({
+        roleRef: roleRef('ClusterRole', 'view'),
+        subjects: [group('devs'), account('builder', 'access')],
+      }),
+    );
     expect(text).toContain('read-pods');
     expect(text).toContain('access');
     expect(text).toContain('clusterrole/view');
@@ -116,39 +161,84 @@ describe('the row: the role it binds and the subjects it binds it to', () => {
 
 describe('the cells', () => {
   it('draws the name of a Role, which a RoleBinding implies, with Kind/name in the tip', () => {
-    expect(cell('role', binding({ roleRef: roleRef('Role', 'pod-reader') }))).toEqual({ kind: 'text', text: 'pod-reader', tip: 'Role/pod-reader' });
+    expect(cell('role', binding({ roleRef: roleRef('Role', 'pod-reader') }))).toEqual({
+      kind: 'text',
+      text: 'pod-reader',
+      tip: 'Role/pod-reader',
+    });
   });
 
   it('draws a ClusterRole whole, with no tip: a RoleBinding does not imply it', () => {
-    expect(cell('role', binding({ roleRef: roleRef('ClusterRole', 'view') }))).toEqual({ kind: 'text', text: 'ClusterRole/view' });
+    expect(cell('role', binding({ roleRef: roleRef('ClusterRole', 'view') }))).toEqual({
+      kind: 'text',
+      text: 'ClusterRole/view',
+    });
   });
 
   it('draws a dash that says why for a binding that names no role', () => {
-    expect(cell('role', binding({}))).toEqual({ kind: 'none', reason: 'The binding names no role.' });
+    expect(cell('role', binding({}))).toEqual({
+      kind: 'none',
+      reason: 'The binding names no role.',
+    });
     expect(cell('role', row('not an object')).kind).toBe('none');
   });
 
   it('draws the first two subjects and the number of the rest, with every name in the tip', () => {
-    expect(cell('subjects', binding({ subjects: [user('alice'), group('devs'), account('builder', 'access')] }))).toEqual({ kind: 'text', text: 'alice, devs +1', tip: 'alice, devs, builder' });
-    expect(cell('subjects', binding({ subjects: [user('alice'), group('devs')] }))).toEqual({ kind: 'text', text: 'alice, devs' });
-    expect(cell('subjects', binding({ subjects: [account('builder', 'access')] }))).toEqual({ kind: 'text', text: 'builder' });
+    expect(
+      cell(
+        'subjects',
+        binding({ subjects: [user('alice'), group('devs'), account('builder', 'access')] }),
+      ),
+    ).toEqual({ kind: 'text', text: 'alice, devs +1', tip: 'alice, devs, builder' });
+    expect(cell('subjects', binding({ subjects: [user('alice'), group('devs')] }))).toEqual({
+      kind: 'text',
+      text: 'alice, devs',
+    });
+    expect(cell('subjects', binding({ subjects: [account('builder', 'access')] }))).toEqual({
+      kind: 'text',
+      text: 'builder',
+    });
   });
 
   it('draws a dash that says why for a binding with no subjects, and for subjects that could not be read', () => {
-    expect(cell('subjects', binding({ subjects: null }))).toEqual({ kind: 'none', reason: 'The binding has no subjects.' });
-    expect(cell('subjects', binding({ subjects: 'alice' }))).toEqual({ kind: 'none', reason: 'The binding\'s subjects could not be read.' });
+    expect(cell('subjects', binding({ subjects: null }))).toEqual({
+      kind: 'none',
+      reason: 'The binding has no subjects.',
+    });
+    expect(cell('subjects', binding({ subjects: 'alice' }))).toEqual({
+      kind: 'none',
+      reason: "The binding's subjects could not be read.",
+    });
     expect(cell('subjects', row('not an object')).kind).toBe('none');
   });
 
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
-    expect(cell('age', binding({}))).toEqual({ kind: 'age', createdAt: Date.UTC(2026, 10, 17, 20, 0, 0), text: '2d', long: '2026-11-17 20:00 UTC · 2 days ago' });
-    expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({ kind: 'none', reason: 'The RoleBinding has no creation time.' });
+    expect(cell('age', binding({}))).toEqual({
+      kind: 'age',
+      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
+      text: '2d',
+      long: '2026-11-17 20:00 UTC · 2 days ago',
+    });
+    expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
+      kind: 'none',
+      reason: 'The RoleBinding has no creation time.',
+    });
   });
 
-  it('sorts by the role as Kind/name and by the subjects\' names, with a missing value last', () => {
-    const sortOf = (id: string, target: RoleBindingRow) => roleBindingDefinition.fields.find((field) => field.id === id)!.sortValue(target);
-    const full = binding({ roleRef: roleRef('Role', 'pod-reader'), subjects: [user('alice'), group('devs'), account('builder', 'access')] });
-    expect([sortOf('role', full), sortOf('subjects', full)]).toEqual(['Role/pod-reader', 'alice, devs, builder']);
-    expect([sortOf('role', binding({})), sortOf('subjects', binding({ subjects: 'x' }))]).toEqual([undefined, undefined]);
+  it("sorts by the role as Kind/name and by the subjects' names, with a missing value last", () => {
+    const sortOf = (id: string, target: RoleBindingRow) =>
+      roleBindingDefinition.fields.find((field) => field.id === id)!.sortValue(target);
+    const full = binding({
+      roleRef: roleRef('Role', 'pod-reader'),
+      subjects: [user('alice'), group('devs'), account('builder', 'access')],
+    });
+    expect([sortOf('role', full), sortOf('subjects', full)]).toEqual([
+      'Role/pod-reader',
+      'alice, devs, builder',
+    ]);
+    expect([sortOf('role', binding({})), sortOf('subjects', binding({ subjects: 'x' }))]).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });

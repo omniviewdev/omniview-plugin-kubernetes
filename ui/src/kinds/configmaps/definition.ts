@@ -10,12 +10,13 @@ import { configMapRow, configMapRows, configMapSearchText, type ConfigMapRow } f
 
 const identity = { group: '', version: 'v1', resource: 'configmaps' } as const;
 
-const UNREADABLE = 'The ConfigMap\'s keys could not be read.';
+const UNREADABLE = "The ConfigMap's keys could not be read.";
 
 export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   identity,
   type: typeOf(identity),
   kind: 'ConfigMap',
+  namespaced: true,
   nouns: { one: 'ConfigMap', other: 'ConfigMaps' },
   page: 'configmaps',
   tile: { icon: 'file-cog', tone: 'blue' },
@@ -29,17 +30,44 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   ],
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
-    identity: { second: (row) => (row.namespace === '' ? null : row.namespace), tail: () => 0 },
+    identity: { tail: () => 0 },
     quickFilters: [],
   },
   fields: [
-    { id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) },
-    { id: 'keys', sortValue: (row) => row.keys, display: ({ keys }) => countCell(keys, UNREADABLE) },
+    {
+      id: 'name',
+      sortValue: (row) => row.name,
+      display: (row) => ({ kind: 'text', text: row.name }),
+    },
+    {
+      id: 'keys',
+      sortValue: (row) => row.keys,
+      display: ({ keys }) => countCell(keys, UNREADABLE),
+    },
     // The first three names and the number of the rest, as the mock's `listText` with `max: 3`; the whole list is the tip.
-    { id: 'names', sortValue: (row) => row.names?.join(', '), display: ({ names }) => namesCell(names, 3, names === undefined ? UNREADABLE : 'The ConfigMap holds no keys.') },
-    { id: 'size', sortValue: (row) => row.size, display: ({ size }) => textCell(size === undefined ? undefined : bytesText(size), UNREADABLE) },
-    { id: 'age', sortValue: (row) => row.createdAt, display: ({ createdAt }, now) => ageCell(createdAt, now, 'The ConfigMap has no creation time.') },
+    {
+      id: 'names',
+      sortValue: (row) => row.names?.join(', '),
+      display: ({ names }) =>
+        namesCell(names, 3, names === undefined ? UNREADABLE : 'The ConfigMap holds no keys.'),
+    },
+    {
+      id: 'size',
+      sortValue: (row) => row.size,
+      display: ({ size }) => textCell(size === undefined ? undefined : bytesText(size), UNREADABLE),
+    },
+    {
+      id: 'age',
+      sortValue: (row) => row.createdAt,
+      display: ({ createdAt }, now) =>
+        ageCell(createdAt, now, 'The ConfigMap has no creation time.'),
+    },
   ],
   // The page of one ConfigMap (`./detail.ts`), drawn by the generic detail page.
-  detail: { page: 'configmap', identity: ['namespace', 'name'], overview: configMapOverview, commands: configMapCommands },
+  detail: {
+    page: 'configmap',
+    identity: ['namespace', 'name'],
+    overview: configMapOverview,
+    commands: configMapCommands,
+  },
 };
