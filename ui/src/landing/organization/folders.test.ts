@@ -107,15 +107,19 @@ describe('the operations', () => {
     expect(setMember('f2', '', true)(start)).toBe(REFUSED.key);
   });
 
-  it('edits the fields it is given of one folder alone: the name (cleaned), a color and an icon (null: the default), and the members as the ones put in and the ones taken out; what else the folder holds and every other item stay as they were; what changes nothing is the document itself', () => {
+  it('edits the fields it is given of one folder alone: the name (cleaned), a color and an icon (null: the default), and the members as the ones put in and the ones taken out; what else the folder holds (a later build\'s color or icon too) and every other item stay as they were; what changes nothing is the document itself', () => {
     const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 7, 'k2', 'k1'], rules: { mode: 'all' } }, { id: 'f2', name: 'B', members: [] }, { id: 'bad' }] });
     const after = (patch: Patch, from = start) => documentOf(made(editFolder('f1', patch), from));
-    const both = after({ name: ' Pay\u202Ements ', color: 'red', icon: 'shield', add: ['k3', 'k3', 'k1'], remove: ['k2'] });
-    expect(both).toEqual({ version: 1, folders: [{ id: 'f1', name: 'Payments', members: ['k1', 7, 'k1', 'k3'], rules: { mode: 'all' }, color: 'red', icon: 'shield' }, { id: 'f2', name: 'B', members: [] }, { id: 'bad' }] });
+    const both = after({ name: ' Pay\u202Ements ', color: 'red', icon: 'shield', add: ['k3', 'k4', 'k3', 'k1'], remove: ['k2'] });
+    expect(both).toEqual({ version: 1, folders: [{ id: 'f1', name: 'Payments', members: ['k1', 7, 'k1', 'k3', 'k4'], rules: { mode: 'all' }, color: 'red', icon: 'shield' }, { id: 'f2', name: 'B', members: [] }, { id: 'bad' }] });
     expect(after({ remove: ['k1'] })).toMatchObject({ folders: [{ name: 'A', members: [7, 'k2'] }, { members: [] }, { id: 'bad' }] });
     expect(Object.keys((after({ color: null, icon: null }, ready(both)).folders as object[])[0] ?? {})).toEqual(['id', 'name', 'members', 'rules']);
     for (const patch of [{}, { name: 'A' }, { add: ['k1'] }, { remove: ['nope'] }]) {
       expect(editFolder('f1', patch)(start)).toBe(start);
+    }
+    const later = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], color: 'teal', icon: 'rocket' }] });
+    for (const [patch, written] of [[{ name: 'X' }, { name: 'X' }], [{ color: 'red' }, { color: 'red' }], [{ icon: 'globe' }, { icon: 'globe' }]] as const) {
+      expect(after(patch, later)).toEqual({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], color: 'teal', icon: 'rocket', ...written }] });
     }
   });
 
@@ -185,13 +189,14 @@ describe('the limits bind the writer', () => {
     expect(refusal(past, made(setMember('f1', 'a', true), past))).toBeUndefined();
     expect(refusal(past, made(createFolder('more', 'More'), past))).toBe(REFUSED.folders);
 
-    // One cap for all the folders: 1,022 in one and one in another is 1,023; the next reaches the cap, and the one after is refused whichever folder it goes in.
+    // One cap for all the folders: 1,022 in one and one in another is 1,023; the next reaches the cap, and the one after is refused whichever folder it goes in, by whichever operation, and a connection that is in another folder already counts again.
     const near = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: keys(FOLDER_LIMITS.members - 2) }, { id: 'b', name: 'B', members: ['x'] }] });
     const reached = made(setMember('b', 'y', true), near);
     expect(memberships(reached)).toBe(FOLDER_LIMITS.members);
     expect(refusal(near, reached)).toBeUndefined();
     expect(refusal(reached, made(setMember('a', 'more', true), reached))).toBe(REFUSED.members);
     expect(refusal(reached, made(createFolder('c', 'C', 'z'), reached))).toBe(REFUSED.members);
+    expect(refusal(reached, made(editFolder('a', { add: ['x'] }), reached))).toBe(REFUSED.members);
     const over = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: keys(FOLDER_LIMITS.members + 6) }] });
     expect(refusal(over, made(setMember('a', 'k0', false), over))).toBeUndefined();
     expect(refusal(over, made(setMember('a', 'more', true), over))).toBe(REFUSED.members);

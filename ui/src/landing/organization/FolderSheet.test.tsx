@@ -109,10 +109,10 @@ describe('the sheet', () => {
     expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'Prod uction EU', members: ['alpha', 'bravo'], color: 'blue', icon: 'globe', rules: { mode: 'all' } }, PAYMENTS] });
   });
 
-  it('writes only what the person changed, on the folder as it is NOW: a name and a member another window changed meanwhile are kept, with the member and the color of this sheet; the default color and icon go back to none', async () => {
+  it('writes only what the person changed, on the folder as it is NOW: a name and a member another window changed meanwhile are kept, and a member it took out stays out though the draft still holds it, with the member and the color of this sheet; the default color and icon go back to none', async () => {
     const onClose = vi.fn<() => void>();
     const disk = await open(STORED, onClose);
-    await elsewhere(disk, { version: 1, folders: [{ ...STORED.folders[0], name: 'Renamed there', members: ['alpha', 'gone', 'charlie'] }, PAYMENTS] });
+    await elsewhere(disk, { version: 1, folders: [{ ...STORED.folders[0], name: 'Renamed there', members: ['gone', 'charlie'] }, PAYMENTS] });
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'bravo' }));
     fireEvent.click(radio('Cyan'));
@@ -120,7 +120,7 @@ describe('the sheet', () => {
     await vi.waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
-    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...STORED.folders[0], name: 'Renamed there', members: ['alpha', 'gone', 'charlie', 'bravo'], color: 'cyan' }, PAYMENTS] });
+    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...STORED.folders[0], name: 'Renamed there', members: ['gone', 'charlie', 'bravo'], color: 'cyan' }, PAYMENTS] });
 
     cleanup();
     const plain = await open();
