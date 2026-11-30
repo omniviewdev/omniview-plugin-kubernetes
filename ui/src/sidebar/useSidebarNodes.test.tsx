@@ -417,6 +417,10 @@ describe('useSidebarNodes: on a page of the landing', () => {
     rerender(context([], undefined, 'kubernetes', 'connections', { folder: 'f1', platform: 'EKS' }, host.connections));
     expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
     expect(result.current?.slice(1, 4).map((node) => node.params)).toEqual([{ platform: 'EKS' }, { state: 'connected', platform: 'EKS' }, { state: 'attention', platform: 'EKS' }]);
+
+    // At a state with a platform chosen, the folder's entry leaves the state and keeps the platform.
+    rerender(context([], undefined, 'kubernetes', 'connections', { state: 'connected', platform: 'EKS' }, host.connections));
+    expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
   });
 
   it('reads what the person pinned, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {

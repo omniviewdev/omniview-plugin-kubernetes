@@ -156,10 +156,10 @@ describe('the operations', () => {
 
   it('puts a connection in a folder after its members, or takes every copy of it out, changing that folder alone; it does nothing where it is so already and refuses a folder it does not read (not there, or failed admission) and a key a writer may not write', () => {
     const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 7, 'k2', 'k1'] }, { id: 'f2', name: 'B', members: [] }, { id: 'bad', name: 'Bad' }] });
-    const members = (next: OrganizationV1) => (next.stored as ReadonlyArray<{ members?: unknown[] }>).map((folder) => folder.members);
-    expect(members(made(setMember('f1', 'k3', true), start))).toEqual([['k1', 7, 'k2', 'k1', 'k3'], [], undefined]);
-    expect(members(made(setMember('f1', 'k1', false), start))).toEqual([[7, 'k2'], [], undefined]);
-    expect(members(made(setMember('f2', 'k9', true), start))).toEqual([['k1', 7, 'k2', 'k1'], ['k9'], undefined]);
+    const after = (operation: Operation) => documentOf(made(operation, start));
+    expect(after(setMember('f1', 'k3', true))).toMatchObject({ folders: [{ members: ['k1', 7, 'k2', 'k1', 'k3'] }, { members: [] }, { id: 'bad' }] });
+    expect(after(setMember('f1', 'k1', false))).toMatchObject({ folders: [{ members: [7, 'k2'] }, { members: [] }, { id: 'bad' }] });
+    expect(after(setMember('f2', 'k9', true))).toMatchObject({ folders: [{ members: ['k1', 7, 'k2', 'k1'] }, { members: ['k9'] }, { id: 'bad' }] });
     expect(setMember('f1', 'k2', true)(start)).toBe(start);
     expect(setMember('f2', 'k2', false)(start)).toBe(start);
     for (const id of ['nope', 'bad']) {
@@ -235,6 +235,7 @@ describe('the limits bind the writer', () => {
 
   it('refuses a folder past 32 and a connection past 1,024 in one folder, and allows the one that reaches each; past a limit already (another tool took it there) what grows neither is allowed, so a pin or a membership elsewhere still works', () => {
     const folders = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `f${String(index)}`, name: `Folder ${String(index)}`, members: [] }));
+    expect([LIMITS.folders, LIMITS.members]).toEqual([32, 1_024]);
     const almost = ready({ version: 1, folders: folders(LIMITS.folders - 1) });
     const full = made(createFolder('last', 'Last'), almost);
     expect(refusal(almost, full)).toBeUndefined();

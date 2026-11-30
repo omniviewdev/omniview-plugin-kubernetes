@@ -1275,7 +1275,7 @@ describe('the person\'s folders', () => {
     return screen.getAllByRole('menuitemcheckbox').map((entry) => [entry.textContent, entry.getAttribute('aria-checked')]);
   };
 
-  it('creates a folder from "Create folder…" in the header\'s overflow of both pages: Create waits for a name, the name is written as it is cleaned, and a name another folder has, whatever its case, is refused in the dialog', async () => {
+  it('creates a folder from "Create folder…" in the header\'s overflow of both pages: the name field has the focus and Create waits for a name, the name is written as it is cleaned, one folder is made though Enter is pressed twice, each with an id of its own, and a name another folder has, whatever its case, is refused in the dialog', async () => {
     const disk = hostHolds();
     mount(Home, three());
     await settle();
@@ -1291,9 +1291,22 @@ describe('the person\'s folders', () => {
     await settle();
     overflow('Connections');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Create folder…' }));
+    const field = within(dialog('Create folder')).getByRole('textbox', { name: 'Name' });
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute('maxlength', '80');
+    expect(within(dialog('Create folder')).queryByRole('button', { name: 'Copy saved data' })).toBeNull();
     await create('PAYMENTS TEAM');
     expect(within(dialog('Create folder')).getByRole('alert')).toHaveTextContent(REFUSED.duplicate);
     expect(disk.writes()).toBe(1);
+
+    fireEvent.change(field, { target: { value: 'Staging' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await settle();
+    expect(disk.writes()).toBe(2);
+    const ids = [...JSON.stringify(disk.stored()).matchAll(/"id":"([0-9a-f]{24})"/g)].map(([, id]) => id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
   });
 
   it('has a Folders submenu in the row menu after Pin: a checkbox for each folder, checked where the connection is in it, that puts it in or takes it out by one change of that folder alone; an item for what cannot be read; and New folder…, which makes a folder holding this connection in one write', async () => {
@@ -1339,7 +1352,10 @@ describe('the person\'s folders', () => {
   });
 
   it('offers "Reset organization…" in the overflow only while what is saved cannot be read (a later version, or not the shape of this version): the dialog offers to copy the document, and Reset swaps an empty one over the revision it showed, after which the folders work; what another window saved meanwhile is not lost', async () => {
-    const disk = hostHolds({ version: 1, pins: [] });
+    const disk = diskOf({ version: 1, pins: [] });
+    const mine = disk.window();
+    const swap = vi.spyOn(mine, 'swap');
+    world.data = mine;
     mount(Home, three());
     await settle();
     expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…']);
@@ -1351,6 +1367,8 @@ describe('the person\'s folders', () => {
       const later = { version: 2, pins: ['a'], folders: [{ id: 'f' }] };
       disk.plant(later);
       await settle();
+      expect(item('alpha', 'Folders')).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', 'true'], ['Reset organization…', null]]);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Reset organization…' }));
       fireEvent.click(within(dialog('Reset organization')).getByRole('button', { name: 'Copy saved data' }));
@@ -1374,10 +1392,13 @@ describe('the person\'s folders', () => {
       await settle();
       expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset organization…']);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Reset organization…' }));
-      fireEvent.click(within(dialog('Reset organization')).getByRole('button', { name: 'Reset' }));
+      const reset = within(dialog('Reset organization')).getByRole('button', { name: 'Reset' });
+      fireEvent.click(reset);
+      fireEvent.click(reset);
       await settle();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(disk.stored()).toEqual({ version: 1, pins: [] });
+      expect(swap).toHaveBeenCalledTimes(2);
       expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', null]]);
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard');
