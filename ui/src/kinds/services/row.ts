@@ -19,8 +19,14 @@ export type ServiceRow = KindRow & {
  */
 export const portText = ({ port, nodePort, protocol }: ServicePort): string => `${port ?? '*'}${nodePort === undefined ? '' : `:${nodePort}`}/${protocol ?? 'TCP'}`;
 
-// The Services' rows: one per record object, computed once (`../rows.ts`). A Service with no spec says nothing of its type, address or ports: the list shows dashes. An empty list of ports is none.
-export const { row: serviceRow, rows: serviceRows, searchText: serviceSearchText } = rowModel(
+// The Services' rows: one per record object, computed once (`../rows.ts`). A Service with no spec says nothing of its type, address or ports: the list shows dashes. An empty list of ports is none. A row keeps its record
+// (`serviceRecord`): the key a row's menu names the Service's page by is the object's uid (`../list.tsx`, `rowDetail`).
+export const {
+  row: serviceRow,
+  rows: serviceRows,
+  searchText: serviceSearchText,
+  record: serviceRecord,
+} = rowModel(
   (host): ServiceRow => {
     const service = serviceObject(host);
     const { spec } = service;
@@ -32,4 +38,5 @@ export const { row: serviceRow, rows: serviceRows, searchText: serviceSearchText
     };
   },
   (row) => [row.name, row.namespace, row.type, row.clusterIP, ...(row.ports ?? [])],
+  true,
 );

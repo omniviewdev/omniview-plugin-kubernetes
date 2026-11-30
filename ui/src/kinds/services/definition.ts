@@ -1,9 +1,17 @@
+import { serviceTabs } from '@omniviewdev/kubernetes-extension-points';
+
 import { servicePlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 
 import { serviceCommands, serviceOverview } from './detail';
-import { serviceRow, serviceRows, serviceSearchText, type ServiceRow } from './row';
+import {
+  serviceRecord,
+  serviceRow,
+  serviceRows,
+  serviceSearchText,
+  type ServiceRow,
+} from './row';
 
 // The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, Ports and Age. The wide set (External IP) and the
 // Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them, and so does the Type facet. A Service has no lifecycle state, so it shows none (no invented status), and the mock
@@ -19,7 +27,12 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
   nouns: { one: 'Service', other: 'Services' },
   page: 'services',
   tile: { icon: 'waypoints', tone: 'blue' },
-  model: { row: serviceRow, rows: serviceRows, searchText: serviceSearchText },
+  model: {
+    row: serviceRow,
+    rows: serviceRows,
+    searchText: serviceSearchText,
+    record: serviceRecord,
+  },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // The mock declares 110 px for the type (`LoadBalancer` and `ExternalName` are its longest words) and 113 px for an address.
@@ -61,12 +74,13 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Service has no creation time.'),
     },
   ],
-  // The page of one Service (`./detail.ts`), drawn by the generic detail page.
+  // The page of one Service (`./detail.ts`), drawn by the generic detail page. It places the tabs of `service-tabs` and says so ahead of its data (`tabPoints`), which is also what lets a row's menu open one of them.
   detail: {
     page: 'service',
     identity: ['namespace', 'name'],
     overview: serviceOverview,
     commands: serviceCommands,
     placeExtensions: servicePlacement,
+    tabPoints: [serviceTabs.id],
   },
 };

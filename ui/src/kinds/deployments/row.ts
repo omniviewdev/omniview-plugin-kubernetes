@@ -16,8 +16,14 @@ export type DeploymentRow = KindRow & {
 };
 
 // The Deployments' rows: one per record object, computed once (`../rows.ts`). A Deployment that does not say how many replicas it wants, or has no status, says nothing of its counts: the
-// list shows dashes, and no state word is made up for it. With both, a count the status leaves out is the API's zero, as kubectl prints it.
-export const { row: deploymentRow, rows: deploymentRows, searchText: deploymentSearchText } = rowModel(
+// list shows dashes, and no state word is made up for it. With both, a count the status leaves out is the API's zero, as kubectl prints it. A row keeps its record (`deploymentRecord`): the key a row's menu names the
+// Deployment's page by is the object's uid (`../list.tsx`, `rowDetail`).
+export const {
+  row: deploymentRow,
+  rows: deploymentRows,
+  searchText: deploymentSearchText,
+  record: deploymentRecord,
+} = rowModel(
   (host): DeploymentRow => {
     const deployment = deploymentObject(host);
     const identity = identityOf(host, deployment, false);
@@ -36,4 +42,5 @@ export const { row: deploymentRow, rows: deploymentRows, searchText: deploymentS
     };
   },
   (row) => [row.name, row.namespace, row.ready === undefined ? undefined : `${row.ready.ready}/${row.ready.total}`, row.status?.word, row.updated?.toString()],
+  true,
 );

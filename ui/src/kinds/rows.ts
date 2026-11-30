@@ -16,9 +16,16 @@ export function identityOf(host: HostRecord, object: { readonly metadata?: Objec
 /**
  * A kind's row model. Rows are derived once per record OBJECT, never in render: the source view keeps every unchanged record as the same object, so a live update derives only the records
  * that changed (18 µs a Pod, plan 2.2), and an unchanged array of records gives the same array of rows. `searchParts` are what a person can read in a row; the text of a row is built once.
+ * A kind that adds to a row's menu or opens a row's own page (`list.rowOutlet`, `detail.tabPoints`) asks to keep the record a row came from (`keepRecord`), because what it publishes of the object
+ * is the object's, not the list's: `record` answers it, and only for a row this model made. Every other kind pays nothing for it.
  */
-export function rowModel<TRow extends KindRow>(decode: (host: HostRecord) => TRow, searchParts: (row: TRow) => ReadonlyArray<string | undefined>): RowModel<TRow> {
+export function rowModel<TRow extends KindRow>(
+  decode: (host: HostRecord) => TRow,
+  searchParts: (row: TRow) => ReadonlyArray<string | undefined>,
+  keepRecord = false,
+): Required<RowModel<TRow>> {
   const rowOf = new WeakMap<HostRecord, TRow>();
+  const recordOf = new WeakMap<TRow, HostRecord>();
   const rowsOf = new WeakMap<readonly HostRecord[], readonly TRow[]>();
   const searchOf = new WeakMap<TRow, string>();
 
@@ -27,6 +34,9 @@ export function rowModel<TRow extends KindRow>(decode: (host: HostRecord) => TRo
     if (found === undefined) {
       found = decode(host);
       rowOf.set(host, found);
+      if (keepRecord) {
+        recordOf.set(found, host);
+      }
     }
 
     return found;
@@ -52,5 +62,6 @@ export function rowModel<TRow extends KindRow>(decode: (host: HostRecord) => TRo
 
       return found;
     },
+    record: (target) => recordOf.get(target),
   };
 }

@@ -53,11 +53,13 @@ function podContainers({ spec, status }: PodObject): PodRow['containers'] {
   return names.length === 0 ? undefined : { text: names.join(', '), tip: details.join('; ') };
 }
 
-// The Pod's rows: one per record object, computed once (`../rows.ts`). The status word is kubectl's STATUS, and its role is the one table's (`../status.ts`).
+// The Pod's rows: one per record object, computed once (`../rows.ts`). The status word is kubectl's STATUS, and its role is the one table's (`../status.ts`). A row keeps the record it came from (`podRecord`): its menu and the
+// page it opens publish the Pod's own facts (`../../extensions/pod.ts`), which the list's row does not hold.
 export const {
   row: podRow,
   rows: podRows,
   searchText: podSearchText,
+  record: podRecord,
 } = rowModel(
   (host): PodRow => {
     const pod = podObject(host);
@@ -86,4 +88,5 @@ export const {
     row.controlledBy,
     row.qos,
   ],
+  true,
 );

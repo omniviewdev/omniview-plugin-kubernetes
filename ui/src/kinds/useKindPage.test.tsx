@@ -22,7 +22,7 @@ type PodsView = kindRows.KindView<PodRow>;
 // connection it starts.
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, useConnections: vi.fn() };
+  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn() };
 });
 vi.mock('./useKindRows', async (importActual) => {
   const actual = await importActual<typeof kindRows>();
@@ -89,6 +89,15 @@ const mount = (connection: string | undefined = undefined, plugin = 'kubernetes'
 
 beforeEach(() => {
   usePods.mockReturnValue(view());
+  // What the connection serves is not known unless a test says so.
+  vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+    supported: false,
+    transportAvailable: false,
+    isLoading: false,
+    error: undefined,
+    snapshot: undefined,
+    refresh: vi.fn(),
+  } as never);
 });
 
 afterEach(() => {
@@ -759,5 +768,26 @@ describe('usePodsPage: a list the user may not read', () => {
     mount('kind-a');
 
     expect(getOpenCounts().get(openKey('kubernetes', 'kind-a', 'k8s:/pods'))).toBeNull();
+  });
+});
+
+describe('usePodsPage: what the rows\' menus need of the connection', () => {
+  const metadata = vi.mocked(runtime.useConnectionMetadata);
+
+  it('has the kind\'s row facts hook read the connection the page reads, once the list is loaded and not before', () => {
+    know('kind-a');
+    usePods.mockReturnValue(view({ state: { kind: 'loading' } }));
+    const { rerender } = mount('kind-a');
+    expect(metadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: false });
+    usePods.mockReturnValue(view({ state: { kind: 'loaded' } }));
+    rerender(context('kind-a'));
+    expect(metadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
+  });
+
+  it('reads no connection fact for a kind that publishes none to its rows', () => {
+    know('kind-a');
+    usePods.mockReturnValue(view());
+    renderHook((props: ContextV1) => listPage(deploymentDefinition).usePage(props), { initialProps: context('kind-a') });
+    expect(metadata).not.toHaveBeenCalled();
   });
 });

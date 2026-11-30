@@ -3,7 +3,9 @@ import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../contract/v1';
+import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
+import { podPlacement } from '../extensions/pod';
 import { deletedTitle } from '../kinds/detail/text';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
@@ -124,6 +126,13 @@ export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV
     [status.kind, view.refreshing, plugin, route, selected, currentRecord, namespace, name],
   );
   const shell = usePodShell(panel?.terminal, shellObject);
+  // What the Pod's connection serves is read only for a Pod that is on screen and read; not known (or not yet) is no fact, so a contributor's condition on it never matches.
+  const capabilities = useCapabilities(plugin, selected, status.kind === 'ready');
+  // The three Pod points are placed for the located, current Pod and for no other state of the page: not while it loads, refreshes, has failed, shows a retained Pod or another route's. The page's scope key is the Pod's uid.
+  const placement = useMemo(
+    () => (shellObject === undefined ? undefined : podPlacement(shellObject, capabilities)),
+    [shellObject, capabilities],
+  );
   const source: DetailSource = {
     state: status,
     // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
@@ -147,6 +156,7 @@ export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV
             }),
             forward,
             shell,
+            ...(placement === undefined ? {} : { placement }),
           })
         : undefined,
     refreshing: view.refreshing,

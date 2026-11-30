@@ -91,7 +91,7 @@ export function podFacts(
     return undefined;
   }
 
-  const value = (key: string) => (Object.hasOwn(labels, key) ? text(labels[key]) : undefined);
+  const value = (key: string) => text(labels[key]);
   // The controller is the owner reference that says it is. An owner that lacks its kind or its name is no owner: half of one is not a fact.
   const controller = ownerReferences.find((reference) => reference.controller === true);
   const ownerKind = text(controller?.kind);
@@ -119,9 +119,7 @@ export function podFacts(
       appPartOf: value(APP_LABELS.appPartOf),
       appManagedBy: value(APP_LABELS.appManagedBy),
       managedBy: value(MANAGED_BY_LABEL),
-      defaultContainer: Object.hasOwn(annotations, DEFAULT_CONTAINER_ANNOTATION)
-        ? text(annotations[DEFAULT_CONTAINER_ANNOTATION])
-        : undefined,
+      defaultContainer: text(annotations[DEFAULT_CONTAINER_ANNOTATION]),
       capabilities: list(capabilities),
     }),
   };

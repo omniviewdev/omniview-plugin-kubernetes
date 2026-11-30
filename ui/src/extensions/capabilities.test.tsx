@@ -127,6 +127,15 @@ describe('what a row\'s menu reads', () => {
     expect(capabilitiesOf('west')).toBeUndefined();
   });
 
+  it('prefers what one page of the connection knows to what another does not know yet', () => {
+    const unknown = page('west', {} as Entries, { snapshot: undefined });
+    const known = page('west', current('argo'));
+    expect(capabilitiesOf('west')).toEqual(['argo']);
+    known.unmount();
+    expect(capabilitiesOf('west')).toBeUndefined();
+    unknown.unmount();
+  });
+
   it('follows the page: not known after it is known says nothing, and another connection moves it', () => {
     const mounted = page('west', current('argo'));
     expect(capabilitiesOf('west')).toEqual(['argo']);

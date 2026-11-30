@@ -1,4 +1,4 @@
-import { terminalActions } from '@omniviewdev/kubernetes-extension-points';
+import { podActions, terminalActions } from '@omniviewdev/kubernetes-extension-points';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import { usePodTerminalMenu } from './menu';
 vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
   ...(await load<typeof runtime>()),
   extensionRootOf: vi.fn(),
+  useConnectionMetadata: vi.fn(),
 }));
 vi.mock('../../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
 
@@ -117,6 +118,15 @@ function source(record: runtime.HostRecord | undefined, retained?: runtime.HostR
 }
 beforeEach(() => {
   open.mockReset().mockResolvedValue(undefined);
+  // What the connection serves is not known here: the Pod facts have no capabilities.
+  vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+    supported: false,
+    transportAvailable: false,
+    isLoading: false,
+    error: undefined,
+    snapshot: undefined,
+    refresh: vi.fn(),
+  } as never);
   vi.mocked(runtime.extensionRootOf).mockImplementation((record) =>
     observed.has(record) ? root : undefined,
   );
@@ -160,12 +170,48 @@ describe('Kubernetes session menu: the hit native shell, not the foreground page
     expect(result.current).toBeUndefined();
   });
 
-  it('does not start a Pod read for the tab strip, another page, an absent selector, or an ambiguous envelope', () => {
+  it('gives the tab of the session the menu of the Pod, with the facts of its Pod, and the screen the terminal\'s own: one verification, two points', () => {
+    const current = pod();
+    observed.add(current);
+    vi.mocked(useKindObject).mockReturnValue(source(current));
+    const tab = { ...origin(), surface: 'session-tab' as const };
+    const { result, rerender } = renderHook(usePodTerminalMenu, { initialProps: tab });
+    expect(result.current).toEqual({
+      extensionScopeKey: 'first',
+      extensionRoot: root,
+      outlet: {
+        point: podActions.id,
+        context: {
+          name: 'api',
+          namespace: 'shop',
+          uid: 'first',
+          phase: 'Running',
+          status: 'Running',
+          containers: ['app'],
+          restarts: 0,
+          labelKeys: ['extensions.omniview.dev/managed-by', 'private'],
+          managedBy: 'operator',
+        },
+      },
+    });
+    expect(JSON.stringify(result.current)).not.toContain('not disclosed');
+    rerender(origin());
+    expect(result.current?.outlet.point).toBe(terminalActions.id);
+    // The tab has no menu for a Pod that is not the session's own live container either.
+    for (const other of [pod({ uid: 'new' }), pod({ containers: [{ ...app, containerRestart: '1' }] })]) {
+      observed.add(other);
+      vi.mocked(useKindObject).mockReturnValue(source(other));
+      rerender(tab);
+      expect(result.current).toBeUndefined();
+    }
+  });
+
+  it('does not start a Pod read for another page, an absent selector, or an ambiguous envelope', () => {
     vi.mocked(useKindObject).mockReturnValue(source(undefined));
     const valid = origin();
     const { result, rerender } = renderHook(usePodTerminalMenu, { initialProps: valid });
     for (const invalid of [
-      { ...valid, surface: 'session-tab' as const },
+      { ...valid, surface: 'terminal-menu' as unknown as 'session-tab' },
       { ...valid, connection: '' },
       { ...valid, extensionScopeKey: '' },
       { ...valid, route: { page: 'deployment', params: valid.route.params } },

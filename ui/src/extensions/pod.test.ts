@@ -149,6 +149,10 @@ describe('podFacts', () => {
     expect(
       facts(changed('spec', { containers: named(1, () => 'x'.repeat(257)) })),
     ).not.toHaveProperty('containers');
+    // A container that has no name is a name the Pod does not hold: the list is not said whole, so it is not said.
+    expect(
+      facts(changed('spec', { containers: [{ name: 'web' }, {}] })),
+    ).not.toHaveProperty('containers');
     // The rest of the Pod is still published: one list that cannot be said whole costs that fact and no other.
     expect(facts(changed('spec', { containers: named(65) }))?.node).toBe('node-a');
   });
@@ -223,6 +227,15 @@ describe('podFacts', () => {
       }),
     );
     expect(unreported).not.toHaveProperty('restarts');
+    // A count that is not a whole number of at least zero is not a count.
+    for (const restartCount of [-1, 1.5, 2 ** 53]) {
+      const odd = facts(
+        changed('status', {
+          containerStatuses: [{ name: 'web', restartCount, state: { running: {} } }],
+        }),
+      );
+      expect(odd, String(restartCount)).not.toHaveProperty('restarts');
+    }
   });
 
   it('has no facts for a Pod that cannot say who it is: a name, a namespace and a uid, all text', () => {

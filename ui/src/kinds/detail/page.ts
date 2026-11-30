@@ -19,6 +19,8 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
       // The list the object is read from: the crumb above it, and the sidebar entry that stays selected while the object is open.
       list: { page: kind.page, label: kind.nouns.other },
       tabs: [{ id: 'overview', label: 'Overview' }],
+      // The tab points the page places, stated ahead of its data, so that a row's menu is offered a tab of this page only for one of them.
+      ...(kind.detail.tabPoints === undefined ? {} : { tabPoints: kind.detail.tabPoints }),
     },
     usePage: (context) => useKindDetailPage(kind, context, resolve),
   };
