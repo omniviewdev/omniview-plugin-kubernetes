@@ -1,4 +1,5 @@
 import {
+  clusterOverview,
   connectionActions,
   deploymentActions,
   deploymentTabs,
@@ -25,5 +26,6 @@ export default definePlugin({
     deploymentActions,
     serviceActions,
     connectionActions,
+    clusterOverview,
   ],
 });

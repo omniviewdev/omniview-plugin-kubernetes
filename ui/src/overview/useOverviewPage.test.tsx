@@ -547,6 +547,57 @@ describe('what the page says of a cluster', () => {
   });
 });
 
+// What the page gives the cards of other plugins (`kubernetes/cluster-overview`): the connection it reads as the page's scope key, and the one card point with the facts of the cluster. The facts are the current ones, and each is absent when it is not known.
+describe('what the page gives the cards of other plugins', () => {
+  const cards = (page: DetailPageViewV1) => overview(page).outlets;
+  const LABELS = { 'cloud.region': 'eu-west-1', 'kubernetes.server': 'https://10.1.2.3:6443', 'kubeconfig.user': 'planted-user', 'cloud.account.id': '123456789012' };
+
+  it('places the cluster card for the connection it reads, with the current facts of the cluster and the count of its Nodes once the whole of them is here: the connection is the scope key, and nothing the connection does not publish is in the facts', () => {
+    fake.set({ connections: [{ id: 'kind-a', name: 'prod', labels: LABELS }] });
+    const { result } = mount();
+
+    // Nothing is known yet: the card is placed with no fact, so that a card that merely asks for one runs and says it is not known.
+    expect(result.current.source.view?.extensionScopeKey).toBe('kind-a');
+    expect(cards(result.current)).toEqual([{ point: 'cluster-overview', context: { region: 'eu-west-1' } }]);
+
+    facts({ ...FACTS, 'kubernetes.capabilities': current('argo,metrics') });
+    expect(cards(result.current)).toEqual([{ point: 'cluster-overview', context: { region: 'eu-west-1', kubernetesVersion: 'v1.31.4-eks-aeac579', clusterCapabilities: ['argo', 'metrics'] } }]);
+
+    answer(TROUBLE);
+    expect(cards(result.current)).toEqual([
+      { point: 'cluster-overview', context: { region: 'eu-west-1', kubernetesVersion: 'v1.31.4-eks-aeac579', clusterCapabilities: ['argo', 'metrics'], nodeCount: 3 } },
+    ]);
+    expect(JSON.stringify(cards(result.current))).not.toMatch(/10\.1\.2\.3|planted-user|123456789012|ABC\.gr7|prod/);
+  });
+
+  it('leaves out what is not known or not current: the facts of a cluster whose watch is down are the last known and not known to hold, and the count of Nodes is not known while only a first page is here, when the read failed or when the user may not list them', () => {
+    fake.set({ connections: [{ id: 'kind-a', name: 'prod', labels: LABELS }] });
+    const { result } = mount();
+    facts({ ...FACTS, 'kubernetes.capabilities': current('argo') }, { active: false });
+    answer(TROUBLE);
+    expect(cards(result.current)?.[0]?.context).toEqual({ region: 'eu-west-1', nodeCount: 3 });
+
+    // A first page says how many Nodes the cluster holds only as a figure, which is not the whole count.
+    cleanup();
+    fake.reset(KINDS);
+    const first = mount();
+    facts();
+    act(() => {
+      for (const read of fake.pending((candidate) => !candidate.collection)) {
+        fake.answer(read, { records: TROUBLE[read.type] ?? [], count: { kind: 'exact', value: '3' } });
+      }
+    });
+    expect(cards(first.result.current)?.[0]?.context).not.toHaveProperty('nodeCount');
+
+    cleanup();
+    fake.reset(KINDS);
+    const refused = mount();
+    facts();
+    fail(nodeDefinition.type, FORBIDDEN);
+    expect(cards(refused.result.current)?.[0]?.context).not.toHaveProperty('nodeCount');
+  });
+});
+
 // What the runtime does with a refresh that fails: its query keeps the data of the last good read and says the failure beside it (`useResources`), so a page that is open when its control plane stops answering still holds
 // every row it had, each kind with a failure beside it. Those rows are what was last seen and never what is: the page says so, and says nothing is checked that was not read.
 describe('a cluster that stops answering under the open page', () => {

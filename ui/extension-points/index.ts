@@ -318,3 +318,30 @@ export const connectionActions = definePoint(
   defineProtocol('kubernetes/connection-menu@1', { kind: 'menu', ...connectionFacts }),
   { label: 'Connection actions', placement: 'context-menu' },
 );
+
+/** The facts of a card in the Overview of a connected cluster. Every one is optional: a connected cluster has no fact that is always known (its facts arrive after it starts, its kubeconfig states a cloud's name for it only for some clouds, and the Nodes are counted by a read that can fail). */
+const clusterOverviewFacts = {
+  fields: {
+    ...clusterFacts,
+    /** How many Nodes the cluster has, when the Overview has the WHOLE count without asking again: its own read of the Nodes is complete, answered and not failed. A whole number, `0` included (a count). Absent while that read is on its way, partial (a first page, an estimate), refused (the user may not list the Nodes) or failed. */
+    nodeCount: 'number',
+  },
+  optional: ['clusterName', 'provider', 'region', 'kubernetesVersion', 'nodeCount', 'clusterCapabilities'],
+} as const;
+
+/**
+ * A card in the Overview of a connected cluster, after the plugin's own sections (Needs attention, Workloads, Cluster), with what its connection says of the cluster (`clusterFacts`, and `nodeCount`). It is placed for the page of a connection that is connected, once the page is ready and
+ * not refreshing, and its scope key is the connection. The facts are the CURRENT ones: a value that the cluster said when it was last observed is not known to hold on a connected cluster, so it is absent (the labels of the kubeconfig state `clusterName`, `provider` and `region` for some
+ * clouds, and need no observation). A fact that is not known is a key that is not there: a card that TESTS one (a condition on it) is not drawn for a cluster that lacks it, and a card that merely REQUESTS it runs, with the key absent from its input. At most four cards of all contributors
+ * are drawn. **It is a passive channel:** the card of every installed contributor runs on every view of the Overview, with the facts it asks for (all six, if it asks) and with no click.
+ */
+export const clusterOverview = definePoint(
+  'kubernetes',
+  'cluster-overview',
+  defineProtocol('kubernetes/cluster-section@1', {
+    kind: 'section',
+    ...clusterOverviewFacts,
+    schema: { label: 'string', value: 'string' },
+  }),
+  { label: 'Cluster overview sections', placement: 'overview-section' },
+);

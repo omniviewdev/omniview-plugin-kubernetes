@@ -5,7 +5,7 @@ import type { ConnectionStateV1, ConnectionV1 } from '../contract/v1';
 import type { MetadataRead } from '../overview/facts';
 
 import { CAPABILITIES_KEY } from './capabilities';
-import { aboutOf, clusterFacts, connectionFacts, connectionMenu, publishableName, stateOf } from './connection';
+import { aboutOf, clusterFacts, clusterOverviewFacts, clusterPlacement, connectionFacts, connectionMenu, nodeCountOf, publishableName, stateOf } from './connection';
 
 // What a connection publishes to the contributors of the points that are about one. The landing exists before any connection is made and a connection's labels come from the user's kubeconfig, so each of these says what is
 // known and what is not (absent, never made up), and that nothing the connection holds but the facts below reaches a contributor.
@@ -216,5 +216,31 @@ describe('what a command chosen in the menu says it was chosen for', () => {
 
   it('is asked for the point of the connection menu with the connection\'s facts', () => {
     expect(connectionMenu(connection('connected'), undefined)).toStrictEqual({ point: 'connection-actions', context: { state: 'connected', name: 'prod' } });
+  });
+});
+
+describe('the card in the Overview of a connected cluster', () => {
+  it('has the current facts of the cluster and the count of its Nodes, and no fact is always known: a cluster that has said nothing has none, and what the cluster said when it was last observed is not published for a connected one', () => {
+    const watched = read({ 'kubernetes.server.version': fact('current', 'v1.35.0'), [CAPABILITIES_KEY]: fact('current', 'argo') });
+
+    expect(clusterOverviewFacts({ 'cloud.region': 'eu-west-1' }, watched, 3)).toStrictEqual({ region: 'eu-west-1', kubernetesVersion: 'v1.35.0', clusterCapabilities: ['argo'], nodeCount: 3 });
+    expect(clusterOverviewFacts({}, undefined, undefined)).toStrictEqual({});
+    // A count of zero is a count, and the facts of a cluster that is not observed are the last known and are not published.
+    expect(clusterOverviewFacts({}, read({ 'kubernetes.server.version': fact('stale', 'v1.35.0') }, false), 0)).toStrictEqual({ nodeCount: 0 });
+  });
+
+  it('counts the Nodes only when the read of them is answered, whole and not failed: a first page, an estimate, a refusal and a count that could not be refreshed are not the count', () => {
+    const nodes = { served: true, complete: true, problem: undefined, loaded: 3 };
+    const problem = { denied: false, cause: 'The Nodes could not be read.', retry: undefined };
+
+    expect(nodeCountOf(nodes)).toBe(3);
+    expect(nodeCountOf({ ...nodes, loaded: 0 })).toBe(0);
+    expect(nodeCountOf({ ...nodes, complete: false })).toBeUndefined();
+    expect(nodeCountOf({ ...nodes, served: false })).toBeUndefined();
+    expect(nodeCountOf({ ...nodes, problem })).toBeUndefined();
+  });
+
+  it('is placed with the connection as its scope key and the card point with the facts', () => {
+    expect(clusterPlacement('kind-a', { kubernetesVersion: 'v1.35.0' })).toStrictEqual({ extensionScopeKey: 'kind-a', outlets: [{ point: 'cluster-overview', context: { kubernetesVersion: 'v1.35.0' } }] });
   });
 });

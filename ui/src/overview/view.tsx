@@ -1,6 +1,7 @@
 import { Link, type DataTableColumn, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
 
 import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '../contract/v1';
+import type { ClusterPlacement } from '../extensions/connection';
 
 import { FigureCell, SeverityGlyph, StateCell, ValueCell, WordsCell } from './cells';
 import type { Attention, AttentionRow, ClusterRow, OverviewModel, WorkloadRow, Workloads } from './model';
@@ -64,8 +65,11 @@ function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
   return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 30, columns: 2, labelWidth: 160, rows: rows.map(kvRow) };
 }
 
-/** The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. */
-export function overviewView({ state, facts, summary, attention, workloads, cluster }: OverviewModel): DetailView {
+/**
+ * The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. `placement` is what the page gives the cards of other plugins (`kubernetes/cluster-overview`: the scope key, which is the
+ * connection, and the card point with the cluster's facts), which the host draws after these sections; absent, the page places nothing.
+ */
+export function overviewView({ state, facts, summary, attention, workloads, cluster }: OverviewModel, placement?: ClusterPlacement): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
     attention === undefined ? undefined : attentionSection(attention),
     workloads === undefined ? undefined : workloadsSection(workloads),
@@ -74,6 +78,14 @@ export function overviewView({ state, facts, summary, attention, workloads, clus
   return {
     state,
     facts,
-    tabs: { overview: { kind: 'overview', summary, sections: sections.filter((section): section is DetailSection => section !== undefined) } },
+    ...(placement === undefined ? {} : { extensionScopeKey: placement.extensionScopeKey }),
+    tabs: {
+      overview: {
+        kind: 'overview',
+        summary,
+        sections: sections.filter((section): section is DetailSection => section !== undefined),
+        ...(placement === undefined ? {} : { outlets: placement.outlets }),
+      },
+    },
   };
 }

@@ -1,11 +1,12 @@
-import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
-import { menuOutlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v1';
+import { clusterOverview, connectionActions } from '@omniviewdev/kubernetes-extension-points';
+import { menuOutlet, outlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v1';
 
-import type { ConnectionStateV1, ConnectionV1 } from '../contract/v1';
+import type { ConnectionStateV1, ConnectionV1, DetailView } from '../contract/v1';
+import type { Observation } from '../overview/assess';
 import { KEYS, readFact, type MetadataRead } from '../overview/facts';
 
 import { CAPABILITIES_KEY, capabilitiesFrom, capabilityNames } from './capabilities';
-import { defined, list } from './facts';
+import { count, defined, list } from './facts';
 
 // What the plugin publishes of a CONNECTION to the contributors of the points that are about one (`ui/extension-points/index.ts`, `connectionFacts` and `clusterFacts`, which say what each fact means and what is never published). The landing exists before any
 // connection is made and a connection's labels come from the user's kubeconfig, so every fact is made here from what the plugin already has, by ONE builder, and nothing else of the connection can reach a contributor: the builder reads the connection's
@@ -98,7 +99,7 @@ function said(read: MetadataRead, key: string, shape: RegExp, label: unknown, la
 }
 
 /** What the cluster serves: what it says while it is observed (`[]` when its facts are watched and it serves none of the notable groups) and, where `lastKnown`, the last list it said. Never `[]` made up from not knowing. */
-function served(read: MetadataRead, lastKnown: boolean): readonly string[] | undefined {
+function groupsServed(read: MetadataRead, lastKnown: boolean): readonly string[] | undefined {
   const current = capabilitiesFrom(read);
   if (current !== undefined || !lastKnown) {
     return current;
@@ -120,7 +121,7 @@ export function clusterFacts(labels: Labels, read: MetadataRead | undefined, las
     provider: said(observation, KEY.provider, TOKEN, labels[KEY.provider], lastKnown),
     region: said(observation, KEY.region, TOKEN, labels[KEY.region], lastKnown),
     kubernetesVersion: said(observation, KEYS.version, VERSION, undefined, lastKnown),
-    clusterCapabilities: list(served(observation, lastKnown)),
+    clusterCapabilities: list(groupsServed(observation, lastKnown)),
   });
 }
 
@@ -144,4 +145,37 @@ export function connectionMenu(connection: Pick<ConnectionV1, 'name' | 'state' |
 /** What a command chosen in a connection's menu says it was chosen for: the card's name, which the host takes at 256 characters and says in one line of at most 80. The key of the connection is never said. */
 export function aboutOf(name: string): string {
   return name.length <= 256 ? name : name.slice(0, 256);
+}
+
+/** The facts of a card in the Overview of a connected cluster. */
+export type ClusterFacts = PointContext<typeof clusterOverview>;
+
+/**
+ * How many Nodes the cluster has, when the Overview has the whole count without asking again: its read of the Nodes is answered, complete and not failed. A count that is partial (a first page, an estimate), refused or on its way is not
+ * known, and a count that could not be refreshed is the last good read's and not known to hold: never a number made up from what is not the whole.
+ */
+export function nodeCountOf({ served, complete, problem, loaded }: Pick<Observation, 'served' | 'complete' | 'problem' | 'loaded'>): number | undefined {
+  return served && complete && problem === undefined ? count(loaded) : undefined;
+}
+
+/**
+ * The facts of the card in the Overview of a connected cluster: what the cluster is (the CURRENT facts: a connected cluster says what it says now, and what it said when it was last observed is not known to hold, `lastKnown` false) and how many
+ * Nodes it has when that is known. No fact is always known, so a cluster that has said nothing yet has none.
+ */
+export function clusterOverviewFacts(labels: Labels, read: MetadataRead | undefined, nodes: number | undefined): ClusterFacts {
+  return { ...clusterFacts(labels, read, false), ...defined({ nodeCount: nodes }) };
+}
+
+/** One outlet of a page, as the detail contract holds it. */
+type DetailOutlet = NonNullable<DetailView['tabOutlet']>;
+
+/** What the Overview of a connected cluster places: its scope key and the outlets of its Overview tab. */
+export type ClusterPlacement = { readonly extensionScopeKey: string; readonly outlets: readonly DetailOutlet[] };
+
+/**
+ * What the Overview of a connected cluster places: its scope key, which is the connection (the page has no object to name; the key is never said to a person nor given to a contributor) and its one card point, with the cluster's facts. The page
+ * gives it only while the connection is connected and the page is ready.
+ */
+export function clusterPlacement(connection: string, facts: ClusterFacts): ClusterPlacement {
+  return { extensionScopeKey: connection, outlets: [outlet(clusterOverview, facts)] };
 }
