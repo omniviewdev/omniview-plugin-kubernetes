@@ -9,7 +9,7 @@ import type plugin from './extension.js';
 type Offers = typeof plugin.offers;
 
 // What the executable offers do: each is an exported function named by its offer's local ID, given only the facts it asked for and nothing of the owner (a missing fact is absent, so each says what it was not told). The command says in the console that it ran
-// and with which facts, so that a run (and the absence of one, after a Cancel) can be seen from outside.
+// and with which facts, so that a run (and the absence of one, after a Cancel) can be seen from outside. None of them is told which connection it is on.
 
 const serves = (capabilities: readonly string[] | undefined): string =>
   capabilities === undefined
@@ -18,7 +18,7 @@ const serves = (capabilities: readonly string[] | undefined): string =>
 
 export function describe(input: OfferInput<Offers['describe']>): OfferResult<Offers['describe']> {
   return {
-    text: `${input.name ?? 'A connection'} is ${input.state ?? 'in no state'}; version ${input.kubernetesVersion ?? 'not known'}; ${serves(input.clusterCapabilities)}; it received ${JSON.stringify(input)}`,
+    text: `A connection is ${input.state ?? 'in no state'}; version ${input.kubernetesVersion ?? 'not known'}; ${serves(input.clusterCapabilities)}; it received ${JSON.stringify(input)}`,
   };
 }
 
@@ -28,7 +28,7 @@ export async function record(
   _context: CommandContextV1,
 ): OfferResult<Offers['record']> {
   console.info('[k2b2-landing-fixture] record ran', JSON.stringify(input));
-  return { ok: true, message: `Recorded ${input.name ?? 'a connection'} (${input.state ?? 'no state'})` };
+  return { ok: true, message: `Recorded a connection (${input.state ?? 'no state'})` };
 }
 
 // What the card was given, as one line of JSON: the keys it has, and none it was not given.

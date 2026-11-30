@@ -5,27 +5,24 @@ import type { ConnectionStateV1, ConnectionV1, DetailView } from '../contract/v1
 import type { Observation } from '../overview/assess';
 import { KEYS, readFact, type MetadataRead } from '../overview/facts';
 
-import { CAPABILITIES_KEY, capabilitiesFrom, capabilityNames } from './capabilities';
-import { count, defined, list } from './facts';
+import { CAPABILITIES_KEY, capabilitiesFrom, capabilityNames, documentedCapabilities } from './capabilities';
+import { defined } from './facts';
 
-// What the plugin publishes of a CONNECTION to the contributors of the points that are about one (`ui/extension-points/index.ts`, `connectionFacts` and `clusterFacts`, which say what each fact means and what is never published). The landing exists before any
-// connection is made and a connection's labels come from the user's kubeconfig, so every fact is made here from what the plugin already has, by ONE builder, and nothing else of the connection can reach a contributor: the builder reads the connection's
-// state and name and FOUR of its labels, and no other member of it. Its facts have the host's three states: a fact that is known is a key, one that is not is absent, and a text is published only when it has the shape of what it says.
-//
-// The rules, each held by `connection.test.ts`:
-//   - `state` is always a fact, in four words (`stateOf`); everything else is there when it is known and absent otherwise;
-//   - a text the kubeconfig or the cluster wrote is published only as a plain token (`token`), a version only as a version (`version`), and a name only as a plain label (`publishableName`: never an email, an ARN, an address, a run of twelve digits or the
-//     cloud account the labels state): anything else is no fact, and is never cleaned up into one;
-//   - the facts of the cluster are the LAST KNOWN ones where the connection may not be connected (the landing: `lastKnown`) and the CURRENT ones where it is (`lastKnown` false), and a fact the connection's labels state needs no connection;
-//   - never the server's address, the user, any authentication, the kubeconfig's path, the cloud account, the reason a start failed, the namespace or the names of the kubeconfig's entries.
+// What the plugin publishes of a CONNECTION to the contributors of the points that are about one (`ui/extension-points/index.ts`: `connectionFacts`, `clusterFacts` and `clusterOverviewFacts`, which say what each fact means). The landing exists before any
+// connection is made and a connection's labels come from the user's kubeconfig, which is text that a person, a tool or someone else wrote in their own words, so a fact is made here from what the plugin already has by ONE builder, and EVERY value that reaches a
+// contributor is a member of a closed vocabulary or a bounded number, whatever its source:
+//   - `state`: four words (`stateOf`);
+//   - `provider`: `aws`, `gcp` or `azure` (`providerOf`);
+//   - `region`: a region in the naming of THAT provider (`regionOf`): AWS's and GCP's by a grammar of the areas and directions that exist, Azure's by a closed list, and none while the provider is not known;
+//   - `kubernetesVersion`: `v<major>.<minor>.<patch>` and nothing after it (`versionOf`);
+//   - `clusterCapabilities`: the names of `clusterCapabilityNames` that the cluster serves, sorted (`documentedCapabilities`);
+//   - `nodeCount`: a whole number from 0 to 100,000, from a complete read (`nodeCountOf`).
+// A value outside its vocabulary is no fact and is never cleaned up into one. The builder reads the connection's `state`, two of its labels (`cloud.provider` and `cloud.region`, which a kubeconfig's exec arguments can fill with anything: `--region 123456789012`)
+// and the facts the runtime read of the cluster; nothing else of the connection is read (not its name, its description or its other labels), so none of it can be passed on. The facts have the host's three states: a fact that is known is a key, one that is not known is
+// absent, and one that is wrong is never published. They are minimisation and not isolation: a contributor is trusted code that runs in the host's own realm (ruling R10).
 
-/** The labels a connection's kubeconfig gives it and the facts its cluster publishes, under one key each: the backend gives a fact that a label can state the label's own key (`connection_metadata.go`). These four are the only labels this file reads. */
-const KEY = {
-  clusterName: 'k8s.cluster.name',
-  provider: 'cloud.provider',
-  region: 'cloud.region',
-  account: 'cloud.account.id',
-} as const;
+/** The two labels of a connection that are read, and the facts of its cluster that say the same thing under the same key (`pkg/plugin/resource/connection_metadata.go`). No other label is read. */
+const KEY = { provider: 'cloud.provider', region: 'cloud.region' } as const;
 
 /** The labels of a connection: the backend's, as the host holds them. */
 type Labels = Readonly<Record<string, unknown>>;
@@ -45,117 +42,106 @@ export function stateOf(state: ConnectionStateV1): 'connected' | 'connecting' | 
   return state === 'connected' || state === 'connecting' || state === 'disconnected' ? state : 'failed';
 }
 
-/** A name a person gives: letters, digits, spaces and `.`, `_`, `-`, at most 100 characters, beginning and ending with a letter or a digit. An email has an `@`, an ARN a `:`, a path and an address a `/`: none is plain. */
-const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N} ._-]{0,98}[\p{L}\p{N}])?$/u;
-/** The length of an AWS account id: twelve digits in a row. */
-const ACCOUNT_ID = /\p{Nd}{12}/u;
+/** The clouds a cluster may say it runs in, and nothing else: the OpenTelemetry values of `cloud.provider` that the backend writes. */
+const PROVIDERS = ['aws', 'gcp', 'azure'] as const;
+type Provider = (typeof PROVIDERS)[number];
 
-/**
- * The name of a connection as a contributor may be told it, or nothing. The name is the context's name unless the user renamed it (an EKS context, whose name is an ARN, is the cluster's name already), and a context name can be an email
- * (`ops@example.com`) or hold a cloud project (`gke_<project>_<zone>_<cluster>`), so the name is published only when it is a plain label (`LABEL`), holds no run of twelve digits and does not hold the cloud account or project that the connection's
- * own labels state. It is a screen on the shape of what the kubeconfig wrote and no promise that a name embeds nothing; `clusterName` is the cloud's own name for the cluster. Never the word the card adds to tell two equal names apart (a file's
- * name, a description with an account): this is the connection's own name alone.
- */
-export function publishableName(name: string, labels: Labels): string | undefined {
-  const plain = shaped(name, LABEL);
-  if (plain === undefined || ACCOUNT_ID.test(plain)) {
-    return undefined;
-  }
-
-  const account = labels[KEY.account];
-  return typeof account === 'string' && account.trim() !== '' && plain.toLowerCase().includes(account.trim().toLowerCase())
-    ? undefined
-    : plain;
+/** The provider a value names, when it is exactly one of `PROVIDERS`. */
+function providerOf(value: unknown): Provider | undefined {
+  return PROVIDERS.find((provider) => provider === value);
 }
 
-/** A text the kubeconfig or the cluster wrote that is published as a name: a plain token of at most 100 letters, digits, `.`, `_` and `-`, beginning and ending with a letter or a digit (a region, a cloud, the cloud's name for a cluster). */
-const TOKEN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
-/** A Kubernetes version as an API server says it: three numbers, then an optional build (`v1.35.0`, `v1.31.4-eks-aeac579`, `v1.30.5+k3s1`). */
-const VERSION = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z._+-]{1,80})?$/;
+// AWS names a region `<area>-<direction>-<number>` (`us-east-1`, `ap-southeast-2`, `us-gov-west-1`) and GCP `<area>-<direction><number>` (`us-central1`, `europe-west4`, `northamerica-northeast1`). The backend's own grammars of them (`awsRegion` and `gcpRegion`,
+// `pkg/plugin/resource/connection_environment.go`) take any words of that shape (`john-smith-1`), so both are held here to the areas and directions that exist: a person's word is none, and a zone (`us-central1-a`) is not a region. Azure's names are plain words (`eastus`,
+// `westeurope`) that no shape tells from a name, so they are a closed list: a region the list lacks is no fact until the plugin knows it.
+const DIRECTION = 'central|east|north|northeast|northwest|south|southeast|southwest|west';
+const AWS_REGION = new RegExp(`^(?:af|ap|ca|cn|eu|il|me|mx|sa|us)(?:-gov|-iso|-isob)?-(?:${DIRECTION})-[1-9][0-9]?$`);
+const GCP_REGION = new RegExp(`^(?:africa|asia|australia|europe|me|northamerica|southamerica|us)-(?:${DIRECTION})[1-9][0-9]?$`);
+const AZURE_REGIONS: readonly string[] = [
+  'australiacentral', 'australiacentral2', 'australiaeast', 'australiasoutheast', 'austriaeast', 'belgiumcentral', 'brazilsouth', 'brazilsoutheast', 'canadacentral', 'canadaeast', 'centralindia', 'centralus', 'chilecentral', 'chinaeast2', 'chinaeast3',
+  'chinanorth2', 'chinanorth3', 'eastasia', 'eastus', 'eastus2', 'francecentral', 'francesouth', 'germanynorth', 'germanywestcentral', 'indonesiacentral', 'israelcentral', 'italynorth', 'japaneast', 'japanwest', 'jioindiacentral', 'jioindiawest',
+  'koreacentral', 'koreasouth', 'malaysiawest', 'mexicocentral', 'newzealandnorth', 'northcentralus', 'northeurope', 'norwayeast', 'norwaywest', 'polandcentral', 'qatarcentral', 'southafricanorth', 'southafricawest', 'southcentralus', 'southeastasia',
+  'southindia', 'spaincentral', 'swedencentral', 'switzerlandnorth', 'switzerlandwest', 'uaecentral', 'uaenorth', 'uksouth', 'ukwest', 'usgovarizona', 'usgovtexas', 'usgovvirginia', 'westcentralus', 'westeurope', 'westindia', 'westus', 'westus2', 'westus3',
+];
 
-/** The text a value is when it has the shape (surrounding white space aside, as the card says it), else nothing. A value that is not text is no text. */
-function shaped(value: unknown, shape: RegExp): string | undefined {
-  const text = typeof value === 'string' ? value.trim() : undefined;
-  return text !== undefined && shape.test(text) ? text : undefined;
+/** Whether a text is a region of the provider's own naming. */
+const REGIONS: Readonly<Record<Provider, (region: string) => boolean>> = {
+  aws: (region) => AWS_REGION.test(region),
+  gcp: (region) => GCP_REGION.test(region),
+  azure: (region) => AZURE_REGIONS.includes(region),
+};
+
+/** The region a value names, when it is a region of THIS provider; none while the provider is not known. */
+function regionOf(provider: Provider | undefined, value: unknown): string | undefined {
+  return provider !== undefined && typeof value === 'string' && REGIONS[provider](value) ? value : undefined;
+}
+
+/** A Kubernetes version as an API server says it: three numbers (no leading zeros, at most three digits each) after the `v`, then an optional build (`-eks-aeac579`, `+k3s1`, `-gke.1587003`), which is dropped. */
+const VERSION = /^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:[-+].*)?$/;
+
+/** The `v<major>.<minor>.<patch>` a value begins with and nothing more of it, rebuilt from the three numbers; none for what is not a version. */
+function versionOf(value: unknown): string | undefined {
+  const found = typeof value === 'string' ? VERSION.exec(value) : null;
+  return found === null ? undefined : `v${found[1]}.${found[2]}.${found[3]}`;
 }
 
 /**
- * A fact of the cluster that is text: what the cluster says while it is observed (current), else what the labels of the kubeconfig state, else, where `lastKnown`, the last value the cluster said. Each is held to `shape` and the first that has it is
- * the fact: a label that holds what is not a plain token (an exec argument that is a sentence) does not hide the value behind it, and is never published.
+ * A fact of the cluster that is text: what the cluster says while it is observed (current), else what the labels of the kubeconfig state, else, where `lastKnown`, the last value the cluster said. Each is held to `screen`, whatever its source, and the first that
+ * passes is the fact: a value that is not in the vocabulary (a label that holds an exec argument) does not hide the one behind it, and is never published.
  */
-function said(read: MetadataRead, key: string, shape: RegExp, label: unknown, lastKnown: boolean): string | undefined {
+function said<T extends string>(read: MetadataRead, key: string, screen: (value: unknown) => T | undefined, label: unknown, lastKnown: boolean): T | undefined {
   const fact = readFact(read, key);
-  const observed = fact.state === 'current' ? shaped(fact.value, shape) : undefined;
-  if (observed !== undefined) {
-    return observed;
-  }
-
-  const stated = shaped(label, shape);
-  if (stated !== undefined) {
-    return stated;
-  }
-
-  return lastKnown && fact.state === 'stale' ? shaped(fact.value, shape) : undefined;
+  return (fact.state === 'current' ? screen(fact.value) : undefined) ?? screen(label) ?? (lastKnown && fact.state === 'stale' ? screen(fact.value) : undefined);
 }
 
-/** What the cluster serves: what it says while it is observed (`[]` when its facts are watched and it serves none of the notable groups) and, where `lastKnown`, the last list it said. Never `[]` made up from not knowing. */
+/** What the cluster serves, in the contract's names: what it says while it is observed (`[]` when its facts are watched and it serves none of the notable groups) and, where `lastKnown`, the last list it said. Never `[]` made up from not knowing. */
 function groupsServed(read: MetadataRead, lastKnown: boolean): readonly string[] | undefined {
-  const current = capabilitiesFrom(read);
-  if (current !== undefined || !lastKnown) {
-    return current;
-  }
-
   const fact = readFact(read, CAPABILITIES_KEY);
-  return fact.state === 'stale' ? capabilityNames(fact.value) : undefined;
+  const names = capabilitiesFrom(read) ?? (lastKnown && fact.state === 'stale' ? capabilityNames(fact.value) : undefined);
+  return names === undefined ? undefined : documentedCapabilities(names);
 }
 
 /**
- * The facts that say what a cluster is, which the connection menu of the landing and the cluster's Overview have in common: the cloud's name for it, the cloud and the region, the version of Kubernetes and what it serves. `read` is what the runtime's
- * metadata hook last said of the connection (`reads.ts` holds it for a menu), or nothing when no page has read it; `labels` are the connection's, of which only the three that state these facts are read. `lastKnown` is the landing's rule (a connection
- * that may not be connected says what it last said) and not the Overview's (a connected cluster says what is current).
+ * The facts that say what a cluster is, which the connection menu of the landing and the cluster's Overview have in common: the cloud, its region, the version of Kubernetes and what the cluster serves. `read` is what the runtime's metadata hook last said of the
+ * connection (`reads.ts` holds it for a menu), or nothing when no page has read it; `labels` are the connection's, of which only `cloud.provider` and `cloud.region` are read. `lastKnown` is the landing's rule (a connection that may not be connected says what it last
+ * said) and not the Overview's (a connected cluster says what is current).
  */
 export function clusterFacts(labels: Labels, read: MetadataRead | undefined, lastKnown: boolean) {
   const observation = read ?? NOTHING;
+  const provider = said(observation, KEY.provider, providerOf, labels[KEY.provider], lastKnown);
   return defined({
-    clusterName: said(observation, KEY.clusterName, TOKEN, labels[KEY.clusterName], lastKnown),
-    provider: said(observation, KEY.provider, TOKEN, labels[KEY.provider], lastKnown),
-    region: said(observation, KEY.region, TOKEN, labels[KEY.region], lastKnown),
-    kubernetesVersion: said(observation, KEYS.version, VERSION, undefined, lastKnown),
-    clusterCapabilities: list(groupsServed(observation, lastKnown)),
+    provider,
+    region: said(observation, KEY.region, (value) => regionOf(provider, value), labels[KEY.region], lastKnown),
+    kubernetesVersion: said(observation, KEYS.version, versionOf, undefined, lastKnown),
+    clusterCapabilities: groupsServed(observation, lastKnown),
   });
 }
 
 /**
- * The facts of one connection on the landing, from the host's connection and what the runtime last read of its cluster: its state, its name when it is plain, and the last known facts of the cluster. A connection that was never connected has no
- * observed fact (no version, no capabilities) and still has the ones its labels state. Nothing else of the connection is read.
+ * The facts of one connection on the landing, from the host's connection and what the runtime last read of its cluster: its state and the last known facts of the cluster. A connection that was never connected has no observed fact (no version, no capabilities)
+ * and still has the provider and region its labels state. Nothing else of the connection is read, and its name is not a fact.
  */
-export function connectionFacts(connection: Pick<ConnectionV1, 'name' | 'state' | 'labels'>, read: MetadataRead | undefined): ConnectionFacts {
-  return {
-    state: stateOf(connection.state),
-    ...defined({ name: publishableName(connection.name, connection.labels) }),
-    ...clusterFacts(connection.labels, read, true),
-  };
+export function connectionFacts(connection: Pick<ConnectionV1, 'state' | 'labels'>, read: MetadataRead | undefined): ConnectionFacts {
+  return { state: stateOf(connection.state), ...clusterFacts(connection.labels, read, true) };
 }
 
 /** The menu of a connection on the landing: the point and the facts of ITS connection. */
-export function connectionMenu(connection: Pick<ConnectionV1, 'name' | 'state' | 'labels'>, read: MetadataRead | undefined) {
+export function connectionMenu(connection: Pick<ConnectionV1, 'state' | 'labels'>, read: MetadataRead | undefined) {
   return menuOutlet(connectionActions, connectionFacts(connection, read));
-}
-
-/** What a command chosen in a connection's menu says it was chosen for: the card's name, which the host takes at 256 characters and says in one line of at most 80. The key of the connection is never said. */
-export function aboutOf(name: string): string {
-  return name.length <= 256 ? name : name.slice(0, 256);
 }
 
 /** The facts of a card in the Overview of a connected cluster. */
 export type ClusterFacts = PointContext<typeof clusterOverview>;
 
+/** The most Nodes a count says. Kubernetes' own limit is 5,000; a count above this is no fact. */
+const MAX_NODES = 100_000;
+
 /**
- * How many Nodes the cluster has, when the Overview has the whole count without asking again: its read of the Nodes is answered, complete and not failed. A count that is partial (a first page, an estimate), refused or on its way is not
- * known, and a count that could not be refreshed is the last good read's and not known to hold: never a number made up from what is not the whole.
+ * How many Nodes the cluster has, when the Overview has the whole count without asking again: its read of the Nodes is answered, complete and not failed. A count that is partial (a first page, an estimate), refused or on its way is not known, and a count that
+ * could not be refreshed is the last good read's and not known to hold: never a number made up from what is not the whole. A whole number from 0 to `MAX_NODES`.
  */
 export function nodeCountOf({ served, complete, problem, loaded }: Pick<Observation, 'served' | 'complete' | 'problem' | 'loaded'>): number | undefined {
-  return served && complete && problem === undefined ? count(loaded) : undefined;
+  return served && complete && problem === undefined && Number.isInteger(loaded) && loaded >= 0 && loaded <= MAX_NODES ? loaded : undefined;
 }
 
 /**

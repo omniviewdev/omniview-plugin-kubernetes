@@ -117,10 +117,11 @@ export const serviceTabs = definePoint(
 );
 
 /**
- * Kubernetes' ordinary resource sidebar: the Extensions group after the plugin's own entries. The mount stays in its owner's workspace and discloses no resource data. Its facts are about the CONNECTION the sidebar is for: what the cluster serves
- * (`clusterCapabilities`), so that an entry can be listed only for a cluster that has what it needs (`when: [{ field: 'clusterCapabilities', includes: 'argo' }]`). **Three states, as the host holds them:** the facts are KNOWN once the plugin has said them (an entry
- * with a condition is listed or not by them), NOT KNOWN YET while the connection's facts are on their way, are the last ones read and not known to still hold, or cannot be read (the host keeps what it last knew, lists no entry with a condition before the first answer, and
- * never takes unknown for true), and the facts of another connection are never carried over. An entry with no condition is listed whatever is known. A new name of `clusterCapabilityNames` is a new VALUE of the fact, not another fact.
+ * Kubernetes' ordinary resource sidebar: the Extensions group after the plugin's own entries. The mount stays in its owner's workspace and discloses no resource data. Its one fact is about the CONNECTION the sidebar is for: what its cluster serves (`clusterCapabilities`, the names of
+ * `clusterCapabilityNames` only), so that an entry can be listed only for a cluster that has what it needs (`when: [{ field: 'clusterCapabilities', includes: 'argo' }]`). **Three states, as the host holds them:** the fact is KNOWN once the plugin has said it (an entry with a condition is listed
+ * or not by it), NOT KNOWN YET while the connection's facts are on their way, are the last ones read and not known to still hold, or cannot be read (the host keeps what it last knew, lists no entry with a condition before the first answer, and never takes unknown for true), and the facts of another
+ * connection are never carried over. An entry with no condition is listed whatever is known. **The capabilities are read when the connection starts:** a group installed or removed later (a CRD added or deleted) shows after the connection is started again, so an entry gated on one appears or goes then.
+ * A new name of `clusterCapabilityNames` is a new VALUE of the fact, not another fact.
  */
 export const sidebarTools = definePoint(
   'kubernetes',
@@ -128,7 +129,7 @@ export const sidebarTools = definePoint(
   defineProtocol('kubernetes/sidebar-view@1', {
     kind: 'view',
     fields: {
-      /** What the connection's cluster serves: the notable API groups it has installed and answering, by short name, sorted (the names of `clusterCapabilityNames`): the same fact as the `clusterCapabilities` of the object points. `[]` when it serves none of them. Absent when the plugin has not said it. */
+      /** What the connection's cluster serves: the notable API groups it has installed and answering, by short name, sorted: only names of `clusterCapabilityNames`, the same fact as the `clusterCapabilities` of the object points. `[]` when it serves none of them. Absent when the plugin has not said it. */
       clusterCapabilities: 'list',
     },
     optional: ['clusterCapabilities'],
@@ -277,23 +278,21 @@ export const serviceActions = definePoint(
 // ── The connection and its cluster (K2b-2) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // Some points are about a CONNECTION (a context of the user's kubeconfig that the plugin can open) and the cluster it reaches, and not about an object in it: the context menu of a connection on the plugin's landing (`connectionActions`), a card in the Overview of a
-// connected cluster and the entries of the sidebar's Extensions group. They publish what a connection says of its cluster (`clusterFacts`), under the rules at the head of this file: a fact that is not known is ABSENT, a text or a list is published whole or not at all, and a
-// contributor that needs more reads its own backend. Never published by any point, whatever it says: the address of the API server (a URL, a host name or a port), the user the connection signs in as and anything of its authentication (method, command, role, profile, token,
-// certificate), the path of the kubeconfig, the kubeconfig's entries by their own names (the context, the cluster and the user: a connection's `name` is the label its card shows, which is the context's name unless the user renamed it, and it is published only when it is plain: see `name`), the
-// cloud account, project or subscription, the reason a start failed (it can name the server), the namespace of the context and everything the cluster says of the user. A fact that is TEXT the kubeconfig or the cluster wrote (`name`, `clusterName`, `provider`, `region`, `kubernetesVersion`) is published only
-// when it has the shape of what it says (below), white space around it aside: anything else is no fact, and is never cleaned up into one.
+// connected cluster (`clusterOverview`) and the entries of the sidebar's Extensions group (`sidebarTools`). They publish a handful of facts about the cluster (`clusterFacts`), under the rules at the head of this file (a fact that is not known is ABSENT, never made up; a list that
+// cannot be said whole is absent, never cut), and EVERY one is a member of a closed vocabulary or a bounded number, so that nothing the kubeconfig or the cluster wrote in its own words can reach a contributor through them: a value that is not in its vocabulary is no fact, whoever said
+// it, and is never cleaned up into one. What is published is exactly what is declared below. The connection's name is NOT a fact (the host says it to the person in its own question before a command; a contributor is not told which connection it is on), and neither is anything else
+// of the connection, such as its address, its user or its labels. **These facts are minimisation and not isolation:** a contributor is trusted code that runs in the host's own realm (the host's ruling R10), so what this plugin leaves out of them is what it does not hand over, not what a
+// contributor cannot reach by other means.
 
 /** What a cluster is, as its connection says it: the facts that the connection menu of the landing and the cluster's Overview have in common. */
 const clusterFacts = {
-  /** The cloud's own name for the cluster (OpenTelemetry `k8s.cluster.name`), which the plugin's backend reads from an EKS cluster ARN or from a GKE context name (`gke_<project>_<location>_<cluster>`) and never with the account or the project beside it. Absent for every other cluster (kind, minikube, k3s, ...): none says one, and a context name is not one. A plain name: at most 100 letters, digits, `.`, `_` and `-`, beginning and ending with a letter or a digit; anything else is no fact. */
-  clusterName: 'string',
-  /** The cloud the cluster runs in (OpenTelemetry `cloud.provider`): `aws`, `gcp` or `azure` today; a new cloud is a new VALUE of this fact, not another fact. From what the cluster says of its Nodes while it is observed, else from the labels of the kubeconfig; absent when neither says it. A plain name, as `clusterName` is. */
+  /** The cloud the cluster runs in (OpenTelemetry `cloud.provider`): exactly `aws`, `gcp` or `azure`, said by the cluster while it is observed (the provider ID of its Nodes), else by the labels of the kubeconfig (a cloud's credential command, address or naming format). Anything else is no fact, whoever says it. A new cloud is a new VALUE of this fact and arrives with a minor version of this package. */
   provider: 'string',
-  /** The cloud region the cluster is in (OpenTelemetry `cloud.region`: `us-east-1`, `europe-west4`): what the cluster says while it is observed, else what the labels of the kubeconfig state. A plain name, as `clusterName` is: a label that holds anything else (a sentence, an address) is no fact. Absent when none is stated. */
+  /** The cloud region the cluster is in, in the naming of its PROVIDER: an AWS region (`us-east-1`, `ap-southeast-2`, `us-gov-west-1`), a GCP region (`us-central1`, `europe-west4`) or an Azure region of the plugin's closed list (`eastus`, `westeurope`). AWS's and GCP's are held to the areas and directions that exist, so a word of a person's own (`john-smith-1`) is none, and a zone (`us-central1-a`) is not a region. A value that is not one of them, whoever says it (a label can hold an exec argument: `--region 123456789012`), is no fact, and so is every region while the provider is not known. */
   region: 'string',
-  /** The version of Kubernetes the API server says it runs (`kubernetes.server.version`), whole and as `kubectl version` prints it, its build included when it has one: `v1.35.0`, `v1.31.4-eks-aeac579`, `v1.30.5+k3s1`. Absent when the cluster has not said it and when what it said is not a version (three numbers, then an optional build). */
+  /** The version of Kubernetes the API server says it runs, as `v<major>.<minor>.<patch>` and nothing more: the build or distribution that follows it is dropped, so `v1.31.4-eks-aeac579` and `v1.30.5+k3s1` are `v1.31.4` and `v1.30.5`. Absent when the cluster has not said it, or what it said does not begin with a version of that form. */
   kubernetesVersion: 'string',
-  /** What the cluster serves: the notable API groups it has installed and answering, by short name, sorted: the same fact, with the same names (`clusterCapabilityNames`) and the same three states, as the `clusterCapabilities` of the Pod, Deployment and Service points. `[]` when the cluster serves none of them; absent when that is not known. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. */
+  /** What the cluster serves: the notable API groups it has installed and answering, by short name, sorted: only names of `clusterCapabilityNames`, so a name the contract does not list is dropped. `[]` when it serves none of them; absent when that is not known. **It is read when the connection STARTS:** a group installed or removed later (a CRD added or deleted) shows after the connection is started again, not before. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. */
   clusterCapabilities: 'list',
 } as const;
 
@@ -302,24 +301,22 @@ const connectionFacts = {
   fields: {
     /** Where the connection stands, in the four words the landing shows: `connected`, `connecting`, `disconnected` or `failed`. A start that failed is `failed` whatever the class of the failure (a sign-in is needed, access is refused, the certificate is not trusted, the server does not answer): the class and the reason are the page's own words, not facts (a reason can name the server), and a condition tests one value. What the host is doing to a connection (checking it, stopping it, removing it) is not a state; a state the host adds later is `failed` here. Always a fact. */
     state: 'string',
-    /** The name the card shows for the connection, as the host holds it (the name of the kubeconfig's context unless the user renamed it; an EKS cluster's context, which is an ARN, is shown as the cluster's name), without the word the page adds to tell two equal names apart (`prod · config`). It is the person's label and not an identifier: two connections can have one name. **Published only when it is a plain label**: at most 100 letters, digits, spaces and `.`, `_`, `-`, beginning and ending with a letter or a digit, with no run of twelve digits and without the cloud account or project that the connection's own labels state. So an email (`ops@example.com`), an ARN, a path, an address and a GKE context name (`gke_<project>_<zone>_<cluster>`) are never published; `clusterName` says the cloud's own name for the cluster where there is one. It is a screen on shape, not a promise that no text embeds anything. */
-    name: 'string',
     ...clusterFacts,
   },
-  optional: ['name', 'clusterName', 'provider', 'region', 'kubernetesVersion', 'clusterCapabilities'],
+  optional: ['provider', 'region', 'kubernetesVersion', 'clusterCapabilities'],
 } as const;
 
 /**
  * The context menu of ONE connection on the plugin's landing: the ⋯ button and the secondary click on a connection's row or card, on the home page and on the page of all the connections. Contributed items follow the plugin's own (Open, Connect, Check, Disconnect, Copy name, Remove) after a
- * separator. The scope key of the menu is the connection; the host's question before a command and the title of its notice say the connection's name as its card does, never a key.
+ * separator. **A contributor is not told WHICH connection it is on:** the menu's scope key and the connection's name are not facts; the host's question before a command and the title of its notice say the connection's name as its card does, in the host's own words, for the person.
  *
  * The landing is read in NO connection, and the menu is offered before any connection is made. From here a contributor's item can tell (`info`) and run a command (`command`: the host asks first and names the connection), and a command is given the facts below, `openPage` (a page of the
  * contributor's own plugin, in a background tab) and `copyText`. It reaches its own backend only (never this plugin's: no connection is active here, and a contributor never has one of the owner's) and it cannot read the connection's cluster. An item that opens a view (`openView`) is never
  * offered here: the landing has no sidebar to open it in.
  *
- * The facts are what the plugin knows WITHOUT asking the cluster anything. `state` is always known. The cluster's own are the LAST KNOWN ones, which the card draws muted when they are not current: `kubernetesVersion` and `clusterCapabilities` are what the connection last said, and `region` and
- * `provider` what it said, else what the labels of the kubeconfig state (which `clusterName` is, for the clouds that name a cluster in its context). A connection that was never connected has no `kubernetesVersion` and no `clusterCapabilities`, and `state` is what says whether the others are current.
- * A fact that is not known is a key that is not there, and a condition on it never matches.
+ * The facts are what the plugin knows WITHOUT asking the cluster anything. `state` is always known. The cluster's own are the LAST KNOWN ones, which the card draws muted when they are not current: `kubernetesVersion` and `clusterCapabilities` are what the connection last said, and `provider`
+ * and `region` what it says while it is observed, else what the labels of the kubeconfig state, else what it last said. A connection that was never connected has no `kubernetesVersion` and no `clusterCapabilities`, and `state` is what says whether the others are current. A fact that is not known
+ * is a key that is not there, and a condition on it never matches.
  */
 export const connectionActions = definePoint(
   'kubernetes',
@@ -328,21 +325,21 @@ export const connectionActions = definePoint(
   { label: 'Connection actions', placement: 'context-menu' },
 );
 
-/** The facts of a card in the Overview of a connected cluster. Every one is optional: a connected cluster has no fact that is always known (its facts arrive after it starts, its kubeconfig states a cloud's name for it only for some clouds, and the Nodes are counted by a read that can fail). */
+/** The facts of a card in the Overview of a connected cluster. Every one is optional: a connected cluster has no fact that is always known (its facts arrive after it starts, its kubeconfig states a cloud only for some clusters, and the Nodes are counted by a read that can fail). */
 const clusterOverviewFacts = {
   fields: {
     ...clusterFacts,
-    /** How many Nodes the cluster has, when the Overview has the WHOLE count without asking again: its own read of the Nodes is complete, answered and not failed. A whole number, `0` included (a count). Absent while that read is on its way, partial (a first page, an estimate), refused (the user may not list the Nodes) or failed. */
+    /** How many Nodes the cluster has: a whole number from 0 to 100,000, when the Overview has the WHOLE count without asking again, because its own read of the Nodes is complete, answered and not failed. `0` is a count. Absent while that read is on its way, partial (a first page, an estimate), refused (the user may not list the Nodes), failed, or above the bound. */
     nodeCount: 'number',
   },
-  optional: ['clusterName', 'provider', 'region', 'kubernetesVersion', 'nodeCount', 'clusterCapabilities'],
+  optional: ['provider', 'region', 'kubernetesVersion', 'nodeCount', 'clusterCapabilities'],
 } as const;
 
 /**
  * A card in the Overview of a connected cluster, after the plugin's own sections (Needs attention, Workloads, Cluster), with what its connection says of the cluster (`clusterFacts`, and `nodeCount`). It is placed for the page of a connection that is connected, once the page is ready and
- * not refreshing, and its scope key is the connection. The facts are the CURRENT ones: a value that the cluster said when it was last observed is not known to hold on a connected cluster, so it is absent (the labels of the kubeconfig state `clusterName`, `provider` and `region` for some
- * clouds, and need no observation). A fact that is not known is a key that is not there: a card that TESTS one (a condition on it) is not drawn for a cluster that lacks it, and a card that merely REQUESTS it runs, with the key absent from its input. At most four cards of all contributors
- * are drawn. **It is a passive channel:** the card of every installed contributor runs on every view of the Overview, with the facts it asks for (all six, if it asks) and with no click.
+ * not refreshing, and its scope key is the connection. The facts are the CURRENT ones: a value that the cluster said when it was last observed is not known to hold on a connected cluster, so it is absent (`provider` and `region` may also come from the labels of the kubeconfig, which need no
+ * observation). A fact that is not known is a key that is not there: a card that TESTS one (a condition on it) is not drawn for a cluster that lacks it, and a card that merely REQUESTS it runs, with the key absent from its input. At most four cards of all contributors are drawn.
+ * **It is a passive channel:** the card of every installed contributor runs on every view of the Overview, with the facts it asks for (all five, if it asks) and with no click.
  */
 export const clusterOverview = definePoint(
   'kubernetes',

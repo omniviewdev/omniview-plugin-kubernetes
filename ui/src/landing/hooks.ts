@@ -2,7 +2,7 @@ import { useMenu, type MenuItem } from '@omniviewdev/kit';
 import { useCallback, useState } from 'react';
 
 import type { ConnectionOpenOptionsV1, ConnectionOpenResultV1, ConnectionVerbResultV1, ConnectionsHostV1, CustomPageContextV1 } from '../contract/v1';
-import { aboutOf, connectionMenu } from '../extensions/connection';
+import { connectionMenu } from '../extensions/connection';
 import { readOf } from '../extensions/reads';
 
 import { copyText } from './clipboard';
@@ -117,7 +117,8 @@ export function useConnectionActions(connections: ConnectionsHostV1, rows: reado
 
     const own = itemsOf(row, { open, run });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
-    return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, aboutOf(row.name));
+    // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
+    return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));
   });
   return { menu, open, answer, dismiss };
 }

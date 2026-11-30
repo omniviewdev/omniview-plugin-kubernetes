@@ -81,9 +81,9 @@ const LABELS = {
 const DEPLOYMENT_FACTS = { ...IDENTITY, ...OBJECT_FACTS, replicas: 'number', readyReplicas: 'number', ...LABELS };
 const SERVICE_FACTS = { ...IDENTITY, ...OBJECT_FACTS, type: 'string', clusterIP: 'string', ...LABELS };
 
-// What a connection says of its cluster (`ui/extension-points/index.ts`: `clusterFacts`, `connectionFacts`): the connection menu of the landing publishes its state (the only fact that is always there), its name when it is a plain label and the cluster's own facts, each ABSENT when not known.
-const CLUSTER_FACTS = { clusterName: 'string', provider: 'string', region: 'string', kubernetesVersion: 'string', clusterCapabilities: 'list' };
-const CONNECTION_FACTS = { state: 'string', name: 'string', ...CLUSTER_FACTS };
+// What a connection says of its cluster (`ui/extension-points/index.ts`: `clusterFacts`, `connectionFacts`): the connection menu of the landing publishes its state (the only fact that is always there) and the cluster's own facts, each ABSENT when not known. The connection's NAME is not a fact.
+const CLUSTER_FACTS = { provider: 'string', region: 'string', kubernetesVersion: 'string', clusterCapabilities: 'list' };
+const CONNECTION_FACTS = { state: 'string', ...CLUSTER_FACTS };
 // The card in the Overview of a connected cluster: the cluster's facts and the count of its Nodes, every one optional (a connected cluster has no fact that is always known), and a section's schema.
 const CLUSTER_OVERVIEW_FACTS = { ...CLUSTER_FACTS, nodeCount: 'number' };
 
@@ -139,7 +139,7 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       );
     }
     assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
-    // The connection menu of the landing: only `state` is required, so a connection with a name that is not plain, or that was never connected, still has facts and every other one is absent when not known.
+    // The connection menu of the landing: only `state` is required, so a connection that was never connected still has facts, and every other one is absent when not known. The connection's name is not one of them.
     assert.deepEqual({ ...point('connection-actions').fields }, CONNECTION_FACTS);
     assert.deepEqual([...point('connection-actions').optional].sort(), Object.keys(CONNECTION_FACTS).filter((fact) => fact !== 'state').sort());
     // The cluster's Overview card: a section with no fact that is required, so that it is placed for a cluster that has said nothing yet and a card that asks for a fact runs with the key absent.

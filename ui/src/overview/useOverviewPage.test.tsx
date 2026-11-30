@@ -550,7 +550,7 @@ describe('what the page says of a cluster', () => {
 // What the page gives the cards of other plugins (`kubernetes/cluster-overview`): the connection it reads as the page's scope key, and the one card point with the facts of the cluster. The facts are the current ones, and each is absent when it is not known.
 describe('what the page gives the cards of other plugins', () => {
   const cards = (page: DetailPageViewV1) => overview(page).outlets;
-  const LABELS = { 'cloud.region': 'eu-west-1', 'kubernetes.server': 'https://10.1.2.3:6443', 'kubeconfig.user': 'planted-user', 'cloud.account.id': '123456789012' };
+  const LABELS = { 'cloud.provider': 'aws', 'cloud.region': 'eu-west-1', 'kubernetes.server': 'https://10.1.2.3:6443', 'kubeconfig.user': 'planted-user', 'cloud.account.id': '123456789012' };
 
   it('places the cluster card for the connection it reads, with the current facts of the cluster and the count of its Nodes once the whole of them is here: the connection is the scope key, and nothing the connection does not publish is in the facts', () => {
     fake.set({ connections: [{ id: 'kind-a', name: 'prod', labels: LABELS }] });
@@ -558,14 +558,14 @@ describe('what the page gives the cards of other plugins', () => {
 
     // Nothing is known yet: the card is placed with no fact, so that a card that merely asks for one runs and says it is not known.
     expect(result.current.source.view?.extensionScopeKey).toBe('kind-a');
-    expect(cards(result.current)).toEqual([{ point: 'cluster-overview', context: { region: 'eu-west-1' } }]);
+    expect(cards(result.current)).toEqual([{ point: 'cluster-overview', context: { provider: 'aws', region: 'eu-west-1' } }]);
 
     facts({ ...FACTS, 'kubernetes.capabilities': current('argo,metrics') });
-    expect(cards(result.current)).toEqual([{ point: 'cluster-overview', context: { region: 'eu-west-1', kubernetesVersion: 'v1.31.4-eks-aeac579', clusterCapabilities: ['argo', 'metrics'] } }]);
+    expect(cards(result.current)).toEqual([{ point: 'cluster-overview', context: { provider: 'aws', region: 'eu-west-1', kubernetesVersion: 'v1.31.4', clusterCapabilities: ['argo', 'metrics'] } }]);
 
     answer(TROUBLE);
     expect(cards(result.current)).toEqual([
-      { point: 'cluster-overview', context: { region: 'eu-west-1', kubernetesVersion: 'v1.31.4-eks-aeac579', clusterCapabilities: ['argo', 'metrics'], nodeCount: 3 } },
+      { point: 'cluster-overview', context: { provider: 'aws', region: 'eu-west-1', kubernetesVersion: 'v1.31.4', clusterCapabilities: ['argo', 'metrics'], nodeCount: 3 } },
     ]);
     expect(JSON.stringify(cards(result.current))).not.toMatch(/10\.1\.2\.3|planted-user|123456789012|ABC\.gr7|prod/);
   });
@@ -575,7 +575,7 @@ describe('what the page gives the cards of other plugins', () => {
     const { result } = mount();
     facts({ ...FACTS, 'kubernetes.capabilities': current('argo') }, { active: false });
     answer(TROUBLE);
-    expect(cards(result.current)?.[0]?.context).toEqual({ region: 'eu-west-1', nodeCount: 3 });
+    expect(cards(result.current)?.[0]?.context).toEqual({ provider: 'aws', region: 'eu-west-1', nodeCount: 3 });
 
     // A first page says how many Nodes the cluster holds only as a figure, which is not the whole count.
     cleanup();

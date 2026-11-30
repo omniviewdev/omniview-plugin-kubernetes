@@ -10,9 +10,10 @@ import {
 // the sidebar's Extensions group. It has no backend, nothing here reads data of its own, and nothing of the plugin imports it. Packaged (`ui/fixtures/package.mjs`) it is installed beside the plugin in a real host. The host shows at most THREE of one contributor's
 // offers at a point at a time (`SOURCE_LIMIT`), and this one has three menu offers, one of each action, and one offer at each of the other two points.
 
-// EVERY fact the connection menu publishes and every fact the cluster's Overview publishes (the sidebar publishes one): what the command and the card ask for, so that a real host can be seen to publish each one, and none other.
-const everyConnectionFact = ['state', 'name', 'clusterName', 'provider', 'region', 'kubernetesVersion', 'clusterCapabilities'] as const;
-const everyClusterFact = ['clusterName', 'provider', 'region', 'kubernetesVersion', 'nodeCount', 'clusterCapabilities'] as const;
+// EVERY fact the connection menu publishes and every fact the cluster's Overview publishes (the sidebar publishes one): what the command and the card ask for, so that a real host can be seen to publish each one and no other. None is the connection's name: a contributor is
+// not told which connection it is on.
+const everyConnectionFact = ['state', 'provider', 'region', 'kubernetesVersion', 'clusterCapabilities'] as const;
+const everyClusterFact = ['provider', 'region', 'kubernetesVersion', 'nodeCount', 'clusterCapabilities'] as const;
 
 // The sidebar entry, listed only for a cluster that serves Argo's API group: a condition on a LIST fact is `includes`, and a cluster whose capabilities are not known yet never meets it.
 const tool = defineViewOffer(sidebarTools.protocol, {

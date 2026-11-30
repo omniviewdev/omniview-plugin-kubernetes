@@ -17,16 +17,16 @@ const world = vi.hoisted(() => ({
   facts: {} as Record<string, Record<string, { state: 'current' | 'stale'; value: string; observedAt: string }>>,
   /** The connections that are not connected: the host answers their facts with a snapshot that is not active (what it holds is the last known). */
   idle: new Set<string>(),
-  /** The facts that were asked for, and whether they were allowed to be read. */
-  asked: [] as Array<{ connection: string | undefined; enabled: boolean | undefined }>,
+  /** The facts that were asked for, by which plugin, and whether they were allowed to be read. */
+  asked: [] as Array<{ connection: string | undefined; plugin: string | undefined; enabled: boolean | undefined }>,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,
-    useConnectionMetadata: ({ connectionID, enabled }: { connectionID: string | undefined; enabled?: boolean }) => {
-      world.asked.push({ connection: connectionID, enabled });
+    useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
+      world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
       // A connection that is known and has said nothing answers an empty snapshot, as the host does: its facts are absent, not on their way.
       const entries = enabled !== false && connectionID !== undefined ? (world.facts[connectionID] ?? {}) : undefined;
       return {
@@ -283,15 +283,16 @@ describe('what other plugins add to the menu of a connection', () => {
     return labels;
   };
 
-  it('asks the host INSIDE the menu\'s opening for the point of the connection menu, with the key of the connection, the page\'s own items, the name its card says and the facts of THAT connection: what its row last read of the cluster, and for one that was never connected what its labels state; the contributor\'s item follows the page\'s', () => {
+  it('asks the host INSIDE the menu\'s opening, and not before, for the point of the connection menu, with the key of the connection, the page\'s own items, the name its card says (for the person) and the facts of THAT connection: what its row last read of the cluster, and for one that was never connected what its labels state; the contributor\'s item follows the page\'s', () => {
     const connections = [
       connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1', 'kubernetes.server': 'https://10.1.2.3:6443', 'kubeconfig.user': 'planted-user' }),
-      connection('south', 'disconnected', { name: 'ops@example.com' }, { 'kubeconfig.path': '/home/me/.kube/south' }),
+      connection('south', 'disconnected', { name: 'ops@example.com' }, { 'kubeconfig.path': '/home/me/.kube/south', 'cloud.provider': 'aws', 'cloud.region': '123456789012' }),
       connection('a', 'disconnected', { name: 'prod' }, { 'kubeconfig.path': '/home/me/.kube/config' }),
       connection('b', 'disconnected', { name: 'prod' }, { 'kubeconfig.path': '/work/config' }),
+      connection('long', 'disconnected', { name: 'x'.repeat(300) }),
     ];
-    world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo,metrics') };
-    world.idle.add('south').add('a').add('b');
+    world.facts.north = { 'kubernetes.server.version': said('v1.35.0-eks-planted'), 'kubernetes.capabilities': said('argo,metrics') };
+    world.idle.add('south').add('a').add('b').add('long');
     const menu = contributing();
     mount(Home, ready(...connections), {}, { menu });
     const lastAsk = () => {
@@ -299,26 +300,38 @@ describe('what other plugins add to the menu of a connection', () => {
       return { outlet, key, about, own: own?.map((item) => item.id) };
     };
 
-    // A connection that is connected: the facts of its cluster, and the page's items in the order they always had, then the contributor's.
+    // Nothing is asked of the host until a menu opens: a page that renders, with rows that read their facts, makes no menu.
+    expect(menu).not.toHaveBeenCalled();
+
+    // A connection that is connected: the facts of its cluster (the version without its build), and the page's items in the order they always had, then the contributor's.
     const north = openMenu('north');
     expect(north).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+    expect(menu).toHaveBeenCalledTimes(1);
     expect(lastAsk()).toEqual({
-      outlet: { point: 'connection-actions', context: { state: 'connected', name: 'north', provider: 'aws', region: 'us-east-1', kubernetesVersion: 'v1.35.0', clusterCapabilities: ['argo', 'metrics'] } },
+      outlet: { point: 'connection-actions', context: { state: 'connected', provider: 'aws', region: 'us-east-1', kubernetesVersion: 'v1.35.0', clusterCapabilities: ['argo', 'metrics'] } },
       key: 'north',
       about: 'north',
       own: ['open', 'open-new', 'verbs', 'connect', 'check', 'disconnect', 'name', 'copy-name', 'remove-separator', 'remove'],
     });
 
-    // One that was never connected has its state and nothing of the cluster; its name is an email, which is no fact and is what its card says, so it is what a command chosen here says it was chosen for.
+    // One that was never connected: its state and the provider its labels state; its region label is a number, which is none. Its name (an email) is what its card says, so it is what a command chosen here says it was chosen for, and no fact.
     expect(openMenu('ops@example.com').at(-1)).toBe('Tell the facts');
-    expect(lastAsk()).toEqual({ outlet: { point: 'connection-actions', context: { state: 'disconnected' } }, key: 'south', about: 'ops@example.com', own: expect.any(Array) as unknown });
-    expect(JSON.stringify(lastAsk().outlet)).not.toMatch(/example\.com|home\/me|\.kube|10\.1\.2\.3|planted-user/);
+    expect(lastAsk()).toEqual({ outlet: { point: 'connection-actions', context: { state: 'disconnected', provider: 'aws' } }, key: 'south', about: 'ops@example.com', own: expect.any(Array) as unknown });
+    expect(JSON.stringify(lastAsk().outlet)).not.toMatch(/example\.com|home\/me|\.kube|10\.1\.2\.3|planted-user|123456789012/);
 
-    // Two connections of one name: the card tells them apart and the question names the card; the fact is the name alone.
+    // Two connections of one name: the card tells them apart and the question names the card; no fact is the name.
     openMenu('prod · .kube/config');
-    expect(lastAsk()).toMatchObject({ outlet: { context: { state: 'disconnected', name: 'prod' } }, key: 'a', about: 'prod · .kube/config' });
+    expect(lastAsk()).toMatchObject({ outlet: { context: { state: 'disconnected' } }, key: 'a', about: 'prod · .kube/config' });
     openMenu('prod · work/config');
-    expect(lastAsk()).toMatchObject({ outlet: { context: { name: 'prod' } }, key: 'b', about: 'prod · work/config' });
+    expect(lastAsk()).toMatchObject({ key: 'b', about: 'prod · work/config' });
+    expect(JSON.stringify(menu.mock.calls.map(([outlet]) => outlet))).not.toContain('prod');
+
+    // A name that the host would not take whole is cut where it stops reading it.
+    openMenu('x'.repeat(300));
+    expect(lastAsk().about).toBe('x'.repeat(256));
+
+    // Every read of a connection's facts, by the cells and by the rows that say them to the menu, is asked of the runtime for the plugin the page is of.
+    expect(new Set(world.asked.map((read) => read.plugin))).toEqual(new Set(['kubernetes']));
   });
 });
 

@@ -1,3 +1,4 @@
+import { clusterCapabilityNames } from '@omniviewdev/kubernetes-extension-points';
 import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo } from 'react';
 
@@ -26,6 +27,11 @@ export function capabilityNames(value: unknown): readonly string[] | undefined {
     .map((name) => name.trim())
     .filter((name) => name !== '');
   return names.length <= MAX_ITEMS && names.every((name) => name.length <= MAX_ITEM) ? names : undefined;
+}
+
+/** The names of `clusterCapabilityNames` that a list holds, in the order of that list (which is sorted) and each once: the vocabulary the connection points publish, so a name the contract does not list is dropped. */
+export function documentedCapabilities(names: readonly string[]): readonly string[] {
+  return clusterCapabilityNames.filter((name) => names.includes(name));
 }
 
 /** The groups the connection serves, or undefined when that is not known. Only a CURRENT observation of an active, watched connection says anything: the last value of a stale one is not known to still hold. */
