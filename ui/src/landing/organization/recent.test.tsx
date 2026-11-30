@@ -365,6 +365,22 @@ describe('the page that records', () => {
     expect(disk.writes()).toBe(3);
   });
 
+  it('records when the connection comes to be connected, though the page has not moved: a page that is on screen while its connection starts records the open when it is up', async () => {
+    const disk = diskOf();
+    world.store = disk.window();
+    world.phase = 'connecting';
+    const page = context('pods');
+    const { rerender } = renderHook(() => useRecordOpen(page));
+    await flush();
+    expect(disk.writes()).toBe(0);
+
+    world.phase = 'connected';
+    rerender();
+    await flush();
+    expect(disk.writes()).toBe(1);
+    expect(entriesOf(disk.stored()).map((entry) => entry.key)).toEqual(['north']);
+  });
+
   it('asks once for each view of a page, and not when what another window writes changes the store under a page that is on screen: a page that stays up for hours records when it is shown and when it moves, and never by itself', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(T0);
