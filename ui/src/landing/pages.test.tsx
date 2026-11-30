@@ -1203,6 +1203,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const NOTE = 'planted note c4d210 with words';
     const FOLDER = 'planted-folder-5be2c8';
     const TYPED = 'typed-folder-8d2f61';
+    const RENAMED = 'renamed-folder-3a9c7e';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1240,6 +1241,18 @@ describe('the person\'s tags, notes and avatar colors', () => {
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Create folder' })).getByRole('button', { name: 'Create' }));
       await settle();
       expect(JSON.stringify(filed.stored())).toContain(TYPED);
+      // So is a name typed into the sheet of the open folder, and the question before it is deleted.
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit folder…' }));
+      fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('textbox', { name: /^Name/ }), { target: { value: RENAMED } });
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Save' }));
+      await settle();
+      expect(JSON.stringify(filed.stored())).toContain(RENAMED);
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
+      await settle();
+      expect(JSON.stringify(filed.stored())).not.toContain(RENAMED);
 
       const FIVE = ['clusterCapabilities', 'kubernetesVersion', 'provider', 'region', 'state'];
       expect(menu.mock.calls.length).toBeGreaterThan(1);
@@ -1249,7 +1262,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED]) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }
@@ -1375,6 +1388,72 @@ describe('the person\'s folders', () => {
     await settle();
     expect(screen.getByRole('button', { name: 'Remove Folder: Production' })).toBeInTheDocument();
     expect(names()).toEqual(['alpha']);
+  });
+
+  it('has "Edit folder…" and "Delete folder…" in the header\'s overflow of the page of all the connections only while the folder the route names is read, the destructive one last behind the kit\'s separator: not at All, not on the home page, not for a folder that is not there; Edit waits until the connections are listed; with no saved data on the host there is no overflow at all', async () => {
+    const shape = (title: string) => overflow(title).map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')]);
+    hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha'] }] });
+    mount(ConnectionsList, three(), { folder: 'f1' });
+    await settle();
+    expect(shape('Connections')).toEqual([['Create folder…', null], ['Edit folder…', null], ['Delete folder…', null]]);
+    expect(within(screen.getByRole('menu')).getAllByRole('separator')).toHaveLength(1);
+
+    for (const [Body, title, params] of [[ConnectionsList, 'Connections', {}], [ConnectionsList, 'Connections', { folder: 'gone' }], [Home, 'Kubernetes', {}]] as const) {
+      cleanup();
+      mount(Body, three(), params);
+      await settle();
+      expect(shape(title)).toEqual([['Create folder…', null]]);
+    }
+
+    cleanup();
+    mount(ConnectionsList, { loaded: false, failed: false, connections: [] }, { folder: 'f1' });
+    await settle();
+    expect(shape('Connections')).toEqual([['Create folder…', null], ['Edit folder…', 'true'], ['Delete folder…', null]]);
+
+    cleanup();
+    world.folders = undefined;
+    mount(ConnectionsList, three(), { folder: 'f1' });
+    expect(screen.queryByRole('button', { name: 'More actions for Connections' })).toBeNull();
+  });
+
+  it('edits the open folder in a sheet that shows in its chip once saved, and deletes it behind a question that says its connections are kept: Cancel changes nothing, a failure stays in the question, and once it is deleted the connections stay and the page asks for the route without the folder (All)', async () => {
+    const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie'] }, { id: 'f2', name: 'Payments', members: ['bravo'] }] });
+    const swap = vi.spyOn(world.folders as runtime.PluginData, 'swap');
+    const { setParams, remove, moveTo } = mount(ConnectionsList, three(), { folder: 'f1' });
+    await settle();
+    overflow('Connections');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit folder…' }));
+    fireEvent.change(within(dialog('Edit folder')).getByRole('textbox', { name: /^Name/ }), { target: { value: 'Prod EU' } });
+    fireEvent.click(within(dialog('Edit folder')).getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(disk.stored()).toMatchObject({ folders: [{ name: 'Prod EU', members: ['alpha', 'charlie'] }, { name: 'Payments' }] });
+    expect(screen.getByRole('button', { name: 'Remove Folder: Prod EU' })).toBeInTheDocument();
+
+    const ask = () => {
+      overflow('Connections');
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
+      return dialog('Delete folder');
+    };
+    expect(ask()).toHaveTextContent('Prod EU');
+    expect(dialog('Delete folder')).toHaveTextContent('The connections in it are kept.');
+    fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    ask();
+    swap.mockResolvedValueOnce({ kind: 'failed', error: new Error('no answer') });
+    fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Delete' }));
+    await settle();
+    expect(dialog('Delete folder')).toHaveTextContent(SENTENCES.unsaved);
+    expect(setParams).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Delete' }));
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(disk.stored()).toMatchObject({ folders: [{ id: 'f2' }] });
+    expect(setParams).toHaveBeenCalledOnce();
+    expect(setParams).toHaveBeenCalledWith({});
+    moveTo({});
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('offers "Reset <name>…" in the overflow for each saved document that cannot be read, by its plain name, and for none that can: the dialog names it and offers to copy it, Reset swaps an empty one over the revision it showed and touches no other document, and a document that changed meanwhile closes the dialog and says so', async () => {

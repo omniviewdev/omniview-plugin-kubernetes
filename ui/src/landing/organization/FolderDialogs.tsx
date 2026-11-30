@@ -1,9 +1,9 @@
-import { Field, FormActions, Notice, Sheet, Stack, Text, TextInput } from '@omniviewdev/kit';
+import { ConfirmDialog, Field, FormActions, Notice, Sheet, Stack, Text, TextInput } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import { copyText } from '../clipboard';
 
-import { createFolder, FOLDER_LIMITS, type Folders } from './folders';
+import { createFolder, deleteFolder, FOLDER_LIMITS, type Folder, type Folders } from './folders';
 import type { Resettable } from './reset';
 import { CHANGED, reset } from './store';
 
@@ -71,4 +71,22 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
       </Stack>
     </Sheet>
   );
+}
+
+/** The question before a folder is deleted, which says its connections are kept. `onDeleted` is told once it is gone, `onClose` when the person leaves without. */
+export function DeleteFolderDialog({ folders, folder, onDeleted, onClose }: { readonly folders: Folders; readonly folder: Folder; readonly onDeleted: () => void; readonly onClose: () => void }) {
+  const [failure, setFailure] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const confirm = async (): Promise<void> => {
+    setBusy(true);
+    const sentence = await folders.change(deleteFolder(folder.id));
+    setBusy(false);
+    if (sentence === undefined) {
+      onDeleted();
+    } else {
+      setFailure(sentence);
+    }
+  };
+
+  return <ConfirmDialog title="Delete folder" icon="trash" subject={{ name: folder.name, kind: 'Folder' }} message="The folder is deleted. The connections in it are kept." confirmLabel="Delete" tone="danger" busy={busy} error={failure} onConfirm={() => void confirm()} onCancel={onClose} />;
 }
