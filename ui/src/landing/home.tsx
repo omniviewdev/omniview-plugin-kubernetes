@@ -5,12 +5,12 @@ import type { CustomPageContextV1 } from '../contract/v1';
 
 import { connectionColumns } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
-import { useConnectionActions, useRefresh } from './hooks';
+import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { rowsOf, summaryOf, type ConnectionRow } from './model';
 import { AnswerNotice } from './parts';
 
 // The plugin's home page, the page the window opens when the plugin is opened and no connection is chosen (the mock's `renderHome`, k8s-connections.js): the plugin's header, with how the connections stand in its facts
-// line and the Refresh that reads them again, and a section of the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them. The connections are
+// line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and a section of the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them. The connections are
 // the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. Pinned and recent connections, which the mock puts first, have no place in the host's
 // list, so the order is the host's: by name.
 
@@ -20,11 +20,11 @@ const rowKey = (row: ConnectionRow): string => row.key;
 const TABLE_MAX_HEIGHT = 420;
 
 export function Home({ context }: { readonly context: CustomPageContextV1 }) {
-  const { connections, extensions, plugin } = context;
+  const { connections, plugin, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const rows = useMemo(() => rowsOf(view.connections), [view.connections]);
   const listed = useMemo(() => rows.slice(0, HOME_LIMIT), [rows]);
-  const { menu, open, answer, dismiss } = useConnectionActions(connections, rows, extensions);
+  const { menu, open, answer, dismiss } = useConnectionActions(context, rows);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 
@@ -37,7 +37,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         title={PLUGIN_TITLE}
         tile={LANDING_TILE}
         facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
-        commands={{ utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }}
+        commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }}
       />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {view.failed ? (
@@ -58,7 +58,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
           {READING_WORDS}
         </Text>
       )}
-      {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint={NONE_HINT} /> : null}
+      {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint={NONE_HINT} action={settingsAction(settings)} /> : null}
       {rows.length === 0 ? null : (
         <SectionCard title="Connections" meta={String(rows.length)} collapse={{ defaultOpen: true }}>
           <DataTable<ConnectionRow> label="Connections" rows={listed} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />

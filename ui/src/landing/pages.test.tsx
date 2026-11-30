@@ -67,14 +67,14 @@ type Params = Readonly<Record<string, string>>;
 
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it. `moveTo` is what the window does once the
- * tab has moved (by that call, an entry of the sidebar, Back or a link): it gives the SAME page the new route, so that what the page keeps in state stays. `extensions` is what the host gives a page to add other plugins' items to
- * its menus; a host that predates it gives none.
+ * tab has moved (by that call, an entry of the sidebar, Back or a link): it gives the SAME page the new route, so that what the page keeps in state stays. `members` are what a host that has them gives a page besides: `extensions`
+ * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection) and `settings` (the window's Settings on the plugin's page); a host that predates one gives none of it.
  */
-function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, extensions?: CustomPageContextV1['extensions']) {
+function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'openPage' | 'settings'> = {}) {
   const host = hostOf(view);
   const setParams = vi.fn<CustomPageContextV1['setParams']>();
   const drawn = (route: Params) => {
-    const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'landing', connection: undefined, params: route }, connections: host.connections, setParams, extensions };
+    const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'landing', connection: undefined, params: route }, connections: host.connections, setParams, ...members };
     return (
       <LinkProvider handler={links}>
         <MenuHost>
@@ -173,6 +173,43 @@ describe('the home page', () => {
   });
 });
 
+describe('the way to the plugin\'s settings', () => {
+  const view = ready(connection('north', 'connected'));
+
+  it('is a command of the header of both pages and the action of the empty state (the mock\'s `Kubernetes settings` and `Open Kubernetes settings`), each of which asks the window for Settings on the plugin\'s own page', () => {
+    const settings = { open: vi.fn<() => void>() };
+    mount(Home, view, {}, { settings });
+    fireEvent.click(screen.getByRole('button', { name: 'Kubernetes settings' }));
+    expect(settings.open).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Refresh connections' })).toBeInTheDocument();
+
+    cleanup();
+    mount(ConnectionsList, view, {}, { settings });
+    fireEvent.click(screen.getByRole('button', { name: 'Kubernetes settings' }));
+    expect(settings.open).toHaveBeenCalledTimes(2);
+
+    // With no connection the home page says so, and its empty state has its own way to the same place.
+    cleanup();
+    mount(Home, ready(), {}, { settings });
+    expect(screen.getByText('No connections found')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Kubernetes settings' }));
+    expect(settings.open).toHaveBeenCalledTimes(3);
+  });
+
+  it('is drawn by none of the three where the host gives the page no settings (a host that predates it), and the pages say all they said before', () => {
+    for (const Body of [Home, ConnectionsList]) {
+      mount(Body, view);
+      expect(screen.queryByRole('button', { name: /settings/i })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Refresh connections' })).toBeInTheDocument();
+      cleanup();
+    }
+
+    mount(Home, ready());
+    expect(screen.getByText('No connections found')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /settings/i })).toBeNull();
+  });
+});
+
 describe('the menu of a connection', () => {
   /** The items of a connection's menu, by name: whether each is offered and, when it is not, the reason it says. */
   const menuOf = (name: string) => {
@@ -263,6 +300,35 @@ describe('the menu of a connection', () => {
     expect(within(rows[3]).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(open).not.toHaveBeenCalled();
   });
+
+  it('offers Open in new window after Open in new tab, among what opens the connection, where the host gives the page `openPage` (a host that takes `newWindow` has it): it asks the host for a window of its own, tells the host\'s line when there is none (a browser), is refused what Open is refused, and leaves what other plugins add last; a host without `openPage` offers none', async () => {
+    const sentence = 'A new window opens in the desktop app.';
+    const view = ready(connection('north', 'connected'), connection('busy', 'connected', { busy: 'checking' }));
+    const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => [...own, { kind: 'separator', id: 'contributed' }, { kind: 'action', id: 'tell', label: 'Tell the facts', onSelect: vi.fn() }]);
+    const { open } = mount(Home, view, {}, { openPage: vi.fn(), extensions: { menu } });
+
+    const north = menuOf('north');
+    // The group of what opens the connection ends with it, and what other plugins add is last, behind a separator.
+    const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
+    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
+    open.mockResolvedValueOnce({ ok: false, reason: sentence });
+    fireEvent.click(north.byName('Open in new window'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith('north', { newWindow: true });
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't open north. ${sentence}`);
+
+    // What the host would refuse to open is refused here as Open is: the item is there and unavailable.
+    expect(menuOf('busy').byName('Open in new window')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    // A host that gives the page its other members and not `openPage` offers no window, and what other plugins add stays where it was.
+    cleanup();
+    mount(Home, view, {}, { settings: { open: vi.fn() }, extensions: { menu } });
+    expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+  });
 });
 
 describe('what other plugins add to the menu of a connection', () => {
@@ -294,7 +360,7 @@ describe('what other plugins add to the menu of a connection', () => {
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0-eks-planted'), 'kubernetes.capabilities': said('argo,metrics') };
     world.idle.add('south').add('a').add('b').add('long');
     const menu = contributing();
-    mount(Home, ready(...connections), {}, { menu });
+    mount(Home, ready(...connections), {}, { extensions: { menu } });
     const lastAsk = () => {
       const [outlet, key, own, about] = menu.mock.lastCall ?? [];
       return { outlet, key, about, own: own?.map((item) => item.id) };
