@@ -17,19 +17,13 @@ export function describe(input: OfferInput<Offers['describe']>): OfferResult<Off
   };
 }
 
-export function calm(input: OfferInput<Offers['calm']>): OfferResult<Offers['calm']> {
-  return { text: `${input.name ?? 'The Pod'} has restarted ${String(input.restarts ?? 0)} times` };
-}
-
-export function argo(input: OfferInput<Offers['argo']>): OfferResult<Offers['argo']> {
-  return { text: `Argo application ${input.appInstance ?? '(not named)'}` };
-}
-
-// A command: it runs after the host asked its question, with the facts of the row or page it was chosen in, and tells what came of it in a notice of this plugin.
+// A command: it runs after the host asked its question, with the facts of the row or page it was chosen in, and tells what came of it in a notice of this plugin. It says in the console that it ran and for which Pod, so that a run
+// (and the absence of one, after a Cancel) can be seen from outside.
 export async function record(
   input: OfferInput<Offers['record']>,
   _context: CommandContextV1,
 ): OfferResult<Offers['record']> {
+  console.info('[k2a-pod-fixture] record ran', JSON.stringify(input));
   const containers = input.containers ?? [];
   return {
     ok: true,

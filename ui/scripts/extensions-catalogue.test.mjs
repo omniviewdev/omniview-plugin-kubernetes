@@ -130,69 +130,87 @@ test('a build for another plugin ID packages the page, claims none of the canoni
   }
 });
 
-// What a contributor writes against the owner's published package: the test-only contributor of the Pod points (`fixtures/pod-contributor`), built by its own project with the host's packager and decoded with the host's decoder.
-const fixture = fileURLToPath(new URL('../fixtures/pod-contributor/ui', import.meta.url));
+// What a contributor writes against the owner's published package: the test-only contributors of the Pod points (`fixtures/pod-contributor` and `fixtures/pod-gates`), each built by its own project with the host's packager and decoded
+// with the host's decoder.
+const fixtures = fileURLToPath(new URL('../fixtures', import.meta.url));
+const plain = (value) => JSON.parse(JSON.stringify(value));
 
-test("the test contributor binds an offer of every kind to the Pod points, and each binding finds a point of the owner with the same definition", async () => {
-  const owner = await build();
+/** The offers and bindings of one test contributor, built into a directory of its own and decoded under the plugin ID it declares. */
+async function contributor(directory, id) {
   const output = await mkdtemp(join(tmpdir(), 'kubernetes-contributor-'));
   try {
     const built = spawnSync(process.execPath, [vite, 'build'], {
-      cwd: fixture,
+      cwd: join(fixtures, directory, 'ui'),
       env: { ...process.env, OMNIVIEW_BUILD_OUTPUT_DIRECTORY: output },
       encoding: 'utf8',
     });
     assert.equal(built.status, 0, `${built.stdout}\n${built.stderr}`);
-    const plain = (value) => JSON.parse(JSON.stringify(value));
-    const { points } = plain(
-      decodeExtensionManifest('kubernetes', await readFile(join(owner.output, 'assets', 'extensions.v1.json'), 'utf8')),
-    );
-    const { offers, bindings } = plain(
-      decodeExtensionManifest('k2a-pod-fixture', await readFile(join(output, 'assets', 'extensions.v1.json'), 'utf8')),
-    );
-    // Every binding names a published point and an offer built for exactly its definition (protocol, kind, facts, which are optional): the host parks a binding that was built for another.
-    for (const binding of bindings) {
-      const point = points.find((candidate) => `kubernetes/${candidate.id}` === binding.target);
-      const offer = offers.find((candidate) => candidate.id === binding.offer);
-      assert.ok(point && offer, JSON.stringify(binding));
-      assert.deepEqual(
-        [offer.protocol, offer.kind, offer.fields, [...(offer.optional ?? [])].sort()],
-        [point.protocol, point.kind, point.fields, [...(point.optional ?? [])].sort()],
-        binding.offer,
-      );
+    const { offers, bindings } = plain(decodeExtensionManifest(id, await readFile(join(output, 'assets', 'extensions.v1.json'), 'utf8')));
+    return { offers, bindings };
+  } finally {
+    await rm(output, { recursive: true, force: true });
+  }
+}
+
+test('the test contributors bind an offer of every kind to the Pod points, and each binding finds a point of the owner with the same definition', async () => {
+  const owner = await build();
+  try {
+    const { points } = plain(decodeExtensionManifest('kubernetes', await readFile(join(owner.output, 'assets', 'extensions.v1.json'), 'utf8')));
+    const actions = await contributor('pod-contributor', 'k2a-pod-fixture');
+    const gates = await contributor('pod-gates', 'k2a-pod-gates');
+    const shape = ({ offers }) => offers.map(({ id, kind, action }) => [id, kind, action?.kind]).sort();
+    // One offer of every kind the points take, between the two: two tabs, a card, and a menu item of each action (the command asks first) beside the two that depend on a fact that may not be known and on the connection's capabilities.
+    assert.deepEqual(shape(actions), [
+      ['card', 'section', undefined],
+      ['describe', 'menu', 'info'],
+      ['facts', 'view', undefined],
+      ['open-facts', 'menu', 'openView'],
+      ['record', 'menu', 'command'],
+      ['web', 'view', undefined],
+    ]);
+    assert.deepEqual(shape(gates), [
+      ['argo', 'menu', 'info'],
+      ['calm', 'menu', 'info'],
+    ]);
+    assert.ok(actions.offers.find(({ id }) => id === 'record').action.confirm.verb);
+    for (const { offers, bindings } of [actions, gates]) {
+      // Every binding names a published point and an offer built for exactly its definition (protocol, kind, facts, which are optional): the host parks a binding that was built for another.
+      for (const binding of bindings) {
+        const point = points.find((candidate) => `kubernetes/${candidate.id}` === binding.target);
+        const offer = offers.find((candidate) => candidate.id === binding.offer);
+        assert.ok(point && offer, JSON.stringify(binding));
+        assert.deepEqual(
+          [offer.protocol, offer.kind, offer.fields, [...(offer.optional ?? [])].sort()],
+          [point.protocol, point.kind, point.fields, [...(point.optional ?? [])].sort()],
+          binding.offer,
+        );
+      }
+      // The host shows at most three of one contributor's offers at a point at a time, in the order of their IDs (`SOURCE_LIMIT`; the runtime reference's "Visible fan-out"): a fourth would hide the last one, which for a menu is the command.
+      const perPoint = new Map();
+      for (const { target } of bindings) perPoint.set(target, (perPoint.get(target) ?? 0) + 1);
+      for (const [target, count] of perPoint) assert.ok(count <= 3, `${target} has ${String(count)} offers of one contributor: the host shows three`);
     }
-    // One offer of every kind the points take: two tabs, a menu item of each action (the command asks first), a card; and the three points are each bound.
     assert.deepEqual(
-      offers.map(({ id, kind, action }) => [id, kind, action?.kind]).sort(),
-      [
-        ['argo', 'menu', 'info'],
-        ['calm', 'menu', 'info'],
-        ['card', 'section', undefined],
-        ['describe', 'menu', 'info'],
-        ['facts', 'view', undefined],
-        ['open-facts', 'menu', 'openView'],
-        ['record', 'menu', 'command'],
-        ['web', 'view', undefined],
-      ],
-    );
-    assert.ok(offers.find(({ id }) => id === 'record').action.confirm.verb);
-    assert.deepEqual(
-      [...new Set(bindings.map(({ target }) => target))].sort(),
+      [...new Set([...actions.bindings, ...gates.bindings].map(({ target }) => target))].sort(),
       ['kubernetes/pod-actions', 'kubernetes/pod-overview', 'kubernetes/pod-tabs'],
     );
     // `open-facts` opens the tab `facts`, which is bound to the tab point.
-    const open = offers.find(({ id }) => id === 'open-facts').action;
+    const open = actions.offers.find(({ id }) => id === 'open-facts').action;
     assert.deepEqual([open.point, open.offer], ['kubernetes/pod-tabs', 'facts']);
-    assert.ok(bindings.some(({ offer, target }) => offer === open.offer && target === open.point));
+    assert.ok(actions.bindings.some(({ offer, target }) => offer === open.offer && target === open.point));
+    // The tab asks for every fact the point publishes, so that a real host can be seen to publish each one.
+    const everyFact = Object.keys(points.find(({ id }) => id === 'pod-tabs').fields).sort();
+    assert.deepEqual([...actions.offers.find(({ id }) => id === 'facts').requests].sort(), everyFact);
     // Conditions: `includes` for a list fact and `equals` for a scalar one, each on a fact the offer requests.
-    const tests = bindings.flatMap(({ when = [] }) => when);
+    const tests = [...actions.bindings, ...gates.bindings].flatMap(({ when = [] }) => when);
     assert.deepEqual([...new Set(tests.map((test) => ('includes' in test ? 'includes' : 'equals')))].sort(), ['equals', 'includes']);
-    for (const { when = [], offer } of bindings) {
-      for (const { field } of when) assert.ok(offers.find(({ id }) => id === offer).requests.includes(field), `${offer} ${field}`);
+    for (const { offers, bindings } of [actions, gates]) {
+      for (const { when = [], offer } of bindings) {
+        for (const { field } of when) assert.ok(offers.find(({ id }) => id === offer).requests.includes(field), `${offer} ${field}`);
+      }
     }
   } finally {
     await rm(owner.output, { recursive: true, force: true });
-    await rm(output, { recursive: true, force: true });
   }
 });
 
