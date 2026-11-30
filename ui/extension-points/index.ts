@@ -63,3 +63,117 @@ export const terminalActions = definePoint(
   }),
   { label: 'Pod terminal actions', placement: 'context-menu' },
 );
+
+// ── The Pod (K2a) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Three points publish ONE Pod: its detail page's tabs, its menus and its Overview. They publish the same facts about it, bounded by the host's rules (a string of at most 4,096 UTF-16 units, a finite number, or a list of
+// at most 64 strings of at most 256 units), except that an Overview section cannot publish a fact that may be unknown (an SDK rule: a `section` protocol has no `optional`), so `podOverview` publishes only the five that every
+// Pod with a phase has. A fact that is not known (the Pod has no node yet, no container has reported, the connection's own facts have not arrived) is ABSENT, never `''`, `0` or `[]` made up, so a condition on it never
+// matches. A list that cannot be said whole (more than 64 entries, or an entry over 256 units) is absent too, never cut. Nothing here is a Kubernetes object: no labels map, annotations map, environment, spec, status
+// or secret is ever published, and a contributor that needs more reads its own backend. `uid` is the Pod's incarnation: a Pod that replaces one of the same name has another.
+//
+// Stability (the host's rule for a protocol major): the keys of a protocol, which of them are optional, their types and their meaning never change under `@1`. A new fact, a fact that becomes required or one that means
+// something else is a NEW protocol major (`kubernetes/pod-view@2`) on a NEW point, and `@1` stays as long as the point is published. Adding a point or a comment is a minor version of this package; a fix to a comment is a patch.
+const podFacts = {
+  fields: {
+    /** The Pod's `metadata.name`. */
+    name: 'string',
+    /** Its `metadata.namespace`. */
+    namespace: 'string',
+    /** Its `metadata.uid`: the incarnation of the Pod the page, row or session is about. */
+    uid: 'string',
+    /** `status.phase`: Pending, Running, Succeeded, Failed or Unknown. Absent while the Pod has none. */
+    phase: 'string',
+    /** The word `kubectl get pods` prints in STATUS (`Running`, `CrashLoopBackOff`, `Init:0/1`, `Terminating`, ...), which is what the Pods list shows. A word kubectl adds later is a new value of this fact, not another fact. */
+    status: 'string',
+    /** `spec.nodeName`. Absent until the Pod is scheduled. */
+    node: 'string',
+    /** `status.podIP`, else the first of `status.podIPs`. Absent until the Pod has an address. */
+    podIP: 'string',
+    /** The `kind` of the owner reference that has `controller: true` (`ReplicaSet`, `StatefulSet`, `DaemonSet`, `Job`, `Node`, ...). Absent for a Pod with no controller. */
+    ownerKind: 'string',
+    /** The `name` of that owner reference. It is the controller's own name (`api-7d9c6b5f4` for a ReplicaSet), never the Deployment above it. */
+    ownerName: 'string',
+    /** `spec.serviceAccountName`. */
+    serviceAccount: 'string',
+    /** The names of the regular containers (`spec.containers`), in the spec's order: no init, ephemeral or debug container. */
+    containers: 'list',
+    /** The sum of `restartCount` over the regular containers' statuses. Absent until every regular container has reported a count. */
+    restarts: 'number',
+    /** The Pod's own label KEYS, sorted. Never a value, except the ones below. A Pod with no labels has `[]`. */
+    labelKeys: 'list',
+    /** The value of the label `app.kubernetes.io/name`. */
+    appName: 'string',
+    /** The value of `app.kubernetes.io/instance` (the Application of Argo CD, the release of Helm). */
+    appInstance: 'string',
+    /** The value of `app.kubernetes.io/version`. */
+    appVersion: 'string',
+    /** The value of `app.kubernetes.io/component`. */
+    appComponent: 'string',
+    /** The value of `app.kubernetes.io/part-of`. */
+    appPartOf: 'string',
+    /** The value of `app.kubernetes.io/managed-by` (`Helm`). Not `managedBy`. */
+    appManagedBy: 'string',
+    /** The value of the Pod's own `extensions.omniview.dev/managed-by` label, as on the Deployment and terminal points. Never the Pod template's. */
+    managedBy: 'string',
+    /** The value of the annotation `kubectl.kubernetes.io/default-container`: the container kubectl acts on when none is named. It is the ONLY annotation published: the others can hold a whole manifest (`last-applied-configuration`) or a secret. */
+    defaultContainer: 'string',
+    /** The notable API groups the Pod's connection serves, by short name, sorted (`argo`, `cert-manager`, `istio`, `metrics`: the connection fact `kubernetes.capabilities`). `[]` when the cluster serves none of them; absent while the connection's facts are not current. */
+    capabilities: 'list',
+  },
+  optional: [
+    'phase',
+    'status',
+    'node',
+    'podIP',
+    'ownerKind',
+    'ownerName',
+    'serviceAccount',
+    'containers',
+    'restarts',
+    'labelKeys',
+    'appName',
+    'appInstance',
+    'appVersion',
+    'appComponent',
+    'appPartOf',
+    'appManagedBy',
+    'managedBy',
+    'defaultContainer',
+    'capabilities',
+  ],
+} as const;
+
+/** A tab on the detail page of a Pod, after the owner's Overview. It is placed only for the Pod the page shows, once that Pod is read, current and in the connection the page names (never while the page loads, refreshes, has failed or shows a retained Pod), and `uid` is the page's scope key. Facts: see `podFacts` above. */
+export const podTabs = definePoint(
+  'kubernetes',
+  'pod-tabs',
+  defineProtocol('kubernetes/pod-view@1', { kind: 'view', ...podFacts }),
+  { label: 'Pod detail tabs', placement: 'detail-tab' },
+);
+
+/** The menu of one Pod, with that Pod's facts (see `podFacts` above): the ⋯ menu in the header of its detail page, the context menu of its row in the Pods list and the context menu of the tab of its shell session. A row has the facts of its own Pod and nothing of the list. The menu inside the terminal screen is `terminalActions`, which has its own facts. */
+export const podActions = definePoint(
+  'kubernetes',
+  'pod-actions',
+  defineProtocol('kubernetes/pod-menu@1', { kind: 'menu', ...podFacts }),
+  { label: 'Pod actions', placement: 'context-menu' },
+);
+
+/** A card in the Overview of a Pod, after the owner's sections. A section protocol cannot have optional facts, so the Overview is placed only for a Pod that has a phase, and publishes only `name`, `namespace`, `uid`, `phase` and `status` (as `podFacts` above describes them). For anything else, bind a tab or a menu. */
+export const podOverview = definePoint(
+  'kubernetes',
+  'pod-overview',
+  defineProtocol('kubernetes/pod-section@1', {
+    kind: 'section',
+    fields: {
+      name: 'string',
+      namespace: 'string',
+      uid: 'string',
+      phase: 'string',
+      status: 'string',
+    },
+    schema: { label: 'string', value: 'string' },
+  }),
+  { label: 'Pod overview sections', placement: 'overview-section' },
+);

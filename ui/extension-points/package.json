@@ -1,6 +1,6 @@
 {
   "name": "@omniviewdev/kubernetes-extension-points",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Public placement and data contracts for the Omniview Kubernetes plugin",
   "license": "Apache-2.0",
   "type": "module",

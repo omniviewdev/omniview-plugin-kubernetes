@@ -29,7 +29,34 @@ async function build(pluginId) {
   }
 }
 
-test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the four points of the owner", async () => {
+// What the Pod points publish (`ui/extension-points/index.ts`, `podFacts`): the contract itself, so a fact added, dropped, retyped or made required is a failure here and a new protocol major there.
+const POD_FACTS = {
+  name: 'string',
+  namespace: 'string',
+  uid: 'string',
+  phase: 'string',
+  status: 'string',
+  node: 'string',
+  podIP: 'string',
+  ownerKind: 'string',
+  ownerName: 'string',
+  serviceAccount: 'string',
+  containers: 'list',
+  restarts: 'number',
+  labelKeys: 'list',
+  appName: 'string',
+  appInstance: 'string',
+  appVersion: 'string',
+  appComponent: 'string',
+  appPartOf: 'string',
+  appManagedBy: 'string',
+  managedBy: 'string',
+  defaultContainer: 'string',
+  capabilities: 'list',
+};
+const POD_REQUIRED = ['name', 'namespace', 'uid'];
+
+test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the seven points of the owner", async () => {
   const { output, files, stdout } = await build();
   try {
     assert.ok(files.includes('extensions.v1.json'), files.join(', '));
@@ -55,8 +82,30 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
         ],
         ['sidebar-tools', 'view', 'sidebar', 'kubernetes/sidebar-view@1', undefined],
         ['terminal-actions', 'menu', 'context-menu', 'kubernetes/terminal-menu@1', undefined],
+        ['pod-tabs', 'view', 'detail-tab', 'kubernetes/pod-view@1', undefined],
+        ['pod-actions', 'menu', 'context-menu', 'kubernetes/pod-menu@1', undefined],
+        ['pod-overview', 'section', 'overview-section', 'kubernetes/pod-section@1', undefined],
       ],
     );
+    const point = (id) => manifest.points.find((candidate) => candidate.id === id);
+    // Tabs and menu share every fact; only the three that identify the Pod are required, and every other one is absent when not known.
+    for (const id of ['pod-tabs', 'pod-actions']) {
+      assert.deepEqual({ ...point(id).fields }, POD_FACTS, id);
+      assert.deepEqual(
+        [...point(id).optional].sort(),
+        Object.keys(POD_FACTS)
+          .filter((fact) => !POD_REQUIRED.includes(fact))
+          .sort(),
+        id,
+      );
+    }
+    // An Overview card has no optional fact (a section protocol cannot): only what every Pod with a phase has.
+    assert.deepEqual(
+      { ...point('pod-overview').fields },
+      Object.fromEntries(['name', 'namespace', 'uid', 'phase', 'status'].map((fact) => [fact, 'string'])),
+    );
+    assert.equal(point('pod-overview').optional, undefined);
+    assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
     assert.ok(!stdout.includes('extension points are declared only'), 'the canonical build declares its points and says nothing of having none');
