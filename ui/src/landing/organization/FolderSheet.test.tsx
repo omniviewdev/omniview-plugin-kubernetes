@@ -89,7 +89,7 @@ describe('the sheet', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('saves ONE change of what the person changed and closes: the name as it is cleaned, another color and icon, a connection ticked, the unavailable one taken out; pressed twice it writes once, and what the folder holds besides is kept', async () => {
+  it('saves ONE change of what the person changed and closes: the name as it is cleaned, another color and icon, a connection ticked, the unavailable one taken out (its section goes); pressed twice it writes once, and a request to close is not answered meanwhile; what the folder holds besides is kept', async () => {
     const onClose = vi.fn<() => void>();
     const disk = await open(STORED, onClose);
     rename(' Prod  uction EU ');
@@ -98,9 +98,11 @@ describe('the sheet', () => {
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'bravo' }));
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove gone' }));
-    expect(gone()).toHaveLength(0);
+    expect([gone().length, within(sheet()).queryByText('Unavailable connections')]).toEqual([0, null]);
     fireEvent.click(save());
     fireEvent.click(save());
+    escape();
+    expect(screen.queryByRole('dialog', { name: 'Discard changes' })).toBeNull();
     await settle();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(disk.writes()).toBe(1);

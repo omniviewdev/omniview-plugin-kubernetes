@@ -1424,6 +1424,9 @@ describe('the person\'s folders', () => {
     overflow('Connections');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit folder…' }));
     expect(within(dialog('Edit folder')).getByRole('combobox', { name: 'Connections' })).toHaveTextContent('2 selected');
+    // Every listed connection can be ticked, not only the ones the page shows narrowed to this folder.
+    fireEvent.click(within(dialog('Edit folder')).getByRole('combobox', { name: 'Connections' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['alpha', 'bravo', 'charlie']);
     fireEvent.change(within(dialog('Edit folder')).getByRole('textbox', { name: /^Name/ }), { target: { value: 'Prod EU' } });
     fireEvent.click(within(dialog('Edit folder')).getByRole('button', { name: 'Save' }));
     await settle();

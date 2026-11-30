@@ -51,6 +51,9 @@ describe('admission of what the store holds', () => {
     const read = ready({ version: 1, folders: stored });
     expect(read.folders.map(({ color, icon }) => [color, icon])).toEqual([['red', 'shield'], [undefined, undefined], [undefined, undefined]]);
     expect(documentOf(read)).toEqual({ version: 1, folders: stored });
+    // The presets are the file's format: a folder saved with any of the eight reads back as it was, whatever the constants of the build say.
+    const presets = ['folder', 'boxes', 'server', 'flask-conical', 'shield', 'globe', 'wrench', 'archive'];
+    expect(ready({ version: 1, folders: presets.map((icon, index) => ({ id: `f${String(index)}`, name: icon, members: [], icon })) }).folders.map(({ icon }) => icon)).toEqual(presets);
   });
 
   it('fails closed on a later version and on what is not the shape of this version, and never reads a count or a size: past the limits it is shown as it is', () => {
