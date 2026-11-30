@@ -8,7 +8,7 @@ import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../co
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
-import { UNREADABLE as IDENTITIES_UNREADABLE } from './organization/identities';
+import { REFUSED as REFUSED_IDENTITY, UNREADABLE as IDENTITIES_UNREADABLE } from './organization/identities';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { SENTENCES } from './organization/store';
@@ -1142,7 +1142,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag and no color, makes the item unavailable with that sentence and writes nothing; an entry that cannot be read makes the item of its connection alone unavailable', async () => {
+  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag and no color, makes the item unavailable with that sentence and writes nothing; an entry that cannot be read is never written over, and the sheet says so when it is saved', async () => {
     for (const [stored, sentence] of [
       [{ version: 2, entries: { alpha: { color: 'red', tags: ['prod'] } } }, IDENTITIES_UNREADABLE.newer],
       [{ version: 1, entries: 'broken' }, IDENTITIES_UNREADABLE.malformed],
@@ -1166,13 +1166,16 @@ describe('the person\'s tags, notes and avatar colors', () => {
       cleanup();
     }
 
-    hostHolds({ version: 1, entries: { bravo: { tags: 'broken' }, alpha: { color: 'red' } } });
+    const disk = hostHolds({ version: 1, entries: { bravo: { tags: 'broken' }, alpha: { color: 'red' } } });
     mount(Home, four());
     await settle();
-    expect(item('bravo', 'Edit tags…')).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    expect(item('alpha', 'Edit tags…')).not.toHaveAttribute('aria-disabled');
     expect(screen.queryByText(IDENTITIES_UNREADABLE.newer)).toBeNull();
+    await choose('bravo', 'Edit tags…');
+    fireEvent.click(within(sheet()).getByRole('radio', { name: 'Green' }));
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent(REFUSED_IDENTITY.entry);
+    expect(disk.writes()).toBe(0);
   });
 
   it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read', async () => {

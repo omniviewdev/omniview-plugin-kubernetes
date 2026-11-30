@@ -10,7 +10,7 @@ import { allowedOf, lineOf, primaryOf, standingOf, type ConnectionRow } from './
 
 // What a connection is drawn from, in the table of the home page and of the page of all of them, and in a card: the identity, the state, the facts and the buttons. The kit's parts do the rest.
 
-/** The identity of a connection: its tile, its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start). */
+/** The identity of a connection: its tile (in the color the person gave it, else the kit's tint of its name), its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start). */
 export function ConnectionIdentity({ row, onOpen }: { readonly row: ConnectionRow; readonly onOpen: () => void }) {
   const line = lineOf(row);
   return (

@@ -144,3 +144,33 @@ describe('what the person pinned and opened lately', () => {
     expect(narrowed(rows, { ...all, scope: 'recent' }, 'o').map((entry) => entry.key)).toEqual(['bravo', 'echo', 'foxtrot']);
   });
 });
+
+describe('what the person said of the connections', () => {
+  const identities = new Map([
+    ['alpha', { tags: ['Prod', 'team-payments'], note: 'a note nobody searches', color: 'purple' as const }],
+    ['bravo', { tags: ['eu'], note: undefined, color: undefined }],
+    ['away', { tags: ['prod'], note: undefined, color: 'red' as const }],
+  ]);
+  const all: Narrowing = { scope: null, platform: [], region: [] };
+
+  it('makes the rows from the tags and the colors by key: a connection has the tags in their order and the color it was given, none where it has none; what no connection has is no row', () => {
+    const made = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
+    expect(made.map(({ key, tags, color }) => [key, tags, color])).toEqual([['alpha', ['Prod', 'team-payments'], 'purple'], ['bravo', ['eu'], undefined], ['charlie', [], undefined]]);
+    expect(rowsOf([connectionOf('alpha', 'connected')]).map(({ tags, color }) => [tags, color])).toEqual([[[], undefined]]);
+  });
+
+  it('finds a connection by its tags in the search, as plain text: any part of a tag, in any case, every word of the search somewhere among the name, the line and the tags; the note is not searched', () => {
+    const rows = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
+    const keys = (query: string) => narrowed(rows, all, query).map((kept) => kept.key);
+    expect(keys('prod')).toEqual(['alpha']);
+    expect(keys('PAYM')).toEqual(['alpha']);
+    expect(keys('team-payments')).toEqual(['alpha']);
+    expect(keys('eu')).toEqual(['bravo']);
+    expect(keys('prod payments')).toEqual(['alpha']);
+    expect(keys('prod eu')).toEqual([]);
+    expect(keys('bravo eu')).toEqual(['bravo']);
+    expect(keys('nobody')).toEqual([]);
+    expect(keys('')).toEqual(['alpha', 'bravo', 'charlie']);
+    expect(narrowed(rows, { ...all, scope: 'connected' }, 'eu')).toEqual([]);
+  });
+});

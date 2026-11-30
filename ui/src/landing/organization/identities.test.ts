@@ -255,10 +255,11 @@ describe('what a tag is', () => {
   });
 
   it('is written as it is cleaned, with the case it was given, and a tag that differs from an earlier one only in case is left out (the first spelling stays); one that is empty then is left out too', () => {
-    const set = (tags: readonly string[]) => tagsOf(made(setTags('a', tags), none), 'a');
-    expect(set(['  Prod ', 'team \n payments', '', '   ', 'pro\u202Ed', '\u200B'])).toEqual(['Prod', 'team payments']);
-    expect(set(['prod', 'Prod', 'PROD', 'eu', 'EU'])).toEqual(['prod', 'eu']);
-    expect(set(['Prod'])).toEqual(['Prod']);
+    // What would be stored, not only what is read back: an empty tag is not written.
+    const set = (tags: readonly string[]) => JSON.stringify(documentOf(made(setTags('a', tags), none)).entries);
+    expect(set(['  Prod ', 'team \n payments', '', '   ', 'pro\u202Ed', '\u200B'])).toBe('{"a":{"tags":["Prod","team payments"]}}');
+    expect(set(['prod', 'Prod', 'PROD', 'eu', 'EU'])).toBe('{"a":{"tags":["prod","eu"]}}');
+    expect(set(['Prod'])).toBe('{"a":{"tags":["Prod"]}}');
 
     // The editor's own rule for one tag typed: the sentence of why not, the list itself when there is nothing to add.
     const tags = ['Prod'];
@@ -355,6 +356,8 @@ describe('the limits bind the writer', () => {
 
   it('keeps under what the host accepts and tells what that allows: the largest entry, derived from the limits, is measured; as many of them as fit are allowed and one more is refused; a person\'s ordinary use (every connection with a few short tags and a note) fits', () => {
     // The cap is under what the host's accessor refuses (512 KiB), so that the sentence the person reads is this plugin's.
+    // The numbers the plan and the mock give (16 tags, 64 and 512 characters, 1,024 connections), and a cap under the 512 KiB the host accepts.
+    expect(IDENTITY_LIMITS).toEqual({ entries: 1_024, tags: 16, tag: 64, note: 512, bytes: 448 * 1_024 });
     expect(IDENTITY_LIMITS.bytes).toBeLessThan(512 * 1_024);
 
     // The most an entry may hold, in the bytes the most expensive text costs: a character of three bytes (an euro sign or a Chinese character) in a key of 128 bytes of JSON text, 16 tags of 64 characters, a note of 512 and the longest color.
@@ -437,7 +440,7 @@ describe('useIdentities', () => {
     expect(renderHook(() => useIdentities('kubernetes', false)).result.current).toBeUndefined();
   });
 
-  it('answers what is stored under `identities.v1` of the plugin the page is of, follows what another window writes, and says one sentence for a document it cannot read; an entry it cannot read is told apart', async () => {
+  it('answers what is stored under `identities.v1` of the plugin the page is of, follows what another window writes, says one sentence for a document it cannot read, and reads one connection\'s entry in what the store holds now', async () => {
     const disk = diskOf({ version: 1, entries: { north: { tags: ['prod'], color: 'red' }, away: { note: 7 } } });
     host.store = disk.window();
     host.asked = [];
@@ -449,7 +452,10 @@ describe('useIdentities', () => {
       await Promise.resolve();
     });
     expect(result.current?.entries.get('north')).toEqual({ tags: ['prod'], note: undefined, color: 'red' });
-    expect([...(result.current?.unreadable ?? [])]).toEqual(['away']);
+    // The page may not have drawn what the store holds yet: `read` asks the store, which is what the editor starts from.
+    expect(result.current?.read('north')).toEqual({ tags: ['prod'], note: undefined, color: 'red' });
+    expect(result.current?.read('away')).toBeUndefined();
+    expect(result.current?.read('absent')).toBeUndefined();
 
     await act(async () => {
       expect(await result.current?.change(setTags('north', ['prod', 'eu']))).toBeUndefined();

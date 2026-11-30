@@ -272,6 +272,16 @@ describe('the sheet', () => {
     expect(disk.writes()).toBe(0);
   });
 
+  it('starts the draft from what the store holds when it opens and not from what the page last drew, which may be behind it', async () => {
+    const { window } = await open(STORED);
+    cleanup();
+    const stale = { entries: new Map(), sentence: undefined, locked: false, settle: () => Promise.resolve(undefined), read: () => ({ tags: ['from-the-store'], note: 'its note', color: undefined }), change: () => Promise.resolve(undefined) };
+    host.store = window;
+    render(<IdentitySheet target={{ key: 'north', name: 'North' }} identities={stale} onClose={() => undefined} />);
+    expect(chips()).toEqual(['from-the-store']);
+    expect(note()).toHaveValue('its note');
+  });
+
   it('puts the text of the field away on Escape, as the kit\'s field does, and the sheet is not asked to close', async () => {
     const onClose = vi.fn<() => void>();
     await open(STORED, onClose);

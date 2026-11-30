@@ -3,11 +3,10 @@ import { useState, type KeyboardEvent } from 'react';
 
 import { all, COLORS, IDENTITY_LIMITS, setColor, setNote, setTags, withTag, type Color, type Identities } from './identities';
 
-// The editor of what the person says of one connection (the mock's `Name and tags` sheet, without its name field and its image: a later slice adds the name): its tags, a note and the color of its avatar, in the kit's `Sheet` and its form parts. It edits a DRAFT and writes
-// only what the person changed, as the field-level operations of `identities.ts`, in ONE change (all of them or none): so a change made to a field they did not touch, in another window, survives their save, and the later save of one field wins that field. The
-// draft is what was stored when the editor opened and does not follow the store while it is open. A tag is added with Enter (text still in the field when Save is pressed is added too: it was meant), the last one is taken out by Backspace in the empty field, and
-// any is taken out by its chip. Closing it asks first when there is a change that is not saved (`ConfirmDialog`, as the kit does for a draft), and only Escape and the close control close it, never a press beside it (the `Sheet`'s rule). It says why a save did not come to
-// be in a notice that stays until the person edits again, and where what is stored becomes unreadable while it is open (another window or tool wrote a later version) it keeps the draft, read-only, and says so: nothing can be written.
+// The editor of what the person says of one connection (the mock's `Name and tags` sheet, without its name field and its image): its tags, a note and the color of its avatar, in the kit's `Sheet` and form parts. It edits a DRAFT that starts from what the store holds when it opens, and
+// writes only the fields the person changed, as the operations of `identities.ts` in ONE change: so a field they did not touch, changed in another window meanwhile, survives their save, and the later save of a field wins that field. A tag is added with Enter (text left in the field at Save
+// is added too: it was meant), the last is taken out by Backspace in the empty field and any by its chip. Closing asks first when a change is not saved (`ConfirmDialog`, as the kit does for a draft). A save that did not come to be is told in a notice until the person edits again, and where
+// what is stored turns unreadable while the sheet is open the draft is kept, read-only, with the sentence: nothing can be written.
 
 const SWATCHES: readonly SwatchOption[] = COLORS.map((color) => ({ color, label: `${color.charAt(0).toUpperCase()}${color.slice(1)}` }));
 
