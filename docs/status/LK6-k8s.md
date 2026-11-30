@@ -17,12 +17,13 @@ Branch `landing/lk6-folder-sheet`, cut from `feature/ui-next` at 7567be6 (LK5, #
 
 ## Size
 
-Product +234 −20 against 7567be6 in 7 files (the hard limit is 300): **197 lines of code, 17 of comment, 20 blank**. Tests +347 −7 (1.48×).
+Product +234 −20 against 7567be6 in 7 files (the hard limit is 300): **197 lines of code, 17 of comment, 20 blank**. Tests +353 −8 (1.51×; the review's three gaps added six lines).
 
 ## Verification
 
-- **Gates** (once, at the head after the last edit): `pnpm run lint` (clean), `pnpm run build` (typecheck of all six configs, `vite build`, `check-bundle`: the five shared imports only), `pnpm test` (**5,191 tests**, 144 files; LK5's head had 5,178), `pnpm run test:scripts` (44 of 44); `GOWORK=off GOTOOLCHAIN=local go build ./...`, `go vet ./...`, `go test ./... -count=1`: exit 0. `ui/vendor/**`, `ui/src/contract/**` and the lockfile are untouched.
+- **Gates** (once, at the head after the last edit): `pnpm run lint` (clean), `pnpm run build` (typecheck of all six configs, `vite build`, `check-bundle`: the five shared imports only), `pnpm test` (**5,191 tests**, 144 files; LK5's head had 5,178), `pnpm run test:scripts` (44 of 44); `GOWORK=off GOTOOLCHAIN=local go build ./...`, `go vet ./...`, `go test ./... -count=1`: exit 0. `ui/vendor/**`, `ui/src/contract/**` and the lockfile are untouched. The review's round of tests re-ran the four JS gates (Go untouched).
 - **Mutants** (a scratch copy of `ui/`, one exact-string change at a time, the landing's and the sidebar's suites run): **61 applied, 61 killed.** 20 in the operations (an unknown color or icon read, a preset dropped, a name conflict by case or with itself, a missing folder not refused or brought back, members taken out kept or unknown ones lost, a duplicate or `null` written, a no-op written, delete taking every item or refusing an absent folder, an operation left out of `operations`), 24 in the sheet (what is sent: the whole set, the name always, the default color or icon stored; Enter saving a blocked draft, an empty name, a draft always dirty, a second save, read-only not applied, a discard unasked, the Unavailable section closed or always drawn, another folder edited, the name logged), 8 in the question (never leaving, leaving after the swap, left open, "kept" missing, not danger, no error, no id, the name logged), 7 in the page (items with no folder, Edit before the connections are listed, Delete not destructive, no items, the picker over the narrowed rows, the page staying at the folder, Delete opening the sheet) and 2 in the navigator entry. Two survived the first pass (a request to close answered while a save runs; the Unavailable section drawn when empty) and each died to one assertion added to the sheet test.
+- **Mutants from the review** (the same scratch copy; each survived the tests of 89540b2 and dies to the tests added after it): an edit that writes the read color or icon over the stored one (a later build's `teal` or `rocket` was lost), the sheet sending the whole member set as `add` (a member another window took out came back), the 1,024 cap counting a connection once however many folders hold it (`editFolder` over the cap with a key another folder holds), and an edit that writes only the first member put in. **66 applied, 66 killed.**
 
 ## The real run (2026-11-30, Chromium and WebKit, headless, 1440×900, macOS arm64; server mode; native window not run)
 
@@ -36,7 +37,7 @@ Showcase screenshots (`~/Notes/omniview/landing-shots/`, 1440×900, both engines
 
 ## Observations (not fixed)
 
-- Kit: `ValuePicker` cannot show a chosen value that has no option (`ValuePicker.d.ts:19-20`), hence the apart section. The interim layout of LK5 shows in every folder screenshot: `All` pressed inside a folder and the chip under the search field (`DataView.d.ts:41`, `QuickFilters.d.ts:21`; slice LH6).
+- Kit: `ValuePicker` cannot show a chosen value that has no option (`ValuePicker.d.ts:19-20`), hence the apart section. No field group or sheet can lock its fields with one reason (`Field.d.ts:31` is per field; `Sheet.d.ts:7-19` has none), so the sheet passes its read-only reason to five parts (`FolderSheet.tsx:88-121`). The interim layout of LK5 shows in every folder screenshot: `All` pressed inside a folder and the chip under the search field (`DataView.d.ts:41`, `QuickFilters.d.ts:21`; slice LH6).
 - Contract: a sidebar node cannot be disabled (`ui/src/contract/shell.ts:31`), so an unreadable folder has no entry.
 - Harness: a second page of the host restores the first one's tabs; `parity.openWindow` forgets the saved session (`scripts/ui-next-pods/parity.mjs:112`).
 
