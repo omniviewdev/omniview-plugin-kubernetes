@@ -752,13 +752,13 @@ packages:
       react-dom: ^19.3.1
 
   '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz':
-    resolution: {integrity: sha512-mPVWgXdYzooGcKYlv0+B7K2DX08+ryer3XIhSYNLTl8D7UTA0KM5jvJQrRCBahG39qo4EFaE4S4SLRz6U3rB6A==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
+    resolution: {integrity: sha512-2HrETzrQigyUw4cTZmLfPcvIrWsdvZGlm91HrAqlU27wbZ1ufzcqnLcQHRuXFC8PxNtPZStq868p/6Rp32JpEA==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
     version: 1.1.0
     peerDependencies:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-XiHK8ii6gydYSz5VoIdk5CtxDwAZt87wDZVQxnXqzq7IRcRkqkov/lW8eZ/J8pq90Oy98eQB/jvCQLbigWG4ag==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-yVCuyyrKBqT5sNzR6N89q72uyALqQpmnb4eAeUrxL0/abPs/yymwaff4AyM2eDDw8tLf0Ib970dXFpxTyenI3Q==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
@@ -768,7 +768,7 @@ packages:
       react-router: ^8.5.0
 
   '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz':
-    resolution: {integrity: sha512-Rag2CvFGFh5ZB68/xWNMhMnP1cHwV/27e81xQf2f5d7jzuH903fnTPVMfUTcQNll4rQ6vWUYQV3SOtdmjWabfg==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
+    resolution: {integrity: sha512-A2c/JaDvQFavw30HFSfw68ataqE5LfegUifVB4WdtWAMbnQYq4eeMp60M9vNkNN50jE07ORyOTZgSeaFianAWQ==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       vite: ^7.3.7
