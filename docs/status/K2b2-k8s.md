@@ -40,8 +40,36 @@ Branch `ext/k2b2-landing-cluster`, cut from `feature/ui-next` at 354a28d (K2b-1)
 
 - Baseline at 354a28d (before any change): `pnpm install --frozen-lockfile`, lint, `typecheck` (the plugin, its extensions config and the three fixtures), vitest (133 files, 5,023 tests), `test:scripts` (44), `build` and `check-bundle`; `GOWORK=off GOTOOLCHAIN=local go build ./...`, `go vet ./...`, `go test ./... -count=1` (15 packages with tests): all exit 0.
 - Per step: lint, `typecheck`, vitest and `test:scripts` after each of the four code commits (135, 135 and 136 files; 5,037, 5,043 and 5,045 tests; 44 of 44 script tests, among them the catalogue test that builds the owner and the four contributors with the host's packager, decodes them with the host's decoder and holds the vendored package equal to its source).
-- No Go file changed in this stage.
+- At the head (97493e8, once, after the last code edit; `GOWORK=off GOTOOLCHAIN=local`, `ui/`): `pnpm install --frozen-lockfile`, `pnpm run lint`, `typecheck` (the plugin, its extensions config and the four fixtures), `pnpm test` (136 files, 5,045 tests), `test:scripts` (44 of 44), `pnpm run build` and `check-bundle`: exit 0; `go build ./...`, `go vet ./...`, `go test ./... -count=1` (15 packages with tests): exit 0. No Go file changed in this stage.
+- Mutations were NOT run (see below).
+
+## The real run (2026-11-30, Chromium and WebKit, headless, macOS arm64)
+
+The host is `bin/Omniview-server` of K2b-1's build of origin/main e15d03418 (built from the host worktree at 03:04, after the commit and with a clean tree; it was not rebuilt), on a private HOME and port 55712 (`scripts/ui-next-pods/host.sh`, channel feature-ui-next). The plugin is `hack/package.sh 0.21.2 darwin_arm64` at 97493e8; the contributor is `node ui/fixtures/package.mjs landing-contributor`, installed with `InstallPluginFromPath`. Two kind clusters (v1.35.0, one node each, deleted after): `kind-k2b2-a` with a CRD of the group `argoproj.io`, and a second one without it. The kubeconfig has three contexts, with planted values: `kind-k2b2-a` (user `planted-user-a-5c1d`, server `https://127.0.0.1:59800`), `qa-team@example.test` (an email-like context name, the second cluster, user `planted-user-b-77aa`) and `never-connects` (server `https://never-connects.planted.test:6443`, user `planted-user-n-e4f2`, a token `planted-token-n-0b9c`), which never connects. The pictures are `/tmp/k2b2/<chromium|webkit>/NN-*.png` (18 each) and the harness `/tmp/k2b2/run.mjs`; none of it is committed.
+
+**Result: 45 of 46 checks in each engine**; the one that fails in both is the harness being too strict (below).
+
+| What | Result |
+|---|---|
+| Landing menus (`01`, `02`, `10`, `15`) | the page's own items, then `Describe connection` and `Record connection…` of the contributor, on a connected connection (`kind-k2b2-a`), on one that was never connected (`never-connects`) and on the email-like one. **`Open Argo tools` (the contributor's `openView` item) is offered on none of them**: the landing has no sidebar to open it in |
+| The command's question (`04`, `11`, `16`) | "Record this connection · From K2b2 Landing Fixture · never-connects" (and `kind-k2b2-a`, and `qa-team@example.test`): the card's name, never a key. Cancel runs nothing (no console line); Record runs once |
+| The facts it logged | never connected: `{"state":"disconnected","name":"never-connects"}`; connected: `{"state":"connected","name":"kind-k2b2-a","kubernetesVersion":"v1.35.0","clusterCapabilities":["argo"]}` (equal to `kubectl get --raw /version` and to the CRD); the email-like one, connected: `{"state":"connected","kubernetesVersion":"v1.35.0","clusterCapabilities":[]}`: no `name` (the screen), and `[]` for a watched cluster without Argo |
+| The Overview card (`06`, `13`) | `{"kubernetesVersion":"v1.35.0","nodeCount":1,"clusterCapabilities":["argo"]}` on the cluster with the CRD (no `name`, no `state`, no other key), `clusterCapabilities: []` on the other |
+| The sidebar (`07`, `08`, `14`) | the Extensions group and its `Argo tools` entry are listed for the cluster with the CRD (its view says "This cluster serves argo") and there is NO Extensions group for the one without it (the host lists nothing until the capability set is known, and nothing when it lacks `argo`) |
+| Extensions page (`18`) | the two new points and the third (`connection-actions`, `cluster-overview`, `sidebar-tools`) with the five offers of the contributor, all Active (Failed, Refused, Waiting, Over the limit: 0), the command "runs a command, asks first" |
+| Leak check | none of the planted user names, the token, the server's URL, host and port in any fact, any console line, the card or the sidebar view's text, or any notice, in either engine. The email-like context name is in the host's own question and notice TITLE (by design: it names the connection for the person) and in no fact, log or message of the contributor (`Recorded a connection`). The one failing check counted the host's own title as contributor text |
+| Audit | no HTTP 4xx or 5xx, no console error or warning, no page error, in either engine |
+
+**The capability set changing under an open page.** With the CRD deleted and the Overview's Refresh pressed, the Extensions group stayed in both engines: the backend reads `kubernetes.capabilities` when the connection starts, so the group goes when the connection is started again. That was not run: "the entry disappears when a cluster without Argo is known" is shown for a cluster that never had it (the second one), not for a live change.
+
+## Open observations for the host (not fixed; the host worktree was not edited)
+
+1. **An offer that no surface can ever show is listed Active.** The contributor's `Open Argo tools` is an `openView` item bound to `connection-actions`, whose only surface is the landing, which has no sidebar: the Extensions page says "Active" and no word that it is never shown there (`status/EX13.md`, item 2: "an item that opens a view is not counted"; the line in `extensionLimit.ts` was not located).
 
 ## Not verified
 
-See the end of this file for the real run and the gates at the head.
+- **Mutations of the guards** of this stage were not run (the budget ended first): the facts builder, the name screen, the landing's wiring, the Overview's placement, the sidebar's hook and the catalogue pins each have a test, and none was shown to fail under a mutant.
+- **The K2a and K2b-1 real-run checks** were not repeated against this build (the Pod, Deployment and Service fixtures were not installed): only the unit and script tests of those points ran.
+- The native window (WKWebView), Windows and Linux; a contributor installed from the registry; a contributor built against K1's text of `sidebar-view@1` (the host's guide says its binding is parked; not tried).
+- A connection with a failed start (`failed`), a GKE or EKS context (`clusterName`, `provider`, `region` came from unit tests only: the kind clusters state none), a cluster that serves none of the notable groups while its facts are stale, and the sidebar's three states on a real host beyond "not known, then known" (unit-tested).
+- Whether the Overview's cards disappear while the page refreshes (the host places a page's cards only while `source.refreshing` is false, `ui-next/plugins/host/detailScope.ts`, `useOwnerScope`): not observed either way.
