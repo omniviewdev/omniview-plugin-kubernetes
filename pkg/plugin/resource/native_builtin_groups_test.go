@@ -78,7 +78,7 @@ func TestNativeBuiltinGroupsHoldTheGroupsOfTheKindsTheUIListsAndNothingElseIsAss
 	files, err := filepath.Glob(filepath.Join("..", "..", "..", "ui", "src", "kinds", "*", "definition.ts"))
 	require.NoError(t, err)
 	require.NotEmpty(t, files, "the kind definitions of the UI are where this test looks for the groups the UI lists")
-	identity := regexp.MustCompile(`const identity = \{ group: '([^']*)'`)
+	identity := regexp.MustCompile(`const identity = \{\s*group: '([^']*)'`)
 	groups := map[string]string{}
 	for _, file := range files {
 		source, err := os.ReadFile(file)
