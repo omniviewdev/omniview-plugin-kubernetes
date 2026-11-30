@@ -8,6 +8,7 @@ import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../co
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
+import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { SENTENCES } from './organization/store';
 import { diskOf, type Disk } from './organization/testing';
@@ -23,8 +24,10 @@ const world = vi.hoisted(() => ({
   idle: new Set<string>(),
   /** The facts that were asked for, by which plugin, and whether they were allowed to be read. */
   asked: [] as Array<{ connection: string | undefined; plugin: string | undefined; enabled: boolean | undefined }>,
-  /** The store of the plugin's saved data that the runtime gives a page (`pluginData`). None is a host that predates it, which is what the pages are given unless a test says the host holds the data. */
+  /** The store of the plugin's saved data that the runtime gives a page for `organization.v1` (`pluginData`). None is a host that predates it, which is what the pages are given unless a test says the host holds the data. */
   data: undefined as runtime.PluginData | undefined,
+  /** The store the runtime gives a page for `recent.v1`: none unless a test says the host holds the times a connection was opened at. */
+  recent: undefined as runtime.PluginData | undefined,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
@@ -32,7 +35,7 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     get pluginData() {
-      return world.data === undefined ? undefined : () => world.data;
+      return world.data === undefined && world.recent === undefined ? undefined : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : world.data);
     },
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
       world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
@@ -117,6 +120,7 @@ beforeEach(() => {
   world.idle = new Set<string>();
   world.asked = [];
   world.data = undefined;
+  world.recent = undefined;
 });
 
 afterEach(cleanup);
@@ -889,8 +893,9 @@ describe('the person\'s pins', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('gives a contributor none of it: the facts of the connection menu are the five keys of the point and no more, for a connection that is pinned', async () => {
+  it('gives a contributor none of it: the facts of the connection menu are the five keys of the point and no more, for a connection that is pinned and was opened lately', async () => {
     hostHolds({ version: 1, pins: ['north'] });
+    world.recent = diskOf({ version: 1, entries: [{ key: 'north', at: 1_735_000_123_456, count: 3 }] }).window();
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
     mount(Home, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), {}, { extensions: { menu } });
@@ -901,6 +906,129 @@ describe('the person\'s pins', () => {
     const [outlet] = menu.mock.lastCall ?? [];
     expect(Object.keys(connectionActions.protocol.fields).sort()).toEqual(FIVE);
     expect(Object.keys(outlet?.context ?? {}).sort()).toEqual(FIVE);
-    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin/i);
+    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456/i);
+  });
+});
+
+describe('the connections the person opened lately', () => {
+  const five = () => ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'), connection('delta', 'disconnected'), connection('echo', 'unreachable'));
+
+  /** The host holds the pins under `organization.v1` and the times of the opens under `recent.v1`, and this window is given the runtime's store of each. */
+  const hostHolds = (pins: readonly string[], opened: ReadonlyArray<readonly [string, number]> = []) => {
+    const organization = diskOf(pins.length === 0 ? undefined : { version: 1, pins });
+    const recent = diskOf(opened.length === 0 ? undefined : { version: 1, entries: opened.map(([key, at]) => ({ key, at, count: 1 })) });
+    world.data = organization.window();
+    world.recent = recent.window();
+    return { organization, recent };
+  };
+  /** What the host answers comes a moment after the page asks. */
+  const settle = () =>
+    act(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 0);
+      await promise;
+    });
+  const names = () => rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent);
+  /** The chips of the strip, as the page draws them, in order. */
+  const chips = () => screen.getAllByRole('button', { name: /^(All|Connected|Needs attention|Pinned|Recent) \d+$/ }).map((chip) => chip.getAttribute('aria-label') ?? chip.textContent);
+
+  it('lists the connections on the home page as the mock does: the pinned in the order they were pinned, then the ones opened lately, the most recent first, then by name; a connection that is pinned and was opened lately is listed once, under the pinned; and the page reads and never writes', async () => {
+    const { organization, recent } = hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200], ['away', 400]]);
+    mount(Home, five());
+    await settle();
+
+    expect(names()).toEqual(['delta', 'echo', 'bravo', 'alpha', 'charlie']);
+    expect(screen.getAllByRole('img', { name: 'Pinned' })).toHaveLength(1);
+    // The time is not drawn: there is no "Last opened" column yet.
+    expect(screen.queryByRole('columnheader', { name: /last opened/i })).toBeNull();
+    expect(organization.writes() + recent.writes()).toBe(0);
+
+    // Two pins lead in the order they were made, whatever the times say.
+    cleanup();
+    hostHolds(['charlie', 'delta'], [['bravo', 100], ['delta', 300], ['echo', 200]]);
+    mount(Home, five());
+    await settle();
+    expect(names()).toEqual(['charlie', 'delta', 'echo', 'bravo', 'alpha']);
+  });
+
+  it('follows what another window records with no reload: the connection opened there leads the home page and has the Recent chip, which did not exist before', async () => {
+    const { recent } = hostHolds([]);
+    mount(Home, five());
+    await settle();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
+
+    const other = recent.window();
+    other.subscribe(() => undefined);
+    await act(async () => {
+      await other.refresh();
+      await recordOpen(other, 'charlie', 5_000);
+    });
+    expect(names()).toEqual(['charlie', 'alpha', 'bravo', 'delta', 'echo']);
+    expect(recent.stored()).toEqual({ version: 1, entries: [{ key: 'charlie', at: 5_000, count: 1 }] });
+
+    cleanup();
+    world.recent = recent.window();
+    mount(ConnectionsList, five());
+    await settle();
+    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Recent 1']);
+  });
+
+  it('has the chips Pinned and Recent on the page of all the connections only while they hold a connection, after Connected and Needs attention as the mock has them, each with its count; the counts are of every connection, whatever a search leaves', async () => {
+    hostHolds([]);
+    mount(ConnectionsList, five());
+    await settle();
+    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1']);
+
+    cleanup();
+    hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200], ['away', 400]]);
+    mount(ConnectionsList, five());
+    await settle();
+    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Pinned 1', 'Recent 3']);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'echo' } });
+    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Pinned 1', 'Recent 3']);
+  });
+
+  it('narrows to the pinned or the recent as the route says, keeps the page\'s order (by name), says the choice as a step of the tab\'s history, and goes back to every connection with All; the place is in the route, so a reload and Back return to it, and the page that is at it keeps its chip even when nothing is left to hold', async () => {
+    hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200]]);
+    const { setParams, moveTo } = mount(ConnectionsList, five());
+    await settle();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recent 3' }));
+    expect(setParams.mock.calls).toEqual([[{ state: 'recent' }, { history: 'push' }]]);
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
+    moveTo({ state: 'recent' });
+    expect(screen.getByRole('button', { name: 'Recent 3' })).toHaveAttribute('aria-pressed', 'true');
+    expect(names()).toEqual(['bravo', 'delta', 'echo']);
+    expect(footer()).toHaveTextContent('3 of 5 connections');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pinned 1' }));
+    expect(setParams).toHaveBeenLastCalledWith({ state: 'pinned' }, { history: 'push' });
+    moveTo({ state: 'pinned' });
+    expect(names()).toEqual(['delta']);
+    // A facet chosen with the scope keeps it.
+    fireEvent.click(screen.getByRole('button', { name: 'All 5' }));
+    expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
+    moveTo({});
+    expect(names()).toHaveLength(5);
+
+    // A place whose scope holds nothing (the last pin was taken off, or the route was typed): the chip is there and pressed, so what narrows the list can be seen and taken off; the list says nothing matches.
+    cleanup();
+    hostHolds([], []);
+    mount(ConnectionsList, five(), { state: 'pinned' });
+    await settle();
+    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Pinned 0']);
+    expect(screen.getByRole('button', { name: 'Pinned 0' })).toHaveAttribute('aria-pressed', 'true');
+    expect(rowsOf()).toHaveLength(0);
+    expect(footer()).toHaveTextContent('0 of 5 connections');
+  });
+
+  it('draws none of it where the host has no `pluginData` (a host that predates it): no chip, the host\'s order on both pages', async () => {
+    mount(Home, five());
+    await settle();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
+    cleanup();
+    mount(ConnectionsList, five());
+    await settle();
+    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1']);
   });
 });

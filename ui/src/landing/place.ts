@@ -1,7 +1,7 @@
-import type { Narrowing } from './model';
+import { SCOPES, type Narrowing, type Scope } from './model';
 
 // The place of the page of all the connections, as its route says it. The window keeps a place for a tab (its page and its parameters) and saves it with the tab, so what is in the route survives a reload, is what the
-// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows and the values of the facets. A change of the parameters alone keeps the page's Body (`context.setParams`, a
+// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows (the route's `state`: Connected, Needs attention, Pinned or Recent) and the values of the facets. A change of the parameters alone keeps the page's Body (`context.setParams`, a
 // link, an entry of the sidebar, Back and Forward all give the same Body the new `context.route.params`), so what is not in the route is the Body's own state and stays across them: the search, how the connections are drawn
 // (the table or the cards) and the order of the table.
 
@@ -25,10 +25,12 @@ const decoded = (value: string): string => {
 /** The values of a facet as a parameter holds them: each encoded, so that no value can pass for two, and separated by commas. */
 const valuesOf = (text: string | undefined): readonly string[] => (text === undefined ? [] : text.split(',').filter((value) => value !== '').map(decoded));
 
+/** The scope a text names: one of the strip's filters, and otherwise none (every connection). */
+export const scopeOf = (text: string | null | undefined): Scope | null => SCOPES.find((scope) => scope === text) ?? null;
+
 /** The place a route's parameters say. A route with none says every connection; what is not known is left out: a state that is not one. */
 export function placeOf(params: Readonly<Record<string, string>>): Place {
-  const state = params[STATE];
-  return { scope: state === 'connected' || state === 'attention' ? state : null, platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]) };
+  return { scope: scopeOf(params[STATE]), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]) };
 }
 
 /** The route parameters that say a place: only what is not the default, so that every connection has none. */

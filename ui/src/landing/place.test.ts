@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { paramsOf, placeOf, type Place } from './place';
+import { paramsOf, placeOf, scopeOf, type Place } from './place';
 
 // The place of the page of all the connections as its route says it: what the sidebar's entries open the page with, what a reload comes back to, and what the strip and the facets move the tab to.
 
@@ -19,5 +19,21 @@ describe('the place a route says', () => {
 
     // A route typed by hand: a state that is not one, empty values and an escape that is not valid are what a route with none says, or the text as it was written.
     expect(placeOf({ state: 'bogus', view: 'grid', platform: ',,', region: '%E0%A4%A' })).toEqual({ scope: null, platform: [], region: ['%E0%A4%A'] });
+  });
+});
+
+describe('the scopes of the person\'s own', () => {
+  it('keeps Pinned and Recent in the route as it keeps the states, so that a reload comes back to them and Back returns to them, and leaves out a scope that is not one', () => {
+    for (const scope of ['pinned', 'recent'] as const) {
+      const place: Place = { scope, platform: ['EKS'], region: [] };
+      expect(paramsOf(place)).toEqual({ state: scope, platform: 'EKS' });
+      expect(placeOf(paramsOf(place))).toEqual(place);
+    }
+    expect(placeOf({ state: 'recent' }).scope).toBe('recent');
+    expect(placeOf({ state: 'Recent' }).scope).toBeNull();
+    expect(placeOf({ state: 'folder' }).scope).toBeNull();
+    expect(scopeOf('pinned')).toBe('pinned');
+    expect(scopeOf(null)).toBeNull();
+    expect(scopeOf(undefined)).toBeNull();
   });
 });

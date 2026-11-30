@@ -21,19 +21,20 @@ import { connectionCard, connectionColumns } from './collection';
 import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
-import { narrowed, rowsOf, scopeCounts, type ConnectionRow } from './model';
+import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import { useRecent } from './organization/recent';
 import { useOrganization } from './organization/store';
 import { AnswerNotice, OrganizationNotice } from './parts';
-import { paramsOf, placeOf } from './place';
+import { paramsOf, placeOf, scopeOf } from './place';
 
-// The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention),
+// The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention and, once the person has any, Pinned and Recent),
 // a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the connections in either, and the footer that counts them. The connections are the
 // window's (`context.connections`), narrowed here by what the person asks for. The state filter and the facets are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
 // at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet replaces the page's own, so a choice among the
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the Pinned and Recent filters, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page: this page's default order is the mock's, by name.
+// presentation, the "Last opened" column, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
@@ -72,8 +73,9 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const { connections, plugin, route, setParams, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const organization = useOrganization(plugin);
+  const opened = useRecent(plugin);
   const pins = organization?.pins;
-  const rows = useMemo(() => rowsOf(view.connections, pins), [view.connections, pins]);
+  const rows = useMemo(() => rowsOf(view.connections, pins, opened), [view.connections, pins, opened]);
   const place = useMemo(() => placeOf(route.params), [route.params]);
   const { menu, open, answer, dismiss } = useConnectionActions(context, rows, organization);
   const { refreshing, refresh } = useRefresh(connections);
@@ -100,16 +102,20 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
           ? { kind: 'no-match' }
           : { kind: 'ready' };
 
+  // Pinned and Recent are filters of the person's own: the strip has each only while it holds a connection (the mock's), or while it is the page's place, so that what narrows the list can always be seen and taken off.
+  const personal = (scope: Scope, label: string): QuickFiltersProps['filters'] => (counts[scope] > 0 || place.scope === scope ? [{ id: scope, label, count: view.loaded ? counts[scope] : undefined }] : []);
   const quickFilters: QuickFiltersProps = {
     label: 'Connection state',
     total: view.loaded ? rows.length : undefined,
     selected: place.scope,
     onSelect: (id) => {
-      setParams(paramsOf({ ...place, scope: id === 'connected' || id === 'attention' ? id : null }), { history: 'push' });
+      setParams(paramsOf({ ...place, scope: scopeOf(id) }), { history: 'push' });
     },
     filters: [
       { id: 'connected', label: 'Connected', count: view.loaded ? counts.connected : undefined, tone: 'success' },
       { id: 'attention', label: 'Needs attention', count: view.loaded ? counts.attention : undefined, tone: 'warning' },
+      ...personal('pinned', 'Pinned'),
+      ...personal('recent', 'Recent'),
     ],
   };
   const footer: CollectionFooterProps = {

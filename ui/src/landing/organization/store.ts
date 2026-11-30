@@ -1,11 +1,12 @@
 import { pluginData, type PluginData, type PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { admit, documentOf, EMPTY, ORGANIZATION_KEY, refusal, REFUSED, UNREADABLE, type Operation } from './schema';
+import { admit, documentOf, EMPTY, ORGANIZATION_KEY, refusal, REFUSED, UNREADABLE, type Operation, type OrganizationV1 } from './schema';
 
-// The organization as the pages read and change it: the host's saved data of this plugin under one key (`pluginData` of the runtime's curated entry, LH2), read as a store in React's sense and written by compare-and-swap. One
-// store for the plugin's key serves every page of the window, and the host tells every window when the key changed, so a second window shows a pin with no reload. A host that predates `pluginData` leaves the name out of the entry:
-// the hook then answers nothing, and every control of the organization is left out of the pages (a plugin tests for each member that came after the first). `change` is the ONLY place that writes (the rule of `schema.ts`).
+// The organization as the pages read and change it, and the one engine that changes any document of the plugin's saved data: the host's saved data of this plugin under one key (`pluginData` of the runtime's curated entry, LH2), read as a
+// store in React's sense and written by compare-and-swap. One store for each key serves every page of the window, and the host tells every window when a key changed, so a second window shows a pin with no reload. A host that predates
+// `pluginData` leaves the name out of the entry: the hooks then answer nothing, and every control of the organization is left out of the pages (a plugin tests for each member that came after the first). `changeIn` is the ONLY place that writes
+// (the rule of `schema.ts`), whatever the key.
 
 /** What a change says when it did not come to be, besides what the document's own rules say (`schema.ts`). */
 export const SENTENCES = {
@@ -21,7 +22,34 @@ export const RETRIES = 4;
 /** The line of changes of each store: the changes of a window are made one after the other, in the order they were asked for. */
 const turns = new WeakMap<PluginData, Promise<unknown>>();
 
-async function attempt(store: PluginData, operation: Operation): Promise<string | undefined> {
+/** What reading a stored value comes to, for a document of one kind: the document, or the reason it is not read (and so never written over). */
+export type Admission<Doc extends object> = { readonly kind: 'ready'; readonly document: Doc } | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
+
+/**
+ * What the engine needs to know of a document that is kept under one key: how a stored value is read (`admit`, by SHAPE: the rule of `schema.ts`), what is written for a document, which writes its limits refuse (they bind the WRITER) and the
+ * sentences that are the document's own: why it is not read, and that the host refused it as too large. The four sentences of `SENTENCES` are worded for the organization: a key whose sentences a page tells words its own when it does.
+ */
+export type Kind<Doc extends object> = {
+  readonly admit: (value: unknown) => Admission<Doc>;
+  readonly written: (document: Doc) => unknown;
+  readonly refusal: (before: Doc, after: Doc) => string | undefined;
+  readonly unreadable: Readonly<Record<'newer' | 'malformed', string>>;
+  readonly tooLarge: string;
+};
+
+/** The organization, as the engine reads and writes it. */
+const organization: Kind<OrganizationV1> = {
+  admit: (value) => {
+    const admitted = admit(value);
+    return admitted.kind === 'ready' ? { kind: 'ready', document: admitted.organization } : admitted;
+  },
+  written: documentOf,
+  refusal,
+  unreadable: UNREADABLE,
+  tooLarge: REFUSED.bytes,
+};
+
+async function attempt<Doc extends object>(store: PluginData, kind: Kind<Doc>, operation: (current: Doc) => Doc | string): Promise<string | undefined> {
   // A store that has not answered its first read, or whose last read failed, is read once more before a change is made on it: that is the way out of both. (After a conflict the store has read the key again already.)
   if (store.getSnapshot().phase !== 'ready') {
     await store.refresh();
@@ -33,12 +61,12 @@ async function attempt(store: PluginData, operation: Operation): Promise<string 
       return phase === 'loading' ? SENTENCES.reading : SENTENCES.unread;
     }
 
-    const admitted = admit(value);
+    const admitted = kind.admit(value);
     if (admitted.kind === 'unreadable') {
-      return UNREADABLE[admitted.why];
+      return kind.unreadable[admitted.why];
     }
 
-    const before = admitted.organization;
+    const before = admitted.document;
     const after = operation(before);
     if (typeof after === 'string') {
       return after;
@@ -48,18 +76,18 @@ async function attempt(store: PluginData, operation: Operation): Promise<string 
       return undefined;
     }
 
-    const refused = refusal(before, after);
+    const refused = kind.refusal(before, after);
     if (refused !== undefined) {
       return refused;
     }
 
-    const answer = await store.swap(revision, documentOf(after));
+    const answer = await store.swap(revision, kind.written(after));
     if (answer.kind === 'swapped') {
       return undefined;
     }
 
     if (answer.kind === 'refused') {
-      return answer.reason === 'too-large' ? REFUSED.bytes : SENTENCES.unsaved;
+      return answer.reason === 'too-large' ? kind.tooLarge : SENTENCES.unsaved;
     }
 
     if (answer.kind === 'failed') {
@@ -73,14 +101,14 @@ async function attempt(store: PluginData, operation: Operation): Promise<string 
 }
 
 /**
- * Applies an operation to the organization as the host holds it NOW and writes the result by compare-and-swap on the revision that was read. The changes of one window are made one after the other, in the order they were asked for: twelve pins
+ * Applies an operation to a document as the host holds it NOW and writes the result by compare-and-swap on the revision that was read. The changes of one window are made one after the other, in the order they were asked for: twelve pins
  * started together are twelve writes in that order, and none of them finds the key changed by another of them. A write that finds another WINDOW got there first (`conflict`) reads again (the store has already, and says so) and applies the
  * operation again to what won, at most `RETRIES` more times: the document that was read first is never sent twice, so two windows that pin different connections at the same moment end with both pinned. Nothing is written over a
  * document that is not read (a later version, or one that is not the shape of this version), and no write makes the document pass a limit it did not pass (`refusal`). Answers nothing when it came to be (or there was nothing to
  * change), else the one sentence of why not.
  */
-export function change(store: PluginData, operation: Operation): Promise<string | undefined> {
-  const turn = (turns.get(store) ?? Promise.resolve()).then(() => attempt(store, operation));
+export function changeIn<Doc extends object>(store: PluginData, kind: Kind<Doc>, operation: (current: Doc) => Doc | string): Promise<string | undefined> {
+  const turn = (turns.get(store) ?? Promise.resolve()).then(() => attempt(store, kind, operation));
   // The line goes on whatever this change came to.
   turns.set(
     store,
@@ -88,6 +116,9 @@ export function change(store: PluginData, operation: Operation): Promise<string 
   );
   return turn;
 }
+
+/** A change of the organization (`changeIn`). */
+export const change = (store: PluginData, operation: Operation): Promise<string | undefined> => changeIn(store, organization, operation);
 
 /** What a page has of the organization. */
 export type Organization = {
@@ -106,10 +137,19 @@ const UNREAD: PluginDataSnapshot = { phase: 'loading', value: undefined, revisio
 const unread = (): PluginDataSnapshot => UNREAD;
 const quiet = (): (() => void) => () => undefined;
 
+/** The host's store for one key of this plugin's saved data, or nothing where the host has no `pluginData` (a plugin tests for each member that came after the first). */
+export const storeOf = (plugin: string, key: string): PluginData | undefined => (typeof pluginData === 'function' ? pluginData({ pluginID: plugin, key }) : undefined);
+
+/** One key of this plugin's saved data as a hook reads it: the host's store for it and what it holds now. No store where the host has no `pluginData`. */
+export function useStored(plugin: string, key: string): { readonly store: PluginData | undefined; readonly snapshot: PluginDataSnapshot } {
+  const store = storeOf(plugin, key);
+  const snapshot = useSyncExternalStore(store?.subscribe ?? quiet, store?.getSnapshot ?? unread);
+  return { store, snapshot };
+}
+
 /** The organization of this plugin's connections, or nothing where the host has no `pluginData`: then the pages draw no control of it. */
 export function useOrganization(plugin: string): Organization | undefined {
-  const store = typeof pluginData === 'function' ? pluginData({ pluginID: plugin, key: ORGANIZATION_KEY }) : undefined;
-  const snapshot = useSyncExternalStore(store?.subscribe ?? quiet, store?.getSnapshot ?? unread);
+  const { store, snapshot } = useStored(plugin, ORGANIZATION_KEY);
   const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
   const pins = admitted.kind === 'ready' ? admitted.organization.pins : EMPTY.pins;
   const locked = admitted.kind === 'unreadable';
