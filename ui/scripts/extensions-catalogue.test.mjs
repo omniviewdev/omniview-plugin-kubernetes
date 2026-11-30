@@ -129,3 +129,75 @@ test('a build for another plugin ID packages the page, claims none of the canoni
     await rm(output, { recursive: true, force: true });
   }
 });
+
+// What a contributor writes against the owner's published package: the test-only contributor of the Pod points (`fixtures/pod-contributor`), built by its own project with the host's packager and decoded with the host's decoder.
+const fixture = fileURLToPath(new URL('../fixtures/pod-contributor/ui', import.meta.url));
+
+test("the test contributor binds an offer of every kind to the Pod points, and each binding finds a point of the owner with the same definition", async () => {
+  const owner = await build();
+  const output = await mkdtemp(join(tmpdir(), 'kubernetes-contributor-'));
+  try {
+    const built = spawnSync(process.execPath, [vite, 'build'], {
+      cwd: fixture,
+      env: { ...process.env, OMNIVIEW_BUILD_OUTPUT_DIRECTORY: output },
+      encoding: 'utf8',
+    });
+    assert.equal(built.status, 0, `${built.stdout}\n${built.stderr}`);
+    const plain = (value) => JSON.parse(JSON.stringify(value));
+    const { points } = plain(
+      decodeExtensionManifest('kubernetes', await readFile(join(owner.output, 'assets', 'extensions.v1.json'), 'utf8')),
+    );
+    const { offers, bindings } = plain(
+      decodeExtensionManifest('k2a-pod-fixture', await readFile(join(output, 'assets', 'extensions.v1.json'), 'utf8')),
+    );
+    // Every binding names a published point and an offer built for exactly its definition (protocol, kind, facts, which are optional): the host parks a binding that was built for another.
+    for (const binding of bindings) {
+      const point = points.find((candidate) => `kubernetes/${candidate.id}` === binding.target);
+      const offer = offers.find((candidate) => candidate.id === binding.offer);
+      assert.ok(point && offer, JSON.stringify(binding));
+      assert.deepEqual(
+        [offer.protocol, offer.kind, offer.fields, [...(offer.optional ?? [])].sort()],
+        [point.protocol, point.kind, point.fields, [...(point.optional ?? [])].sort()],
+        binding.offer,
+      );
+    }
+    // One offer of every kind the points take: two tabs, a menu item of each action (the command asks first), a card; and the three points are each bound.
+    assert.deepEqual(
+      offers.map(({ id, kind, action }) => [id, kind, action?.kind]).sort(),
+      [
+        ['argo', 'menu', 'info'],
+        ['calm', 'menu', 'info'],
+        ['card', 'section', undefined],
+        ['describe', 'menu', 'info'],
+        ['facts', 'view', undefined],
+        ['open-facts', 'menu', 'openView'],
+        ['record', 'menu', 'command'],
+        ['web', 'view', undefined],
+      ],
+    );
+    assert.ok(offers.find(({ id }) => id === 'record').action.confirm.verb);
+    assert.deepEqual(
+      [...new Set(bindings.map(({ target }) => target))].sort(),
+      ['kubernetes/pod-actions', 'kubernetes/pod-overview', 'kubernetes/pod-tabs'],
+    );
+    // `open-facts` opens the tab `facts`, which is bound to the tab point.
+    const open = offers.find(({ id }) => id === 'open-facts').action;
+    assert.deepEqual([open.point, open.offer], ['kubernetes/pod-tabs', 'facts']);
+    assert.ok(bindings.some(({ offer, target }) => offer === open.offer && target === open.point));
+    // Conditions: `includes` for a list fact and `equals` for a scalar one, each on a fact the offer requests.
+    const tests = bindings.flatMap(({ when = [] }) => when);
+    assert.deepEqual([...new Set(tests.map((test) => ('includes' in test ? 'includes' : 'equals')))].sort(), ['equals', 'includes']);
+    for (const { when = [], offer } of bindings) {
+      for (const { field } of when) assert.ok(offers.find(({ id }) => id === offer).requests.includes(field), `${offer} ${field}`);
+    }
+  } finally {
+    await rm(owner.output, { recursive: true, force: true });
+    await rm(output, { recursive: true, force: true });
+  }
+});
+
+test('the vendored point package is the source it was packed from: a point changed in ui/extension-points is repacked by hack/vendor-host.sh before anything uses it', async () => {
+  const source = await import('../extension-points/index.ts');
+  const packed = await import('@omniviewdev/kubernetes-extension-points');
+  assert.deepEqual(JSON.parse(JSON.stringify(source)), JSON.parse(JSON.stringify(packed)));
+});
