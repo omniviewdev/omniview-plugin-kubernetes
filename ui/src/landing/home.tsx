@@ -7,6 +7,8 @@ import { connectionColumns } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { homeOrder, rowsOf, summaryOf, type ConnectionRow } from './model';
+import { useIdentities } from './organization/identities';
+import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
 import { useOrganization } from './organization/store';
 import { AnswerNotice, OrganizationNotice } from './parts';
@@ -25,11 +27,13 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const { connections, plugin, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const organization = useOrganization(plugin);
+  const identities = useIdentities(plugin);
   const opened = useRecent(plugin);
   const pins = organization?.pins;
-  const rows = useMemo(() => rowsOf(view.connections, pins, opened), [view.connections, pins, opened]);
+  const details = identities?.entries;
+  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details), [view.connections, pins, opened, details]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);
-  const { menu, open, answer, dismiss } = useConnectionActions(context, rows, organization);
+  const { menu, open, answer, dismiss, editing, stopEditing } = useConnectionActions(context, rows, organization, identities);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 
@@ -46,6 +50,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
+      {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
       {view.failed ? (
         <Notice
           tone="error"
@@ -75,6 +80,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
           </Stack>
         </SectionCard>
       )}
+      {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
     </Stack>
   );
 }

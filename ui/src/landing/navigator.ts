@@ -3,6 +3,7 @@ import type { ConnectionsViewV1, SidebarNodeV1 } from '../contract/v1';
 import { CONNECTIONS_PAGE, LANDING_PAGE, PLUGIN_TITLE } from './entry';
 import { hueOf } from './hue';
 import { rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import type { Identity } from './organization/identities';
 import { paramsOf, placeOf } from './place';
 
 // What the plugin's sidebar is while one of the landing's two pages is on screen (the mock's `sidebar`, k8s-connections.js): the way back to the plugin's home, the state filters of the page of all the connections with
@@ -20,27 +21,27 @@ const LIST = 'connection-list';
 /** The state of a connection says it needs a look when the host gives it the role of a warning or an error: the badge says it in the host's word, and never by its colour alone. */
 const needsLook = (row: Pick<ConnectionRow, 'role'>): boolean => row.role === 'attention' || row.role === 'error';
 
-/** One connection: it opens that connection (the host starts it first), wears the hue its tile has on the pages, and says in the host's word where it stands when that needs a look. */
+/** One connection: it opens that connection (the host starts it first), wears the color its tile has on the pages (the one the person gave it, else the hue of its name), and says in the host's word where it stands when that needs a look. */
 function leafOf(row: ConnectionRow): SidebarNodeV1 {
   return {
     id: `connection-${row.key}`,
     label: row.name,
     icon: 'server',
-    tone: hueOf(row.name),
+    tone: row.color ?? hueOf(row.name),
     connection: row.key,
     ...(needsLook(row) ? { status: { role: row.role, label: row.word } } : {}),
   };
 }
 
 /**
- * The navigator, from what the host says of the connections, what the person did with them (`pins`, and `opened`: when each was last opened) and the parameters of the page on screen (`route.params`). A state filter opens the page of all the connections with
+ * The navigator, from what the host says of the connections, what the person did with them (`pins`, `opened`: when each was last opened, and `identities`: the color they gave each) and the parameters of the page on screen (`route.params`). A state filter opens the page of all the connections with
  * the parameter that says it (`place.ts`) and the values of the facets the page has now, so that choosing one keeps the facets, and the entry that is selected is the one whose parameters are the page's: with a facet chosen it is still the
  * entry of the state, and never the plain entry of the page. The counts are of every connection, whatever the facets and the search leave, as the strip's are, and they are held (`null`) until the host has read the connections and not said
  * when it could not, so that no count is a zero that was not counted. Recent and Pinned have an entry only while they hold a connection (the mock's), or while the page is at them, so that the entry of where the page is always exists. The
  * group of the connections starts open.
  */
-export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<string, string>>, pins?: readonly string[], opened?: ReadonlyMap<string, number>): readonly SidebarNodeV1[] {
-  const rows = rowsOf(view.connections, pins, opened);
+export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<string, string>>, pins?: readonly string[], opened?: ReadonlyMap<string, number>, identities?: ReadonlyMap<string, Identity>): readonly SidebarNodeV1[] {
+  const rows = rowsOf(view.connections, pins, opened, identities);
   const here = placeOf(params);
   const counted = view.loaded && (!view.failed || rows.length > 0);
   const counts = scopeCounts(rows);

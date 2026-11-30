@@ -7,6 +7,7 @@ import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, sidebarNodes } from '../kinds
 import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
+import { hueOf } from '../landing/hue';
 import { diskOf } from '../landing/organization/testing';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
@@ -16,16 +17,18 @@ import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
 // skeleton stays) while it does not know which connection it is for. The reads themselves, what they cost and what they say are `useSidebarCounts.test.tsx`'s; here is what the host is handed.
-const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined }));
+const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined, identities: undefined as runtime.PluginData | undefined }));
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('./testing');
   return {
     ...actual,
     ...fakes,
-    // The saved data the landing's navigator reads (`organization.v1` and `recent.v1`): none is a host that predates `pluginData`.
+    // The saved data the landing's navigator reads (`organization.v1`, `recent.v1` and `identities.v1`): none is a host that predates `pluginData`.
     get pluginData() {
-      return saved.data === undefined && saved.recent === undefined ? undefined : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : saved.data);
+      return saved.data === undefined && saved.recent === undefined && saved.identities === undefined
+        ? undefined
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : saved.data);
     },
   };
 });
@@ -52,6 +55,7 @@ beforeEach(() => {
   fake.reset(KINDS);
   saved.data = undefined;
   saved.recent = undefined;
+  saved.identities = undefined;
 });
 
 afterEach(() => {
@@ -397,23 +401,35 @@ describe('useSidebarNodes: on a page of the landing', () => {
     ]);
   });
 
-  it('reads what the person pinned and opened for the navigator only: a page of a connection subscribes to neither, so that a pin or an open made in another window draws nothing there, and the landing subscribes to each once', async () => {
+  it('reads what the person pinned, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
     const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
     const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();
-    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe')];
+    const identities = diskOf({ version: 1, entries: { alpha: { color: 'red' } } }).window();
+    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe'), vi.spyOn(identities, 'subscribe')];
     saved.data = organization;
     saved.recent = recent;
+    saved.identities = identities;
 
     const { rerender } = mount(context(['workloads']));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
 
     rerender(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+
+  it('draws a connection\'s row in the color the person gave its avatar (the tone the tile has on the pages), and in the hue of its name where they gave none or gave one this build does not know', async () => {
+    saved.identities = diskOf({ version: 1, entries: { alpha: { color: 'red', tags: ['prod'] }, beta: { color: 'magenta' }, away: { color: 'green' } } }).window();
+    const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
+    expect(result.current?.at(-1)?.children?.map((leaf) => leaf.tone)).toEqual([hueOf('alpha'), hueOf('beta'), hueOf('gamma')]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current?.at(-1)?.children?.map((leaf) => [leaf.label, leaf.tone])).toEqual([['alpha', 'red'], ['beta', hueOf('beta')], ['gamma', hueOf('gamma')]]);
   });
 });

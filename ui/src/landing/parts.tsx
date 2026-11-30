@@ -15,7 +15,7 @@ export function ConnectionIdentity({ row, onOpen }: { readonly row: ConnectionRo
   const line = lineOf(row);
   return (
     <div className={styles.identity}>
-      <Avatar name={row.name} size={16} shape="square" icon="server" />
+      <Avatar name={row.name} size={16} shape="square" icon="server" color={row.color} />
       <div className={styles.lines}>
         <span className={styles.title}>
           <button type="button" className={styles.name} data-ov-clip="" onClick={onOpen}>

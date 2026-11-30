@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ConnectionStateV1 } from '../contract/v1';
 
-import { allowedOf, homeOrder, narrowed, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
+import { allowedOf, homeOrder, lineOf, narrowed, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
 import { connectionOf, WORDS } from './testing';
 
 // What the landing's pages say of the connections, as data: how they stand, which action each is offered, what the menu allows, and what a filter, the facets and a search leave. The pages draw these answers
@@ -21,6 +21,9 @@ const row = (key: string, state: ConnectionStateV1, over: Partial<ConnectionRow>
   region: undefined,
   pinned: false,
   opened: undefined,
+  tags: [],
+  note: undefined,
+  color: undefined,
   ...over,
 });
 
@@ -140,5 +143,46 @@ describe('what the person pinned and opened lately', () => {
     expect(narrowed(rows, { ...all, scope: 'pinned' }, '').map((entry) => entry.key)).toEqual(['charlie', 'delta']);
     expect(narrowed(rows, { ...all, scope: 'recent' }, '').map((entry) => entry.key)).toEqual(['bravo', 'delta', 'echo', 'foxtrot']);
     expect(narrowed(rows, { ...all, scope: 'recent' }, 'o').map((entry) => entry.key)).toEqual(['bravo', 'echo', 'foxtrot']);
+  });
+});
+
+describe('what the person wrote of the connections', () => {
+  const identities = new Map([
+    ['alpha', { tags: ['Prod', 'team-payments'], note: 'Payments production', color: 'purple' as const }],
+    ['bravo', { tags: ['eu'], note: undefined, color: undefined }],
+    ['away', { tags: ['prod'], note: undefined, color: 'red' as const }],
+  ]);
+  const all: Narrowing = { scope: null, platform: [], region: [] };
+  const rows = rowsOf([connectionOf('alpha', 'connected', { description: 'EKS · us-east-1' }), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
+  const found = (query: string) => narrowed(rows, all, query).map(({ key, why }) => [key, why]);
+
+  it('makes the rows from what the person wrote, by key: the tags in their order, the note and the color; none where a connection has none, and what no connection has is no row', () => {
+    expect(rows.map(({ key, tags, note, color }) => [key, tags, note, color])).toEqual([
+      ['alpha', ['Prod', 'team-payments'], 'Payments production', 'purple'],
+      ['bravo', ['eu'], undefined, undefined],
+      ['charlie', [], undefined, undefined],
+    ]);
+  });
+
+  it('finds a connection by its tags and its note as plain text: any part, in any case, every word of the search somewhere among its name, its text, its tags and its note', () => {
+    expect(found('PAYM').map(([key]) => key)).toEqual(['alpha']);
+    expect(found('team-payments production').map(([key]) => key)).toEqual(['alpha']);
+    expect(found('prod eu')).toEqual([]);
+    expect(found('nobody')).toEqual([]);
+    expect(narrowed(rows, { ...all, scope: 'connected' }, 'eu')).toEqual([]);
+  });
+
+  it('says why a row is there when only what the person wrote holds the words its name and text do not: the first tag that holds one, else the note; a row its name or text found says nothing', () => {
+    expect(found('payments')).toEqual([['alpha', 'Tag: team-payments']]);
+    expect(found('production')).toEqual([['alpha', 'Note matches']]);
+    expect(found('eu')).toEqual([['bravo', 'Tag: eu']]);
+    expect(found('alpha payments')).toEqual([['alpha', 'Tag: team-payments']]);
+    expect(found('alpha')).toEqual([['alpha', undefined]]);
+    expect(found('eks')).toEqual([['alpha', undefined]]);
+    expect(found('')).toEqual([['alpha', undefined], ['bravo', undefined], ['charlie', undefined]]);
+
+    // The second line says why the row is there before it says why the start failed, and that before what the plugin says of the connection.
+    expect(lineOf({ why: 'Tag: eu', reason: 'It did not answer.', description: 'EKS' })).toBe('Tag: eu');
+    expect(lineOf({ why: undefined, reason: 'It did not answer.', description: 'EKS' })).toBe('It did not answer.');
   });
 });
