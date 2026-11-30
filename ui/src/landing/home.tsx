@@ -7,6 +7,7 @@ import { connectionColumns } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { homeOrder, rowsOf, summaryOf, type ConnectionRow } from './model';
+import { FolderDialog } from './organization/FolderDialogs';
 import { useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
@@ -31,9 +32,10 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const opened = useRecent(plugin);
   const pins = organization?.pins;
   const details = identities?.entries;
-  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details), [view.connections, pins, opened, details]);
+  const folders = organization?.folders;
+  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, folders), [view.connections, pins, opened, details, folders]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);
-  const { menu, open, answer, dismiss, editing, stopEditing } = useConnectionActions(context, rows, organization, identities);
+  const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 
@@ -46,7 +48,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         title={PLUGIN_TITLE}
         tile={LANDING_TILE}
         facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
-        commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }}
+        commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: overflow }}
       />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
@@ -81,6 +83,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         </SectionCard>
       )}
       {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+      {dialog === undefined || organization === undefined ? null : <FolderDialog organization={organization} dialog={dialog} onClose={stopDialog} />}
     </Stack>
   );
 }

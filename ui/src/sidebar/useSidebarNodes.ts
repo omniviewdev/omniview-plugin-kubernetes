@@ -32,11 +32,13 @@ export function useSidebarNodes({ plugin, route, open, connections }: SidebarCon
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
-  // What the person pinned, opened and gave a color is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
-  const pins = useOrganization(plugin, landing)?.pins;
+  // What the person pinned, filed, opened and gave a color is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
+  const organization = useOrganization(plugin, landing);
+  const pins = organization?.pins;
+  const folders = organization?.folders;
   const opened = useRecent(plugin, landing);
   const identities = useIdentities(plugin, landing)?.entries;
   const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
-  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened, identities) : undefined), [landing, view, params, pins, opened, identities]);
+  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened, identities, folders) : undefined), [landing, view, params, pins, opened, identities, folders]);
   return landing ? navigator : resources;
 }

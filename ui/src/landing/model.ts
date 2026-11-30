@@ -5,6 +5,7 @@ import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '../contr
 
 import { configFacts } from './facts';
 import type { Identity } from './organization/identities';
+import type { Folder } from './organization/schema';
 
 // What the landing's pages draw, as plain data: the host's connections (its words and roles for where each stands, what it is doing to each, and the labels the facts come from), counted, narrowed and given the action
 // each one is offered. The name that tells two connections of one name apart is the plugin's (`connectionName`), so that a page, the sidebar and the scope lane of the connection's pages say one name. Framework-free,
@@ -37,6 +38,8 @@ export type ConnectionRow = {
   readonly note: string | undefined;
   /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
   readonly color: DataColor | undefined;
+  /** The ids of the folders the person put it in (`organization/`): its menu checks them, and a folder's page narrows by them. */
+  readonly folders: readonly string[];
   /** Why a search leaves the row when its name and text do not say (a tag or the note matched): the row says it in its second line. Only `narrowed` sets it. */
   readonly why?: string;
 };
@@ -49,9 +52,9 @@ const UNNAMED: ReadonlyMap<string, Identity> = new Map();
 
 /**
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
- * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * last opened it (`opened`: by key), the tags and the color they gave it (`identities`: by key) and the folders it is in (`folders`). A pin, an open, a tag or a folder member of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
-export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities: ReadonlyMap<string, Identity> = UNNAMED): readonly ConnectionRow[] {
+export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities: ReadonlyMap<string, Identity> = UNNAMED, folders: readonly Folder[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
@@ -72,6 +75,7 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       tags: identity?.tags ?? [],
       note: identity?.note,
       color: identity?.color,
+      folders: folders.filter((folder) => folder.members.has(connection.key)).map((folder) => folder.id),
     };
   });
 }
@@ -146,6 +150,8 @@ export function scopeCounts(rows: readonly Standing[]): Readonly<Record<Scope, n
 /** What narrows the rows besides the search: the state filter, and the values of the facets (a connection is left when its fact is one of the values of each facet that has any). No filter is All. */
 export type Narrowing = {
   readonly scope: Scope | null;
+  /** The folder the page is at (its id), by the route's `folder`; absent for none. A connection is left when it is not one of the folder's members. */
+  readonly folder?: string | undefined;
   readonly platform: readonly string[];
   readonly region: readonly string[];
 };
@@ -157,10 +163,10 @@ const among = (values: readonly string[], fact: string | undefined): boolean => 
  * The rows a filter, the facets and a search leave, in the order they were given. A search is plain text, narrowed by every word of it, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed,
  * why) and what the person wrote of it (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
  */
-export function narrowed(rows: readonly ConnectionRow[], { scope, platform, region }: Narrowing, query: string): readonly ConnectionRow[] {
+export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region }: Narrowing, query: string): readonly ConnectionRow[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
   return rows.flatMap((row): readonly ConnectionRow[] => {
-    if (!inScope(row, scope) || !among(platform, row.platform) || !among(region, row.region)) {
+    if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region)) {
       return [];
     }
 

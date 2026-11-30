@@ -668,7 +668,7 @@ describe('the person\'s pins', () => {
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
 
     openMenu('charlie');
-    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     await choose('charlie', 'Pin');
@@ -901,10 +901,11 @@ describe('the person\'s pins', () => {
     expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions for Kubernetes' })).toBeNull();
   });
 
   it('gives a contributor none of it: the facts of the connection menu are the five keys of the point and no more, for a connection that is pinned and was opened lately', async () => {
-    hostHolds({ version: 1, pins: ['north'] });
+    hostHolds({ version: 1, pins: ['north'], folders: [{ id: 'f1', name: 'Planted-Folder-9c1e', members: ['north'] }] });
     world.recent = diskOf({ version: 1, entries: [{ key: 'north', at: 1_735_000_123_456, count: 3 }] }).window();
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
@@ -916,7 +917,7 @@ describe('the person\'s pins', () => {
     const [outlet] = menu.mock.lastCall ?? [];
     expect(Object.keys(connectionActions.protocol.fields).sort()).toEqual(FIVE);
     expect(Object.keys(outlet?.context ?? {}).sort()).toEqual(FIVE);
-    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456/i);
+    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456|9c1e/i);
   });
 });
 
@@ -1059,7 +1060,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     mount(Home, four());
     await settle();
     openMenu('charlie');
-    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     await choose('charlie', 'Edit tags…');
@@ -1190,9 +1191,10 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('gives nobody else any of it: no tag or note appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save and a search', async () => {
+  it('gives nobody else any of it: no tag, note or folder name appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save, a search and a folder\'s page', async () => {
     const TAG = 'planted-tag-7f3a91';
     const NOTE = 'planted note c4d210 with words';
+    const FOLDER = 'planted-folder-5be2c8';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1204,8 +1206,10 @@ describe('the person\'s tags, notes and avatar colors', () => {
       const said = (value: string) => ({ state: 'current' as const, value, observedAt: '2026-11-25T11:56:00Z' });
       world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
       const disk = hostHolds({ version: 1, entries: { north: { tags: [TAG], note: NOTE, color: 'red' } } });
+      const filed = diskOf({ version: 1, folders: [{ id: 'f1', name: FOLDER, members: ['north'] }] });
+      world.data = filed.window();
       const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
-      mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), {}, { extensions: { menu } });
+      mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } });
       await settle();
       search('planted-tag');
       expect(names()).toEqual(['north']);
@@ -1216,6 +1220,11 @@ describe('the person\'s tags, notes and avatar colors', () => {
       await settle();
       openMenu('north');
       expect(JSON.stringify(disk.stored())).toContain('again');
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Folders' }));
+      expect(screen.getByRole('menuitemcheckbox', { name: FOLDER })).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: FOLDER }));
+      await settle();
+      expect(JSON.stringify(filed.stored())).toContain(FOLDER);
 
       const FIVE = ['clusterCapabilities', 'kubernetesVersion', 'provider', 'region', 'state'];
       expect(menu.mock.calls.length).toBeGreaterThan(1);
@@ -1225,7 +1234,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note']) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }
@@ -1237,6 +1246,141 @@ describe('the person\'s tags, notes and avatar colors', () => {
       for (const spy of spies) {
         spy.mockRestore();
       }
+    }
+  });
+});
+
+describe('the person\'s folders', () => {
+  const three = () => ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'));
+  const hostHolds = (stored?: unknown): Disk => {
+    const disk = diskOf(stored);
+    world.data = disk.window();
+    return disk;
+  };
+  /** The items of the header's overflow menu, which the button named for the page opens. */
+  const overflow = (title: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `More actions for ${title}` }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem');
+  };
+  const dialog = (name: string) => screen.getByRole('dialog', { name });
+  /** Names the folder in the open dialog and presses Create. */
+  const create = async (name: string) => {
+    fireEvent.change(within(dialog('Create folder')).getByRole('textbox', { name: 'Name' }), { target: { value: name } });
+    fireEvent.click(within(dialog('Create folder')).getByRole('button', { name: 'Create' }));
+    await settle();
+  };
+  /** The Folders submenu of a connection, opened: each checkbox with whether it is checked. */
+  const checks = (name: string) => {
+    fireEvent.click(item(name, 'Folders'));
+    return screen.getAllByRole('menuitemcheckbox').map((entry) => [entry.textContent, entry.getAttribute('aria-checked')]);
+  };
+
+  it('creates a folder from "Create folder…" in the header\'s overflow of both pages: Create waits for a name, the name is written as it is cleaned, and a name another folder has, whatever its case, is refused in the dialog', async () => {
+    const disk = hostHolds();
+    mount(Home, three());
+    await settle();
+    expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Create folder…' }));
+    expect(within(dialog('Create folder')).getByRole('button', { name: 'Create' })).toHaveAttribute('aria-disabled', 'true');
+    await create('  Payments \n team ');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(disk.stored()).toMatchObject({ version: 1, folders: [{ name: 'Payments team', members: [] }] });
+
+    cleanup();
+    mount(ConnectionsList, three());
+    await settle();
+    overflow('Connections');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Create folder…' }));
+    await create('PAYMENTS TEAM');
+    expect(within(dialog('Create folder')).getByRole('alert')).toHaveTextContent(REFUSED.duplicate);
+    expect(disk.writes()).toBe(1);
+  });
+
+  it('has a Folders submenu in the row menu after Pin: a checkbox for each folder, checked where the connection is in it, that puts it in or takes it out by one change of that folder alone; an item for what cannot be read; and New folder…, which makes a folder holding this connection in one write', async () => {
+    const broken = { id: 'bad' };
+    const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['bravo'] }, { id: 'f2', name: 'Payments', members: [] }, broken] });
+    mount(Home, three());
+    await settle();
+    expect(checks('bravo')).toEqual([['Production', 'true'], ['Payments', 'false']]);
+    expect(screen.getByRole('menuitem', { name: '1 unavailable folder' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Payments' }));
+    await settle();
+    expect(disk.stored()).toMatchObject({ folders: [{ members: ['bravo'] }, { members: ['bravo'] }, broken] });
+    expect(checks('bravo')).toEqual([['Production', 'true'], ['Payments', 'true']]);
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Production' }));
+    await settle();
+    expect(disk.stored()).toMatchObject({ folders: [{ members: [] }, { members: ['bravo'] }, broken] });
+
+    const writes = disk.writes();
+    checks('charlie');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New folder…' }));
+    await create('Staging');
+    expect(disk.writes()).toBe(writes + 1);
+    expect(disk.stored()).toMatchObject({ folders: [{}, {}, broken, { name: 'Staging', members: ['charlie'] }] });
+  });
+
+  it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {
+    hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie', 'away'] }] });
+    const { setParams } = mount(ConnectionsList, three(), { folder: 'f1' });
+    await settle();
+    expect(names()).toEqual(['alpha', 'charlie']);
+    expect(footer()).toHaveTextContent('2 of 3 connections');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Folder: Production' }));
+    expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
+    fireEvent.click(screen.getByRole('button', { name: 'Connected 1' }));
+    expect(setParams).toHaveBeenLastCalledWith({ state: 'connected' }, { history: 'push' });
+
+    cleanup();
+    hostHolds({ version: 1 });
+    mount(ConnectionsList, three(), { folder: 'gone' });
+    await settle();
+    expect(screen.getByRole('button', { name: 'Remove Folder: Missing folder' })).toBeInTheDocument();
+    expect(rowsOf()).toHaveLength(0);
+  });
+
+  it('offers "Reset organization…" in the overflow only while what is saved cannot be read (a later version, or not the shape of this version): the dialog offers to copy the document, and Reset swaps an empty one over the revision it showed, after which the folders work; what another window saved meanwhile is not lost', async () => {
+    const disk = hostHolds({ version: 1, pins: [] });
+    mount(Home, three());
+    await settle();
+    expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const later = { version: 2, pins: ['a'], folders: [{ id: 'f' }] };
+      disk.plant(later);
+      await settle();
+      expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', 'true'], ['Reset organization…', null]]);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Reset organization…' }));
+      fireEvent.click(within(dialog('Reset organization')).getByRole('button', { name: 'Copy saved data' }));
+      await settle();
+      expect(writeText).toHaveBeenCalledWith(JSON.stringify(later, null, 2));
+
+      // Another window saves a document that can be read before Reset is pressed: it is not swapped away.
+      const other = disk.window();
+      other.subscribe(() => undefined);
+      await act(async () => {
+        await other.refresh();
+        await other.swap(other.getSnapshot().revision, { version: 1, pins: ['kept'] });
+      });
+      fireEvent.click(within(dialog('Reset organization')).getByRole('button', { name: 'Reset' }));
+      await settle();
+      expect(within(dialog('Reset organization')).getByRole('alert')).toHaveTextContent(SENTENCES.busy);
+      expect(disk.stored()).toEqual({ version: 1, pins: ['kept'] });
+      fireEvent.click(within(dialog('Reset organization')).getByRole('button', { name: 'Cancel' }));
+
+      disk.plant({ version: 1, pins: 'broken' });
+      await settle();
+      expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset organization…']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Reset organization…' }));
+      fireEvent.click(within(dialog('Reset organization')).getByRole('button', { name: 'Reset' }));
+      await settle();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(disk.stored()).toEqual({ version: 1, pins: [] });
+      expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', null]]);
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
     }
   });
 });

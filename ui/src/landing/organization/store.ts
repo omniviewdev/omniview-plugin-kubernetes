@@ -1,7 +1,7 @@
 import { pluginData, type PluginData, type PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
 import { useMemo, useSyncExternalStore } from 'react';
 
-import { admit, documentOf, EMPTY, ORGANIZATION_KEY, refusal, REFUSED, UNREADABLE, type Operation, type OrganizationV1 } from './schema';
+import { admit, documentOf, EMPTY, ORGANIZATION_KEY, refusal, REFUSED, UNREADABLE, type Folder, type Operation, type OrganizationV1 } from './schema';
 
 // The organization as the pages read and change it, and the one engine that changes any document of the plugin's saved data: the host's saved data of this plugin under one key (`pluginData` of the runtime's curated entry, LH2), read as a
 // store in React's sense and written by compare-and-swap. One store for each key serves every page of the window, and the host tells every window when a key changed, so a second window shows a pin with no reload. A host that predates
@@ -120,16 +120,28 @@ export function changeIn<Doc extends object>(store: PluginData, kind: Kind<Doc>,
 /** A change of the organization (`changeIn`). */
 export const change = (store: PluginData, operation: Operation): Promise<string | undefined> => changeIn(store, organization, operation);
 
+/** Swaps an empty document over the revision the person was shown, and only over it: what another window saved since is never lost. */
+export async function reset(store: PluginData, revision: string): Promise<string | undefined> {
+  const answer = await store.swap(revision, documentOf(EMPTY));
+  return answer.kind === 'swapped' ? undefined : answer.kind === 'conflict' ? SENTENCES.busy : SENTENCES.unsaved;
+}
+
 /** What a page has of the organization. */
 export type Organization = {
   /** The pinned connections' keys, in the order they were pinned. None while it is read for the first time, and none when what is stored is not read. */
   readonly pins: readonly string[];
+  /** The folders this build reads, in the document's order, and how many stored ones it cannot (kept as they are, and unavailable). */
+  readonly folders: readonly Folder[];
+  readonly unreadable: number;
   /** The one sentence a page tells of the organization, in a notice: what is stored could not be read (a later version, or not the shape of this version), or the host could not read the key at the last try. Absent while there is nothing to say, which includes the first read. */
   readonly sentence: string | undefined;
   /** What is stored is not shown and cannot be changed (a later version, or not the shape of this version): the item that pins is unavailable. Not so while the host could not read the key: a change reads it again first. */
   readonly locked: boolean;
   /** Applies an operation to what the host holds and saves it: answers the sentence of why not, or nothing when it came to be. */
   readonly change: (operation: Operation) => Promise<string | undefined>;
+  /** What the host holds, as it was read, and the way out of a document that is not read: an empty one swapped over the revision the person was shown. */
+  readonly snapshot: PluginDataSnapshot;
+  readonly reset: (revision: string) => Promise<string | undefined>;
 };
 
 /** What a hook reads where the host has no store: a first read that never answers, and nothing to listen to. */
@@ -151,8 +163,9 @@ export function useStored(plugin: string, key: string, enabled = true): { readon
 export function useOrganization(plugin: string, enabled = true): Organization | undefined {
   const { store, snapshot } = useStored(plugin, ORGANIZATION_KEY, enabled);
   const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
-  const pins = admitted.kind === 'ready' ? admitted.organization.pins : EMPTY.pins;
+  const { pins, folders, stored } = admitted.kind === 'ready' ? admitted.organization : EMPTY;
+  const unreadable = (stored?.length ?? 0) - folders.length;
   const locked = admitted.kind === 'unreadable';
   const sentence = admitted.kind === 'unreadable' ? UNREADABLE[admitted.why] : snapshot.phase === 'error' ? SENTENCES.unread : undefined;
-  return useMemo(() => (store === undefined ? undefined : { pins, sentence, locked, change: (operation: Operation) => change(store, operation) }), [store, pins, sentence, locked]);
+  return useMemo(() => (store === undefined ? undefined : { pins, folders, unreadable, sentence, locked, snapshot, change: (operation: Operation) => change(store, operation), reset: (revision: string) => reset(store, revision) }), [store, pins, folders, unreadable, sentence, locked, snapshot]);
 }

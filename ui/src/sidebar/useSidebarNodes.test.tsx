@@ -401,6 +401,24 @@ describe('useSidebarNodes: on a page of the landing', () => {
     ]);
   });
 
+  it('has a Folders group between the states and the connections, an entry in it for each folder this build reads with how many of the listed connections it holds, which opens the page at that folder and keeps the facets; the entries of the states leave the folder', async () => {
+    const host = hostOf(viewOf(...MIX));
+    saved.data = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'beta', 'away'] }, 'broken', { id: 'f2', name: 'Empty', members: [] }] }).window();
+    const { result, rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const group = () => result.current?.find((node) => node.id === 'connections-folders');
+    expect(result.current?.map((node) => node.id).slice(-3)).toEqual(['connections-attention', 'connections-folders', 'connection-list']);
+    expect(group()).toMatchObject({ label: 'Folders', icon: 'folder', expanded: true });
+    expect(group()?.children?.map((leaf) => [leaf.label, leaf.count, leaf.page, leaf.params])).toEqual([['Production', 2, 'connections', { folder: 'f1' }], ['Empty', 0, 'connections', { folder: 'f2' }]]);
+
+    // At a folder with a platform chosen: its entry has the route's very parameters, and the entries of the states leave the folder and keep the platform.
+    rerender(context([], undefined, 'kubernetes', 'connections', { folder: 'f1', platform: 'EKS' }, host.connections));
+    expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
+    expect(result.current?.slice(1, 4).map((node) => node.params)).toEqual([{ platform: 'EKS' }, { state: 'connected', platform: 'EKS' }, { state: 'attention', platform: 'EKS' }]);
+  });
+
   it('reads what the person pinned, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
     const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
     const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();

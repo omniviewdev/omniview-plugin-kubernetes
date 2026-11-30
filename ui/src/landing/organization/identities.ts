@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';
 
-import { bytesOf, LIMITS, readRecordDocument } from './schema';
+import { bytesOf, cleaned, LIMITS, readRecordDocument } from './schema';
 import { changeIn, SENTENCES, useStored, type Admission, type Kind } from './store';
 
 // What the person says of each connection that a kubeconfig cannot: tags, a note and the color of its avatar, under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
@@ -33,12 +33,6 @@ export type Identity = {
   readonly note: string | undefined;
   readonly color: Color | undefined;
 };
-
-/** What the host drops from the text it shows (`ui-next/shell/core/fields/text.ts`): control, format (bidirectional overrides, zero width, tags) and private-use characters and lone surrogates; but not ZWNJ and ZWJ, which Persian and emoji sequences are spelled with. */
-const DROPPED = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
-
-/** Text as the host cleans the text it shows, in one form (NFC): runs of white space are one space, what is dropped is gone, trimmed. */
-export const cleaned = (text: string): string => text.normalize('NFC').replace(/\s+/g, ' ').replace(DROPPED, '').replace(/ {2,}/g, ' ').trim();
 
 /** Two tags are one tag when they differ only in case (or in how an accent is spelled): the case is kept for display and never compared. */
 const sameTag = (a: string, b: string): boolean => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();

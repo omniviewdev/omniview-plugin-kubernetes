@@ -2,6 +2,8 @@ import { vi } from 'vitest';
 
 import type { ConnectionStateV1, ConnectionV1, ConnectionsHostV1, ConnectionsViewV1 } from '../contract/v1';
 
+import type { Folder } from './organization/schema';
+
 // Test support only: nothing in the data layer imports this file. The window's side of the seam as a test holds it: the plugin's connections in the host's own words, and the handle a page and the sidebar's hook are given
 // (`context.connections`), whose every call is a recorded stand-in that answers `{ ok: true }` until a test says otherwise.
 
@@ -58,3 +60,6 @@ export function hostOf(first: ConnectionsViewV1) {
   };
   return { connections, open, connect, check, disconnect, remove, refresh, set };
 }
+
+/** A folder as the organization reads one (`organization/schema.ts`): its members, and the object it was read from. */
+export const folderOf = (id: string, name: string, ...keys: readonly string[]): Folder => ({ id, name, members: new Set(keys), stored: { id, name, members: keys }, held: keys });

@@ -1,4 +1,5 @@
 import {
+  Chip,
   DataView,
   PageHeader,
   SearchField,
@@ -22,6 +23,7 @@ import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import { FolderDialog } from './organization/FolderDialogs';
 import { useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
@@ -31,12 +33,12 @@ import { paramsOf, placeOf, scopeOf } from './place';
 
 // The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention and, once the person has any, Pinned and Recent),
 // a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the connections in either, and the footer that counts them. The connections are the
-// window's (`context.connections`), narrowed here by what the person asks for. The state filter and the facets are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
+// window's (`context.connections`), narrowed here by what the person asks for. The state filter, the folder and the facets are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
 // at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet replaces the page's own, so a choice among the
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the "Last opened" column, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
+// presentation, the "Last opened" column and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
 // The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there, and are not drawn: the mock's Tags column is a later slice.
 
 const rowKey = (row: ConnectionRow): string => row.key;
@@ -80,9 +82,10 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const opened = useRecent(plugin);
   const pins = organization?.pins;
   const details = identities?.entries;
-  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details), [view.connections, pins, opened, details]);
+  const folders = organization?.folders;
+  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, folders), [view.connections, pins, opened, details, folders]);
   const place = useMemo(() => placeOf(route.params), [route.params]);
-  const { menu, open, answer, dismiss, editing, stopEditing } = useConnectionActions(context, rows, organization, identities);
+  const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities);
   const { refreshing, refresh } = useRefresh(connections);
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');
@@ -114,7 +117,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     total: view.loaded ? rows.length : undefined,
     selected: place.scope,
     onSelect: (id) => {
-      setParams(paramsOf({ ...place, scope: scopeOf(id) }), { history: 'push' });
+      setParams(paramsOf({ ...place, scope: scopeOf(id), folder: undefined }), { history: 'push' });
     },
     filters: [
       { id: 'connected', label: 'Connected', count: view.loaded ? counts.connected : undefined, tone: 'success' },
@@ -134,7 +137,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     label: 'Connections',
     header: (
       <>
-        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }} />
+        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: overflow }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
         {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
@@ -169,6 +172,9 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
             }}
           />
         ) : null}
+        {place.folder === undefined ? null : (
+          <Chip onRemove={() => { setParams(paramsOf({ ...place, folder: undefined }), { history: 'push' }); }}>{`Folder: ${folders?.find((folder) => folder.id === place.folder)?.name ?? 'Missing folder'}`}</Chip>
+        )}
       </WorkspaceToolbar>
     ),
     footer,
@@ -188,6 +194,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         <DataView<ConnectionRow> {...frame} cards={cards} />
       )}
       {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+      {dialog === undefined || organization === undefined ? null : <FolderDialog organization={organization} dialog={dialog} onClose={stopDialog} />}
     </>
   );
 }

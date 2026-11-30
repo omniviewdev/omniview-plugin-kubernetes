@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, bytesOf, documentOf, EMPTY, LIMITS, operations, pin, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
+import { admit, bytesOf, createFolder, documentOf, EMPTY, LIMITS, operations, pin, refusal, REFUSED, setMember, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
 
 // What a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of an organization, and what binds the writer (the LIMITS): no page, no host.
 
@@ -40,13 +40,26 @@ describe('admission of what the store holds', () => {
     const read = ready({ version: 1, pins: ['b', 'a', 'b'], folders, home: { sections: [] } });
     expect(read.pins).toEqual(['b', 'a']);
     expect(read.items).toEqual(['b', 'a', 'b']);
-    expect(read.carried).toEqual({ folders, home: { sections: [] } });
+    expect(read.carried).toEqual({ home: { sections: [] } });
 
     // An item that is not a key (a number, a null, an object, an empty text, a list, a boolean) is no pin, and is kept as it was, where it was.
     const odd = [7, null, { x: ['deep'] }, '', ['n'], true];
     const withOdd = ready({ version: 1, pins: ['a', ...odd, 'b'] });
     expect(withOdd.pins).toEqual(['a', 'b']);
     expect(documentOf(withOdd)).toEqual({ version: 1, pins: ['a', ...odd, 'b'] });
+  });
+
+  it('reads the folders it can in their order (the name as it is shown, the keys among the members once each) and keeps every item it cannot read where it was: no object, no id, a name with no text, no list of members, a second folder of one id; a `folders` that is no list is not the shape of this version', () => {
+    const unread = ['broken', null, { id: 'x', name: 'No members' }, { id: '', name: 'No id', members: [] }, { id: 'y', name: ' \u202E ', members: [] }, { id: 'a', name: 'Same id', members: ['k3'] }];
+    const stored = [{ id: 'a', name: '  Prod\u202Euction ', members: ['k1', 7, 'k1', 'k2'], color: 'blue' }, ...unread];
+    const read = ready({ version: 1, folders: stored });
+    expect(read.folders.map(({ id, name, members }) => [id, name, [...members]])).toEqual([['a', 'Production', ['k1', 'k2']]]);
+    expect(documentOf(read)).toEqual({ version: 1, pins: [], folders: stored });
+    // No folders stored is no `folders` written.
+    expect(documentOf(ready({ version: 1, pins: ['a'] }))).toEqual({ version: 1, pins: ['a'] });
+    for (const folders of [null, 'a', {}, 7]) {
+      expect(unreadable({ version: 1, folders })).toBe('malformed');
+    }
   });
 
   it('fails closed on a version after this one, whatever else the document says, and on a document that is not the shape of this version', () => {
@@ -86,8 +99,9 @@ describe('the operations', () => {
   });
 
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key where it was, through every operation there is', () => {
+    const first = { id: 'f1', name: 'Production', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
     const unknown = {
-      folders: [{ id: 'f1', name: 'Production', members: ['a'], rules: { mode: 'all', items: [{ field: 'platform', value: null }] } }],
+      folders: [first, 'broken', { id: 'f2' }],
       identities: { a: { tags: ['prod', 'ünï€ode ☃'], note: 'say "hello" \\ back' } },
       home: { sections: [{ id: 'connections', collapsed: false }] },
       deep: [[[{ a: [1, 2, { b: null }] }]]],
@@ -97,25 +111,61 @@ describe('the operations', () => {
     };
     const opaque = [7, null, { x: ['deep', { y: null }] }, '', ['n'], true];
     const stored = { version: 1, pins: ['a', ...opaque, 'b'], ...unknown };
-    const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[]]>> = {
+    const kept = ['a', ...opaque, 'b'];
+    const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[], readonly unknown[]?]>> = {
       pin: [
-        [pin('new'), ['a', ...opaque, 'b', 'new']],
-        [pin('a'), ['a', ...opaque, 'b']],
+        [pin('new'), [...kept, 'new']],
+        [pin('a'), kept],
       ],
       unpin: [
         [unpin('a'), [...opaque, 'b']],
-        [unpin('absent'), ['a', ...opaque, 'b']],
+        [unpin('absent'), kept],
+      ],
+      createFolder: [[createFolder('f3', 'New', 'b'), kept, [...unknown.folders, { id: 'f3', name: 'New', members: ['b'] }]]],
+      setMember: [
+        [setMember('f1', 'b', true), kept, [{ ...first, members: ['a', 7, null, 'b'] }, 'broken', { id: 'f2' }]],
+        [setMember('f1', 'a', false), kept, [{ ...first, members: [7, null] }, 'broken', { id: 'f2' }]],
+        [setMember('f1', 'a', true), kept],
       ],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
     expect(Object.keys(cases).sort()).toEqual(Object.keys(operations).sort());
     for (const samples of Object.values(cases)) {
-      for (const [operation, pins] of samples) {
+      for (const [operation, pins, folders = unknown.folders] of samples) {
         const written = JSON.parse(JSON.stringify(documentOf(made(operation, ready(stored))))) as unknown;
-        expect(written).toStrictEqual({ version: 1, pins, ...unknown });
+        expect(written).toStrictEqual({ version: 1, pins, ...unknown, folders });
       }
     }
+  });
+
+  it('creates a folder after the others, named as a tag is (one line, NFC, no control or bidirectional character, joiners kept) and holding the connection it is given, in one change; an empty name, one over 80 characters and one another folder has, whatever its case or how an accent is spelled, are refused', () => {
+    const one = made(createFolder('f1', ' Pay\u202Ements \n team ', 'k1'), EMPTY);
+    expect(documentOf(one)).toEqual({ version: 1, pins: [], folders: [{ id: 'f1', name: 'Payments team', members: ['k1'] }] });
+    const two = made(createFolder('f2', 'Cafe\u0301 👩\u200D💻'), one);
+    expect(two.folders.map(({ name, members }) => [name, members.size])).toEqual([['Payments team', 1], ['Caf\u00E9 👩\u200D💻', 0]]);
+    for (const name of ['', ' \u200B ', 'x'.repeat(81)]) {
+      expect(createFolder('f3', name)(two)).toBe(REFUSED.name);
+    }
+    expect(made(createFolder('f3', 'x'.repeat(80)), two).folders).toHaveLength(3);
+    for (const name of ['PAYMENTS  team', 'CAFÉ 👩\u200D💻']) {
+      expect(createFolder('f3', name)(two)).toBe(REFUSED.duplicate);
+    }
+    expect(createFolder('f3', 'Fine', '')(two)).toBe(REFUSED.key);
+  });
+
+  it('puts a connection in a folder after its members, or takes every copy of it out, changing that folder alone; it does nothing where it is so already and refuses a folder it does not read (not there, or failed admission) and a key a writer may not write', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 7, 'k2', 'k1'] }, { id: 'f2', name: 'B', members: [] }, { id: 'bad', name: 'Bad' }] });
+    const members = (next: OrganizationV1) => (next.stored as ReadonlyArray<{ members?: unknown[] }>).map((folder) => folder.members);
+    expect(members(made(setMember('f1', 'k3', true), start))).toEqual([['k1', 7, 'k2', 'k1', 'k3'], [], undefined]);
+    expect(members(made(setMember('f1', 'k1', false), start))).toEqual([[7, 'k2'], [], undefined]);
+    expect(members(made(setMember('f2', 'k9', true), start))).toEqual([['k1', 7, 'k2', 'k1'], ['k9'], undefined]);
+    expect(setMember('f1', 'k2', true)(start)).toBe(start);
+    expect(setMember('f2', 'k2', false)(start)).toBe(start);
+    for (const id of ['nope', 'bad']) {
+      expect(setMember(id, 'k1', true)(start)).toBe(REFUSED.folder);
+    }
+    expect(setMember('f2', '', true)(start)).toBe(REFUSED.key);
   });
 
   it('writes only a key it could read back, whatever the text: its JSON text, without the quotes, is at most 128 bytes', () => {
@@ -181,6 +231,26 @@ describe('the limits bind the writer', () => {
     expect(refusal(big, made(unpin('a'), big))).toBeUndefined();
     expect(refusal(big, big)).toBeUndefined();
     expect(refusal(big, made(pin('c'), big))).toBe(REFUSED.bytes);
+  });
+
+  it('refuses a folder past 32 and a connection past 1,024 in one folder, and allows the one that reaches each; past a limit already (another tool took it there) what grows neither is allowed, so a pin or a membership elsewhere still works', () => {
+    const folders = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `f${String(index)}`, name: `Folder ${String(index)}`, members: [] }));
+    const almost = ready({ version: 1, folders: folders(LIMITS.folders - 1) });
+    const full = made(createFolder('last', 'Last'), almost);
+    expect(refusal(almost, full)).toBeUndefined();
+    expect(refusal(full, made(createFolder('more', 'More'), full))).toBe(REFUSED.folders);
+    const past = ready({ version: 1, folders: folders(LIMITS.folders + 5) });
+    expect(refusal(past, made(pin('a'), past))).toBeUndefined();
+    expect(refusal(past, made(setMember('f1', 'a', true), past))).toBeUndefined();
+    expect(refusal(past, made(createFolder('more', 'More'), past))).toBe(REFUSED.folders);
+
+    const keys = (count: number) => Array.from({ length: count }, (_, index) => `k${String(index)}`);
+    const near = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: keys(LIMITS.members - 1) }, { id: 'b', name: 'B', members: keys(LIMITS.members + 3) }] });
+    const reached = made(setMember('a', 'last', true), near);
+    expect(refusal(near, reached)).toBeUndefined();
+    expect(refusal(reached, made(setMember('a', 'more', true), reached))).toBe(REFUSED.members);
+    expect(refusal(near, made(setMember('b', 'k0', false), near))).toBeUndefined();
+    expect(refusal(near, made(setMember('b', 'more', true), near))).toBe(REFUSED.members);
   });
 
   it('keeps the document this build writes far under the cap, whatever the pins: the worst case, derived from the limits, fits', () => {
