@@ -19,12 +19,13 @@ function Deployment({ input }: ViewProps<Offers['deployment']>) {
   );
 }
 
-function Neighbours({ related }: ViewProps<Offers['neighbours']>) {
+function Neighbours({ input, related }: ViewProps<Offers['neighbours']>) {
   return (
     <Stack gap={8}>
       <Text as="h2" variant="heading">
         Fixture neighbours
       </Text>
+      <pre data-k2b1-fixture="service">{JSON.stringify(input, null, 2)}</pre>
       <Text as="p" data-k2b1-fixture="neighbours">
         {related.state === 'ready'
           ? `${String(related.rows.length)} neighbours: ${related.rows.map((row) => `${row.direction} ${row.relation} ${row.kind}/${row.name}`).join(', ')}`

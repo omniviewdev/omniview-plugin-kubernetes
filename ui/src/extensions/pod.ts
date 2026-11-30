@@ -11,8 +11,8 @@ import { podIP, podNode } from '../kinds/pods/fields';
 import { podStatusWord } from '../kinds/pods/status';
 import { podDetail, type PodDetail } from '../pod/data/object';
 
-import { count, defined, list, text, timestamp } from './facts';
-import { MANAGED_BY_LABEL, type LocatedObject } from './object';
+import { count, defined, labelFacts, list, text, timestamp } from './facts';
+import type { LocatedObject } from './object';
 
 // What the plugin publishes of a Pod to the contributors of its three Pod points (`ui/extension-points/index.ts`, `podFacts`, which says what each fact means and what the stability promise is). ONE builder makes
 // the facts from the decoded Pod, so that the page's header, its tabs, its Overview, a row of the list and a shell session's tab say the same of the same Pod; what differs between them is only how the Pod was
@@ -28,16 +28,6 @@ import { MANAGED_BY_LABEL, type LocatedObject } from './object';
 
 /** The facts of a Pod: the same for its tabs, its menus and its Overview card, as the point package declares them. */
 export type PodFacts = PointContext<typeof podTabs>;
-
-/** The six recommended labels of the Kubernetes documentation, by the fact each one's value is published as. */
-export const APP_LABELS = {
-  appName: 'app.kubernetes.io/name',
-  appInstance: 'app.kubernetes.io/instance',
-  appVersion: 'app.kubernetes.io/version',
-  appComponent: 'app.kubernetes.io/component',
-  appPartOf: 'app.kubernetes.io/part-of',
-  appManagedBy: 'app.kubernetes.io/managed-by',
-} as const;
 
 /** The only annotation of a Pod that is published (as `defaultContainer`). */
 export const DEFAULT_CONTAINER_ANNOTATION = 'kubectl.kubernetes.io/default-container';
@@ -95,7 +85,6 @@ export function podFacts(
     return undefined;
   }
 
-  const value = (key: string) => text(labels[key]);
   // The controller is the owner reference that says it is. An owner that lacks its kind or its name is no owner: half of one is not a fact.
   const controller = ownerReferences.find((reference) => reference.controller === true);
   const ownerKind = text(controller?.kind);
@@ -116,17 +105,10 @@ export function podFacts(
       serviceAccount: text(pod.spec.serviceAccountName),
       containers: list(pod.spec.containers?.map((container) => container.name)),
       restarts: restartsOf(pod),
-      labelKeys: list(Object.keys(labels).sort()),
-      appName: value(APP_LABELS.appName),
-      appInstance: value(APP_LABELS.appInstance),
-      appVersion: value(APP_LABELS.appVersion),
-      appComponent: value(APP_LABELS.appComponent),
-      appPartOf: value(APP_LABELS.appPartOf),
-      appManagedBy: value(APP_LABELS.appManagedBy),
-      managedBy: value(MANAGED_BY_LABEL),
       defaultContainer: defaultContainerOf(pod),
       clusterCapabilities: list(capabilities),
     }),
+    ...labelFacts(labels),
   };
 }
 

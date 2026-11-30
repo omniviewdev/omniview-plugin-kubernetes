@@ -1,0 +1,168 @@
+import {
+  deploymentActions,
+  deploymentTabs,
+  serviceActions,
+  serviceTabs,
+} from '@omniviewdev/kubernetes-extension-points';
+import { describe, expect, it } from 'vitest';
+
+import { deploymentDefinition } from '../kinds/deployments/definition';
+import { serviceDefinition } from '../kinds/services/definition';
+import { hostRecord } from '../kinds/testing';
+
+import { deploymentFacts, deploymentMenu, serviceFacts, serviceMenu } from './details';
+import { locateObject, MANAGED_BY_LABEL, type LocatedObject } from './object';
+
+// The facts a Deployment's and a Service's points publish are the contract (`ui/extension-points/index.ts`), and this is what holds the builders to it: a whole object, each rule that leaves a fact out, and what is never a fact.
+
+const SECRET = 'hunter2-never-published';
+const identity = { name: 'api', namespace: 'shop', uid: 'uid-1' };
+const created = '2026-11-30T06:04:12Z';
+
+/** The object the way a page or a row finds it: its record, in its connection, located by name and namespace. */
+function located(
+  kind: 'Deployment' | 'Service',
+  object: Record<string, unknown>,
+  incarnation = identity.uid,
+): LocatedObject {
+  const type = kind === 'Deployment' ? deploymentDefinition.type : serviceDefinition.type;
+  const record = hostRecord({ apiVersion: kind === 'Deployment' ? 'apps/v1' : 'v1', kind, ...object }, undefined, type);
+  record.route.connection = 'west';
+  record.record.reference.incarnation = incarnation;
+  const found = locateObject(record, 'west', identity.namespace, identity.name, type, kind);
+  if (found === undefined) throw new Error(`${kind} was not located`);
+  return found;
+}
+
+const labels = {
+  'app.kubernetes.io/name': 'api',
+  'app.kubernetes.io/instance': 'guestbook',
+  'app.kubernetes.io/version': '1.4.2',
+  'app.kubernetes.io/component': 'backend',
+  'app.kubernetes.io/part-of': 'shop',
+  'app.kubernetes.io/managed-by': 'Helm',
+  [MANAGED_BY_LABEL]: 'operator',
+  team: SECRET,
+};
+const sortedKeys = Object.keys(labels).sort();
+const labelFacts = {
+  labelKeys: sortedKeys,
+  appName: 'api',
+  appInstance: 'guestbook',
+  appVersion: '1.4.2',
+  appComponent: 'backend',
+  appPartOf: 'shop',
+  appManagedBy: 'Helm',
+  managedBy: 'operator',
+};
+
+const wholeDeployment = {
+  metadata: { ...identity, creationTimestamp: created, labels, annotations: { 'kubectl.kubernetes.io/last-applied-configuration': SECRET } },
+  spec: {
+    replicas: 3,
+    selector: { matchLabels: { app: SECRET } },
+    template: {
+      metadata: { labels: { [MANAGED_BY_LABEL]: 'template-only', 'app.kubernetes.io/name': 'template-name' } },
+      spec: { containers: [{ name: SECRET, image: SECRET, env: [{ name: 'TOKEN', value: SECRET }] }] },
+    },
+  },
+  status: { replicas: 3, readyReplicas: 2 },
+};
+
+const wholeService = {
+  metadata: { ...identity, creationTimestamp: created, labels, annotations: { note: SECRET } },
+  spec: {
+    type: 'LoadBalancer',
+    clusterIP: '10.96.0.12',
+    clusterIPs: ['10.96.0.12'],
+    externalIPs: ['203.0.113.9'],
+    externalName: 'db.example.com',
+    selector: { app: SECRET },
+    ports: [{ name: 'https', port: 8443, targetPort: SECRET }],
+  },
+  status: { loadBalancer: { ingress: [{ ip: '198.51.100.7' }] } },
+};
+
+const never = ['template-only', 'template-name', '203.0.113.9', 'db.example.com', '198.51.100.7', '8443', 'TOKEN', 'last-applied'];
+
+describe('deploymentFacts', () => {
+  it('publishes who the Deployment is, its own replicas and labels, and nothing else of it', () => {
+    const facts = deploymentFacts(located('Deployment', wholeDeployment));
+    expect(facts).toEqual({ ...identity, kind: 'Deployment', replicas: 3, readyReplicas: 2, ...labelFacts });
+    // The labels are the Deployment's own, never the Pod template's; no label value but the recommended six and the manager's, no annotation, selector or container.
+    for (const word of [SECRET, ...never]) expect(JSON.stringify(facts), word).not.toContain(word);
+    // Every fact it makes is one the tabs declare, and it makes every one that is declared: a fact declared and never made would be a promise not kept.
+    expect(Object.keys(facts ?? {}).sort()).toEqual(Object.keys(deploymentTabs.protocol.fields).sort());
+  });
+
+  it('leaves out what the Deployment does not say and makes up nothing: no labels, no status, zero replicas, a count the API leaves out', () => {
+    expect(deploymentFacts(located('Deployment', { metadata: identity }))).toEqual({ ...identity, kind: 'Deployment', labelKeys: [] });
+    expect(deploymentFacts(located('Deployment', { metadata: identity, spec: { replicas: 0 }, status: { readyReplicas: 0 } }))).toMatchObject({ replicas: 0, readyReplicas: 0 });
+    // The API leaves out a count of zero, so a status that does not say it has no `readyReplicas`: it is not known, and it is not 0.
+    expect(deploymentFacts(located('Deployment', { metadata: identity, spec: { replicas: 3 }, status: { replicas: 3 } }))).not.toHaveProperty('readyReplicas');
+    for (const odd of [-1, 1.5, '3', null]) {
+      const facts = deploymentFacts(located('Deployment', { metadata: identity, spec: { replicas: odd }, status: { readyReplicas: odd } }));
+      expect(facts, String(odd)).not.toHaveProperty('replicas');
+      expect(facts, String(odd)).not.toHaveProperty('readyReplicas');
+    }
+
+    // An empty label value is no value, and a key that only looks like a recommended label is only a key.
+    const odd = deploymentFacts(located('Deployment', { metadata: { ...identity, labels: { [MANAGED_BY_LABEL]: '', 'app.kubernetes.io/Name': 'x' } } }));
+    expect(odd).not.toHaveProperty('managedBy');
+    expect(odd).not.toHaveProperty('appName');
+    expect(odd?.labelKeys).toEqual(['app.kubernetes.io/Name', MANAGED_BY_LABEL]);
+  });
+
+  it('has no facts for an object that cannot say who it is', () => {
+    const object = located('Deployment', wholeDeployment);
+    expect(deploymentFacts({ ...object, uid: '' })).toBeUndefined();
+    expect(deploymentMenu({ ...object, uid: '' }, undefined)).toBeUndefined();
+  });
+});
+
+describe('serviceFacts', () => {
+  it('publishes who the Service is, its type and cluster address and its own labels, and nothing else of it', () => {
+    const facts = serviceFacts(located('Service', wholeService));
+    expect(facts).toEqual({ ...identity, type: 'LoadBalancer', clusterIP: '10.96.0.12', ...labelFacts });
+    // No external address, port, selector or load balancer status, and no annotation.
+    for (const word of [SECRET, ...never]) expect(JSON.stringify(facts), word).not.toContain(word);
+    expect(Object.keys(facts ?? {}).sort()).toEqual(Object.keys(serviceTabs.protocol.fields).sort());
+  });
+
+  it('leaves out what the Service does not say: no spec, a headless Service, an ExternalName Service, no labels', () => {
+    expect(serviceFacts(located('Service', { metadata: identity }))).toEqual({ ...identity, labelKeys: [] });
+    // A headless Service says `None` where kubectl does, which is how a contributor finds one; an ExternalName Service has no cluster address, and an empty one is no address.
+    expect(serviceFacts(located('Service', { metadata: identity, spec: { type: 'ClusterIP', clusterIP: 'None' } }))).toMatchObject({ type: 'ClusterIP', clusterIP: 'None' });
+    const external = serviceFacts(located('Service', { metadata: identity, spec: { type: 'ExternalName', externalName: 'db.example.com', clusterIP: '' } }));
+    expect(external).toMatchObject({ type: 'ExternalName' });
+    expect(external).not.toHaveProperty('clusterIP');
+    expect(JSON.stringify(external)).not.toContain('db.example.com');
+  });
+
+  it('has no facts for an object that cannot say who it is', () => {
+    const object = located('Service', wholeService);
+    expect(serviceFacts({ ...object, uid: '' })).toBeUndefined();
+    expect(serviceMenu({ ...object, uid: '' }, undefined)).toBeUndefined();
+  });
+});
+
+describe('the menus', () => {
+  it('publish the facts of the tabs and two more, createdAt and clusterCapabilities, each only when known', () => {
+    const deployment = located('Deployment', wholeDeployment);
+    const service = located('Service', wholeService);
+    expect(deploymentMenu(deployment, ['argo'])).toEqual({
+      point: deploymentActions.id,
+      context: { ...deploymentFacts(deployment), createdAt: created, clusterCapabilities: ['argo'] },
+    });
+    expect(serviceMenu(service, ['argo'])).toEqual({
+      point: serviceActions.id,
+      context: { ...serviceFacts(service), createdAt: created, clusterCapabilities: ['argo'] },
+    });
+    // Not known is absent: no capabilities yet, and a creation time that is no RFC 3339 time.
+    const bare = deploymentMenu(located('Deployment', { metadata: { ...identity, creationTimestamp: 'yesterday' } }), undefined);
+    expect(bare?.context).not.toHaveProperty('createdAt');
+    expect(bare?.context).not.toHaveProperty('clusterCapabilities');
+    expect(Object.keys(deploymentMenu(deployment, ['argo'])?.context ?? {}).sort()).toEqual(Object.keys(deploymentActions.protocol.fields).sort());
+    expect(Object.keys(serviceMenu(service, ['argo'])?.context ?? {}).sort()).toEqual(Object.keys(serviceActions.protocol.fields).sort());
+  });
+});

@@ -116,14 +116,14 @@ describe('published Kubernetes placements', () => {
     const { result, rerender } = page('Deployment');
     expect(result.current.source.view?.tabOutlet).toEqual({
       point: deploymentTabs.id,
-      context: { kind: 'Deployment', replicas: 0 },
+      context: { name: 'api', namespace: 'team', uid: 'uid-1', kind: 'Deployment', replicas: 0, labelKeys: [] },
     });
     expect(result.current.source.view?.extensionScopeKey).toBe('uid-1');
     source(recordFor('Deployment', { [managerLabel]: 'manager', other: 'private' }, 'uid-2'));
     rerender();
     expect(result.current.source.view?.tabOutlet).toEqual({
       point: deploymentTabs.id,
-      context: { kind: 'Deployment', managedBy: 'manager', replicas: 0 },
+      context: { name: 'api', namespace: 'team', uid: 'uid-2', kind: 'Deployment', replicas: 0, labelKeys: [managerLabel, 'other'], managedBy: 'manager' },
     });
     expect(result.current.source.view?.extensionScopeKey).toBe('uid-2');
     expect(result.current.source.view?.tabs.overview).not.toHaveProperty('tabOutlet');
@@ -217,7 +217,7 @@ describe('published Kubernetes placements', () => {
     source(record);
     const { result, rerender } = page('Service');
     expect(runtime.extensionRootOf).toHaveBeenCalledWith(record);
-    expect(result.current.source.view?.tabOutlet).toEqual({ point: serviceTabs.id, context: {} });
+    expect(result.current.source.view?.tabOutlet).toEqual({ point: serviceTabs.id, context: { name: 'api', namespace: 'team', uid: 'uid-1', labelKeys: [] } });
     expect(result.current.source.view).not.toHaveProperty('extensionRoot');
     const next = recordFor('Service', {}, 'uid-2');
     const witness = Object.freeze({}) as runtime.ExtensionRootV1;
@@ -236,7 +236,7 @@ describe('published Kubernetes placements', () => {
     rerender();
     expect(result.current.source.view?.extensionRoot).toBe(witness);
     expect(result.current.source.view?.extensionScopeKey).toBe('uid-2');
-    expect(result.current.source.view?.tabOutlet?.context).toEqual({});
+    expect(result.current.source.view?.tabOutlet?.context).toEqual({ name: 'api', namespace: 'team', uid: 'uid-2', labelKeys: [] });
   });
 });
 
@@ -245,38 +245,40 @@ describe('the menus of the Deployment and Service pages', () => {
     know('argo,metrics');
     source(recordFor('Deployment', { [managerLabel]: 'manager', team: SECRET }));
     const view = page('Deployment').result.current.source.view;
+    const tabFacts = {
+      name: 'api',
+      namespace: 'team',
+      uid: 'uid-1',
+      kind: 'Deployment',
+      replicas: 0,
+      labelKeys: [managerLabel, 'team'],
+      managedBy: 'manager',
+    };
     expect(view?.headerMenuOutlet).toEqual({
       point: deploymentActions.id,
-      context: {
-        kind: 'Deployment',
-        managedBy: 'manager',
-        replicas: 0,
-        createdAt: '2026-11-30T06:04:12Z',
-        clusterCapabilities: ['argo', 'metrics'],
-      },
+      context: { ...tabFacts, createdAt: '2026-11-30T06:04:12Z', clusterCapabilities: ['argo', 'metrics'] },
     });
     // It says exactly what the tabs say, and two more.
-    expect(view?.tabOutlet?.context).toEqual({ kind: 'Deployment', managedBy: 'manager', replicas: 0 });
-    // Not the name, the selector, a label that is not the manager's, an annotation, nor anything else of the object.
+    expect(view?.tabOutlet?.context).toEqual(tabFacts);
+    // Not a label's value but the manager's, the selector, an annotation, nor anything else of the object.
     expect(JSON.stringify(view?.headerMenuOutlet)).not.toContain(SECRET);
-    expect(JSON.stringify(view?.headerMenuOutlet)).not.toContain(identity.name);
   });
 
-  it('gives the Service\'s header menu its two facts and no other, and an empty one when neither is known', () => {
+  it('gives the Service\'s header menu the facts of its tabs and the two more, and only those that are known', () => {
     know('argo');
     source(recordFor('Service'));
     const known = page('Service').result.current.source.view;
+    const tabFacts = { name: 'api', namespace: 'team', uid: 'uid-1', labelKeys: [] };
     expect(known?.headerMenuOutlet).toEqual({
       point: serviceActions.id,
-      context: { createdAt: '2026-11-30T06:04:12Z', clusterCapabilities: ['argo'] },
+      context: { ...tabFacts, createdAt: '2026-11-30T06:04:12Z', clusterCapabilities: ['argo'] },
     });
     expect(JSON.stringify(known?.headerMenuOutlet)).not.toContain(SECRET);
-    expect(JSON.stringify(known?.headerMenuOutlet)).not.toContain(identity.name);
     // A creation time that is no RFC 3339 time and a connection that has not said what it serves are not made up.
     know();
     source(recordFor('Service', undefined, 'uid-1', { creationTimestamp: 'yesterday' }));
     const unknown = page('Service').result.current.source.view;
-    expect(unknown?.headerMenuOutlet).toEqual({ point: serviceActions.id, context: {} });
+    expect(unknown?.headerMenuOutlet).toEqual({ point: serviceActions.id, context: tabFacts });
   });
 
   it('reads what the cluster serves only for an object that is on screen and read, and only for a kind that places a menu', () => {

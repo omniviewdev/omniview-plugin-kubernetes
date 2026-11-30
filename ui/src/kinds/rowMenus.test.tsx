@@ -127,12 +127,13 @@ describe('the row menus of the Deployments and Services lists', () => {
       annotations: { note: 'private' },
     },
     spec: { replicas: 3, selector: { matchLabels: { app: 'private' } } },
+    status: { readyReplicas: 2 },
   };
   const service = {
     apiVersion: 'v1',
     kind: 'Service',
     metadata: { name: 'api', namespace: 'shop', uid: 'uid-s', creationTimestamp: created },
-    spec: { selector: { app: 'private' }, clusterIP: '10.0.0.1' },
+    spec: { type: 'LoadBalancer', selector: { app: 'private' }, clusterIP: '10.0.0.1', externalIPs: ['203.0.113.9'], ports: [{ port: 8443 }] },
   };
   const rowOf = (kind: typeof deploymentDefinition | typeof serviceDefinition, object: typeof service, connection = 'west', incarnation = object.metadata.uid) =>
     kind.model.row(record(object, kind.type, connection, incarnation));
@@ -159,11 +160,24 @@ describe('the row menus of the Deployments and Services lists', () => {
       listDefinition(serviceDefinition).rowOutlet?.(rowOf(serviceDefinition, service)),
     ];
     expect(opened).toEqual([
-      { point: deploymentActions.id, context: { kind: 'Deployment', managedBy: 'argo', replicas: 3, ...facts } },
-      { point: serviceActions.id, context: facts },
+      {
+        point: deploymentActions.id,
+        context: {
+          name: 'api',
+          namespace: 'shop',
+          uid: 'uid-d',
+          kind: 'Deployment',
+          replicas: 3,
+          readyReplicas: 2,
+          managedBy: 'argo',
+          labelKeys: ['extensions.omniview.dev/managed-by', 'team'],
+          ...facts,
+        },
+      },
+      { point: serviceActions.id, context: { name: 'api', namespace: 'shop', uid: 'uid-s', type: 'LoadBalancer', clusterIP: '10.0.0.1', labelKeys: [], ...facts } },
     ]);
-    // The name, the selector, a label that is not the manager's, an annotation, the address and the uid are not facts.
-    for (const word of ['private', 'uid-', 'api', '10.0.0.1']) {
+    // A label value but the manager's, an annotation, the selector, an external address and a port are not facts.
+    for (const word of ['private', '203.0.113.9', '8443']) {
       expect(JSON.stringify(opened), word).not.toContain(word);
     }
   });

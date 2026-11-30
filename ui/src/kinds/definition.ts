@@ -201,7 +201,7 @@ export type KindDetail = {
   readonly placeExtensions?: (
     object: LocatedObject,
     capabilities: readonly string[] | undefined,
-  ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'headerMenuOutlet' | 'extensionRoot'>;
+  ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'headerMenuOutlet' | 'extensionRoot'> | undefined;
   /**
    * The local IDs of the owner's detail-tab points that the page places (`DetailView.tabOutlet`), stated ahead of its data (the contract's `DetailPageDefinition.tabPoints`). A kind that states them also gives its rows the target a row's menu opens a
    * tab of (`rowDetail`): the page and the list say it from this one place. The page must name the object's uid as its `extensionScopeKey`, which is the key of that target.

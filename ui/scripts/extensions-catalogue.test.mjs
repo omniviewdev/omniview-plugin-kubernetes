@@ -57,13 +57,29 @@ const POD_FACTS = {
 };
 const POD_REQUIRED = ['name', 'namespace', 'uid'];
 
-// What the four points of K1 publish: the contract that the contributors built against package 1.0.0 (a Deployment tab, a Service tab, a sidebar tool, a terminal item) are bound to. It stays as it is under `@1`.
+// What the two points of K1 that are not an object's tabs publish: the contract that the contributors built against package 1.0.0 (a sidebar tool, a terminal item) are bound to. It stays as it is under `@1`.
 const K1_POINTS = [
-  ['deployment-tabs', { kind: 'string', managedBy: 'string', replicas: 'number' }, ['managedBy', 'replicas']],
-  ['service-tabs', {}, []],
   ['sidebar-tools', {}, []],
   ['terminal-actions', { kind: 'string', managedBy: 'string' }, ['managedBy']],
 ];
+
+// What the points of a Deployment and of a Service publish (`ui/extension-points/index.ts`: `deploymentFacts`, `serviceFacts`): the identity and the facts of the object's own labels, which are the Pod's, and the kind's own. Their menus have two more.
+const IDENTITY = { name: 'string', namespace: 'string', uid: 'string' };
+const LABELS = {
+  labelKeys: 'list',
+  appName: 'string',
+  appInstance: 'string',
+  appVersion: 'string',
+  appComponent: 'string',
+  appPartOf: 'string',
+  appManagedBy: 'string',
+  managedBy: 'string',
+};
+const DEPLOYMENT_FACTS = { ...IDENTITY, kind: 'string', replicas: 'number', readyReplicas: 'number', ...LABELS };
+const DEPLOYMENT_REQUIRED = ['name', 'namespace', 'uid', 'kind'];
+const SERVICE_FACTS = { ...IDENTITY, type: 'string', clusterIP: 'string', ...LABELS };
+const SERVICE_REQUIRED = ['name', 'namespace', 'uid'];
+const OBJECT_FACTS = { createdAt: 'string', clusterCapabilities: 'list' };
 
 test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the nine points of the owner", async () => {
   const { output, files, stdout } = await build();
@@ -115,12 +131,17 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       );
     }
     assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
-    // A Deployment's and a Service's menu publish exactly what the object's tabs publish (a Service's tabs publish no fact) and two more, each absent when not known, and nothing of the object's name, selector, labels or annotations.
-    const objectFacts = { createdAt: 'string', clusterCapabilities: 'list' };
-    assert.deepEqual({ ...point('deployment-actions').fields }, { ...point('deployment-tabs').fields, ...objectFacts });
-    assert.deepEqual([...point('deployment-actions').optional].sort(), [...point('deployment-tabs').optional, 'clusterCapabilities', 'createdAt'].sort());
-    assert.deepEqual({ ...point('service-actions').fields }, { ...point('service-tabs').fields, ...objectFacts });
-    assert.deepEqual([...point('service-actions').optional].sort(), ['clusterCapabilities', 'createdAt']);
+    // A Deployment's and a Service's tabs and menus: the facts above, only the identity (and a Deployment's `kind`) required; each menu has the same facts and two more, absent when not known.
+    const optionalOf = (facts, required) => Object.keys(facts).filter((fact) => !required.includes(fact)).sort();
+    for (const [tabs, menu, facts, required] of [
+      ['deployment-tabs', 'deployment-actions', DEPLOYMENT_FACTS, DEPLOYMENT_REQUIRED],
+      ['service-tabs', 'service-actions', SERVICE_FACTS, SERVICE_REQUIRED],
+    ]) {
+      assert.deepEqual({ ...point(tabs).fields }, facts, tabs);
+      assert.deepEqual([...point(tabs).optional].sort(), optionalOf(facts, required), tabs);
+      assert.deepEqual({ ...point(menu).fields }, { ...facts, ...OBJECT_FACTS }, menu);
+      assert.deepEqual([...point(menu).optional].sort(), optionalOf({ ...facts, ...OBJECT_FACTS }, required), menu);
+    }
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
     assert.ok(!stdout.includes('extension points are declared only'), 'the canonical build declares its points and says nothing of having none');
@@ -223,7 +244,10 @@ test('the test contributors bind an offer of every kind to the Pod, Deployment a
     const requestsOf = (contributed, id) => [...contributed.offers.find((offer) => offer.id === id).requests].sort();
     assert.deepEqual(requestsOf(actions, 'facts'), factsOf('pod-tabs'));
     assert.deepEqual(requestsOf(actions, 'everything'), factsOf('pod-overview'));
+    assert.deepEqual(requestsOf(workloads, 'deployment'), factsOf('deployment-tabs'));
+    assert.deepEqual(requestsOf(workloads, 'neighbours'), factsOf('service-tabs'));
     assert.deepEqual(requestsOf(workloads, 'record'), factsOf('deployment-actions'));
+    assert.deepEqual(requestsOf(workloads, 'about'), factsOf('service-actions'));
   } finally {
     await rm(owner.output, { recursive: true, force: true });
   }

@@ -16,24 +16,59 @@ import {
 // The host shows at most THREE of one contributor's offers in a menu, in a strip of tabs or in an Overview at a time (`SOURCE_LIMIT`: after their conditions, in the ASCII order of the offers' IDs), so the Deployment menu has
 // three offers, one of each kind of action, and the Service menu two: an object that meets every condition is offered all of them.
 
-// The TABS the menu items open: a Deployment's, with the facts its tabs publish, and a Service's, which publishes none and asks for the related read (the Ingresses, EndpointSlices, Pods and DNS names around the Service).
+// EVERY fact the tabs of a Deployment and of a Service publish, and every fact their menus publish: what the tabs, the commands and the information items below ask for, so that a real host can be seen to publish each one.
+const everyDeploymentTabFact = [
+  'name',
+  'namespace',
+  'uid',
+  'kind',
+  'replicas',
+  'readyReplicas',
+  'labelKeys',
+  'appName',
+  'appInstance',
+  'appVersion',
+  'appComponent',
+  'appPartOf',
+  'appManagedBy',
+  'managedBy',
+] as const;
+const everyDeploymentFact = [...everyDeploymentTabFact, 'createdAt', 'clusterCapabilities'] as const;
+const everyServiceTabFact = [
+  'name',
+  'namespace',
+  'uid',
+  'type',
+  'clusterIP',
+  'labelKeys',
+  'appName',
+  'appInstance',
+  'appVersion',
+  'appComponent',
+  'appPartOf',
+  'appManagedBy',
+  'managedBy',
+] as const;
+const everyServiceFact = [...everyServiceTabFact, 'createdAt', 'clusterCapabilities'] as const;
+
+// The TABS the menu items open, which draw what they were told: a Deployment's, and a Service's, which also asks for the related read (the Ingresses, EndpointSlices, Pods and DNS names around the Service).
 const deployment = defineViewOffer(deploymentTabs.protocol, {
   label: 'Fixture Deployment',
-  requests: ['kind', 'managedBy', 'replicas'],
+  requests: everyDeploymentTabFact,
   targets: [deploymentTabs],
 });
 const neighbours = defineViewOffer(serviceTabs.protocol, {
   label: 'Fixture neighbours',
-  requests: [],
+  requests: everyServiceTabFact,
   requestRead: true,
   targets: [serviceTabs],
 });
 
 // The Deployment's menu, one item of each kind of action: `info` tells a result as a notice; `openView` opens the tab above on the page of the Deployment, from a row or from the page's header; `command` runs code after the host's own
-// question. They ask for every fact the point publishes besides what the tab does, so that a real host can be seen to publish each one. The question and the notice of the command name the Deployment (the host says it: the facts do not).
+// question, with every fact the menu publishes (it logs what it received, the Deployment's name among it). The question and the notice of the command name the Deployment (the host says it).
 const describe = defineMenuOffer(deploymentActions.protocol, {
   label: 'Describe Deployment',
-  requests: ['kind', 'replicas', 'createdAt', 'clusterCapabilities'],
+  requests: ['name', 'namespace', 'kind', 'replicas', 'readyReplicas', 'createdAt', 'clusterCapabilities'],
   targets: [deploymentActions],
   action: { kind: 'info' },
 });
@@ -45,7 +80,7 @@ const openDeployment = defineMenuOffer(deploymentActions.protocol, {
 });
 const record = defineMenuOffer(deploymentActions.protocol, {
   label: 'Record Deployment…',
-  requests: ['kind', 'managedBy', 'replicas', 'createdAt', 'clusterCapabilities'],
+  requests: everyDeploymentFact,
   targets: [deploymentActions],
   action: {
     kind: 'command',
@@ -57,10 +92,10 @@ const record = defineMenuOffer(deploymentActions.protocol, {
   },
 });
 
-// The Service's menu: an `info` item that tells the two facts it has (a Service's menu has no name or other fact: the host says which Service it is chosen for) and one that opens the tab above on the page of the Service.
+// The Service's menu: an `info` item that tells every fact the menu has, and one that opens the tab above on the page of the Service.
 const about = defineMenuOffer(serviceActions.protocol, {
   label: 'Describe Service',
-  requests: ['createdAt', 'clusterCapabilities'],
+  requests: everyServiceFact,
   targets: [serviceActions],
   action: { kind: 'info' },
 });
