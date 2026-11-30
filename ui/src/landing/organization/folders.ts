@@ -1,13 +1,14 @@
+import type { IconName } from '@omniviewdev/kit';
 import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';
 
-import { cleaned } from './identities';
+import { cleaned, isColor, type Color } from './identities';
 import { readDocument, writable } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
-// The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key] }] }`, by the rule of `schema.ts`. A name is free text: no contributor is given it and nothing logs it.
+// The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon? }] }`, by the rule of `schema.ts`. A name is free text: no contributor is given it and nothing logs it.
 
 export const FOLDERS_KEY = 'folders.v1';
 const VERSION = 1;
@@ -15,11 +16,18 @@ const VERSION = 1;
 /** What binds a writer. `members` counts the connections in all the folders together; the size has no limit of its own (the worst case is far under the host's). */
 export const FOLDER_LIMITS = { folders: 32, name: 80, members: 1_024 } as const;
 
+/** A folder's colors are an avatar's (`COLORS`); its icons are the mock's eight presets, all in the kit's registry. A value this build does not know reads as none and is kept as it was. */
+export const ICONS = ['folder', 'boxes', 'server', 'flask-conical', 'shield', 'globe', 'wrench', 'archive'] as const satisfies readonly IconName[];
+export type Icon = (typeof ICONS)[number];
+const isIcon = (value: unknown): value is Icon => ICONS.some((icon) => icon === value);
+
 /** A folder this build reads; `stored` and `held` are the object and its members as stored, so that a change writes back what it does not know. */
 export type Folder = {
   readonly id: string;
   readonly name: string;
   readonly members: ReadonlySet<string>;
+  readonly color?: Color | undefined;
+  readonly icon?: Icon | undefined;
   readonly stored: Readonly<Record<string, unknown>>;
   readonly held: readonly unknown[];
 };
@@ -40,7 +48,7 @@ function make(carried: Readonly<Record<string, unknown>>, stored: readonly unkno
 
     const { id, name, members } = item;
     if (typeof id === 'string' && id !== '' && !folders.has(id) && typeof name === 'string' && cleaned(name) !== '' && Array.isArray(members)) {
-      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), stored: item, held: members });
+      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, stored: item, held: members });
     }
   }
 
@@ -75,17 +83,18 @@ export const documentOf = ({ stored, carried }: FoldersV1): Readonly<Record<stri
 /** What an operation answers: the folders it makes (`current` itself when there is nothing to change), or the sentence of why not. */
 export type Operation = (current: FoldersV1) => FoldersV1 | string;
 
+/** Why a folder (`own`, where it is one that is there) cannot be named `text` (cleaned): no text or too long, or another folder has the name, without regard to case. */
+const nameProblem = (current: FoldersV1, text: string, own?: string): string | undefined =>
+  text === '' || text.length > FOLDER_LIMITS.name ? REFUSED.name : current.folders.some((folder) => folder.id !== own && folder.name.toLowerCase() === text.toLowerCase()) ? REFUSED.duplicate : undefined;
+
 /** A name another folder has (without regard to case) and an id that is already used are refused; `member`, when given, is in the new folder, in one change. */
 export const createFolder =
   (id: string, name: string, member?: string): Operation =>
   (current) => {
     const text = cleaned(name);
-    if (text === '' || text.length > FOLDER_LIMITS.name) {
-      return REFUSED.name;
-    }
-
-    if (current.folders.some((folder) => folder.name.toLowerCase() === text.toLowerCase())) {
-      return REFUSED.duplicate;
+    const refused = nameProblem(current, text);
+    if (refused !== undefined) {
+      return refused;
     }
 
     if (current.stored.some((item) => isObject(item) && item.id === id)) {
@@ -111,8 +120,48 @@ export const setMember =
     return member && !writable(key) ? REFUSED.key : make(current.carried, current.stored.map((item) => (item === folder.stored ? { ...folder.stored, members: held } : item)));
   };
 
+/** What the person changed of a folder: only the fields named are written (`null`: the default) and the members are the ones put in and the ones taken out, never the whole set, so that two windows that change different members both keep theirs. */
+export type Patch = { readonly name?: string; readonly color?: Color | null; readonly icon?: Icon | null; readonly add?: readonly string[]; readonly remove?: readonly string[] };
+
+/** Writes the fields `patch` names of a folder as it is NOW, and leaves every other member as stored. A folder another window took out is refused and never brought back. Nothing to change: `current` itself. */
+export const editFolder =
+  (id: string, patch: Patch): Operation =>
+  (current) => {
+    const folder = current.folders.find((candidate) => candidate.id === id);
+    if (folder === undefined) {
+      return REFUSED.folder;
+    }
+
+    const { add = [], remove = [] } = patch;
+    const name = patch.name === undefined ? undefined : cleaned(patch.name);
+    const refused = name === undefined || name === folder.name ? undefined : nameProblem(current, name, id);
+    if (refused !== undefined || add.some((key) => !folder.members.has(key) && !writable(key))) {
+      return refused ?? REFUSED.key;
+    }
+
+    const gone = new Set<unknown>(remove);
+    const next: Record<string, unknown> = { ...folder.stored, members: [...folder.held.filter((item) => !gone.has(item)), ...new Set(add.filter((key) => !folder.members.has(key)))] };
+    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon })) {
+      if (value === null) {
+        delete next[member];
+      } else if (value !== undefined) {
+        next[member] = value;
+      }
+    }
+
+    return JSON.stringify(next) === JSON.stringify(folder.stored) ? current : make(current.carried, current.stored.map((item) => (item === folder.stored ? next : item)));
+  };
+
+/** Takes a folder out and no connection with it. Not there (another window took it out): nothing to change. */
+export const deleteFolder =
+  (id: string): Operation =>
+  (current) => {
+    const folder = current.folders.find((candidate) => candidate.id === id);
+    return folder === undefined ? current : make(current.carried, current.stored.filter((item) => item !== folder.stored));
+  };
+
 /** Every operation: `folders.test.ts` makes each over a document full of what the build does not know, and fails when one is added here and not there. */
-export const operations = { createFolder, setMember } as const;
+export const operations = { createFolder, setMember, editFolder, deleteFolder } as const;
 
 export const memberships = ({ folders }: FoldersV1): number => folders.reduce((sum, folder) => sum + folder.members.size, 0);
 

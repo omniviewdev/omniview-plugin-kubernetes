@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, change, createFolder, documentOf, EMPTY, FOLDER_LIMITS, memberships, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation } from './folders';
+import { admit, change, createFolder, deleteFolder, documentOf, editFolder, EMPTY, FOLDER_LIMITS, memberships, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation, type Patch } from './folders';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
@@ -44,6 +44,13 @@ describe('admission of what the store holds', () => {
     expect(read.folders.map(({ id, name, members }) => [id, name, [...members]])).toEqual([['a', 'Production', ['k1', 'k2']]]);
     expect(documentOf(read)).toEqual({ version: 1, folders: stored, home: { sections: [] } });
     expect(admit(undefined)).toEqual({ kind: 'ready', document: EMPTY });
+  });
+
+  it('reads a color of the avatars\' palette and an icon of the presets, and anything else (a later build\'s, or the wrong type) as none, kept as it was', () => {
+    const stored = [{ id: 'a', name: 'A', members: [], color: 'red', icon: 'shield' }, { id: 'b', name: 'B', members: [], color: 'teal', icon: 7 }, { id: 'c', name: 'C', members: [], color: ['red'], icon: 'rocket' }];
+    const read = ready({ version: 1, folders: stored });
+    expect(read.folders.map(({ color, icon }) => [color, icon])).toEqual([['red', 'shield'], [undefined, undefined], [undefined, undefined]]);
+    expect(documentOf(read)).toEqual({ version: 1, folders: stored });
   });
 
   it('fails closed on a later version and on what is not the shape of this version, and never reads a count or a size: past the limits it is shown as it is', () => {
@@ -97,6 +104,44 @@ describe('the operations', () => {
     expect(setMember('f2', '', true)(start)).toBe(REFUSED.key);
   });
 
+  it('edits the fields it is given of one folder alone: the name (cleaned), a color and an icon (null: the default), and the members as the ones put in and the ones taken out; what else the folder holds and every other item stay as they were; what changes nothing is the document itself', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 7, 'k2', 'k1'], rules: { mode: 'all' } }, { id: 'f2', name: 'B', members: [] }, { id: 'bad' }] });
+    const after = (patch: Patch, from = start) => documentOf(made(editFolder('f1', patch), from));
+    const both = after({ name: ' Pay\u202Ements ', color: 'red', icon: 'shield', add: ['k3', 'k3', 'k1'], remove: ['k2'] });
+    expect(both).toEqual({ version: 1, folders: [{ id: 'f1', name: 'Payments', members: ['k1', 7, 'k1', 'k3'], rules: { mode: 'all' }, color: 'red', icon: 'shield' }, { id: 'f2', name: 'B', members: [] }, { id: 'bad' }] });
+    expect(after({ remove: ['k1'] })).toMatchObject({ folders: [{ name: 'A', members: [7, 'k2'] }, { members: [] }, { id: 'bad' }] });
+    expect(Object.keys((after({ color: null, icon: null }, ready(both)).folders as object[])[0] ?? {})).toEqual(['id', 'name', 'members', 'rules']);
+    for (const patch of [{}, { name: 'A' }, { add: ['k1'] }, { remove: ['nope'] }]) {
+      expect(editFolder('f1', patch)(start)).toBe(start);
+    }
+  });
+
+  it('refuses an edit of a folder it does not read (not there, or failed admission), a name with no text, over 80 characters or one another folder has (its own, in another case, is fine), and a key a writer may not write', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }, { id: 'f2', name: 'B', members: [] }, { id: 'bad', name: 'Bad' }] });
+    for (const id of ['nope', 'bad']) {
+      expect(editFolder(id, { color: 'red' })(start)).toBe(REFUSED.folder);
+    }
+
+    for (const name of ['', ' \u200B ', 'x'.repeat(81)]) {
+      expect(editFolder('f1', { name })(start)).toBe(REFUSED.name);
+    }
+
+    expect(editFolder('f1', { name: 'b' })(start)).toBe(REFUSED.duplicate);
+    expect(made(editFolder('f1', { name: 'a' }), start).folders[0]?.name).toBe('a');
+    for (const key of ['', 'k'.repeat(LIMITS.key + 1)]) {
+      expect(editFolder('f1', { add: [key] })(start)).toBe(REFUSED.key);
+    }
+  });
+
+  it('takes one folder out and no other item, and is nothing to do for one that is not there (taken out already, or failed admission)', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1'] }, 'broken', { id: 'f2', name: 'B', members: ['k1'] }, { id: 'bad' }] });
+    const after = made(deleteFolder('f1'), start);
+    expect(documentOf(after)).toEqual({ version: 1, folders: ['broken', { id: 'f2', name: 'B', members: ['k1'] }, { id: 'bad' }] });
+    for (const id of ['f1', 'bad']) {
+      expect(deleteFolder(id)(after)).toBe(after);
+    }
+  });
+
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key or a folder where it was, through every operation there is', () => {
     const first = { id: 'f1', name: 'Production', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
     const unknown = { identities: { a: { tags: ['prod', 'ünï€ode ☃'], note: 'say "hello" \\ back' } }, home: { sections: [{ id: 'connections', collapsed: false }] }, deep: [[[{ a: [1, 2, { b: null }] }]]], number: 1.5, flag: false, nothing: null };
@@ -108,6 +153,11 @@ describe('the operations', () => {
         [setMember('f1', 'a', false), [{ ...first, members: [7, null] }, ...rest]],
         [setMember('f1', 'a', true), [first, ...rest]],
       ],
+      editFolder: [
+        [editFolder('f1', { name: 'Renamed', color: 'red', icon: 'shield', add: ['b'], remove: ['a'] }), [{ ...first, name: 'Renamed', color: 'red', icon: 'shield', members: [7, null, 'b'] }, ...rest]],
+        [editFolder('f1', { color: null }), [{ id: 'f1', name: 'Production', members: ['a', 7, null], rules: first.rules }, ...rest]],
+      ],
+      deleteFolder: [[deleteFolder('f1'), rest]],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
@@ -148,9 +198,9 @@ describe('the limits bind the writer', () => {
     // 32 folders named with the dearest text a writer can write (a euro sign: three bytes a character; a control character is cleaned away), an id of 24 digits, and the 1,024 memberships of the longest keys, spread over all of them.
     const members = Array.from({ length: FOLDER_LIMITS.members }, (_, index) => String(index).padStart(LIMITS.key, 'k'));
     const each = FOLDER_LIMITS.members / FOLDER_LIMITS.folders;
-    const worst = ready({ version: 1, folders: Array.from({ length: FOLDER_LIMITS.folders }, (_, index) => ({ id: String(index).padStart(24, 'f'), name: '€'.repeat(FOLDER_LIMITS.name), members: members.slice(index * each, (index + 1) * each) })) });
+    const worst = ready({ version: 1, folders: Array.from({ length: FOLDER_LIMITS.folders }, (_, index) => ({ id: String(index).padStart(24, 'f'), name: '€'.repeat(FOLDER_LIMITS.name), members: members.slice(index * each, (index + 1) * each), color: 'purple', icon: 'flask-conical' })) });
     expect(memberships(worst)).toBe(FOLDER_LIMITS.members);
-    const derived = FOLDER_LIMITS.folders * (24 + FOLDER_LIMITS.name * 3 + 40) + FOLDER_LIMITS.members * (LIMITS.key + 3);
+    const derived = FOLDER_LIMITS.folders * (24 + FOLDER_LIMITS.name * 3 + 80) + FOLDER_LIMITS.members * (LIMITS.key + 3);
     expect(bytesOf(documentOf(worst))).toBeLessThanOrEqual(derived);
     expect(derived).toBeLessThanOrEqual(0.85 * LIMITS.bytes);
   });
@@ -164,6 +214,13 @@ describe('two windows over one disk', () => {
     expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 'k2'] }] });
   });
 
+  it('keep what two windows change of one folder at the same moment, field by field: the members one put in and the other took out, the color of one and the name of the other', async () => {
+    const disk = diskOf({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 'k2'] }] });
+    const [a, b] = await twoWindows(disk);
+    expect(await Promise.all([change(a, editFolder('f1', { add: ['k3'], color: 'red' })), change(b, editFolder('f1', { remove: ['k1'], name: 'B' }))])).toEqual([undefined, undefined]);
+    expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'B', members: ['k2', 'k3'], color: 'red' }] });
+  });
+
   it('make one folder of one name made at the same moment: the second is refused', async () => {
     const disk = diskOf();
     const [a, b] = await twoWindows(disk);
@@ -173,11 +230,14 @@ describe('two windows over one disk', () => {
     expect([...JSON.stringify(disk.stored()).matchAll(/"name"/g)]).toHaveLength(1);
   });
 
-  it('do not bring back a folder another window took out: a connection put in it is refused and nothing is written', async () => {
+  it('do not bring back a folder another window took out: a connection put in it and an edit of it are refused, nothing is written, and taking it out again is nothing to do', async () => {
     const disk = diskOf({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }] });
     const [a] = await twoWindows(disk);
     disk.plant({ version: 1, folders: [] });
     expect(await change(a, setMember('f1', 'k1', true))).toBe(REFUSED.folder);
+    expect(await change(a, editFolder('f1', { name: 'Back', add: ['k1'] }))).toBe(REFUSED.folder);
+    expect(await change(a, deleteFolder('f1'))).toBeUndefined();
+    expect(disk.writes()).toBe(1);
     expect(disk.stored()).toEqual({ version: 1, folders: [] });
   });
 });
