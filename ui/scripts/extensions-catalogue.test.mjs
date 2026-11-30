@@ -189,8 +189,9 @@ test('the test contributors bind an offer of every kind to the Pod, Deployment a
       ['argo', 'menu', 'info'],
       ['calm', 'menu', 'info'],
     ]);
-    // A Deployment: a tab and a menu item of each action (the command asks first); a Service: a tab and the item that opens it.
+    // A Deployment: a tab and a menu item of each action (the command asks first); a Service: a tab, an item that tells its two facts and the item that opens the tab.
     assert.deepEqual(shape(workloads), [
+      ['about', 'menu', 'info'],
       ['deployment', 'view', undefined],
       ['describe', 'menu', 'info'],
       ['neighbours', 'view', undefined],

@@ -15,6 +15,11 @@ export function describe(input: OfferInput<Offers['describe']>): OfferResult<Off
   return { text: `${input.kind ?? 'Object'} of ${String(input.replicas ?? '?')} replicas, created ${input.createdAt ?? 'at a time not known'}; ${serves}` };
 }
 
+export function about(input: OfferInput<Offers['about']>): OfferResult<Offers['about']> {
+  const serves = input.clusterCapabilities === undefined ? 'what its cluster serves is not known' : `its cluster serves ${input.clusterCapabilities.join(', ') || 'none of the notable groups'}`;
+  return { text: `Service created ${input.createdAt ?? 'at a time not known'}; ${serves}` };
+}
+
 // A command: it runs after the host asked its question, with the facts of the row or page it was chosen in, and tells what came of it in a notice of this plugin. It says in the console that it ran and with which facts, so that a run
 // (and the absence of one, after a Cancel) can be seen from outside.
 export async function record(

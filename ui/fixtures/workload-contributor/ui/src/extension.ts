@@ -14,7 +14,7 @@ import {
 // `ui/fixtures/pod-contributor` for the Pod points. It has no backend, nothing here reads data of its own, and nothing of the plugin imports it. Packaged (`ui/fixtures/package.mjs`) it is installed beside the plugin in a real host.
 //
 // The host shows at most THREE of one contributor's offers in a menu, in a strip of tabs or in an Overview at a time (`SOURCE_LIMIT`: after their conditions, in the ASCII order of the offers' IDs), so the Deployment menu has
-// three offers, one of each kind of action, and the Service menu one: an object that meets every condition is offered all of them.
+// three offers, one of each kind of action, and the Service menu two: an object that meets every condition is offered all of them.
 
 // The TABS the menu items open: a Deployment's, with the facts its tabs publish, and a Service's, which publishes none and asks for the related read (the Ingresses, EndpointSlices, Pods and DNS names around the Service).
 const deployment = defineViewOffer(deploymentTabs.protocol, {
@@ -57,7 +57,13 @@ const record = defineMenuOffer(deploymentActions.protocol, {
   },
 });
 
-// The Service's menu: one item, which opens the tab above on the page of the Service (a Service's facts are two, and no name, so there is no more to say).
+// The Service's menu: an `info` item that tells the two facts it has (a Service's menu has no name or other fact: the host says which Service it is chosen for) and one that opens the tab above on the page of the Service.
+const about = defineMenuOffer(serviceActions.protocol, {
+  label: 'Describe Service',
+  requests: ['createdAt', 'clusterCapabilities'],
+  targets: [serviceActions],
+  action: { kind: 'info' },
+});
 const openNeighbours = defineMenuOffer(serviceActions.protocol, {
   label: 'Open fixture neighbours',
   requests: [],
@@ -73,6 +79,7 @@ export default definePlugin({
     describe,
     'open-deployment': openDeployment,
     record,
+    about,
     'open-neighbours': openNeighbours,
   },
 });
