@@ -80,7 +80,11 @@ const LABELS = {
 const DEPLOYMENT_FACTS = { ...IDENTITY, ...OBJECT_FACTS, replicas: 'number', readyReplicas: 'number', ...LABELS };
 const SERVICE_FACTS = { ...IDENTITY, ...OBJECT_FACTS, type: 'string', clusterIP: 'string', ...LABELS };
 
-test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the nine points of the owner", async () => {
+// What a connection says of its cluster (`ui/extension-points/index.ts`: `clusterFacts`, `connectionFacts`): the connection menu of the landing publishes its state (the only fact that is always there), its name when it is a plain label and the cluster's own facts, each ABSENT when not known.
+const CLUSTER_FACTS = { clusterName: 'string', provider: 'string', region: 'string', kubernetesVersion: 'string', clusterCapabilities: 'list' };
+const CONNECTION_FACTS = { state: 'string', name: 'string', ...CLUSTER_FACTS };
+
+test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the ten points of the owner", async () => {
   const { output, files, stdout } = await build();
   try {
     assert.ok(files.includes('extensions.v1.json'), files.join(', '));
@@ -111,6 +115,7 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
         ['pod-overview', 'section', 'overview-section', 'kubernetes/pod-section@1', undefined],
         ['deployment-actions', 'menu', 'context-menu', 'kubernetes/deployment-menu@1', undefined],
         ['service-actions', 'menu', 'context-menu', 'kubernetes/service-menu@1', undefined],
+        ['connection-actions', 'menu', 'context-menu', 'kubernetes/connection-menu@1', undefined],
       ],
     );
     const point = (id) => manifest.points.find((candidate) => candidate.id === id);
@@ -130,6 +135,9 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       );
     }
     assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
+    // The connection menu of the landing: only `state` is required, so a connection with a name that is not plain, or that was never connected, still has facts and every other one is absent when not known.
+    assert.deepEqual({ ...point('connection-actions').fields }, CONNECTION_FACTS);
+    assert.deepEqual([...point('connection-actions').optional].sort(), Object.keys(CONNECTION_FACTS).filter((fact) => fact !== 'state').sort());
     // A Deployment's and a Service's tabs and menus: the facts above, the same for the tabs and the menu of one kind, only the identity required, every other one absent when not known.
     for (const [tabs, menu, facts] of [
       ['deployment-tabs', 'deployment-actions', DEPLOYMENT_FACTS],

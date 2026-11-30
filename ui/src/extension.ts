@@ -1,4 +1,5 @@
 import {
+  connectionActions,
   deploymentActions,
   deploymentTabs,
   podActions,
@@ -23,5 +24,6 @@ export default definePlugin({
     podOverview,
     deploymentActions,
     serviceActions,
+    connectionActions,
   ],
 });

@@ -20,11 +20,11 @@ const rowKey = (row: ConnectionRow): string => row.key;
 const TABLE_MAX_HEIGHT = 420;
 
 export function Home({ context }: { readonly context: CustomPageContextV1 }) {
-  const { connections, plugin } = context;
+  const { connections, extensions, plugin } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const rows = useMemo(() => rowsOf(view.connections), [view.connections]);
   const listed = useMemo(() => rows.slice(0, HOME_LIMIT), [rows]);
-  const { menu, open, answer, dismiss } = useConnectionActions(connections, rows);
+  const { menu, open, answer, dismiss } = useConnectionActions(connections, rows, extensions);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 

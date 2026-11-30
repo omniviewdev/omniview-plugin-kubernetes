@@ -1,7 +1,9 @@
 import { useMenu, type MenuItem } from '@omniviewdev/kit';
 import { useCallback, useState } from 'react';
 
-import type { ConnectionOpenOptionsV1, ConnectionOpenResultV1, ConnectionVerbResultV1, ConnectionsHostV1 } from '../contract/v1';
+import type { ConnectionOpenOptionsV1, ConnectionOpenResultV1, ConnectionVerbResultV1, ConnectionsHostV1, CustomPageContextV1 } from '../contract/v1';
+import { aboutOf, connectionMenu } from '../extensions/connection';
+import { readOf } from '../extensions/reads';
 
 import { copyText } from './clipboard';
 import { allowedOf, type ConnectionRow } from './model';
@@ -78,9 +80,11 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
 /**
  * The page's actions on its connections: the one menu, defined once with the kit's `useMenu` and made the context menu of every row and card by its key (`menuTrigger`, the table's `rowMenu`, a card's `menu`), and
  * the answers of the host. The host's menu resolves the key when it opens, against the rows as they are then, so the items are the connection's own, with what the host would refuse said and not offered; a connection
- * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes.
+ * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. What other plugins offer for a connection (`kubernetes/connection-actions`) follows
+ * the page's own items, behind a separator, when the host gives the page `extensions`: it is asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`)
+ * and the connection's name as its card says it, which is what a command chosen in the menu says it was chosen for.
  */
-export function useConnectionActions(connections: ConnectionsHostV1, rows: readonly ConnectionRow[]): ConnectionActions {
+export function useConnectionActions(connections: ConnectionsHostV1, rows: readonly ConnectionRow[], extensions: CustomPageContextV1['extensions']): ConnectionActions {
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
   const dismiss = useCallback(() => {
     setAnswer(undefined);
@@ -107,7 +111,13 @@ export function useConnectionActions(connections: ConnectionsHostV1, rows: reado
 
   const menu = useMenu((key) => {
     const row = key === undefined ? undefined : rows.find((candidate) => candidate.key === key);
-    return row === undefined ? undefined : itemsOf(row, { open, run });
+    if (row === undefined) {
+      return undefined;
+    }
+
+    const own = itemsOf(row, { open, run });
+    const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
+    return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, aboutOf(row.name));
   });
   return { menu, open, answer, dismiss };
 }

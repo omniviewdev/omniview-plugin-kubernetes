@@ -47,7 +47,7 @@ export function connectionColumns({ plugin, menu, open }: CollectionInput): Read
     { id: 'status', header: 'Status', fit: 'fixed', width: 160, sortKey: (row) => row.word, cell: (row) => <ConnectionStatus row={row} /> },
     { id: 'version', header: 'Kubernetes', fit: 'fixed', width: 130, cell: (row) => <FactValue plugin={plugin} row={row} fact="version" /> },
     { id: 'region', header: 'Region', fit: 'fixed', width: 120, cell: (row) => <FactValue plugin={plugin} row={row} fact="region" /> },
-    { id: 'actions', header: 'Actions', hideHeader: true, fit: 'fixed', width: 184, align: 'end', cell: (row) => <RowActions row={row} open={open} menu={menu} /> },
+    { id: 'actions', header: 'Actions', hideHeader: true, fit: 'fixed', width: 184, align: 'end', cell: (row) => <RowActions plugin={plugin} row={row} open={open} menu={menu} /> },
   ];
 }
 
@@ -70,7 +70,7 @@ export function connectionCard({ plugin, menu, open }: CollectionInput): (row: C
       ]}
       tone={toneOf(row.role)}
       menu={{ id: menu, key: row.key }}
-      actions={<RowActions row={row} open={open} menu={menu} />}
+      actions={<RowActions plugin={plugin} row={row} open={open} menu={menu} />}
     />
   );
 }

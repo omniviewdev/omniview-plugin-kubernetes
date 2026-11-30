@@ -68,11 +68,11 @@ function Facet({ label, all, empty, options, values, onChange }: FacetProps) {
 }
 
 export function ConnectionsList({ context }: { readonly context: CustomPageContextV1 }) {
-  const { connections, plugin, route, setParams } = context;
+  const { connections, extensions, plugin, route, setParams } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const rows = useMemo(() => rowsOf(view.connections), [view.connections]);
   const place = useMemo(() => placeOf(route.params), [route.params]);
-  const { menu, open, answer, dismiss } = useConnectionActions(connections, rows);
+  const { menu, open, answer, dismiss } = useConnectionActions(connections, rows, extensions);
   const { refreshing, refresh } = useRefresh(connections);
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');

@@ -1,6 +1,8 @@
 import { Avatar, Button, IconButton, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
 import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
 
+import { usePublishRead } from '../extensions/reads';
+
 import { platformOf, regionOf, versionOf } from './facts';
 import type { Answer } from './hooks';
 import styles from './landing.module.css';
@@ -40,9 +42,10 @@ export function ConnectionStatus({ row }: { readonly row: ConnectionRow }) {
 
 /**
  * The buttons of a connection: the action it is offered first (`primaryOf`), and the menu of the rest, which the page's one menu opens for this row's key. While the host is doing something to the connection the first
- * button is busy and does nothing, since the host would refuse what it asks.
+ * button is busy and does nothing, since the host would refuse what it asks. The row also says what it has read of the connection's cluster to the menu (`extensions/reads.ts`), which is made when it opens and has no hook of its own.
  */
-export function RowActions({ row, open, menu }: { readonly row: ConnectionRow; readonly open: (row: ConnectionRow) => void; readonly menu: string }) {
+export function RowActions({ plugin, row, open, menu }: { readonly plugin: string; readonly row: ConnectionRow; readonly open: (row: ConnectionRow) => void; readonly menu: string }) {
+  usePublishRead(plugin, row.key);
   const primary = primaryOf(row);
   return (
     <Stack direction="row" gap={4} align="center" justify="end">

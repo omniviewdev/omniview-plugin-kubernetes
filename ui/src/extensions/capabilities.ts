@@ -15,23 +15,25 @@ export const CAPABILITIES_KEY = 'kubernetes.capabilities';
 const MAX_ITEMS = 64;
 const MAX_ITEM = 256;
 
+/** The groups a value of the fact names: the short names it lists, when the host takes them whole (`MAX_LIST_ITEMS` and `MAX_LIST_ITEM`); nothing for a value that is not text. */
+export function capabilityNames(value: unknown): readonly string[] | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const names = value
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+  return names.length <= MAX_ITEMS && names.every((name) => name.length <= MAX_ITEM) ? names : undefined;
+}
+
 /** The groups the connection serves, or undefined when that is not known. Only a CURRENT observation of an active, watched connection says anything: the last value of a stale one is not known to still hold. */
 export function capabilitiesFrom(read: MetadataRead): readonly string[] | undefined {
   const fact = readFact(read, CAPABILITIES_KEY);
   switch (fact.state) {
-    case 'current': {
-      if (typeof fact.value !== 'string') {
-        return undefined;
-      }
-
-      const names = fact.value
-        .split(',')
-        .map((name) => name.trim())
-        .filter((name) => name !== '');
-      return names.length <= MAX_ITEMS && names.every((name) => name.length <= MAX_ITEM)
-        ? names
-        : undefined;
-    }
+    case 'current':
+      return capabilityNames(fact.value);
     // The backend leaves the fact out when the cluster serves none of the notable groups. That is only so once its facts are watched: before then an absent fact is one that has not arrived.
     case 'absent':
       return read.snapshot?.active === true && read.transportAvailable ? [] : undefined;
