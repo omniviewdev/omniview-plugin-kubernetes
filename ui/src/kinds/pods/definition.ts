@@ -1,8 +1,8 @@
 import { podTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { capabilitiesOf, useRowCapabilities } from '../../extensions/capabilities';
-import { locateObject } from '../../extensions/object';
+import { useRowCapabilities } from '../../extensions/capabilities';
 import { podMenu } from '../../extensions/pod';
+import { rowMenu } from '../../extensions/row';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, statusCell, textCell } from '../display';
 
@@ -12,28 +12,6 @@ import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 // (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own. CPU and Memory are not here (tier B, plan 1.2).
 
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
-
-/**
- * The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from. The Pod is located the way its page locates it (the row's own identity,
- * in the connection the list is read in), so a row and the page say the same of the same Pod; a row that is not a Pod of a record (made by hand, or whose record does not say what the row says) has no menu to add to.
- */
-function podRowOutlet(row: PodRow) {
-  const record = podRecord(row);
-  const object =
-    record === undefined
-      ? undefined
-      : locateObject(
-          record,
-          record.route.connection,
-          row.namespace,
-          row.name,
-          podDefinition.type,
-          podDefinition.kind,
-        );
-  return object === undefined
-    ? undefined
-    : podMenu(object, capabilitiesOf(object.record.route.connection));
-}
 
 export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDetail } = {
   identity,
@@ -82,7 +60,8 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
       },
     ],
     facets: [{ id: 'node', label: 'Node', all: 'All nodes', value: (row) => row.node }],
-    rowOutlet: podRowOutlet,
+    // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).
+    rowOutlet: (row) => rowMenu(podRecord(row), row, podDefinition, podMenu),
     useRowFacts: useRowCapabilities,
   },
   fields: [

@@ -1,8 +1,10 @@
 import {
+  deploymentActions,
   deploymentTabs,
   podActions,
   podOverview,
   podTabs,
+  serviceActions,
   serviceTabs,
   sidebarTools,
   terminalActions,
@@ -19,5 +21,7 @@ export default definePlugin({
     podTabs,
     podActions,
     podOverview,
+    deploymentActions,
+    serviceActions,
   ],
 });

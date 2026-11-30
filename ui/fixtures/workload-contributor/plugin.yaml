@@ -1,0 +1,9 @@
+id: k2b1-workload-fixture
+version: 0.0.1
+name: K2b1 Workload Fixture
+description: Test-only contributor to the Kubernetes plugin's Deployment and Service points. Never published.
+license: Apache-2.0
+author:
+  name: Omniview
+capabilities:
+  - ui

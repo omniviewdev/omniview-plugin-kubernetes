@@ -1,15 +1,24 @@
 import { definePoint, defineProtocol, defineRead } from '@omniviewdev/runtime/ui/extensions/v1';
 
+/** The facts a Deployment's tabs publish, and its menus (`deploymentActions`) too: the same, then `createdAt` and `clusterCapabilities`. */
+const deploymentFacts = {
+  fields: {
+    /** The kind of the verified object: `Deployment`. */
+    kind: 'string',
+    /** The Deployment's own `extensions.omniview.dev/managed-by` label, never the Pod template's. Absent when it has none. */
+    managedBy: 'string',
+    /** `spec.replicas`: the desired count, not the observed one. Absent when the Deployment states none. */
+    replicas: 'number',
+  },
+  optional: ['managedBy', 'replicas'],
+} as const;
+
 /** Inside a verified apps/v1 Deployment. `managedBy` is its own `extensions.omniview.dev/managed-by` label,
  * never the Pod template's. `replicas` is spec.replicas (desired, not observed). Missing fields are omitted. */
 export const deploymentTabs = definePoint(
   'kubernetes',
   'deployment-tabs',
-  defineProtocol('kubernetes/deployment-view@1', {
-    kind: 'view',
-    fields: { kind: 'string', managedBy: 'string', replicas: 'number' },
-    optional: ['managedBy', 'replicas'],
-  }),
+  defineProtocol('kubernetes/deployment-view@1', { kind: 'view', ...deploymentFacts }),
   { label: 'Deployment detail tabs', placement: 'detail-tab' },
 );
 
@@ -66,9 +75,8 @@ export const terminalActions = definePoint(
 
 // ── The Pod (K2a) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //
-// Three points publish ONE Pod: its detail page's tabs, its menus and its Overview. They publish the same facts about it, bounded by the host's rules (a string of at most 4,096 UTF-16 units, a finite number, or a list of
-// at most 64 strings of at most 256 units), except that an Overview section cannot publish a fact that may be unknown (an SDK rule: a `section` protocol has no `optional`), so `podOverview` publishes only the five that every
-// Pod with a phase has. A fact that is not known (the Pod has no node yet, no container has reported, the connection's own facts have not arrived) is ABSENT, never `''`, `0` or `[]` made up, so a condition on it never
+// Three points publish ONE Pod: its detail page's tabs, its menus and its Overview. They publish the SAME facts about it, bounded by the host's rules (a string of at most 4,096 UTF-16 units, a finite number, or a list of
+// at most 64 strings of at most 256 units). A fact that is not known (the Pod has no node yet, no container has reported, the connection's own facts have not arrived) is ABSENT, never `''`, `0` or `[]` made up, so a condition on it never
 // matches. A list that cannot be said whole (more than 64 entries, or an entry over 256 units) is absent too, never cut. Nothing here is a Kubernetes object: no labels map, annotations map, environment, spec, status
 // or secret is ever published, and a contributor that needs more reads its own backend. `uid` is the Pod's incarnation: a Pod that replaces one of the same name has another.
 //
@@ -186,20 +194,52 @@ export const podActions = definePoint(
   { label: 'Pod actions', placement: 'context-menu' },
 );
 
-/** A card in the Overview of a Pod, after the owner's sections. A section protocol cannot have optional facts, so the Overview is placed only for a Pod that has a phase, and publishes only `name`, `namespace`, `uid`, `phase` and `status` (as `podFacts` above describes them). For anything else, bind a tab or a menu. A card is the widest passive channel: the card of EVERY installed contributor runs on every view of a Pod's page, with those five facts and with no click, which is why it has no more. */
+/** A card in the Overview of a Pod, after the owner's sections, with the same facts as the tab and the menu (see `podFacts` above): the three of the identity always and every other one when known, so a card whose condition is on a fact the Pod does not have yet is not drawn for it. A card is the widest passive channel: the card of EVERY installed contributor runs on every view of a Pod's page, with the facts it asks for (all of them, if it asks) and with no click. */
 export const podOverview = definePoint(
   'kubernetes',
   'pod-overview',
   defineProtocol('kubernetes/pod-section@1', {
     kind: 'section',
-    fields: {
-      name: 'string',
-      namespace: 'string',
-      uid: 'string',
-      phase: 'string',
-      status: 'string',
-    },
+    ...podFacts,
     schema: { label: 'string', value: 'string' },
   }),
   { label: 'Pod overview sections', placement: 'overview-section' },
+);
+
+// ── The Deployment and the Service (K2b-1) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//
+// Two points give the menu of ONE Deployment and of ONE Service: the ⋯ menu in the header of its detail page and the context menu of its row in its list. An item of either can open a tab of the same object's own page
+// (`deploymentTabs`, `serviceTabs`), from a row too: the page opens with the tab selected. Their facts are exactly the ones the object's tabs publish (a Deployment's `kind`, `managedBy` and `replicas`; a Service's tabs publish none)
+// and two more, each ABSENT when it is not known, as for a Pod: `createdAt` and `clusterCapabilities`. Nothing else of the object is ever a fact: no name, namespace or uid (the host says which object a command was chosen for, in its
+// question and in its notice, and a contributor that needs to know which object it is reads its own backend), no selector, no label value but the manager's, no annotation, no spec and no status. The rules of the Pod's facts hold
+// for these (absent, never made up; bounded by the host's rules; a new fact is a NEW protocol major on a NEW point, and `@1` stays as long as its point is published). The host shows at most three of one contributor's items in a menu at a time.
+const objectFacts = {
+  /** The object's `metadata.creationTimestamp`, as the API server says it: an RFC 3339 time (`2026-11-30T06:04:12Z`). Absent when it says none, or one that is not an RFC 3339 time. */
+  createdAt: 'string',
+  /** What the object's CLUSTER serves: the same fact, with the same names (`clusterCapabilityNames`) and the same three states, as the Pod's `clusterCapabilities`: `[]` when the cluster serves none of them, absent while the connection's facts are not current. */
+  clusterCapabilities: 'list',
+} as const;
+
+/** The menu of one Deployment, with the facts its tabs publish (`kind`, `managedBy`, `replicas`) and `createdAt` and `clusterCapabilities`: the ⋯ menu in the header of its detail page and the context menu of its row in the Deployments list (a row has the facts of its own Deployment and nothing of the list). An item that opens a tab of `deploymentTabs` lands on that Deployment's page with the tab selected, from a row or from the header. */
+export const deploymentActions = definePoint(
+  'kubernetes',
+  'deployment-actions',
+  defineProtocol('kubernetes/deployment-menu@1', {
+    kind: 'menu',
+    fields: { ...deploymentFacts.fields, ...objectFacts },
+    optional: [...deploymentFacts.optional, 'createdAt', 'clusterCapabilities'],
+  }),
+  { label: 'Deployment actions', placement: 'context-menu' },
+);
+
+/** The menu of one Service, with `createdAt` and `clusterCapabilities` and no other fact, since the Service's tabs publish none (the context of a menu may be empty): the ⋯ menu in the header of its detail page and the context menu of its row in the Services list. An item that opens a tab of `serviceTabs` lands on that Service's page with the tab selected, from a row or from the header. */
+export const serviceActions = definePoint(
+  'kubernetes',
+  'service-actions',
+  defineProtocol('kubernetes/service-menu@1', {
+    kind: 'menu',
+    fields: objectFacts,
+    optional: ['createdAt', 'clusterCapabilities'],
+  }),
+  { label: 'Service actions', placement: 'context-menu' },
 );

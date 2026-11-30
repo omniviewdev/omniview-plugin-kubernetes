@@ -11,6 +11,7 @@ import { podIP, podNode } from '../kinds/pods/fields';
 import { podStatusWord } from '../kinds/pods/status';
 import { podDetail, type PodDetail } from '../pod/data/object';
 
+import { count, defined, list, text, timestamp } from './facts';
 import { MANAGED_BY_LABEL, type LocatedObject } from './object';
 
 // What the plugin publishes of a Pod to the contributors of its three Pod points (`ui/extension-points/index.ts`, `podFacts`, which says what each fact means and what the stability promise is). ONE builder makes
@@ -25,10 +26,8 @@ import { MANAGED_BY_LABEL, type LocatedObject } from './object';
 //   - `restarts` is known only once EVERY regular container of the spec has said its count: none reported, or only some, is not zero. Init containers, the sidecars among them, and ephemeral containers are never counted;
 //   - never the environment, the spec, the status, a volume, an image or a secret.
 
-/** The facts of the Pod tabs and of the Pod menus: the same, as the point package declares them. */
+/** The facts of a Pod: the same for its tabs, its menus and its Overview card, as the point package declares them. */
 export type PodFacts = PointContext<typeof podTabs>;
-/** The facts of a Pod's Overview card: only what every Pod with a phase has (a section protocol has no optional fact). */
-export type PodSectionFacts = PointContext<typeof podOverview>;
 
 /** The six recommended labels of the Kubernetes documentation, by the fact each one's value is published as. */
 export const APP_LABELS = {
@@ -43,42 +42,8 @@ export const APP_LABELS = {
 /** The only annotation of a Pod that is published (as `defaultContainer`). */
 export const DEFAULT_CONTAINER_ANNOTATION = 'kubectl.kubernetes.io/default-container';
 
-/** The host's bounds on a fact (`MAX_LIST_ITEMS`, `MAX_LIST_ITEM` and the string bound of the runtime's wire contract). */
-const MAX_TEXT = 4096;
-const MAX_ITEMS = 64;
-const MAX_ITEM = 256;
-
-/** A fact that is text: the string when there is one the host takes whole, never an empty one made up for a missing value. */
-function text(value: string | undefined): string | undefined {
-  return value !== undefined && value !== '' && value.length <= MAX_TEXT ? value : undefined;
-}
-
-/** A fact that is a list: the list when the host takes it whole (at most 64 entries of at most 256 units, none empty), else nothing. A list is never cut: a cut list says a different thing. */
-function list(values: readonly string[] | undefined): readonly string[] | undefined {
-  return values !== undefined &&
-    values.length <= MAX_ITEMS &&
-    values.every((value) => value !== '' && value.length <= MAX_ITEM)
-    ? values
-    : undefined;
-}
-
-/** A fact that is a count: a whole number that is not negative. */
-function count(value: number | undefined): number | undefined {
-  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
-
 /** A container name as the API server holds it: a DNS label of at most 63 characters (RFC 1123). */
 const CONTAINER_NAME = /^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
-
-/** An RFC 3339 time (`2026-11-30T06:04:12Z`), which is how the API server writes `metadata.creationTimestamp`. */
-const RFC_3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
-
-/** A fact that is a time: the text the Pod says when it is an RFC 3339 time of a real date, else nothing. */
-function timestamp(value: string | undefined): string | undefined {
-  return value !== undefined && RFC_3339.test(value) && Number.isFinite(Date.parse(value))
-    ? value
-    : undefined;
-}
 
 /**
  * The restarts of the regular containers, known only once EVERY container of `spec.containers` has a status that says its count (a status belongs to its container by name): the sum is then the Pod's. A Pod that has reported
@@ -112,15 +77,6 @@ function defaultContainerOf(pod: PodDetail): string | undefined {
   const named: string | undefined = pod.metadata.annotations[DEFAULT_CONTAINER_ANNOTATION];
   const regular = pod.spec.containers?.some((container) => container.name === named) === true;
   return named !== undefined && CONTAINER_NAME.test(named) && regular ? named : undefined;
-}
-
-/** The members that have a value. An absent fact is a missing key, never an `undefined` (the host refuses the one and keeps the other). */
-function defined<T extends Record<string, unknown>>(
-  facts: T,
-): { [K in keyof T]?: Exclude<T[K], undefined> } {
-  return Object.fromEntries(
-    Object.entries(facts).filter(([, value]) => value !== undefined),
-  ) as { [K in keyof T]?: Exclude<T[K], undefined> };
 }
 
 /**
@@ -174,14 +130,6 @@ export function podFacts(
   };
 }
 
-/** The facts of a Pod's Overview card: the five that a section can publish, and only for a Pod that has a phase (and so a status word). */
-export function podSectionFacts(facts: PodFacts): PodSectionFacts | undefined {
-  const { name, namespace, uid, phase, status } = facts;
-  return phase === undefined || status === undefined
-    ? undefined
-    : { name, namespace, uid, phase, status };
-}
-
 /** The facts of the Pod a located object is: the object was found by the route or by the row, so its uid must be the uid the Pod's own metadata says. Otherwise nothing. */
 function locatedFacts(
   object: LocatedObject,
@@ -208,7 +156,7 @@ export type PodPlacement = {
 
 /**
  * What the page places for a Pod that was located in the page's own route and connection (`locateObject`) and is read, current and not refreshing: the page's scope key is the Pod's uid, which is what a row's
- * menu names when it opens this page (`rowDetail`), and the three points are placed with the Pod's facts. The Overview card is placed only for a Pod that has a phase.
+ * menu names when it opens this page (`rowDetail`), and the three points are placed with the Pod's facts: the same for the tab, the header menu and the Overview card.
  */
 export function podPlacement(
   object: LocatedObject,
@@ -219,13 +167,12 @@ export function podPlacement(
     return undefined;
   }
 
-  const section = podSectionFacts(facts);
   return {
     view: {
       extensionScopeKey: object.uid,
       tabOutlet: tabOutlet(podTabs, facts),
       headerMenuOutlet: menuOutlet(podActions, facts),
     },
-    overview: section === undefined ? [] : [outlet(podOverview, section)],
+    overview: [outlet(podOverview, facts)],
   };
 }

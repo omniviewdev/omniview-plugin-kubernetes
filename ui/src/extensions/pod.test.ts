@@ -5,7 +5,7 @@ import { hostRecord } from '../kinds/testing';
 import { toPodDetail } from '../pod/data/object';
 
 import { locateObject } from './object';
-import { podFacts, podPlacement, podSectionFacts } from './pod';
+import { podFacts, podPlacement } from './pod';
 
 // The facts the Pod points publish are the contract (`ui/extension-points/index.ts`), and this is what holds the builder to it: the facts of a whole Pod, each rule that leaves one out, and the three ways the same Pod is placed.
 
@@ -121,6 +121,9 @@ describe('podFacts', () => {
     // Every declared fact is published for a Pod that has them all: a fact that is declared and never made would be a promise the plugin does not keep.
     expect(Object.keys(published).sort()).toEqual(Object.keys(declared).sort());
     expect(Object.keys(podActions.protocol.fields)).toEqual(Object.keys(declared));
+    // The Overview card is declared with the very same facts and optional ones: a section may leave a fact out like a tab and a menu (a card that said fewer would be the five of K2a).
+    expect(podOverview.protocol.fields).toEqual(podTabs.protocol.fields);
+    expect(podOverview.protocol.optional).toEqual(podTabs.protocol.optional);
     // No fact is `undefined`: the host takes an absent fact and refuses an undefined one.
     expect(Object.values(published)).not.toContain(undefined);
   });
@@ -341,23 +344,6 @@ describe('podFacts', () => {
   });
 });
 
-describe('podSectionFacts', () => {
-  it('is the five facts an Overview card can have, for a Pod that has a phase, and nothing for one that has none', () => {
-    const published = facts(whole, ['argo']);
-    expect(published && podSectionFacts(published)).toEqual({
-      name: identity.name,
-      namespace: 'shop',
-      uid: 'uid-1',
-      phase: 'Running',
-      status: 'Running',
-    });
-    const declared = Object.keys(podOverview.protocol.fields).sort();
-    expect(Object.keys(podSectionFacts(published ?? identity) ?? {}).sort()).toEqual(declared);
-    const unphased = facts({ metadata: identity, spec: whole.spec });
-    expect(unphased && podSectionFacts(unphased)).toBeUndefined();
-  });
-});
-
 describe('podPlacement', () => {
   /** The Pod the way the page finds it: located in its route and connection, with the incarnation the native record has. */
   function located(object: unknown = whole, incarnation = 'uid-1') {
@@ -376,25 +362,19 @@ describe('podPlacement', () => {
       tabOutlet: { point: podTabs.id, context: expected },
       headerMenuOutlet: { point: podActions.id, context: expected },
     });
-    expect(placement?.overview).toEqual([
-      {
-        point: podOverview.id,
-        context: {
-          name: identity.name,
-          namespace: 'shop',
-          uid: 'uid-1',
-          phase: 'Running',
-          status: 'Running',
-        },
-      },
-    ]);
+    expect(placement?.overview).toEqual([{ point: podOverview.id, context: expected }]);
   });
 
-  it('places the tab and the menu and no Overview card for a Pod with no phase', () => {
-    const object = located({ ...whole, status: {} });
+  it('places the Overview card for a Pod that has no phase, node or address too, with the facts of its tab and none made up for what it has not', () => {
+    const object = located({ ...whole, spec: { containers: [{ name: 'web' }] }, status: {} });
     const placement = object && podPlacement(object, undefined);
+    const card = placement?.overview[0]?.context;
     expect(placement?.view.extensionScopeKey).toBe('uid-1');
-    expect(placement?.overview).toEqual([]);
+    expect(card).toEqual(placement?.view.tabOutlet?.context);
+    expect(card).toMatchObject({ name: identity.name, uid: 'uid-1', containers: ['web'], appInstance: 'guestbook' });
+    for (const unknown of ['phase', 'node', 'podIP', 'restarts', 'clusterCapabilities']) {
+      expect(card, unknown).not.toHaveProperty(unknown);
+    }
   });
 
   it('places nothing for a Pod whose own uid is not the incarnation it was located by', () => {

@@ -4,7 +4,7 @@ import type { ListPageDefinition, ListPageV1, RowDetail } from '../contract/v1';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
-import { rowTarget, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
+import { rowLabel, rowTarget, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
 import { tableDefaultSort, tableSort } from './sortKey';
 import { noRowFacts, useKindPage } from './useKindPage';
 
@@ -118,7 +118,8 @@ export function listDefinition<TRow extends KindRow>(
             filters: kind.list.quickFilters,
           },
         }),
-    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
+    // A row that has a menu says what it is called, so that a command chosen in it is asked about and told as being for that row (`rowLabel`, `definition.ts`).
+    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet, rowLabel }),
     // A kind that says which tabs its page places is one a row's menu can open a tab of.
     ...(kind.detail?.tabPoints === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),
   };

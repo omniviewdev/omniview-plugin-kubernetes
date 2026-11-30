@@ -787,7 +787,7 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
   it('reads no connection fact for a kind that publishes none to its rows', () => {
     know('kind-a');
     usePods.mockReturnValue(view());
-    renderHook((props: ContextV1) => listPage(deploymentDefinition).usePage(props), { initialProps: context('kind-a') });
+    renderHook((props: ContextV1) => listPage(replicaSetDefinition).usePage(props), { initialProps: context('kind-a') });
     expect(metadata).not.toHaveBeenCalled();
   });
 });
