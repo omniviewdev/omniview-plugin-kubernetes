@@ -424,26 +424,28 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
   });
 
-  it('reads what the person pinned, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
+  it('reads what the person pinned, filed, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
     const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
     const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();
     const identities = diskOf({ version: 1, entries: { alpha: { color: 'red' } } }).window();
-    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe'), vi.spyOn(identities, 'subscribe')];
+    const folders = diskOf({ version: 1, folders: [] }).window();
+    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe'), vi.spyOn(identities, 'subscribe'), vi.spyOn(folders, 'subscribe')];
     saved.data = organization;
     saved.recent = recent;
     saved.identities = identities;
+    saved.folders = folders;
 
     const { rerender } = mount(context(['workloads']));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0, 0]);
 
     rerender(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1, 1]);
   });
 
   it('draws a connection\'s row in the color the person gave its avatar (the tone the tile has on the pages), and in the hue of its name where they gave none or gave one this build does not know', async () => {
