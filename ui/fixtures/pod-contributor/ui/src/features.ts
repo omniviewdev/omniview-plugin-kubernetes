@@ -34,3 +34,8 @@ export async function record(
 export function card(input: OfferInput<Offers['card']>): OfferResult<Offers['card']> {
   return { label: 'Fixture', value: `${input.name ?? '?'} is ${input.status ?? input.phase ?? '?'}` };
 }
+
+// What the card was given, as one line of JSON: the keys it has, and none it was not given (a fact that is not known is a key that is not there).
+export function everything(input: OfferInput<Offers['everything']>): OfferResult<Offers['everything']> {
+  return { label: 'Facts', value: JSON.stringify(input) };
+}

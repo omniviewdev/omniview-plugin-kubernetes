@@ -40,6 +40,7 @@ function pod(
     omitID?: boolean;
     omitRestart?: boolean;
     nonRegular?: boolean;
+    labels?: Record<string, string>;
   } = {},
 ) {
   const {
@@ -60,9 +61,9 @@ function pod(
     metadata: {
       ...locator,
       uid,
-      labels: manager
-        ? { 'extensions.omniview.dev/managed-by': manager, private: 'not disclosed' }
-        : {},
+      labels:
+        over.labels ??
+        (manager ? { 'extensions.omniview.dev/managed-by': manager, private: 'not disclosed' } : {}),
       ...(deleting ? { deletionTimestamp: '2026-01-01T00:00:00Z' } : {}),
     },
     spec: {
@@ -168,6 +169,20 @@ describe('Kubernetes session menu: the hit native shell, not the foreground page
     expect(result.current).toBeUndefined();
     rerender(origin('west', 'first', agent));
     expect(result.current).toBeUndefined();
+  });
+
+  it('publishes no manager for a Pod whose manager label is empty, as for one with no such label: an empty value is no value, on the screen\'s point and on the tab\'s', () => {
+    const empty = pod({ labels: { 'extensions.omniview.dev/managed-by': '', private: 'not disclosed' } });
+    const none = pod({ manager: '' });
+    for (const current of [empty, none]) {
+      observed.add(current);
+      vi.mocked(useKindObject).mockReturnValue(source(current));
+      const screen = renderHook(usePodTerminalMenu, { initialProps: origin() });
+      expect(screen.result.current?.outlet).toEqual({ point: terminalActions.id, context: { kind: 'Pod' } });
+      const tab = renderHook(usePodTerminalMenu, { initialProps: { ...origin(), surface: 'session-tab' as const } });
+      expect(tab.result.current?.outlet.context).not.toHaveProperty('managedBy');
+      expect(tab.result.current?.outlet.context).toHaveProperty('labelKeys');
+    }
   });
 
   it('gives the tab of the session the menu of the Pod, with the facts of its Pod, and the screen the terminal\'s own: one verification, two points', () => {

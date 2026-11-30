@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -57,15 +57,30 @@ const POD_FACTS = {
 };
 const POD_REQUIRED = ['name', 'namespace', 'uid'];
 
-// What the four points of K1 publish: the contract that the contributors built against package 1.0.0 (a Deployment tab, a Service tab, a sidebar tool, a terminal item) are bound to. It stays as it is under `@1`.
+// What the two points of K1 that are not an object's tabs publish: the contract that the contributors built against package 1.0.0 (a sidebar tool, a terminal item) are bound to. It stays as it is under `@1`.
 const K1_POINTS = [
-  ['deployment-tabs', { kind: 'string', managedBy: 'string', replicas: 'number' }, ['managedBy', 'replicas']],
-  ['service-tabs', {}, []],
   ['sidebar-tools', {}, []],
   ['terminal-actions', { kind: 'string', managedBy: 'string' }, ['managedBy']],
 ];
 
-test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the seven points of the owner", async () => {
+// What the points of a Deployment and of a Service publish (`ui/extension-points/index.ts`: `deploymentFacts`, `serviceFacts`): the identity, when the object was created and what its cluster serves, the facts of the object's own labels (which are the Pod's) and the kind's
+// own. The tabs and the menu of an object publish the SAME facts, and only the identity is required (a Deployment has no `kind`: the point says it).
+const IDENTITY = { name: 'string', namespace: 'string', uid: 'string' };
+const OBJECT_FACTS = { createdAt: 'string', clusterCapabilities: 'list' };
+const LABELS = {
+  labelKeys: 'list',
+  appName: 'string',
+  appInstance: 'string',
+  appVersion: 'string',
+  appComponent: 'string',
+  appPartOf: 'string',
+  appManagedBy: 'string',
+  managedBy: 'string',
+};
+const DEPLOYMENT_FACTS = { ...IDENTITY, ...OBJECT_FACTS, replicas: 'number', readyReplicas: 'number', ...LABELS };
+const SERVICE_FACTS = { ...IDENTITY, ...OBJECT_FACTS, type: 'string', clusterIP: 'string', ...LABELS };
+
+test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the nine points of the owner", async () => {
   const { output, files, stdout } = await build();
   try {
     assert.ok(files.includes('extensions.v1.json'), files.join(', '));
@@ -94,6 +109,8 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
         ['pod-tabs', 'view', 'detail-tab', 'kubernetes/pod-view@1', undefined],
         ['pod-actions', 'menu', 'context-menu', 'kubernetes/pod-menu@1', undefined],
         ['pod-overview', 'section', 'overview-section', 'kubernetes/pod-section@1', undefined],
+        ['deployment-actions', 'menu', 'context-menu', 'kubernetes/deployment-menu@1', undefined],
+        ['service-actions', 'menu', 'context-menu', 'kubernetes/service-menu@1', undefined],
       ],
     );
     const point = (id) => manifest.points.find((candidate) => candidate.id === id);
@@ -101,8 +118,8 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       assert.deepEqual({ ...point(id).fields }, fields, id);
       assert.deepEqual([...(point(id).optional ?? [])].sort(), optional, id);
     }
-    // Tabs and menu share every fact; only the three that identify the Pod are required, and every other one is absent when not known.
-    for (const id of ['pod-tabs', 'pod-actions']) {
+    // The Pod's tabs, menu and Overview card share every fact: only the three that identify the Pod are required, and every other one is absent when not known (a section may leave a fact out, as a tab and a menu do).
+    for (const id of ['pod-tabs', 'pod-actions', 'pod-overview']) {
       assert.deepEqual({ ...point(id).fields }, POD_FACTS, id);
       assert.deepEqual(
         [...point(id).optional].sort(),
@@ -112,13 +129,17 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
         id,
       );
     }
-    // An Overview card has no optional fact (a section protocol cannot): only what every Pod with a phase has.
-    assert.deepEqual(
-      { ...point('pod-overview').fields },
-      Object.fromEntries(['name', 'namespace', 'uid', 'phase', 'status'].map((fact) => [fact, 'string'])),
-    );
-    assert.equal(point('pod-overview').optional, undefined);
     assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
+    // A Deployment's and a Service's tabs and menus: the facts above, the same for the tabs and the menu of one kind, only the identity required, every other one absent when not known.
+    for (const [tabs, menu, facts] of [
+      ['deployment-tabs', 'deployment-actions', DEPLOYMENT_FACTS],
+      ['service-tabs', 'service-actions', SERVICE_FACTS],
+    ]) {
+      for (const id of [tabs, menu]) {
+        assert.deepEqual({ ...point(id).fields }, facts, id);
+        assert.deepEqual([...point(id).optional].sort(), Object.keys(facts).filter((fact) => !(fact in IDENTITY)).sort(), id);
+      }
+    }
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
     assert.ok(!stdout.includes('extension points are declared only'), 'the canonical build declares its points and says nothing of having none');
@@ -143,8 +164,8 @@ test('a build for another plugin ID packages the page, claims none of the canoni
   }
 });
 
-// What a contributor writes against the owner's published package: the test-only contributors of the Pod points (`fixtures/pod-contributor` and `fixtures/pod-gates`), each built by its own project with the host's packager and decoded
-// with the host's decoder.
+// What a contributor writes against the owner's published package: the test-only contributors of the Pod points (`fixtures/pod-contributor` and `fixtures/pod-gates`) and of the Deployment and Service points (`fixtures/workload-contributor`), each
+// built by its own project with the host's packager and decoded with the host's decoder.
 const fixtures = fileURLToPath(new URL('../fixtures', import.meta.url));
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -165,17 +186,19 @@ async function contributor(directory, id) {
   }
 }
 
-test('the test contributors bind an offer of every kind to the Pod points, and each binding finds a point of the owner with the same definition', async () => {
+test('the test contributors bind an offer of every kind to the Pod, Deployment and Service points, each within the three the host shows, and each binding finds a point of the owner with the same definition', async () => {
   const owner = await build();
   try {
     const { points } = plain(decodeExtensionManifest('kubernetes', await readFile(join(owner.output, 'assets', 'extensions.v1.json'), 'utf8')));
     const actions = await contributor('pod-contributor', 'k2a-pod-fixture');
     const gates = await contributor('pod-gates', 'k2a-pod-gates');
+    const workloads = await contributor('workload-contributor', 'k2b1-workload-fixture');
     const shape = ({ offers }) => offers.map(({ id, kind, action }) => [id, kind, action?.kind]).sort();
-    // One offer of every kind the points take, between the two: two tabs, a card, and a menu item of each action (the command asks first) beside the two that depend on a fact that may not be known and on the connection's capabilities.
+    // One offer of every kind the Pod points take, between the two: two tabs, two cards, and a menu item of each action (the command asks first) beside the two that depend on a fact that may not be known and on the connection's capabilities.
     assert.deepEqual(shape(actions), [
       ['card', 'section', undefined],
       ['describe', 'menu', 'info'],
+      ['everything', 'section', undefined],
       ['facts', 'view', undefined],
       ['open-facts', 'menu', 'openView'],
       ['record', 'menu', 'command'],
@@ -185,29 +208,97 @@ test('the test contributors bind an offer of every kind to the Pod points, and e
       ['argo', 'menu', 'info'],
       ['calm', 'menu', 'info'],
     ]);
-    assert.ok(actions.offers.find(({ id }) => id === 'record').action.confirm.verb);
-    for (const { bindings } of [actions, gates]) {
+    // A Deployment: a tab, a second one only for a Deployment with no replica ready (`readyReplicas` equal to 0), and a menu item of each action (the command asks first); a Service: a tab, an item that tells its facts and the item that opens the tab.
+    assert.deepEqual(shape(workloads), [
+      ['about', 'menu', 'info'],
+      ['deployment', 'view', undefined],
+      ['describe', 'menu', 'info'],
+      ['idle', 'view', undefined],
+      ['neighbours', 'view', undefined],
+      ['open-deployment', 'menu', 'openView'],
+      ['open-neighbours', 'menu', 'openView'],
+      ['record', 'menu', 'command'],
+    ]);
+    for (const contributed of [actions, workloads]) assert.ok(contributed.offers.find(({ id }) => id === 'record').action.confirm.verb);
+    for (const { bindings } of [actions, gates, workloads]) {
       // The host shows at most three of one contributor's offers at a point at a time, in the order of their IDs (`SOURCE_LIMIT`; the runtime reference's "Visible fan-out"): a fourth would hide the last one, which for a menu is the command.
       const perPoint = new Map();
       for (const { target } of bindings) perPoint.set(target, (perPoint.get(target) ?? 0) + 1);
       for (const [target, count] of perPoint) assert.ok(count <= 3, `${target} has ${String(count)} offers of one contributor: the host shows three`);
     }
     assert.deepEqual(
-      [...new Set([...actions.bindings, ...gates.bindings].map(({ target }) => target))].sort(),
-      ['kubernetes/pod-actions', 'kubernetes/pod-overview', 'kubernetes/pod-tabs'],
+      [...new Set([...actions.bindings, ...gates.bindings, ...workloads.bindings].map(({ target }) => target))].sort(),
+      [
+        'kubernetes/deployment-actions',
+        'kubernetes/deployment-tabs',
+        'kubernetes/pod-actions',
+        'kubernetes/pod-overview',
+        'kubernetes/pod-tabs',
+        'kubernetes/service-actions',
+        'kubernetes/service-tabs',
+      ],
     );
-    // The tab asks for every fact the point publishes, so that a real host can be seen to publish each one.
-    const everyFact = Object.keys(points.find(({ id }) => id === 'pod-tabs').fields).sort();
-    assert.deepEqual([...actions.offers.find(({ id }) => id === 'facts').requests].sort(), everyFact);
+    // The Pod's tab and second card ask for every fact their point publishes, and the Deployment's command for every fact its menu publishes, so that a real host can be seen to publish each one.
+    const factsOf = (id) => Object.keys(points.find((point) => point.id === id).fields).sort();
+    const requestsOf = (contributed, id) => [...contributed.offers.find((offer) => offer.id === id).requests].sort();
+    assert.deepEqual(requestsOf(actions, 'facts'), factsOf('pod-tabs'));
+    assert.deepEqual(requestsOf(actions, 'everything'), factsOf('pod-overview'));
+    assert.deepEqual(requestsOf(workloads, 'deployment'), factsOf('deployment-tabs'));
+    assert.deepEqual(requestsOf(workloads, 'neighbours'), factsOf('service-tabs'));
+    assert.deepEqual(requestsOf(workloads, 'record'), factsOf('deployment-actions'));
+    assert.deepEqual(requestsOf(workloads, 'about'), factsOf('service-actions'));
   } finally {
     await rm(owner.output, { recursive: true, force: true });
   }
 });
 
-test('the vendored point package is the source it was packed from: a point changed in ui/extension-points is repacked by hack/vendor-host.sh before anything uses it', async () => {
+/** Runs a command and returns what it wrote; a failure says what the command said. */
+function capture(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
+  return result.stdout;
+}
+
+/** Where two texts first differ, so that a failure says which line of the contract drifted and not only that one did. */
+function firstDifference(left, right) {
+  const a = left.split('\n');
+  const b = right.split('\n');
+  const line = a.findIndex((text, index) => text !== b[index]);
+  return line === -1
+    ? `one has ${String(a.length)} lines and the other ${String(b.length)}`
+    : `line ${String(line + 1)}: ${JSON.stringify(a[line]?.slice(0, 160))} against ${JSON.stringify(b[line]?.slice(0, 160))}`;
+}
+
+test('the vendored point package is the source it was packed from, comments included: its declarations and its module are what a build of ui/extension-points writes, so a point or a comment changed there is repacked by hack/vendor-host.sh before anything uses it', async () => {
   const source = await import('../extension-points/index.ts');
   const packed = await import('@omniviewdev/kubernetes-extension-points');
   assert.deepEqual(JSON.parse(JSON.stringify(source)), JSON.parse(JSON.stringify(packed)));
+
+  // The text is the contract a contributor reads (its comments say what each fact means), and the values above do not hold it: build the source as the vendor script does (beside the packed runtime it is built against, with the project's own
+  // compiler) and read the same files out of the vendored archive.
+  const vendor = join(ui, 'vendor');
+  const names = await readdir(vendor);
+  const only = (prefix) => {
+    const found = names.filter((name) => name.startsWith(prefix) && name.endsWith('.tgz'));
+    assert.equal(found.length, 1, `expected exactly one ${prefix}*.tgz in ${vendor}`);
+    return join(vendor, found[0]);
+  };
+  const stage = await mkdtemp(join(tmpdir(), 'kubernetes-points-'));
+  try {
+    const runtime = join(stage, 'node_modules', '@omniviewdev', 'runtime');
+    await mkdir(runtime, { recursive: true });
+    capture('tar', ['-xzf', only('omniviewdev-runtime-'), '-C', runtime, '--strip-components=1']);
+    for (const file of ['index.ts', 'package.json', 'tsconfig.json']) await copyFile(join(ui, 'extension-points', file), join(stage, file));
+    capture(process.execPath, [join(ui, 'node_modules', '@typescript', 'native', 'bin', 'tsc'), '-p', 'tsconfig.json'], stage);
+    const archive = only('omniviewdev-kubernetes-extension-points-');
+    for (const file of ['index.d.ts', 'index.js']) {
+      const built = await readFile(join(stage, 'dist', file), 'utf8');
+      const vendored = capture('tar', ['-xzOf', archive, `package/dist/${file}`]);
+      assert.ok(vendored === built, `dist/${file} of the vendored package is not what ui/extension-points builds (${firstDifference(vendored, built)}): run hack/vendor-host.sh`);
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 });
 
 test("the names the contract says `clusterCapabilities` can hold are the ones the backend's table can say: fifteen, and no other", async () => {

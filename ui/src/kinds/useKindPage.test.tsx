@@ -5,12 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContextV1 } from '../contract/v1';
 import { getOpenCounts, openKey, resetOpenCounts } from '../sidebar/openCounts';
 
+import type { KindDefinition, KindRow } from './definition';
 import { deploymentDefinition } from './deployments/definition';
-import { listPage } from './list';
+import { listDefinition, listPage } from './list';
 import { nodeDefinition } from './nodes/definition';
 import { podDefinition } from './pods/definition';
 import type { PodRow } from './pods/row';
 import { replicaSetDefinition } from './replicasets/definition';
+import { serviceDefinition } from './services/definition';
+import { hostRecord } from './testing';
 import * as kindRows from './useKindRows';
 
 const podsPage = listPage(podDefinition);
@@ -787,7 +790,51 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
   it('reads no connection fact for a kind that publishes none to its rows', () => {
     know('kind-a');
     usePods.mockReturnValue(view());
-    renderHook((props: ContextV1) => listPage(deploymentDefinition).usePage(props), { initialProps: context('kind-a') });
+    renderHook((props: ContextV1) => listPage(replicaSetDefinition).usePage(props), { initialProps: context('kind-a') });
     expect(metadata).not.toHaveBeenCalled();
+  });
+
+  // What a MOUNTED list says to the menu of its rows: the page of each kind that has a row menu reads what the connection serves and says it where the row's menu reads it (`list.useRowFacts`). Each list is mounted ALONE: what a page says is
+  // held by the connection and not by the kind, so a kind that does not wire the hook must not be given the capabilities by another's page.
+  const serves = () =>
+    metadata.mockReturnValue({
+      supported: true,
+      transportAvailable: true,
+      isLoading: false,
+      error: undefined,
+      snapshot: {
+        active: true,
+        refreshing: false,
+        entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } },
+      },
+      refresh: vi.fn(),
+    } as never);
+  /** The menu the list of `kind` makes for the row of an object of its own, once its page is mounted in the connection `kind-a`. */
+  function menuOfMountedList<TRow extends KindRow>(kind: KindDefinition<TRow>, apiVersion: string) {
+    know('kind-a');
+    serves();
+    const made = hostRecord(
+      { apiVersion, kind: kind.kind, metadata: { name: 'api', namespace: 'shop', uid: 'uid-1' } },
+      undefined,
+      kind.type,
+    );
+    made.route.connection = 'kind-a';
+    made.record.reference.incarnation = 'uid-1';
+    const row = kind.model.row(made);
+    usePods.mockReturnValue(view({ rows: [row] }) as never);
+    renderHook((props: ContextV1) => listPage(kind).usePage(props), { initialProps: context('kind-a') });
+    return listDefinition(kind).rowOutlet?.(row);
+  }
+
+  it('gives the menu of a Pods row what the connection serves, once the list is mounted', () => {
+    expect(menuOfMountedList(podDefinition, 'v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+  });
+
+  it('gives the menu of a Deployments row what the connection serves, once the list is mounted', () => {
+    expect(menuOfMountedList(deploymentDefinition, 'apps/v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+  });
+
+  it('gives the menu of a Services row what the connection serves, once the list is mounted', () => {
+    expect(menuOfMountedList(serviceDefinition, 'v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
   });
 });

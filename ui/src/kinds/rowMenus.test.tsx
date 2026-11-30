@@ -1,7 +1,9 @@
 import {
+  deploymentActions,
   deploymentTabs,
   podActions,
   podTabs,
+  serviceActions,
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
@@ -10,19 +12,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CAPABILITIES_KEY, useRowCapabilities } from '../extensions/capabilities';
 import { podFacts } from '../extensions/pod';
+import { podPageDefinition } from '../pod';
 import { toPodDetail } from '../pod/data/object';
 
 import { configMapDefinition } from './configmaps/definition';
+import { rowLabel, rowTarget } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import { listDefinition } from './list';
 import { podDefinition } from './pods/definition';
 import { serviceDefinition } from './services/definition';
 import { hostRecord } from './testing';
 
-import { kindPages } from './index';
+import { KINDS, kindPages } from './index';
 
-// What the lists add to a ROW's context menu and to the page a row's menu opens: the menu of a Pod row (`rowOutlet`, the `pod-actions` point with that Pod's facts) and, for every kind whose page places tabs, where
-// the row's own page is and the key it names its object by (`rowDetail`, with the page's `tabPoints`). The host asks for both when a row's menu opens, with the row in memory and nothing else.
+// What the lists add to a ROW's context menu and to the page a row's menu opens: the menu of a Pod, Deployment or Service row (`rowOutlet`, the kind's own point with that object's facts), what the row is called to the person a command chosen
+// in it asks (`rowLabel`) and, for every kind whose page places tabs, where the row's own page is and the key it names its object by (`rowDetail`, with the page's `tabPoints`). The host asks for them when a row's menu opens, with the row in memory and nothing else.
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
   ...(await load<typeof runtime>()),
@@ -106,6 +110,127 @@ describe('the row menu of the Pods list', () => {
     const misnamed = podOf();
     misnamed.record.reference.address.id = 'another';
     expect(rowOutlet?.(podDefinition.model.row(misnamed))).toBeUndefined();
+  });
+});
+
+describe('the row menus of the Deployments and Services lists', () => {
+  const created = '2026-11-30T06:04:12Z';
+  const deployment = {
+    apiVersion: 'apps/v1',
+    kind: 'Deployment',
+    metadata: {
+      name: 'api',
+      namespace: 'shop',
+      uid: 'uid-d',
+      creationTimestamp: created,
+      labels: { 'extensions.omniview.dev/managed-by': 'argo', team: 'private' },
+      annotations: { note: 'private' },
+    },
+    spec: { replicas: 3, selector: { matchLabels: { app: 'private' } } },
+    status: { observedGeneration: 4, readyReplicas: 2 },
+  };
+  const service = {
+    apiVersion: 'v1',
+    kind: 'Service',
+    metadata: { name: 'api', namespace: 'shop', uid: 'uid-s', creationTimestamp: created },
+    spec: { type: 'LoadBalancer', selector: { app: 'private' }, clusterIP: '10.0.0.1', externalIPs: ['203.0.113.9'], ports: [{ port: 8443 }] },
+  };
+  const rowOf = (kind: typeof deploymentDefinition | typeof serviceDefinition, object: typeof service, connection = 'west', incarnation = object.metadata.uid) =>
+    kind.model.row(record(object, kind.type, connection, incarnation));
+
+  it('are the kind\'s point with the facts of the row\'s own object: who it is, its creation time and what its cluster serves, its own replicas or type and labels, and nothing else of it', () => {
+    // What the cluster serves is said by a page of the row's connection (the wiring of each list's page to this hook is held by `useKindPage.test.tsx`).
+    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+      supported: true,
+      transportAvailable: true,
+      isLoading: false,
+      snapshot: {
+        active: true,
+        refreshing: false,
+        entries: { [CAPABILITIES_KEY]: { state: 'current', value: 'argo,metrics', observedAt: '' } },
+      },
+      refresh: vi.fn(),
+    } as never);
+    renderHook(() => useRowCapabilities({ plugin: 'kubernetes', connection: 'west', ready: true }));
+
+    const facts = { createdAt: created, clusterCapabilities: ['argo', 'metrics'] };
+    const opened = [
+      listDefinition(deploymentDefinition).rowOutlet?.(rowOf(deploymentDefinition, deployment as never)),
+      listDefinition(serviceDefinition).rowOutlet?.(rowOf(serviceDefinition, service)),
+    ];
+    expect(opened).toEqual([
+      {
+        point: deploymentActions.id,
+        context: {
+          name: 'api',
+          namespace: 'shop',
+          uid: 'uid-d',
+          replicas: 3,
+          readyReplicas: 2,
+          managedBy: 'argo',
+          labelKeys: ['extensions.omniview.dev/managed-by', 'team'],
+          ...facts,
+        },
+      },
+      { point: serviceActions.id, context: { name: 'api', namespace: 'shop', uid: 'uid-s', type: 'LoadBalancer', clusterIP: '10.0.0.1', labelKeys: [], ...facts } },
+    ]);
+    // A label value but the manager's, an annotation, the selector, an external address and a port are not facts.
+    for (const word of ['private', '203.0.113.9', '8443']) {
+      expect(JSON.stringify(opened), word).not.toContain(word);
+    }
+  });
+
+  it('have no menu to add for a row that is not what its record says: made by hand, or replaced', () => {
+    for (const [kind, object] of [[deploymentDefinition, deployment], [serviceDefinition, service]] as const) {
+      const { rowOutlet } = listDefinition(kind);
+      const made = rowOf(kind, object as never);
+      expect(rowOutlet?.(made), kind.kind).toBeDefined();
+      expect(rowOutlet?.({ ...made }), kind.kind).toBeUndefined();
+      expect(rowOutlet?.(rowOf(kind, object as never, 'west', 'replaced')), kind.kind).toBeUndefined();
+    }
+  });
+});
+
+describe('what a command chosen in a menu is said to be for', () => {
+  const named = (kind: typeof podDefinition | typeof deploymentDefinition | typeof serviceDefinition) =>
+    kind.model.row(record({ apiVersion: 'v1', kind: kind.kind, metadata: { name: 'one', namespace: 'shop', uid: 'uid-x' } }, kind.type, 'west', 'uid-x'));
+
+  it('is the object qualified by its namespace, on every list that has a row menu and on none that has not, and never the row\'s key or the object\'s uid', () => {
+    expect(KINDS.filter((kind) => listDefinition(kind).rowOutlet !== undefined).map((kind) => kind.kind)).toEqual(['Pod', 'Deployment', 'Service']);
+    for (const kind of KINDS) {
+      const { rowOutlet, rowLabel: label } = listDefinition(kind);
+      expect(label !== undefined, kind.kind).toBe(rowOutlet !== undefined);
+    }
+
+    for (const kind of [podDefinition, deploymentDefinition, serviceDefinition]) {
+      const row = named(kind);
+      const label = listDefinition(kind).rowLabel?.(row);
+      expect(label, kind.kind).toBe('shop/one');
+      expect(row.key, kind.kind).not.toBe('');
+      expect(label, kind.kind).not.toContain(row.key);
+      expect(label, kind.kind).not.toContain('uid-x');
+    }
+  });
+
+  it('is the bare name of an object that lives in no namespace, nothing for a row that names no object, and never longer than the host takes of a name', () => {
+    expect(rowLabel({ name: 'node-a', namespace: '' })).toBe('node-a');
+    expect(rowLabel({ name: '', namespace: 'shop' })).toBeUndefined();
+    const long = rowLabel({ name: 'n'.repeat(253), namespace: 'x'.repeat(63) });
+    expect(long).toHaveLength(256);
+    expect(long?.startsWith(`${'x'.repeat(63)}/n`)).toBe(true);
+    expect(rowLabel({ name: 'n'.repeat(192), namespace: 'x'.repeat(63) })).toHaveLength(256);
+  });
+
+  it('is the object\'s own name in the heading of a page of one object, which the host takes from the route\'s parameter the page names its object by', () => {
+    // The host's heading is the route parameter named by the definition's `identity.name` (`headingOf`), and the link of a row's name, which is the route that opens the page, carries the object's name under it.
+    const pages = kindPages();
+    for (const kind of KINDS.filter((candidate) => candidate.detail !== undefined)) {
+      const found = kind === podDefinition ? { definition: podPageDefinition } : pages[kind.detail?.page ?? ''];
+      const definition = found && 'definition' in found ? found.definition : undefined;
+      expect(definition?.identity.name, kind.kind).toBe('name');
+      const row = { key: 'row-key', name: 'one', namespace: kind.namespaced ? 'shop' : '', nameTail: 0, createdAt: undefined };
+      expect(rowTarget(kind.detail, row)?.params[definition?.identity.name ?? ''], kind.kind).toBe('one');
+    }
   });
 });
 

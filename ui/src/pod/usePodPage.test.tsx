@@ -520,7 +520,8 @@ describe('usePodPage: the three Pod points', () => {
       tabOutlet: { point: podTabs.id, context: facts },
       headerMenuOutlet: { point: podActions.id, context: facts },
     });
-    expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: { uid, phase: 'Running', status: 'Running' } }] });
+    // The Overview card is given the very facts of the tab and of the header menu: the same Pod, said the same.
+    expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: facts }] });
     expect(listDefinition(podDefinition).rowDetail?.(podDefinition.model.row(record))?.key).toBe(shown?.extensionScopeKey);
   });
 
@@ -568,14 +569,15 @@ describe('usePodPage: the three Pod points', () => {
     }
   });
 
-  it('places the tab and the menu and no Overview card for a Pod that has no phase', () => {
+  it('places the three points for a Pod that has no phase yet too, the Overview card with the facts it has and none made up', () => {
     const record = hostRecord({ ...manifest, status: {} });
     record.route.connection = active.connection;
     record.record.reference.incarnation = uid;
     usePod.mockReturnValue(readOf(record));
     const shown = shownBy(active);
     expect(shown).toMatchObject({ extensionScopeKey: uid, tabOutlet: { point: podTabs.id }, headerMenuOutlet: { point: podActions.id } });
-    expect(shown?.tabs.overview).not.toHaveProperty('outlets');
+    expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: shown?.tabOutlet?.context }] });
+    expect(shown?.tabOutlet?.context).not.toHaveProperty('phase');
   });
 });
 

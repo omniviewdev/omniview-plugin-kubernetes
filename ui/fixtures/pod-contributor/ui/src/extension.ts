@@ -15,34 +15,37 @@ import {
 // "Visible fan-out"), so that one plugin cannot hide another's. This contributor has three menu offers, one of each action, and no more, so that a Pod that meets all their conditions is offered all three. The items that depend on a
 // fact that may not be known and on what the connection serves are in `ui/fixtures/pod-gates`, a second contributor: a fourth menu offer here would have hidden the last one by ID, the command, on a plain Deployment Pod.
 
-// A TAB on every Pod that asks for EVERY fact the point publishes (so that a real host shows each one), and one only on a Pod that has a container called `web`: a condition on a LIST fact is `includes`.
+// EVERY fact the Pod points publish: what the tab and the second card ask for, so that a real host can be seen to publish each one.
+const everyFact = [
+  'name',
+  'namespace',
+  'uid',
+  'phase',
+  'status',
+  'node',
+  'podIP',
+  'ownerKind',
+  'ownerName',
+  'serviceAccount',
+  'containers',
+  'restarts',
+  'labelKeys',
+  'appName',
+  'appInstance',
+  'appVersion',
+  'appComponent',
+  'appPartOf',
+  'appManagedBy',
+  'managedBy',
+  'defaultContainer',
+  'clusterCapabilities',
+  'createdAt',
+] as const;
+
+// A TAB on every Pod that asks for EVERY fact the point publishes, and one only on a Pod that has a container called `web`: a condition on a LIST fact is `includes`.
 const facts = defineViewOffer(podTabs.protocol, {
   label: 'Fixture facts',
-  requests: [
-    'name',
-    'namespace',
-    'uid',
-    'phase',
-    'status',
-    'node',
-    'podIP',
-    'ownerKind',
-    'ownerName',
-    'serviceAccount',
-    'containers',
-    'restarts',
-    'labelKeys',
-    'appName',
-    'appInstance',
-    'appVersion',
-    'appComponent',
-    'appPartOf',
-    'appManagedBy',
-    'managedBy',
-    'defaultContainer',
-    'clusterCapabilities',
-    'createdAt',
-  ],
+  requests: everyFact,
   targets: [podTabs],
 });
 const web = defineViewOffer(podTabs.protocol, {
@@ -87,14 +90,20 @@ const record = defineMenuOffer(podActions.protocol, {
   },
 });
 
-// A CARD in the Overview of a Pod that is running (an Overview card has the five facts every Pod with a phase has).
+// CARDS in the Overview of a Pod. The first is for a Pod that is running and asks for three facts. The second has no condition and asks for EVERY fact the point publishes: the Overview of every Pod has it, it tells in one line what
+// it was given, and a fact that is not known (a Pending Pod has no node, address or restart count) is a key it was not given.
 const card = defineOffer(podOverview.protocol, {
   label: 'Fixture card',
   requests: ['name', 'phase', 'status'],
   targets: [{ point: podOverview, when: [{ field: 'phase', equals: 'Running' }] }],
 });
+const everything = defineOffer(podOverview.protocol, {
+  label: 'Fixture card facts',
+  requests: everyFact,
+  targets: [podOverview],
+});
 
 export default definePlugin({
   id: 'k2a-pod-fixture',
-  offers: { facts, web, describe, 'open-facts': openFacts, record, card },
+  offers: { facts, web, describe, 'open-facts': openFacts, record, card, everything },
 });

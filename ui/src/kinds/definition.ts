@@ -194,10 +194,14 @@ export type KindDetail = {
   readonly overview?: (record: HostRecord) => KindOverview;
   /** The commands of the header, as the mock lays them out for the kind. A function of the record, because some labels follow the object's state: Pause rollout or Resume rollout, Cordon or Uncordon. */
   readonly commands?: (record: HostRecord) => KindCommands;
-  /** Optional owner outlet on the detail strip, built only after verifying the current namespaced object. */
+  /**
+   * Optional owner outlets on the detail page, built only after verifying the current namespaced object: its place on the object (the scope key), the strip of its tabs and the menu of its header. `capabilities` is what the object's cluster serves when that is
+   * known (`extensions/capabilities.ts`: undefined is not known, and the facts leave it out).
+   */
   readonly placeExtensions?: (
     object: LocatedObject,
-  ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'extensionRoot'>;
+    capabilities: readonly string[] | undefined,
+  ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'headerMenuOutlet' | 'extensionRoot'> | undefined;
   /**
    * The local IDs of the owner's detail-tab points that the page places (`DetailView.tabOutlet`), stated ahead of its data (the contract's `DetailPageDefinition.tabPoints`). A kind that states them also gives its rows the target a row's menu opens a
    * tab of (`rowDetail`): the page and the list say it from this one place. The page must name the object's uid as its `extensionScopeKey`, which is the key of that target.
@@ -232,6 +236,24 @@ export function rowTarget(
 ): { readonly page: string; readonly params: Readonly<Record<string, string>> } | undefined {
   const params = detail === undefined ? undefined : detailParams(detail.identity, row);
   return detail === undefined || params === undefined ? undefined : { page: detail.page, params };
+}
+
+/** The longest name the host takes of a row (`ListPageDefinition.rowLabel`). */
+const MAX_LABEL = 256;
+
+/**
+ * What a person calls a row, in the words the host says which row a contributed command was chosen for (the contract's `rowLabel`, asked when a row's menu opens): the object's NAME, qualified by its namespace (`shop/api-7d9c6b5f4-x2x8q`)
+ * for a kind that lives in one, because every list of this plugin reads every namespace, so two rows of one list can have one name. A row's key and an object's uid are identities and never names, and are never said. A row that names no object
+ * has no label, and a person is then told no row. The page of ONE object says its heading, which is the object's name alone (the route's `name`: the host asks nothing of the plugin for it): a list holds many namespaces and a page holds one.
+ * The host takes at most 256 characters of a name and says one line of 80 of them, so a name past the bound is cut here and not made the plugin's error.
+ */
+export function rowLabel(row: Pick<KindRow, 'name' | 'namespace'>): string | undefined {
+  if (row.name === '') {
+    return undefined;
+  }
+
+  const label = row.namespace === '' ? row.name : `${row.namespace}/${row.name}`;
+  return label.length <= MAX_LABEL ? label : label.slice(0, MAX_LABEL);
 }
 
 /** The name the plugin's catalog gives a type: the token the Kubernetes provider derives from its group and resource. */

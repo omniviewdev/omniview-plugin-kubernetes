@@ -52,12 +52,15 @@ export function locateObject(
   return { record: current, uid: incarnation, kind: kind.value, metadata: metadata.value };
 }
 
-/** The one label of an object that says which extension manages it. Only this key on the object's own metadata participates (never a template's): the Deployment, terminal and Pod points publish its value as `managedBy`. */
+/** The one label of an object that says which extension manages it. Only this key of the object's own labels (never a template's) participates: the Pod, Deployment, Service and terminal points publish its value as `managedBy` (`facts.ts`, `managerOf`). */
 export const MANAGED_BY_LABEL = 'extensions.omniview.dev/managed-by';
 
-/** Only this key on the object's own metadata participates. Absence is distinct from an explicitly empty label. */
-export function managedBy(metadata: ValueMap): string | undefined {
+/** The object's own labels (`metadata.labels`), those whose value is text: what the facts of its labels are made from (`facts.ts`). */
+export function ownLabels(metadata: LocatedObject['metadata']): Readonly<Record<string, string>> {
   const labels = metadata.labels;
-  const value = labels?.kind === 'map' ? labels.value[MANAGED_BY_LABEL] : undefined;
-  return value?.kind === 'string' ? value.value : undefined;
+  return Object.fromEntries(
+    Object.entries(labels?.kind === 'map' ? labels.value : {}).flatMap(([key, value]) =>
+      value.kind === 'string' ? [[key, value.value] as const] : [],
+    ),
+  );
 }

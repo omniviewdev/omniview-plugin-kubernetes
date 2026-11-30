@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
+import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
 import type { KindCommands, KindDefinition, KindDetail, KindRow } from '../definition';
 import type { KindFailureKind } from '../state';
@@ -133,6 +134,8 @@ export function useKindDetailPage(
   const { currentRecord } = view;
   const { page, placeExtensions } = kind.detail;
   const selected = connection.chosen?.id;
+  // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own; not known (or not yet) is no fact, so a contributor's condition on it never matches.
+  const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
   const eligible =
     placeExtensions &&
     status.kind === 'ready' &&
@@ -145,7 +148,7 @@ export function useKindDetailPage(
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
   // A reset can renew the native witness for the same record object. Never cache the old witness under the record's identity.
-  const placement = object && placeExtensions?.(object);
+  const placement = object && placeExtensions?.(object, capabilities);
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
       ? detailView(overview, { kind: kind.kind, namespace, age, commands, resolve })

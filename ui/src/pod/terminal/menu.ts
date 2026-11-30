@@ -4,7 +4,8 @@ import { extensionRootOf } from '@omniviewdev/runtime/ui/v1';
 
 import type { TerminalMenuOriginV1, TerminalMenuOutletV1 } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';
-import { locateObject, managedBy } from '../../extensions/object';
+import { managerOf } from '../../extensions/facts';
+import { locateObject, ownLabels } from '../../extensions/object';
 import { podMenu } from '../../extensions/pod';
 import { useKindObject } from '../../kinds/detail/useKindObject';
 import { podDefinition } from '../../kinds/pods/definition';
@@ -78,7 +79,7 @@ export function usePodTerminalMenu(origin: TerminalMenuOriginV1): TerminalMenuOu
     const outlet = podMenu(object, capabilities);
     return outlet === undefined ? undefined : { extensionScopeKey: object.uid, extensionRoot, outlet };
   }
-  const manager = managedBy(object.metadata);
+  const manager = managerOf(ownLabels(object.metadata));
   return {
     extensionScopeKey: object.uid,
     extensionRoot,
