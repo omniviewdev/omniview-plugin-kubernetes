@@ -8,7 +8,8 @@ import type plugin from './extension.js';
 
 type Offers = typeof plugin.offers;
 
-// What the executable offers do: each is an exported function named by its offer's local ID, given only the facts it asked for and nothing of the owner (a missing fact is absent, so each says what it was not told).
+// What the executable offers do: each is an exported function named by its offer's local ID, given only the facts it asked for and nothing of the owner (a missing fact is absent, so each says what it was not told). The Service's item
+// and the command say in the console that they ran and with which facts (the name among them), so that a run (and the absence of one, after a Cancel) can be seen from outside.
 
 const serves = (capabilities: readonly string[] | undefined): string =>
   capabilities === undefined
@@ -23,13 +24,13 @@ export function describe(input: OfferInput<Offers['describe']>): OfferResult<Off
 
 // The Service's item tells what it was given, whole.
 export function about(input: OfferInput<Offers['about']>): OfferResult<Offers['about']> {
+  console.info('[k2b1-workload-fixture] about ran', JSON.stringify(input));
   return {
     text: `Service created ${input.createdAt ?? 'at a time not known'}; ${serves(input.clusterCapabilities)}; it received ${JSON.stringify(input)}`,
   };
 }
 
-// A command: it runs after the host asked its question, with the facts of the row or page it was chosen in, and tells what came of it in a notice of this plugin. It says in the console that it ran and with which facts (the name of the
-// Deployment among them), so that a run (and the absence of one, after a Cancel) can be seen from outside.
+// A command: it runs after the host asked its question, with the facts of the row or page it was chosen in, and tells what came of it in a notice of this plugin.
 export async function record(
   input: OfferInput<Offers['record']>,
   _context: CommandContextV1,
