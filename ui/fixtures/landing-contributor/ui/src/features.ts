@@ -17,8 +17,9 @@ const serves = (capabilities: readonly string[] | undefined): string =>
     : `its cluster serves ${capabilities.join(', ') || 'none of the notable groups'}`;
 
 export function describe(input: OfferInput<Offers['describe']>): OfferResult<Offers['describe']> {
+  console.info('[k2b2-landing-fixture] describe ran', JSON.stringify(input));
   return {
-    text: `A connection is ${input.state ?? 'in no state'}; version ${input.kubernetesVersion ?? 'not known'}; ${serves(input.clusterCapabilities)}; it received ${JSON.stringify(input)}`,
+    text: `A connection is ${input.state ?? 'in no state'}; version ${input.kubernetesVersion ?? 'not known'}; ${serves(input.clusterCapabilities)}`,
   };
 }
 
