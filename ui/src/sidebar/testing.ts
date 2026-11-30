@@ -88,7 +88,7 @@ type World = {
   phase: ConnectionReadinessPhase;
   /** What the readiness says beside the phase (`useConnectionReadiness().message`). */
   message: string | undefined;
-  connections: readonly { readonly id: string; readonly name?: string }[];
+  connections: readonly { readonly id: string; readonly name?: string; readonly labels?: Readonly<Record<string, unknown>> }[];
   connectionsPending: boolean;
   /** The catalog; undefined while it has not answered. */
   types: readonly ResourceType[] | undefined;

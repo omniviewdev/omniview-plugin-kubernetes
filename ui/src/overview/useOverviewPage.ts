@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 
 import { connectionFace, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../contract/v1';
+import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
 import type { KindRow } from '../kinds/definition';
@@ -110,7 +111,10 @@ export function useOverviewPage({ plugin, route }: ContextV1): DetailPageViewV1 
     { view: nodes, observation: inputs.nodes },
     { view: namespaces, observation: inputs.namespaces },
   ];
-  const { snapshot } = metadata;
+  const { snapshot, transportAvailable, supported, isLoading, error } = metadata;
+  // What the page gives the cards of other plugins (`kubernetes/cluster-overview`): for the connection it reads, with the current facts of its cluster and the count of its Nodes when the page has the whole of it. The compiler keeps the value until a fact changes.
+  const nodeCount = nodeCountOf(inputs.nodes);
+  const placement = connectionID === undefined ? undefined : clusterPlacement(connectionID, clusterOverviewFacts(connection.chosen?.labels ?? {}, { snapshot, transportAvailable, supported, isLoading, error }, nodeCount));
   const refresh = async (): Promise<void> => {
     await Promise.all([...reads.map(({ view, observation }) => (observation.problem?.retry ?? view.refresh)()), settled(async () => metadata.refresh())]);
   };
@@ -119,7 +123,7 @@ export function useOverviewPage({ plugin, route }: ContextV1): DetailPageViewV1 
 
   const source: DetailSource = {
     state,
-    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, facts: readFacts(metadata) })) : undefined,
+    view: state.kind === 'ready' ? overviewView(overviewModel({ ...inputs, nodesReady, facts: readFacts(metadata) }), placement) : undefined,
     refreshing,
     refresh,
   };

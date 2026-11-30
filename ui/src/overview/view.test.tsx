@@ -115,6 +115,18 @@ describe('the page: the header, the summary and the sections', () => {
 
     expect(sections.map((candidate) => candidate.id)).toEqual(['cluster']);
   });
+
+  it('places the cards of other plugins after its own sections when the page gives a placement (the connection as the scope key, the card point with the cluster\'s facts), and places nothing without one', () => {
+    const placement = { extensionScopeKey: 'kind-a', outlets: [{ point: 'cluster-overview', context: { kubernetesVersion: 'v1.31.4' } }] };
+    const placed = overviewView(model(), placement);
+
+    expect(placed.extensionScopeKey).toBe('kind-a');
+    expect(overview(placed).outlets).toEqual(placement.outlets);
+    expect(overview(placed).sections.map((candidate) => candidate.id)).toEqual(['attention', 'workloads', 'cluster']);
+    const bare = overviewView(model());
+    expect(bare).not.toHaveProperty('extensionScopeKey');
+    expect(overview(bare)).not.toHaveProperty('outlets');
+  });
 });
 
 describe('Needs attention', () => {

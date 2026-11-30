@@ -15,16 +15,18 @@ import { connectionOf, hostOf, viewOf } from './testing';
 const world = vi.hoisted(() => ({
   /** What the backend publishes about a connection, by its id: current while it is connected, the last known value (stale) after. */
   facts: {} as Record<string, Record<string, { state: 'current' | 'stale'; value: string; observedAt: string }>>,
-  /** The facts that were asked for, and whether they were allowed to be read. */
-  asked: [] as Array<{ connection: string | undefined; enabled: boolean | undefined }>,
+  /** The connections that are not connected: the host answers their facts with a snapshot that is not active (what it holds is the last known). */
+  idle: new Set<string>(),
+  /** The facts that were asked for, by which plugin, and whether they were allowed to be read. */
+  asked: [] as Array<{ connection: string | undefined; plugin: string | undefined; enabled: boolean | undefined }>,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,
-    useConnectionMetadata: ({ connectionID, enabled }: { connectionID: string | undefined; enabled?: boolean }) => {
-      world.asked.push({ connection: connectionID, enabled });
+    useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
+      world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
       // A connection that is known and has said nothing answers an empty snapshot, as the host does: its facts are absent, not on their way.
       const entries = enabled !== false && connectionID !== undefined ? (world.facts[connectionID] ?? {}) : undefined;
       return {
@@ -32,7 +34,7 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
         transportAvailable: true,
         isLoading: false,
         error: undefined,
-        snapshot: entries === undefined ? undefined : { connectionID, generation: 'g1', revision: '1', active: true, refreshing: false, entries },
+        snapshot: entries === undefined ? undefined : { connectionID, generation: 'g1', revision: '1', active: connectionID === undefined || !world.idle.has(connectionID), refreshing: false, entries },
         refresh: () => Promise.resolve(),
       };
     },
@@ -65,13 +67,14 @@ type Params = Readonly<Record<string, string>>;
 
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it. `moveTo` is what the window does once the
- * tab has moved (by that call, an entry of the sidebar, Back or a link): it gives the SAME page the new route, so that what the page keeps in state stays.
+ * tab has moved (by that call, an entry of the sidebar, Back or a link): it gives the SAME page the new route, so that what the page keeps in state stays. `extensions` is what the host gives a page to add other plugins' items to
+ * its menus; a host that predates it gives none.
  */
-function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}) {
+function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, extensions?: CustomPageContextV1['extensions']) {
   const host = hostOf(view);
   const setParams = vi.fn<CustomPageContextV1['setParams']>();
   const drawn = (route: Params) => {
-    const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'landing', connection: undefined, params: route }, connections: host.connections, setParams };
+    const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'landing', connection: undefined, params: route }, connections: host.connections, setParams, extensions };
     return (
       <LinkProvider handler={links}>
         <MenuHost>
@@ -102,6 +105,7 @@ function mountCards(view: ConnectionsViewV1, params: Params = {}) {
 
 beforeEach(() => {
   world.facts = {};
+  world.idle = new Set<string>();
   world.asked = [];
 });
 
@@ -258,6 +262,76 @@ describe('the menu of a connection', () => {
     expect(within(rows[3]).getByText('Certificate problem')).toBeInTheDocument();
     expect(within(rows[3]).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe('what other plugins add to the menu of a connection', () => {
+  const OBSERVED = '2026-11-25T11:56:00Z';
+  const said = (value: string) => ({ state: 'current' as const, value, observedAt: OBSERVED });
+
+  /** The host's `extensions.menu` as a stand-in: the page's own items, then, after a separator, one item of a contributor. It records how it was asked. */
+  const contributing = () =>
+    vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => [
+      ...own,
+      { kind: 'separator', id: 'contributed' },
+      { kind: 'action', id: 'tell', label: 'Tell the facts', onSelect: vi.fn() },
+    ]);
+  const openMenu = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }), { detail: 1 });
+    const labels = within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    return labels;
+  };
+
+  it('asks the host INSIDE the menu\'s opening, and not before, for the point of the connection menu, with the key of the connection, the page\'s own items, the name its card says (for the person) and the facts of THAT connection: what its row last read of the cluster, and for one that was never connected what its labels state; the contributor\'s item follows the page\'s', () => {
+    const connections = [
+      connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1', 'kubernetes.server': 'https://10.1.2.3:6443', 'kubeconfig.user': 'planted-user' }),
+      connection('south', 'disconnected', { name: 'ops@example.com' }, { 'kubeconfig.path': '/home/me/.kube/south', 'cloud.provider': 'aws', 'cloud.region': '123456789012' }),
+      connection('a', 'disconnected', { name: 'prod' }, { 'kubeconfig.path': '/home/me/.kube/config' }),
+      connection('b', 'disconnected', { name: 'prod' }, { 'kubeconfig.path': '/work/config' }),
+      connection('long', 'disconnected', { name: 'x'.repeat(300) }),
+    ];
+    world.facts.north = { 'kubernetes.server.version': said('v1.35.0-eks-planted'), 'kubernetes.capabilities': said('argo,metrics') };
+    world.idle.add('south').add('a').add('b').add('long');
+    const menu = contributing();
+    mount(Home, ready(...connections), {}, { menu });
+    const lastAsk = () => {
+      const [outlet, key, own, about] = menu.mock.lastCall ?? [];
+      return { outlet, key, about, own: own?.map((item) => item.id) };
+    };
+
+    // Nothing is asked of the host until a menu opens: a page that renders, with rows that read their facts, makes no menu.
+    expect(menu).not.toHaveBeenCalled();
+
+    // A connection that is connected: the facts of its cluster (the version without its build), and the page's items in the order they always had, then the contributor's.
+    const north = openMenu('north');
+    expect(north).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+    expect(menu).toHaveBeenCalledTimes(1);
+    expect(lastAsk()).toEqual({
+      outlet: { point: 'connection-actions', context: { state: 'connected', provider: 'aws', region: 'us-east-1', kubernetesVersion: 'v1.35.0', clusterCapabilities: ['argo', 'metrics'] } },
+      key: 'north',
+      about: 'north',
+      own: ['open', 'open-new', 'verbs', 'connect', 'check', 'disconnect', 'name', 'copy-name', 'remove-separator', 'remove'],
+    });
+
+    // One that was never connected: its state and the provider its labels state; its region label is a number, which is none. Its name (an email) is what its card says, so it is what a command chosen here says it was chosen for, and no fact.
+    expect(openMenu('ops@example.com').at(-1)).toBe('Tell the facts');
+    expect(lastAsk()).toEqual({ outlet: { point: 'connection-actions', context: { state: 'disconnected', provider: 'aws' } }, key: 'south', about: 'ops@example.com', own: expect.any(Array) as unknown });
+    expect(JSON.stringify(lastAsk().outlet)).not.toMatch(/example\.com|home\/me|\.kube|10\.1\.2\.3|planted-user|123456789012/);
+
+    // Two connections of one name: the card tells them apart and the question names the card; no fact is the name.
+    openMenu('prod · .kube/config');
+    expect(lastAsk()).toMatchObject({ outlet: { context: { state: 'disconnected' } }, key: 'a', about: 'prod · .kube/config' });
+    openMenu('prod · work/config');
+    expect(lastAsk()).toMatchObject({ key: 'b', about: 'prod · work/config' });
+    expect(JSON.stringify(menu.mock.calls.map(([outlet]) => outlet))).not.toContain('prod');
+
+    // A name that the host would not take whole is cut where it stops reading it.
+    openMenu('x'.repeat(300));
+    expect(lastAsk().about).toBe('x'.repeat(256));
+
+    // Every read of a connection's facts, by the cells and by the rows that say them to the menu, is asked of the runtime for the plugin the page is of.
+    expect(new Set(world.asked.map((read) => read.plugin))).toEqual(new Set(['kubernetes']));
   });
 });
 
