@@ -48,8 +48,10 @@ export function usePodTerminalMenu(origin: TerminalMenuOriginV1): TerminalMenuOu
     namespace,
     name: name ?? '',
   });
-  // Read once the session's Pod is current, as the Pod page does; not known is no fact. Hooks run before any return.
-  const capabilities = useCapabilities(PLUGIN_ID, supported ? connection : undefined, !!currentRecord);
+  // What the connection serves is a fact of the session's TAB (`pod-actions`) and of no other surface: the screen's own point has `kind` and `managedBy` and nothing of the connection, so the screen reads none of its facts. Read once the
+  // session's Pod is current, as the Pod page does; not known is no fact. Hooks run before any return.
+  const forTab = !!supported && surface === 'session-tab';
+  const capabilities = useCapabilities(PLUGIN_ID, forTab ? connection : undefined, forTab && !!currentRecord);
   if (!supported || !currentRecord) return;
   const extensionRoot = extensionRootOf?.(currentRecord);
   if (!extensionRoot) return;

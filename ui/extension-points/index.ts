@@ -82,6 +82,8 @@ const podFacts = {
     namespace: 'string',
     /** Its `metadata.uid`: the incarnation of the Pod the page, row or session is about. */
     uid: 'string',
+    /** Its `metadata.creationTimestamp`, as the API server says it: an RFC 3339 time (`2026-11-30T06:04:12Z`). Absent when the Pod says none, or one that is not an RFC 3339 time. */
+    createdAt: 'string',
     /** `status.phase`: Pending, Running, Succeeded, Failed or Unknown. Absent while the Pod has none. */
     phase: 'string',
     /** The word `kubectl get pods` prints in STATUS (`Running`, `CrashLoopBackOff`, `Init:0/1`, `Terminating`, ...), which is what the Pods list shows. A word kubectl adds later is a new value of this fact, not another fact. */
@@ -98,7 +100,7 @@ const podFacts = {
     serviceAccount: 'string',
     /** The names of the regular containers (`spec.containers`), in the spec's order: no init, ephemeral or debug container. */
     containers: 'list',
-    /** The sum of `restartCount` over the regular containers' statuses. Absent until every regular container has reported a count. */
+    /** The sum of `restartCount` over the regular containers (`spec.containers`), known only once EVERY one of them has a status that says its count: none reported, or only some, is not zero. Init containers (the sidecars among them) and ephemeral containers are never counted. */
     restarts: 'number',
     /** The Pod's own label KEYS, sorted. Never a value, except the ones below. A Pod with no labels has `[]`. */
     labelKeys: 'list',
@@ -116,12 +118,13 @@ const podFacts = {
     appManagedBy: 'string',
     /** The value of the Pod's own `extensions.omniview.dev/managed-by` label, as on the Deployment and terminal points. Never the Pod template's. */
     managedBy: 'string',
-    /** The value of the annotation `kubectl.kubernetes.io/default-container`: the container kubectl acts on when none is named. It is the ONLY annotation published: the others can hold a whole manifest (`last-applied-configuration`) or a secret. */
+    /** The value of the annotation `kubectl.kubernetes.io/default-container`: the container kubectl acts on when none is named. Published only when it is a container name (a DNS label of at most 63 characters) that is one of the Pod's regular containers (`containers`); any other text the annotation holds is no fact. It is the ONLY annotation published: the others can hold a whole manifest (`last-applied-configuration`) or a secret. */
     defaultContainer: 'string',
-    /** The notable API groups the Pod's connection serves, by short name, sorted (`argo`, `cert-manager`, `istio`, `metrics`: the connection fact `kubernetes.capabilities`). `[]` when the cluster serves none of them; absent while the connection's facts are not current. */
-    capabilities: 'list',
+    /** What the Pod's CLUSTER serves (nothing to do with the capabilities of a container's `securityContext`): the notable API groups it has installed and answering, by short name, sorted. The names are those of `clusterCapabilityNames` below, and the value is the connection fact `kubernetes.capabilities`. `[]` when the cluster serves none of them; absent while the connection's facts are not current. A new name is a new VALUE of this fact, not another fact: a contributor must ignore the names it does not know. A menu on a row of the Pods list takes what the connection has said when the menu opens, so a late arrival shows on the next opening. */
+    clusterCapabilities: 'list',
   },
   optional: [
+    'createdAt',
     'phase',
     'status',
     'node',
@@ -140,9 +143,32 @@ const podFacts = {
     'appManagedBy',
     'managedBy',
     'defaultContainer',
-    'capabilities',
+    'clusterCapabilities',
   ],
 } as const;
+
+/**
+ * The names the fact `clusterCapabilities` can hold: the short name of each notable API group a cluster may serve, sorted. They are fifteen, the table of the plugin's backend (`capabilityGroups` in
+ * `pkg/plugin/resource/connection_capabilities.go`), and a test of this package holds the two lists equal. A new name is a new VALUE of the fact and not another fact, and arrives with a minor version of this package: a contributor
+ * must ignore the names it does not know.
+ */
+export const clusterCapabilityNames = [
+  'argo',
+  'cert-manager',
+  'crossplane',
+  'external-secrets',
+  'flux',
+  'gateway-api',
+  'istio',
+  'karpenter',
+  'keda',
+  'knative',
+  'kyverno',
+  'metrics',
+  'prometheus-operator',
+  'tekton',
+  'velero',
+] as const;
 
 /** A tab on the detail page of a Pod, after the owner's Overview. It is placed only for the Pod the page shows, once that Pod is read, current and in the connection the page names (never while the page loads, refreshes, has failed or shows a retained Pod), and `uid` is the page's scope key. Facts: see `podFacts` above. */
 export const podTabs = definePoint(
@@ -152,7 +178,7 @@ export const podTabs = definePoint(
   { label: 'Pod detail tabs', placement: 'detail-tab' },
 );
 
-/** The menu of one Pod, with that Pod's facts (see `podFacts` above): the ⋯ menu in the header of its detail page, the context menu of its row in the Pods list and the context menu of the tab of its shell session. A row has the facts of its own Pod and nothing of the list. The menu inside the terminal screen is `terminalActions`, which has its own facts. */
+/** The menu of one Pod, with that Pod's facts (see `podFacts` above): the ⋯ menu in the header of its detail page, the context menu of its row in the Pods list and the context menu of the tab of its shell session. A row has the facts of its own Pod and nothing of the list. The menu inside the terminal screen is `terminalActions`, which has its own facts: an action that belongs on a Pod everywhere is two offers, one bound to each point. */
 export const podActions = definePoint(
   'kubernetes',
   'pod-actions',
@@ -160,7 +186,7 @@ export const podActions = definePoint(
   { label: 'Pod actions', placement: 'context-menu' },
 );
 
-/** A card in the Overview of a Pod, after the owner's sections. A section protocol cannot have optional facts, so the Overview is placed only for a Pod that has a phase, and publishes only `name`, `namespace`, `uid`, `phase` and `status` (as `podFacts` above describes them). For anything else, bind a tab or a menu. */
+/** A card in the Overview of a Pod, after the owner's sections. A section protocol cannot have optional facts, so the Overview is placed only for a Pod that has a phase, and publishes only `name`, `namespace`, `uid`, `phase` and `status` (as `podFacts` above describes them). For anything else, bind a tab or a menu. A card is the widest passive channel: the card of EVERY installed contributor runs on every view of a Pod's page, with those five facts and with no click, which is why it has no more. */
 export const podOverview = definePoint(
   'kubernetes',
   'pod-overview',

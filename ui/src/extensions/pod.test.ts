@@ -18,6 +18,7 @@ const whole = {
   kind: 'Pod',
   metadata: {
     ...identity,
+    creationTimestamp: '2026-11-30T06:04:12Z',
     labels: {
       'app.kubernetes.io/name': 'api',
       'app.kubernetes.io/instance': 'guestbook',
@@ -73,6 +74,7 @@ describe('podFacts', () => {
       name: identity.name,
       namespace: 'shop',
       uid: 'uid-1',
+      createdAt: '2026-11-30T06:04:12Z',
       phase: 'Running',
       status: 'Running',
       node: 'node-a',
@@ -100,7 +102,7 @@ describe('podFacts', () => {
       appManagedBy: 'Helm',
       managedBy: 'operator',
       defaultContainer: 'web',
-      capabilities: ['argo', 'metrics'],
+      clusterCapabilities: ['argo', 'metrics'],
     });
     // The values of every other label, every other annotation, the environment and the images are never in a fact.
     expect(JSON.stringify(published)).not.toContain(SECRET);
@@ -207,7 +209,7 @@ describe('podFacts', () => {
     expect(facts({ metadata: identity })).toEqual({ ...identity, labelKeys: [] });
   });
 
-  it('has the status word of kubectl, not the phase, and a restart count only when every container has said its own', () => {
+  it('has the status word of kubectl, not the phase', () => {
     const crashing = facts(
       changed('status', {
         containerStatuses: [
@@ -221,21 +223,104 @@ describe('podFacts', () => {
       'CrashLoopBackOff',
       7,
     ]);
-    const unreported = facts(
-      changed('status', {
-        containerStatuses: [{ name: 'web', state: { running: {} } }],
-      }),
-    );
-    expect(unreported).not.toHaveProperty('restarts');
-    // A count that is not a whole number of at least zero is not a count.
-    for (const restartCount of [-1, 1.5, 2 ** 53]) {
-      const odd = facts(
-        changed('status', {
-          containerStatuses: [{ name: 'web', restartCount, state: { running: {} } }],
-        }),
-      );
+  });
+
+  it('has a restart count only once EVERY regular container of the spec has said its own: none, or some, is not zero', () => {
+    const restarts = (containerStatuses: unknown) =>
+      facts(changed('status', { containerStatuses }));
+    const said = (name: string, restartCount?: number) => ({ name, restartCount });
+    // The whole spec has reported: the sum, a zero included, in whatever order the cluster lists the statuses.
+    expect(restarts([said('web', 0), said('sidecar', 0)])?.restarts).toBe(0);
+    expect(restarts([said('web', 2), said('sidecar', 1)])?.restarts).toBe(3);
+    expect(restarts([said('sidecar', 1), said('web', 2)])?.restarts).toBe(3);
+    // Nobody has reported (no list, an empty one) or only one of the two has: the Pod has not said it never restarted, so `restarts equals 0` must not match it.
+    for (const statuses of [undefined, [], [said('web', 0)], [said('sidecar', 0)]]) {
+      expect(restarts(statuses), JSON.stringify(statuses)).not.toHaveProperty('restarts');
+    }
+    // A status of a container the spec does not list covers none of its own: two statuses are not two containers.
+    expect(restarts([said('web', 0), said('other', 0)])).not.toHaveProperty('restarts');
+    // A count that is not a whole number of at least zero is not a count, and the others' do not make it good.
+    for (const restartCount of [-1, 1.5, 2 ** 53, undefined]) {
+      const odd = restarts([said('web', restartCount), said('sidecar', 5)]);
       expect(odd, String(restartCount)).not.toHaveProperty('restarts');
     }
+    // A Pod that lists no regular container has no count to sum.
+    expect(facts(changed('spec', { containers: [] }))).not.toHaveProperty('restarts');
+  });
+
+  it('never counts the restarts of an init container, a sidecar or an ephemeral container, and a status under another list covers no regular container', () => {
+    const counted = facts({
+      ...whole,
+      spec: {
+        ...whole.spec,
+        initContainers: [{ name: 'migrate' }, { name: 'proxy', restartPolicy: 'Always' }],
+      },
+      status: {
+        ...whole.status,
+        initContainerStatuses: [
+          { name: 'migrate', restartCount: 4 },
+          { name: 'proxy', restartCount: 9 },
+        ],
+        ephemeralContainerStatuses: [{ name: 'debugger', restartCount: 6 }],
+      },
+    });
+    expect(counted?.restarts).toBe(3);
+    // A regular container whose status is not under `containerStatuses` has not reported there.
+    const elsewhere = facts({
+      ...whole,
+      status: {
+        ...whole.status,
+        containerStatuses: [{ name: 'web', restartCount: 0 }],
+        initContainerStatuses: [{ name: 'sidecar', restartCount: 0 }],
+      },
+    });
+    expect(elsewhere).not.toHaveProperty('restarts');
+  });
+
+  it('publishes the default container only when the annotation is a container name the Pod has: a DNS label of at most 63 characters that is one of its regular containers', () => {
+    const annotated = (value: string, containers: readonly string[] = ['web', 'sidecar']) =>
+      facts({
+        ...whole,
+        metadata: {
+          ...whole.metadata,
+          annotations: { 'kubectl.kubernetes.io/default-container': value },
+        },
+        spec: { ...whole.spec, containers: containers.map((name) => ({ name })) },
+      });
+    expect(annotated('web')?.defaultContainer).toBe('web');
+    expect(annotated('sidecar')?.defaultContainer).toBe('sidecar');
+    // Not one of the Pod's regular containers (another name, an init container's, a name that only looks like one).
+    for (const odd of ['other', 'migrate', 'WEB', 'we b', 'web\n', ' web', 'web ', '-web', 'web-', 'we_b', '']) {
+      expect(annotated(odd), JSON.stringify(odd)).not.toHaveProperty('defaultContainer');
+    }
+    // Text that is no name is never published, whatever its length: the 4,096 units the host takes of a string are no licence to publish a manifest or a secret, not even one a container is "named" after.
+    for (const text of ['hunter2 never published', `{"data":"${SECRET}"}`, 'x'.repeat(64), 'x'.repeat(4096), 'x'.repeat(4097)]) {
+      expect(annotated(text, [text, 'web']), text.slice(0, 12)).not.toHaveProperty('defaultContainer');
+    }
+    // 63 characters is the longest a name can be, and a container may have it.
+    expect(annotated('x'.repeat(63), ['x'.repeat(63)])?.defaultContainer).toBe('x'.repeat(63));
+    // A Pod with no such annotation says nothing of one.
+    expect(facts(changed('metadata', { annotations: undefined }))).not.toHaveProperty('defaultContainer');
+  });
+
+  it('has the time the Pod was created, as the API server says it, and none that is not an RFC 3339 time', () => {
+    expect(facts(whole)?.createdAt).toBe('2026-11-30T06:04:12Z');
+    for (const stamp of ['2026-11-30T06:04:12.123456Z', '2026-11-30T06:04:12+02:00', '2026-11-30T06:04:12-05:30']) {
+      expect(facts(changed('metadata', { creationTimestamp: stamp }))?.createdAt, stamp).toBe(stamp);
+    }
+    for (const stamp of [undefined, '', 'yesterday', '2026-11-30', '2026-11-30 06:04:12', '2026-11-30T06:04:12', '2026-13-30T06:04:12Z', '2026-11-30T06:04:12Z ', 'x'.repeat(4097)]) {
+      expect(facts(changed('metadata', { creationTimestamp: stamp })), String(stamp)).not.toHaveProperty('createdAt');
+    }
+  });
+
+  it('publishes a text whole or not at all: 4,096 units are published and 4,097 are not, and a Pod whose own name is past the bound has no facts', () => {
+    const units = (length: number) => 'x'.repeat(length);
+    expect(facts(changed('spec', { serviceAccountName: units(4096) }))?.serviceAccount).toHaveLength(4096);
+    expect(facts(changed('spec', { serviceAccountName: units(4097) }))).not.toHaveProperty('serviceAccount');
+    expect(facts(changed('spec', { nodeName: units(4097) }))).not.toHaveProperty('node');
+    expect(facts(changed('metadata', { labels: { 'app.kubernetes.io/name': units(4097) } }))).not.toHaveProperty('appName');
+    expect(facts(changed('metadata', { name: units(4096) }))?.name).toHaveLength(4096);
+    expect(facts(changed('metadata', { name: units(4097) }))).toBeUndefined();
   });
 
   it('has no facts for a Pod that cannot say who it is: a name, a namespace and a uid, all text', () => {
@@ -245,12 +330,14 @@ describe('podFacts', () => {
     }
   });
 
-  it('has the connection capabilities when they are known, `[]` when the cluster serves none of them, and none when they are not known', () => {
-    expect(facts(whole, ['argo'])?.capabilities).toEqual(['argo']);
-    expect(facts(whole, [])?.capabilities).toEqual([]);
-    expect(facts(whole, undefined)).not.toHaveProperty('capabilities');
+  it('has the cluster capabilities when they are known, `[]` when the cluster serves none of them, and none when they are not known', () => {
+    expect(facts(whole, ['argo'])?.clusterCapabilities).toEqual(['argo']);
+    expect(facts(whole, [])?.clusterCapabilities).toEqual([]);
+    expect(facts(whole, undefined)).not.toHaveProperty('clusterCapabilities');
     const tooMany = Array.from({ length: 65 }, (_, index) => `g${index}`);
-    expect(facts(whole, tooMany)).not.toHaveProperty('capabilities');
+    expect(facts(whole, tooMany)).not.toHaveProperty('clusterCapabilities');
+    // The fact is the cluster's: no fact of a Pod is called `capabilities`, which a Pod's `securityContext` has.
+    expect(facts(whole, ['argo'])).not.toHaveProperty('capabilities');
   });
 });
 

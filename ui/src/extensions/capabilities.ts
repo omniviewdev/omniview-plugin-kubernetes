@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 
 import { readFact, type MetadataRead } from '../overview/facts';
 
-// What the plugin knows of a CONNECTION that the facts of its Pod points publish: the notable API groups it serves (`kubernetes.capabilities`, `pkg/plugin/resource/connection_metadata.go`). It is the one fact of
+// What the plugin knows of a CONNECTION that the facts of its Pod points publish, as `clusterCapabilities`: the notable API groups it serves (`kubernetes.capabilities`, `pkg/plugin/resource/connection_metadata.go`). It is the one fact of
 // the Pod points that is not the Pod's, and it arrives on its own schedule: a connection's facts are read after the connection starts, may be stale after it stops, and may not be readable at all. So it has the
 // host's three states and never more: KNOWN (a list: the groups the cluster serves, which is `[]` when it serves none of the notable ones), or NOT KNOWN (no list: the facts are on their way, are the last ones read and
 // not known to still hold, or cannot be read), which the Pod points leave out, so that no condition on it can match. Never `[]` made up from not knowing.
@@ -62,6 +62,7 @@ export function useCapabilities(
 
 // A row's menu is made when it opens, outside React, from the row alone, and the connection's capabilities are not in a row. The page that reads the connection says them here for the life of the page, by connection: one
 // holder for each mounted page (two tabs of one connection hold the same answer, and one that closes takes only its own).
+// A row's menu takes what the page has said when the menu opens: capabilities that arrive later show in the next menu that opens.
 type Holder = { readonly value: readonly string[] | undefined };
 const holders = new Map<string, Set<Holder>>();
 

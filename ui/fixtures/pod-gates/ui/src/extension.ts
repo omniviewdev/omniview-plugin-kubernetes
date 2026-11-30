@@ -12,16 +12,16 @@ const calm = defineMenuOffer(podActions.protocol, {
   targets: [{ point: podActions, when: [{ field: 'restarts', equals: 0 }] }],
   action: { kind: 'info' },
 });
-// What an Argo plugin would ask: the cluster serves Argo's API group (`capabilities`, which is the connection's and not the Pod's, and which a row's menu is given too), and the Pod carries the recommended `instance` label
+// What an Argo plugin would ask: the cluster serves Argo's API group (`clusterCapabilities`, which is the cluster's and not the Pod's, and which a row's menu is given too), and the Pod carries the recommended `instance` label
 // (whose value, the Application's name, it is then given).
 const argo = defineMenuOffer(podActions.protocol, {
   label: 'Argo application',
-  requests: ['appInstance', 'labelKeys', 'capabilities'],
+  requests: ['appInstance', 'labelKeys', 'clusterCapabilities'],
   targets: [
     {
       point: podActions,
       when: [
-        { field: 'capabilities', includes: 'argo' },
+        { field: 'clusterCapabilities', includes: 'argo' },
         { field: 'labelKeys', includes: 'app.kubernetes.io/instance' },
       ],
     },

@@ -118,7 +118,7 @@ function source(record: runtime.HostRecord | undefined, retained?: runtime.HostR
 }
 beforeEach(() => {
   open.mockReset().mockResolvedValue(undefined);
-  // What the connection serves is not known here: the Pod facts have no capabilities.
+  // What the connection serves is not known here: the Pod facts have no `clusterCapabilities`.
   vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
     supported: false,
     transportAvailable: false,
@@ -204,6 +204,35 @@ describe('Kubernetes session menu: the hit native shell, not the foreground page
       rerender(tab);
       expect(result.current).toBeUndefined();
     }
+  });
+
+  it('tells the contributors of the session tab what the connection serves once that is known, and the screen\'s own menu reads nothing of the connection', () => {
+    const current = pod();
+    observed.add(current);
+    vi.mocked(useKindObject).mockReturnValue(source(current));
+    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+      supported: true,
+      transportAvailable: true,
+      isLoading: false,
+      error: undefined,
+      snapshot: {
+        active: true,
+        refreshing: false,
+        entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } },
+      },
+      refresh: vi.fn(),
+    } as never);
+    const { result, rerender } = renderHook(usePodTerminalMenu, {
+      initialProps: { ...origin(), surface: 'session-tab' as const },
+    });
+    expect(result.current?.outlet.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith(
+      expect.objectContaining({ connectionID: 'west', enabled: true }),
+    );
+    // The screen's menu has its own facts (`kind`, `managedBy`) and none of them is the connection's: it reads none of the connection's.
+    rerender(origin());
+    expect(result.current?.outlet.context).toEqual({ kind: 'Pod', managedBy: 'operator' });
+    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
   });
 
   it('does not start a Pod read for another page, an absent selector, or an ambiguous envelope', () => {

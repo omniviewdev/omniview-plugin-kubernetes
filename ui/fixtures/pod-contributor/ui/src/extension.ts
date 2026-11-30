@@ -40,7 +40,8 @@ const facts = defineViewOffer(podTabs.protocol, {
     'appManagedBy',
     'managedBy',
     'defaultContainer',
-    'capabilities',
+    'clusterCapabilities',
+    'createdAt',
   ],
   targets: [podTabs],
 });

@@ -752,7 +752,7 @@ packages:
       react-dom: ^19.3.1
 
   '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz':
-    resolution: {integrity: sha512-0eESuelkVFyKc7tC0xm4ukVta8hEsV66dAek6DrBOH30JvH7BlgDZNT1W8hamrd0ZF3M3ovizjHJ1Rs9mx967g==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
+    resolution: {integrity: sha512-mPVWgXdYzooGcKYlv0+B7K2DX08+ryer3XIhSYNLTl8D7UTA0KM5jvJQrRCBahG39qo4EFaE4S4SLRz6U3rB6A==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
     version: 1.1.0
     peerDependencies:
       '@omniviewdev/runtime': 0.7.4

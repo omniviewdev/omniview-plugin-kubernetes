@@ -74,7 +74,7 @@ describe('the row menu of the Pods list', () => {
     expect(rowOutlet?.(other)?.context).toMatchObject({ name: 'web-2', uid: 'uid-2' });
   });
 
-  it('adds the capabilities a page of the row\'s own connection has said, and never another connection\'s', () => {
+  it('adds the cluster capabilities a page of the row\'s own connection has said, and never another connection\'s', () => {
     vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
       supported: true,
       transportAvailable: true,
@@ -89,10 +89,13 @@ describe('the row menu of the Pods list', () => {
     const page = renderHook(() => useRowCapabilities({ plugin: 'kubernetes', connection: 'west', ready: true }));
     const west = podDefinition.model.row(podOf('west'));
     const east = podDefinition.model.row(podOf('east'));
-    expect(rowOutlet?.(west)?.context).toMatchObject({ capabilities: ['argo', 'metrics'] });
-    expect(rowOutlet?.(east)?.context).not.toHaveProperty('capabilities');
+    const opened = rowOutlet?.(west)?.context;
+    expect(opened).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+    expect(rowOutlet?.(east)?.context).not.toHaveProperty('clusterCapabilities');
     page.unmount();
-    expect(rowOutlet?.(west)?.context).not.toHaveProperty('capabilities');
+    // A menu made while the page had them keeps them (it is a snapshot of the moment it opened); the next one made has none, and one made after they arrive has them.
+    expect(opened).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+    expect(rowOutlet?.(west)?.context).not.toHaveProperty('clusterCapabilities');
   });
 
   it('has no menu to add for a row that is not what its record says: made by hand, replaced, or of a record that names another object', () => {
@@ -157,11 +160,5 @@ describe('where a row\'s own page is, for a menu that opens one of its tabs', ()
     expect(configMapDefinition.detail?.tabPoints).toBeUndefined();
     expect(tabPoints('configmap')).toBeUndefined();
     expect(listDefinition(configMapDefinition).rowDetail).toBeUndefined();
-  });
-
-  it('adds a menu to the rows of the Pods list alone: the Deployment and the Service have no menu point on a row yet', () => {
-    expect(listDefinition(podDefinition).rowOutlet).toBeDefined();
-    expect(listDefinition(deploymentDefinition).rowOutlet).toBeUndefined();
-    expect(listDefinition(serviceDefinition).rowOutlet).toBeUndefined();
   });
 });

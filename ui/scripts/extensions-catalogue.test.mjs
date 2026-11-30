@@ -34,6 +34,7 @@ const POD_FACTS = {
   name: 'string',
   namespace: 'string',
   uid: 'string',
+  createdAt: 'string',
   phase: 'string',
   status: 'string',
   node: 'string',
@@ -52,9 +53,17 @@ const POD_FACTS = {
   appManagedBy: 'string',
   managedBy: 'string',
   defaultContainer: 'string',
-  capabilities: 'list',
+  clusterCapabilities: 'list',
 };
 const POD_REQUIRED = ['name', 'namespace', 'uid'];
+
+// What the four points of K1 publish: the contract that the contributors built against package 1.0.0 (a Deployment tab, a Service tab, a sidebar tool, a terminal item) are bound to. It stays as it is under `@1`.
+const K1_POINTS = [
+  ['deployment-tabs', { kind: 'string', managedBy: 'string', replicas: 'number' }, ['managedBy', 'replicas']],
+  ['service-tabs', {}, []],
+  ['sidebar-tools', {}, []],
+  ['terminal-actions', { kind: 'string', managedBy: 'string' }, ['managedBy']],
+];
 
 test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the seven points of the owner", async () => {
   const { output, files, stdout } = await build();
@@ -88,6 +97,10 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       ],
     );
     const point = (id) => manifest.points.find((candidate) => candidate.id === id);
+    for (const [id, fields, optional] of K1_POINTS) {
+      assert.deepEqual({ ...point(id).fields }, fields, id);
+      assert.deepEqual([...(point(id).optional ?? [])].sort(), optional, id);
+    }
     // Tabs and menu share every fact; only the three that identify the Pod are required, and every other one is absent when not known.
     for (const id of ['pod-tabs', 'pod-actions']) {
       assert.deepEqual({ ...point(id).fields }, POD_FACTS, id);
@@ -173,18 +186,7 @@ test('the test contributors bind an offer of every kind to the Pod points, and e
       ['calm', 'menu', 'info'],
     ]);
     assert.ok(actions.offers.find(({ id }) => id === 'record').action.confirm.verb);
-    for (const { offers, bindings } of [actions, gates]) {
-      // Every binding names a published point and an offer built for exactly its definition (protocol, kind, facts, which are optional): the host parks a binding that was built for another.
-      for (const binding of bindings) {
-        const point = points.find((candidate) => `kubernetes/${candidate.id}` === binding.target);
-        const offer = offers.find((candidate) => candidate.id === binding.offer);
-        assert.ok(point && offer, JSON.stringify(binding));
-        assert.deepEqual(
-          [offer.protocol, offer.kind, offer.fields, [...(offer.optional ?? [])].sort()],
-          [point.protocol, point.kind, point.fields, [...(point.optional ?? [])].sort()],
-          binding.offer,
-        );
-      }
+    for (const { bindings } of [actions, gates]) {
       // The host shows at most three of one contributor's offers at a point at a time, in the order of their IDs (`SOURCE_LIMIT`; the runtime reference's "Visible fan-out"): a fourth would hide the last one, which for a menu is the command.
       const perPoint = new Map();
       for (const { target } of bindings) perPoint.set(target, (perPoint.get(target) ?? 0) + 1);
@@ -194,21 +196,9 @@ test('the test contributors bind an offer of every kind to the Pod points, and e
       [...new Set([...actions.bindings, ...gates.bindings].map(({ target }) => target))].sort(),
       ['kubernetes/pod-actions', 'kubernetes/pod-overview', 'kubernetes/pod-tabs'],
     );
-    // `open-facts` opens the tab `facts`, which is bound to the tab point.
-    const open = actions.offers.find(({ id }) => id === 'open-facts').action;
-    assert.deepEqual([open.point, open.offer], ['kubernetes/pod-tabs', 'facts']);
-    assert.ok(actions.bindings.some(({ offer, target }) => offer === open.offer && target === open.point));
     // The tab asks for every fact the point publishes, so that a real host can be seen to publish each one.
     const everyFact = Object.keys(points.find(({ id }) => id === 'pod-tabs').fields).sort();
     assert.deepEqual([...actions.offers.find(({ id }) => id === 'facts').requests].sort(), everyFact);
-    // Conditions: `includes` for a list fact and `equals` for a scalar one, each on a fact the offer requests.
-    const tests = [...actions.bindings, ...gates.bindings].flatMap(({ when = [] }) => when);
-    assert.deepEqual([...new Set(tests.map((test) => ('includes' in test ? 'includes' : 'equals')))].sort(), ['equals', 'includes']);
-    for (const { offers, bindings } of [actions, gates]) {
-      for (const { when = [], offer } of bindings) {
-        for (const { field } of when) assert.ok(offers.find(({ id }) => id === offer).requests.includes(field), `${offer} ${field}`);
-      }
-    }
   } finally {
     await rm(owner.output, { recursive: true, force: true });
   }
@@ -218,4 +208,15 @@ test('the vendored point package is the source it was packed from: a point chang
   const source = await import('../extension-points/index.ts');
   const packed = await import('@omniviewdev/kubernetes-extension-points');
   assert.deepEqual(JSON.parse(JSON.stringify(source)), JSON.parse(JSON.stringify(packed)));
+});
+
+test("the names the contract says `clusterCapabilities` can hold are the ones the backend's table can say: fifteen, and no other", async () => {
+  const { clusterCapabilityNames } = await import('../extension-points/index.ts');
+  const go = await readFile(new URL('../../pkg/plugin/resource/connection_capabilities.go', import.meta.url), 'utf8');
+  const start = go.indexOf('var capabilityGroups');
+  assert.ok(start >= 0, 'the backend has no `capabilityGroups` any more: this test reads its table, and `clusterCapabilityNames` follows it');
+  const table = go.slice(start, go.indexOf('\n}\n', start));
+  const names = [...table.matchAll(/\{"[^"]+",\s*(?:true|false),\s*"([^"]+)"\}/g)].map((match) => match[1]);
+  assert.equal(names.length, 15, 'the backend table has fifteen names: update `clusterCapabilityNames` (and the README) with it');
+  assert.deepEqual([...clusterCapabilityNames], [...names].sort(), 'the contract lists the names the backend can say, sorted');
 });

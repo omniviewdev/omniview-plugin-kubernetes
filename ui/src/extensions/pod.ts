@@ -7,7 +7,7 @@ import {
 } from '@omniviewdev/runtime/ui/extensions/v1';
 
 import type { DetailView } from '../contract/v1';
-import { podIP, podNode, podRestarts } from '../kinds/pods/fields';
+import { podIP, podNode } from '../kinds/pods/fields';
 import { podStatusWord } from '../kinds/pods/status';
 import { podDetail, type PodDetail } from '../pod/data/object';
 
@@ -21,7 +21,8 @@ import { MANAGED_BY_LABEL, type LocatedObject } from './object';
 //   - a fact that is not known is ABSENT: no `''`, no `0`, no `[]` made up (a condition on it never matches), and a Pod without its identity (name, namespace, uid) has no facts at all;
 //   - a text or a list is published whole or not at all, within the host's bounds: never cut to fit;
 //   - labels: the sorted KEYS, and the values of the six recommended `app.kubernetes.io/*` labels and of the one label that names an extension as the Pod's manager. No other value;
-//   - annotations: ONE, `kubectl.kubernetes.io/default-container`, because it names a container, which kubectl itself acts on, and because the others are unbounded and can hold a whole manifest or a secret;
+//   - annotations: ONE, `kubectl.kubernetes.io/default-container`, because it names a container, which kubectl itself acts on, and because the others are unbounded and can hold a whole manifest or a secret; and only when it IS a container name (a DNS label of at most 63) that is one of the Pod's regular containers, so no other text of the annotation is ever published;
+//   - `restarts` is known only once EVERY regular container of the spec has said its count: none reported, or only some, is not zero. Init containers, the sidecars among them, and ephemeral containers are never counted;
 //   - never the environment, the spec, the status, a volume, an image or a secret.
 
 /** The facts of the Pod tabs and of the Pod menus: the same, as the point package declares them. */
@@ -66,6 +67,53 @@ function count(value: number | undefined): number | undefined {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
+/** A container name as the API server holds it: a DNS label of at most 63 characters (RFC 1123). */
+const CONTAINER_NAME = /^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
+
+/** An RFC 3339 time (`2026-11-30T06:04:12Z`), which is how the API server writes `metadata.creationTimestamp`. */
+const RFC_3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** A fact that is a time: the text the Pod says when it is an RFC 3339 time of a real date, else nothing. */
+function timestamp(value: string | undefined): string | undefined {
+  return value !== undefined && RFC_3339.test(value) && Number.isFinite(Date.parse(value))
+    ? value
+    : undefined;
+}
+
+/**
+ * The restarts of the regular containers, known only once EVERY container of `spec.containers` has a status that says its count (a status belongs to its container by name): the sum is then the Pod's. A Pod that has reported
+ * none, or only some, has not said it has none: the fact is absent, so a condition on it never matches (`restarts` equals 0 is a Pod whose every container says 0). Init containers (the sidecars among them, which restart
+ * under their own policy) and ephemeral containers are never counted: only `containerStatuses` is read.
+ */
+function restartsOf(pod: PodDetail): number | undefined {
+  const containers = pod.spec.containers;
+  if (containers === undefined || containers.length === 0) {
+    return undefined;
+  }
+
+  const reported = new Map(
+    pod.status.containerStatuses?.map((status) => [status.name, status.restartCount] as const),
+  );
+  let total = 0;
+  for (const { name } of containers) {
+    const restarts = count(reported.get(name));
+    if (restarts === undefined) {
+      return undefined;
+    }
+
+    total += restarts;
+  }
+
+  return count(total);
+}
+
+/** The container `kubectl.kubernetes.io/default-container` names, when it is a container name (a DNS label of at most 63) and one of the Pod's regular containers; any other text the annotation holds is no fact. */
+function defaultContainerOf(pod: PodDetail): string | undefined {
+  const named: string | undefined = pod.metadata.annotations[DEFAULT_CONTAINER_ANNOTATION];
+  const regular = pod.spec.containers?.some((container) => container.name === named) === true;
+  return named !== undefined && CONTAINER_NAME.test(named) && regular ? named : undefined;
+}
+
 /** The members that have a value. An absent fact is a missing key, never an `undefined` (the host refuses the one and keeps the other). */
 function defined<T extends Record<string, unknown>>(
   facts: T,
@@ -76,14 +124,14 @@ function defined<T extends Record<string, unknown>>(
 }
 
 /**
- * The facts of a Pod, or undefined when it has no identity to publish (a name, a namespace and a uid, all text). `capabilities` is what the Pod's connection serves, when that is known
+ * The facts of a Pod, or undefined when it has no identity to publish (a name, a namespace and a uid, all text). `capabilities` (published as `clusterCapabilities`) is what the Pod's connection serves, when that is known
  * (`capabilities.ts`): not known is absent, and so is a connection with none to say it.
  */
 export function podFacts(
   pod: PodDetail,
   capabilities: readonly string[] | undefined,
 ): PodFacts | undefined {
-  const { labels, annotations, ownerReferences } = pod.metadata;
+  const { labels, ownerReferences } = pod.metadata;
   const name = text(pod.metadata.name);
   const namespace = text(pod.metadata.namespace);
   const uid = text(pod.metadata.uid);
@@ -102,6 +150,7 @@ export function podFacts(
     namespace,
     uid,
     ...defined({
+      createdAt: timestamp(pod.metadata.creationTimestamp),
       phase: text(pod.status.phase),
       status: text(podStatusWord(pod)),
       node: text(podNode(pod)),
@@ -110,7 +159,7 @@ export function podFacts(
       ownerName: owned ? ownerName : undefined,
       serviceAccount: text(pod.spec.serviceAccountName),
       containers: list(pod.spec.containers?.map((container) => container.name)),
-      restarts: count(podRestarts(pod)),
+      restarts: restartsOf(pod),
       labelKeys: list(Object.keys(labels).sort()),
       appName: value(APP_LABELS.appName),
       appInstance: value(APP_LABELS.appInstance),
@@ -119,8 +168,8 @@ export function podFacts(
       appPartOf: value(APP_LABELS.appPartOf),
       appManagedBy: value(APP_LABELS.appManagedBy),
       managedBy: value(MANAGED_BY_LABEL),
-      defaultContainer: text(annotations[DEFAULT_CONTAINER_ANNOTATION]),
-      capabilities: list(capabilities),
+      defaultContainer: defaultContainerOf(pod),
+      clusterCapabilities: list(capabilities),
     }),
   };
 }

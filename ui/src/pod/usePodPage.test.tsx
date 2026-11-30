@@ -528,7 +528,7 @@ describe('usePodPage: the three Pod points', () => {
     const record = located();
     usePod.mockReturnValue(readOf(record));
     const facts = () => shownBy(active)?.tabOutlet?.context;
-    expect(facts()).not.toHaveProperty('capabilities');
+    expect(facts()).not.toHaveProperty('clusterCapabilities');
     // The connection's facts are read for a Pod that is on screen and read, and not while the page is still loading it.
     expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: active.connection, enabled: true });
     usePod.mockReturnValue(readOf(record, { state: { kind: 'loading' } }));
@@ -543,7 +543,7 @@ describe('usePodPage: the three Pod points', () => {
       snapshot: { active: true, refreshing: false, entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } } },
       refresh: vi.fn(),
     } as never);
-    expect(facts()).toMatchObject({ capabilities: ['argo', 'metrics'] });
+    expect(facts()).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
   });
 
   it('places nothing while the page is refreshing, has failed, shows a retained Pod, or is not the located Pod of the plugin\'s own connection', () => {
