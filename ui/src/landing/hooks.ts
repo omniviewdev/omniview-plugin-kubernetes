@@ -1,4 +1,4 @@
-import { useMenu, type MenuItem } from '@omniviewdev/kit';
+import { useMenu, type EmptyStateProps, type MenuItem, type PageHeaderCommands } from '@omniviewdev/kit';
 import { useCallback, useState } from 'react';
 
 import type { ConnectionOpenOptionsV1, ConnectionOpenResultV1, ConnectionVerbResultV1, ConnectionsHostV1, CustomPageContextV1 } from '../contract/v1';
@@ -20,6 +20,18 @@ export function useRefresh(connections: ConnectionsHostV1): { readonly refreshin
     });
   };
   return { refreshing, refresh };
+}
+
+/**
+ * The window's Settings on this plugin's own page (`context.settings.open`, LH1), as the mock draws it twice: the page header's secondary command `Kubernetes settings` and the empty state's action `Open Kubernetes settings`, with one glyph. A host that predates `settings` gives the page
+ * none (a plugin tests for it, as for every member that came after the first), and then there is nothing to open: the page draws neither control.
+ */
+export function settingsCommands(settings: CustomPageContextV1['settings']): Pick<PageHeaderCommands, 'secondary'> {
+  return settings === undefined ? {} : { secondary: [{ id: 'settings', label: 'Kubernetes settings', icon: 'sliders-horizontal', onSelect: () => { settings.open(); } }] };
+}
+
+export function settingsAction(settings: CustomPageContextV1['settings']): EmptyStateProps['action'] {
+  return settings === undefined ? undefined : { label: 'Open Kubernetes settings', icon: 'sliders-horizontal', onSelect: () => { settings.open(); } };
 }
 
 /** The verbs of `context.connections` that the menu offers: the host runs each, and asks the person first for the two that are destructive. */
@@ -60,12 +72,13 @@ export type ConnectionActions = {
   readonly dismiss: () => void;
 };
 
-/** The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it, the verbs on its connection, its name, and removing it. An item the host would refuse says why. */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void }): readonly MenuItem[] {
+/** The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), the verbs on its connection, its name, and removing it. An item the host would refuse says why. */
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   return [
     { kind: 'action', id: 'open', label: row.state === 'connected' ? 'Open' : 'Connect and open', icon: 'boxes', disabled: allowed.open, onSelect: () => { actions.open(row); } },
     { kind: 'action', id: 'open-new', label: 'Open in new tab', icon: 'copy', disabled: allowed.open, onSelect: () => { actions.open(row, { newTab: true }); } },
+    ...(actions.windows ? [{ kind: 'action', id: 'open-window', label: 'Open in new window', icon: 'external-link', disabled: allowed.open, onSelect: () => { actions.open(row, { newWindow: true }); } } satisfies MenuItem] : []),
     { kind: 'separator', id: 'verbs' },
     { kind: 'action', id: 'connect', label: 'Connect', icon: 'plug', disabled: allowed.connect, onSelect: () => { actions.run('connect', row); } },
     { kind: 'action', id: 'check', label: 'Check connection', icon: 'circle-check', disabled: allowed.check, onSelect: () => { actions.run('check', row); } },
@@ -84,7 +97,10 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
  * the page's own items, behind a separator, when the host gives the page `extensions`: it is asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`)
  * and the connection's name as its card says it, which is what a command chosen in the menu says it was chosen for.
  */
-export function useConnectionActions(connections: ConnectionsHostV1, rows: readonly ConnectionRow[], extensions: CustomPageContextV1['extensions']): ConnectionActions {
+export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage'>, rows: readonly ConnectionRow[]): ConnectionActions {
+  const { connections, extensions, openPage } = context;
+  // `newWindow` has no member of its own to test for: a host that takes it has `openPage` too, and one that predates both would open the connection in a tab and say nothing, so the item is offered only where `openPage` is.
+  const windows = openPage !== undefined;
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
   const dismiss = useCallback(() => {
     setAnswer(undefined);
@@ -115,7 +131,7 @@ export function useConnectionActions(connections: ConnectionsHostV1, rows: reado
       return undefined;
     }
 
-    const own = itemsOf(row, { open, run });
+    const own = itemsOf(row, { open, run, windows });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));

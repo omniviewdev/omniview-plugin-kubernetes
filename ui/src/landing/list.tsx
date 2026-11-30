@@ -20,7 +20,7 @@ import type { CustomPageContextV1 } from '../contract/v1';
 import { connectionCard, connectionColumns } from './collection';
 import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
-import { useConnectionActions, useRefresh } from './hooks';
+import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow } from './model';
 import { AnswerNotice } from './parts';
 import { paramsOf, placeOf } from './place';
@@ -68,11 +68,11 @@ function Facet({ label, all, empty, options, values, onChange }: FacetProps) {
 }
 
 export function ConnectionsList({ context }: { readonly context: CustomPageContextV1 }) {
-  const { connections, extensions, plugin, route, setParams } = context;
+  const { connections, plugin, route, setParams, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const rows = useMemo(() => rowsOf(view.connections), [view.connections]);
   const place = useMemo(() => placeOf(route.params), [route.params]);
-  const { menu, open, answer, dismiss } = useConnectionActions(connections, rows, extensions);
+  const { menu, open, answer, dismiss } = useConnectionActions(context, rows);
   const { refreshing, refresh } = useRefresh(connections);
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');
@@ -120,7 +120,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     label: 'Connections',
     header: (
       <>
-        <PageHeader title="Connections" commands={{ utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }} />
+        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       </>
     ),
