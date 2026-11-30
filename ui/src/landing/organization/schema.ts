@@ -11,9 +11,9 @@ import { isObject } from '../../kinds/object';
 //   when a write is made; the items that are not entries are still carried). Edits are field-level, idempotent operations on the fresh document; only `changeIn` may `swap` (`store.ts`; `recent.v1` keeps this rule too). Data of different size
 //   or churn gets its own key.
 //
-// WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour, environment) in their OWN key, `identities.v1` (not built): with 1,024 connections and modest tags and notes they measure 286 to 514 KiB, which the cap of this
-// document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns will be in `table.v1`, the import's marker in
-// `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
+// WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour; the environment will join them) in their OWN key, `identities.v1` (`identities.ts`, built: it keeps this rule): with 1,024 connections and modest tags and notes they measure 286 to
+// 514 KiB, which the cap of this document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns will be in `table.v1`, the import's
+// marker in `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
 //
 // READING is SHAPE, and WRITING is LIMITS. A value that comes out of the store is data of an unknown hand, so its shape is checked before anything draws it: a document of a later version, or one that is not the shape of this version,
 // is never interpreted and never written over (the pages show an empty organization, read-only, with one sentence). Nothing else is refused when it is read: not a count, a length or a size, so that a document that a later build, an
@@ -60,12 +60,27 @@ export type Read =
   | { readonly kind: 'document'; readonly items: readonly unknown[]; readonly carried: Readonly<Record<string, unknown>> }
   | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
 
+/** The same for a document whose `member` is a record by key and not a list: the record as it was, and every other member but its version as they were. */
+export type ReadRecord =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'document'; readonly entries: Readonly<Record<string, unknown>>; readonly carried: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
+
 /**
- * The document a stored value says, by its SHAPE. Nothing stored (`undefined`) is an empty document that may be written. An integer version after `version` is `newer` whatever else the document says (it is not interpreted). Anything
- * else that is not the shape of this version is `malformed`: no object (a stored `null` too), no `version`, a list under `member` that is there and is no list. No limit is read: a count, a length or a size past what a writer may write is
- * read as it is. A member this version does not know is carried.
+ * The document a stored value says, by its SHAPE, for a `member` that has the shape `shaped` says (`none` when it is not there). Nothing stored (`undefined`) is an empty document that may be written. An integer version after `version` is
+ * `newer` whatever else the document says (it is not interpreted). Anything else that is not the shape of this version is `malformed`: no object (a stored `null` too), no `version`, a member that is there and is not the shape. No limit is read: a
+ * count, a length or a size past what a writer may write is read as it is. A member this version does not know is carried.
  */
-export function readDocument(value: unknown, member: string, version: number): Read {
+function readShaped<Held>(
+  value: unknown,
+  member: string,
+  version: number,
+  none: Held,
+  shaped: (held: unknown) => held is Held,
+):
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'document'; readonly held: Held; readonly carried: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' } {
   if (value === undefined) {
     return { kind: 'empty' };
   }
@@ -74,12 +89,24 @@ export function readDocument(value: unknown, member: string, version: number): R
     return { kind: 'unreadable', why: 'malformed' };
   }
 
-  const { version: stored, [member]: items = [], ...carried } = value;
+  const { version: stored, [member]: held = none, ...carried } = value;
   if (typeof stored === 'number' && Number.isInteger(stored) && stored > version) {
     return { kind: 'unreadable', why: 'newer' };
   }
 
-  return stored === version && Array.isArray(items) ? { kind: 'document', items, carried } : { kind: 'unreadable', why: 'malformed' };
+  return stored === version && shaped(held) ? { kind: 'document', held, carried } : { kind: 'unreadable', why: 'malformed' };
+}
+
+/** The document a stored value says when its `member` is a list (`readShaped`): the list as it was, item by item. */
+export function readDocument(value: unknown, member: string, version: number): Read {
+  const read = readShaped<readonly unknown[]>(value, member, version, [], (held): held is readonly unknown[] => Array.isArray(held));
+  return read.kind === 'document' ? { kind: 'document', items: read.held, carried: read.carried } : read;
+}
+
+/** The document a stored value says when its `member` is a record by key (`readShaped`): the record as it was, entry by entry. */
+export function readRecordDocument(value: unknown, member: string, version: number): ReadRecord {
+  const read = readShaped<Readonly<Record<string, unknown>>>(value, member, version, {}, isObject);
+  return read.kind === 'document' ? { kind: 'document', entries: read.held, carried: read.carried } : read;
 }
 
 /**

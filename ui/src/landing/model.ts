@@ -1,9 +1,10 @@
-import type { StatusRole } from '@omniviewdev/kit';
+import type { DataColor, StatusRole } from '@omniviewdev/kit';
 
 import { connectionName } from '../connection';
 import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '../contract/v1';
 
 import { configFacts } from './facts';
+import type { Identity } from './organization/identities';
 
 // What the landing's pages draw, as plain data: the host's connections (its words and roles for where each stands, what it is doing to each, and the labels the facts come from), counted, narrowed and given the action
 // each one is offered. The name that tells two connections of one name apart is the plugin's (`connectionName`), so that a page, the sidebar and the scope lane of the connection's pages say one name. Framework-free,
@@ -31,16 +32,28 @@ export type ConnectionRow = {
   readonly pinned: boolean;
   /** When the person last opened it (`organization/recent.ts`: recorded when a page of it was on screen while it was connected): milliseconds since the epoch. Absent: not as far as this plugin knows. */
   readonly opened: number | undefined;
+  /** The tags the person gave it (`organization/identities.ts`), in their order: the search reads them, the editor shows them. None where it has none. */
+  readonly tags: readonly string[];
+  /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
+  readonly color: DataColor | undefined;
 };
 
 /** What no connection has been opened: the default of `rowsOf`, the same map every time. */
 const NEVER: ReadonlyMap<string, number> = new Map();
 
+/** What no connection has been given: the default of `rowsOf`. */
+const UNNAMED: ReadonlyMap<string, Identity> = new Map();
+
 /**
- * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys) and when they
- * last opened it (`opened`: by key). A pin or an open of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
+ * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
-export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER): readonly ConnectionRow[] {
+export function rowsOf(
+  connections: readonly ConnectionV1[],
+  pins: readonly string[] = [],
+  opened: ReadonlyMap<string, number> = NEVER,
+  identities: ReadonlyMap<string, Identity> = UNNAMED,
+): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
@@ -57,6 +70,8 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       region,
       pinned: pinned.has(connection.key),
       opened: opened.get(connection.key),
+      tags: identities.get(connection.key)?.tags ?? [],
+      color: identities.get(connection.key)?.color,
     };
   });
 }
@@ -140,12 +155,12 @@ const among = (values: readonly string[], fact: string | undefined): boolean => 
 
 /**
  * The rows a filter, the facets and a search leave, in the order they were given. A search is plain text, narrowed by every word of it, in any case, over what a row says of the connection: its name, the plugin's text for
- * it and, for one that failed, why. No filter is All.
+ * it, for one that failed, why, and the tags the person gave it (a word of the search is found anywhere in a tag: no key and no prefix; the keyed search is a later slice). Their note is not searched. No filter is All.
  */
 export function narrowed(rows: readonly ConnectionRow[], { scope, platform, region }: Narrowing, query: string): readonly ConnectionRow[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
   return rows.filter((row) => {
-    const said = [row.name, row.description, row.reason].join('\n').toLowerCase();
+    const said = [row.name, row.description, row.reason, ...row.tags].join('\n').toLowerCase();
     return inScope(row, scope) && among(platform, row.platform) && among(region, row.region) && words.every((word) => said.includes(word));
   });
 }

@@ -5,6 +5,7 @@ import type { SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { navigatorOf } from '../landing/navigator';
+import { useIdentities } from '../landing/organization/identities';
 import { useRecent } from '../landing/organization/recent';
 import { useOrganization } from '../landing/organization/store';
 
@@ -21,7 +22,7 @@ import { useSidebarCounts } from './useSidebarCounts';
  * every namespace.
  *
  * On a page of the landing, which is read in no connection, the sidebar is the navigator (`landing/navigator.ts`): the plugin's home, the state filters of the page of all the connections and the connections themselves,
- * drawn from the connections, what the person pinned and opened lately (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
+ * drawn from the connections, what the person pinned, opened lately and gave a color (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
  */
 export function useSidebarNodes({ plugin, route, open, connections }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
   const landing = isLandingPage(route.page);
@@ -31,10 +32,11 @@ export function useSidebarNodes({ plugin, route, open, connections }: SidebarCon
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
-  // What the person pinned and opened is for the navigator: a page of a connection subscribes to neither, so that a pin or an open made in another window draws nothing there.
+  // What the person pinned, opened and gave a color is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
   const pins = useOrganization(plugin, landing)?.pins;
   const opened = useRecent(plugin, landing);
+  const identities = useIdentities(plugin, landing)?.entries;
   const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
-  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened) : undefined), [landing, view, params, pins, opened]);
+  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened, identities) : undefined), [landing, view, params, pins, opened, identities]);
   return landing ? navigator : resources;
 }

@@ -21,6 +21,8 @@ const row = (key: string, state: ConnectionStateV1, over: Partial<ConnectionRow>
   region: undefined,
   pinned: false,
   opened: undefined,
+  tags: [],
+  color: undefined,
   ...over,
 });
 

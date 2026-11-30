@@ -22,6 +22,8 @@ import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import { useIdentities } from './organization/identities';
+import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
 import { useOrganization } from './organization/store';
 import { AnswerNotice, OrganizationNotice } from './parts';
@@ -34,7 +36,8 @@ import { paramsOf, placeOf, scopeOf } from './place';
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the "Last opened" column, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
+// presentation, the "Last opened" column, the "Tags" column, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
+// The tags the person gave a connection (`organization/identities.ts`, edited from the menu of its row) are found by the search and are not drawn (the mock draws them in the optional Tags column, in its quick view and in its settings page: later slices); the color of its avatar is drawn.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
@@ -73,11 +76,13 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const { connections, plugin, route, setParams, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const organization = useOrganization(plugin);
+  const identities = useIdentities(plugin);
   const opened = useRecent(plugin);
   const pins = organization?.pins;
-  const rows = useMemo(() => rowsOf(view.connections, pins, opened), [view.connections, pins, opened]);
+  const details = identities?.entries;
+  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details), [view.connections, pins, opened, details]);
   const place = useMemo(() => placeOf(route.params), [route.params]);
-  const { menu, open, answer, dismiss } = useConnectionActions(context, rows, organization);
+  const { menu, open, answer, dismiss, editing, stopEditing } = useConnectionActions(context, rows, organization, identities);
   const { refreshing, refresh } = useRefresh(connections);
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');
@@ -132,6 +137,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
+        {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
       </>
     ),
     quickFilters,
@@ -174,9 +180,14 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       ? { items: shown, getKey: rowKey, renderCard }
       : { groups: groups.map(({ id, title, rows: members }) => ({ id, title, meta: countText(members.length), items: members })), getKey: rowKey, renderCard };
 
-  return presentation === 'table' ? (
-    <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns, lines: 2, sort, onSortChange: setSort, rowMenu: menu }} />
-  ) : (
-    <DataView<ConnectionRow> {...frame} cards={cards} />
+  return (
+    <>
+      {presentation === 'table' ? (
+        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns, lines: 2, sort, onSortChange: setSort, rowMenu: menu }} />
+      ) : (
+        <DataView<ConnectionRow> {...frame} cards={cards} />
+      )}
+      {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+    </>
   );
 }

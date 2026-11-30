@@ -8,6 +8,7 @@ import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../co
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
+import { UNREADABLE as IDENTITIES_UNREADABLE } from './organization/identities';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { SENTENCES } from './organization/store';
@@ -16,6 +17,11 @@ import { connectionOf, hostOf, viewOf } from './testing';
 
 // The landing's two pages as the host mounts them: a component given its context, whose `connections` is the window's list of the plugin's connections, with the labels the plugin's backend put on each and what the host is
 // doing to it. The host is a stand-in that holds a view and records what the page asks of it; the runtime's read of the facts a connection publishes is a fake of one world, which also records what was read for whom.
+// The editor of a connection's tags is a native modal dialog and jsdom has none: a stand-in opens the element, as the kit's own tests do.
+const dialogPrototype = HTMLDialogElement.prototype as unknown as { showModal?: () => void };
+dialogPrototype.showModal ??= function showModal(this: HTMLDialogElement) {
+  this.setAttribute('open', '');
+};
 
 const world = vi.hoisted(() => ({
   /** What the backend publishes about a connection, by its id: current while it is connected, the last known value (stale) after. */
@@ -28,6 +34,8 @@ const world = vi.hoisted(() => ({
   data: undefined as runtime.PluginData | undefined,
   /** The store the runtime gives a page for `recent.v1`: none unless a test says the host holds the times a connection was opened at. */
   recent: undefined as runtime.PluginData | undefined,
+  /** The store the runtime gives a page for `identities.v1`: none unless a test says the host holds the tags, notes and colors of the connections. */
+  identities: undefined as runtime.PluginData | undefined,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
@@ -35,7 +43,9 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     get pluginData() {
-      return world.data === undefined && world.recent === undefined ? undefined : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : world.data);
+      return world.data === undefined && world.recent === undefined && world.identities === undefined
+        ? undefined
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : world.data);
     },
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
       world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
@@ -121,6 +131,7 @@ beforeEach(() => {
   world.asked = [];
   world.data = undefined;
   world.recent = undefined;
+  world.identities = undefined;
 });
 
 afterEach(cleanup);
@@ -1030,5 +1041,221 @@ describe('the connections the person opened lately', () => {
     mount(ConnectionsList, five());
     await settle();
     expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1']);
+  });
+});
+
+describe('the person\'s tags, notes and avatar colors', () => {
+  const four = () => ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'), connection('delta', 'unauthorized'));
+  const hostHolds = (stored?: unknown): Disk => {
+    const disk = diskOf(stored);
+    world.identities = disk.window();
+    return disk;
+  };
+  const settle = () =>
+    act(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 0);
+      await promise;
+    });
+  const names = () => rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent);
+  const openMenu = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem');
+  };
+  const shapeOfMenu = () => [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
+  const item = (name: string, label: string) => openMenu(name).find((entry) => entry.textContent === label) as HTMLElement;
+  const choose = async (name: string, label: string) => {
+    fireEvent.click(item(name, label));
+    await settle();
+  };
+  const sheet = () => screen.getByRole('dialog', { name: 'Edit tags' });
+  /** The tile of a connection's row: its fill, and the color of it. */
+  const tileOf = (name: string) => {
+    const row = rowsOf().find((candidate) => within(candidate).queryByRole('button', { name, exact: true }) !== null);
+    const tile = row?.querySelector('[data-ov-fill]');
+    return [tile?.getAttribute('data-ov-fill'), tile?.getAttribute('data-ov-color')];
+  };
+  const search = (text: string) => {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: text } });
+  };
+
+  it('has Edit tags… in the mock\'s place, after Pin and before the verbs; it opens the sheet for that connection, and the color saved there is the fill of its tile on the row, on the card and on the home page, while the others keep the tint of their names', async () => {
+    const disk = hostHolds();
+    world.data = diskOf().window();
+    mount(Home, four());
+    await settle();
+    openMenu('charlie');
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    await choose('charlie', 'Edit tags…');
+    expect(within(sheet()).getByText('charlie')).toBeInTheDocument();
+    fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Tags' }), { target: { value: 'prod' } });
+    fireEvent.keyDown(within(sheet()).getByRole('textbox', { name: 'Tags' }), { key: 'Enter' });
+    fireEvent.click(within(sheet()).getByRole('radio', { name: 'Purple' }));
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, entries: { charlie: { tags: ['prod'], color: 'purple' } } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tileOf('charlie')).toEqual(['solid', 'purple']);
+    expect(tileOf('alpha')[0]).toBe('tint');
+
+    // The page of all the connections draws the same fill on the row and on the card; what is stored for a connection that is not listed is kept.
+    cleanup();
+    world.identities = diskOf({ version: 1, entries: { charlie: { tags: ['prod'], color: 'purple' }, away: { color: 'red' } } }).window();
+    mount(ConnectionsList, four());
+    await settle();
+    expect(tileOf('charlie')).toEqual(['solid', 'purple']);
+    expect(document.querySelectorAll('[data-ov-fill="solid"]')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    expect([...document.querySelectorAll('[data-ov-fill="solid"]')].map((tile) => tile.getAttribute('data-ov-color'))).toEqual(['purple']);
+  });
+
+  it('finds a connection by a tag in the search of the page of all the connections: any part of a tag, in any case, with the other words of the search; the tags are not drawn on the rows and the note is not searched', async () => {
+    hostHolds({ version: 1, entries: { alpha: { tags: ['Team-Payments', 'eu'], note: 'secret-note' }, charlie: { tags: ['prod'] }, away: { tags: ['prod'] } } });
+    mount(ConnectionsList, four());
+    await settle();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta']);
+    expect(screen.queryByText('Team-Payments')).toBeNull();
+
+    search('PAYM');
+    expect(names()).toEqual(['alpha']);
+    search('prod');
+    expect(names()).toEqual(['charlie']);
+    search('eu prod');
+    expect(names()).toEqual([]);
+    search('eu alp');
+    expect(names()).toEqual(['alpha']);
+    search('secret-note');
+    expect(names()).toEqual([]);
+    search('');
+    expect(names()).toHaveLength(4);
+    expect(footer()).toHaveTextContent('4 connections');
+  });
+
+  it('draws none of it where the host has no `pluginData` (a host that predates it): no item in the menu, no color, no sentence', async () => {
+    mount(Home, four());
+    await settle();
+    openMenu('bravo');
+    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(tileOf('bravo')[0]).toBe('tint');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag and no color, makes the item unavailable with that sentence and writes nothing; an entry that cannot be read makes the item of its connection alone unavailable', async () => {
+    for (const [stored, sentence] of [
+      [{ version: 2, entries: { alpha: { color: 'red', tags: ['prod'] } } }, IDENTITIES_UNREADABLE.newer],
+      [{ version: 1, entries: 'broken' }, IDENTITIES_UNREADABLE.malformed],
+    ] as const) {
+      const disk = hostHolds(stored);
+      mount(Home, four());
+      await settle();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(tileOf('alpha')[0]).toBe('tint');
+      const edit = item('bravo', 'Edit tags…');
+      expect(edit).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(edit);
+      await settle();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(disk.writes()).toBe(0);
+      expect(disk.stored()).toEqual(stored);
+      cleanup();
+      mount(ConnectionsList, four());
+      await settle();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      cleanup();
+    }
+
+    hostHolds({ version: 1, entries: { bravo: { tags: 'broken' }, alpha: { color: 'red' } } });
+    mount(Home, four());
+    await settle();
+    expect(item('bravo', 'Edit tags…')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(item('alpha', 'Edit tags…')).not.toHaveAttribute('aria-disabled');
+    expect(screen.queryByText(IDENTITIES_UNREADABLE.newer)).toBeNull();
+  });
+
+  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read', async () => {
+    const inner = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
+    let snapshot: runtime.PluginDataSnapshot = { phase: 'error', value: undefined, revision: '' };
+    const listeners = new Set<() => void>();
+    const refresh = vi.fn(async () => {
+      await Promise.resolve();
+    });
+    world.identities = {
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      getSnapshot: () => snapshot,
+      refresh,
+      swap: inner.swap,
+    };
+    mount(Home, four());
+    await settle();
+    await choose('alpha', 'Edit tags…');
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't edit the tags of alpha.");
+    expect(screen.getByRole('alert')).toHaveTextContent(SENTENCES.unread);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Once the host can read it, the same press opens the editor on what it read.
+    refresh.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      snapshot = { phase: 'ready', value: { version: 1, entries: { alpha: { tags: ['prod'] } } }, revision: 'rev-0' };
+      for (const listener of listeners) {
+        listener();
+      }
+    });
+    await choose('alpha', 'Edit tags…');
+    expect(within(sheet()).getByRole('button', { name: 'Remove prod' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('gives nobody else any of it: no tag or note appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save and a search', async () => {
+    const TAG = 'planted-tag-7f3a91';
+    const NOTE = 'planted note c4d210 with words';
+    const logged: string[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      }),
+    );
+    try {
+      const said = (value: string) => ({ state: 'current' as const, value, observedAt: '2026-11-25T11:56:00Z' });
+      world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
+      const disk = hostHolds({ version: 1, entries: { north: { tags: [TAG], note: NOTE, color: 'red' } } });
+      const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+      mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), {}, { extensions: { menu } });
+      await settle();
+      search('planted-tag');
+      expect(names()).toEqual(['north']);
+      await choose('north', 'Edit tags…');
+      expect(within(sheet()).getByRole('textbox', { name: /^Note/ })).toHaveValue(NOTE);
+      fireEvent.change(within(sheet()).getByRole('textbox', { name: /^Note/ }), { target: { value: `${NOTE} again` } });
+      fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
+      await settle();
+      openMenu('north');
+      expect(JSON.stringify(disk.stored())).toContain('again');
+
+      const FIVE = ['clusterCapabilities', 'kubernetesVersion', 'provider', 'region', 'state'];
+      expect(menu.mock.calls.length).toBeGreaterThan(1);
+      for (const [outlet] of menu.mock.calls) {
+        expect(Object.keys(outlet.context).sort()).toEqual(FIVE);
+      }
+
+      // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
+      const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
+      for (const planted of [TAG, 'c4d210', 'planted note']) {
+        expect(handed).not.toContain(planted);
+        expect(logged.join('\n')).not.toContain(planted);
+      }
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
+    }
   });
 });
