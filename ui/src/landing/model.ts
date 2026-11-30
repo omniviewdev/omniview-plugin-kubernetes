@@ -32,10 +32,13 @@ export type ConnectionRow = {
   readonly pinned: boolean;
   /** When the person last opened it (`organization/recent.ts`: recorded when a page of it was on screen while it was connected): milliseconds since the epoch. Absent: not as far as this plugin knows. */
   readonly opened: number | undefined;
-  /** The tags the person gave it (`organization/identities.ts`), in their order: the search reads them, the editor shows them. None where it has none. */
+  /** What the person wrote of it (`organization/identities.ts`): its tags in their order, which the editor shows, and its note. The search reads both; nothing draws them. */
   readonly tags: readonly string[];
+  readonly note: string | undefined;
   /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
   readonly color: DataColor | undefined;
+  /** Why a search leaves the row when its name and text do not say (a tag or the note matched): the row says it in its second line. Only `narrowed` sets it. */
+  readonly why?: string;
 };
 
 /** What no connection has been opened: the default of `rowsOf`, the same map every time. */
@@ -48,15 +51,11 @@ const UNNAMED: ReadonlyMap<string, Identity> = new Map();
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
  * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
-export function rowsOf(
-  connections: readonly ConnectionV1[],
-  pins: readonly string[] = [],
-  opened: ReadonlyMap<string, number> = NEVER,
-  identities: ReadonlyMap<string, Identity> = UNNAMED,
-): readonly ConnectionRow[] {
+export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities: ReadonlyMap<string, Identity> = UNNAMED): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
+    const identity = identities.get(connection.key);
     return {
       key: connection.key,
       name: connectionName(connection, connections),
@@ -70,8 +69,9 @@ export function rowsOf(
       region,
       pinned: pinned.has(connection.key),
       opened: opened.get(connection.key),
-      tags: identities.get(connection.key)?.tags ?? [],
-      color: identities.get(connection.key)?.color,
+      tags: identity?.tags ?? [],
+      note: identity?.note,
+      color: identity?.color,
     };
   });
 }
@@ -89,8 +89,8 @@ export function homeOrder(rows: readonly ConnectionRow[], pins: readonly string[
   return [...pinned, ...recent.map(({ row }) => row), ...others.filter((row) => row.opened === undefined)];
 }
 
-/** The line under a connection's name: why its last start failed, when it did, else what the plugin says of it. */
-export const lineOf = (row: Pick<ConnectionRow, 'reason' | 'description'>): string | undefined => row.reason ?? row.description;
+/** The line under a connection's name: why a search leaves it when its name and text do not say, else why its last start failed, when it did, else what the plugin says of it. */
+export const lineOf = (row: Pick<ConnectionRow, 'why' | 'reason' | 'description'>): string | undefined => row.why ?? row.reason ?? row.description;
 
 const grouped = (count: number): string => count.toLocaleString('en-US');
 
@@ -154,14 +154,26 @@ export type Narrowing = {
 const among = (values: readonly string[], fact: string | undefined): boolean => values.length === 0 || (fact !== undefined && values.includes(fact));
 
 /**
- * The rows a filter, the facets and a search leave, in the order they were given. A search is plain text, narrowed by every word of it, in any case, over what a row says of the connection: its name, the plugin's text for
- * it, for one that failed, why, and the tags the person gave it (a word of the search is found anywhere in a tag: no key and no prefix; the keyed search is a later slice). Their note is not searched. No filter is All.
+ * The rows a filter, the facets and a search leave, in the order they were given. A search is plain text, narrowed by every word of it, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed,
+ * why) and what the person wrote of it (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
  */
 export function narrowed(rows: readonly ConnectionRow[], { scope, platform, region }: Narrowing, query: string): readonly ConnectionRow[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  return rows.filter((row) => {
-    const said = [row.name, row.description, row.reason, ...row.tags].join('\n').toLowerCase();
-    return inScope(row, scope) && among(platform, row.platform) && among(region, row.region) && words.every((word) => said.includes(word));
+  return rows.flatMap((row): readonly ConnectionRow[] => {
+    if (!inScope(row, scope) || !among(platform, row.platform) || !among(region, row.region)) {
+      return [];
+    }
+
+    const said = [row.name, row.description, row.reason].join('\n').toLowerCase();
+    const written = [...row.tags, row.note].join('\n').toLowerCase();
+    if (!words.every((word) => said.includes(word) || written.includes(word))) {
+      return [];
+    }
+
+    // The words that only the person's own text holds: the first tag that has one says why the row is there, else the note.
+    const only = words.filter((word) => !said.includes(word));
+    const tag = row.tags.find((candidate) => only.some((word) => candidate.toLowerCase().includes(word)));
+    return only.length === 0 ? [row] : [{ ...row, why: tag === undefined ? 'Note matches' : `Tag: ${tag}` }];
   });
 }
 

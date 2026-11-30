@@ -16,7 +16,7 @@ import { AnswerNotice, OrganizationNotice } from './parts';
 // The plugin's home page, the page the window opens when the plugin is opened and no connection is chosen (the mock's `renderHome`, k8s-connections.js): the plugin's header, with how the connections stand in its facts
 // line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and a section of the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them. The connections are
 // the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the mock's (`homeOrder`): the person's pins first, in the order they were pinned (`organization/`, where the host
-// keeps their organization), then the connections they opened lately, the most recent first (`organization/recent.ts`), then the host's: by name. The menu of a row edits its tags (`organization/IdentitySheet.tsx`); the tags are searched on the page of all the connections and not drawn here.
+// keeps their organization), then the connections they opened lately, the most recent first (`organization/recent.ts`), then the host's: by name.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 

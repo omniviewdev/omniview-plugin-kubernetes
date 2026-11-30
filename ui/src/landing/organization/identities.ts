@@ -7,52 +7,43 @@ import { isObject } from '../../kinds/object';
 import { bytesOf, LIMITS, readRecordDocument } from './schema';
 import { changeIn, SENTENCES, useStored, type Admission, type Kind } from './store';
 
-// What the person says of each of their connections that a kubeconfig cannot: tags, a note and the color of its avatar. ONE JSON document under its own key, `identities.v1` (with 1,024 connections and modest tags and notes it measures 286 to 514 KiB, which
-// `organization.v1` does not hold: `schema.ts`). It keeps the rule of `schema.ts`: reading is SHAPE (`readRecordDocument`: a later version or a document that is not the shape of this version is never interpreted and never written over; what it does not know is
-// carried at every depth) and writing is LIMITS, which bind the writer; it is written through the same engine as every key (`store.ts`, `changeIn`). It is the person's own free text and nothing of it is given to another plugin: the facts of the connection menu are
-// built from the host's connection alone, and a test holds them to their five keys for a connection that has tags and a note.
+// What the person says of each connection that a kubeconfig cannot: tags, a note and the color of its avatar, under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
+// plugin or logged. It keeps the rule of `schema.ts`: reading is shape (an entry too: one that cannot be read is carried as it was and never written over), writing is limits, and what is not known is carried at every depth.
 //
-//   { "version": 1, "entries": { "<the connection's key>": { "tags": ["prod", "team-payments"], "note": "…", "color": "purple" }, … } }
-//
-// An entry is read by SHAPE too: an object whose `tags` (when it has one) is a list, and whose `note` and `color` (when it has them) are text. One that is not is carried as it was, read as nothing and never written over. Inside an entry a tag that is no text with something
-// in it is kept where it is and is no tag; a color that is not one of this build's is no color (a later build may have more) and is kept; every other member is carried (the environment, to come). An entry with nothing left is taken out of the document.
+//   { "version": 1, "entries": { "<connection key>": { "tags": ["prod", "team-payments"], "note": "…", "color": "purple" } } }
 
 /** The key of the plugin's saved data that holds the document. */
 export const IDENTITIES_KEY = 'identities.v1';
 
 const VERSION = 1;
 
-/** The colors a person may give a connection's avatar: the names of the kit's data palette (`DATA_COLORS`, which a test holds this list to) and never CSS. A writer refuses anything else. */
+/** The colors of an avatar: the names of the kit's data palette (a test holds the list to it), never CSS. */
 export const COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'gray'] as const satisfies readonly DataColor[];
 
 export type Color = (typeof COLORS)[number];
 
 const isColor = (value: unknown): value is Color => COLORS.some((color) => color === value);
 
-/**
- * What binds a WRITER and never a reader: the connections that have an entry (the plan's 1,024), the tags of one (the mock's 16), the characters of a tag (64) and of a note (512), and the whole document in bytes of JSON text, which is what the host's accessor counts
- * (it refuses at 512 KiB: the cap leaves room under it, and means the sentence the person reads is this plugin's). The first four do NOT keep the document under the last (1,024 entries of the most they may hold are about 4.9 MB), so the size is a limit that long notes
- * can reach (`identities.test.ts` derives the largest entry and what fits). A write that makes none of them larger than it was is allowed whatever it was, so that a person can take tags away to get out of a document that a limit was passed in.
- */
-export const IDENTITY_LIMITS = { entries: 1_024, tags: 16, tag: 64, note: 512, bytes: 448 * 1_024 } as const;
+/** What binds a WRITER and never a reader (one that makes none of them larger than it was is allowed): the plan's and the mock's numbers. The size has no limit of its own: the host refuses a value over 512 KiB (`REFUSED.full`). */
+export const IDENTITY_LIMITS = { entries: 1_024, tags: 16, tag: 64, note: 512 } as const;
 
-/** What one connection's entry says, as this build reads it: its tags in their order, its note (none when empty) and the color of its avatar (none for the default, which the kit takes from the name). */
+/** What one connection's entry says, as this build reads it: its tags in order, its note (none when empty) and the color of its avatar (none: the kit's tint of its name). */
 export type Identity = {
   readonly tags: readonly string[];
   readonly note: string | undefined;
   readonly color: Color | undefined;
 };
 
-/** The control and format characters (bidirectional overrides, zero width, tags), the private-use ones and the lone surrogates: the host drops them from every text it shows (`ui-next/shell/core/fields/text.ts`). */
-const DROPPED = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
+/** What the host drops from the text it shows (`ui-next/shell/core/fields/text.ts`): control, format (bidirectional overrides, zero width, tags) and private-use characters and lone surrogates; but not ZWNJ and ZWJ, which Persian and emoji sequences are spelled with. */
+const DROPPED = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 
-/** Text as the host cleans the text it shows (`cleanText`): runs of white space (a line end too) are one space, what cannot be shown is gone, and it is trimmed. A tag and a note are written as this makes them, so that a tag is one line and cannot be disguised. */
-export const cleaned = (text: string): string => text.replace(/\s+/g, ' ').replace(DROPPED, '').replace(/ {2,}/g, ' ').trim();
+/** Text as the host cleans the text it shows, in one form (NFC): runs of white space are one space, what is dropped is gone, trimmed. */
+export const cleaned = (text: string): string => text.normalize('NFC').replace(/\s+/g, ' ').replace(DROPPED, '').replace(/ {2,}/g, ' ').trim();
 
-/** Two tags are one tag when they differ only in case: the case is kept for display and never compared. */
-export const sameTag = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+/** Two tags are one tag when they differ only in case (or in how an accent is spelled): the case is kept for display and never compared. */
+const sameTag = (a: string, b: string): boolean => a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
 
-/** An item of a stored `tags` list that this build reads as a tag: text with something in it. The others are kept where they are and are no tag. */
+/** An item of a stored `tags` list that this build reads as a tag: text with something in it. The others keep their place and are no tag. */
 const isTag = (item: unknown): item is string => typeof item === 'string' && cleaned(item) !== '';
 
 function identityOf(entry: unknown): Identity | undefined {
@@ -70,11 +61,11 @@ function identityOf(entry: unknown): Identity | undefined {
 
 export type IdentitiesV1 = {
   readonly version: typeof VERSION;
-  /** The `entries` member as it was read: each connection's entry as stored, whether this build reads it or not (kept as it was, never dropped). */
+  /** The `entries` member as it was read: each connection's entry as stored, whether this build reads it or not. */
   readonly stored: Readonly<Record<string, unknown>>;
   /** What each connection's entry says, for the entries this build reads. */
   readonly identities: ReadonlyMap<string, Identity>;
-  /** The members of the document that this build has no meaning for, kept as they were read and written back as they were. */
+  /** The members of the document that this build has no meaning for, as they were read. */
   readonly carried: Readonly<Record<string, unknown>>;
 };
 
@@ -99,7 +90,7 @@ export function admit(value: unknown): Admission<IdentitiesV1> {
     return read;
   }
 
-  return { kind: 'ready', document: read.kind === 'empty' ? EMPTY : make(read.carried, read.entries) };
+  return { kind: 'ready', document: read.kind === 'empty' ? EMPTY : make(read.carried, read.held) };
 }
 
 /** What the pages say when they cannot change what is stored: one sentence for each reason it could not be read. */
@@ -108,17 +99,16 @@ export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
   malformed: 'Your saved tags and notes could not be read, so they are not shown and cannot be changed.',
 };
 
-/** What a write says when a limit or a rule refuses it: one sentence for each. */
+/** What a write says when a limit or a rule refuses it. */
 export const REFUSED = {
   key: 'Tags cannot be saved for that connection.',
   entry: 'What is saved for this connection could not be read, so it cannot be changed here.',
-  tags: `A connection can have at most ${IDENTITY_LIMITS.tags.toLocaleString('en-US')} tags.`,
-  tag: `A tag can have at most ${IDENTITY_LIMITS.tag.toLocaleString('en-US')} characters.`,
+  tags: `A connection can have at most ${IDENTITY_LIMITS.tags} tags.`,
+  tag: `A tag can have at most ${IDENTITY_LIMITS.tag} characters.`,
   duplicate: 'That tag is already there.',
-  note: `A note can have at most ${IDENTITY_LIMITS.note.toLocaleString('en-US')} characters.`,
-  color: 'Choose one of the avatar colors.',
-  entries: `Tags, notes and colors can be saved for at most ${IDENTITY_LIMITS.entries.toLocaleString('en-US')} connections.`,
-  bytes: 'Your saved tags and notes are too large to add to.',
+  note: `A note can have at most ${IDENTITY_LIMITS.note} characters.`,
+  entries: `Tags and notes can be saved for at most ${IDENTITY_LIMITS.entries.toLocaleString('en-US')} connections.`,
+  full: 'Your saved tags and notes are full. Remove a note or some tags to make room.',
 } as const;
 
 /** The JSON that the store holds for the identities: the members of a later slice as they were read, the version and the entries as they were read and changed. */
@@ -127,11 +117,8 @@ export const documentOf = ({ stored, carried }: IdentitiesV1): Readonly<Record<s
 /** What an operation answers: the document it makes (`current` itself when there is nothing to change), or the sentence of why it cannot be done. */
 export type Operation = (current: IdentitiesV1) => IdentitiesV1 | string;
 
-/**
- * The document with one connection's entry as `edit` leaves it (it is given a copy of the entry as stored, to write over); an entry left with nothing in it is taken out. A key a writer may not write (empty, or past `LIMITS.key`) is a sentence, and so is a
- * connection whose entry is stored and not read: it is never written over.
- */
-function changed(current: IdentitiesV1, key: string, edit: (entry: Record<string, unknown>) => void): IdentitiesV1 | string {
+/** The document with one connection's entry as `apply` leaves it (given a copy of the entry as stored); an entry with nothing left is taken out. The key must be one a writer may write, and an entry that is stored and not read is never written over. */
+function changed(current: IdentitiesV1, key: string, apply: (entry: Record<string, unknown>) => void): IdentitiesV1 | string {
   if (key === '' || bytesOf(key) - 2 > LIMITS.key) {
     return REFUSED.key;
   }
@@ -142,131 +129,93 @@ function changed(current: IdentitiesV1, key: string, edit: (entry: Record<string
   }
 
   const entry: Record<string, unknown> = isObject(held) ? { ...held } : {};
-  edit(entry);
+  apply(entry);
   const others = Object.entries(current.stored).filter(([other]) => other !== key);
   return make(current.carried, Object.keys(entry).length === 0 ? Object.fromEntries(others) : { ...current.stored, [key]: entry });
 }
 
-/**
- * Sets the tags of a connection to `tags`, in their order. Each is written as `cleaned` makes it; one that is empty then is left out, and of two that differ only in case the first is kept. A tag stored for the connection as it is, is as it was whatever its text
- * (a later build or another tool may have written what this one would not), so that the person can change the others; a new one of more than `IDENTITY_LIMITS.tag` characters is a sentence. What the stored list holds that is no tag keeps its place, the tags take
- * the places of the stored tags in order and the rest follow. No tags left takes the member out of the entry. The same tags: nothing to change. The count is held by `refusal`.
- */
-export const setTags =
-  (key: string, tags: readonly string[]): Operation =>
-  (current) => {
-    const held = current.identities.get(key)?.tags ?? [];
-    const kept: string[] = [];
-    for (const tag of tags) {
-      const text = held.includes(tag) ? tag : cleaned(tag);
-      if (text === '' || kept.some((other) => sameTag(other, text))) {
-        continue;
-      }
+/** The tags a writer keeps of `wanted`, as `cleaned` makes them: an empty one goes, of two that differ only in case the first stays, and a tag stored as it is stays whatever its text (so that the others can change); a new tag over its limit is a sentence. */
+function tidy(was: readonly string[], wanted: readonly string[]): string[] | string {
+  const kept: string[] = [];
+  for (const tag of wanted) {
+    const text = was.includes(tag) ? tag : cleaned(tag);
+    if (text.length > IDENTITY_LIMITS.tag && !was.includes(text)) {
+      return REFUSED.tag;
+    }
 
-      if (text.length > IDENTITY_LIMITS.tag && !held.includes(text)) {
-        return REFUSED.tag;
-      }
-
+    if (text !== '' && !kept.some((other) => sameTag(other, text))) {
       kept.push(text);
     }
+  }
 
-    if (held.length === kept.length && held.every((tag, at) => tag === kept[at])) {
-      return current;
+  return kept;
+}
+
+/** What the person changed of one connection: only the fields named are written; a color of `null` is the default. */
+export type Patch = { readonly tags?: readonly string[]; readonly note?: string; readonly color?: Color | null };
+
+/**
+ * Writes the fields `patch` names of a connection and leaves every other member of its entry as stored, so that two windows that change different fields of one connection both keep their change. An entry with nothing left is taken out; one
+ * with a member this build does not know keeps it. Nothing to change: `current` itself.
+ */
+export const edit =
+  (key: string, patch: Patch): Operation =>
+  (current) => {
+    const tags = patch.tags === undefined ? undefined : tidy(current.identities.get(key)?.tags ?? [], patch.tags);
+    const note = patch.note === undefined ? undefined : cleaned(patch.note);
+    if (typeof tags === 'string') {
+      return tags;
     }
 
-    return changed(current, key, (entry) => {
-      const merged: unknown[] = [];
-      let next = 0;
-      for (const item of Array.isArray(entry.tags) ? (entry.tags as unknown[]) : []) {
-        if (!isTag(item)) {
-          merged.push(item);
-        } else if (next < kept.length) {
-          merged.push(kept[next]);
-          next += 1;
-        }
-      }
-
-      merged.push(...kept.slice(next));
-      if (merged.length === 0) {
-        delete entry.tags;
-      } else {
-        entry.tags = merged;
-      }
-    });
-  };
-
-/** Sets the note of a connection to `note` as `cleaned` makes it: more than `IDENTITY_LIMITS.note` characters is a sentence, and an empty note takes the member out of the entry. The same note: nothing to change. */
-export const setNote =
-  (key: string, note: string): Operation =>
-  (current) => {
-    const text = cleaned(note);
-    if (text.length > IDENTITY_LIMITS.note) {
+    if (note !== undefined && note.length > IDENTITY_LIMITS.note) {
       return REFUSED.note;
     }
 
-    if ((current.identities.get(key)?.note ?? '') === text) {
-      return current;
-    }
+    const next = changed(current, key, (entry) => {
+      const put = (member: string, value: unknown): void => {
+        if (value === undefined) {
+          delete entry[member];
+        } else {
+          entry[member] = value;
+        }
+      };
 
-    return changed(current, key, (entry) => {
-      if (text === '') {
-        delete entry.note;
-      } else {
-        entry.note = text;
+      if (tags !== undefined) {
+        // What the stored list holds that is no tag keeps its place; the tags take the places of the stored tags, in order, and the rest follow.
+        const merged: unknown[] = [];
+        let at = 0;
+        for (const item of Array.isArray(entry.tags) ? (entry.tags as unknown[]) : []) {
+          if (!isTag(item)) {
+            merged.push(item);
+          } else if (at < tags.length) {
+            merged.push(tags[at]);
+            at += 1;
+          }
+        }
+
+        merged.push(...tags.slice(at));
+        put('tags', merged.length === 0 ? undefined : merged);
+      }
+
+      if (note !== undefined) {
+        put('note', note === '' ? undefined : note);
+      }
+
+      if (patch.color !== undefined) {
+        put('color', patch.color ?? undefined);
       }
     });
+    return typeof next !== 'string' && JSON.stringify(next.stored) === JSON.stringify(current.stored) ? current : next;
   };
 
-/** Sets the color of a connection's avatar to one of `COLORS` (none is the default, which takes the member out of the entry); anything else, free CSS included, is a sentence. The same color: nothing to change. */
-export const setColor =
-  (key: string, color: Color | undefined): Operation =>
-  (current) => {
-    if (color !== undefined && !isColor(color)) {
-      return REFUSED.color;
-    }
+/** Every operation, by name: `identities.test.ts` makes each over a document full of what this build does not know, and fails when one is added here and not there. */
+export const operations = { edit } as const;
 
-    if (current.identities.get(key)?.color === color) {
-      return current;
-    }
-
-    return changed(current, key, (entry) => {
-      if (color === undefined) {
-        delete entry.color;
-      } else {
-        entry.color = color;
-      }
-    });
-  };
-
-/** Every operation, by name. `identities.test.ts` makes each one over a document that has members and items this build does not know and holds it to returning them as they were: an operation added later is added here, and so to that test. */
-export const operations = { setTags, setNote, setColor } as const;
-
-/** Several operations as one change: each is made on what the one before made, and the first sentence stops the rest, so that all are written together or none. */
-export const all =
-  (...steps: readonly Operation[]): Operation =>
-  (current) => {
-    let document = current;
-    for (const step of steps) {
-      const next = step(document);
-      if (typeof next === 'string') {
-        return next;
-      }
-
-      document = next;
-    }
-
-    return document;
-  };
-
-/** The tags with one more, as a writer keeps the text (`cleaned`): the list itself when there is nothing to add (empty text), else the sentence of why it cannot be added (too long, there already, or one too many). The editor uses it for a tag typed. */
+/** The tags with one more, as a writer keeps the text (`cleaned`): the list itself when there is nothing to add, else the sentence of why it cannot be added (there already, or one too many). The editor uses it for a tag typed. */
 export function withTag(tags: readonly string[], text: string): readonly string[] | string {
   const tag = cleaned(text);
   if (tag === '') {
     return tags;
-  }
-
-  if (tag.length > IDENTITY_LIMITS.tag) {
-    return REFUSED.tag;
   }
 
   if (tags.some((other) => sameTag(other, tag))) {
@@ -276,10 +225,7 @@ export function withTag(tags: readonly string[], text: string): readonly string[
   return tags.length >= IDENTITY_LIMITS.tags ? REFUSED.tags : [...tags, tag];
 }
 
-/**
- * Whether a write may be made: the limits bind the WRITER. A write that makes the entries, the tags of a connection or the size pass its limit, and makes it larger than it was, is refused with its sentence; one that leaves each no larger than it was is always
- * allowed, even past the limit already (a later build, an older one or another tool took it there). Answers nothing when the write may be made.
- */
+/** Whether a write may be made: the counts bind the WRITER. One that makes the connections with an entry, or the tags of one, pass their limit and makes it larger than it was is refused; one that makes neither larger is allowed, so that a person can get out of a document a limit was passed in. */
 export function refusal(before: IdentitiesV1, after: IdentitiesV1): string | undefined {
   const entries = Object.keys(after.stored).length;
   if (entries > IDENTITY_LIMITS.entries && entries > Object.keys(before.stored).length) {
@@ -292,11 +238,10 @@ export function refusal(before: IdentitiesV1, after: IdentitiesV1): string | und
     }
   }
 
-  const size = bytesOf(documentOf(after));
-  return size > IDENTITY_LIMITS.bytes && size > bytesOf(documentOf(before)) ? REFUSED.bytes : undefined;
+  return undefined;
 }
 
-const kind: Kind<IdentitiesV1> = { admit, written: documentOf, refusal, unreadable: UNREADABLE, tooLarge: REFUSED.bytes };
+const kind: Kind<IdentitiesV1> = { admit, written: documentOf, refusal, unreadable: UNREADABLE, tooLarge: REFUSED.full };
 
 /** A change of the identities (`changeIn`): an operation applied to what the host holds NOW and written by compare-and-swap. Answers the sentence of why not, or nothing when it came to be. */
 export const change = (store: PluginData, operation: Operation): Promise<string | undefined> => changeIn(store, kind, operation);
@@ -307,17 +252,15 @@ export type Identities = {
   readonly entries: ReadonlyMap<string, Identity>;
   /** The one sentence a page tells when what is stored is not read (a later version, or not the shape of this version). */
   readonly sentence: string | undefined;
-  /** What is stored is not shown and cannot be changed. */
-  readonly locked: boolean;
-  /** Reads the key once more when the store has not answered or its last read failed, and says why what it holds cannot be taken for what is stored: nothing when it can. An editor opens only after this answers nothing. */
+  /** Why the tags of a connection cannot be edited now: what is stored is not read, or its own entry is not. Nothing when they can. */
+  readonly unavailable: (key: string) => string | undefined;
+  /** Reads the key once more when the store has not answered or its last read failed, and says why what the page shows cannot be taken for what is stored: nothing when it can. */
   readonly settle: () => Promise<string | undefined>;
-  /** What one connection's entry says in what the store holds NOW, not in what the page last drew: the editor starts from it, so that a draft is never made from what was not read. */
-  readonly read: (key: string) => Identity | undefined;
   /** Applies an operation to what the host holds and saves it: answers the sentence of why not, or nothing when it came to be. */
   readonly change: (operation: Operation) => Promise<string | undefined>;
 };
 
-export async function settle(store: PluginData): Promise<string | undefined> {
+async function settle(store: PluginData): Promise<string | undefined> {
   if (store.getSnapshot().phase !== 'ready') {
     await store.refresh();
   }
@@ -335,15 +278,13 @@ export function useIdentities(plugin: string, enabled = true): Identities | unde
       return undefined;
     }
 
+    const { identities, stored } = admitted.kind === 'ready' ? admitted.document : EMPTY;
+    const sentence = admitted.kind === 'unreadable' ? UNREADABLE[admitted.why] : undefined;
     return {
-      entries: admitted.kind === 'ready' ? admitted.document.identities : EMPTY.identities,
-      sentence: admitted.kind === 'unreadable' ? UNREADABLE[admitted.why] : undefined,
-      locked: admitted.kind === 'unreadable',
+      entries: identities,
+      sentence,
+      unavailable: (key: string) => sentence ?? (Object.hasOwn(stored, key) && !identities.has(key) ? REFUSED.entry : undefined),
       settle: () => settle(store),
-      read: (key: string) => {
-        const held = admit(store.getSnapshot().value);
-        return held.kind === 'ready' ? held.document.identities.get(key) : undefined;
-      },
       change: (operation: Operation) => change(store, operation),
     };
   }, [store, admitted]);

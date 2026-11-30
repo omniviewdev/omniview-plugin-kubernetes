@@ -87,7 +87,7 @@ export function admit(value: unknown): Admission<RecentV1> {
     return read;
   }
 
-  return { kind: 'ready', document: read.kind === 'empty' ? EMPTY : make(read.carried, read.items) };
+  return { kind: 'ready', document: read.kind === 'empty' ? EMPTY : make(read.carried, read.held) };
 }
 
 /** What a change says of a document it cannot read, that the host refused as too large or that a limit refuses: nobody is told (an open is recorded without a click), so these are for a test and for the console of whoever looks. */

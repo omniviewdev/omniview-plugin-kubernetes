@@ -1,12 +1,10 @@
 import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Sheet, Stack, SwatchPicker, TextInput, type SwatchOption } from '@omniviewdev/kit';
 import { useState, type KeyboardEvent } from 'react';
 
-import { all, COLORS, IDENTITY_LIMITS, setColor, setNote, setTags, withTag, type Color, type Identities } from './identities';
+import { COLORS, edit, IDENTITY_LIMITS, withTag, type Color, type Identities, type Patch } from './identities';
 
-// The editor of what the person says of one connection (the mock's `Name and tags` sheet, without its name field and its image): its tags, a note and the color of its avatar, in the kit's `Sheet` and form parts. It edits a DRAFT that starts from what the store holds when it opens, and
-// writes only the fields the person changed, as the operations of `identities.ts` in ONE change: so a field they did not touch, changed in another window meanwhile, survives their save, and the later save of a field wins that field. A tag is added with Enter (text left in the field at Save
-// is added too: it was meant), the last is taken out by Backspace in the empty field and any by its chip. Closing asks first when a change is not saved (`ConfirmDialog`, as the kit does for a draft). A save that did not come to be is told in a notice until the person edits again, and where
-// what is stored turns unreadable while the sheet is open the draft is kept, read-only, with the sentence: nothing can be written.
+// The editor of what the person says of one connection, in the kit's `Sheet`: tags, a note and the color of its avatar. It edits a draft that starts from what is stored when it opens and writes only the fields the person changed, in ONE change (`edit`), so that
+// a field they did not touch, changed in another window meanwhile, survives their save. Enter adds a tag (text left in the field at Save is added too), Backspace in the empty field takes the last out, a chip's × any. Closing asks first when a change is not saved.
 
 const SWATCHES: readonly SwatchOption[] = COLORS.map((color) => ({ color, label: `${color.charAt(0).toUpperCase()}${color.slice(1)}` }));
 
@@ -20,30 +18,29 @@ export type IdentitySheetProps = {
 
 export function IdentitySheet({ target, identities, onClose }: IdentitySheetProps) {
   const { key, name } = target;
-  // What the connection had when the editor opened, in what the store holds at that moment: the draft is compared to it, and what the person did not change is not written.
   const [was] = useState(() => {
-    const identity = identities.read(key);
+    const identity = identities.entries.get(key);
     return { tags: identity?.tags ?? [], note: identity?.note ?? '', color: identity?.color };
   });
   const [tags, setDraftTags] = useState<readonly string[]>(was.tags);
   const [note, setDraftNote] = useState(was.note);
   const [color, setDraftColor] = useState<Color | undefined>(was.color);
   const [typed, setTyped] = useState('');
-  // The message of the tags' field (what a tag typed cannot be), and the sentence of why the last save did not come to be.
+  // What a tag typed cannot be, and why the last save did not come to be.
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [failure, setFailure] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
 
-  const locked = identities.locked;
-  const frozen = locked ? 'The saved tags cannot be changed.' : busy ? 'Saving…' : undefined;
-  // The operations that write what differs from what was there: each field on its own.
-  const stepsOf = (draft: readonly string[]) => [
-    ...(draft.length === was.tags.length && draft.every((tag, at) => tag === was.tags[at]) ? [] : [setTags(key, draft)]),
-    ...(note === was.note ? [] : [setNote(key, note)]),
-    ...(color === was.color ? [] : [setColor(key, color)]),
-  ];
-  const dirty = typed !== '' || stepsOf(tags).length > 0;
+  // Where what is stored turned unreadable while the sheet is open the draft stays, and nothing can be changed or saved.
+  const locked = identities.sentence !== undefined;
+  const reason = locked ? 'The saved tags and notes cannot be changed.' : undefined;
+  const patchOf = (draft: readonly string[]): Patch => ({
+    ...(draft.length === was.tags.length && draft.every((tag, at) => tag === was.tags[at]) ? {} : { tags: draft }),
+    ...(note === was.note ? {} : { note }),
+    ...(color === was.color ? {} : { color: color ?? null }),
+  });
+  const dirty = typed !== '' || Object.keys(patchOf(tags)).length > 0;
 
   const edited = (): void => {
     setProblem(undefined);
@@ -69,7 +66,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
 
     setBusy(true);
     setFailure(undefined);
-    const sentence = await identities.change(all(...stepsOf(added)));
+    const sentence = await identities.change(edit(key, patchOf(added)));
     setBusy(false);
     if (sentence === undefined) {
       onClose();
@@ -77,7 +74,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
       setFailure(sentence);
     }
   };
-  // A close that is asked for (Escape, the close control, Cancel) leaves at once when nothing would be lost, and asks first when something would.
+  // A request to close (Escape, the close control, Cancel) leaves at once when nothing would be lost, asks first when something would, and is not answered while the save runs.
   const ask = (): void => {
     if (busy) {
       return;
@@ -89,8 +86,9 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
       onClose();
     }
   };
+  // A key held down repeats: it must not eat a chip a tag at a time.
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Backspace' && typed === '' && tags.length > 0 && frozen === undefined && !event.nativeEvent.isComposing && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (event.key === 'Backspace' && !event.repeat && typed === '' && tags.length > 0 && !locked && !event.nativeEvent.isComposing && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
       edited();
       setDraftTags(tags.slice(0, -1));
     }
@@ -99,7 +97,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   return (
     <>
       <Sheet
-        title="Edit tags"
+        title="Tags and note"
         icon="pencil"
         size="narrow"
         meta={name}
@@ -122,35 +120,32 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
               {failure}
             </Notice>
           )}
-          <Field label="Tags" layout="stacked" help="Press Enter to add a tag." message={problem === undefined ? undefined : { kind: 'error', text: problem }}>
+          <Field label="Tags" layout="stacked" help="Press Enter to add a tag." disabledReason={reason} message={problem === undefined ? undefined : { kind: 'error', text: problem }}>
             <Stack gap={8}>
-              {/* The keys of the field reach this element as they bubble: the kit's field has no key of its own for Backspace. */}
+              {/* The kit's field has no key of its own for Backspace: the keys of the field reach this element as they bubble. */}
               <div role="presentation" onKeyDown={onKeyDown}>
                 <TextInput
-                  // The first field of a dialog takes the focus when it opens, as the kit says of `TextInput`'s `autoFocus`: the rule is about a page that moves the focus on load.
+                  // The first field of a dialog takes the focus when it opens, as the kit says of `autoFocus`: the lint rule is about a page that moves the focus on load.
                   // eslint-disable-next-line jsx-a11y-x/no-autofocus
                   autoFocus
                   value={typed}
                   placeholder="Add a tag"
                   maxLength={IDENTITY_LIMITS.tag}
-                  readOnly={frozen !== undefined}
-                  invalid={problem !== undefined}
-                  dirty={typed !== ''}
                   onValueChange={(text) => {
                     edited();
                     setTyped(text);
                   }}
                   onCommit={add}
-                  onRevert={() => {
-                    edited();
-                    setTyped('');
-                  }}
                 />
               </div>
               {tags.length === 0 ? null : (
                 <RovingGroup label="Added tags" gap={4} wrap>
                   {tags.map((tag) =>
-                    frozen === undefined ? (
+                    locked ? (
+                      <Chip key={tag} data-ov-tip={tag}>
+                        {tag}
+                      </Chip>
+                    ) : (
                       <Chip
                         key={tag}
                         data-ov-tip={tag}
@@ -161,38 +156,33 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
                       >
                         {tag}
                       </Chip>
-                    ) : (
-                      <Chip key={tag} data-ov-tip={tag}>
-                        {tag}
-                      </Chip>
                     ),
                   )}
                 </RovingGroup>
               )}
             </Stack>
           </Field>
-          <Field label="Note" layout="stacked" aside="optional">
+          <Field label="Note" layout="stacked" aside="optional" help="Saved as plain text on this computer. Do not put passwords or tokens here." disabledReason={reason}>
             <TextInput
               value={note}
               maxLength={IDENTITY_LIMITS.note}
-              readOnly={frozen !== undefined}
               onValueChange={(text) => {
                 edited();
                 setDraftNote(text);
               }}
             />
           </Field>
-          <Field label="Avatar color" layout="stacked">
+          <Field label="Avatar color" layout="stacked" disabledReason={reason}>
             <Stack direction="row" gap={8} align="center">
               <SwatchPicker
-                options={frozen === undefined ? SWATCHES : SWATCHES.map((swatch) => ({ ...swatch, disabledReason: frozen }))}
+                options={SWATCHES}
                 value={color ?? null}
                 onValueChange={(next) => {
                   edited();
                   setDraftColor(next);
                 }}
               />
-              {color === undefined || frozen !== undefined ? null : (
+              {color === undefined || locked ? null : (
                 <Button
                   size="compact"
                   variant="ghost"
@@ -212,7 +202,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
       {asking ? (
         <ConfirmDialog
           title="Discard changes"
-          message={`Your changes to the tags of ${name} are lost, and it goes back to how it was saved.`}
+          message={`Your changes to ${name} are lost, and it goes back to how it was saved.`}
           confirmLabel="Discard"
           tone="danger"
           onConfirm={onClose}

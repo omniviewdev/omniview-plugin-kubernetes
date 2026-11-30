@@ -36,8 +36,8 @@ import { paramsOf, placeOf, scopeOf } from './place';
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the "Last opened" column, the "Tags" column, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
-// The tags the person gave a connection (`organization/identities.ts`, edited from the menu of its row) are found by the search and are not drawn (the mock draws them in the optional Tags column, in its quick view and in its settings page: later slices); the color of its avatar is drawn.
+// presentation, the "Last opened" column, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
+// The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there, and are not drawn: the mock's Tags column is a later slice.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 

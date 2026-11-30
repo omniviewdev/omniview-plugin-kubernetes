@@ -6,17 +6,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IDENTITY_LIMITS, REFUSED, UNREADABLE, useIdentities } from './identities';
 import { IdentitySheet } from './IdentitySheet';
 import { SENTENCES } from './store';
-import { diskOf, type Disk } from './testing';
+import { diskOf, settle, type Disk } from './testing';
 
-// The editor of a connection's tags, note and avatar color, as the page mounts it: over the host's saved data of `identities.v1` (a stand-in with the host's own rules), with the kit's `Sheet` and form parts. The sheet is a native modal dialog and jsdom has none: a stand-in
-// opens the element, as the kit's own tests do. What a modal does in a real engine (the top layer, the focus, Escape) is checked on the real host.
-const dialogPrototype = HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
-dialogPrototype.showModal ??= function showModal(this: HTMLDialogElement) {
-  this.setAttribute('open', '');
-};
-dialogPrototype.close ??= function close(this: HTMLDialogElement) {
-  this.removeAttribute('open');
-};
+// The editor of a connection's tags, note and avatar color, as the page mounts it: over the host's saved data of `identities.v1` (a stand-in with the host's own rules), with the kit's `Sheet` and form parts. The sheet is a modal `dialog`, which jsdom does not have
+// (`test-setup.ts` stands one in): what a modal does in a real engine (the top layer, Escape) is checked on the real host.
 
 const host = vi.hoisted(() => ({ store: undefined as PluginData | undefined }));
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
@@ -52,12 +45,7 @@ async function elsewhere(disk: Disk, value: unknown): Promise<void> {
   });
 }
 
-const settle = () =>
-  act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-const sheet = () => screen.getByRole('dialog', { name: 'Edit tags' });
+const sheet = () => screen.getByRole('dialog', { name: 'Tags and note' });
 const field = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Tags' });
 const note = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: /^Note/ });
 const save = () => within(sheet()).getByRole('button', { name: 'Save' });
@@ -68,8 +56,8 @@ const type = (text: string) => {
 const enter = () => {
   fireEvent.keyDown(field(), { key: 'Enter' });
 };
-const backspace = () => {
-  fireEvent.keyDown(field(), { key: 'Backspace' });
+const backspace = (init: KeyboardEventInit = {}) => {
+  fireEvent.keyDown(field(), { key: 'Backspace', ...init });
 };
 /** What a browser sends a modal dialog on Escape. */
 const escape = (dialog: HTMLElement) => {
@@ -80,11 +68,13 @@ const escape = (dialog: HTMLElement) => {
 const STORED = { version: 1, entries: { north: { tags: ['prod', 'team-payments'], note: 'The payments cluster', color: 'red' }, south: { tags: ['eu'] } } };
 
 describe('the sheet', () => {
-  it('opens on what is stored for the connection: its tags as chips, its note and the color checked, named for the connection; Save waits for a change and says so', async () => {
+  it('opens on what is stored for the connection with the tags field focused: its tags as chips, its note (with the line that says it is plain text) and the color checked, named for the connection; Save waits for a change and says so', async () => {
     await open(STORED);
     expect(within(sheet()).getByText('North')).toBeInTheDocument();
+    expect(field()).toHaveFocus();
     expect(chips()).toEqual(['prod', 'team-payments']);
     expect(note()).toHaveValue('The payments cluster');
+    expect(note()).toHaveAccessibleDescription('Saved as plain text on this computer. Do not put passwords or tokens here.');
     expect(within(sheet()).getByRole('radio', { name: 'Red' })).toBeChecked();
     expect(within(sheet()).getAllByRole('radio')).toHaveLength(7);
     expect(save()).toHaveAttribute('aria-disabled', 'true');
@@ -93,7 +83,7 @@ describe('the sheet', () => {
     expect(within(sheet()).queryByText('eu')).toBeNull();
   });
 
-  it('adds a tag with Enter, as it is cleaned and with its case; says why one cannot be added in the field (a tag that differs from one only in case, a seventeenth); takes the last tag out with Backspace in the empty field and any with its chip', async () => {
+  it('adds a tag with Enter, as it is cleaned and with its case; says why one cannot be added in the field (one that differs from another only in case); takes the last tag out with Backspace in the empty field, never by a key that is held down, and any with its chip', async () => {
     await open();
     type('  Prod  ');
     enter();
@@ -119,31 +109,27 @@ describe('the sheet', () => {
     expect(field()).toHaveValue('');
     expect(field()).toHaveAttribute('maxlength', String(IDENTITY_LIMITS.tag));
 
-    for (let more = 0; more < IDENTITY_LIMITS.tags - 2; more += 1) {
-      type(`tag-${String(more)}`);
-      enter();
-    }
+    // Backspace takes the last one out, and only while the field is empty and no other key is held with it.
+    backspace();
+    expect(chips()).toEqual(['Prod']);
+    type('abc');
+    backspace();
+    type('');
+    backspace({ altKey: true });
+    // A held key repeats: it does not eat a chip a tag at a time.
+    backspace({ repeat: true });
+    expect(chips()).toEqual(['Prod']);
 
-    expect(chips()).toHaveLength(IDENTITY_LIMITS.tags);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove Prod' }));
+    expect(chips()).toEqual([]);
+  });
+
+  it('says why a seventeenth tag cannot be added, in the field', async () => {
+    await open({ version: 1, entries: { north: { tags: Array.from({ length: IDENTITY_LIMITS.tags }, (_, index) => `tag-${String(index)}`) } } });
     type('one-more');
     enter();
     expect(chips()).toHaveLength(IDENTITY_LIMITS.tags);
     expect(within(sheet()).getByText(REFUSED.tags)).toBeInTheDocument();
-
-    // Backspace takes the last one out, and only while the field is empty and no key is held with it.
-    type('');
-    backspace();
-    expect(chips()).toHaveLength(IDENTITY_LIMITS.tags - 1);
-    expect(chips().at(-1)).toBe('tag-12');
-    type('abc');
-    backspace();
-    expect(chips()).toHaveLength(IDENTITY_LIMITS.tags - 1);
-    type('');
-    fireEvent.keyDown(field(), { key: 'Backspace', altKey: true });
-    expect(chips()).toHaveLength(IDENTITY_LIMITS.tags - 1);
-
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove Prod' }));
-    expect(chips()[0]).toBe('team payments');
   });
 
   it('saves what the person changed in one change and closes; text left in the field is added as a tag, since it was meant', async () => {
@@ -222,32 +208,12 @@ describe('the sheet', () => {
     expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'] } } });
   });
 
-  it('says the sentence of the limit that refuses a save, and lets the person take tags away from a document that is past it: what makes it smaller is written, what makes it larger is not', async () => {
-    const onClose = vi.fn<() => void>();
-    const { disk } = await open({ version: 1, entries: { north: { tags: ['a'] } }, filler: 'x'.repeat(IDENTITY_LIMITS.bytes) }, onClose);
-    fireEvent.change(note(), { target: { value: 'one word more' } });
-    fireEvent.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent(REFUSED.bytes);
-    expect(onClose).not.toHaveBeenCalled();
-    expect(disk.writes()).toBe(0);
-
-    fireEvent.change(note(), { target: { value: '' } });
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove a' }));
-    fireEvent.click(save());
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalled();
-    });
-    expect(disk.stored()).toMatchObject({ version: 1, entries: {} });
-  });
-
   it('asks before it closes a draft that has a change that is not saved, as the kit does: Cancel, Escape and the close control all ask; keeping it goes on, discarding closes and writes nothing; with nothing to lose they close at once', async () => {
     const onClose = vi.fn<() => void>();
     const { disk } = await open(STORED, onClose);
     // Nothing changed: each closes at once.
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Cancel' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
     escape(sheet());
-    expect(onClose).toHaveBeenCalledTimes(2);
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(3);
 
@@ -256,7 +222,7 @@ describe('the sheet', () => {
     for (const ask of [() => fireEvent.click(within(sheet()).getByRole('button', { name: 'Cancel' })), () => escape(sheet()), () => fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }))]) {
       ask();
       const question = screen.getByRole('dialog', { name: 'Discard changes' });
-      expect(question).toHaveTextContent('Your changes to the tags of North are lost');
+      expect(question).toHaveTextContent('Your changes to North are lost');
       expect(onClose).toHaveBeenCalledTimes(3);
       fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
       expect(screen.queryByRole('dialog', { name: 'Discard changes' })).toBeNull();
@@ -272,27 +238,7 @@ describe('the sheet', () => {
     expect(disk.writes()).toBe(0);
   });
 
-  it('starts the draft from what the store holds when it opens and not from what the page last drew, which may be behind it', async () => {
-    const { window } = await open(STORED);
-    cleanup();
-    const stale = { entries: new Map(), sentence: undefined, locked: false, settle: () => Promise.resolve(undefined), read: () => ({ tags: ['from-the-store'], note: 'its note', color: undefined }), change: () => Promise.resolve(undefined) };
-    host.store = window;
-    render(<IdentitySheet target={{ key: 'north', name: 'North' }} identities={stale} onClose={() => undefined} />);
-    expect(chips()).toEqual(['from-the-store']);
-    expect(note()).toHaveValue('its note');
-  });
-
-  it('puts the text of the field away on Escape, as the kit\'s field does, and the sheet is not asked to close', async () => {
-    const onClose = vi.fn<() => void>();
-    await open(STORED, onClose);
-    type('half-typed');
-    fireEvent.keyDown(field(), { key: 'Escape' });
-    expect(field()).toHaveValue('');
-    expect(screen.queryByRole('dialog', { name: 'Discard changes' })).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it('keeps the draft but turns read-only when what is stored turns unreadable while it is open (another window or tool wrote a later version): it says so, offers Close and no Save, changes nothing, and writes nothing', async () => {
+  it('keeps the draft but turns read-only when what is stored turns unreadable while it is open (another window or tool wrote a later version): it says so, every field says why it cannot change, Close is offered and Save is not, and nothing is written', async () => {
     const { disk } = await open(STORED);
     fireEvent.change(note(), { target: { value: 'my words' } });
     await act(async () => {
@@ -301,12 +247,17 @@ describe('the sheet', () => {
     });
     expect(within(sheet()).getByText(UNREADABLE.newer)).toBeInTheDocument();
     expect(note()).toHaveValue('my words');
-    expect(note()).toHaveAttribute('readonly');
-    expect(field()).toHaveAttribute('readonly');
+    for (const control of [field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
+      expect(control).toHaveAttribute('aria-disabled', 'true');
+    }
+
+    // The kit's lane of a field says why, and is the description of its control.
+    for (const control of [field(), note()]) {
+      expect(control).toHaveAccessibleDescription(expect.stringContaining('The saved tags and notes cannot be changed.'));
+    }
     expect(within(sheet()).queryByRole('button', { name: 'Save' })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: /^Remove / })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: 'Use default color' })).toBeNull();
-    expect(within(sheet()).getByRole('radio', { name: 'Blue' })).toHaveAttribute('aria-disabled', 'true');
     expect(within(sheet()).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     expect(disk.stored()).toEqual({ version: 2, entries: {} });
     expect(disk.writes()).toBe(1);

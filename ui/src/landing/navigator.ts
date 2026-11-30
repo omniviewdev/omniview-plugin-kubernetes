@@ -40,13 +40,7 @@ function leafOf(row: ConnectionRow): SidebarNodeV1 {
  * when it could not, so that no count is a zero that was not counted. Recent and Pinned have an entry only while they hold a connection (the mock's), or while the page is at them, so that the entry of where the page is always exists. The
  * group of the connections starts open.
  */
-export function navigatorOf(
-  view: ConnectionsViewV1,
-  params: Readonly<Record<string, string>>,
-  pins?: readonly string[],
-  opened?: ReadonlyMap<string, number>,
-  identities?: ReadonlyMap<string, Identity>,
-): readonly SidebarNodeV1[] {
+export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<string, string>>, pins?: readonly string[], opened?: ReadonlyMap<string, number>, identities?: ReadonlyMap<string, Identity>): readonly SidebarNodeV1[] {
   const rows = rowsOf(view.connections, pins, opened, identities);
   const here = placeOf(params);
   const counted = view.loaded && (!view.failed || rows.length > 0);

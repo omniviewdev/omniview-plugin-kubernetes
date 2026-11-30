@@ -1,4 +1,5 @@
 import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
+import { act } from '@testing-library/react';
 
 // Test support only: nothing in the product imports this file. The host's saved data of ONE key as a test holds it: the stored value and the revision that names it (the host's data service), and any number of WINDOWS over it,
 // each a store of the runtime's `pluginData` kind that has its own snapshot, reads the disk when it is first subscribed and when it is told of a write (the host's `plugin/data/changed`, which arrives a moment after the write
@@ -88,3 +89,11 @@ export function diskOf(first?: unknown): Disk {
     },
   };
 }
+
+/** What the host answers comes a moment after a page asks (the first read of the saved data, every write): lets it, inside `act`. */
+export const settle = (): Promise<void> =>
+  act(async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, 0);
+    await promise;
+  });

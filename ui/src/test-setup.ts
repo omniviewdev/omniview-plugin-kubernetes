@@ -29,3 +29,12 @@ Object.defineProperty(window, 'matchMedia', {
     dispatchEvent: () => false,
   }),
 });
+
+// jsdom has no modal dialog: a stand-in opens the element, as the kit's own tests do. What a modal does in a real engine (the top layer, the focus, Escape) is checked on the real host.
+const dialog = HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void };
+dialog.showModal ??= function showModal(this: HTMLDialogElement) {
+  this.setAttribute('open', '');
+};
+dialog.close ??= function close(this: HTMLDialogElement) {
+  this.removeAttribute('open');
+};

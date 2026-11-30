@@ -81,8 +81,8 @@ export type ConnectionActions = {
 /** What the menu does with the person's organization where the host keeps one: pins a connection or unpins it, and says why its item is unavailable for a connection (what is saved cannot be read, or the change of that connection is being saved). */
 type Organize = { readonly toggle: (row: ConnectionRow) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined };
 
-/** What the menu does with the person's tags where the host keeps them: opens the editor for a connection, and says why its item is unavailable (what is saved cannot be read). */
-type Identify = { readonly edit: (row: ConnectionRow) => Promise<void>; readonly unavailable: string | undefined };
+/** What the menu does with the person's tags where the host keeps them: opens the editor for a connection, and says why its item is unavailable for it (what is saved cannot be read, or its own entry cannot). */
+type Identify = { readonly edit: (row: ConnectionRow) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined };
 
 /** Why the item of a connection waits: the mock's own words for a save that is under way. */
 const SAVING = 'Wait for the organization save to finish.';
@@ -91,15 +91,12 @@ const SAVING = 'Wait for the organization save to finish.';
  * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
  * person's organization: the items are left out where it does not), the verbs on its connection, its name, and removing it. An item the host would refuse says why.
  */
-function itemsOf(
-  row: ConnectionRow,
-  actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly organize: Organize | undefined; readonly identify: Identify | undefined },
-): readonly MenuItem[] {
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly organize: Organize | undefined; readonly identify: Identify | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   const { organize, identify } = actions;
   const organizing: readonly MenuItem[] = [
     ...(organize === undefined ? [] : [{ kind: 'action', id: 'pin', label: row.pinned ? 'Unpin' : 'Pin', icon: 'pin', disabled: organize.unavailable(row), onSelect: () => { void organize.toggle(row); } } satisfies MenuItem]),
-    ...(identify === undefined ? [] : [{ kind: 'action', id: 'tags', label: 'Edit tags…', icon: 'pencil', disabled: identify.unavailable, onSelect: () => { void identify.edit(row); } } satisfies MenuItem]),
+    ...(identify === undefined ? [] : [{ kind: 'action', id: 'tags', label: 'Edit tags…', icon: 'pencil', disabled: identify.unavailable(row), onSelect: () => { void identify.edit(row); } } satisfies MenuItem]),
   ];
   return [
     { kind: 'action', id: 'open', label: row.state === 'connected' ? 'Open' : 'Connect and open', icon: 'boxes', disabled: allowed.open, onSelect: () => { actions.open(row); } },
@@ -122,16 +119,11 @@ function itemsOf(
  * the answers of the host. The host's menu resolves the key when it opens, against the rows as they are then, so the items are the connection's own, with what the host would refuse said and not offered; a connection
  * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. Pin and Unpin change the person's organization (`organization/store.ts`), say in the page's notice the one
  * sentence of why they did not, and are unavailable for a connection while the change of that connection is being saved (as the mock's are while a save is under way). Edit tags… opens the editor of the person's tags, note and avatar color
- * (`organization/IdentitySheet.tsx`, over `organization/identities.ts`) for the connection, once the host has answered the read of what is saved; it is unavailable while what is saved cannot be read. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
+ * (`organization/IdentitySheet.tsx`, over `organization/identities.ts`) for the connection, once the host has answered the read of what is saved; it is unavailable, with the reason as its tip, while what is saved cannot be read and for a connection whose own entry cannot. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
  * asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`; none of the organization is one) and the connection's name as its card says it, which is what a
  * command chosen in the menu says it was chosen for.
  */
-export function useConnectionActions(
-  context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage'>,
-  rows: readonly ConnectionRow[],
-  organization: Organization | undefined,
-  identities: Identities | undefined,
-): ConnectionActions {
+export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage'>, rows: readonly ConnectionRow[], organization: Organization | undefined, identities: Identities | undefined): ConnectionActions {
   const { connections, extensions, openPage } = context;
   // `newWindow` has no member of its own to test for: a host that takes it has `openPage` too, and one that predates both would open the connection in a tab and say nothing, so the item is offered only where `openPage` is.
   const windows = openPage !== undefined;
@@ -210,7 +202,7 @@ export function useConnectionActions(
       run,
       windows,
       organize: organization === undefined ? undefined : { toggle, unavailable: (candidate) => (organization.locked ? organization.sentence : saving.has(candidate.key) ? SAVING : undefined) },
-      identify: identities === undefined ? undefined : { edit, unavailable: identities.locked ? identities.sentence : undefined },
+      identify: identities === undefined ? undefined : { edit, unavailable: (candidate) => identities.unavailable(candidate.key) },
     });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
