@@ -7,6 +7,8 @@ import { readOf } from '../extensions/reads';
 
 import { copyText } from './clipboard';
 import { allowedOf, type ConnectionRow } from './model';
+import { pin, unpin } from './organization/schema';
+import type { Organization } from './organization/store';
 
 // What both pages of the landing do the same way: read the host's again, and give each connection the actions the host offers the plugin (`context.connections`): opening it, the verbs on it, and the menu that offers them.
 
@@ -72,13 +74,26 @@ export type ConnectionActions = {
   readonly dismiss: () => void;
 };
 
-/** The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), the verbs on its connection, its name, and removing it. An item the host would refuse says why. */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean }): readonly MenuItem[] {
+/** What the menu does with the person's organization where the host keeps one: pins a connection or unpins it, or says why it cannot (what is saved could not be read). */
+type Organize = { readonly toggle: (row: ConnectionRow) => void; readonly sentence: string | undefined };
+
+/**
+ * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it (where the host keeps the person's
+ * organization: the item is left out where it does not), the verbs on its connection, its name, and removing it. An item the host would refuse says why.
+ */
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly organize: Organize | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
+  const { organize } = actions;
   return [
     { kind: 'action', id: 'open', label: row.state === 'connected' ? 'Open' : 'Connect and open', icon: 'boxes', disabled: allowed.open, onSelect: () => { actions.open(row); } },
     { kind: 'action', id: 'open-new', label: 'Open in new tab', icon: 'copy', disabled: allowed.open, onSelect: () => { actions.open(row, { newTab: true }); } },
     ...(actions.windows ? [{ kind: 'action', id: 'open-window', label: 'Open in new window', icon: 'external-link', disabled: allowed.open, onSelect: () => { actions.open(row, { newWindow: true }); } } satisfies MenuItem] : []),
+    ...(organize === undefined
+      ? []
+      : [
+          { kind: 'separator', id: 'organize' } satisfies MenuItem,
+          { kind: 'action', id: 'pin', label: row.pinned ? 'Unpin' : 'Pin', icon: 'pin', disabled: organize.sentence, onSelect: () => { organize.toggle(row); } } satisfies MenuItem,
+        ]),
     { kind: 'separator', id: 'verbs' },
     { kind: 'action', id: 'connect', label: 'Connect', icon: 'plug', disabled: allowed.connect, onSelect: () => { actions.run('connect', row); } },
     { kind: 'action', id: 'check', label: 'Check connection', icon: 'circle-check', disabled: allowed.check, onSelect: () => { actions.run('check', row); } },
@@ -93,11 +108,12 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
 /**
  * The page's actions on its connections: the one menu, defined once with the kit's `useMenu` and made the context menu of every row and card by its key (`menuTrigger`, the table's `rowMenu`, a card's `menu`), and
  * the answers of the host. The host's menu resolves the key when it opens, against the rows as they are then, so the items are the connection's own, with what the host would refuse said and not offered; a connection
- * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. What other plugins offer for a connection (`kubernetes/connection-actions`) follows
- * the page's own items, behind a separator, when the host gives the page `extensions`: it is asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`)
- * and the connection's name as its card says it, which is what a command chosen in the menu says it was chosen for.
+ * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. Pin and Unpin change the person's organization (`organization/store.ts`) and say in the
+ * page's notice the one sentence of why they did not. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
+ * asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`; none of the organization is one) and the connection's name as its card says it, which is what a
+ * command chosen in the menu says it was chosen for.
  */
-export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage'>, rows: readonly ConnectionRow[]): ConnectionActions {
+export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage'>, rows: readonly ConnectionRow[], organization: Organization | undefined): ConnectionActions {
   const { connections, extensions, openPage } = context;
   // `newWindow` has no member of its own to test for: a host that takes it has `openPage` too, and one that predates both would open the connection in a tab and say nothing, so the item is offered only where `openPage` is.
   const windows = openPage !== undefined;
@@ -124,6 +140,15 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     },
     [connections],
   );
+  const toggle = useCallback(
+    (row: ConnectionRow) => {
+      setAnswer(undefined);
+      void organization?.change(row.pinned ? unpin(row.key) : pin(row.key)).then((sentence) => {
+        setAnswer(sentence === undefined ? undefined : { tone: 'error', title: `Couldn't ${row.pinned ? 'unpin' : 'pin'} ${row.name}.`, text: sentence });
+      });
+    },
+    [organization],
+  );
 
   const menu = useMenu((key) => {
     const row = key === undefined ? undefined : rows.find((candidate) => candidate.key === key);
@@ -131,7 +156,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       return undefined;
     }
 
-    const own = itemsOf(row, { open, run, windows });
+    const own = itemsOf(row, { open, run, windows, organize: organization === undefined ? undefined : { toggle, sentence: organization.sentence } });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));

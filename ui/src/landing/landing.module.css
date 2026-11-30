@@ -21,6 +21,22 @@
   min-width: 0;
 }
 
+/* The name, and after it the pin of a connection the person pinned (the mock's dim glyph at 12 px): the name gives way to the line with an ellipsis, and the glyph never does. */
+.title {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--ov-spacing-4);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.pin {
+  display: inline-flex;
+  flex: none;
+  color: var(--ov-fg-muted);
+}
+
 /* The name is a link in how it looks (the kit's `Link`: the link colour, an underline on hover, the ring of every control) and a button in what it is: it opens the connection through the host, which starts the connection
    first when it is not connected, and a link to a page cannot do that. It is as wide as its text and gives way to the line with an ellipsis. */
 .name {

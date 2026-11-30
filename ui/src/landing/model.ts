@@ -27,11 +27,17 @@ export type ConnectionRow = {
   /** What the connection's configuration says of the cluster (`facts.ts`). */
   readonly platform: string | undefined;
   readonly region: string | undefined;
+  /** The person pinned it (`organization/`): the pin glyph is drawn beside its name, and the pages list it before the rest. */
+  readonly pinned: boolean;
 };
 
-/** The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by and what its labels say of the cluster. */
-export function rowsOf(connections: readonly ConnectionV1[]): readonly ConnectionRow[] {
-  return connections.map((connection) => {
+/**
+ * The rows for the host's connections: the pinned ones first, in the order they were pinned, then the rest in the host's order (by name, then key). A pin that no connection has (a kubeconfig that is away) is kept in what is saved
+ * and has no row. Each row has the name the plugin's pages call it by and what its labels say of the cluster.
+ */
+export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = []): readonly ConnectionRow[] {
+  const pinned = new Set(pins);
+  const rows = connections.map((connection) => {
     const { platform, region } = configFacts(connection);
     return {
       key: connection.key,
@@ -44,8 +50,15 @@ export function rowsOf(connections: readonly ConnectionV1[]): readonly Connectio
       busy: connection.busy,
       platform,
       region,
+      pinned: pinned.has(connection.key),
     };
   });
+  if (pinned.size === 0) {
+    return rows;
+  }
+
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  return [...[...pinned].flatMap((key) => byKey.get(key) ?? []), ...rows.filter((row) => !row.pinned)];
 }
 
 /** The line under a connection's name: why its last start failed, when it did, else what the plugin says of it. */

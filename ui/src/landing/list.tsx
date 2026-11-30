@@ -22,7 +22,8 @@ import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow } from './model';
-import { AnswerNotice } from './parts';
+import { useOrganization } from './organization/store';
+import { AnswerNotice, OrganizationNotice } from './parts';
 import { paramsOf, placeOf } from './place';
 
 // The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention),
@@ -32,7 +33,7 @@ import { paramsOf, placeOf } from './place';
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the Pinned and Recent filters and the folders (the host's seam says none of those).
+// presentation, the Pinned and Recent filters, the folders and the saved views. The person's pins (`organization/`, where the host keeps their organization) put their connections first, in the table's default order and in the cards.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
@@ -43,9 +44,6 @@ const PRESENTATIONS: ReadonlyArray<SegmentedOption<Presentation>> = [
   { value: 'table', label: 'Table', icon: 'table' },
   { value: 'cards', label: 'Cards', icon: 'layout-grid' },
 ];
-
-/** The order the connections come in: by name, as the mock's default view and the host's list. */
-const BY_NAME: DataTableSort = { column: 'name', direction: 'ascending' };
 
 const countText = (count: number): string => `${count.toLocaleString('en-US')} ${count === 1 ? 'connection' : 'connections'}`;
 
@@ -70,13 +68,16 @@ function Facet({ label, all, empty, options, values, onChange }: FacetProps) {
 export function ConnectionsList({ context }: { readonly context: CustomPageContextV1 }) {
   const { connections, plugin, route, setParams, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
-  const rows = useMemo(() => rowsOf(view.connections), [view.connections]);
+  const organization = useOrganization(plugin);
+  const pins = organization?.pins;
+  const rows = useMemo(() => rowsOf(view.connections, pins), [view.connections, pins]);
   const place = useMemo(() => placeOf(route.params), [route.params]);
-  const { menu, open, answer, dismiss } = useConnectionActions(context, rows);
+  const { menu, open, answer, dismiss } = useConnectionActions(context, rows, organization);
   const { refreshing, refresh } = useRefresh(connections);
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');
-  const [sort, setSort] = useState<DataTableSort | undefined>(BY_NAME);
+  // The table starts in no order of its own, which is the order the connections come in: the person's pins, then the host's list (by name). A header chooses another, and then the pins no longer come first.
+  const [sort, setSort] = useState<DataTableSort | undefined>(undefined);
   const shown = useMemo(() => narrowed(rows, place, query), [rows, place, query]);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);
@@ -122,6 +123,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       <>
         <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
+        {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
       </>
     ),
     quickFilters,
