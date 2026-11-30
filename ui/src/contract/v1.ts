@@ -1,8 +1,8 @@
 // Vendored from omniviewdev/omniview ui-next/plugins/contract/v1.ts (the commit in ui/vendor/HOST_COMMIT): types only. Do not edit; hack/vendor-host.sh writes it.
 import type { ComponentType, ReactNode } from 'react';
-import type { IconName, LogFeed, LogFeedSnapshot, StatusRole } from '@omniviewdev/kit';
-import type { ResourceReference, Value } from '@omniviewdev/runtime/ui/v1';
-import type { DetailPageDefinition, DetailSource, DetailTab, ListPageDefinition, ListSource } from './page';
+import type { IconName, LogFeed, LogFeedSnapshot, MenuItem, MenuSource, StatusRole } from '@omniviewdev/kit';
+import type { ExtensionRootV1, HostRecord, ResourceReference, Value } from '@omniviewdev/runtime/ui/v1';
+import type { DetailPageDefinition, DetailSource, DetailTab, ListPageDefinition, ListSource, MenuOutlet } from './page';
 import type { ShellAccent, ShellScopeFace, ShellTreeNode } from './shell';
 
 // A plugin writes its contribution against this one module: the types of the list page, the detail page, the overview page and the shell it fills in come out of it.
@@ -175,6 +175,16 @@ export type { ShellAccent, ShellScopeFace } from './shell';
 // keeps state across a change of its parameters). (3) Rule (3) cannot be kept by the letter for new members, as for `keywords`: admission never refused a member it does not know, so a host that predates them admits a bundle that has them and draws it without them: `setParams` is absent from
 // the Body's context, which a plugin that calls it tests for, as it tests for `connections`; a group that says `expanded` starts closed; the sidebar has the one heading, and a page that changes its parameters is drawn again from scratch. The host that ships `pluginScope` refuses a malformed one by name.
 //
+// The sidebar's outlet context (EX6) is minor, on the terms of the sidebar's open groups: `SidebarV1.useOutletContext` is a NEW optional hook, and what it answers are the facts of the sidebar's extension point (`outlet`): strings, numbers and lists of strings. (1) Nothing that exists is removed,
+// renamed or given another meaning: a sidebar without it is called as it was, and an extension point that declares no fact is told none. (2) Every bundle written before it is admitted and drawn as before (`admit.test.ts` keeps one). (3) Rule (3) cannot be kept by the letter for a new member, as for
+// `keywords`: admission never refused a member it does not know, so a host that predates it admits a bundle that has the hook and never calls it, and a contributor's entry that tests one of the facts is not listed there, never listed wrong. The host that ships it refuses a hook that is not a function by name.
+//
+// The menus of a list and of a custom page (EX7b) are minor, on the terms of the sidebar's outlet context: `ListPageDefinition` gains TWO NEW optional members, `rowMenu` (the page's own items for a row's menu) and `rowOutlet` (the extension point of a row's menu and the row's facts for it), `ListPageViewV1` ONE,
+// `headerMenuOutlet` (the point of the list's header menu), and a custom page's context ONE that the host fills in, `extensions`, whose `menu` makes the items of a menu the page registers itself from its own and what contributors offer for a point of the plugin's. (1) Nothing that exists is removed, renamed or
+// given another meaning: a list with none of them draws every row as it did, a custom page that never reads `extensions` is as it was, and a list's header menu is the page's own. (2) Every bundle written before it is admitted and drawn as before (`admit.test.ts` keeps one). (3) Rule (3) cannot be kept by the letter
+// for new members, as for `keywords`: admission never refused a member it does not know, so a host that predates them admits a bundle that has them and draws a list with no row menu and no contributed item in any header, which is the page's own menu or none, never a wrong one, and `extensions` is absent from a custom
+// page's context, which a plugin that calls it tests for, as it tests for `setParams`. The host that ships them refuses a `rowMenu` or a `rowOutlet` that is not a function by name.
+//
 // Everything a plugin may use at run time is the shared list (`../loader/specifiers.ts`): React, the kit and, with the curated runtime entry, the
 // data hooks. A contribution is plain data and functions; it never reaches into the shell's DOM and never imports the host.
 
@@ -249,6 +259,11 @@ export type FrameV1 = {
 export type ListPageViewV1<TRow> = {
   readonly frame: FrameV1;
   readonly source: ListSource<TRow>;
+  /**
+   * One place in the list's page header (EX7b): its overflow menu, the same member as `DetailView.headerMenuOutlet`. The host adds what contributors offer for the point after the page's own items (`definition.commands.menu`), behind a separator, after the destructive ones too, and draws the menu for
+   * them alone when the page has no item of its own. The page's scope key is its own page's. Absent: the header's menu is the page's own.
+   */
+  readonly headerMenuOutlet?: MenuOutlet | undefined;
 };
 
 /**
@@ -414,6 +429,17 @@ export type CustomPageContextV1 = ContextV1 & {
    * parameters, nothing is pushed, and the tab's page memory stays) or `push` (a new entry: Back returns to the parameters it left, as it does for a link). A call is held to the page that made it: it never throws and does nothing once that page is gone (the tab is at another plugin, page or connection, or the page was drawn again: a reload of the tab, a return to the page, a plugin that came back) or while it is not on screen, so a callback a page left behind is dropped. Absent on a host that predates it: a plugin tests for it.
    */
   readonly setParams: (next: Readonly<Record<string, string>>, options?: SetParamsOptionsV1) => void;
+  /**
+   * What the page asks of the host to let other plugins add to the menus it registers itself (EX7b). `menu` is called INSIDE a menu's opening (the definition of a kit `useMenu`, or a `PageHeader`'s `extendMenu.items`) and nowhere else: not while the page renders and not in an effect. It takes the outlet
+   * that the plugin's SDK builds for one of its own menu points (`menuOutlet(point, facts)`, the value a list's `rowOutlet` and a header's `headerMenuOutlet` hold), the key of what the menu is about (`scopeKey`: a card's or a row's key, at most 256 characters; the page's own for a menu of the page) and the
+   * page's own items. It answers those items and, after one separator, what contributors offer for the point whose conditions the facts meet, in the host's order and within its caps (three of one contributor, twelve in all), as a source that closes the open menu when an item it offers goes away; or the page's
+   * own items, the same array, when nothing is offered, the outlet is not one of this plugin's menu points, or the page is not the one on screen in a connection that is connected (a page read in no connection needs none). Pass `[]` to get the items to add alone, for `extendMenu`. A call that is no menu's
+   * opening harms no menu that is open and makes a lease that nothing shows, which the next call drops. A choice is checked again when it is made, and a stale item does nothing; a menu that is shown ends the one before. WHAT IS OFFERED: information on every page; an item that opens a view only where the page
+   * has the plugin's sidebar to open it in, which is a page read in a connection, so a page read in no connection (a landing) is offered information alone. Absent on a host that predates it: a plugin tests for it.
+   */
+  readonly extensions?: {
+    readonly menu: (outlet: MenuOutlet, scopeKey: string, own: readonly MenuItem[]) => readonly MenuItem[] | MenuSource;
+  } | undefined;
 };
 
 /** How `CustomPageContextV1.setParams` records the change in the tab's history. */
@@ -482,8 +508,18 @@ export type SidebarV1 = {
   readonly title: string;
   /** What the sidebar is called on a page that is read in no connection, where that is not what it is called on a page of a connection (KL7). Absent: it is called as it is everywhere. */
   readonly pluginScope?: SidebarPluginScopeV1 | undefined;
+  /** Local ID of the owner's sidebar extension point. This declaration does not grant or mount an offer. */
+  readonly outlet?: string | undefined;
   readonly nodes: readonly SidebarNodeV1[];
   readonly useNodes?: ((context: SidebarContextV1) => readonly SidebarNodeV1[] | undefined) | undefined;
+  /**
+   * The facts of the sidebar's extension point (`outlet`) for the connection the sidebar is for: what a contributor's entry may test (`{ field: 'capabilities', includes: 'logs' }`) and be told, by the names the point declares. A string, a finite number, or a list of at most 64 strings of
+   * at most 256 characters; a fact that is anything else is no fact, and a field the point does not declare reaches nobody. It is called with the context `useNodes` is, in a component of its own inside the sidebar's boundary, where it may read a hook of the plugin's own.
+   * What it answers is one of three things, and the host never takes one for another. An object is KNOWN: every condition is tested against it, and a field it lacks never matches. `undefined` is NOT KNOWN YET (the data has not arrived, or is being read again): the host keeps what it last knew, so a
+   * view that is open stays open and an entry that was listed stays listed, lists no entry with a condition before the first object, and says a restored view is loading, not unavailable, until it comes. A hook that throws or suspends, and a sidebar with no hook, give NO FACTS: every
+   * condition fails and an entry with none is listed all the same. Unknown is never taken as true. The facts are read when a condition is tested, not when they are answered: a new object with the same facts withdraws nothing, and answering the same object while they do not change spares the host testing every condition again.
+   */
+  readonly useOutletContext?: ((context: SidebarContextV1) => Readonly<Record<string, string | number | readonly string[]>> | undefined) | undefined;
 };
 
 /**
@@ -599,10 +635,42 @@ export type PanelSessionsV1 = {
   readonly card?: ((session: PanelSessionV1) => PanelCardV1 | undefined) | undefined;
 };
 
+/** The resource owner's locator, captured at the verified launch. No terminal handle, bytes or launch options. */
+export type TerminalMenuOriginV1 = {
+  readonly surface: 'session-tab' | 'terminal-body';
+  readonly route: Pick<RouteV1, 'page' | 'params'>;
+  readonly connection: string;
+  readonly extensionScopeKey: string;
+};
+
+/** Return a point only after a current authorized record matches this session's origin. */
+export type TerminalMenuOutletV1 = {
+  readonly extensionScopeKey: string;
+  /** Opaque witness for the current row used to derive these facts. Host-only; never part of the contributor's input. */
+  readonly extensionRoot: ExtensionRootV1;
+  readonly outlet: { readonly point: string; readonly context: Readonly<Record<string, string | number | readonly string[]>> };
+};
+
+type TerminalSessionsV1 = PanelSessionsV1 & {
+  readonly useMenuOutlet?: ((origin: TerminalMenuOriginV1) => TerminalMenuOutletV1 | undefined) | undefined;
+};
+
+/** Open the producer's integrated resource shell, never an arbitrary command. The host supplies the connection. */
+export type ResourceShellRequestV1 = {
+  readonly record: HostRecord;
+  readonly route: Pick<RouteV1, 'page' | 'params'>;
+  /** Producer-specific selectors (for example, a selected child). Each must agree with the original route parameters. */
+  readonly params?: Readonly<Record<string, string>>;
+};
+
 /** What a plugin brings to the bottom panel. At most two tools of its own (ch16 S114); the sessions it opens in a tool of the host, by the host tool's id. */
 export type PanelV1 = {
   readonly tools?: Readonly<Record<string, PanelToolV1>> | undefined;
-  readonly sessions?: Readonly<Record<string, PanelSessionsV1>> | undefined;
+  /** Session cards remain open to host tool IDs. Only the actual terminal slot admits a menu hook at runtime. */
+  readonly sessions?: (Readonly<Record<string, PanelSessionsV1 | TerminalSessionsV1>> & {
+    readonly terminal?: TerminalSessionsV1;
+    readonly logs?: PanelSessionsV1 & { readonly useMenuOutlet?: never };
+  }) | undefined;
 };
 
 /** A source a feed has heard of, as far as the card names it: its id (what a line's `source` says; `orders-api/app`) and the labels the backend gave it. */
@@ -771,6 +839,8 @@ export type PortForwardErrorV1 = Error & {
  */
 export type PanelHostV1 = {
   readonly logs: { readonly open: (target: LogTargetV1) => LogSessionV1 | undefined };
+  /** User-initiated, owner-only launch on an attested resource. No session or I/O capability is returned. */
+  readonly terminal?: { readonly open: (request: ResourceShellRequestV1) => Promise<void> } | undefined;
   /**
    * PF1, PF2. `forward` forwards a port of one of the plugin's resources to this computer and answers the forward (`PortForwardSessionV1`: its id, the port it listens on and a way to stop it, and the address when the producer states one) once the
    * host has started it, and the Ports tool is shown then. It is bound to the plugin and to the connection the page is read in, and fills both in: the request names neither. It rejects with a `PortForwardErrorV1`, in the host's own code and plain

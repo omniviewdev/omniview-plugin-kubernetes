@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import type { ShellTreeNode } from './contract/shell';
 import type { SidebarNodeV1 } from './contract/v1';
 import * as entry from './entry';
-import { podLogsCard } from './pod/logs/card';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
 // What the host checks before it builds anything from the bundle (`admit.ts` in omniviewdev/omniview): the export is `contributionV1`, `home` names a
@@ -223,11 +222,6 @@ describe('the contribution', () => {
     expect(contributionV1.sidebar.title).toBe('Resources');
     expect(contributionV1.sidebar.pluginScope).toEqual({ title: 'Connections', label: 'Kubernetes connections' });
     expect(contributionV1.sidebar.useNodes).toBe(useSidebarNodes);
-  });
-
-  // What the host's admission refuses a `panel` for (`admit.ts`): a tool with no body, a third tool. The plugin brings no tool of its own, and says how the sessions it opens in a tool of the host read.
-  it('brings no tool to the panel, and says how the card of the Logs sessions it opens reads', () => {
-    expect(contributionV1.panel).toEqual({ sessions: { logs: { card: podLogsCard } } });
   });
 
   // The palette (C1d, C1e): the plugin registers NO palette provider. Its kinds are rows of the host's own Go to, found by the `keywords` of its sidebar entries (`kinds/index.ts`); resource search is a later

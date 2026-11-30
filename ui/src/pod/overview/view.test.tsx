@@ -9,7 +9,6 @@ import type { DetailKvSection, DetailSection, DetailTagsSection, DetailView } fr
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
 
-import { NOT_AVAILABLE_YET } from './commands';
 import { podOverview } from './model';
 import { MASK, podView } from './view';
 
@@ -24,8 +23,10 @@ const rich: unknown = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fi
 const pods: { readonly captures: readonly Capture[] } = JSON.parse(readFileSync(path.join(import.meta.dirname, '../../kinds/pods/fixtures/pods-table.json'), 'utf8'));
 
 const logs = { onSelect: vi.fn(), disabledReason: undefined };
-const inputs = { age: '10m', invoke: vi.fn(), logs, forward: { entries: [] } };
-const viewOf = (object: unknown, age = '10m'): DetailView => podView(podOverview(podDetail(hostRecord(object))), { ...inputs, age });
+const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() }, entries: [] };
+const inputs = { age: '10m', invoke: vi.fn(), logs, shell, forward: { entries: [] } };
+const viewOf = (object: unknown, age = '10m'): DetailView =>
+  podView(podOverview(podDetail(hostRecord(object))), { ...inputs, age });
 const fixture = (name: string): unknown => {
   const found = pods.captures[1]?.rows.find(({ object }) => object.metadata.name === name);
   if (found === undefined) {
@@ -115,20 +116,35 @@ describe('the header', () => {
     expect(viewOf(fixture('unschedulable'), '').facts).toEqual([{ text: 'checkout' }]);
   });
 
-  it('has the commands of `podCommands`: the Logs command the page gave it, and the reason the two that are not wired cannot be used yet', () => {
+  it('has the Logs and Shell commands the page gave it and the reason Delete is unavailable', () => {
     const { commands } = viewOf(rich);
     expect(commands?.primary).toMatchObject({ id: 'logs', label: 'Logs', onSelect: logs.onSelect });
     expect(commands?.primary).not.toHaveProperty('disabledReason', expect.any(String));
-    expect(commands?.secondary?.[0]).toMatchObject({ id: 'shell', label: 'Shell', disabledReason: NOT_AVAILABLE_YET });
-    expect(commands?.danger).toMatchObject({ id: 'delete', label: 'Delete', disabledReason: NOT_AVAILABLE_YET });
+    expect(commands?.secondary?.[0]).toBe(shell.button);
+    expect(commands?.danger).toMatchObject({
+      id: 'delete',
+      label: 'Delete',
+      disabledReason: 'Delete is not available yet.',
+    });
   });
 
   it('carries the reason the page gives for Logs, and reports an invoked command that is not wired to the place it was given', () => {
     const invoke = vi.fn();
-    const view = podView(podOverview(podDetail(hostRecord(rich))), { age: '1m', invoke, logs: { onSelect: vi.fn(), disabledReason: 'No container of this Pod has started, so it has no logs yet.' }, forward: { entries: [] } });
-    expect(view.commands?.primary?.disabledReason).toBe('No container of this Pod has started, so it has no logs yet.');
-    view.commands?.secondary?.[0]?.onSelect();
-    expect(invoke).toHaveBeenCalledWith('shell');
+    const view = podView(podOverview(podDetail(hostRecord(rich))), {
+      age: '1m',
+      invoke,
+      shell,
+      logs: {
+        onSelect: vi.fn(),
+        disabledReason: 'No container of this Pod has started, so it has no logs yet.',
+      },
+      forward: { entries: [] },
+    });
+    expect(view.commands?.primary?.disabledReason).toBe(
+      'No container of this Pod has started, so it has no logs yet.',
+    );
+    view.commands?.danger?.onSelect();
+    expect(invoke).toHaveBeenCalledWith('delete');
   });
 
   it('gives the header the Forward port entries the page gave, and the operation the forward is at, and says nothing of an operation when there is none', () => {

@@ -1,4 +1,4 @@
-import { column, typeOf, type KindDefinition } from '../definition';
+import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, statusCell, textCell } from '../display';
 
 import { podRow, podRows, podSearchText, type PodRow } from './row';
@@ -8,7 +8,7 @@ import { podRow, podRows, podSearchText, type PodRow } from './row';
 
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
 
-export const podDefinition: KindDefinition<PodRow> = {
+export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDetail } = {
   identity,
   type: typeOf(identity),
   kind: 'Pod',

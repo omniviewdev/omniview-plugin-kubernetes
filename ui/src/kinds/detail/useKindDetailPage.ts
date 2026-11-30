@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
+import { locateObject } from '../../extensions/object';
 import type { KindCommands, KindDefinition, KindDetail, KindRow } from '../definition';
 import type { KindFailureKind } from '../state';
 
@@ -100,7 +101,12 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
  * The hook of the page of a kind's object. The read chain is `useKindObject`. A connection is never started by a read, so this page starts the one it finds stopped, once: the same development
  * shortcut as the lists and the Pod page, which 1a.7 removes in favour of an explicit Connect (plan D4). `resolve` says where a reference to another object goes (the registry knows the pages of the plugin).
  */
-export function useKindDetailPage(kind: DetailedKind, { plugin, route }: ContextV1, resolve: (ref: ObjectRef) => LinkTarget | undefined): DetailPageViewV1 {
+export function useKindDetailPage(
+  kind: DetailedKind,
+  { plugin, route }: ContextV1,
+  resolve: (ref: ObjectRef) => LinkTarget | undefined,
+): DetailPageViewV1 {
+  'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
   const namespace = inNamespace ? (route.params.namespace ?? '') : undefined;
@@ -121,11 +127,33 @@ export function useKindDetailPage(kind: DetailedKind, { plugin, route }: Context
     [overviewOf, commandsOf, record],
   );
   const age = useAge(overview?.createdAt, compactAge);
-  const status: DetailState = named ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace }) : { kind: 'not-found' };
+  const status: DetailState = named
+    ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace })
+    : { kind: 'not-found' };
+  const { currentRecord } = view;
+  const { page, placeExtensions } = kind.detail;
+  const selected = connection.chosen?.id;
+  const eligible =
+    placeExtensions &&
+    status.kind === 'ready' &&
+    !view.refreshing &&
+    plugin === 'kubernetes' &&
+    route.page === page &&
+    route.connection === selected &&
+    !Object.hasOwn(route.params, 'connection');
+  const object = eligible
+    ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
+    : undefined;
+  // A reset can renew the native witness for the same record object. Never cache the old witness under the record's identity.
+  const placement = object && placeExtensions?.(object);
+  const ordinary =
+    overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
+      ? detailView(overview, { kind: kind.kind, namespace, age, commands, resolve })
+      : undefined;
   const source: DetailSource = {
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view: overview !== undefined && (status.kind === 'ready' || status.kind === 'failed') ? detailView(overview, { kind: kind.kind, namespace, age, commands, resolve }) : undefined,
+    view: ordinary && placement ? { ...ordinary, ...placement } : ordinary,
     refreshing: view.refreshing,
     refresh: view.refresh,
   };

@@ -20,6 +20,8 @@ export type KindObjectView = {
   readonly failure: KindFailure | undefined;
   /** The record of the object, once its source view has a complete snapshot and the object is in it. It stays while a refresh runs and after a failure that follows it. */
   readonly record: HostRecord | undefined;
+  /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
+  readonly currentRecord: HostRecord | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
   readonly deleted: boolean;
   /** The source follows the cluster. */
@@ -65,9 +67,22 @@ export function useKindObject(kind: { readonly type: string; readonly detail: Pi
     () => [...(inNamespace ? [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }] : []), { dimension: 'name', match: 'oneOf' as const, values: [name] }],
     [inNamespace, namespace, name],
   );
-  const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, scope, enabled: served !== undefined && reading });
-  const request = target.data === undefined ? undefined : { targetId: target.data.targetId, request: { target: target.data.target, pageSize: FIRST_SET } };
-  const live = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
+  const target = useResolvedResourceTarget({
+    pluginID,
+    route,
+    type: kind.type,
+    scope,
+    enabled: served !== undefined && reading,
+  });
+  const request =
+    !reading || !served || target.data === undefined
+      ? undefined
+      : {
+          targetId: target.data.targetId,
+          request: { target: target.data.target, pageSize: FIRST_SET },
+        };
+  const live =
+    served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
 
   const collection = useResources({ pluginID, request, collection: true, live });
   const everything = collection.resources.data;
@@ -114,14 +129,35 @@ export function useKindObject(kind: { readonly type: string; readonly detail: Pi
     [connected, catalogFailed, targetFailed, retryConnection, refetchCatalog, refetchTarget, refetchCollection],
   );
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
+  const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
+  const acquired = target.data;
+  const currentRecord =
+    record !== undefined &&
+    reading &&
+    state.kind === 'loaded' &&
+    failure === undefined &&
+    !refreshing &&
+    collection.isLive &&
+    collection.isAcquiredRequestCurrent &&
+    acquired !== undefined &&
+    record.targetId === acquired.targetId &&
+    acquired.target.type === kind.type &&
+    acquired.target.route.connection === connectionID &&
+    record.route.connection === connectionID &&
+    record.record.reference.address.authority === acquired.target.authority &&
+    record.record.reference.address.provider === acquired.target.provider &&
+    record.record.reference.address.type === kind.type
+      ? record
+      : undefined;
 
   return {
     state,
     failure,
     record,
+    currentRecord,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,
-    refreshing: complete && (collection.resources.isFetching || collection.isSyncing),
+    refreshing,
     connect,
     retry,
     refresh,
