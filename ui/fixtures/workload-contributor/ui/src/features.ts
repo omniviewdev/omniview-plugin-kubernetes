@@ -16,9 +16,12 @@ const serves = (capabilities: readonly string[] | undefined): string =>
     ? 'what its cluster serves is not known'
     : `its cluster serves ${capabilities.join(', ') || 'none of the notable groups'}`;
 
+/** A count the object may not have said: 0 is a count, and a fact that is not there is not known. */
+const counted = (value: number | undefined): string => (value === undefined ? 'not known' : String(value));
+
 export function describe(input: OfferInput<Offers['describe']>): OfferResult<Offers['describe']> {
   return {
-    text: `${input.namespace ?? '?'}/${input.name ?? '?'}: ${input.kind ?? 'Object'} of ${String(input.replicas ?? '?')} replicas, created ${input.createdAt ?? 'at a time not known'}; ${serves(input.clusterCapabilities)}; ${String(input.readyReplicas ?? '?')} ready`,
+    text: `${input.namespace ?? '?'}/${input.name ?? '?'}: ${counted(input.replicas)} replicas, ${counted(input.readyReplicas)} ready, created ${input.createdAt ?? 'at a time not known'}; ${serves(input.clusterCapabilities)}`,
   };
 }
 
@@ -36,5 +39,8 @@ export async function record(
   _context: CommandContextV1,
 ): OfferResult<Offers['record']> {
   console.info('[k2b1-workload-fixture] record ran', JSON.stringify(input));
-  return { ok: true, message: `Recorded a ${input.kind ?? 'object'} of ${String(input.replicas ?? '?')} replicas` };
+  return {
+    ok: true,
+    message: `Recorded ${input.namespace ?? '?'}/${input.name ?? '?'} of ${counted(input.replicas)} replicas`,
+  };
 }

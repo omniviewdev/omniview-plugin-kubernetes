@@ -2,11 +2,11 @@ import { definePoint, defineProtocol, defineRead } from '@omniviewdev/runtime/ui
 
 // ── What every point of ONE object publishes (K2b-1) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //
-// A Pod, a Deployment and a Service say WHICH object a point is about the same way (`identityFacts`) and publish the same facts of its own labels (`labelFacts`); each kind adds the facts that are its own (`podFacts`, `deploymentFacts`,
-// `serviceFacts`). The tabs of an object and its menus publish the same facts, and a Deployment's and a Service's menu publish two more (`objectFacts`). Every fact is bounded by the host's rules (a string of at most 4,096 UTF-16 units, a finite
-// number, or a list of at most 64 strings of at most 256 units). A fact that is not known is ABSENT, never `''`, `0` or `[]` made up, so a condition on it never matches; a list that cannot be said whole (more than 64 entries, or an entry over 256 units)
-// is absent too, never cut. Nothing here is a Kubernetes object: no annotations, no labels map, no selector, no port, no external address, no environment, no spec, no status and no secret is ever published, and a contributor that needs
-// more reads its own backend.
+// A Pod, a Deployment and a Service say WHICH object a point is about the same way (`identityFacts`) and publish the same facts of its own labels (`labelFacts`); a Deployment and a Service publish, as a Pod does, when they were created and what
+// their cluster serves (`objectFacts`), and each kind adds the facts that are its own (`podFacts`, `deploymentFacts`, `serviceFacts`). The tabs of an object and its menus publish the SAME facts about it. Every fact is bounded by the host's rules
+// (a string of at most 4,096 UTF-16 units, a finite number, or a list of at most 64 strings of at most 256 units). A fact that is not known is ABSENT, never `''`, `0` or `[]` made up, so a condition on it never matches; a list that cannot be said
+// whole (more than 64 entries, or an entry over 256 units) is absent too, never cut. Nothing here is a Kubernetes object: no annotations, no labels map, no selector, no port, no external address, no environment, no spec, no status and no secret is
+// ever published, and a contributor that needs more reads its own backend.
 
 /** What names the object: its name, its namespace and its uid. All three are always facts: an object that cannot say who it is has no facts at all. */
 const identityFacts = {
@@ -18,9 +18,17 @@ const identityFacts = {
   uid: 'string',
 } as const;
 
+/** What a Deployment and a Service say of when they were created and of the cluster they are in, as a Pod does. */
+const objectFacts = {
+  /** The object's `metadata.creationTimestamp`, as the API server says it: an RFC 3339 time (`2026-11-30T06:04:12Z`). Absent when it says none, or one that is not an RFC 3339 time. */
+  createdAt: 'string',
+  /** What the object's CLUSTER serves: the same fact, with the same names (`clusterCapabilityNames`) and the same three states, as the Pod's `clusterCapabilities`: `[]` when the cluster serves none of them, absent while the connection's facts are not current. */
+  clusterCapabilities: 'list',
+} as const;
+
 /** What the object's OWN labels (never a template's) say: their keys and the values of the labels a contributor can know an application by. A label value that is not one of these is never a fact. */
 const labelFacts = {
-  /** The object's own label KEYS, sorted. Never a value, except the ones below. An object with no labels has `[]`. */
+  /** The object's own label KEYS, sorted by UTF-16 code unit order (what `Array.prototype.sort` does by default: `Z` comes before `a`). `[]` means the object has no labels; absent means its keys cannot be said whole (more than 64, or a key over 256 units). Never a value, except the ones below. */
   labelKeys: 'list',
   /** The value of the label `app.kubernetes.io/name`. */
   appName: 'string',
@@ -34,7 +42,7 @@ const labelFacts = {
   appPartOf: 'string',
   /** The value of `app.kubernetes.io/managed-by` (`Helm`). Not `managedBy`. */
   appManagedBy: 'string',
-  /** The value of the object's own `extensions.omniview.dev/managed-by` label, as on the terminal point. Never the Pod template's of a Deployment. */
+  /** The value of the object's own `extensions.omniview.dev/managed-by` label, as on the terminal point. Never the Pod template's of a Deployment. Absent when the object has no such label or an empty one. */
   managedBy: 'string',
 } as const;
 const labelOptional = [
@@ -48,22 +56,21 @@ const labelOptional = [
   'managedBy',
 ] as const;
 
-/** The facts of a Deployment: they are those of its tabs (`deploymentTabs`) and, with two more (`objectFacts`), of its menu (`deploymentActions`). The identity and `kind` are always facts, every other one when known. */
+/** The facts of a Deployment: those of its tabs (`deploymentTabs`) and of its menu (`deploymentActions`), which are the same. The identity is always a fact, every other one when known. */
 const deploymentFacts = {
   fields: {
     ...identityFacts,
-    /** The kind of the verified object: `Deployment`. */
-    kind: 'string',
+    ...objectFacts,
     /** `spec.replicas`: the desired count, not the observed one. Absent when the Deployment states none. */
     replicas: 'number',
-    /** `status.readyReplicas`: how many of its replicas are ready, when the Deployment's status says it. The API leaves out a count of zero, so a Deployment with no ready replica has none: absent, not 0. */
+    /** `status.readyReplicas`: how many of its replicas are ready, known once the controller has reported (the status says an `observedGeneration`). The API leaves out a count of zero, so a Deployment that has reported and whose status has no `readyReplicas` has `0` (scaled to zero, or none ready), and `readyReplicas` equal to 0 holds for it. Absent only for a Deployment with no status yet. */
     readyReplicas: 'number',
     ...labelFacts,
   },
-  optional: ['replicas', 'readyReplicas', ...labelOptional],
+  optional: ['createdAt', 'clusterCapabilities', 'replicas', 'readyReplicas', ...labelOptional],
 } as const;
 
-/** Inside a verified apps/v1 Deployment, with the facts of `deploymentFacts`: its identity, `kind`, its own `replicas` and `readyReplicas` and the facts of its own labels (`managedBy` is its own `extensions.omniview.dev/managed-by` label, never the Pod template's). Missing facts are omitted. */
+/** Inside a verified apps/v1 Deployment, with the facts of `deploymentFacts`: its identity, `createdAt` and `clusterCapabilities`, its own `replicas` and `readyReplicas` and the facts of its own labels (`managedBy` is its own `extensions.omniview.dev/managed-by` label, never the Pod template's). Missing facts are omitted. */
 export const deploymentTabs = definePoint(
   'kubernetes',
   'deployment-tabs',
@@ -86,20 +93,21 @@ export const serviceNeighbors = defineRead('kubernetes/service-neighbors@1', {
   },
 });
 
-/** The facts of a Service: they are those of its tabs (`serviceTabs`) and, with two more (`objectFacts`), of its menu (`serviceActions`). The identity is always a fact, every other one when known. */
+/** The facts of a Service: those of its tabs (`serviceTabs`) and of its menu (`serviceActions`), which are the same. The identity is always a fact, every other one when known. */
 const serviceFacts = {
   fields: {
     ...identityFacts,
+    ...objectFacts,
     /** `spec.type`: ClusterIP, NodePort, LoadBalancer or ExternalName. Absent when the Service states none. */
     type: 'string',
-    /** `spec.clusterIP`: the Service's address inside the cluster, as `kubectl get svc` prints it in CLUSTER-IP, or `None` for a headless Service. Absent when the Service has none (an ExternalName Service). It is published on a par with a Pod's `podIP`: an address that only the cluster reaches. Never an external address, a port or the selector. */
+    /** `spec.clusterIP`: the Service's PRIMARY address inside the cluster, as `kubectl get svc` prints it in CLUSTER-IP (the first of a dual-stack Service's `clusterIPs`: that list is not published), or `None` for a headless Service. Absent when the Service has none (an ExternalName Service). It is published on a par with a Pod's `podIP`: an address that only the cluster reaches. Never an external address, a port or the selector. */
     clusterIP: 'string',
     ...labelFacts,
   },
-  optional: ['type', 'clusterIP', ...labelOptional],
+  optional: ['createdAt', 'clusterCapabilities', 'type', 'clusterIP', ...labelOptional],
 } as const;
 
-/** Inside a verified v1 Service, with the facts of `serviceFacts` (its identity, `type`, `clusterIP` and the facts of its own labels) and the related read: every row carries the Service's namespace and a neighbour's name (an EndpointSlice is usually named
+/** Inside a verified v1 Service, with the facts of `serviceFacts` (its identity, `createdAt` and `clusterCapabilities`, `type`, `clusterIP` and the facts of its own labels) and the related read: every row carries the Service's namespace and a neighbour's name (an EndpointSlice is usually named
  * after its Service, a Pod after its workload), so a contributor that asks for the read learns what surrounds the Service as well as which one it is. */
 export const serviceTabs = definePoint(
   'kubernetes',
@@ -119,7 +127,7 @@ export const sidebarTools = definePoint(
   { label: 'Extensions', placement: 'sidebar' },
 );
 
-/** In the terminal screen only, not its tab or Pod Overview. `kind` and optional `managedBy` are from the session's own live Pod. */
+/** In the terminal screen only, not its tab or Pod Overview. `kind` and optional `managedBy` are from the session's own live Pod: `managedBy` is the Pod's own manager label, absent when it has none or an empty one. */
 export const terminalActions = definePoint(
   'kubernetes',
   'terminal-actions',
@@ -223,7 +231,7 @@ export const podActions = definePoint(
   { label: 'Pod actions', placement: 'context-menu' },
 );
 
-/** A card in the Overview of a Pod, after the owner's sections, with the same facts as the tab and the menu (see `podFacts` above): the three of the identity always and every other one when known, so a card whose condition is on a fact the Pod does not have yet is not drawn for it. A card is the widest passive channel: the card of EVERY installed contributor runs on every view of a Pod's page, with the facts it asks for (all of them, if it asks) and with no click. */
+/** A card in the Overview of a Pod, after the owner's sections, with the same facts as the tab and the menu (see `podFacts` above): the three of the identity always and every other one when known, so a card whose condition is on a fact the Pod does not have yet is not drawn for it, while a card that only requests it runs with the key absent from its input. A card is the widest passive channel: the card of EVERY installed contributor runs on every view of a Pod's page, with the facts it asks for (all of them, if it asks) and with no click. */
 export const podOverview = definePoint(
   'kubernetes',
   'pod-overview',
@@ -238,35 +246,21 @@ export const podOverview = definePoint(
 // ── The menus of a Deployment and of a Service (K2b-1) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // Two points give the menu of ONE Deployment and of ONE Service: the ⋯ menu in the header of its detail page and the context menu of its row in its list. An item of either can open a tab of the same object's own page
-// (`deploymentTabs`, `serviceTabs`), from a row too: the page opens with the tab selected. Their facts are exactly the ones the object's tabs publish (`deploymentFacts`, `serviceFacts`) and two more, each ABSENT when it is not known, as for a Pod:
-// `createdAt` and `clusterCapabilities`. The rules at the head of this file hold: no annotation, selector, port, external address, spec or status is ever a fact. The host shows at most three of one contributor's items in a menu at a time.
-const objectFacts = {
-  /** The object's `metadata.creationTimestamp`, as the API server says it: an RFC 3339 time (`2026-11-30T06:04:12Z`). Absent when it says none, or one that is not an RFC 3339 time. */
-  createdAt: 'string',
-  /** What the object's CLUSTER serves: the same fact, with the same names (`clusterCapabilityNames`) and the same three states, as the Pod's `clusterCapabilities`: `[]` when the cluster serves none of them, absent while the connection's facts are not current. */
-  clusterCapabilities: 'list',
-} as const;
+// (`deploymentTabs`, `serviceTabs`), from a row too: the page opens with the tab selected. Their facts are exactly the ones the object's tabs publish (`deploymentFacts`, `serviceFacts`), as a Pod's menu has its tabs'. The rules at the head
+// of this file hold. The host shows at most three of one contributor's items in a menu at a time.
 
-/** The menu of one Deployment, with the facts its tabs publish (`deploymentFacts`) and `createdAt` and `clusterCapabilities`: the ⋯ menu in the header of its detail page and the context menu of its row in the Deployments list (a row has the facts of its own Deployment and nothing of the list). An item that opens a tab of `deploymentTabs` lands on that Deployment's page with the tab selected, from a row or from the header. */
+/** The menu of one Deployment, with the same facts as its tabs (`deploymentFacts`): the ⋯ menu in the header of its detail page and the context menu of its row in the Deployments list (a row has the facts of its own Deployment and nothing of the list). An item that opens a tab of `deploymentTabs` lands on that Deployment's page with the tab selected, from a row or from the header. */
 export const deploymentActions = definePoint(
   'kubernetes',
   'deployment-actions',
-  defineProtocol('kubernetes/deployment-menu@1', {
-    kind: 'menu',
-    fields: { ...deploymentFacts.fields, ...objectFacts },
-    optional: [...deploymentFacts.optional, 'createdAt', 'clusterCapabilities'],
-  }),
+  defineProtocol('kubernetes/deployment-menu@1', { kind: 'menu', ...deploymentFacts }),
   { label: 'Deployment actions', placement: 'context-menu' },
 );
 
-/** The menu of one Service, with the facts its tabs publish (`serviceFacts`) and `createdAt` and `clusterCapabilities`: the ⋯ menu in the header of its detail page and the context menu of its row in the Services list. An item that opens a tab of `serviceTabs` lands on that Service's page with the tab selected, from a row or from the header. */
+/** The menu of one Service, with the same facts as its tabs (`serviceFacts`): the ⋯ menu in the header of its detail page and the context menu of its row in the Services list. An item that opens a tab of `serviceTabs` lands on that Service's page with the tab selected, from a row or from the header. */
 export const serviceActions = definePoint(
   'kubernetes',
   'service-actions',
-  defineProtocol('kubernetes/service-menu@1', {
-    kind: 'menu',
-    fields: { ...serviceFacts.fields, ...objectFacts },
-    optional: [...serviceFacts.optional, 'createdAt', 'clusterCapabilities'],
-  }),
+  defineProtocol('kubernetes/service-menu@1', { kind: 'menu', ...serviceFacts }),
   { label: 'Service actions', placement: 'context-menu' },
 );

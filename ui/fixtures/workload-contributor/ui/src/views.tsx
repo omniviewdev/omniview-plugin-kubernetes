@@ -19,6 +19,20 @@ function Deployment({ input }: ViewProps<Offers['deployment']>) {
   );
 }
 
+// Only for a Deployment that has no replica ready (its condition is `readyReplicas` equal to 0).
+function Idle({ input }: ViewProps<Offers['idle']>) {
+  return (
+    <Stack gap={8}>
+      <Text as="h2" variant="heading">
+        Fixture idle
+      </Text>
+      <Text as="p" data-k2b1-fixture="idle">
+        {`${input.name ?? 'This Deployment'} has no replica ready: readyReplicas is ${String(input.readyReplicas)}`}
+      </Text>
+    </Stack>
+  );
+}
+
 function Neighbours({ input, related }: ViewProps<Offers['neighbours']>) {
   return (
     <Stack gap={8}>
@@ -35,4 +49,4 @@ function Neighbours({ input, related }: ViewProps<Offers['neighbours']>) {
   );
 }
 
-export { Deployment as deployment, Neighbours as neighbours };
+export { Deployment as deployment, Idle as idle, Neighbours as neighbours };

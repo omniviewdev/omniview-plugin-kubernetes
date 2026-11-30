@@ -176,15 +176,24 @@ describe('podFacts', () => {
     ]) {
       expect(bare, fact).not.toHaveProperty(fact);
     }
-    // An empty value is no value, and a key that only looks like a recommended label is only a key.
+    // An empty value is no value, and a key that only looks like a recommended label is only a key. Keys are in UTF-16 code unit order, which is not a locale's (`N` before `i`).
     const odd = facts(
       changed('metadata', {
-        labels: { 'app.kubernetes.io/instance': '', 'app.kubernetes.io/Name': 'x' },
+        labels: {
+          'app.kubernetes.io/instance': '',
+          'app.kubernetes.io/Name': 'x',
+          'extensions.omniview.dev/managed-by': '',
+        },
       }),
     );
     expect(odd).not.toHaveProperty('appInstance');
     expect(odd).not.toHaveProperty('appName');
-    expect(odd?.labelKeys).toEqual(['app.kubernetes.io/Name', 'app.kubernetes.io/instance']);
+    expect(odd).not.toHaveProperty('managedBy');
+    expect(odd?.labelKeys).toEqual([
+      'app.kubernetes.io/Name',
+      'app.kubernetes.io/instance',
+      'extensions.omniview.dev/managed-by',
+    ]);
   });
 
   it('publishes the label keys whole or not at all: 64 keys are published and 65 are not', () => {

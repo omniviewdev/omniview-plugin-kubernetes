@@ -127,7 +127,7 @@ describe('the row menus of the Deployments and Services lists', () => {
       annotations: { note: 'private' },
     },
     spec: { replicas: 3, selector: { matchLabels: { app: 'private' } } },
-    status: { readyReplicas: 2 },
+    status: { observedGeneration: 4, readyReplicas: 2 },
   };
   const service = {
     apiVersion: 'v1',
@@ -138,7 +138,8 @@ describe('the row menus of the Deployments and Services lists', () => {
   const rowOf = (kind: typeof deploymentDefinition | typeof serviceDefinition, object: typeof service, connection = 'west', incarnation = object.metadata.uid) =>
     kind.model.row(record(object, kind.type, connection, incarnation));
 
-  it('are the kind\'s point with the facts of the row\'s own object: what its tabs publish, its creation time and what its cluster serves (read by the list\'s own hook), and nothing else of it', () => {
+  it('are the kind\'s point with the facts of the row\'s own object: who it is, its creation time and what its cluster serves, its own replicas or type and labels, and nothing else of it', () => {
+    // What the cluster serves is said by a page of the row's connection (the wiring of each list's page to this hook is held by `useKindPage.test.tsx`).
     vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
       supported: true,
       transportAvailable: true,
@@ -150,9 +151,7 @@ describe('the row menus of the Deployments and Services lists', () => {
       },
       refresh: vi.fn(),
     } as never);
-    for (const kind of [deploymentDefinition, serviceDefinition]) {
-      renderHook(() => kind.list.useRowFacts?.({ plugin: 'kubernetes', connection: 'west', ready: true }));
-    }
+    renderHook(() => useRowCapabilities({ plugin: 'kubernetes', connection: 'west', ready: true }));
 
     const facts = { createdAt: created, clusterCapabilities: ['argo', 'metrics'] };
     const opened = [
@@ -166,7 +165,6 @@ describe('the row menus of the Deployments and Services lists', () => {
           name: 'api',
           namespace: 'shop',
           uid: 'uid-d',
-          kind: 'Deployment',
           replicas: 3,
           readyReplicas: 2,
           managedBy: 'argo',

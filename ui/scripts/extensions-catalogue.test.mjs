@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -63,8 +63,10 @@ const K1_POINTS = [
   ['terminal-actions', { kind: 'string', managedBy: 'string' }, ['managedBy']],
 ];
 
-// What the points of a Deployment and of a Service publish (`ui/extension-points/index.ts`: `deploymentFacts`, `serviceFacts`): the identity and the facts of the object's own labels, which are the Pod's, and the kind's own. Their menus have two more.
+// What the points of a Deployment and of a Service publish (`ui/extension-points/index.ts`: `deploymentFacts`, `serviceFacts`): the identity, when the object was created and what its cluster serves, the facts of the object's own labels (which are the Pod's) and the kind's
+// own. The tabs and the menu of an object publish the SAME facts, and only the identity is required (a Deployment has no `kind`: the point says it).
 const IDENTITY = { name: 'string', namespace: 'string', uid: 'string' };
+const OBJECT_FACTS = { createdAt: 'string', clusterCapabilities: 'list' };
 const LABELS = {
   labelKeys: 'list',
   appName: 'string',
@@ -75,11 +77,8 @@ const LABELS = {
   appManagedBy: 'string',
   managedBy: 'string',
 };
-const DEPLOYMENT_FACTS = { ...IDENTITY, kind: 'string', replicas: 'number', readyReplicas: 'number', ...LABELS };
-const DEPLOYMENT_REQUIRED = ['name', 'namespace', 'uid', 'kind'];
-const SERVICE_FACTS = { ...IDENTITY, type: 'string', clusterIP: 'string', ...LABELS };
-const SERVICE_REQUIRED = ['name', 'namespace', 'uid'];
-const OBJECT_FACTS = { createdAt: 'string', clusterCapabilities: 'list' };
+const DEPLOYMENT_FACTS = { ...IDENTITY, ...OBJECT_FACTS, replicas: 'number', readyReplicas: 'number', ...LABELS };
+const SERVICE_FACTS = { ...IDENTITY, ...OBJECT_FACTS, type: 'string', clusterIP: 'string', ...LABELS };
 
 test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the nine points of the owner", async () => {
   const { output, files, stdout } = await build();
@@ -131,16 +130,15 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       );
     }
     assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
-    // A Deployment's and a Service's tabs and menus: the facts above, only the identity (and a Deployment's `kind`) required; each menu has the same facts and two more, absent when not known.
-    const optionalOf = (facts, required) => Object.keys(facts).filter((fact) => !required.includes(fact)).sort();
-    for (const [tabs, menu, facts, required] of [
-      ['deployment-tabs', 'deployment-actions', DEPLOYMENT_FACTS, DEPLOYMENT_REQUIRED],
-      ['service-tabs', 'service-actions', SERVICE_FACTS, SERVICE_REQUIRED],
+    // A Deployment's and a Service's tabs and menus: the facts above, the same for the tabs and the menu of one kind, only the identity required, every other one absent when not known.
+    for (const [tabs, menu, facts] of [
+      ['deployment-tabs', 'deployment-actions', DEPLOYMENT_FACTS],
+      ['service-tabs', 'service-actions', SERVICE_FACTS],
     ]) {
-      assert.deepEqual({ ...point(tabs).fields }, facts, tabs);
-      assert.deepEqual([...point(tabs).optional].sort(), optionalOf(facts, required), tabs);
-      assert.deepEqual({ ...point(menu).fields }, { ...facts, ...OBJECT_FACTS }, menu);
-      assert.deepEqual([...point(menu).optional].sort(), optionalOf({ ...facts, ...OBJECT_FACTS }, required), menu);
+      for (const id of [tabs, menu]) {
+        assert.deepEqual({ ...point(id).fields }, facts, id);
+        assert.deepEqual([...point(id).optional].sort(), Object.keys(facts).filter((fact) => !(fact in IDENTITY)).sort(), id);
+      }
     }
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
@@ -210,11 +208,12 @@ test('the test contributors bind an offer of every kind to the Pod, Deployment a
       ['argo', 'menu', 'info'],
       ['calm', 'menu', 'info'],
     ]);
-    // A Deployment: a tab and a menu item of each action (the command asks first); a Service: a tab, an item that tells its two facts and the item that opens the tab.
+    // A Deployment: a tab, a second one only for a Deployment with no replica ready (`readyReplicas` equal to 0), and a menu item of each action (the command asks first); a Service: a tab, an item that tells its facts and the item that opens the tab.
     assert.deepEqual(shape(workloads), [
       ['about', 'menu', 'info'],
       ['deployment', 'view', undefined],
       ['describe', 'menu', 'info'],
+      ['idle', 'view', undefined],
       ['neighbours', 'view', undefined],
       ['open-deployment', 'menu', 'openView'],
       ['open-neighbours', 'menu', 'openView'],
@@ -253,10 +252,53 @@ test('the test contributors bind an offer of every kind to the Pod, Deployment a
   }
 });
 
-test('the vendored point package is the source it was packed from: a point changed in ui/extension-points is repacked by hack/vendor-host.sh before anything uses it', async () => {
+/** Runs a command and returns what it wrote; a failure says what the command said. */
+function capture(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
+  return result.stdout;
+}
+
+/** Where two texts first differ, so that a failure says which line of the contract drifted and not only that one did. */
+function firstDifference(left, right) {
+  const a = left.split('\n');
+  const b = right.split('\n');
+  const line = a.findIndex((text, index) => text !== b[index]);
+  return line === -1
+    ? `one has ${String(a.length)} lines and the other ${String(b.length)}`
+    : `line ${String(line + 1)}: ${JSON.stringify(a[line]?.slice(0, 160))} against ${JSON.stringify(b[line]?.slice(0, 160))}`;
+}
+
+test('the vendored point package is the source it was packed from, comments included: its declarations and its module are what a build of ui/extension-points writes, so a point or a comment changed there is repacked by hack/vendor-host.sh before anything uses it', async () => {
   const source = await import('../extension-points/index.ts');
   const packed = await import('@omniviewdev/kubernetes-extension-points');
   assert.deepEqual(JSON.parse(JSON.stringify(source)), JSON.parse(JSON.stringify(packed)));
+
+  // The text is the contract a contributor reads (its comments say what each fact means), and the values above do not hold it: build the source as the vendor script does (beside the packed runtime it is built against, with the project's own
+  // compiler) and read the same files out of the vendored archive.
+  const vendor = join(ui, 'vendor');
+  const names = await readdir(vendor);
+  const only = (prefix) => {
+    const found = names.filter((name) => name.startsWith(prefix) && name.endsWith('.tgz'));
+    assert.equal(found.length, 1, `expected exactly one ${prefix}*.tgz in ${vendor}`);
+    return join(vendor, found[0]);
+  };
+  const stage = await mkdtemp(join(tmpdir(), 'kubernetes-points-'));
+  try {
+    const runtime = join(stage, 'node_modules', '@omniviewdev', 'runtime');
+    await mkdir(runtime, { recursive: true });
+    capture('tar', ['-xzf', only('omniviewdev-runtime-'), '-C', runtime, '--strip-components=1']);
+    for (const file of ['index.ts', 'package.json', 'tsconfig.json']) await copyFile(join(ui, 'extension-points', file), join(stage, file));
+    capture(process.execPath, [join(ui, 'node_modules', '@typescript', 'native', 'bin', 'tsc'), '-p', 'tsconfig.json'], stage);
+    const archive = only('omniviewdev-kubernetes-extension-points-');
+    for (const file of ['index.d.ts', 'index.js']) {
+      const built = await readFile(join(stage, 'dist', file), 'utf8');
+      const vendored = capture('tar', ['-xzOf', archive, `package/dist/${file}`]);
+      assert.ok(vendored === built, `dist/${file} of the vendored package is not what ui/extension-points builds (${firstDifference(vendored, built)}): run hack/vendor-host.sh`);
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 });
 
 test("the names the contract says `clusterCapabilities` can hold are the ones the backend's table can say: fifteen, and no other", async () => {

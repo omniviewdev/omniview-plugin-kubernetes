@@ -56,9 +56,15 @@ export const APP_LABELS = {
   appManagedBy: 'app.kubernetes.io/managed-by',
 } as const;
 
+/** The extension that manages the object: the value of its OWN `extensions.omniview.dev/managed-by` label, never an empty one (an empty value is no value). The Pod, Deployment, Service and terminal points publish it as `managedBy`. */
+export function managerOf(labels: Readonly<Record<string, string>>): string | undefined {
+  return text(labels[MANAGED_BY_LABEL]);
+}
+
 /**
  * The facts of an object's OWN labels (never a template's), the same for a Pod, a Deployment and a Service: the sorted KEYS (any label can be tested by presence) and the values of the six recommended `app.kubernetes.io/*` labels and of the one label
- * that names an extension as the object's manager. No other value is ever a fact. An object with no labels has `labelKeys: []`; an empty value is no value, and a list of labels that cannot be said whole (more than 64 keys, or a key over 256 units) has no keys.
+ * that names an extension as the object's manager. No other value is ever a fact. The keys are in UTF-16 code unit order (what `sort()` gives), `[]` means the object has no labels, and no `labelKeys` at all means they cannot be said whole (more than 64
+ * keys, or a key over 256 units); an empty value is no value.
  */
 export function labelFacts(labels: Readonly<Record<string, string>>) {
   const value = (key: string) => text(labels[key]);
@@ -70,6 +76,6 @@ export function labelFacts(labels: Readonly<Record<string, string>>) {
     appComponent: value(APP_LABELS.appComponent),
     appPartOf: value(APP_LABELS.appPartOf),
     appManagedBy: value(APP_LABELS.appManagedBy),
-    managedBy: value(MANAGED_BY_LABEL),
+    managedBy: managerOf(labels),
   });
 }
