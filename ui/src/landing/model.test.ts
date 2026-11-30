@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConnectionStateV1 } from '../contract/v1';
 
 import { allowedOf, homeOrder, lineOf, narrowed, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
-import { connectionOf, WORDS } from './testing';
+import { connectionOf, folderOf, WORDS } from './testing';
 
 // What the landing's pages say of the connections, as data: how they stand, which action each is offered, what the menu allows, and what a filter, the facets and a search leave. The pages draw these answers
 // (`pages.test.tsx`).
@@ -24,6 +24,7 @@ const row = (key: string, state: ConnectionStateV1, over: Partial<ConnectionRow>
   tags: [],
   note: undefined,
   color: undefined,
+  folders: [],
   ...over,
 });
 
@@ -184,5 +185,18 @@ describe('what the person wrote of the connections', () => {
     // The second line says why the row is there before it says why the start failed, and that before what the plugin says of the connection.
     expect(lineOf({ why: 'Tag: eu', reason: 'It did not answer.', description: 'EKS' })).toBe('Tag: eu');
     expect(lineOf({ why: undefined, reason: 'It did not answer.', description: 'EKS' })).toBe('It did not answer.');
+  });
+});
+
+describe('what the person put in folders', () => {
+  const rows = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, undefined, [folderOf('f1', 'Production', 'alpha', 'charlie', 'away'), folderOf('f2', 'Dev', 'bravo')]);
+  const all: Narrowing = { scope: null, platform: [], region: [] };
+
+  it('gives each row the folders it is in, by id (a member that no connection is has no row), and narrows to one folder\'s members together with a filter and a search; a folder that is not there leaves nothing', () => {
+    expect(rows.map((entry) => entry.folders)).toEqual([['f1'], ['f2'], ['f1']]);
+    expect(narrowed(rows, { ...all, folder: 'f1' }, '').map((entry) => entry.key)).toEqual(['alpha', 'charlie']);
+    expect(narrowed(rows, { ...all, folder: 'f1', scope: 'connected' }, '').map((entry) => entry.key)).toEqual(['alpha']);
+    expect(narrowed(rows, { ...all, folder: 'f1' }, 'char').map((entry) => entry.key)).toEqual(['charlie']);
+    expect(narrowed(rows, { ...all, folder: 'gone' }, '')).toEqual([]);
   });
 });

@@ -5,6 +5,7 @@ import type { SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { navigatorOf } from '../landing/navigator';
+import { useFolders } from '../landing/organization/folders';
 import { useIdentities } from '../landing/organization/identities';
 import { useRecent } from '../landing/organization/recent';
 import { useOrganization } from '../landing/organization/store';
@@ -34,9 +35,10 @@ export function useSidebarNodes({ plugin, route, open, connections }: SidebarCon
   const { params } = route;
   // What the person pinned, opened and gave a color is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
   const pins = useOrganization(plugin, landing)?.pins;
+  const folders = useFolders(plugin, landing)?.folders;
   const opened = useRecent(plugin, landing);
   const identities = useIdentities(plugin, landing)?.entries;
   const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
-  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened, identities) : undefined), [landing, view, params, pins, opened, identities]);
+  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened, identities, folders) : undefined), [landing, view, params, pins, opened, identities, folders]);
   return landing ? navigator : resources;
 }

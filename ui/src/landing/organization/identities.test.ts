@@ -175,19 +175,19 @@ describe('edit', () => {
     }
   });
 
-  it('never writes over an entry it cannot read, and writes only for a key it could read back: its JSON text, without the quotes, is at most 128 bytes', () => {
+  it('never writes over an entry it cannot read, and writes only for a key it could read back: its JSON text, without the quotes, is at most 96 bytes', () => {
     const opaque = ready({ version: 1, entries: { away: { tags: 'broken' }, fine: { tags: ['x'] } } });
     for (const patch of [{ tags: ['n'] }, { note: 'n' }, { color: 'red' as const }]) {
       expect(edit('away', patch)(opaque)).toBe(REFUSED.entry);
     }
 
     expect(edit('', { note: 'n' })(none)).toBe(REFUSED.key);
-    for (const text of ['k'.repeat(128), '€'.repeat(42), '"'.repeat(64), '😀'.repeat(32)]) {
+    for (const text of ['k'.repeat(96), '€'.repeat(32), '"'.repeat(48), '😀'.repeat(24)]) {
       expect(bytesOf(text) - 2).toBeLessThanOrEqual(LIMITS.key);
       expect(typeof edit(text, { note: 'n' })(none)).toBe('object');
     }
 
-    for (const text of ['k'.repeat(129), '€'.repeat(43), '"'.repeat(65), '😀'.repeat(33)]) {
+    for (const text of ['k'.repeat(97), '€'.repeat(33), '"'.repeat(49), '😀'.repeat(25)]) {
       expect(edit(text, { note: 'n' })(none)).toBe(REFUSED.key);
     }
   });

@@ -37,3 +37,13 @@ describe('the scopes of the person\'s own', () => {
     expect(scopeOf(undefined)).toBeNull();
   });
 });
+
+describe('the folder of the place', () => {
+  it('is the route\'s `folder`, an id as text, written beside the state and the facets so that a reload and Back return to it; an empty one is no folder, and none is written for none', () => {
+    const place: Place = { scope: 'pinned', folder: 'f-1', platform: ['EKS'], region: [] };
+    expect(paramsOf(place)).toEqual({ state: 'pinned', folder: 'f-1', platform: 'EKS' });
+    expect(placeOf(paramsOf(place))).toEqual(place);
+    expect(placeOf({ folder: '' }).folder).toBeUndefined();
+    expect(paramsOf(placeOf({ state: 'recent' }))).toEqual({ state: 'recent' });
+  });
+});

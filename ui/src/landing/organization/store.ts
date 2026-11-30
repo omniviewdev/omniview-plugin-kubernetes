@@ -120,6 +120,14 @@ export function changeIn<Doc extends object>(store: PluginData, kind: Kind<Doc>,
 /** A change of the organization (`changeIn`). */
 export const change = (store: PluginData, operation: Operation): Promise<string | undefined> => changeIn(store, organization, operation);
 
+export const CHANGED = 'The saved data changed in another window, so nothing was reset. Open Reset again to see it as it is now.';
+
+/** Swaps `empty` over the revision the person was shown, and only over it: what another window saved since is never lost. */
+export async function reset(store: PluginData, revision: string, empty: unknown): Promise<string | undefined> {
+  const answer = await store.swap(revision, empty);
+  return answer.kind === 'swapped' ? undefined : answer.kind === 'conflict' ? CHANGED : SENTENCES.unsaved;
+}
+
 /** What a page has of the organization. */
 export type Organization = {
   /** The pinned connections' keys, in the order they were pinned. None while it is read for the first time, and none when what is stored is not read. */

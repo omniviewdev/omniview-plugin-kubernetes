@@ -30,7 +30,7 @@ const VERSION = 1;
  * document at most `bytes` bytes of JSON text, which is what the host's accessor counts (it refuses at twice that). The first two hold what this build writes far under the third (`schema.test.ts` derives the worst case). A write that
  * does not make the document larger than it was is allowed whatever it was: that is how a person unpins their way out of a document that a limit was passed in.
  */
-export const LIMITS = { pins: 1_024, key: 128, bytes: 256 * 1_024 } as const;
+export const LIMITS = { pins: 1_024, key: 96, bytes: 256 * 1_024 } as const;
 
 export type OrganizationV1 = {
   readonly version: typeof VERSION;
@@ -124,6 +124,9 @@ export const REFUSED = {
 /** What an operation answers: the organization it makes (`current` itself when there is nothing to change), or the sentence of why it cannot be done. */
 export type Operation = (current: OrganizationV1) => OrganizationV1 | string;
 
+/** A key a writer may write: text that is not empty and, as JSON text without its quotes, at most `LIMITS.key` bytes (a pin and a folder's member alike). */
+export const writable = (key: string): boolean => isKey(key) && bytesOf(key) - 2 <= LIMITS.key;
+
 /** Pins a connection, after the ones pinned. Pinned already: nothing to change. A key a writer may not write (empty, or past `LIMITS.key`) is a sentence. */
 export const pin =
   (key: string): Operation =>
@@ -132,7 +135,7 @@ export const pin =
       return current;
     }
 
-    return isKey(key) && bytesOf(key) - 2 <= LIMITS.key ? make(current.carried, [...current.items, key]) : REFUSED.key;
+    return writable(key) ? make(current.carried, [...current.items, key]) : REFUSED.key;
   };
 
 /** Unpins a connection: every copy of its key, and nothing else. Not pinned: nothing to change. */

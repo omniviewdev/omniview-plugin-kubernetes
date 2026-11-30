@@ -118,21 +118,21 @@ describe('the operations', () => {
     }
   });
 
-  it('writes only a key it could read back, whatever the text: its JSON text, without the quotes, is at most 128 bytes', () => {
+  it('writes only a key it could read back, whatever the text: its JSON text, without the quotes, is at most 96 bytes', () => {
     expect(pin('')(EMPTY)).toBe(REFUSED.key);
-    // Each of these is exactly 126 to 128 bytes of JSON text: an escape is more than the character it stands for, a euro sign is three bytes and an emoji four.
-    for (const text of ['k'.repeat(128), '€'.repeat(42), '\u0001'.repeat(21), '"'.repeat(64), '😀'.repeat(32)]) {
+    // Each of these is exactly 94 to 96 bytes of JSON text: an escape is more than the character it stands for, a euro sign is three bytes and an emoji four.
+    for (const text of ['k'.repeat(96), '€'.repeat(32), '\u0001'.repeat(16), '"'.repeat(48), '😀'.repeat(24)]) {
       expect(bytesOf(text) - 2).toBeLessThanOrEqual(LIMITS.key);
       expect(typeof pin(text)(EMPTY)).toBe('object');
     }
 
     // And one more of each is refused.
-    for (const text of ['k'.repeat(129), '€'.repeat(43), '\u0001'.repeat(22), '"'.repeat(65), '😀'.repeat(33)]) {
+    for (const text of ['k'.repeat(97), '€'.repeat(33), '\u0001'.repeat(17), '"'.repeat(49), '😀'.repeat(25)]) {
       expect(pin(text)(EMPTY)).toBe(REFUSED.key);
     }
 
     // What it makes is read back as it was made.
-    expect(ready(documentOf(made(pin('k'.repeat(128)), EMPTY))).pins).toEqual(['k'.repeat(128)]);
+    expect(ready(documentOf(made(pin('k'.repeat(96)), EMPTY))).pins).toEqual(['k'.repeat(96)]);
   });
 });
 
@@ -188,9 +188,9 @@ describe('the limits bind the writer', () => {
     const worst = ready({ version: 1, pins: Array.from({ length: LIMITS.pins }, (_, index) => String(index).padStart(LIMITS.key, 'k')) });
     const derived = bytesOf({ version: 1, pins: [] }) + LIMITS.pins * (LIMITS.key + 2) + (LIMITS.pins - 1);
     expect(bytesOf(documentOf(worst))).toBe(derived);
-    expect(derived).toBeLessThan(LIMITS.bytes);
-    // And no key a writer may write is dearer than that: a key of the longest text in any form (a euro sign, an escape, a quote, an emoji) is the same 128 bytes.
-    for (const text of ['€'.repeat(42) + 'kk', '\u0001'.repeat(21) + 'kk', '"'.repeat(64), '😀'.repeat(32)]) {
+    expect(derived).toBeLessThanOrEqual(0.85 * LIMITS.bytes);
+    // And no key a writer may write is dearer than that: a key of the longest text in any form (a euro sign, an escape, a quote, an emoji) is the same 96 bytes.
+    for (const text of ['€'.repeat(31) + 'kkk', '\u0001'.repeat(15) + 'kkkkkk', '"'.repeat(48), '😀'.repeat(24)]) {
       expect(bytesOf(text) - 2).toBe(LIMITS.key);
     }
   });

@@ -10,6 +10,7 @@ export type Place = Narrowing;
 
 /** The names of the route's parameters. */
 const STATE = 'state';
+const FOLDER = 'folder';
 const PLATFORM = 'platform';
 const REGION = 'region';
 
@@ -30,14 +31,15 @@ export const scopeOf = (text: string | null | undefined): Scope | null => SCOPES
 
 /** The place a route's parameters say. A route with none says every connection; what is not known is left out: a state that is not one. */
 export function placeOf(params: Readonly<Record<string, string>>): Place {
-  return { scope: scopeOf(params[STATE]), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]) };
+  return { scope: scopeOf(params[STATE]), folder: params[FOLDER] === '' ? undefined : params[FOLDER], platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]) };
 }
 
 /** The route parameters that say a place: only what is not the default, so that every connection has none. */
-export function paramsOf({ scope, platform, region }: Place): Readonly<Record<string, string>> {
+export function paramsOf({ scope, folder, platform, region }: Place): Readonly<Record<string, string>> {
   const encode = (values: readonly string[]): string => values.map(encodeURIComponent).join(',');
   return {
     ...(scope === null ? {} : { [STATE]: scope }),
+    ...(folder === undefined ? {} : { [FOLDER]: folder }),
     ...(platform.length === 0 ? {} : { [PLATFORM]: encode(platform) }),
     ...(region.length === 0 ? {} : { [REGION]: encode(region) }),
   };
