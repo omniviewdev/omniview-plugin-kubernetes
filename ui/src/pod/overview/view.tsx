@@ -1,6 +1,7 @@
 import { MissingValue, type DataTableColumn, type KeyValueRow, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
 
 import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
+import type { PodPlacement } from '../../extensions/pod';
 import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
@@ -149,12 +150,14 @@ export type PodViewInputs = {
   readonly forward: PodForwardCommand;
   /** The Pod's shell button, any explicit container choices and a possible native launch failure. */
   readonly shell: PodShellCommand;
+  /** What the page places for the located, current Pod (`../../extensions/pod.ts`): its scope key, the points of its tab strip and header menu and the outlets of its Overview. Absent where the page places nothing. */
+  readonly placement?: PodPlacement;
 };
 
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, invoke, logs, forward, shell }: PodViewInputs,
+  { age, invoke, logs, forward, shell, placement }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation;
   return {
@@ -162,8 +165,16 @@ export function podView(
     facts: factsOf(overview.header, age),
     commands: podCommands(invoke, logs, forward, shell),
     ...(operation === undefined ? {} : { operation }),
+    ...placement?.view,
     tabs: {
-      overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview) },
+      overview: {
+        kind: 'overview',
+        summary: overview.summary,
+        sections: sectionsOf(overview),
+        ...(placement === undefined || placement.overview.length === 0
+          ? {}
+          : { outlets: placement.overview }),
+      },
     },
   };
 }

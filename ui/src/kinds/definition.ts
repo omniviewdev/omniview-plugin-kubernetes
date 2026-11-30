@@ -1,6 +1,7 @@
 import type { ChipTone, IconName, KindTileTone } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import type { MenuOutlet } from '../contract/page';
 import type { DetailView } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 
@@ -109,6 +110,8 @@ export type RowModel<TRow> = {
   readonly rows: (records: readonly HostRecord[]) => readonly TRow[];
   /** Everything a person can read in the row, in lower case, built the first time a search asks for it. */
   readonly searchText: (row: TRow) => string;
+  /** The record a row was made from, for a kind that adds to a row's menu or opens a row's own page (`rowModel`'s `keepRecord`). Absent for a model built by hand, and answers nothing for a row it did not make. */
+  readonly record?: (row: TRow) => HostRecord | undefined;
 };
 
 export type KindDefinition<TRow extends KindRow> = {
@@ -146,6 +149,13 @@ export type KindDefinition<TRow extends KindRow> = {
     readonly quickFilters: ReadonlyArray<QuickFilter<TRow>>;
     /** The kind's own choices beside the strip (Pods: Node). The list page does not draw them yet; a kind without any states none. */
     readonly facets?: ReadonlyArray<Facet<TRow>>;
+    /** The extension point of a row's context menu and the facts it publishes for that row (the contract's `rowOutlet`): the page registers ONE menu for the table, the host calls this when a row's menu opens, with the row already in memory, and nothing is read or made before. */
+    readonly rowOutlet?: (row: TRow) => MenuOutlet | undefined;
+    /**
+     * What the rows' facts need of the connection the list is read in, for a kind that has a `rowOutlet`: a hook the page calls on every render, with the plugin it is installed as, the connection it reads and whether that connection is
+     * connected. It publishes what it learns to wherever `rowOutlet` reads it (a row's menu is made outside React, from the row alone). The same hook for the life of the page.
+     */
+    readonly useRowFacts?: (list: { readonly plugin: string; readonly connection: string | undefined; readonly ready: boolean }) => void;
   };
   /** The page of ONE object of the kind, when the plugin has one: the name in the list links to it, and so does every object that refers to one of the kind. A kind with none has rows that do not navigate. */
   readonly detail?: KindDetail;
@@ -188,6 +198,11 @@ export type KindDetail = {
   readonly placeExtensions?: (
     object: LocatedObject,
   ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'extensionRoot'>;
+  /**
+   * The local IDs of the owner's detail-tab points that the page places (`DetailView.tabOutlet`), stated ahead of its data (the contract's `DetailPageDefinition.tabPoints`). A kind that states them also gives its rows the target a row's menu opens a
+   * tab of (`rowDetail`): the page and the list say it from this one place. The page must name the object's uid as its `extensionScopeKey`, which is the key of that target.
+   */
+  readonly tabPoints?: readonly string[];
 };
 
 /** The route parameters that name an object, or undefined when the object cannot be named: a kind that lives in a namespace, and an object with none to say. */
@@ -206,6 +221,17 @@ export function detailParams(
   return object.namespace === undefined || object.namespace === ''
     ? undefined
     : { namespace: object.namespace, name: object.name };
+}
+
+/**
+ * Where a row's own page is, in the words of the link of its name and of the list's `rowDetail`: ONE function, so that the two cannot disagree. Undefined when the kind has no page or the row names no object.
+ */
+export function rowTarget(
+  detail: KindDetail | undefined,
+  row: KindRow,
+): { readonly page: string; readonly params: Readonly<Record<string, string>> } | undefined {
+  const params = detail === undefined ? undefined : detailParams(detail.identity, row);
+  return detail === undefined || params === undefined ? undefined : { page: detail.page, params };
 }
 
 /** The name the plugin's catalog gives a type: the token the Kubernetes provider derives from its group and resource. */

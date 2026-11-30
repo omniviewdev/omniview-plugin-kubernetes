@@ -11,7 +11,7 @@ import { useState } from 'react';
 
 import styles from './cells.module.css';
 import {
-  detailParams,
+  rowTarget,
   type Cell,
   type KindDefinition,
   type KindField,
@@ -40,16 +40,12 @@ export function IdentityCell<TRow extends KindRow>({
       {row.name}
     </MiddleEllipsis>
   );
-  const params = kind.detail === undefined ? undefined : detailParams(kind.detail.identity, row);
+  const target = rowTarget(kind.detail, row);
   return (
     <div className={styles.identity}>
       <KindTile icon={kind.tile.icon} tone={kind.tile.tone} />
       <div className={styles.name}>
-        {kind.detail === undefined || params === undefined ? (
-          name
-        ) : (
-          <Link to={{ page: kind.detail.page, params }}>{name}</Link>
-        )}
+        {target === undefined ? name : <Link to={target}>{name}</Link>}
       </div>
     </div>
   );

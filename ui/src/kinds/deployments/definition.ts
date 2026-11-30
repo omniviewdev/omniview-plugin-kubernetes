@@ -1,9 +1,17 @@
+import { deploymentTabs } from '@omniviewdev/kubernetes-extension-points';
+
 import { deploymentPlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 
 import { deploymentCommands, deploymentOverview } from './detail';
-import { deploymentRow, deploymentRows, deploymentSearchText, type DeploymentRow } from './row';
+import {
+  deploymentRecord,
+  deploymentRow,
+  deploymentRows,
+  deploymentSearchText,
+  type DeploymentRow,
+} from './row';
 
 // The Deployment definition, as the mock's `PRINTER.Deployment` has it (MOCK k8s-resource-definitions.js:745-749; ch17 K60.3): after the name, Status, Ready, Up-to-date and Age. The wide set
 // (Available, Images) and the Columns chooser's (Containers, Selector, Strategy, ...) wait for the list page to have them. The mock keeps no tail on a Deployment's name: it is not generated.
@@ -18,7 +26,12 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   nouns: { one: 'Deployment', other: 'Deployments' },
   page: 'deployments',
   tile: { icon: 'rocket', tone: 'blue' },
-  model: { row: deploymentRow, rows: deploymentRows, searchText: deploymentSearchText },
+  model: {
+    row: deploymentRow,
+    rows: deploymentRows,
+    searchText: deploymentSearchText,
+    record: deploymentRecord,
+  },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -86,12 +99,13 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         ageCell(createdAt, now, 'The Deployment has no creation time.'),
     },
   ],
-  // The page of one Deployment (`./detail.ts`), drawn by the generic detail page.
+  // The page of one Deployment (`./detail.ts`), drawn by the generic detail page. It places the tabs of `deployment-tabs` and says so ahead of its data (`tabPoints`), which is also what lets a row's menu open one of them.
   detail: {
     page: 'deployment',
     identity: ['namespace', 'name'],
     overview: deploymentOverview,
     commands: deploymentCommands,
     placeExtensions: deploymentPlacement,
+    tabPoints: [deploymentTabs.id],
   },
 };

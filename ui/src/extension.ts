@@ -1,5 +1,8 @@
 import {
   deploymentTabs,
+  podActions,
+  podOverview,
+  podTabs,
   serviceTabs,
   sidebarTools,
   terminalActions,
@@ -8,5 +11,13 @@ import { definePlugin } from '@omniviewdev/runtime/ui/extensions/v1';
 
 export default definePlugin({
   id: 'kubernetes',
-  points: [deploymentTabs, serviceTabs, sidebarTools, terminalActions],
+  points: [
+    deploymentTabs,
+    serviceTabs,
+    sidebarTools,
+    terminalActions,
+    podTabs,
+    podActions,
+    podOverview,
+  ],
 });

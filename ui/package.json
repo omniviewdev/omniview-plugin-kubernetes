@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "pnpm run typecheck && vite build && node scripts/check-bundle.mjs",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.extensions.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.extensions.json && tsc --noEmit -p fixtures/pod-contributor/ui/tsconfig.json && tsc --noEmit -p fixtures/pod-gates/ui/tsconfig.json",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@omniviewdev/kit": "file:vendor/omniviewdev-kit-0.7.4.tgz",
-    "@omniviewdev/kubernetes-extension-points": "1.0.0",
+    "@omniviewdev/kubernetes-extension-points": "1.1.0",
     "@omniviewdev/runtime": "file:vendor/omniviewdev-runtime-0.7.4.tgz",
     "react": "19.3.1"
   },

@@ -20,6 +20,8 @@ const refreshNothing = (): Promise<void> => Promise.resolve();
 const WAITING: KindListSource<never> = { state: { kind: 'loading' }, rows: [], complete: false, refreshing: false, refresh: refreshNothing };
 /** The plugin has no connection (or is not installed): there is nothing to read, and nothing to retry. */
 const NO_CONNECTIONS: KindListSource<never> = { ...WAITING, state: { kind: 'failed', message: NO_CONNECTIONS_TEXT } };
+/** The row facts hook of a kind that publishes none: the same function for every page that has no `list.useRowFacts`, so the hooks a page runs never change. */
+export const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
 
 /**
  * How the page sits in the frame: the tab, the status bar's path and the scope lane, as plain data. The lane is declared from the first render (`connectionFace`): the
@@ -42,11 +44,16 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'nouns' | 'tile'>,
 //
 // A page that is open says how many objects its kind has to the sidebar (`sidebar/openCounts.ts`), which draws that number for the kind and reads no page of one for it (Q2): the count is the list's own, live,
 // from the very source it lists. It is the number of the rows once the whole set is here, and until then the count the first page says it holds (exact, an estimate, or none). The page takes it back when it goes.
-export function useKindPage<TRow extends KindRow>(kind: KindDefinition<TRow>, { plugin, route }: ContextV1): ListPageViewV1<TRow> {
+export function useKindPage<TRow extends KindRow>(
+  kind: KindDefinition<TRow>,
+  { plugin, route }: ContextV1,
+  useRowFacts: NonNullable<KindDefinition<TRow>['list']['useRowFacts']> = noRowFacts,
+): ListPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
   const view = useKindRows(kind, { pluginID: plugin, connectionID: chosen?.id });
   const { state, connect } = view;
+  useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' });
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();

@@ -1,12 +1,12 @@
 import { MissingValue, type DataTableColumn } from '@omniviewdev/kit';
 
-import type { ListPageDefinition, ListPageV1 } from '../contract/v1';
+import type { ListPageDefinition, ListPageV1, RowDetail } from '../contract/v1';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
-import type { KindColumn, KindDefinition, KindField, KindRow } from './definition';
+import { rowTarget, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
 import { tableDefaultSort, tableSort } from './sortKey';
-import { useKindPage } from './useKindPage';
+import { noRowFacts, useKindPage } from './useKindPage';
 
 // The list page of a kind, stated as data: the definition's words, columns and quick filters, with a cell drawn for each column. The host's list page draws it. This is the ONE
 // list contribution: every kind's page is `listPage(definition)`, and nothing here knows which kind it is given.
@@ -75,6 +75,18 @@ function namespaceColumn<TRow extends KindRow>(kind: KindDefinition<TRow>): Data
 }
 
 /**
+ * Where a row's own page is and the key it gives its object (the contract's `rowDetail`, which the host asks when a row's menu opens): the target is the link of the name's (`rowTarget`), and the key is the object's incarnation, which
+ * is the uid the page names as its `extensionScopeKey`. A row the list did not make from a record, or one with no incarnation to say, has no target and so no item that opens a tab.
+ */
+function rowDetail<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow): RowDetail | undefined {
+  const target = rowTarget(kind.detail, row);
+  const key = kind.model.record?.(row)?.record.reference.incarnation;
+  return target === undefined || key === undefined || key === '' || key.length > 256
+    ? undefined
+    : { ...target, key };
+}
+
+/**
  * The columns the list shows by default (`defaultHidden` ones wait for the Columns chooser, plan 1a.9), each with its sort key, and the sort the list opens in (the kind's `list.defaultSort`: the host's list page
  * says it in that header and sorts by it; the rows the data hook hands over are in that order too, so a host that does not sort draws the same order). A kind whose mock definition has no quick filters has no strip: a strip
  * with only All filters nothing. Each row has one line, with Namespace beside Name on namespaced kinds.
@@ -106,6 +118,9 @@ export function listDefinition<TRow extends KindRow>(
             filters: kind.list.quickFilters,
           },
         }),
+    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
+    // A kind that says which tabs its page places is one a row's menu can open a tab of.
+    ...(kind.detail?.tabPoints === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),
   };
 }
 
@@ -115,6 +130,6 @@ export function listPage<TRow extends KindRow>(kind: KindDefinition<TRow>): List
   return {
     kind: 'list',
     definition: listDefinition(kind),
-    usePage: (context) => useKindPage(kind, context),
+    usePage: (context) => useKindPage(kind, context, kind.list.useRowFacts ?? noRowFacts),
   };
 }

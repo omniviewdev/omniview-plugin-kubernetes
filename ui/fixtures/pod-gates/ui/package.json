@@ -1,0 +1,9 @@
+{
+  "name": "k2a-pod-gates-ui",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@omniviewdev/kubernetes-extension-points": "1.1.0",
+    "@omniviewdev/runtime": "0.7.4"
+  }
+}

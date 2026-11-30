@@ -1,8 +1,12 @@
+import { podActions, podOverview, podTabs } from '@omniviewdev/kubernetes-extension-points';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../contract/v1';
+import { podFacts } from '../extensions/pod';
+import { listDefinition } from '../kinds/list';
+import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
 
 import { podDetail } from './data/object';
@@ -16,7 +20,7 @@ import { podPage, podPageDefinition } from './index';
 // Pod it reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, the one connection it starts, and the Logs command it gives the header.
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, useConnections: vi.fn(), openLogStream: vi.fn(), extensionRootOf: vi.fn() };
+  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), openLogStream: vi.fn(), extensionRootOf: vi.fn() };
 });
 vi.mock('./data/usePod', () => ({ usePod: vi.fn() }));
 
@@ -72,6 +76,8 @@ const mount = (over: Parameters<typeof context>[0] = {}) => renderHook((props: C
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   know('kind-a');
+  // What the connection serves is not known: the facts of the Pod points have no capabilities unless a test says so.
+  vi.mocked(runtime.useConnectionMetadata).mockReturnValue({ supported: false, transportAvailable: false, isLoading: false, error: undefined, snapshot: undefined, refresh: vi.fn() } as never);
   usePod.mockReturnValue(view());
 });
 
@@ -489,6 +495,90 @@ describe('the Shell command of the actual Pod detail page', () => {
   });
 });
 
+describe('usePodPage: the three Pod points', () => {
+  const uid = 'uid-cart';
+  const manifest = { ...object, apiVersion: 'v1', kind: 'Pod', metadata: { ...object.metadata, uid, labels: { 'app.kubernetes.io/instance': 'guestbook' } } };
+  const active = { connection: idOf('kind-a') };
+  /** The Pod the way the page finds it: its own record, in the connection the route names, with the incarnation the native record gives it. */
+  function located() {
+    const record = hostRecord(manifest);
+    record.route.connection = active.connection;
+    record.record.reference.incarnation = uid;
+    return record;
+  }
+  const readOf = (record: runtime.HostRecord, over: Partial<read.PodView> = {}) => view({ record, pod: podDetail(record), currentRecord: record, ...over });
+  const shownBy = (props: Parameters<typeof context>[0]) => mount(props).result.current.source.view;
+
+  it('places the tab strip, the header menu and an Overview card for the located Pod with its facts, and names its uid as the scope key: the key a row of the list names the Pod by', () => {
+    const record = located();
+    usePod.mockReturnValue(readOf(record));
+    const shown = shownBy(active);
+    const facts = podFacts(podDetail(record), undefined);
+    expect(facts).toBeDefined();
+    expect(shown).toMatchObject({
+      extensionScopeKey: uid,
+      tabOutlet: { point: podTabs.id, context: facts },
+      headerMenuOutlet: { point: podActions.id, context: facts },
+    });
+    expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: { uid, phase: 'Running', status: 'Running' } }] });
+    expect(listDefinition(podDefinition).rowDetail?.(podDefinition.model.row(record))?.key).toBe(shown?.extensionScopeKey);
+  });
+
+  it('tells the contributors what the connection serves once that is known, and nothing before', () => {
+    const record = located();
+    usePod.mockReturnValue(readOf(record));
+    const facts = () => shownBy(active)?.tabOutlet?.context;
+    expect(facts()).not.toHaveProperty('clusterCapabilities');
+    // The connection's facts are read for a Pod that is on screen and read, and not while the page is still loading it.
+    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: active.connection, enabled: true });
+    usePod.mockReturnValue(readOf(record, { state: { kind: 'loading' } }));
+    shownBy(active);
+    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+    usePod.mockReturnValue(readOf(record));
+    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+      supported: true,
+      transportAvailable: true,
+      isLoading: false,
+      error: undefined,
+      snapshot: { active: true, refreshing: false, entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } } },
+      refresh: vi.fn(),
+    } as never);
+    expect(facts()).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+  });
+
+  it('places nothing while the page is refreshing, has failed, shows a retained Pod, or is not the located Pod of the plugin\'s own connection', () => {
+    const record = located();
+    const none = (props: Parameters<typeof context>[0]) => {
+      const shown = shownBy(props);
+      expect(shown).toBeDefined();
+      for (const member of ['extensionScopeKey', 'tabOutlet', 'headerMenuOutlet']) {
+        expect(shown, member).not.toHaveProperty(member);
+      }
+
+      expect(shown?.tabs.overview).not.toHaveProperty('outlets');
+    };
+    for (const stale of [{ refreshing: true }, { failure: { kind: 'failed' as const, message: undefined } }, { currentRecord: undefined }]) {
+      usePod.mockReturnValue(readOf(record, stale));
+      none(active);
+    }
+
+    usePod.mockReturnValue(readOf(record));
+    for (const props of [{}, { connection: 'gone' }, { ...active, plugin: 'kubernetes-qa' }, { ...active, params: { namespace: 'checkout', name: 'cart-api', connection: 'conflict' } }]) {
+      none(props);
+    }
+  });
+
+  it('places the tab and the menu and no Overview card for a Pod that has no phase', () => {
+    const record = hostRecord({ ...manifest, status: {} });
+    record.route.connection = active.connection;
+    record.record.reference.incarnation = uid;
+    usePod.mockReturnValue(readOf(record));
+    const shown = shownBy(active);
+    expect(shown).toMatchObject({ extensionScopeKey: uid, tabOutlet: { point: podTabs.id }, headerMenuOutlet: { point: podActions.id } });
+    expect(shown?.tabs.overview).not.toHaveProperty('outlets');
+  });
+});
+
 describe('usePodPage: the Forward port entries of the header (PF3)', () => {
   const serving = { ...object, spec: { ...object.spec, containers: [{ name: 'app', image: 'busybox:1', ports: [{ name: 'http', containerPort: 8080, protocol: 'TCP' }, { name: 'metrics', containerPort: 9090, protocol: 'TCP' }] }] } };
   const servingRecord = { ...hostRecord(serving), route: { connection: idOf('kind-a') } };
@@ -545,6 +635,7 @@ describe('podPage: what it contributes', () => {
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
       tabs: [{ id: 'overview', label: 'Overview' }],
+      tabPoints: [podTabs.id],
     });
   });
 
