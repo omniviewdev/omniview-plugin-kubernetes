@@ -207,7 +207,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       {asked === undefined || filing === undefined ? null : asked.kind === 'edit' ? (
         <FolderSheet folder={asked.folder} folders={filing} rows={rows} onClose={() => { setAsked(undefined); }} />
       ) : (
-        <DeleteFolderDialog folders={filing} folder={asked.folder} onClose={() => { setAsked(undefined); }} onDeleted={() => { setAsked(undefined); setParams(paramsOf({ ...place, folder: undefined })); }} />
+        <DeleteFolderDialog folders={filing} folder={asked.folder} onClose={() => { setAsked(undefined); }} onLeave={() => { setParams(paramsOf({ ...place, folder: undefined })); }} />
       )}
     </>
   );

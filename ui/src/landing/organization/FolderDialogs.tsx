@@ -73,16 +73,17 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
   );
 }
 
-/** The question before a folder is deleted, which says its connections are kept. `onDeleted` is told once it is gone, `onClose` when the person leaves without. */
-export function DeleteFolderDialog({ folders, folder, onDeleted, onClose }: { readonly folders: Folders; readonly folder: Folder; readonly onDeleted: () => void; readonly onClose: () => void }) {
+/** The question before a folder is deleted, which says its connections are kept. The page leaves the folder (`onLeave`) as the person confirms, so that it never says "Missing folder" of what it has just deleted; `onClose` when the person leaves without, and once it is gone. */
+export function DeleteFolderDialog({ folders, folder, onLeave, onClose }: { readonly folders: Folders; readonly folder: Folder; readonly onLeave: () => void; readonly onClose: () => void }) {
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const confirm = async (): Promise<void> => {
     setBusy(true);
+    onLeave();
     const sentence = await folders.change(deleteFolder(folder.id));
     setBusy(false);
     if (sentence === undefined) {
-      onDeleted();
+      onClose();
     } else {
       setFailure(sentence);
     }

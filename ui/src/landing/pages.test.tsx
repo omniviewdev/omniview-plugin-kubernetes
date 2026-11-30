@@ -1416,7 +1416,7 @@ describe('the person\'s folders', () => {
     expect(screen.queryByRole('button', { name: 'More actions for Connections' })).toBeNull();
   });
 
-  it('edits the open folder in a sheet that shows in its chip once saved, and deletes it behind a question that says its connections are kept: Cancel changes nothing, a failure stays in the question, and once it is deleted the connections stay and the page asks for the route without the folder (All)', async () => {
+  it('edits the open folder in a sheet that shows in its chip once saved, and deletes it behind a question that says its connections are kept: Cancel changes nothing, the page asks for the route without the folder (All) as Delete is pressed, so that it never says Missing folder of it, a failure stays in the question, and the connections stay', async () => {
     const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie'] }, { id: 'f2', name: 'Payments', members: ['bravo'] }] });
     const swap = vi.spyOn(world.folders as runtime.PluginData, 'swap');
     const { setParams, remove, moveTo } = mount(ConnectionsList, three(), { folder: 'f1' });
@@ -1442,17 +1442,17 @@ describe('the person\'s folders', () => {
     fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     ask();
+    expect(setParams).not.toHaveBeenCalled();
     swap.mockResolvedValueOnce({ kind: 'failed', error: new Error('no answer') });
     fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Delete' }));
+    expect(setParams).toHaveBeenCalledOnce();
+    expect(setParams).toHaveBeenCalledWith({});
     await settle();
     expect(dialog('Delete folder')).toHaveTextContent(SENTENCES.unsaved);
-    expect(setParams).not.toHaveBeenCalled();
     fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Delete' }));
     await settle();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(disk.stored()).toMatchObject({ folders: [{ id: 'f2' }] });
-    expect(setParams).toHaveBeenCalledOnce();
-    expect(setParams).toHaveBeenCalledWith({});
     moveTo({});
     expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
     expect(remove).not.toHaveBeenCalled();
