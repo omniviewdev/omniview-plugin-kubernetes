@@ -1423,6 +1423,7 @@ describe('the person\'s folders', () => {
     await settle();
     overflow('Connections');
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit folder…' }));
+    expect(within(dialog('Edit folder')).getByRole('combobox', { name: 'Connections' })).toHaveTextContent('2 selected');
     fireEvent.change(within(dialog('Edit folder')).getByRole('textbox', { name: /^Name/ }), { target: { value: 'Prod EU' } });
     fireEvent.click(within(dialog('Edit folder')).getByRole('button', { name: 'Save' }));
     await settle();
@@ -1437,6 +1438,7 @@ describe('the person\'s folders', () => {
     };
     expect(ask()).toHaveTextContent('Prod EU');
     expect(dialog('Delete folder')).toHaveTextContent('The connections in it are kept.');
+    expect(within(dialog('Delete folder')).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     ask();

@@ -143,7 +143,7 @@ describe('the operations', () => {
   });
 
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key or a folder where it was, through every operation there is', () => {
-    const first = { id: 'f1', name: 'Production', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
+    const first = { id: 'f1', name: ' Production ', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
     const unknown = { identities: { a: { tags: ['prod', 'ünï€ode ☃'], note: 'say "hello" \\ back' } }, home: { sections: [{ id: 'connections', collapsed: false }] }, deep: [[[{ a: [1, 2, { b: null }] }]]], number: 1.5, flag: false, nothing: null };
     const rest = ['broken', { id: 'f2' }];
     const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[]]>> = {
@@ -155,7 +155,7 @@ describe('the operations', () => {
       ],
       editFolder: [
         [editFolder('f1', { name: 'Renamed', color: 'red', icon: 'shield', add: ['b'], remove: ['a'] }), [{ ...first, name: 'Renamed', color: 'red', icon: 'shield', members: [7, null, 'b'] }, ...rest]],
-        [editFolder('f1', { color: null }), [{ id: 'f1', name: 'Production', members: ['a', 7, null], rules: first.rules }, ...rest]],
+        [editFolder('f1', { color: null }), [{ id: 'f1', name: first.name, members: ['a', 7, null], rules: first.rules }, ...rest]],
       ],
       deleteFolder: [[deleteFolder('f1'), rest]],
     };

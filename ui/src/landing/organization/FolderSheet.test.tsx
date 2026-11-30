@@ -82,6 +82,11 @@ describe('the sheet', () => {
     expect([radio('Red'), radio('Shield')].map((chosen) => chosen.getAttribute('aria-checked'))).toEqual(['true', 'true']);
     expect(save()).toHaveAttribute('aria-disabled', 'true');
     expect(save()).toHaveAccessibleDescription('Change a value before saving.');
+    rename(' ');
+    expect(save()).toHaveAccessibleDescription('Enter a name.');
+    fireEvent.keyDown(name(), { key: 'Enter' });
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('saves ONE change of what the person changed and closes: the name as it is cleaned, another color and icon, a connection ticked, the unavailable one taken out; pressed twice it writes once, and what the folder holds besides is kept', async () => {
@@ -128,7 +133,7 @@ describe('the sheet', () => {
     const onClose = vi.fn<() => void>();
     const disk = await open(STORED, onClose);
     rename('payments');
-    fireEvent.click(save());
+    fireEvent.keyDown(name(), { key: 'Enter' });
     expect(await screen.findByRole('alert')).toHaveTextContent(REFUSED.duplicate);
     expect(disk.writes()).toBe(0);
     expect(name()).toHaveValue('payments');
