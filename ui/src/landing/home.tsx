@@ -6,7 +6,7 @@ import type { CustomPageContextV1 } from '../contract/v1';
 import { connectionColumns } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
-import { rowsOf, summaryOf, type ConnectionRow } from './model';
+import { pinnedFirst, rowsOf, summaryOf, type ConnectionRow } from './model';
 import { useOrganization } from './organization/store';
 import { AnswerNotice, OrganizationNotice } from './parts';
 
@@ -26,7 +26,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const organization = useOrganization(plugin);
   const pins = organization?.pins;
   const rows = useMemo(() => rowsOf(view.connections, pins), [view.connections, pins]);
-  const listed = useMemo(() => rows.slice(0, HOME_LIMIT), [rows]);
+  const listed = useMemo(() => pinnedFirst(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);
   const { menu, open, answer, dismiss } = useConnectionActions(context, rows, organization);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);

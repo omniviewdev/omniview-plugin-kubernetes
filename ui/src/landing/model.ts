@@ -27,17 +27,17 @@ export type ConnectionRow = {
   /** What the connection's configuration says of the cluster (`facts.ts`). */
   readonly platform: string | undefined;
   readonly region: string | undefined;
-  /** The person pinned it (`organization/`): the pin glyph is drawn beside its name, and the pages list it before the rest. */
+  /** The person pinned it (`organization/`): the pin glyph is drawn beside its name, and the home page lists it before the rest. */
   readonly pinned: boolean;
 };
 
 /**
- * The rows for the host's connections: the pinned ones first, in the order they were pinned, then the rest in the host's order (by name, then key). A pin that no connection has (a kubeconfig that is away) is kept in what is saved
- * and has no row. Each row has the name the plugin's pages call it by and what its labels say of the cluster.
+ * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster and whether the person pinned it (`pins`: their keys. A pin that no
+ * connection has, a kubeconfig that is away, is kept in what is saved and has no row).
  */
 export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
-  const rows = connections.map((connection) => {
+  return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
     return {
       key: connection.key,
@@ -53,12 +53,16 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       pinned: pinned.has(connection.key),
     };
   });
-  if (pinned.size === 0) {
-    return rows;
-  }
+}
 
+/**
+ * The home page's order (the mock's `homeOrder`): the pinned connections first, in the order they were pinned, then the rest in the order they were given (the host's: by name, then key). Only the home page has it: the page of all the
+ * connections keeps its own order, by name. Each connection is there once; a pin that no connection has is left out here and kept in what is saved.
+ */
+export function pinnedFirst(rows: readonly ConnectionRow[], pins: readonly string[]): readonly ConnectionRow[] {
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  return [...[...pinned].flatMap((key) => byKey.get(key) ?? []), ...rows.filter((row) => !row.pinned)];
+  const first = new Set(pins.flatMap((key) => byKey.get(key) ?? []));
+  return first.size === 0 ? rows : [...first, ...rows.filter((row) => !first.has(row))];
 }
 
 /** The line under a connection's name: why its last start failed, when it did, else what the plugin says of it. */

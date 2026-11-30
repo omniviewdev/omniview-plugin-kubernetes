@@ -33,7 +33,7 @@ import { paramsOf, placeOf } from './place';
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the Pinned and Recent filters, the folders and the saved views. The person's pins (`organization/`, where the host keeps their organization) put their connections first, in the table's default order and in the cards.
+// presentation, the Pinned and Recent filters, the folders and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page: this page's default order is the mock's, by name.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
@@ -44,6 +44,9 @@ const PRESENTATIONS: ReadonlyArray<SegmentedOption<Presentation>> = [
   { value: 'table', label: 'Table', icon: 'table' },
   { value: 'cards', label: 'Cards', icon: 'layout-grid' },
 ];
+
+/** The order the connections come in: by name, as the mock's default view and the host's list. */
+const BY_NAME: DataTableSort = { column: 'name', direction: 'ascending' };
 
 const countText = (count: number): string => `${count.toLocaleString('en-US')} ${count === 1 ? 'connection' : 'connections'}`;
 
@@ -76,8 +79,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const { refreshing, refresh } = useRefresh(connections);
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');
-  // The table starts in no order of its own, which is the order the connections come in: the person's pins, then the host's list (by name). A header chooses another, and then the pins no longer come first.
-  const [sort, setSort] = useState<DataTableSort | undefined>(undefined);
+  const [sort, setSort] = useState<DataTableSort | undefined>(BY_NAME);
   const shown = useMemo(() => narrowed(rows, place, query), [rows, place, query]);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);

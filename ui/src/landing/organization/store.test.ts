@@ -1,9 +1,9 @@
 import type * as runtime from '@omniviewdev/runtime/ui/v1';
-import type { PluginData } from '@omniviewdev/runtime/ui/v1';
+import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { admit, LIMITS, pin, UNREADABLE } from './schema';
+import { admit, LIMITS, pin, REFUSED, UNREADABLE, unpin } from './schema';
 import { change, RETRIES, SENTENCES, useOrganization } from './store';
 import { diskOf, type Disk } from './testing';
 
@@ -25,6 +25,9 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
     },
   };
 });
+
+// Every file of the plugin, as text: the rule that only `change` swaps is held to them.
+const sources = import.meta.glob<string>('../../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
 
 /** Two windows over one disk, each having read it. */
 async function twoWindows(disk: Disk) {
@@ -59,8 +62,20 @@ function rival() {
   return { store, swap };
 }
 
+/** A store that holds `first` until it is read again, and then `after`. */
+function reading(first: PluginDataSnapshot, after: PluginDataSnapshot) {
+  let snapshot = first;
+  const refresh = vi.fn<PluginData['refresh']>(() => {
+    snapshot = after;
+    return Promise.resolve();
+  });
+  const swap = vi.fn<PluginData['swap']>(() => Promise.resolve({ kind: 'swapped' }));
+  const store: PluginData = { subscribe: () => () => undefined, getSnapshot: () => snapshot, refresh, swap };
+  return { store, refresh, swap };
+}
+
 describe('change', () => {
-  it('ends with both pinned when two windows pin different connections at the same moment: the one that lost the race applies its operation again to what won it, and does not send the document it had read', async () => {
+  it('ends with both pinned when two windows pin different connections at the same moment: the one that lost the race applies its operation again to what won, and does not send the document it had read', async () => {
     const disk = diskOf({ version: 1, pins: ['first'], folders: [{ id: 'f' }] });
     const [a, b] = await twoWindows(disk);
 
@@ -75,6 +90,21 @@ describe('change', () => {
     expect(await Promise.all([change(c, pin('north')), change(d, pin('north'))])).toEqual([undefined, undefined]);
     expect(same.stored()).toEqual({ version: 1, pins: ['north'] });
     expect(same.writes()).toBe(1);
+  });
+
+  it('applies the changes of one window in the order they were made, though they are all made at once: twelve started together are all stored in order, with nothing to retry and nothing told', async () => {
+    const disk = diskOf();
+    const [window] = await twoWindows(disk);
+    const connections = Array.from({ length: 12 }, (_, index) => `connection-${String(index).padStart(2, '0')}`);
+
+    expect(await Promise.all(connections.map((key) => change(window, pin(key))))).toEqual(connections.map(() => undefined));
+    expect(disk.stored()).toEqual({ version: 1, pins: connections });
+    expect(disk.writes()).toBe(12);
+    expect(disk.conflicts()).toBe(0);
+
+    // A change that depends on the one before it sees it: pinned and then unpinned, started together, is not pinned.
+    expect(await Promise.all([change(window, pin('x')), change(window, unpin('x')), change(window, pin('y'))])).toEqual([undefined, undefined, undefined]);
+    expect(pinsOf(disk.stored())).toEqual([...connections, 'y']);
   });
 
   it('is made again at most four times on a rival that always wins, each time on the document as it is then, and then says one sentence and writes nothing more', async () => {
@@ -92,7 +122,7 @@ describe('change', () => {
     ]);
   });
 
-  it('never writes over a document it cannot read, whether it was like that at the start or turned so in the middle of a retry: a later version, one that is not what this version writes, a stored null', async () => {
+  it('never writes over a document it cannot read, whether it was like that at the start or turned so in the middle of a retry: a later version, one that is not the shape of this version, a stored null', async () => {
     for (const [stored, sentence] of [
       [{ version: 2, pins: ['a'], folders: [{ id: 'later' }] }, UNREADABLE.newer],
       [{ version: 1, pins: 'a' }, UNREADABLE.malformed],
@@ -115,30 +145,106 @@ describe('change', () => {
     expect(disk.writes()).toBe(1);
   });
 
-  it('says one sentence when the host refuses the value or fails, when the document was not read, and when it would pass 256 KiB (and then asks the host nothing), and writes nothing when there is nothing to change', async () => {
+  it('reads a document past a limit as it is and lets it be unpinned out of: what makes it smaller is written, what makes it larger is refused with one sentence and is not written', async () => {
+    const gone = Array.from({ length: LIMITS.pins + 100 }, (_, index) => `gone-${String(index)}`);
+    const past = diskOf({ version: 1, pins: [...gone, 'a'], folders: [{ id: 'later' }] });
+    const [window] = await twoWindows(past);
+    expect(await change(window, pin('b'))).toBe(REFUSED.pins);
+    expect(past.writes()).toBe(0);
+    expect(await change(window, unpin('a'))).toBeUndefined();
+    expect(past.stored()).toEqual({ version: 1, pins: gone, folders: [{ id: 'later' }] });
+
+    // Past the size in bytes, as a build that adds members to version 1 may leave it.
+    const big = diskOf({ version: 1, pins: ['a', 'b'], filler: 'x'.repeat(LIMITS.bytes) });
+    const [large] = await twoWindows(big);
+    expect(await change(large, pin('c'))).toBe(REFUSED.bytes);
+    expect(big.writes()).toBe(0);
+    expect(await change(large, unpin('a'))).toBeUndefined();
+    expect(big.stored()).toEqual({ version: 1, pins: ['b'], filler: 'x'.repeat(LIMITS.bytes) });
+
+    // A key longer than a writer may write is a pin like another when it is read, and it is unpinned by its key.
+    const long = 'k'.repeat(LIMITS.key * 2);
+    const keyed = diskOf({ version: 1, pins: [long, 'a'] });
+    const [reader] = await twoWindows(keyed);
+    expect(await change(reader, unpin(long))).toBeUndefined();
+    expect(keyed.stored()).toEqual({ version: 1, pins: ['a'] });
+  });
+
+  it('says one sentence when the host refuses the value or fails, and when what it would write is too large to add to (and then asks the host nothing); nothing is written when there is nothing to change, and an operation that says why not is believed', async () => {
     const swap = vi.fn<PluginData['swap']>();
-    const answering = (phase: 'ready' | 'loading' | 'error', value: unknown = { version: 1, pins: ['kept'] }): PluginData => ({
+    const answering = (value: unknown = { version: 1, pins: ['kept'] }): PluginData => ({
       subscribe: () => () => undefined,
-      getSnapshot: () => ({ phase, value, revision: 'rev-0' }),
+      getSnapshot: () => ({ phase: 'ready', value, revision: 'rev-0' }),
       refresh: () => Promise.resolve(),
       swap,
     });
 
     swap.mockResolvedValueOnce({ kind: 'refused', reason: 'too-large' });
-    expect(await change(answering('ready'), pin('a'))).toBe(SENTENCES.large);
+    expect(await change(answering(), pin('a'))).toBe(REFUSED.bytes);
     swap.mockResolvedValueOnce({ kind: 'refused', reason: 'not-json' });
-    expect(await change(answering('ready'), pin('a'))).toBe(SENTENCES.unsaved);
+    expect(await change(answering(), pin('a'))).toBe(SENTENCES.unsaved);
     swap.mockResolvedValueOnce({ kind: 'failed', error: new Error('no answer') });
-    expect(await change(answering('ready'), pin('a'))).toBe(SENTENCES.unsaved);
+    expect(await change(answering(), pin('a'))).toBe(SENTENCES.unsaved);
     expect(swap).toHaveBeenCalledTimes(3);
 
     swap.mockClear();
-    expect(await change(answering('loading', undefined), pin('a'))).toBe(SENTENCES.unread);
-    expect(await change(answering('error'), pin('a'))).toBe(SENTENCES.unread);
-    expect(await change(answering('ready', { version: 1, pins: ['kept'], filler: 'x'.repeat(LIMITS.bytes) }), pin('a'))).toBe(SENTENCES.large);
-    expect(await change(answering('ready'), pin('kept'))).toBeUndefined();
-    expect(await change(answering('ready'), () => 'No.')).toBe('No.');
+    expect(await change(answering({ version: 1, pins: ['kept'], filler: 'x'.repeat(LIMITS.bytes) }), pin('a'))).toBe(REFUSED.bytes);
+    expect(await change(answering(), pin('kept'))).toBeUndefined();
+    expect(await change(answering(), () => 'No.')).toBe('No.');
     expect(swap).not.toHaveBeenCalled();
+  });
+
+  it('reads once more before it changes what has not been read: a store that has not answered its first read, or whose last read failed, is refreshed (once), and the change is made on what that read answered', async () => {
+    const ok = { phase: 'ready', value: { version: 1, pins: ['kept'] }, revision: 'rev-1' } as const;
+    for (const first of [
+      { phase: 'loading', value: undefined, revision: '' },
+      { phase: 'error', value: undefined, revision: '' },
+    ] as const) {
+      const { store, refresh, swap } = reading(first, ok);
+      expect(await change(store, pin('a'))).toBeUndefined();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(swap).toHaveBeenCalledWith('rev-1', { version: 1, pins: ['kept', 'a'] });
+    }
+
+    // A store that is ready is not read again first.
+    const settled = reading(ok, ok);
+    expect(await change(settled.store, pin('a'))).toBeUndefined();
+    expect(settled.refresh).not.toHaveBeenCalled();
+  });
+
+  it('says one sentence when the read it makes does not answer either, and never that it could not be read while it is still being read', async () => {
+    const error = { phase: 'error', value: undefined, revision: '' } as const;
+    const loading = { phase: 'loading', value: undefined, revision: '' } as const;
+
+    const failed = reading(error, error);
+    expect(await change(failed.store, pin('a'))).toBe(SENTENCES.unread);
+    expect(failed.refresh).toHaveBeenCalledTimes(1);
+    expect(failed.swap).not.toHaveBeenCalled();
+
+    const waiting = reading(loading, loading);
+    expect(await change(waiting.store, pin('a'))).toBe(SENTENCES.reading);
+    expect(SENTENCES.reading).not.toMatch(/could not be read/);
+    expect(waiting.swap).not.toHaveBeenCalled();
+  });
+
+  it('goes on with the changes after one that threw, and the one that threw is told to whoever asked', async () => {
+    const disk = diskOf();
+    const [window] = await twoWindows(disk);
+    const boom = () => {
+      throw new Error('boom');
+    };
+
+    const [thrown, next] = await Promise.allSettled([change(window, boom), change(window, pin('a'))]);
+    expect(thrown.status).toBe('rejected');
+    expect(next).toEqual({ status: 'fulfilled', value: undefined });
+    expect(pinsOf(disk.stored())).toEqual(['a']);
+  });
+
+  it('is the only place that writes: no other file of the plugin swaps the saved data', () => {
+    const writers = Object.entries(sources)
+      .filter(([file, text]) => !/\.test\.|\/testing\.ts$/.test(file) && /\.swap\(/.test(text))
+      .map(([file]) => file);
+    expect(writers).toEqual(['./store.ts']);
   });
 });
 
@@ -156,11 +262,11 @@ describe('useOrganization', () => {
     // It is the plugin the page is of that is asked for, under the key of the document.
     expect(host.asked.at(-1)).toEqual({ pluginID: 'the-plugin-id', key: 'organization.v1' });
     // Nothing is known until the first read answers.
-    expect(result.current).toMatchObject({ pins: [], sentence: undefined });
+    expect(result.current).toMatchObject({ pins: [], sentence: undefined, locked: false });
     await act(async () => {
       await Promise.resolve();
     });
-    expect(result.current).toMatchObject({ pins: ['b', 'a'], sentence: undefined });
+    expect(result.current).toMatchObject({ pins: ['b', 'a'], sentence: undefined, locked: false });
 
     await act(async () => {
       expect(await result.current?.change(pin('c'))).toBeUndefined();
@@ -179,10 +285,10 @@ describe('useOrganization', () => {
       disk.plant({ version: 2, pins: ['z'] });
       await Promise.resolve();
     });
-    expect(result.current).toMatchObject({ pins: [], sentence: UNREADABLE.newer });
+    expect(result.current).toMatchObject({ pins: [], sentence: UNREADABLE.newer, locked: true });
   });
 
-  it('says one sentence while the host cannot answer, and keeps what it last read', () => {
+  it('says one sentence while the host cannot read the key, with the pins it last read, and does not lock: a change reads the key again first', () => {
     // A store gives the same snapshot object until it changes.
     const snapshot = { phase: 'error', value: { version: 1, pins: ['a'] }, revision: 'rev-0' } as const;
     host.store = {
@@ -191,6 +297,17 @@ describe('useOrganization', () => {
       refresh: () => Promise.resolve(),
       swap: () => Promise.resolve({ kind: 'failed', error: new Error('no answer') }),
     };
-    expect(renderHook(() => useOrganization('kubernetes')).result.current).toMatchObject({ pins: ['a'], sentence: SENTENCES.unread });
+    expect(renderHook(() => useOrganization('kubernetes')).result.current).toMatchObject({ pins: ['a'], sentence: SENTENCES.unread, locked: false });
+  });
+
+  it('says nothing while the first read has not answered: no sentence, no lock, no pin', () => {
+    const snapshot = { phase: 'loading', value: undefined, revision: '' } as const;
+    host.store = {
+      subscribe: () => () => undefined,
+      getSnapshot: () => snapshot,
+      refresh: () => new Promise<void>(() => undefined),
+      swap: () => Promise.resolve({ kind: 'swapped' }),
+    };
+    expect(renderHook(() => useOrganization('kubernetes')).result.current).toMatchObject({ pins: [], sentence: undefined, locked: false });
   });
 });

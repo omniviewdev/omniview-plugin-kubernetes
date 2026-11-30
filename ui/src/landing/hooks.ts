@@ -74,8 +74,11 @@ export type ConnectionActions = {
   readonly dismiss: () => void;
 };
 
-/** What the menu does with the person's organization where the host keeps one: pins a connection or unpins it, or says why it cannot (what is saved could not be read). */
-type Organize = { readonly toggle: (row: ConnectionRow) => void; readonly sentence: string | undefined };
+/** What the menu does with the person's organization where the host keeps one: pins a connection or unpins it, and says why its item is unavailable for a connection (what is saved cannot be read, or the change of that connection is being saved). */
+type Organize = { readonly toggle: (row: ConnectionRow) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined };
+
+/** Why the item of a connection waits: the mock's own words for a save that is under way. */
+const SAVING = 'Wait for the organization save to finish.';
 
 /**
  * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it (where the host keeps the person's
@@ -92,7 +95,7 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
       ? []
       : [
           { kind: 'separator', id: 'organize' } satisfies MenuItem,
-          { kind: 'action', id: 'pin', label: row.pinned ? 'Unpin' : 'Pin', icon: 'pin', disabled: organize.sentence, onSelect: () => { organize.toggle(row); } } satisfies MenuItem,
+          { kind: 'action', id: 'pin', label: row.pinned ? 'Unpin' : 'Pin', icon: 'pin', disabled: organize.unavailable(row), onSelect: () => { void organize.toggle(row); } } satisfies MenuItem,
         ]),
     { kind: 'separator', id: 'verbs' },
     { kind: 'action', id: 'connect', label: 'Connect', icon: 'plug', disabled: allowed.connect, onSelect: () => { actions.run('connect', row); } },
@@ -108,8 +111,8 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
 /**
  * The page's actions on its connections: the one menu, defined once with the kit's `useMenu` and made the context menu of every row and card by its key (`menuTrigger`, the table's `rowMenu`, a card's `menu`), and
  * the answers of the host. The host's menu resolves the key when it opens, against the rows as they are then, so the items are the connection's own, with what the host would refuse said and not offered; a connection
- * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. Pin and Unpin change the person's organization (`organization/store.ts`) and say in the
- * page's notice the one sentence of why they did not. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
+ * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. Pin and Unpin change the person's organization (`organization/store.ts`), say in the page's notice the one
+ * sentence of why they did not, and are unavailable for a connection while the change of that connection is being saved (as the mock's are while a save is under way). What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
  * asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`; none of the organization is one) and the connection's name as its card says it, which is what a
  * command chosen in the menu says it was chosen for.
  */
@@ -140,12 +143,26 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     },
     [connections],
   );
+  // The connections whose change is being saved: the item of one of them is unavailable until the host has answered, so that a press on what is not yet pinned cannot ask for it twice.
+  const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set<string>());
   const toggle = useCallback(
-    (row: ConnectionRow) => {
+    async (row: ConnectionRow): Promise<void> => {
+      if (organization === undefined) {
+        return;
+      }
+
       setAnswer(undefined);
-      void organization?.change(row.pinned ? unpin(row.key) : pin(row.key)).then((sentence) => {
+      setSaving((now) => new Set(now).add(row.key));
+      try {
+        const sentence = await organization.change(row.pinned ? unpin(row.key) : pin(row.key));
         setAnswer(sentence === undefined ? undefined : { tone: 'error', title: `Couldn't ${row.pinned ? 'unpin' : 'pin'} ${row.name}.`, text: sentence });
-      });
+      } finally {
+        setSaving((now) => {
+          const next = new Set(now);
+          next.delete(row.key);
+          return next;
+        });
+      }
     },
     [organization],
   );
@@ -156,7 +173,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       return undefined;
     }
 
-    const own = itemsOf(row, { open, run, windows, organize: organization === undefined ? undefined : { toggle, sentence: organization.sentence } });
+    const own = itemsOf(row, { open, run, windows, organize: organization === undefined ? undefined : { toggle, unavailable: (candidate) => (organization.locked ? organization.sentence : saving.has(candidate.key) ? SAVING : undefined) } });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));

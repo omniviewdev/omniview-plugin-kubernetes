@@ -11,6 +11,8 @@ export type Disk = {
   readonly stored: () => unknown;
   /** How many writes landed. */
   readonly writes: () => number;
+  /** How many writes lost the race: swaps made on a revision that was no longer the host's. */
+  readonly conflicts: () => number;
   /** A write that no window made (the person's other tool, a newer version of the plugin): every window is told. */
   readonly plant: (next: unknown) => void;
 };
@@ -19,6 +21,7 @@ export function diskOf(first?: unknown): Disk {
   let value: unknown = first === undefined ? undefined : structuredClone(first);
   let revision = first === undefined ? '' : 'rev-0';
   let writes = 0;
+  let conflicts = 0;
   const reads = new Set<() => Promise<void>>();
 
   const write = (next: unknown): void => {
@@ -64,6 +67,8 @@ export function diskOf(first?: unknown): Disk {
         if (swapped) {
           write(next);
           tell();
+        } else {
+          conflicts += 1;
         }
 
         await refresh();
@@ -76,6 +81,7 @@ export function diskOf(first?: unknown): Disk {
     window,
     stored: () => structuredClone(value),
     writes: () => writes,
+    conflicts: () => conflicts,
     plant: (next) => {
       write(next);
       tell();
