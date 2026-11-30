@@ -6,13 +6,14 @@ import type { CustomPageContextV1 } from '../contract/v1';
 import { connectionColumns } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
-import { rowsOf, summaryOf, type ConnectionRow } from './model';
-import { AnswerNotice } from './parts';
+import { pinnedFirst, rowsOf, summaryOf, type ConnectionRow } from './model';
+import { useOrganization } from './organization/store';
+import { AnswerNotice, OrganizationNotice } from './parts';
 
 // The plugin's home page, the page the window opens when the plugin is opened and no connection is chosen (the mock's `renderHome`, k8s-connections.js): the plugin's header, with how the connections stand in its facts
 // line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and a section of the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them. The connections are
-// the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. Pinned and recent connections, which the mock puts first, have no place in the host's
-// list, so the order is the host's: by name.
+// the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the person's pins first, in the order they were pinned (`organization/`, where the host
+// keeps their organization), then the host's: by name. The mock puts the recent connections between the two: they are a later slice.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
@@ -22,9 +23,11 @@ const TABLE_MAX_HEIGHT = 420;
 export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const { connections, plugin, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
-  const rows = useMemo(() => rowsOf(view.connections), [view.connections]);
-  const listed = useMemo(() => rows.slice(0, HOME_LIMIT), [rows]);
-  const { menu, open, answer, dismiss } = useConnectionActions(context, rows);
+  const organization = useOrganization(plugin);
+  const pins = organization?.pins;
+  const rows = useMemo(() => rowsOf(view.connections, pins), [view.connections, pins]);
+  const listed = useMemo(() => pinnedFirst(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);
+  const { menu, open, answer, dismiss } = useConnectionActions(context, rows, organization);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 
@@ -40,6 +43,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh } }}
       />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
+      {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
       {view.failed ? (
         <Notice
           tone="error"

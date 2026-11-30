@@ -1,4 +1,4 @@
-import { Avatar, Button, IconButton, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
+import { Avatar, Button, Icon, IconButton, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
 import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
 
 import { usePublishRead } from '../extensions/reads';
@@ -10,16 +10,23 @@ import { allowedOf, lineOf, primaryOf, standingOf, type ConnectionRow } from './
 
 // What a connection is drawn from, in the table of the home page and of the page of all of them, and in a card: the identity, the state, the facts and the buttons. The kit's parts do the rest.
 
-/** The identity of a connection: its tile, its name, which opens it, and under it the line the plugin says of it (or why it failed to start). */
+/** The identity of a connection: its tile, its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start). */
 export function ConnectionIdentity({ row, onOpen }: { readonly row: ConnectionRow; readonly onOpen: () => void }) {
   const line = lineOf(row);
   return (
     <div className={styles.identity}>
       <Avatar name={row.name} size={16} shape="square" icon="server" />
       <div className={styles.lines}>
-        <button type="button" className={styles.name} data-ov-clip="" onClick={onOpen}>
-          {row.name}
-        </button>
+        <span className={styles.title}>
+          <button type="button" className={styles.name} data-ov-clip="" onClick={onOpen}>
+            {row.name}
+          </button>
+          {row.pinned ? (
+            <span className={styles.pin} role="img" aria-label="Pinned" data-ov-tip="Pinned">
+              <Icon name="pin" size={12} />
+            </span>
+          ) : null}
+        </span>
         {line === undefined ? null : (
           <span className={styles.detail} data-ov-clip="">
             {line}
@@ -27,6 +34,15 @@ export function ConnectionIdentity({ row, onOpen }: { readonly row: ConnectionRo
         )}
       </div>
     </div>
+  );
+}
+
+/** Why the organization cannot be changed, as one sentence in a notice of the page: what is saved could not be read, so the page shows none of it and offers no way to change it. */
+export function OrganizationNotice({ sentence }: { readonly sentence: string }) {
+  return (
+    <Notice tone="warning" live="status">
+      {sentence}
+    </Notice>
   );
 }
 

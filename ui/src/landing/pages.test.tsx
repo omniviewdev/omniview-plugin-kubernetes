@@ -1,4 +1,5 @@
 import { LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
+import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
 import type * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,9 @@ import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../co
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
+import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
+import { SENTENCES } from './organization/store';
+import { diskOf, type Disk } from './organization/testing';
 import { connectionOf, hostOf, viewOf } from './testing';
 
 // The landing's two pages as the host mounts them: a component given its context, whose `connections` is the window's list of the plugin's connections, with the labels the plugin's backend put on each and what the host is
@@ -19,12 +23,17 @@ const world = vi.hoisted(() => ({
   idle: new Set<string>(),
   /** The facts that were asked for, by which plugin, and whether they were allowed to be read. */
   asked: [] as Array<{ connection: string | undefined; plugin: string | undefined; enabled: boolean | undefined }>,
+  /** The store of the plugin's saved data that the runtime gives a page (`pluginData`). None is a host that predates it, which is what the pages are given unless a test says the host holds the data. */
+  data: undefined as runtime.PluginData | undefined,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,
+    get pluginData() {
+      return world.data === undefined ? undefined : () => world.data;
+    },
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
       world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
       // A connection that is known and has said nothing answers an empty snapshot, as the host does: its facts are absent, not on their way.
@@ -107,6 +116,7 @@ beforeEach(() => {
   world.facts = {};
   world.idle = new Set<string>();
   world.asked = [];
+  world.data = undefined;
 });
 
 afterEach(cleanup);
@@ -601,5 +611,296 @@ describe('the page of all the connections', () => {
     moveTo({ platform: 'kind' });
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
     expect(footer()).toHaveTextContent('1 of 3 connections');
+  });
+});
+
+describe('the person\'s pins', () => {
+  const OBSERVED = '2026-11-25T11:56:00Z';
+  const said = (value: string) => ({ state: 'current' as const, value, observedAt: OBSERVED });
+  const three = () => ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'));
+
+  /** The host holds `stored` under the plugin's `organization.v1`, and this window is given the runtime's store of it. */
+  const hostHolds = (stored?: unknown): Disk => {
+    const disk = diskOf(stored);
+    world.data = disk.window();
+    return disk;
+  };
+  /** What the host answers comes a moment after the page asks: the first read of the saved data, and every write. */
+  const settle = () =>
+    act(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 0);
+      await promise;
+    });
+  const names = () => rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent);
+  const cardNames = () => within(screen.getByRole('list', { name: 'Connections' })).getAllByRole('listitem').map((card) => within(card).getByRole('button', { name: /^More actions for / }).getAttribute('aria-label')?.replace('More actions for ', ''));
+  const openMenu = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem');
+  };
+  const shapeOfMenu = () => [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
+  /** The item of a connection's menu, with the menu open. */
+  const item = (name: string, label: string) => openMenu(name).find((entry) => entry.textContent === label) as HTMLElement;
+  const choose = async (name: string, label: string) => {
+    fireEvent.click(item(name, label));
+    await settle();
+  };
+
+  it('pins from the menu of a row, in the mock\'s place after what opens the connection, and draws the pin beside the name and lists the connection first on the home page; unpins from the same menu; and the order of the pins is the order they were made in', async () => {
+    const disk = hostHolds();
+    mount(Home, three());
+    await settle();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+    expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
+
+    openMenu('charlie');
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    await choose('charlie', 'Pin');
+    expect(disk.stored()).toEqual({ version: 1, pins: ['charlie'] });
+    expect(names()).toEqual(['charlie', 'alpha', 'bravo']);
+    expect(within(rowsOf()[0]).getByRole('img', { name: 'Pinned' })).toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: 'Pinned' })).toHaveLength(1);
+
+    await choose('bravo', 'Pin');
+    expect(names()).toEqual(['charlie', 'bravo', 'alpha']);
+    expect(openMenu('charlie').map((entry) => entry.textContent)).toContain('Unpin');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    await choose('charlie', 'Unpin');
+    expect(disk.stored()).toEqual({ version: 1, pins: ['bravo'] });
+    expect(names()).toEqual(['bravo', 'alpha', 'charlie']);
+    expect(screen.getAllByRole('img', { name: 'Pinned' })).toHaveLength(1);
+  });
+
+  it('keeps the default order of the page of all the connections, by name with the arrow of the sort, and draws the pin beside the name there too; the pins lead only on the home page', async () => {
+    const stored = { version: 1, pins: ['charlie', 'bravo'] };
+    const view = ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'), connection('delta', 'disconnected'));
+    hostHolds(stored);
+    mount(ConnectionsList, view);
+    await settle();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta']);
+    expect(screen.getByRole('columnheader', { name: /^Connection/ })).toHaveAttribute('aria-sort', 'ascending');
+    expect(rowsOf().map((row) => within(row).queryByRole('img', { name: 'Pinned' }) !== null)).toEqual([false, true, true, false]);
+
+    // The header the person presses is the order then.
+    fireEvent.click(screen.getByRole('button', { name: 'Connection' }));
+    expect(names()).toEqual(['delta', 'charlie', 'bravo', 'alpha']);
+
+    // The cards are in the same order as the table starts, and the home page is the one that puts the pins first, in the order they were pinned.
+    cleanup();
+    hostHolds(stored);
+    mountCards(view);
+    await settle();
+    expect(cardNames()).toEqual(['alpha', 'bravo', 'charlie', 'delta']);
+    cleanup();
+    hostHolds(stored);
+    mount(Home, view);
+    await settle();
+    expect(names()).toEqual(['charlie', 'bravo', 'alpha', 'delta']);
+  });
+
+  it('keeps a pin of a connection that is not listed (a kubeconfig that is away for a while): it has no row, and what is pinned and unpinned after it is written with it', async () => {
+    const disk = hostHolds({ version: 1, pins: ['away', 'bravo'] });
+    mount(Home, three());
+    await settle();
+    expect(names()).toEqual(['bravo', 'alpha', 'charlie']);
+    expect(screen.getAllByRole('img', { name: 'Pinned' })).toHaveLength(1);
+
+    await choose('charlie', 'Pin');
+    expect(disk.stored()).toEqual({ version: 1, pins: ['away', 'bravo', 'charlie'] });
+    await choose('bravo', 'Unpin');
+    expect(disk.stored()).toEqual({ version: 1, pins: ['away', 'charlie'] });
+  });
+
+  it('follows what another window pins with no reload', async () => {
+    const disk = hostHolds();
+    mount(Home, three());
+    await settle();
+
+    const other = disk.window();
+    other.subscribe(() => undefined);
+    await act(async () => {
+      await other.refresh();
+      await other.swap(other.getSnapshot().revision, { version: 1, pins: ['bravo'] });
+    });
+    expect(names()).toEqual(['bravo', 'alpha', 'charlie']);
+  });
+
+  it('tells the one sentence of a change that did not come to be, as the page tells what a verb did not do; what it told is put away as the next change starts, and the item of a connection is unavailable while ITS change is being saved (and no other\'s); the changes are saved in the order they were made', async () => {
+    const disk = hostHolds({ version: 1, pins: ['bravo'] });
+    const window = disk.window();
+    let failing = true;
+    let held = Promise.withResolvers<void>();
+    world.data = {
+      ...window,
+      swap: async (revision, value) => {
+        if (failing) {
+          return { kind: 'failed', error: new Error('no answer') };
+        }
+
+        await held.promise;
+        return window.swap(revision, value);
+      },
+    };
+    mount(Home, three());
+    await settle();
+
+    await choose('charlie', 'Pin');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't pin charlie. ${SENTENCES.unsaved}`);
+    expect(names()).toEqual(['bravo', 'alpha', 'charlie']);
+    await choose('bravo', 'Unpin');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't unpin bravo. ${SENTENCES.unsaved}`);
+
+    // The next change starts, and the host does not answer yet: what was told of the last is gone, and the item of this connection waits for the host.
+    failing = false;
+    held = Promise.withResolvers<void>();
+    fireEvent.click(item('charlie', 'Pin'));
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(item('charlie', 'Pin')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    // The item of another connection is available, and its change is saved after this one's.
+    const alpha = item('alpha', 'Pin');
+    expect(alpha.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(alpha);
+    await settle();
+    expect(disk.writes()).toBe(0);
+
+    held.resolve();
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, pins: ['bravo', 'charlie', 'alpha'] });
+    expect(names()).toEqual(['bravo', 'charlie', 'alpha']);
+    expect(item('charlie', 'Unpin').getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('shows an empty organization with one sentence and offers no change when what is saved is of a later version or is not the shape of this version, and leaves what is saved as it was', async () => {
+    for (const [stored, sentence] of [
+      [{ version: 2, pins: ['bravo'], folders: [{ id: 'later' }] }, UNREADABLE.newer],
+      [{ version: 1, pins: 'broken' }, UNREADABLE.malformed],
+    ] as const) {
+      const disk = hostHolds(stored);
+      mount(Home, three());
+      await settle();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+      expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
+
+      // The item is there, and unavailable; pressing it writes nothing.
+      const pin = item('bravo', 'Pin');
+      expect(pin).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(pin);
+      await settle();
+      expect(disk.writes()).toBe(0);
+      expect(disk.stored()).toEqual(stored);
+      // The page of all the connections says the same.
+      cleanup();
+      mount(ConnectionsList, three());
+      await settle();
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+      cleanup();
+    }
+  });
+
+  it('stays available while the host cannot read the key: the page says so in one sentence, pressing the item reads the key again first, and once it can be read the pin is made and the sentence goes with no reload', async () => {
+    const disk = diskOf({ version: 1, pins: ['bravo'] });
+    const inner = disk.window();
+    let healed = false;
+    let snapshot: runtime.PluginDataSnapshot = { phase: 'error', value: undefined, revision: '' };
+    const listeners = new Set<() => void>();
+    const tell = () => {
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    };
+    world.data = {
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      getSnapshot: () => snapshot,
+      refresh: async () => {
+        if (healed) {
+          await inner.refresh();
+          snapshot = inner.getSnapshot();
+          tell();
+        }
+      },
+      swap: async (revision, value) => {
+        const answer = await inner.swap(revision, value);
+        snapshot = inner.getSnapshot();
+        tell();
+        return answer;
+      },
+    };
+    mount(Home, three());
+    await settle();
+
+    // The page says it could not read the key, shows the host's order (nothing is known to be pinned) and does not lock the item.
+    expect(screen.getByText(SENTENCES.unread)).toBeInTheDocument();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+    expect(item('charlie', 'Pin').getAttribute('aria-disabled')).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    // It reads again and cannot: one sentence, and nothing is written.
+    await choose('charlie', 'Pin');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't pin charlie. ${SENTENCES.unread}`);
+    expect(disk.writes()).toBe(0);
+
+    // The host can read the key again (nobody told this window): the press reads it, and pins on what it read.
+    healed = true;
+    await choose('charlie', 'Pin');
+    expect(disk.stored()).toEqual({ version: 1, pins: ['bravo', 'charlie'] });
+    expect(names()).toEqual(['bravo', 'charlie', 'alpha']);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(SENTENCES.unread)).toBeNull();
+  });
+
+  it('reads a document past a limit as it is, so that the person can unpin their way out of it: pinning one more is refused with one sentence and writes nothing, unpinning is made', async () => {
+    const gone = Array.from({ length: LIMITS.pins + 76 }, (_, index) => `gone-${String(index)}`);
+    const disk = hostHolds({ version: 1, pins: [...gone, 'bravo'] });
+    mount(Home, three());
+    await settle();
+    expect(names()).toEqual(['bravo', 'alpha', 'charlie']);
+    expect(screen.queryByText(/saved organization/)).toBeNull();
+
+    await choose('alpha', 'Pin');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't pin alpha. ${REFUSED.pins}`);
+    expect(disk.writes()).toBe(0);
+
+    await choose('bravo', 'Unpin');
+    expect(disk.stored()).toEqual({ version: 1, pins: gone });
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('draws none of it where the host has no `pluginData` (a host that predates it): no item in the menu, no pin, no sentence, and the host\'s order', async () => {
+    mount(Home, three());
+    await settle();
+    openMenu('bravo');
+    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
+    expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('gives a contributor none of it: the facts of the connection menu are the five keys of the point and no more, for a connection that is pinned', async () => {
+    hostHolds({ version: 1, pins: ['north'] });
+    world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
+    const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+    mount(Home, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), {}, { extensions: { menu } });
+    await settle();
+    openMenu('north');
+
+    const FIVE = ['clusterCapabilities', 'kubernetesVersion', 'provider', 'region', 'state'];
+    const [outlet] = menu.mock.lastCall ?? [];
+    expect(Object.keys(connectionActions.protocol.fields).sort()).toEqual(FIVE);
+    expect(Object.keys(outlet?.context ?? {}).sort()).toEqual(FIVE);
+    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin/i);
   });
 });
