@@ -1,3 +1,4 @@
+import { servicePlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 
@@ -66,5 +67,6 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     identity: ['namespace', 'name'],
     overview: serviceOverview,
     commands: serviceCommands,
+    placeExtensions: servicePlacement,
   },
 };

@@ -47,7 +47,19 @@ const know = (...names: readonly string[]) => {
 };
 
 function view(over: Partial<read.KindObjectView> = {}): read.KindObjectView {
-  return { state: { kind: 'loaded' }, failure: undefined, record: RECORD, deleted: false, live: true, refreshing: false, connect, retry, refresh, ...over };
+  return {
+    state: { kind: 'loaded' },
+    failure: undefined,
+    record: RECORD,
+    currentRecord: RECORD,
+    deleted: false,
+    live: true,
+    refreshing: false,
+    connect,
+    retry,
+    refresh,
+    ...over,
+  };
 }
 
 const resolve = () => undefined;

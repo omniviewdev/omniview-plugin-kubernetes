@@ -65,6 +65,8 @@ type Answer = {
   readonly fetching?: boolean;
   readonly live?: boolean;
   readonly syncing?: boolean;
+  /** Whether this source still occupies the current request, rather than a retained previous acquisition. */
+  readonly current?: boolean;
 };
 
 const BOTH = [
@@ -72,7 +74,21 @@ const BOTH = [
   { type: NODES.type, operations: ['enumerate', 'sourceUpdates'] },
 ];
 
-function answer({ phase = 'connected', message, types = BOTH, catalogError = null, target: ready, targetError = null, collection, collectionError = null, source, fetching = false, live = false, syncing = false }: Answer = {}) {
+function answer({
+  phase = 'connected',
+  message,
+  types = BOTH,
+  catalogError = null,
+  target: ready,
+  targetError = null,
+  collection,
+  collectionError = null,
+  source,
+  fetching = false,
+  live = false,
+  syncing = false,
+  current = true,
+}: Answer = {}) {
   readiness.mockReturnValue({ phase, message, connect, retry: retryConnection } as never);
   resourceTypes.mockReturnValue({
     resourceTypes: {
@@ -86,6 +102,7 @@ function answer({ phase = 'connected', message, types = BOTH, catalogError = nul
     resources: { data: collection ? { records: collection } : undefined, error: collectionError, isFetching: fetching, refetch: refetchCollection },
     source,
     isLive: live,
+    isAcquiredRequestCurrent: current,
     isSyncing: syncing,
   } as never);
 }
@@ -234,6 +251,57 @@ describe('the read chain: the catalog, the resolved target of the object, then i
 
     render({ kind: NODES, namespace: undefined, name: '' });
     expect(readiness).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+  });
+});
+
+describe('the original record that may establish a placement or resource operation', () => {
+  it('requires an active following source at its exact native target, not just a displayable object', () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    const baseline: Answer = { collection: [wanted], live: true };
+    answer(baseline);
+    const mounted = render();
+    expect(mounted.result.current.currentRecord).toBe(wanted);
+    for (const changed of [
+      { current: false },
+      { live: false },
+      { fetching: true },
+      { syncing: true },
+      { collectionError: FORBIDDEN },
+      { source: { state: 'failed', error: BROKEN } },
+      { phase: 'forbidden' },
+      { target: false },
+      { target: { type: 'k8s:/services', scope: namespaced('checkout', 'cart-api') } },
+    ] satisfies Answer[]) {
+      answer({ ...baseline, ...changed });
+      mounted.rerender({});
+      expect(mounted.result.current.currentRecord).toBeUndefined();
+    }
+    for (const change of [
+      (r: HostRecord) => {
+        r.targetId = 'retired';
+      },
+      (r: HostRecord) => {
+        r.route.connection = 'kind-b';
+      },
+      (r: HostRecord) => {
+        r.record.reference.address.authority = 'local:b';
+      },
+      (r: HostRecord) => {
+        r.record.reference.address.provider = 'foreign';
+      },
+      (r: HostRecord) => {
+        r.record.reference.address.type = 'k8s:/services';
+      },
+    ]) {
+      const other = structuredClone(wanted);
+      change(other);
+      answer({ ...baseline, collection: [other] });
+      mounted.rerender({});
+      expect(mounted.result.current.record).toBe(other);
+      expect(mounted.result.current.currentRecord).toBeUndefined();
+    }
   });
 });
 

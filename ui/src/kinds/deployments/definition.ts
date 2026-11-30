@@ -1,3 +1,4 @@
+import { deploymentPlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 
@@ -91,5 +92,6 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     identity: ['namespace', 'name'],
     overview: deploymentOverview,
     commands: deploymentCommands,
+    placeExtensions: deploymentPlacement,
   },
 };

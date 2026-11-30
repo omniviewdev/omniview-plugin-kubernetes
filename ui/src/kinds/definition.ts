@@ -1,6 +1,9 @@
 import type { ChipTone, IconName, KindTileTone } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import type { DetailView } from '../contract/v1';
+import type { LocatedObject } from '../extensions/object';
+
 import type { KindOverview } from './detail/overview';
 import type { StateRole } from './status';
 
@@ -181,6 +184,10 @@ export type KindDetail = {
   readonly overview?: (record: HostRecord) => KindOverview;
   /** The commands of the header, as the mock lays them out for the kind. A function of the record, because some labels follow the object's state: Pause rollout or Resume rollout, Cordon or Uncordon. */
   readonly commands?: (record: HostRecord) => KindCommands;
+  /** Optional owner outlet on the detail strip, built only after verifying the current namespaced object. */
+  readonly placeExtensions?: (
+    object: LocatedObject,
+  ) => Pick<DetailView, 'extensionScopeKey' | 'tabOutlet' | 'extensionRoot'>;
 };
 
 /** The route parameters that name an object, or undefined when the object cannot be named: a kind that lives in a namespace, and an object with none to say. */

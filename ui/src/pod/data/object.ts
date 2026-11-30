@@ -46,6 +46,7 @@ export type ContainerStateDetail = {
 
 export type ContainerStatusDetail = {
   readonly name?: string;
+  readonly containerID?: string;
   readonly ready?: boolean;
   readonly started?: boolean;
   readonly restartCount?: number;
@@ -150,6 +151,7 @@ function state(value: unknown): ContainerStateDetail | undefined {
 function containerStatus(source: Json): ContainerStatusDetail {
   return {
     name: text(source.name),
+    containerID: text(source.containerID),
     ready: flag(source.ready),
     started: flag(source.started),
     restartCount: count(source.restartCount),

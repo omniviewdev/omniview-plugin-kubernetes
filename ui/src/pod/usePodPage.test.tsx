@@ -16,7 +16,7 @@ import { podPage, podPageDefinition } from './index';
 // Pod it reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, the one connection it starts, and the Logs command it gives the header.
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, useConnections: vi.fn(), openLogStream: vi.fn() };
+  return { ...actual, useConnections: vi.fn(), openLogStream: vi.fn(), extensionRootOf: vi.fn() };
 });
 vi.mock('./data/usePod', () => ({ usePod: vi.fn() }));
 
@@ -38,7 +38,20 @@ const RECORD = { ...hostRecord(object), route: { connection: idOf('kind-a') } };
 const POD = podDetail(RECORD);
 
 function view(over: Partial<read.PodView> = {}): read.PodView {
-  return { state: { kind: 'loaded' }, failure: undefined, pod: POD, record: RECORD, deleted: false, live: true, refreshing: false, connect, retry, refresh, ...over };
+  return {
+    state: { kind: 'loaded' },
+    failure: undefined,
+    pod: POD,
+    record: RECORD,
+    currentRecord: RECORD,
+    deleted: false,
+    live: true,
+    refreshing: false,
+    connect,
+    retry,
+    refresh,
+    ...over,
+  };
 }
 
 /** The plugin knows these connections: each has a derived id, the context name for its name, and the kubeconfig it came from. */
@@ -404,7 +417,75 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
     const { command, mounted } = pressed();
     expect(command?.disabledReason).toBeUndefined();
     const { commands } = mounted.result.current.source.view ?? {};
-    expect([commands?.secondary?.[0]?.disabledReason, commands?.danger?.disabledReason]).toEqual(['Shell and Delete are not available yet', 'Shell and Delete are not available yet']);
+    expect([commands?.secondary?.[0]?.disabledReason, commands?.danger?.disabledReason]).toEqual([
+      'This version of Omniview cannot open a Pod shell.',
+      'Delete is not available yet.',
+    ]);
+  });
+});
+
+describe('the Shell command of the actual Pod detail page', () => {
+  it('launches the verified Pod from its explicit connection, never a retained preview or a connection fallback', () => {
+    const { namespace, name } = object.metadata;
+    const uid = 'uid-cart';
+    const record = hostRecord({
+      ...object,
+      kind: 'Pod',
+      metadata: { ...object.metadata, uid },
+      status: {
+        phase: 'Running',
+        containerStatuses: [
+          {
+            name: 'app',
+            containerID: 'containerd://actual',
+            restartCount: 1,
+            state: { running: {} },
+          },
+        ],
+      },
+    });
+    record.route.connection = idOf('kind-a');
+    record.record.reference.incarnation = uid;
+    const verified = view({ record, pod: podDetail(record), currentRecord: record });
+    usePod.mockReturnValue(verified);
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    vi.mocked(runtime.extensionRootOf).mockImplementation((original) =>
+      original === record ? root : undefined,
+    );
+    const open = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>(async () => undefined);
+    const panel = { logs: { open: vi.fn() }, terminal: { open } };
+    const active = { panel, connection: record.route.connection };
+    const { result, rerender } = mount(active);
+    const shell = () => result.current.source.view?.commands?.secondary?.[0];
+    expect(shell()?.disabledReason).toBeUndefined();
+    act(() => shell()?.onSelect());
+    const target = { container: 'app', containerID: 'containerd://actual', containerRestart: '1' };
+    expect(open).toHaveBeenCalledWith({
+      record,
+      route: { page: 'pod', params: { namespace, name, ...target } },
+      params: target,
+    });
+    for (const props of [
+      { panel },
+      { panel, connection: 'gone' },
+      { ...active, plugin: 'kubernetes-channel' },
+      { ...active, params: { namespace, name, connection: 'conflict' } },
+    ]) {
+      rerender(context(props));
+      expect(shell()?.disabledReason).toBeTruthy();
+      act(() => shell()?.onSelect());
+    }
+    for (const stale of [
+      { currentRecord: undefined },
+      { refreshing: true },
+      { failure: { kind: 'failed' as const } },
+    ]) {
+      usePod.mockReturnValue({ ...verified, ...stale });
+      rerender(context(active));
+      expect(shell()?.disabledReason).toBeTruthy();
+      act(() => shell()?.onSelect());
+    }
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -3,6 +3,7 @@ import { MissingValue, type DataTableColumn, type KeyValueRow, type PageHeaderFa
 import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
 import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
+import type { PodShellCommand } from '../terminal/command';
 
 import { ImageCell, ReadyCell, Run, Since, StateCell } from './cells';
 import { podCommands, type PodAction } from './commands';
@@ -146,15 +147,23 @@ export type PodViewInputs = {
   readonly logs: PodLogsCommand;
   /** The entries that forward a port of the Pod and the operation the forward is at: the page's own (`../forward/command.ts`), which asks the host to start the forward, or gives no entry. */
   readonly forward: PodForwardCommand;
+  /** The Pod's shell button, any explicit container choices and a possible native launch failure. */
+  readonly shell: PodShellCommand;
 };
 
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
-export function podView(overview: PodOverview, { age, invoke, logs, forward }: PodViewInputs): DetailView {
+export function podView(
+  overview: PodOverview,
+  { age, invoke, logs, forward, shell }: PodViewInputs,
+): DetailView {
+  const operation = forward.operation ?? shell.operation;
   return {
     state: stateOf(overview.header.state),
     facts: factsOf(overview.header, age),
-    commands: podCommands(invoke, logs, forward),
-    ...(forward.operation === undefined ? {} : { operation: forward.operation }),
-    tabs: { overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview) } },
+    commands: podCommands(invoke, logs, forward, shell),
+    ...(operation === undefined ? {} : { operation }),
+    tabs: {
+      overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview) },
+    },
   };
 }
