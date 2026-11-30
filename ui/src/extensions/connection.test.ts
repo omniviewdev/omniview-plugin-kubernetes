@@ -90,11 +90,11 @@ describe('the vocabularies of the cluster\'s facts', () => {
 
   it('says a region only in the naming of its provider: AWS\'s and GCP\'s by their grammars, Azure\'s by a closed list; a number, a key, a word of a person\'s, a zone and a non-ASCII digit are none', () => {
     for (const region of ['us-east-1', 'eu-west-3', 'ap-southeast-2', 'us-gov-west-1', 'cn-northwest-1', 'il-central-1', 'ca-west-1']) expect(regionFor('aws', region)).toBe(region);
-    for (const region of ['123456789012', 'AKIAIOSFODNN7EXAMPLE', 'john-smith-1', 'us-east-1a', 'us-central1', 'US-EAST-1', 'us-east-1 ', 'us-east-100', 'us-east-１', '１２３４５６７８９０１２', '١٢٣٤٥٦٧٨٩٠١٢', '']) {
+    for (const region of ['123456789012', 'AKIAIOSFODNN7EXAMPLE', 'john-smith-1', 'xx-east-1', 'us-east-1a', 'us-central1', 'US-EAST-1', 'us-east-1 ', 'us-east-100', 'us-east-１', '１２３４５６７８９０１２', '١٢٣٤٥٦٧٨٩٠١٢', '']) {
       expect(regionFor('aws', region), region).toBeUndefined();
     }
     for (const region of ['us-central1', 'europe-west4', 'asia-northeast3', 'northamerica-northeast1', 'me-central2', 'africa-south1']) expect(regionFor('gcp', region)).toBe(region);
-    for (const region of ['us-central1-a', 'my-project-123456', 'john-smith1', 'us-east-1', 'europe-west４', '123456789012']) expect(regionFor('gcp', region), region).toBeUndefined();
+    for (const region of ['us-central1-a', 'my-project-123456', 'john-smith1', 'acme-east1', 'us-east-1', 'europe-west４', '123456789012']) expect(regionFor('gcp', region), region).toBeUndefined();
     for (const region of ['eastus', 'westeurope', 'southcentralus', 'uksouth']) expect(regionFor('azure', region)).toBe(region);
     for (const region of ['john', 'prod', 'EASTUS', 'eastus ', 'us-east-1', '123456789012']) expect(regionFor('azure', region), region).toBeUndefined();
   });
