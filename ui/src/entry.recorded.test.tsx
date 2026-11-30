@@ -46,7 +46,7 @@ describe('the pages of a connection', () => {
           await Promise.resolve();
         }
       });
-      expect(disk.stored(), id).toMatchObject({ version: 1, entries: [{ key: 'kind-a', count: 1 }] });
+      expect(disk.stored(), id).toMatchObject({ version: 1, entries: [{ key: 'kind-a' }] });
       expect(disk.writes(), id).toBe(1);
       mounted.unmount();
     }

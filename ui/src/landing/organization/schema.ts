@@ -7,8 +7,9 @@ import { isObject } from '../../kinds/object';
 // HOW IT EVOLVES (the rule every slice that adds to it keeps; the README of `ui/src/kinds` says it too):
 //   `organization.v1` is one key for good. `version` counts breaking changes only (retype, rename or re-meaning of a known member, or a new cross-member invariant); a newer version is read-only and never written. Everything else is
 //   additive inside v1: optional members at any depth; readers ignore what they do not know; writers return unknown members unchanged at the depth found (tested by a round-trip over every operation: `operations` below). Known members
-//   never change type or meaning; readers check shape, not limits. A collection item that fails admission is carried opaque and shown unavailable, never dropped. Edits are field-level, idempotent operations on the fresh document; only
-//   `changeIn` may `swap` (`store.ts`; `recent.v1` keeps this rule too). Data of different size or churn gets its own key.
+//   never change type or meaning; readers check shape, not limits. A collection item that fails admission is carried opaque and shown unavailable, never dropped (the one exception: a BOUNDED LOG, `recent.v1`, drops its oldest valid entries
+//   when a write is made; the items that are not entries are still carried). Edits are field-level, idempotent operations on the fresh document; only `changeIn` may `swap` (`store.ts`; `recent.v1` keeps this rule too). Data of different size
+//   or churn gets its own key.
 //
 // WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour, environment) in their OWN key, `identities.v1` (not built): with 1,024 connections and modest tags and notes they measure 286 to 514 KiB, which the cap of this
 // document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns will be in `table.v1`, the import's marker in

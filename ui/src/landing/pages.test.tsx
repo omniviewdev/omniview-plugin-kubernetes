@@ -916,7 +916,7 @@ describe('the connections the person opened lately', () => {
   /** The host holds the pins under `organization.v1` and the times of the opens under `recent.v1`, and this window is given the runtime's store of each. */
   const hostHolds = (pins: readonly string[], opened: ReadonlyArray<readonly [string, number]> = []) => {
     const organization = diskOf(pins.length === 0 ? undefined : { version: 1, pins });
-    const recent = diskOf(opened.length === 0 ? undefined : { version: 1, entries: opened.map(([key, at]) => ({ key, at, count: 1 })) });
+    const recent = diskOf(opened.length === 0 ? undefined : { version: 1, entries: opened.map(([key, at]) => ({ key, at })) });
     world.data = organization.window();
     world.recent = recent.window();
     return { organization, recent };
@@ -964,7 +964,7 @@ describe('the connections the person opened lately', () => {
       await recordOpen(other, 'charlie', 5_000);
     });
     expect(names()).toEqual(['charlie', 'alpha', 'bravo', 'delta', 'echo']);
-    expect(recent.stored()).toEqual({ version: 1, entries: [{ key: 'charlie', at: 5_000, count: 1 }] });
+    expect(recent.stored()).toEqual({ version: 1, entries: [{ key: 'charlie', at: 5_000 }] });
 
     cleanup();
     world.recent = recent.window();

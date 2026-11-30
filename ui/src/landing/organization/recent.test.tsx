@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../../contract/v1';
 
-import { admit, documentOf, EMPTY, openedOf, RECENT_KEY, RECENT_LIMITS, record, recorded, recordedEach, recordOpen, SENTENCES, THROTTLE, useRecent, useRecordOpen, type RecentV1 } from './recent';
+import { admit, documentOf, EMPTY, openedOf, operations, RECENT_KEY, RECENT_LIMITS, record, recorded, recordedEach, recordOpen, refusal, SENTENCES, THROTTLE, useRecent, useRecordOpen, type RecentV1 } from './recent';
 import { RETRIES } from './store';
 import { diskOf, type Disk } from './testing';
 
@@ -76,7 +76,7 @@ const keysOf = (recent: RecentV1): readonly string[] => recent.entries.map((entr
 /** The entries a document that was written says, as the store reads them. */
 function entriesOf(document: unknown) {
   const admitted = admit(document);
-  return admitted.kind === 'ready' ? admitted.document.entries.map(({ key, at, count }) => ({ key, at, count })) : [];
+  return admitted.kind === 'ready' ? admitted.document.entries.map(({ key, at }) => ({ key, at })) : [];
 }
 
 describe('the document', () => {
@@ -96,14 +96,14 @@ describe('the document', () => {
   });
 
   it('reads an entry by its shape (a key that is text and not empty, a time that is a number), the newest first and one for each connection (its newest); what is not an entry is no entry and is kept', () => {
-    const items = [{ key: 'a', at: 5 }, { key: 'b', at: 9, count: 3 }, { key: 'a', at: 7, count: 2 }, { key: '', at: 8 }, { key: 'c' }, { key: 'd', at: 'noon' }, { key: 'e', at: Number.NaN }, { key: 7, at: 1 }, 'junk', null, ['f']];
+    const items = [{ key: 'a', at: 5 }, { key: 'b', at: 9, count: 3 }, { key: 'a', at: 7 }, { key: '', at: 8 }, { key: 'c' }, { key: 'd', at: 'noon' }, { key: 'e', at: Number.NaN }, { key: 7, at: 1 }, 'junk', null, ['f']];
     const admitted = admit({ version: 1, entries: items });
 
-    expect(admitted.kind === 'ready' && admitted.document.entries.map(({ key, at, count }) => [key, at, count])).toEqual([['b', 9, 3], ['a', 7, 2]]);
+    expect(admitted.kind === 'ready' && admitted.document.entries.map(({ key, at }) => [key, at])).toEqual([['b', 9], ['a', 7]]);
     // Every item is kept as it was read, in the document that is written back.
     expect(admitted.kind === 'ready' && documentOf(admitted.document)).toEqual({ version: 1, entries: items });
-    // Stamped alike, they stay in the order they were stored in; a count that is not a positive whole number is one.
-    expect(entriesOf({ version: 1, entries: [{ key: 'x', at: 4 }, { key: 'y', at: 4, count: 0 }, { key: 'z', at: 4, count: 1.5 }] })).toEqual([{ key: 'x', at: 4, count: 1 }, { key: 'y', at: 4, count: 1 }, { key: 'z', at: 4, count: 1 }]);
+    // Stamped alike, they stay in the order they were stored in.
+    expect(entriesOf({ version: 1, entries: [{ key: 'x', at: 4 }, { key: 'y', at: 4 }, { key: 'z', at: 4 }] }).map((entry) => entry.key)).toEqual(['x', 'y', 'z']);
     // The map the pages read is the times, newest first, and nothing for a document that is not read.
     expect([...openedOf({ version: 1, entries: items })]).toEqual([['b', 9], ['a', 7]]);
     expect(openedOf({ version: 2, entries: items }).size).toBe(0);
@@ -112,18 +112,18 @@ describe('the document', () => {
 });
 
 describe('what an open records', () => {
-  it('puts the connection first with the time and one more open, and leaves the others as they were; the same connection again, after the throttle, is moved to the front and counted once more, with no second entry', () => {
+  it('puts the connection first with the time, and leaves the others as they were; the same connection again, after the throttle, is moved to the front with no second entry', () => {
     let recent = opened(EMPTY, 'north', T0);
-    expect(documentOf(recent)).toEqual({ version: 1, entries: [{ key: 'north', at: T0, count: 1 }] });
+    expect(documentOf(recent)).toEqual({ version: 1, entries: [{ key: 'north', at: T0 }] });
 
     recent = opened(recent, 'south', T0 + MINUTE);
-    expect(documentOf(recent)).toEqual({ version: 1, entries: [{ key: 'south', at: T0 + MINUTE, count: 1 }, { key: 'north', at: T0, count: 1 }] });
+    expect(documentOf(recent)).toEqual({ version: 1, entries: [{ key: 'south', at: T0 + MINUTE }, { key: 'north', at: T0 }] });
 
     recent = opened(recent, 'north', T0 + THROTTLE);
-    expect(documentOf(recent)).toEqual({ version: 1, entries: [{ key: 'north', at: T0 + THROTTLE, count: 2 }, { key: 'south', at: T0 + MINUTE, count: 1 }] });
+    expect(documentOf(recent)).toEqual({ version: 1, entries: [{ key: 'north', at: T0 + THROTTLE }, { key: 'south', at: T0 + MINUTE }] });
   });
 
-  it('is nothing to change while the time stored for the connection is younger than the throttle, and a write once it is not; a time in the future (a clock put back) is not younger, and is written over', () => {
+  it('is nothing to change only while the connection is ALREADY the newest entry with a time younger than the throttle; a time in the future (a clock put back) is not younger, and is written over', () => {
     const recent = opened(EMPTY, 'north', T0);
 
     expect(record('north', T0)(recent)).toBe(recent);
@@ -134,7 +134,17 @@ describe('what an open records', () => {
     // A time ahead of the clock does not hold the record for ever.
     const ahead = opened(EMPTY, 'north', T0 + 3 * THROTTLE);
     expect(record('north', T0)(ahead)).not.toBe(ahead);
-    expect(opened(ahead, 'north', T0).entries[0]).toMatchObject({ key: 'north', at: T0, count: 2 });
+    expect(opened(ahead, 'north', T0).entries[0]).toMatchObject({ key: 'north', at: T0 });
+  });
+
+  it('puts a connection back in front when it is opened again after another, though its time is younger than the throttle: the newest open is first (A, then B, then A)', () => {
+    const both = opened(opened(EMPTY, 'north', T0), 'south', T0 + MINUTE);
+    expect(keysOf(both)).toEqual(['south', 'north']);
+
+    const back = opened(both, 'north', T0 + 2 * MINUTE);
+    expect(documentOf(back)).toEqual({ version: 1, entries: [{ key: 'north', at: T0 + 2 * MINUTE }, { key: 'south', at: T0 + MINUTE }] });
+    // Now it is first and young: nothing to change.
+    expect(record('north', T0 + 3 * MINUTE)(back)).toBe(back);
   });
 
   it('keeps the most recent connections only: past the bound the oldest drop off as the write is made, and an older entry of the connection that is recorded drops with it', () => {
@@ -153,7 +163,7 @@ describe('what an open records', () => {
     // A connection that is there already is not a new one: nothing drops for it.
     const again = opened(recent, 'c50', T0 + THROTTLE * 10);
     expect(again.entries).toHaveLength(RECENT_LIMITS.entries);
-    expect(again.entries[0]).toMatchObject({ key: 'c50', count: 2 });
+    expect(again.entries[0]).toMatchObject({ key: 'c50' });
     expect(keysOf(again)).toContain('c5');
 
     // A document that was read past the bound is cut to it by the next write, to the newest.
@@ -164,7 +174,7 @@ describe('what an open records', () => {
     expect(cut.entries.at(-1)?.key).toBe('k51');
   });
 
-  it('writes back what it has no meaning for, as it was, at every depth: the members of the document, the members of an entry, and the items that are no entry; an operation that is a write returns them all', () => {
+  it('writes back what it has no meaning for, as it was, at every depth (the members of the document, the members of an entry, a `count` an earlier build wrote, the items that are no entry), whichever operation makes the write', () => {
     const stored = {
       version: 1,
       folders: [{ id: 'later' }],
@@ -174,13 +184,17 @@ describe('what an open records', () => {
     expect(admitted.kind).toBe('ready');
     const recent = admitted.kind === 'ready' ? admitted.document : EMPTY;
 
-    const written = documentOf(opened(recent, 'north', T0 + THROTTLE));
-    expect(written).toEqual({
-      version: 1,
-      folders: [{ id: 'later' }],
-      entries: [{ key: 'north', at: T0 + THROTTLE, count: 5, tags: ['x'] }, 'junk', { key: 5 }, { key: 'south', at: T0 + 1, note: { deep: true } }],
-    });
-    expect(documentOf(opened(recent, 'east', T0 + THROTTLE))).toEqual({ ...stored, entries: [{ key: 'east', at: T0 + THROTTLE, count: 1 }, ...stored.entries] });
+    // Every operation there is is held here: one added to `operations` and not to this list fails this test.
+    const rounds = { record: (current: RecentV1) => opened(current, 'north', T0 + THROTTLE) };
+    expect(Object.keys(operations)).toEqual(Object.keys(rounds));
+    for (const round of Object.values(rounds)) {
+      expect(documentOf(round(recent))).toEqual({
+        version: 1,
+        folders: [{ id: 'later' }],
+        entries: [{ key: 'north', at: T0 + THROTTLE, count: 4, tags: ['x'] }, 'junk', { key: 5 }, { key: 'south', at: T0 + 1, note: { deep: true } }],
+      });
+    }
+    expect(documentOf(opened(recent, 'east', T0 + THROTTLE))).toEqual({ ...stored, entries: [{ key: 'east', at: T0 + THROTTLE }, ...stored.entries] });
   });
 
   it('refuses a key it may not write (empty, or past the length the organization holds a key to) with a sentence, and changes nothing', () => {
@@ -189,6 +203,22 @@ describe('what an open records', () => {
     expect(typeof record('é'.repeat(64), T0)(EMPTY)).toBe('object');
     expect(record('x'.repeat(129), T0)(EMPTY)).toBe(SENTENCES.key);
     expect(typeof record('x'.repeat(128), T0)(EMPTY)).toBe('object');
+  });
+
+  it('refuses a write that makes the document pass its size limit and larger than it was, with a sentence, as the organization does, and allows one that does not make it larger; the most this build writes is far under the limit', () => {
+    const big = admit({ version: 1, entries: [{ key: 'old', at: T0 - 3 * THROTTLE }, 'x'.repeat(RECENT_LIMITS.bytes)] });
+    const before = big.kind === 'ready' ? big.document : EMPTY;
+
+    expect(refusal(before, opened(before, 'new', T0))).toBe(SENTENCES.tooLarge);
+    // Past the limit already, and no larger: allowed, so that the next write is not stuck behind it.
+    expect(refusal(before, opened(before, 'old', T0))).toBeUndefined();
+    expect(refusal(EMPTY, opened(EMPTY, 'north', T0))).toBeUndefined();
+
+    let worst = EMPTY;
+    for (let index = 0; index < RECENT_LIMITS.entries; index += 1) {
+      worst = opened(worst, `${'k'.repeat(120)}${String(index).padStart(8, '0')}`, T0 + index * 1_000);
+    }
+    expect(new TextEncoder().encode(JSON.stringify(documentOf(worst))).length).toBeLessThan(RECENT_LIMITS.bytes / 3);
   });
 });
 
@@ -204,19 +234,34 @@ describe('recording an open', () => {
     await recordOpen(window, 'north', T0 + MINUTE);
     await recordOpen(window, 'north', T0 + THROTTLE - 1);
     expect(disk.writes()).toBe(1);
-    expect(stored(disk)).toEqual([{ key: 'north', at: T0, count: 1 }]);
+    expect(stored(disk)).toEqual([{ key: 'north', at: T0 }]);
 
     await recordOpen(window, 'north', T0 + THROTTLE);
     expect(disk.writes()).toBe(2);
-    expect(stored(disk)).toEqual([{ key: 'north', at: T0 + THROTTLE, count: 2 }]);
+    expect(stored(disk)).toEqual([{ key: 'north', at: T0 + THROTTLE }]);
 
-    // The hold is for each connection: another is recorded at once.
+    // Another connection is recorded at once.
     await recordOpen(window, 'south', T0 + THROTTLE + 1);
     expect(disk.writes()).toBe(3);
     expect(stored(disk).map((entry) => entry.key)).toEqual(['south', 'north']);
   });
 
-  it('writes nothing while the time another window stored is younger than the throttle, and asks that window\'s store at most once for it: it does not write at the end of the throttle of a connection another window recorded in between', async () => {
+  it('writes again when the window goes to another connection and back within the throttle (the newest open is first), and once for a connection it stays in', async () => {
+    const disk = diskOf();
+    const window = await readyWindow(disk);
+
+    await recordOpen(window, 'north', T0);
+    await recordOpen(window, 'south', T0 + MINUTE);
+    await recordOpen(window, 'north', T0 + 2 * MINUTE);
+    expect(disk.writes()).toBe(3);
+    expect(stored(disk)).toEqual([{ key: 'north', at: T0 + 2 * MINUTE }, { key: 'south', at: T0 + MINUTE }]);
+
+    await recordOpen(window, 'north', T0 + 3 * MINUTE);
+    await recordOpen(window, 'north', T0 + 4 * MINUTE);
+    expect(disk.writes()).toBe(3);
+  });
+
+  it('writes nothing while another window\'s time for the connection is the newest and younger than the throttle, and holds its own hold from the attempt: it asks again ten minutes after it, and finds the time stale', async () => {
     const disk = diskOf();
     const [a, b] = [await readyWindow(disk), await readyWindow(disk)];
 
@@ -224,16 +269,15 @@ describe('recording an open', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    // The second window has been told of the write: the time it holds is the first's, which is younger than the throttle.
+    // The second window has been told of the write: the time it holds is the first's, which is the newest and younger than the throttle.
     await recordOpen(b, 'north', T0 + 2 * MINUTE);
     expect(disk.writes()).toBe(1);
     expect(disk.conflicts()).toBe(0);
-    // Its own hold now stands for that attempt, ten minutes from it: until then it asks nothing, and then it finds the time stale.
     await recordOpen(b, 'north', T0 + 11 * MINUTE);
     expect(disk.writes()).toBe(1);
     await recordOpen(b, 'north', T0 + 12 * MINUTE);
     expect(disk.writes()).toBe(2);
-    expect(stored(disk)).toEqual([{ key: 'north', at: T0 + 12 * MINUTE, count: 2 }]);
+    expect(stored(disk)).toEqual([{ key: 'north', at: T0 + 12 * MINUTE }]);
   });
 
   it('writes nothing while the store has not answered or cannot read the key, and does not read or wait for it; an attempt that was not made does not use up the throttle', async () => {
@@ -283,6 +327,16 @@ describe('recording an open', () => {
     await recordOpen(store, 'north', T0 + MINUTE);
     expect(swap).toHaveBeenCalledTimes(1);
   });
+
+  it('writes nothing for a document that a size limit refuses, and leaves it as it was', async () => {
+    const planted = { version: 1, entries: [{ key: 'old', at: T0 - 3 * THROTTLE }, 'x'.repeat(RECENT_LIMITS.bytes)] };
+    const disk = diskOf(planted);
+    const window = await readyWindow(disk);
+
+    await recordOpen(window, 'new', T0);
+    expect(disk.writes()).toBe(0);
+    expect(disk.stored()).toEqual(planted);
+  });
 });
 
 describe('the page that records', () => {
@@ -305,7 +359,7 @@ describe('the page that records', () => {
     expect(disk.writes()).toBe(0);
     await flush();
     expect(disk.writes()).toBe(1);
-    expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0, count: 1 }]);
+    expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 }]);
 
     // Two minutes of moving about in the cluster: a page after a page. Nothing is written.
     for (const [index, page] of ['deployments', 'nodes', 'services', 'pods'].entries()) {
@@ -324,7 +378,7 @@ describe('the page that records', () => {
     rerender({ page: 'cronjobs' });
     await flush();
     expect(disk.writes()).toBe(2);
-    expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 + THROTTLE, count: 2 }]);
+    expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 + THROTTLE }]);
   });
 
   it('records only a connection that is connected, and the one the page reads (the plugin\'s first when the route names none or one it does not know): a connection that is starting, failed or stopped is not recorded, and is once it connects', async () => {
@@ -345,17 +399,17 @@ describe('the page that records', () => {
     world.phase = 'connected';
     rerender({ phase: 'connected' });
     await flush();
-    expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0, count: 1 }]);
+    expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0 }]);
 
     // A route that names none is read as the plugin's first connection, and so is one the plugin does not know.
     vi.setSystemTime(T0 + THROTTLE);
     renderHook(() => useRecordOpen(context('home', undefined)));
     await flush();
-    expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 + THROTTLE, count: 1 }, { key: 'south', at: T0, count: 1 }]);
+    expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 + THROTTLE }, { key: 'south', at: T0 }]);
     vi.setSystemTime(T0 + 2 * THROTTLE);
     renderHook(() => useRecordOpen(context('home', 'gone')));
     await flush();
-    expect(entriesOf(disk.stored())[0]).toEqual({ key: 'north', at: T0 + 2 * THROTTLE, count: 2 });
+    expect(entriesOf(disk.stored())[0]).toEqual({ key: 'north', at: T0 + 2 * THROTTLE });
 
     // A plugin that has no connection has none to record.
     world.connections = [];
@@ -398,7 +452,57 @@ describe('the page that records', () => {
     });
     await flush();
     expect(disk.writes()).toBe(2);
-    expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0 + 6 * THROTTLE, count: 1 }, { key: 'north', at: T0, count: 1 }]);
+    expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0 + 6 * THROTTLE }, { key: 'north', at: T0 }]);
+  });
+
+  it('subscribes to nothing on a store that has answered, and once to one that has not, however many times that tells it changed: the first answer is the page view\'s one chance, and the subscription is let go of then', async () => {
+    const listeners = new Set<() => void>();
+    const stops = vi.fn();
+    let snapshot: PluginDataSnapshot = { phase: 'loading', value: undefined, revision: '' };
+    const swap = vi.fn<PluginData['swap']>(() => Promise.resolve({ kind: 'swapped' }));
+    const subscribe = vi.fn<PluginData['subscribe']>((listener) => {
+      listeners.add(listener);
+      return () => {
+        stops();
+        listeners.delete(listener);
+      };
+    });
+    const tell = () => {
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    };
+    world.store = { subscribe, getSnapshot: () => snapshot, refresh: () => Promise.resolve(), swap };
+
+    renderHook(() => useRecordOpen(context('pods')));
+    await flush();
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(swap).not.toHaveBeenCalled();
+
+    // It answers: one record, and the subscription is let go of before the page goes.
+    snapshot = { phase: 'ready', value: undefined, revision: '' };
+    tell();
+    await flush();
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect(stops).toHaveBeenCalledTimes(1);
+
+    // It changes twice more: nothing is listening.
+    snapshot = { phase: 'ready', value: undefined, revision: 'r2' };
+    tell();
+    tell();
+    await flush();
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+
+    // A store that has answered is not subscribed to at all.
+    cleanup();
+    const answered = vi.fn<PluginData['subscribe']>(() => () => undefined);
+    const answeredSwap = vi.fn<PluginData['swap']>(() => Promise.resolve({ kind: 'swapped' }));
+    world.store = { subscribe: answered, getSnapshot: () => ({ phase: 'ready', value: undefined, revision: '' }), refresh: () => Promise.resolve(), swap: answeredSwap };
+    renderHook(() => useRecordOpen(context('pods', 'south')));
+    await flush();
+    expect(answered).not.toHaveBeenCalled();
+    expect(answeredSwap).toHaveBeenCalledTimes(1);
   });
 
   it('records nothing where the host has no `pluginData` (a host that predates it), and nothing for a page that is not on screen: the host draws a page that is hidden with its effects stopped, and it records when it comes on screen', async () => {
@@ -444,11 +548,14 @@ describe('the page that records', () => {
 });
 
 describe('what the pages read', () => {
-  it('answers when each connection was last opened, newest first, follows what another window records with no reload, and answers nothing where the host has no `pluginData`', async () => {
+  it('answers when each connection was last opened, newest first, follows what another window records with no reload, and answers nothing where the host has no `pluginData` or the caller is not enabled (and then asks the host for nothing)', async () => {
     expect(renderHook(() => useRecent('kubernetes')).result.current).toBeUndefined();
 
     const disk = diskOf({ version: 1, entries: [{ key: 'south', at: 200 }, { key: 'north', at: 300 }] });
     world.store = disk.window();
+    expect(renderHook(() => useRecent('kubernetes', false)).result.current).toBeUndefined();
+    expect(world.asked).toEqual([]);
+
     const { result } = renderHook(() => useRecent('kubernetes'));
     expect(result.current?.size).toBe(0);
     await act(async () => {

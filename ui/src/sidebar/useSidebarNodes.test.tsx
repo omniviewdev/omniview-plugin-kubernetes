@@ -396,4 +396,24 @@ describe('useSidebarNodes: on a page of the landing', () => {
       ['connection-list', 3],
     ]);
   });
+
+  it('reads what the person pinned and opened for the navigator only: a page of a connection subscribes to neither, so that a pin or an open made in another window draws nothing there, and the landing subscribes to each once', async () => {
+    const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
+    const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();
+    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe')];
+    saved.data = organization;
+    saved.recent = recent;
+
+    const { rerender } = mount(context(['workloads']));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+
+    rerender(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
+  });
 });

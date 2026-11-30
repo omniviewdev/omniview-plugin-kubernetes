@@ -31,8 +31,9 @@ export function useSidebarNodes({ plugin, route, open, connections }: SidebarCon
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
-  const pins = useOrganization(plugin)?.pins;
-  const opened = useRecent(plugin);
+  // What the person pinned and opened is for the navigator: a page of a connection subscribes to neither, so that a pin or an open made in another window draws nothing there.
+  const pins = useOrganization(plugin, landing)?.pins;
+  const opened = useRecent(plugin, landing);
   const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
   const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened) : undefined), [landing, view, params, pins, opened]);
   return landing ? navigator : resources;

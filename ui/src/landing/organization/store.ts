@@ -140,16 +140,16 @@ const quiet = (): (() => void) => () => undefined;
 /** The host's store for one key of this plugin's saved data, or nothing where the host has no `pluginData` (a plugin tests for each member that came after the first). */
 export const storeOf = (plugin: string, key: string): PluginData | undefined => (typeof pluginData === 'function' ? pluginData({ pluginID: plugin, key }) : undefined);
 
-/** One key of this plugin's saved data as a hook reads it: the host's store for it and what it holds now. No store where the host has no `pluginData`. */
-export function useStored(plugin: string, key: string): { readonly store: PluginData | undefined; readonly snapshot: PluginDataSnapshot } {
-  const store = storeOf(plugin, key);
+/** One key of this plugin's saved data as a hook reads it: the host's store for it and what it holds now. No store where the host has no `pluginData`, or where the caller is not `enabled` (a page that does not read the key subscribes to nothing). */
+export function useStored(plugin: string, key: string, enabled = true): { readonly store: PluginData | undefined; readonly snapshot: PluginDataSnapshot } {
+  const store = enabled ? storeOf(plugin, key) : undefined;
   const snapshot = useSyncExternalStore(store?.subscribe ?? quiet, store?.getSnapshot ?? unread);
   return { store, snapshot };
 }
 
-/** The organization of this plugin's connections, or nothing where the host has no `pluginData`: then the pages draw no control of it. */
-export function useOrganization(plugin: string): Organization | undefined {
-  const { store, snapshot } = useStored(plugin, ORGANIZATION_KEY);
+/** The organization of this plugin's connections, or nothing where the host has no `pluginData` (or the caller is not `enabled`): then the pages draw no control of it. */
+export function useOrganization(plugin: string, enabled = true): Organization | undefined {
+  const { store, snapshot } = useStored(plugin, ORGANIZATION_KEY, enabled);
   const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
   const pins = admitted.kind === 'ready' ? admitted.organization.pins : EMPTY.pins;
   const locked = admitted.kind === 'unreadable';

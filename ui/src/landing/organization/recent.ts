@@ -8,34 +8,40 @@ import { isObject } from '../../kinds/object';
 import { bytesOf, LIMITS, readDocument } from './schema';
 import { changeIn, storeOf, useStored, type Admission, type Kind } from './store';
 
-// The connections the person opened lately, as this plugin keeps them in its own saved data: ONE JSON document under the key `recent.v1`, apart from `organization.v1` because it is written WITHOUT a click (an open is recorded when a page of a
-// connection that is connected comes on screen), so it must never conflict with what the person edits. It keeps the rule of `schema.ts` (`readDocument`: reading is shape, a later version or a document that is not the shape of this version
-// is never interpreted and never written over, what it does not know is carried at every depth) and is written through the same engine as the organization (`store.ts`, `changeIn`: one line of changes for the store, a write made again on
-// the document that won a race, at most four more times). Nothing of it is given to another plugin: the facts of the connection menu hold none of it, and the privacy rule of the organization covers it.
+// The connections the person opened lately, as this plugin keeps them in its own saved data: ONE JSON document under the key `recent.v1`, apart from `organization.v1` because it is written WITHOUT a click, so it must never conflict with what the
+// person edits. It keeps the rule of `schema.ts` (`readDocument`: reading is shape, a later version or a document that is not the shape of this version is never interpreted and never written over, what it does not know is carried at every depth),
+// with the one exception that rule names for a BOUNDED LOG: the oldest valid entries drop off when a write is made, while the items that are not entries are still carried. It is written through the same engine as the organization (`store.ts`,
+// `changeIn`: one line of changes for the store, a write made again on the document that won a race, at most four more times). Nothing of it is given to another plugin: the facts of the connection menu hold none of it, and the privacy rule of the
+// organization covers it.
 //
-//   { "version": 1, "entries": [ { "key": "<the connection's key>", "at": <when it was last opened, ms since the epoch>, "count": <opens recorded> }, … ] }      newest first
+//   { "version": 1, "entries": [ { "key": "<the connection's key>", "at": <when it was last opened, ms since the epoch> }, … ] }      newest first
 //
-// CHEAP, because nothing waits for a click: a window records an open of a connection at most once each `THROTTLE` (a memory of its own), nothing is written while the time already stored for the connection is younger than that (another window recorded
-// it), nothing while the store has not answered its first read or cannot read the key (the subscription of the page makes it answer, and the answer tries again), and there is no retry of its own: the four of the engine are all there are.
+// WHAT "RECENT" MEANS: a page of the connection was on screen while it was connected. A tab restored from the saved session counts the moment its page is shown; a connection that is connected but whose page was never shown does not. The host keeps a
+// list of its own for its Home (per window, not saved); this one is saved and shared by every window: two lists, a product decision for later.
+//
+// CHEAP, because nothing waits for a click: a window makes an attempt for a connection only when it is not the connection it last tried within the `THROTTLE` (moving about one connection writes once; going to another and back writes again, so that
+// the newest open is first), nothing is written when the connection is already the newest entry with a time younger than that (another window recorded it), nothing while the store has not answered its first read or cannot read the key (the
+// subscription of the page makes it answer, and the answer tries again), and there is no retry of its own: the four of the engine are all there are.
 
 /** The key of the plugin's saved data that holds the document. */
 export const RECENT_KEY = 'recent.v1';
 
 const VERSION = 1;
 
-/** What binds a WRITER: the most recent connections kept (the plan's 100, the mock's `LIMIT.recent`); the older ones drop off as a write is made. A key is held to the length the organization holds it to (`LIMITS.key`). */
-export const RECENT_LIMITS = { entries: 100 } as const;
+/**
+ * What binds a WRITER: the most recent connections kept (the plan's 100, the mock's `LIMIT.recent`; the older ones drop off as a write is made), a key held to the length the organization holds it to (`LIMITS.key`), and the document at most `bytes`
+ * bytes of JSON text (what this build writes is about 16 KB at the most: 100 entries, each a key of at most 128 bytes and a time).
+ */
+export const RECENT_LIMITS = { entries: 100, bytes: 64 * 1_024 } as const;
 
 /** How long an open stands for the ones after it: a connection recorded this lately, by this window or by another, is not recorded again. */
 export const THROTTLE = 10 * 60 * 1_000;
 
-/** One connection's entry as this build reads it, and the entry as it was stored (kept, so that a member it has no meaning for is written back). */
+/** One connection's entry as this build reads it, and the entry as it was stored (kept, so that a member it has no meaning for, a `count` an earlier build wrote, is written back as it was). */
 export type Entry = {
   readonly key: string;
   /** When the connection was last opened: milliseconds since the epoch. */
   readonly at: number;
-  /** How many opens were recorded for it: at least one. */
-  readonly count: number;
   readonly item: Readonly<Record<string, unknown>>;
 };
 
@@ -49,18 +55,14 @@ export type RecentV1 = {
   readonly carried: Readonly<Record<string, unknown>>;
 };
 
-/** The entry an item says: it has a key (text, not empty) and a time (a number). Nothing else is read as a limit: a count that is not a positive whole number is one. */
+/** The entry an item says: it has a key (text, not empty) and a time (a finite number). Nothing else is read. */
 function entryOf(item: unknown): Entry | undefined {
   if (!isObject(item)) {
     return undefined;
   }
 
-  const { key, at, count } = item;
-  if (typeof key !== 'string' || key === '' || typeof at !== 'number' || !Number.isFinite(at)) {
-    return undefined;
-  }
-
-  return { key, at, count: typeof count === 'number' && Number.isSafeInteger(count) && count >= 1 ? count : 1, item };
+  const { key, at } = item;
+  return typeof key === 'string' && key !== '' && typeof at === 'number' && Number.isFinite(at) ? { key, at, item } : undefined;
 }
 
 function make(carried: Readonly<Record<string, unknown>>, items: readonly unknown[]): RecentV1 {
@@ -88,7 +90,7 @@ export function admit(value: unknown): Admission<RecentV1> {
   return { kind: 'ready', document: read.kind === 'empty' ? EMPTY : make(read.carried, read.items) };
 }
 
-/** What a change says of a document it cannot read, or that the host refused as too large: nobody is told (an open is recorded without a click), so these are for a test and for the console of whoever looks. */
+/** What a change says of a document it cannot read, that the host refused as too large or that a limit refuses: nobody is told (an open is recorded without a click), so these are for a test and for the console of whoever looks. */
 export const SENTENCES = {
   newer: 'Your recent connections were written by a newer version of this plugin, so they are left as they are.',
   malformed: 'Your recent connections could not be read, so they are left as they are.',
@@ -99,19 +101,28 @@ export const SENTENCES = {
 /** The JSON that the store holds for the recent connections: the members of a later slice as they were read, the version and the entries as they were read and changed. */
 export const documentOf = ({ items, carried }: RecentV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, entries: items });
 
+/**
+ * Whether a write may be made: the size binds the WRITER, as the organization's does. A write that makes the document pass `RECENT_LIMITS.bytes` and makes it larger than it was is refused with its sentence; one that leaves it no larger is
+ * allowed, even where it is past the limit already (another tool took it there), so that the next write is not stuck behind it. (The count is not refused: a bounded log drops its oldest entries instead, `record`.)
+ */
+export function refusal(before: RecentV1, after: RecentV1): string | undefined {
+  const size = bytesOf(documentOf(after));
+  return size > RECENT_LIMITS.bytes && size > bytesOf(documentOf(before)) ? SENTENCES.tooLarge : undefined;
+}
+
 /** Whether a time stamped `at` stands for an open at `now`: it is younger than the throttle and not in the future (a clock that was put back must not hold the record for ever). */
 const fresh = (now: number, at: number): boolean => now >= at && now - at < THROTTLE;
 
 /**
- * Records that a connection was opened at `now`: its entry comes first, with the time and one more open, and the members it had that this build does not know. Nothing to change (`current` itself) when the time stored for it is younger than
- * the throttle. Every other entry stays as it was, but the oldest past `RECENT_LIMITS.entries` (and an older entry of the same connection), which drop off; an item that is not an entry is kept where it is. A key a writer may not write (empty, or
- * past `LIMITS.key`) is a sentence.
+ * Records that a connection was opened at `now`: its entry comes first, with the time and the members it had that this build does not know (a `count` an earlier build wrote is carried as it was). Nothing to change (`current` itself) when the
+ * connection is ALREADY the newest entry with a time younger than the throttle: any other case is a write, so that going from A to B and back to A puts A first. Every other entry stays as it was, but the oldest past `RECENT_LIMITS.entries`
+ * (and an older entry of the same connection), which drop off; an item that is not an entry is kept where it is. A key a writer may not write (empty, or past `LIMITS.key`) is a sentence.
  */
 export const record =
   (key: string, now: number) =>
   (current: RecentV1): RecentV1 | string => {
     const known = current.entries.find((entry) => entry.key === key);
-    if (known !== undefined && fresh(now, known.at)) {
+    if (known !== undefined && known === current.entries[0] && fresh(now, known.at)) {
       return current;
     }
 
@@ -125,29 +136,30 @@ export const record =
         .slice(0, RECENT_LIMITS.entries - 1)
         .map(({ item }) => item),
     );
-    const entry = { ...known?.item, key, at: now, count: Math.min(Number.MAX_SAFE_INTEGER, (known?.count ?? 0) + 1) };
+    const entry = { ...known?.item, key, at: now };
     return make(current.carried, [entry, ...current.items.filter((item) => kept.has(item) || entryOf(item) === undefined)]);
   };
 
-const kind: Kind<RecentV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: SENTENCES, tooLarge: SENTENCES.tooLarge };
+/** Every operation on the document, by name: `recent.test.tsx` makes each one over a document full of what this build does not know, and fails when one is added here and not there. */
+export const operations = { record } as const;
 
-/** When this window last tried to record each connection, for each store: the memory that holds it to once each `THROTTLE`. */
-const tried = new WeakMap<PluginData, Map<string, number>>();
+const kind: Kind<RecentV1> = { admit, written: documentOf, refusal, unreadable: SENTENCES, tooLarge: SENTENCES.tooLarge };
+
+/** The connection this window last tried to record, and when, for each store: the memory that holds a window to one attempt for a connection each `THROTTLE`. */
+const last = new WeakMap<PluginData, { readonly key: string; readonly at: number }>();
 
 /**
- * Records that a connection was opened, if it is time to: this window has not tried for it within the throttle, the store has answered (nothing is read, refreshed or waited for here: a store that has not answered is left, and the page's subscription
- * calls this again when it does) and the document stored says no younger time for it (`record`). The attempt is the memory's even where nothing is written, so a window asks the store at most once each `THROTTLE` for a connection. `now` is the
- * clock, for a test.
+ * Records that a connection was opened, if it is time to: this window did not try for this very connection within the throttle (it tried for another since, or not at all), the store has answered (nothing is read, refreshed or waited for
+ * here: a store that has not answered is left, and the page's subscription calls this again when it does) and the document stored says the connection is not already the newest with a young time (`record`). The attempt is the memory's even
+ * where nothing is written. `now` is the clock, for a test.
  */
 export async function recordOpen(store: PluginData, key: string, now: number = Date.now()): Promise<void> {
-  const mine = tried.get(store) ?? new Map<string, number>();
-  tried.set(store, mine);
-  const last = mine.get(key);
-  if ((last !== undefined && fresh(now, last)) || store.getSnapshot().phase !== 'ready') {
+  const held = last.get(store);
+  if ((held !== undefined && held.key === key && fresh(now, held.at)) || store.getSnapshot().phase !== 'ready') {
     return;
   }
 
-  mine.set(key, now);
+  last.set(store, { key, at: now });
   await changeIn(store, kind, record(key, now));
 }
 
@@ -159,17 +171,17 @@ export const openedOf = (value: unknown): ReadonlyMap<string, number> => {
   return admitted.kind === 'ready' ? new Map(admitted.document.entries.map(({ key, at }) => [key, at])) : NONE;
 };
 
-/** When each connection was last opened, from the host's saved data of this plugin, followed across windows; nothing where the host has no `pluginData`. */
-export function useRecent(plugin: string): ReadonlyMap<string, number> | undefined {
-  const { store, snapshot } = useStored(plugin, RECENT_KEY);
+/** When each connection was last opened, from the host's saved data of this plugin, followed across windows; nothing where the host has no `pluginData`, or where the caller is not `enabled` (it then subscribes to nothing). */
+export function useRecent(plugin: string, enabled = true): ReadonlyMap<string, number> | undefined {
+  const { store, snapshot } = useStored(plugin, RECENT_KEY, enabled);
   return useMemo(() => (store === undefined ? undefined : openedOf(snapshot.value)), [store, snapshot.value]);
 }
 
 /**
  * Records the open of the connection a page reads, while that page is on screen and the connection is connected: the data hook of a page of a connection runs it (`recorded`). The host draws a page that is not on screen (another tab's, which
- * it keeps) with its effects stopped, so the effect runs when the page comes on screen, again when it goes to another page or connection of the plugin, and when the connection comes to be connected: each is ONE attempt, which the throttle
- * holds (`recordOpen`). A store that has not answered yet is waited for, once, by a subscription that also makes it read (the answer is that page view's one chance); a store that has answered is not subscribed to, so what another window
- * writes starts no record here. A host that predates `pluginData` records nothing.
+ * it keeps) with its effects stopped, so the effect runs when the page comes on screen, again when it goes to another page of the plugin, and when the connection comes to be connected: each is ONE attempt, which the hold of `recordOpen`
+ * limits. A store that has not answered yet is waited for, once, by a subscription that also makes it read (the answer is that page view's one chance, and the subscription is let go of then); a store that has answered is not subscribed to,
+ * so what another window writes starts no record here. A host that predates `pluginData` records nothing.
  */
 export function useRecordOpen({ plugin, route }: Pick<ContextV1, 'plugin' | 'route'>): void {
   const { chosen } = useChosenConnection(plugin, route.connection);
