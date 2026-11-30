@@ -4,8 +4,8 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { admit, change, COLORS, documentOf, edit, EMPTY, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
-import { bytesOf, cleaned, LIMITS } from './schema';
+import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
+import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
 // The tags, notes and avatar colors the person gave their connections (`identities.v1`): what a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what `edit` makes of it and refuses, what binds the writer (the LIMITS),
@@ -175,19 +175,19 @@ describe('edit', () => {
     }
   });
 
-  it('never writes over an entry it cannot read, and writes only for a key it could read back: its JSON text, without the quotes, is at most 128 bytes', () => {
+  it('never writes over an entry it cannot read, and writes only for a key it could read back: its JSON text, without the quotes, is at most 96 bytes', () => {
     const opaque = ready({ version: 1, entries: { away: { tags: 'broken' }, fine: { tags: ['x'] } } });
     for (const patch of [{ tags: ['n'] }, { note: 'n' }, { color: 'red' as const }]) {
       expect(edit('away', patch)(opaque)).toBe(REFUSED.entry);
     }
 
     expect(edit('', { note: 'n' })(none)).toBe(REFUSED.key);
-    for (const text of ['k'.repeat(128), '€'.repeat(42), '"'.repeat(64), '😀'.repeat(32)]) {
+    for (const text of ['k'.repeat(96), '€'.repeat(32), '"'.repeat(48), '😀'.repeat(24)]) {
       expect(bytesOf(text) - 2).toBeLessThanOrEqual(LIMITS.key);
       expect(typeof edit(text, { note: 'n' })(none)).toBe('object');
     }
 
-    for (const text of ['k'.repeat(129), '€'.repeat(43), '"'.repeat(65), '😀'.repeat(33)]) {
+    for (const text of ['k'.repeat(97), '€'.repeat(33), '"'.repeat(49), '😀'.repeat(25)]) {
       expect(edit(text, { note: 'n' })(none)).toBe(REFUSED.key);
     }
   });

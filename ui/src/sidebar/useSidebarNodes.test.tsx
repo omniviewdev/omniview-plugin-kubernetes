@@ -17,18 +17,18 @@ import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
 // skeleton stays) while it does not know which connection it is for. The reads themselves, what they cost and what they say are `useSidebarCounts.test.tsx`'s; here is what the host is handed.
-const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined, identities: undefined as runtime.PluginData | undefined }));
+const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined, identities: undefined as runtime.PluginData | undefined, folders: undefined as runtime.PluginData | undefined }));
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('./testing');
   return {
     ...actual,
     ...fakes,
-    // The saved data the landing's navigator reads (`organization.v1`, `recent.v1` and `identities.v1`): none is a host that predates `pluginData`.
+    // The saved data the landing's navigator reads (`organization.v1`, `folders.v1`, `recent.v1` and `identities.v1`): none is a host that predates `pluginData`.
     get pluginData() {
-      return saved.data === undefined && saved.recent === undefined && saved.identities === undefined
+      return saved.data === undefined && saved.recent === undefined && saved.identities === undefined && saved.folders === undefined
         ? undefined
-        : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : saved.data);
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : key === 'folders.v1' ? saved.folders : saved.data);
     },
   };
 });
@@ -56,6 +56,7 @@ beforeEach(() => {
   saved.data = undefined;
   saved.recent = undefined;
   saved.identities = undefined;
+  saved.folders = undefined;
 });
 
 afterEach(() => {
@@ -403,7 +404,7 @@ describe('useSidebarNodes: on a page of the landing', () => {
 
   it('has a Folders group between the states and the connections, an entry in it for each folder this build reads with how many of the listed connections it holds, which opens the page at that folder and keeps the facets; the entries of the states leave the folder', async () => {
     const host = hostOf(viewOf(...MIX));
-    saved.data = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'beta', 'away'] }, 'broken', { id: 'f2', name: 'Empty', members: [] }] }).window();
+    saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'beta', 'away'] }, 'broken', { id: 'f2', name: 'Empty', members: [] }] }).window();
     const { result, rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
     await act(async () => {
       await Promise.resolve();

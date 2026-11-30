@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest';
+
+import { admit, change, createFolder, documentOf, EMPTY, FOLDER_LIMITS, memberships, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation } from './folders';
+import { bytesOf, LIMITS } from './schema';
+import { diskOf, type Disk } from './testing';
+
+// The folders the person made (`folders.v1`): what a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of it, what binds the writer (the limits), and two windows over one disk: no page.
+
+const ready = (value: unknown): FoldersV1 => {
+  const admitted = admit(value);
+  if (admitted.kind !== 'ready') {
+    throw new Error(`the document was not read: ${admitted.why}`);
+  }
+
+  return admitted.document;
+};
+const made = (operation: Operation, current: FoldersV1): FoldersV1 => {
+  const next = operation(current);
+  if (typeof next === 'string') {
+    throw new Error(next);
+  }
+
+  return next;
+};
+const keys = (count: number): string[] => Array.from({ length: count }, (_, index) => `k${String(index)}`);
+const folders = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `f${String(index)}`, name: `Folder ${String(index)}`, members: [] }));
+
+/** Two windows over one disk, each having read it. */
+async function twoWindows(disk: Disk) {
+  const windows = [disk.window(), disk.window()] as const;
+  for (const window of windows) {
+    window.subscribe(() => undefined);
+    await window.refresh();
+  }
+
+  return windows;
+}
+
+describe('admission of what the store holds', () => {
+  it('reads the folders it can in their order (the name as it is shown, the keys among the members once each) and keeps every item it cannot read where it was: no object, no id, a name with no text, no list of members, a second folder of one id', () => {
+    const unread = ['broken', null, { id: 'x', name: 'No members' }, { id: '', name: 'No id', members: [] }, { id: 'y', name: ' \u202E ', members: [] }, { id: 'a', name: 'Same id', members: ['k3'] }];
+    const stored = [{ id: 'a', name: '  Prod\u202Euction ', members: ['k1', 7, 'k1', 'k2'], color: 'blue' }, ...unread];
+    const read = ready({ version: 1, folders: stored, home: { sections: [] } });
+    expect(read.folders.map(({ id, name, members }) => [id, name, [...members]])).toEqual([['a', 'Production', ['k1', 'k2']]]);
+    expect(documentOf(read)).toEqual({ version: 1, folders: stored, home: { sections: [] } });
+    expect(admit(undefined)).toEqual({ kind: 'ready', document: EMPTY });
+  });
+
+  it('fails closed on a later version and on what is not the shape of this version, and never reads a count or a size: past the limits it is shown as it is', () => {
+    expect(admit({ version: 2, folders: 'garbage' })).toEqual({ kind: 'unreadable', why: 'newer' });
+    for (const value of [null, [], 'text', {}, { version: 0, folders: [] }, { version: 1, folders: null }, { version: 1, folders: 'a' }, { version: 1, folders: {} }]) {
+      expect(admit(value)).toEqual({ kind: 'unreadable', why: 'malformed' });
+    }
+
+    expect(ready({ version: 1, folders: folders(FOLDER_LIMITS.folders + 5) }).folders).toHaveLength(FOLDER_LIMITS.folders + 5);
+  });
+});
+
+describe('the operations', () => {
+  it('creates a folder after the others, named as a tag is (one line, NFC, no control or bidirectional character, joiners kept) and holding the connection it is given, in one change; an empty name, one over 80 characters and one another folder has, whatever its case or how an accent is spelled, are refused', () => {
+    const one = made(createFolder('f1', ' Pay\u202Ements \n team ', 'k1'), EMPTY);
+    expect(documentOf(one)).toEqual({ version: 1, folders: [{ id: 'f1', name: 'Payments team', members: ['k1'] }] });
+    const two = made(createFolder('f2', 'Cafe\u0301 👩\u200D💻'), one);
+    expect(two.folders.map(({ name, members }) => [name, members.size])).toEqual([['Payments team', 1], ['Caf\u00E9 👩\u200D💻', 0]]);
+    for (const name of ['', ' \u200B ', 'x'.repeat(81)]) {
+      expect(createFolder('f3', name)(two)).toBe(REFUSED.name);
+    }
+
+    expect(made(createFolder('f3', 'x'.repeat(80)), two).folders).toHaveLength(3);
+    for (const name of ['PAYMENTS  team', 'CAFÉ 👩\u200D💻']) {
+      expect(createFolder('f3', name)(two)).toBe(REFUSED.duplicate);
+    }
+
+    expect(createFolder('f3', 'Fine', '')(two)).toBe(REFUSED.key);
+    expect(createFolder('f3', 'Fine', 'k'.repeat(LIMITS.key + 1))(two)).toBe(REFUSED.key);
+  });
+
+  it('never writes a second folder with an id that is used: not of one it reads, and not of an item that failed admission', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }, { id: 'bad' }] });
+    expect(createFolder('f1', 'B')(start)).toBe(REFUSED.id);
+    expect(createFolder('bad', 'B')(start)).toBe(REFUSED.id);
+    expect(made(createFolder('f2', 'B'), start).stored).toHaveLength(3);
+  });
+
+  it('puts a connection in a folder after its members, or takes every copy of it out, changing that folder alone; it does nothing where it is so already and refuses a folder it does not read (not there, or failed admission) and a key a writer may not write', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 7, 'k2', 'k1'] }, { id: 'f2', name: 'B', members: [] }, { id: 'bad', name: 'Bad' }] });
+    const after = (operation: Operation) => documentOf(made(operation, start));
+    expect(after(setMember('f1', 'k3', true))).toMatchObject({ folders: [{ members: ['k1', 7, 'k2', 'k1', 'k3'] }, { members: [] }, { id: 'bad' }] });
+    expect(after(setMember('f1', 'k1', false))).toMatchObject({ folders: [{ members: [7, 'k2'] }, { members: [] }, { id: 'bad' }] });
+    expect(after(setMember('f2', 'k9', true))).toMatchObject({ folders: [{ members: ['k1', 7, 'k2', 'k1'] }, { members: ['k9'] }, { id: 'bad' }] });
+    expect(setMember('f1', 'k2', true)(start)).toBe(start);
+    expect(setMember('f2', 'k2', false)(start)).toBe(start);
+    for (const id of ['nope', 'bad']) {
+      expect(setMember(id, 'k1', true)(start)).toBe(REFUSED.folder);
+    }
+
+    expect(setMember('f2', '', true)(start)).toBe(REFUSED.key);
+  });
+
+  it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key or a folder where it was, through every operation there is', () => {
+    const first = { id: 'f1', name: 'Production', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
+    const unknown = { identities: { a: { tags: ['prod', 'ünï€ode ☃'], note: 'say "hello" \\ back' } }, home: { sections: [{ id: 'connections', collapsed: false }] }, deep: [[[{ a: [1, 2, { b: null }] }]]], number: 1.5, flag: false, nothing: null };
+    const rest = ['broken', { id: 'f2' }];
+    const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[]]>> = {
+      createFolder: [[createFolder('f3', 'New', 'b'), [first, ...rest, { id: 'f3', name: 'New', members: ['b'] }]]],
+      setMember: [
+        [setMember('f1', 'b', true), [{ ...first, members: ['a', 7, null, 'b'] }, ...rest]],
+        [setMember('f1', 'a', false), [{ ...first, members: [7, null] }, ...rest]],
+        [setMember('f1', 'a', true), [first, ...rest]],
+      ],
+    };
+
+    // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
+    expect(Object.keys(cases).sort()).toEqual(Object.keys(operations).sort());
+    for (const samples of Object.values(cases)) {
+      for (const [operation, written] of samples) {
+        const json = JSON.parse(JSON.stringify(documentOf(made(operation, ready({ version: 1, folders: [first, ...rest], ...unknown }))))) as unknown;
+        expect(json).toStrictEqual({ version: 1, folders: written, ...unknown });
+      }
+    }
+  });
+});
+
+describe('the limits bind the writer', () => {
+  it('refuses a folder past 32 and a connection past 1,024 in all the folders together, and allows the one that reaches each; past a limit already (another tool took it there) what grows neither is allowed, so that a person can take things out', () => {
+    expect([FOLDER_LIMITS.folders, FOLDER_LIMITS.members, FOLDER_LIMITS.name, LIMITS.key]).toEqual([32, 1_024, 80, 96]);
+    const almost = ready({ version: 1, folders: folders(FOLDER_LIMITS.folders - 1) });
+    const full = made(createFolder('last', 'Last'), almost);
+    expect(refusal(almost, full)).toBeUndefined();
+    expect(refusal(full, made(createFolder('more', 'More'), full))).toBe(REFUSED.folders);
+    const past = ready({ version: 1, folders: folders(FOLDER_LIMITS.folders + 5) });
+    expect(refusal(past, made(setMember('f1', 'a', true), past))).toBeUndefined();
+    expect(refusal(past, made(createFolder('more', 'More'), past))).toBe(REFUSED.folders);
+
+    // One cap for all the folders: 1,022 in one and one in another is 1,023; the next reaches the cap, and the one after is refused whichever folder it goes in.
+    const near = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: keys(FOLDER_LIMITS.members - 2) }, { id: 'b', name: 'B', members: ['x'] }] });
+    const reached = made(setMember('b', 'y', true), near);
+    expect(memberships(reached)).toBe(FOLDER_LIMITS.members);
+    expect(refusal(near, reached)).toBeUndefined();
+    expect(refusal(reached, made(setMember('a', 'more', true), reached))).toBe(REFUSED.members);
+    expect(refusal(reached, made(createFolder('c', 'C', 'z'), reached))).toBe(REFUSED.members);
+    const over = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: keys(FOLDER_LIMITS.members + 6) }] });
+    expect(refusal(over, made(setMember('a', 'k0', false), over))).toBeUndefined();
+    expect(refusal(over, made(setMember('a', 'more', true), over))).toBe(REFUSED.members);
+  });
+
+  it('keeps the document this build writes far under the cap, whatever the folders: the worst case, derived from the limits, is at most 85% of it', () => {
+    // 32 folders named with the dearest text a writer can write (a euro sign: three bytes a character; a control character is cleaned away), an id of 24 digits, and the 1,024 memberships of the longest keys, spread over all of them.
+    const members = Array.from({ length: FOLDER_LIMITS.members }, (_, index) => String(index).padStart(LIMITS.key, 'k'));
+    const each = FOLDER_LIMITS.members / FOLDER_LIMITS.folders;
+    const worst = ready({ version: 1, folders: Array.from({ length: FOLDER_LIMITS.folders }, (_, index) => ({ id: String(index).padStart(24, 'f'), name: '€'.repeat(FOLDER_LIMITS.name), members: members.slice(index * each, (index + 1) * each) })) });
+    expect(memberships(worst)).toBe(FOLDER_LIMITS.members);
+    const derived = FOLDER_LIMITS.folders * (24 + FOLDER_LIMITS.name * 3 + 40) + FOLDER_LIMITS.members * (LIMITS.key + 3);
+    expect(bytesOf(documentOf(worst))).toBeLessThanOrEqual(derived);
+    expect(derived).toBeLessThanOrEqual(0.85 * LIMITS.bytes);
+  });
+});
+
+describe('two windows over one disk', () => {
+  it('keep both of two connections put in one folder at the same moment', async () => {
+    const disk = diskOf({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }] });
+    const [a, b] = await twoWindows(disk);
+    expect(await Promise.all([change(a, setMember('f1', 'k1', true)), change(b, setMember('f1', 'k2', true))])).toEqual([undefined, undefined]);
+    expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'A', members: ['k1', 'k2'] }] });
+  });
+
+  it('make one folder of one name made at the same moment: the second is refused', async () => {
+    const disk = diskOf();
+    const [a, b] = await twoWindows(disk);
+    const answers = await Promise.all([change(a, createFolder('x1', 'Production')), change(b, createFolder('x2', 'production'))]);
+    expect(answers.filter((answer) => answer === undefined)).toHaveLength(1);
+    expect(answers).toContain(REFUSED.duplicate);
+    expect([...JSON.stringify(disk.stored()).matchAll(/"name"/g)]).toHaveLength(1);
+  });
+
+  it('do not bring back a folder another window took out: a connection put in it is refused and nothing is written', async () => {
+    const disk = diskOf({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }] });
+    const [a] = await twoWindows(disk);
+    disk.plant({ version: 1, folders: [] });
+    expect(await change(a, setMember('f1', 'k1', true))).toBe(REFUSED.folder);
+    expect(disk.stored()).toEqual({ version: 1, folders: [] });
+  });
+});

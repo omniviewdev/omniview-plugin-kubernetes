@@ -3,8 +3,8 @@ import type { ConnectionsViewV1, SidebarNodeV1 } from '../contract/v1';
 import { CONNECTIONS_PAGE, LANDING_PAGE, PLUGIN_TITLE } from './entry';
 import { hueOf } from './hue';
 import { rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import type { Folder } from './organization/folders';
 import type { Identity } from './organization/identities';
-import type { Folder } from './organization/schema';
 import { paramsOf, placeOf } from './place';
 
 // What the plugin's sidebar is while one of the landing's two pages is on screen (the mock's `sidebar`, k8s-connections.js): the way back to the plugin's home, the state filters of the page of all the connections with
@@ -40,7 +40,7 @@ function leafOf(row: ConnectionRow): SidebarNodeV1 {
  * the parameter that says it (`place.ts`) and the values of the facets the page has now, so that choosing one keeps the facets, and the entry that is selected is the one whose parameters are the page's: with a facet chosen it is still the
  * entry of the state, and never the plain entry of the page. The counts are of every connection, whatever the facets and the search leave, as the strip's are, and they are held (`null`) until the host has read the connections and not said
  * when it could not, so that no count is a zero that was not counted. Recent and Pinned have an entry only while they hold a connection (the mock's), or while the page is at them, so that the entry of where the page is always exists. The
- * group of the connections starts open. A folder's entry opens the page at it, with how many of the connections that are listed it holds; the entries of the states leave the folder.
+ * group of the connections starts open.
  */
 export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<string, string>>, pins?: readonly string[], opened?: ReadonlyMap<string, number>, identities?: ReadonlyMap<string, Identity>, folders: readonly Folder[] = []): readonly SidebarNodeV1[] {
   const rows = rowsOf(view.connections, pins, opened, identities, folders);

@@ -1,7 +1,7 @@
 import { SCOPES, type Narrowing, type Scope } from './model';
 
 // The place of the page of all the connections, as its route says it. The window keeps a place for a tab (its page and its parameters) and saves it with the tab, so what is in the route survives a reload, is what the
-// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows (the route's `state`: Connected, Needs attention, Pinned or Recent), the folder the page is at (`folder`: its id) and the values of the facets. A change of the parameters alone keeps the page's Body (`context.setParams`, a
+// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows (the route's `state`: Connected, Needs attention, Pinned or Recent) and the values of the facets. A change of the parameters alone keeps the page's Body (`context.setParams`, a
 // link, an entry of the sidebar, Back and Forward all give the same Body the new `context.route.params`), so what is not in the route is the Body's own state and stays across them: the search, how the connections are drawn
 // (the table or the cards) and the order of the table.
 

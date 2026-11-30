@@ -8,8 +8,10 @@ import { readOf } from '../extensions/reads';
 import { copyText } from './clipboard';
 import { allowedOf, type ConnectionRow } from './model';
 import type { Dialog } from './organization/FolderDialogs';
+import { setMember, type Folders } from './organization/folders';
 import type { Identities } from './organization/identities';
-import { pin, setMember, unpin, type Folder, type Operation } from './organization/schema';
+import { useResettable } from './organization/reset';
+import { pin, unpin } from './organization/schema';
 import type { Organization } from './organization/store';
 
 // What both pages of the landing do the same way: read the host's again, and give each connection the actions the host offers the plugin (`context.connections`): opening it, the verbs on it, and the menu that offers them.
@@ -77,14 +79,14 @@ export type ConnectionActions = {
   /** The connection whose tags the person is editing (`organization/IdentitySheet.tsx`), with the name it had when the editor opened. Absent: none. */
   readonly editing: { readonly key: string; readonly name: string } | undefined;
   readonly stopEditing: () => void;
-  /** The header overflow's items for the person's organization, the dialog that one of them (or the Folders submenu) opened, and how to close it. */
+  /** The header overflow's items for the person's organization (Create folder…, and Reset… for each saved document that cannot be read), the dialog that one of them (or the Folders submenu) opened, and how to close it (told why when the person has to know). */
   readonly overflow: PageHeaderCommands['menu'];
   readonly dialog: Dialog | undefined;
-  readonly stopDialog: () => void;
+  readonly stopDialog: (told?: string) => void;
 };
 
-/** What the menu does with the person's organization where the host keeps one: changes it, offers its folders, and says why its items are unavailable for a connection (what is saved cannot be read, or a change of that connection is being saved). */
-type Organize = { readonly save: (row: ConnectionRow, operation: Operation, what: string) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined; readonly folders: readonly Folder[]; readonly unreadable: number; readonly create: (row: ConnectionRow) => void };
+/** What the menu does with the person's organization where the host keeps one: saves a change of it (a pin, a folder) while that connection's items wait, offers its folders, and says why an item is unavailable for a connection (what is saved cannot be read, or a change of that connection is being saved). */
+type Organize = { readonly save: (row: ConnectionRow, change: Promise<string | undefined>, what: string) => Promise<void>; readonly unavailable: (row: ConnectionRow, locked: string | undefined) => string | undefined; readonly pins: Organization | undefined; readonly folders: Folders | undefined; readonly create: (row: ConnectionRow) => void };
 
 /** What the menu does with the person's tags where the host keeps them: opens the editor for a connection, and says why its item is unavailable for it (what is saved cannot be read, or its own entry cannot). */
 type Identify = { readonly edit: (row: ConnectionRow) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined };
@@ -92,26 +94,27 @@ type Identify = { readonly edit: (row: ConnectionRow) => Promise<void>; readonly
 /** Why the item of a connection waits: the mock's own words for a save that is under way. */
 const SAVING = 'Wait for the organization save to finish.';
 
-/** The Folders submenu: a checkbox for each folder this build reads, what it cannot read as one unavailable item, and New folder…, which creates one holding this connection. */
-function foldersOf(row: ConnectionRow, { save, unavailable, folders, unreadable, create }: Organize): MenuItem {
+function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, { folders, unreadable, sentence, change }: Folders): MenuItem {
   const items: readonly MenuItem[] = [
-    ...folders.map((folder): MenuItem => ({ kind: 'checkbox', id: folder.id, label: folder.name, checked: row.folders.includes(folder.id), onChange: (checked) => { void save(row, setMember(folder.id, row.key, checked), 'change the folders of'); } })),
+    ...folders.map((folder): MenuItem => ({ kind: 'checkbox', id: folder.id, label: folder.name, checked: row.folders.includes(folder.id), onChange: (checked) => { void save(row, change(setMember(folder.id, row.key, checked)), 'change the folders of'); } })),
     ...(unreadable === 0 ? [] : [{ kind: 'action', id: 'unreadable', label: `${String(unreadable)} unavailable ${unreadable === 1 ? 'folder' : 'folders'}`, disabled: 'What is saved for it could not be read, so it cannot be changed here.', onSelect: () => undefined } satisfies MenuItem]),
     { kind: 'separator', id: 'new-separator' },
     { kind: 'action', id: 'new-folder', label: 'New folder…', icon: 'folder-plus', onSelect: () => { create(row); } },
   ];
-  return { kind: 'submenu', id: 'folders', label: 'Folders', icon: 'folder', disabled: unavailable(row), items };
+  return { kind: 'submenu', id: 'folders', label: 'Folders', icon: 'folder', disabled: unavailable(row, sentence), items };
 }
 
 /**
  * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
  * person's organization: the items are left out where it does not), the verbs on its connection, its name, and removing it. An item the host would refuse says why.
  */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly organize: Organize | undefined; readonly identify: Identify | undefined }): readonly MenuItem[] {
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly organize: Organize; readonly identify: Identify | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   const { organize, identify } = actions;
+  const { pins, folders } = organize;
   const organizing: readonly MenuItem[] = [
-    ...(organize === undefined ? [] : [{ kind: 'action', id: 'pin', label: row.pinned ? 'Unpin' : 'Pin', icon: 'pin', disabled: organize.unavailable(row), onSelect: () => { void organize.save(row, row.pinned ? unpin(row.key) : pin(row.key), row.pinned ? 'unpin' : 'pin'); } } satisfies MenuItem, foldersOf(row, organize)]),
+    ...(pins === undefined ? [] : [{ kind: 'action', id: 'pin', label: row.pinned ? 'Unpin' : 'Pin', icon: 'pin', disabled: organize.unavailable(row, pins.locked ? pins.sentence : undefined), onSelect: () => { void organize.save(row, pins.change(row.pinned ? unpin(row.key) : pin(row.key)), row.pinned ? 'unpin' : 'pin'); } } satisfies MenuItem]),
+    ...(folders === undefined ? [] : [foldersOf(row, organize, folders)]),
     ...(identify === undefined ? [] : [{ kind: 'action', id: 'tags', label: 'Edit tags…', icon: 'pencil', disabled: identify.unavailable(row), onSelect: () => { void identify.edit(row); } } satisfies MenuItem]),
   ];
   return [
@@ -138,20 +141,17 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
  * (`organization/IdentitySheet.tsx`, over `organization/identities.ts`) for the connection, once the host has answered the read of what is saved; it is unavailable, with the reason as its tip, while what is saved cannot be read and for a connection whose own entry cannot. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
  * asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`; none of the organization is one) and the connection's name as its card says it, which is what a
  * command chosen in the menu says it was chosen for.
- * Folders is a submenu with a checkbox for each folder (checked when the connection is in it; choosing one changes that folder alone) and New folder…, which asks for a name and puts the connection in the new folder.
  */
-export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage'>, rows: readonly ConnectionRow[], organization: Organization | undefined, identities: Identities | undefined): ConnectionActions {
+export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage' | 'plugin'>, rows: readonly ConnectionRow[], organization: Organization | undefined, identities: Identities | undefined, folders: Folders | undefined): ConnectionActions {
   const { connections, extensions, openPage } = context;
   // `newWindow` has no member of its own to test for: a host that takes it has `openPage` too, and one that predates both would open the connection in a tab and say nothing, so the item is offered only where `openPage` is.
   const windows = openPage !== undefined;
   const [dialog, setDialog] = useState<Dialog>();
-  const overflow: PageHeaderCommands['menu'] =
-    organization === undefined
-      ? []
-      : [
-          { id: 'folder-create', label: 'Create folder…', icon: 'folder-plus', disabled: organization.locked ? organization.sentence : undefined, onSelect: () => { setDialog({ kind: 'create' }); } },
-          ...(organization.locked ? [{ id: 'organization-reset', label: 'Reset organization…', destructive: true, onSelect: () => { setDialog({ kind: 'reset' }); } }] : []),
-        ];
+  const resettable = useResettable(context.plugin);
+  const overflow: PageHeaderCommands['menu'] = [
+    ...(folders === undefined ? [] : [{ id: 'folder-create', label: 'Create folder…', icon: 'folder-plus' as const, disabled: folders.sentence, onSelect: () => { setDialog({ kind: 'create' }); } }]),
+    ...resettable.map((document) => ({ id: `reset-${document.name}`, label: `Reset ${document.name}…`, destructive: true, onSelect: () => { setDialog({ kind: 'reset', document }); } })),
+  ];
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
   const dismiss = useCallback(() => {
     setAnswer(undefined);
@@ -178,15 +178,11 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
   // The connections whose change is being saved: the item of one of them is unavailable until the host has answered, so that a press on what is not yet pinned cannot ask for it twice.
   const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set<string>());
   const save = useCallback(
-    async (row: ConnectionRow, operation: Operation, what: string): Promise<void> => {
-      if (organization === undefined) {
-        return;
-      }
-
+    async (row: ConnectionRow, change: Promise<string | undefined>, what: string): Promise<void> => {
       setAnswer(undefined);
       setSaving((now) => new Set(now).add(row.key));
       try {
-        const sentence = await organization.change(operation);
+        const sentence = await change;
         setAnswer(sentence === undefined ? undefined : { tone: 'error', title: `Couldn't ${what} ${row.name}.`, text: sentence });
       } finally {
         setSaving((now) => {
@@ -196,7 +192,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
         });
       }
     },
-    [organization],
+    [],
   );
   // The connection whose tags are being edited. The editor opens only on what the host holds: a key it has not answered is read first, and when that cannot be done the page says why, as it says what a verb did not do.
   const [editing, setEditing] = useState<ConnectionActions['editing']>(undefined);
@@ -226,12 +222,12 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       open,
       run,
       windows,
-      organize: organization === undefined ? undefined : { save, unavailable: (candidate) => (organization.locked ? organization.sentence : saving.has(candidate.key) ? SAVING : undefined), folders: organization.folders, unreadable: organization.unreadable, create: (candidate) => { setDialog({ kind: 'create', key: candidate.key }); } },
+      organize: { save, unavailable: (candidate, locked) => locked ?? (saving.has(candidate.key) ? SAVING : undefined), pins: organization, folders, create: (candidate) => { setDialog({ kind: 'create', key: candidate.key }); } },
       identify: identities === undefined ? undefined : { edit, unavailable: (candidate) => identities.unavailable(candidate.key) },
     });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));
   });
-  return { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog: () => { setDialog(undefined); } };
+  return { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog: (told?: string) => { setDialog(undefined); setAnswer(told === undefined ? undefined : { tone: 'error', title: 'Nothing was reset.', text: told }); } };
 }

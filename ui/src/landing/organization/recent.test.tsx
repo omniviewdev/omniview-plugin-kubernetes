@@ -199,10 +199,10 @@ describe('what an open records', () => {
 
   it('refuses a key it may not write (empty, or past the length the organization holds a key to) with a sentence, and changes nothing', () => {
     expect(record('', T0)(EMPTY)).toBe(SENTENCES.key);
-    expect(record('é'.repeat(65), T0)(EMPTY)).toBe(SENTENCES.key);
-    expect(typeof record('é'.repeat(64), T0)(EMPTY)).toBe('object');
-    expect(record('x'.repeat(129), T0)(EMPTY)).toBe(SENTENCES.key);
-    expect(typeof record('x'.repeat(128), T0)(EMPTY)).toBe('object');
+    expect(record('é'.repeat(49), T0)(EMPTY)).toBe(SENTENCES.key);
+    expect(typeof record('é'.repeat(48), T0)(EMPTY)).toBe('object');
+    expect(record('x'.repeat(97), T0)(EMPTY)).toBe(SENTENCES.key);
+    expect(typeof record('x'.repeat(96), T0)(EMPTY)).toBe('object');
   });
 
   it('refuses a write that makes the document pass its size limit and larger than it was, with a sentence, as the organization does, and allows one that does not make it larger; the most this build writes is far under the limit', () => {
@@ -216,7 +216,7 @@ describe('what an open records', () => {
 
     let worst = EMPTY;
     for (let index = 0; index < RECENT_LIMITS.entries; index += 1) {
-      worst = opened(worst, `${'k'.repeat(120)}${String(index).padStart(8, '0')}`, T0 + index * 1_000);
+      worst = opened(worst, `${'k'.repeat(88)}${String(index).padStart(8, '0')}`, T0 + index * 1_000);
     }
     expect(new TextEncoder().encode(JSON.stringify(documentOf(worst))).length).toBeLessThan(RECENT_LIMITS.bytes / 3);
   });

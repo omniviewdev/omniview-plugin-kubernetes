@@ -1,7 +1,7 @@
 import { isObject } from '../../kinds/object';
 
 // The person's organization of their connections, as this plugin keeps it in its own saved data (the landing plan, §5): ONE JSON document under one key, `organization.v1`, that only this plugin reads and writes. It holds what a
-// kubeconfig cannot say (so far, which connections are pinned and in which folders) and it is the person's: nothing of it is given to another plugin (`extensions/connection.ts` builds its facts from the host's connection alone, and a test holds them to
+// kubeconfig cannot say (so far, which connections are pinned) and it is the person's: nothing of it is given to another plugin (`extensions/connection.ts` builds its facts from the host's connection alone, and a test holds them to
 // their five keys). Framework-free, so every rule here is a test with no page.
 //
 // HOW IT EVOLVES (the rule every slice that adds to it keeps; the README of `ui/src/kinds` says it too):
@@ -26,11 +26,11 @@ export const ORGANIZATION_KEY = 'organization.v1';
 const VERSION = 1;
 
 /**
- * What binds a WRITER and never a reader: at most `pins` connections pinned (each once); a key whose JSON text, without its quotes, is at most `key` bytes (this plugin's ids are at most 59 ASCII characters: `pkg/connid`); at most `folders` folders, each named in at most `name` characters and holding at most `members`
- * connections; the whole document at most `bytes` bytes of JSON text, which is what the host's accessor counts (it refuses at twice that). Pins alone stay far under that (`schema.test.ts` derives the worst case); folders can reach it. A write that
+ * What binds a WRITER and never a reader: at most `pins` connections pinned (each once); a key whose JSON text, without its quotes, is at most `key` bytes (this plugin's ids are at most 59 ASCII characters: `pkg/connid`); the whole
+ * document at most `bytes` bytes of JSON text, which is what the host's accessor counts (it refuses at twice that). The first two hold what this build writes far under the third (`schema.test.ts` derives the worst case). A write that
  * does not make the document larger than it was is allowed whatever it was: that is how a person unpins their way out of a document that a limit was passed in.
  */
-export const LIMITS = { pins: 1_024, key: 128, bytes: 256 * 1_024, folders: 32, name: 80, members: 1_024 } as const;
+export const LIMITS = { pins: 1_024, key: 96, bytes: 256 * 1_024 } as const;
 
 export type OrganizationV1 = {
   readonly version: typeof VERSION;
@@ -38,10 +38,6 @@ export type OrganizationV1 = {
   readonly items: readonly unknown[];
   /** The connections pinned: the keys among the items, each once, in the order they were pinned. */
   readonly pins: readonly string[];
-  /** The `folders` member as it was read, item by item (an item this build cannot read is kept as it was, and is unavailable); absent when the document has none. */
-  readonly stored: readonly unknown[] | undefined;
-  /** The folders this build reads, in their order. A second folder of one id is as unavailable as an item that is no folder. */
-  readonly folders: readonly Folder[];
   /** The members of the document that this build has no meaning for (what a later slice adds to version 1): kept as they were read and written back as they were. */
   readonly carried: Readonly<Record<string, unknown>>;
 };
@@ -49,41 +45,8 @@ export type OrganizationV1 = {
 /** An item of `pins` that this build can read: a connection's key as the host gives it, which is text and not empty. */
 const isKey = (item: unknown): item is string => typeof item === 'string' && item !== '';
 
-/** What the host drops from the text it shows (`ui-next/shell/core/fields/text.ts`): control, format (bidirectional overrides, zero width, tags) and private-use characters and lone surrogates; but not ZWNJ and ZWJ, which Persian and emoji sequences are spelled with. */
-const DROPPED = /(?![\u200C\u200D])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
-
-/** Text as the host cleans the text it shows, in one form (NFC): runs of white space are one space, what is dropped is gone, trimmed. */
-export const cleaned = (text: string): string => text.normalize('NFC').replace(/\s+/g, ' ').replace(DROPPED, '').replace(/ {2,}/g, ' ').trim();
-
-/** A folder this build reads: its name as shown, the keys among its members, and the stored object and its members as stored, which a change writes back so that what this build does not know in either is kept. */
-export type Folder = {
-  readonly id: string;
-  readonly name: string;
-  readonly members: ReadonlySet<string>;
-  readonly stored: Readonly<Record<string, unknown>>;
-  readonly held: readonly unknown[];
-};
-
-/** A stored item of `folders` this build can read: an object with an id, a name with text in it and a list of members. */
-function folderOf(item: unknown): Folder | undefined {
-  if (!isObject(item)) {
-    return undefined;
-  }
-
-  const { id, name, members } = item;
-  return typeof id === 'string' && id !== '' && typeof name === 'string' && cleaned(name) !== '' && Array.isArray(members) ? { id, name: cleaned(name), members: new Set(members.filter(isKey)), stored: item, held: members } : undefined;
-}
-
-function make(carried: Readonly<Record<string, unknown>>, items: readonly unknown[], stored?: readonly unknown[]): OrganizationV1 {
-  const folders = new Map<string, Folder>();
-  for (const item of stored ?? []) {
-    const folder = folderOf(item);
-    if (folder !== undefined && !folders.has(folder.id)) {
-      folders.set(folder.id, folder);
-    }
-  }
-
-  return { version: VERSION, items, pins: [...new Set(items.filter(isKey))], stored, folders: [...folders.values()], carried };
+function make(carried: Readonly<Record<string, unknown>>, items: readonly unknown[]): OrganizationV1 {
+  return { version: VERSION, items, pins: [...new Set(items.filter(isKey))], carried };
 }
 
 export const EMPTY: OrganizationV1 = make({}, []);
@@ -136,12 +99,7 @@ export function admit(value: unknown): Admitted {
     return read;
   }
 
-  if (read.kind === 'empty') {
-    return { kind: 'ready', organization: EMPTY };
-  }
-
-  const { folders, ...carried } = read.carried;
-  return folders !== undefined && !Array.isArray(folders) ? { kind: 'unreadable', why: 'malformed' } : { kind: 'ready', organization: make(carried, read.held, folders) };
+  return { kind: 'ready', organization: read.kind === 'empty' ? EMPTY : make(read.carried, read.held) };
 }
 
 /** What the page says when it cannot change what is stored: one sentence for each reason it could not be read. */
@@ -150,31 +108,26 @@ export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
   malformed: 'Your saved organization could not be read, so it is shown empty and cannot be changed.',
 };
 
-/** The JSON that the store holds for an organization: its version, pins and folders as they were read (and changed), and the members of a later slice as they were read. */
-export const documentOf = ({ items, stored, carried }: OrganizationV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, pins: items, ...(stored === undefined ? {} : { folders: stored }) });
+/** The JSON that the store holds for an organization: its version and pins as they were read (and changed), and the members of a later slice as they were read. */
+export const documentOf = ({ items, carried }: OrganizationV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, pins: items });
 
 /** The size of a value as the host's accessor counts it: the bytes of its JSON text. */
 export const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /** What a write says when a limit refuses it: one sentence for each. */
 export const REFUSED = {
-  key: 'That connection cannot be pinned or put in a folder.',
+  key: 'That connection cannot be pinned.',
   pins: `You can pin at most ${LIMITS.pins.toLocaleString('en-US')} connections.`,
   bytes: 'Your saved organization is too large to add to.',
-  folder: 'That folder is not available.',
-  name: `A folder needs a name of 1 to ${LIMITS.name} characters.`,
-  duplicate: 'A folder with that name already exists.',
-  folders: `You can create at most ${LIMITS.folders} folders.`,
-  members: `A folder can hold at most ${LIMITS.members.toLocaleString('en-US')} connections.`,
 } as const;
 
 /** What an operation answers: the organization it makes (`current` itself when there is nothing to change), or the sentence of why it cannot be done. */
 export type Operation = (current: OrganizationV1) => OrganizationV1 | string;
 
-/** A key a writer may write: text that is not empty and, as JSON text without its quotes, at most `LIMITS.key` bytes. */
-const writable = (key: string): boolean => isKey(key) && bytesOf(key) - 2 <= LIMITS.key;
+/** A key a writer may write: text that is not empty and, as JSON text without its quotes, at most `LIMITS.key` bytes (a pin and a folder's member alike). */
+export const writable = (key: string): boolean => isKey(key) && bytesOf(key) - 2 <= LIMITS.key;
 
-/** Pins a connection, after the ones pinned. Pinned already: nothing to change. A key a writer may not write is a sentence. */
+/** Pins a connection, after the ones pinned. Pinned already: nothing to change. A key a writer may not write (empty, or past `LIMITS.key`) is a sentence. */
 export const pin =
   (key: string): Operation =>
   (current) => {
@@ -182,50 +135,17 @@ export const pin =
       return current;
     }
 
-    return writable(key) ? make(current.carried, [...current.items, key], current.stored) : REFUSED.key;
+    return writable(key) ? make(current.carried, [...current.items, key]) : REFUSED.key;
   };
 
 /** Unpins a connection: every copy of its key, and nothing else. Not pinned: nothing to change. */
 export const unpin =
   (key: string): Operation =>
   (current) =>
-    current.pins.includes(key) ? make(current.carried, current.items.filter((item) => item !== key), current.stored) : current;
-
-/** Creates a folder after the others, named as a tag is (`cleaned`) and holding `member` when one is given, in one change. A name another folder has, without regard to case, is refused. */
-export const createFolder =
-  (id: string, name: string, member?: string): Operation =>
-  (current) => {
-    const text = cleaned(name);
-    if (text === '' || text.length > LIMITS.name) {
-      return REFUSED.name;
-    }
-
-    if (current.folders.some((folder) => folder.name.toLowerCase() === text.toLowerCase())) {
-      return REFUSED.duplicate;
-    }
-
-    return member !== undefined && !writable(member) ? REFUSED.key : make(current.carried, current.items, [...(current.stored ?? []), { id, name: text, members: member === undefined ? [] : [member] }]);
-  };
-
-/** Puts a connection in a folder this build reads, after its members, or takes every copy of it out. Already so: nothing to change. */
-export const setMember =
-  (id: string, key: string, member: boolean): Operation =>
-  (current) => {
-    const folder = current.folders.find((candidate) => candidate.id === id);
-    if (folder === undefined) {
-      return REFUSED.folder;
-    }
-
-    if (folder.members.has(key) === member) {
-      return current;
-    }
-
-    const held = member ? [...folder.held, key] : folder.held.filter((item) => item !== key);
-    return member && !writable(key) ? REFUSED.key : make(current.carried, current.items, current.stored?.map((item) => (item === folder.stored ? { ...folder.stored, members: held } : item)));
-  };
+    current.pins.includes(key) ? make(current.carried, current.items.filter((item) => item !== key)) : current;
 
 /** Every operation, by name. `schema.test.ts` makes each one over a document that has members and items this build does not know and holds it to returning them as they were: an operation added later is added here, and so to that test. */
-export const operations = { pin, unpin, createFolder, setMember } as const;
+export const operations = { pin, unpin } as const;
 
 /**
  * Whether a write may be made: the limits bind the WRITER. A write that makes a count or the size pass its limit, and makes it larger than it was, is refused with its sentence. One that leaves each no larger than it was is always
@@ -234,16 +154,6 @@ export const operations = { pin, unpin, createFolder, setMember } as const;
 export function refusal(before: OrganizationV1, after: OrganizationV1): string | undefined {
   if (after.pins.length > LIMITS.pins && after.pins.length > before.pins.length) {
     return REFUSED.pins;
-  }
-
-  if (after.folders.length > LIMITS.folders && after.folders.length > before.folders.length) {
-    return REFUSED.folders;
-  }
-
-  for (const { id, members } of after.folders) {
-    if (members.size > LIMITS.members && members.size > (before.folders.find((folder) => folder.id === id)?.members.size ?? 0)) {
-      return REFUSED.members;
-    }
   }
 
   const size = bytesOf(documentOf(after));

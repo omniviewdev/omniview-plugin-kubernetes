@@ -8,6 +8,7 @@ import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NO
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { homeOrder, rowsOf, summaryOf, type ConnectionRow } from './model';
 import { FolderDialog } from './organization/FolderDialogs';
+import { useFolders } from './organization/folders';
 import { useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
@@ -32,10 +33,10 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const opened = useRecent(plugin);
   const pins = organization?.pins;
   const details = identities?.entries;
-  const folders = organization?.folders;
-  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, folders), [view.connections, pins, opened, details, folders]);
+  const filing = useFolders(plugin);
+  const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);
-  const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities);
+  const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 
@@ -52,6 +53,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
+      {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
       {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
       {view.failed ? (
         <Notice
@@ -83,7 +85,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         </SectionCard>
       )}
       {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
-      {dialog === undefined || organization === undefined ? null : <FolderDialog organization={organization} dialog={dialog} onClose={stopDialog} />}
+      {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
     </Stack>
   );
 }

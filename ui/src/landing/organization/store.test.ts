@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { recordOpen } from './recent';
 import { admit, LIMITS, pin, REFUSED, UNREADABLE, unpin } from './schema';
-import { change, RETRIES, reset, SENTENCES, useOrganization } from './store';
+import { CHANGED, change, RETRIES, reset, SENTENCES, useOrganization } from './store';
 import { diskOf, type Disk } from './testing';
 
 // How an organization is read and written over the host's saved data: the store of the runtime is a stand-in with the host's own rules (one disk, revisions, compare-and-swap, windows told of a write a moment after it).
@@ -258,14 +258,14 @@ describe('change', () => {
     expect(pinsOf(disk.stored())).toEqual(['a']);
   });
 
-  it('resets a document it cannot read by swapping an empty one over the revision the person was shown, and only over it: what another window saved since is never lost', async () => {
+  it('resets a document it cannot read by swapping the empty one it is given over the revision the person was shown, and only over it: what another window saved since is never lost, and a second try on the stale revision is told so', async () => {
     const disk = diskOf({ version: 1, pins: 'broken' });
     const [shown, other] = await twoWindows(disk);
     const { revision } = shown.getSnapshot();
     await other.swap(revision, { version: 1, pins: ['kept'] });
-    expect(await reset(shown, revision)).toBe(SENTENCES.busy);
+    expect(await reset(shown, revision, { version: 1, pins: [] })).toBe(CHANGED);
     expect(disk.stored()).toEqual({ version: 1, pins: ['kept'] });
-    expect(await reset(shown, shown.getSnapshot().revision)).toBeUndefined();
+    expect(await reset(shown, shown.getSnapshot().revision, { version: 1, pins: [] })).toBeUndefined();
     expect(disk.stored()).toEqual({ version: 1, pins: [] });
   });
 });
