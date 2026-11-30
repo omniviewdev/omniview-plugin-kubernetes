@@ -7,12 +7,13 @@ import { isObject } from '../../kinds/object';
 // HOW IT EVOLVES (the rule every slice that adds to it keeps; the README of `ui/src/kinds` says it too):
 //   `organization.v1` is one key for good. `version` counts breaking changes only (retype, rename or re-meaning of a known member, or a new cross-member invariant); a newer version is read-only and never written. Everything else is
 //   additive inside v1: optional members at any depth; readers ignore what they do not know; writers return unknown members unchanged at the depth found (tested by a round-trip over every operation: `operations` below). Known members
-//   never change type or meaning; readers check shape, not limits. A collection item that fails admission is carried opaque and shown unavailable, never dropped. Edits are field-level, idempotent operations on the fresh document; only
-//   `change` may `swap` (`store.ts`). Data of different size or churn gets its own key.
+//   never change type or meaning; readers check shape, not limits. A collection item that fails admission is carried opaque and shown unavailable, never dropped (the one exception: a BOUNDED LOG, `recent.v1`, drops its oldest valid entries
+//   when a write is made; the items that are not entries are still carried). Edits are field-level, idempotent operations on the fresh document; only `changeIn` may `swap` (`store.ts`; `recent.v1` keeps this rule too). Data of different size
+//   or churn gets its own key.
 //
-// WHERE THE REST WILL LIVE (decided, none of it built): the per-connection identities (tags, note, colour, environment) in their OWN key, `identities.v1`: with 1,024 connections and modest tags and notes they measure 286 to 514 KiB,
-// which the cap of this document does not hold. The recent connections in `recent.v1`, the table's columns in `table.v1`, the import's marker in `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after
-// the first pin).
+// WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour, environment) in their OWN key, `identities.v1` (not built): with 1,024 connections and modest tags and notes they measure 286 to 514 KiB, which the cap of this
+// document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns will be in `table.v1`, the import's marker in
+// `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
 //
 // READING is SHAPE, and WRITING is LIMITS. A value that comes out of the store is data of an unknown hand, so its shape is checked before anything draws it: a document of a later version, or one that is not the shape of this version,
 // is never interpreted and never written over (the pages show an empty organization, read-only, with one sentence). Nothing else is refused when it is read: not a count, a length or a size, so that a document that a later build, an
@@ -53,26 +54,44 @@ export const EMPTY: OrganizationV1 = make({}, []);
 /** What admission makes of a stored value: an organization, or the reason it is not read (and so never written over). */
 export type Admitted = { readonly kind: 'ready'; readonly organization: OrganizationV1 } | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
 
+/** What reading the document of one key by its SHAPE says (the rule of this file, for every key of the plugin's saved data): nothing stored, the document (the list under its `member` as it was, and every other member but its version as they were), or why it is not read. */
+export type Read =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'document'; readonly items: readonly unknown[]; readonly carried: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
+
 /**
- * The organization a stored value says, by its SHAPE. Nothing stored (`undefined`) is an empty organization that may be written. An integer version after this one is `newer` whatever else the document says (it is not interpreted).
- * Anything else that is not the shape of this version is `malformed`: no object (a stored `null` too), no version 1, a `pins` that is there and is no list. No limit is read: a count, a length or a size past what a writer may write is read
- * as it is. An item of `pins` that is not a key is kept in `items` and is no pin; a repeated pin is one pin; a member this version does not know is carried.
+ * The document a stored value says, by its SHAPE. Nothing stored (`undefined`) is an empty document that may be written. An integer version after `version` is `newer` whatever else the document says (it is not interpreted). Anything
+ * else that is not the shape of this version is `malformed`: no object (a stored `null` too), no `version`, a list under `member` that is there and is no list. No limit is read: a count, a length or a size past what a writer may write is
+ * read as it is. A member this version does not know is carried.
  */
-export function admit(value: unknown): Admitted {
+export function readDocument(value: unknown, member: string, version: number): Read {
   if (value === undefined) {
-    return { kind: 'ready', organization: EMPTY };
+    return { kind: 'empty' };
   }
 
   if (!isObject(value)) {
     return { kind: 'unreadable', why: 'malformed' };
   }
 
-  const { version, pins = [], ...carried } = value;
-  if (typeof version === 'number' && Number.isInteger(version) && version > VERSION) {
+  const { version: stored, [member]: items = [], ...carried } = value;
+  if (typeof stored === 'number' && Number.isInteger(stored) && stored > version) {
     return { kind: 'unreadable', why: 'newer' };
   }
 
-  return version === VERSION && Array.isArray(pins) ? { kind: 'ready', organization: make(carried, pins) } : { kind: 'unreadable', why: 'malformed' };
+  return stored === version && Array.isArray(items) ? { kind: 'document', items, carried } : { kind: 'unreadable', why: 'malformed' };
+}
+
+/**
+ * The organization a stored value says (`readDocument`). An item of `pins` that is not a key is kept in `items` and is no pin; a repeated pin is one pin.
+ */
+export function admit(value: unknown): Admitted {
+  const read = readDocument(value, 'pins', VERSION);
+  if (read.kind === 'unreadable') {
+    return read;
+  }
+
+  return { kind: 'ready', organization: read.kind === 'empty' ? EMPTY : make(read.carried, read.items) };
 }
 
 /** What the page says when it cannot change what is stored: one sentence for each reason it could not be read. */

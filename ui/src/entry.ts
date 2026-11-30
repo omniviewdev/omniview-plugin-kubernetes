@@ -3,6 +3,7 @@ import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
 import type { ContributionV1 } from './contract/v1';
 import { kindPages, sidebarNodes } from './kinds';
 import { LANDING_PAGE } from './landing/entry';
+import { recorded, recordedEach } from './landing/organization/recent';
 import { landingPages } from './landing/pages';
 import { OVERVIEW_PAGE } from './overview/entry';
 import { overviewPage } from './overview/page';
@@ -19,7 +20,8 @@ import { useSidebarNodes } from './sidebar/useSidebarNodes';
 // sidebar is a static skeleton that draws before any data is read: the Overview, the mock's top level (Nodes, Namespaces) and its groups (Workloads, Config, Network, Storage, Access control), and in them the kinds
 // the plugin lists (`kinds/index.ts`), each with the slot of its count held (`count: null`, which a host that predates the slot refuses by name at admission, so the bundle is never drawn wrong there). `useNodes`
 // fills the counts in (`sidebar/`) once it knows the connection, for the kinds that are on screen only. Each kind's page carries its own definition and its one data hook, and so does the page of one Pod, which has
-// no sidebar entry (it needs an object): the Pods list's name cell links to it. The plugin brings no tool to the bottom panel: the Pod's Logs command opens a session in the host's Logs tool (`pod/logs`), and the
+// no sidebar entry (it needs an object): the Pods list's name cell links to it. Every page of a connection records that the connection was opened while it is on screen and connected (`recorded`: it runs `useRecordOpen` first, `landing/organization/recent.ts`), which is what the
+// landing's Recent filter and Home's order read. The plugin brings no tool to the bottom panel: the Pod's Logs command opens a session in the host's Logs tool (`pod/logs`), and the
 // plugin says how the card of that session reads (where the Pod is).
 export const contributionV1 = {
   plugin: { name: 'Kubernetes', accent: 'blue' },
@@ -33,7 +35,7 @@ export const contributionV1 = {
     useNodes: useSidebarNodes,
     useOutletContext: useSidebarFacts,
   },
-  pages: { [OVERVIEW_PAGE]: overviewPage, ...kindPages(), pod: podPage, ...landingPages },
+  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...landingPages },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
   panel: {

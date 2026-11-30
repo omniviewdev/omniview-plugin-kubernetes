@@ -7,6 +7,7 @@ import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, sidebarNodes } from '../kinds
 import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
+import { diskOf } from '../landing/organization/testing';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
@@ -15,10 +16,18 @@ import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
 // skeleton stays) while it does not know which connection it is for. The reads themselves, what they cost and what they say are `useSidebarCounts.test.tsx`'s; here is what the host is handed.
+const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined }));
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('./testing');
-  return { ...actual, ...fakes };
+  return {
+    ...actual,
+    ...fakes,
+    // The saved data the landing's navigator reads (`organization.v1` and `recent.v1`): none is a host that predates `pluginData`.
+    get pluginData() {
+      return saved.data === undefined && saved.recent === undefined ? undefined : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : saved.data);
+    },
+  };
 });
 
 const GROUPS = SIDEBAR_GROUPS.map((group) => group.id);
@@ -41,6 +50,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_000_000);
   fake.reset(KINDS);
+  saved.data = undefined;
+  saved.recent = undefined;
 });
 
 afterEach(() => {
@@ -328,5 +339,81 @@ describe('useSidebarNodes: on a page of the landing', () => {
     const chosen = { state: 'attention', platform: 'EKS,kind' };
     rerender(context([], undefined, 'kubernetes', 'connections', chosen, host.connections));
     expect(result.current?.slice(1, 4).map((node) => node.params)).toEqual([{ platform: 'EKS,kind' }, { state: 'connected', platform: 'EKS,kind' }, chosen]);
+  });
+
+  it('has Recent and Pinned after All connections, in the mock\'s order, each with how many connections it holds, only while it holds one or the page is at it; each opens the page with its scope and keeps the facets', async () => {
+    const host = hostOf(viewOf(...MIX));
+    const ids = (nodes: readonly SidebarNodeV1[] | undefined) => (nodes ?? []).map((node) => node.id);
+    const WITHOUT = ['landing', 'connections-all', 'connections-connected', 'connections-attention', 'connection-list'];
+    expect(ids(mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections)).result.current)).toEqual(WITHOUT);
+    cleanup();
+
+    saved.data = diskOf({ version: 1, pins: ['beta', 'away'] }).window();
+    saved.recent = diskOf({ version: 1, entries: [{ key: 'gamma', at: 20 }, { key: 'alpha', at: 10 }, { key: 'away', at: 30 }] }).window();
+    const { result, rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    // Nothing is held until the saved data has been read: the entries are not drawn before it.
+    expect(ids(result.current)).toEqual(WITHOUT);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const nodes = result.current ?? [];
+    expect(nodes.map((node) => [node.id, node.label, node.icon, node.count, node.params])).toEqual([
+      ['landing', 'Kubernetes', 'boxes', undefined, undefined],
+      ['connections-all', 'All connections', 'server', 3, {}],
+      ['connections-recent', 'Recent', 'history', 2, { state: 'recent' }],
+      ['connections-pinned', 'Pinned', 'pin', 1, { state: 'pinned' }],
+      ['connections-connected', 'Connected', 'plug', 1, { state: 'connected' }],
+      ['connections-attention', 'Needs attention', 'triangle-alert', 1, { state: 'attention' }],
+      ['connection-list', 'Connections', 'server', 3, undefined],
+    ]);
+    expect(nodes.filter((node) => node.params !== undefined).every((node) => node.page === 'connections')).toBe(true);
+
+    // The page is at Pinned with a platform chosen: every entry keeps the platform, and the one for its scope has the route's very parameters.
+    const chosen = { state: 'pinned', platform: 'EKS' };
+    rerender(context([], undefined, 'kubernetes', 'connections', chosen, host.connections));
+    expect(result.current?.filter((node) => node.params !== undefined).map((node) => node.params)).toEqual([
+      { platform: 'EKS' },
+      { state: 'recent', platform: 'EKS' },
+      chosen,
+      { state: 'connected', platform: 'EKS' },
+      { state: 'attention', platform: 'EKS' },
+    ]);
+
+    // A scope that holds nothing has no entry, unless the page is at it: then it is there with its count, and the other, which the page is not at, is not.
+    cleanup();
+    saved.data = diskOf().window();
+    saved.recent = diskOf().window();
+    const empty = mount(context([], undefined, 'kubernetes', 'connections', { state: 'recent' }, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(empty.result.current?.map((node) => [node.id, node.count])).toEqual([
+      ['landing', undefined],
+      ['connections-all', 3],
+      ['connections-recent', 0],
+      ['connections-connected', 1],
+      ['connections-attention', 1],
+      ['connection-list', 3],
+    ]);
+  });
+
+  it('reads what the person pinned and opened for the navigator only: a page of a connection subscribes to neither, so that a pin or an open made in another window draws nothing there, and the landing subscribes to each once', async () => {
+    const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
+    const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();
+    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe')];
+    saved.data = organization;
+    saved.recent = recent;
+
+    const { rerender } = mount(context(['workloads']));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+
+    rerender(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
   });
 });

@@ -3,6 +3,7 @@ import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1'
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { recordOpen } from './recent';
 import { admit, LIMITS, pin, REFUSED, UNREADABLE, unpin } from './schema';
 import { change, RETRIES, SENTENCES, useOrganization } from './store';
 import { diskOf, type Disk } from './testing';
@@ -245,6 +246,16 @@ describe('change', () => {
       .filter(([file, text]) => !/\.test\.|\/testing\.ts$/.test(file) && /\.swap\(/.test(text))
       .map(([file]) => file);
     expect(writers).toEqual(['./store.ts']);
+  });
+
+  it('keeps one line of changes for each store: a write of another key that never answers does not hold a pin back', async () => {
+    const stuck: PluginData = { subscribe: () => () => undefined, getSnapshot: () => ({ phase: 'ready', value: undefined, revision: '' }), refresh: () => Promise.resolve(), swap: () => new Promise(() => undefined) };
+    void recordOpen(stuck, 'north', 1);
+    const disk = diskOf();
+    const [window] = await twoWindows(disk);
+
+    expect(await change(window, pin('a'))).toBeUndefined();
+    expect(pinsOf(disk.stored())).toEqual(['a']);
   });
 });
 

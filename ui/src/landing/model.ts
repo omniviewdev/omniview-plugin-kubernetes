@@ -29,13 +29,18 @@ export type ConnectionRow = {
   readonly region: string | undefined;
   /** The person pinned it (`organization/`): the pin glyph is drawn beside its name, and the home page lists it before the rest. */
   readonly pinned: boolean;
+  /** When the person last opened it (`organization/recent.ts`: recorded when a page of it was on screen while it was connected): milliseconds since the epoch. Absent: not as far as this plugin knows. */
+  readonly opened: number | undefined;
 };
 
+/** What no connection has been opened: the default of `rowsOf`, the same map every time. */
+const NEVER: ReadonlyMap<string, number> = new Map();
+
 /**
- * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster and whether the person pinned it (`pins`: their keys. A pin that no
- * connection has, a kubeconfig that is away, is kept in what is saved and has no row).
+ * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys) and when they
+ * last opened it (`opened`: by key). A pin or an open of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
-export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = []): readonly ConnectionRow[] {
+export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
@@ -51,18 +56,22 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       platform,
       region,
       pinned: pinned.has(connection.key),
+      opened: opened.get(connection.key),
     };
   });
 }
 
 /**
- * The home page's order (the mock's `homeOrder`): the pinned connections first, in the order they were pinned, then the rest in the order they were given (the host's: by name, then key). Only the home page has it: the page of all the
- * connections keeps its own order, by name. Each connection is there once; a pin that no connection has is left out here and kept in what is saved.
+ * The home page's order (the mock's `homeOrder`): the pinned connections first, in the order they were pinned, then the ones opened lately, the most recent first, then the rest in the order they were given (the host's: by name, then
+ * key). Each connection is there once, a pinned one under the pinned; a pin that no connection has is left out here and kept in what is saved. Only the home page has this order: the page of all the connections keeps its own, by name.
  */
-export function pinnedFirst(rows: readonly ConnectionRow[], pins: readonly string[]): readonly ConnectionRow[] {
+export function homeOrder(rows: readonly ConnectionRow[], pins: readonly string[]): readonly ConnectionRow[] {
   const byKey = new Map(rows.map((row) => [row.key, row]));
-  const first = new Set(pins.flatMap((key) => byKey.get(key) ?? []));
-  return first.size === 0 ? rows : [...first, ...rows.filter((row) => !first.has(row))];
+  const pinned = new Set(pins.flatMap((key) => byKey.get(key) ?? []));
+  const others = rows.filter((row) => !pinned.has(row));
+  // The sort is stable: connections opened at the same moment stay in the host's order.
+  const recent = others.flatMap((row) => (row.opened === undefined ? [] : [{ row, at: row.opened }])).sort((a, b) => b.at - a.at);
+  return [...pinned, ...recent.map(({ row }) => row), ...others.filter((row) => row.opened === undefined)];
 }
 
 /** The line under a connection's name: why its last start failed, when it did, else what the plugin says of it. */
@@ -86,18 +95,37 @@ export function summaryOf(rows: readonly Pick<ConnectionRow, 'state'>[]): readon
   ];
 }
 
-/** The two states of the strip of quick filters, after All. */
-export type Scope = 'connected' | 'attention';
+/** The states of the strip of quick filters, after All: two by where a connection stands, two by what the person did with it. */
+export type Scope = 'connected' | 'attention' | 'pinned' | 'recent';
+
+/** Every scope, in the order the strip draws them (the mock's `renderConnections`). */
+export const SCOPES: readonly Scope[] = ['connected', 'attention', 'pinned', 'recent'];
 
 /** A connection needs attention when its start failed: it needs a sign-in, it is refused, its certificate is not trusted, it does not answer or it did not start. One that is stopped, or starting, is not a problem. */
 export const needsAttention = (state: ConnectionStateV1): boolean => state === 'unauthorized' || state === 'forbidden' || state === 'certificate' || state === 'unreachable' || state === 'failed';
 
-/** Whether a state is one a filter holds. No filter, which is All, holds every state. */
-const inScope = (state: ConnectionStateV1, scope: Scope | null): boolean => scope === null || (scope === 'connected' ? state === 'connected' : needsAttention(state));
+type Standing = Pick<ConnectionRow, 'state' | 'pinned' | 'opened'>;
+
+/** Whether a row is one a filter holds. No filter, which is All, holds every row. */
+function inScope({ state, pinned, opened }: Standing, scope: Scope | null): boolean {
+  switch (scope) {
+    case null:
+      return true;
+    case 'connected':
+      return state === 'connected';
+    case 'attention':
+      return needsAttention(state);
+    case 'pinned':
+      return pinned;
+    case 'recent':
+      return opened !== undefined;
+  }
+}
 
 /** How many of the rows each filter holds. The counts are of every row, whatever is searched for: the strip says how the connections stand, and the footer says how many of them the search leaves. */
-export function scopeCounts(rows: readonly Pick<ConnectionRow, 'state'>[]): Readonly<Record<Scope, number>> {
-  return { connected: rows.filter((row) => row.state === 'connected').length, attention: rows.filter((row) => needsAttention(row.state)).length };
+export function scopeCounts(rows: readonly Standing[]): Readonly<Record<Scope, number>> {
+  const count = (scope: Scope): number => rows.filter((row) => inScope(row, scope)).length;
+  return { connected: count('connected'), attention: count('attention'), pinned: count('pinned'), recent: count('recent') };
 }
 
 /** What narrows the rows besides the search: the state filter, and the values of the facets (a connection is left when its fact is one of the values of each facet that has any). No filter is All. */
@@ -118,7 +146,7 @@ export function narrowed(rows: readonly ConnectionRow[], { scope, platform, regi
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
   return rows.filter((row) => {
     const said = [row.name, row.description, row.reason].join('\n').toLowerCase();
-    return inScope(row.state, scope) && among(platform, row.platform) && among(region, row.region) && words.every((word) => said.includes(word));
+    return inScope(row, scope) && among(platform, row.platform) && among(region, row.region) && words.every((word) => said.includes(word));
   });
 }
 

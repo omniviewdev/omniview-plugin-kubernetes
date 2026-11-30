@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { ConnectionStateV1 } from '../contract/v1';
 
-import { allowedOf, narrowed, primaryOf, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
-import { WORDS } from './testing';
+import { allowedOf, homeOrder, narrowed, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
+import { connectionOf, WORDS } from './testing';
 
 // What the landing's pages say of the connections, as data: how they stand, which action each is offered, what the menu allows, and what a filter, the facets and a search leave. The pages draw these answers
 // (`pages.test.tsx`).
@@ -19,6 +19,8 @@ const row = (key: string, state: ConnectionStateV1, over: Partial<ConnectionRow>
   busy: undefined,
   platform: undefined,
   region: undefined,
+  pinned: false,
+  opened: undefined,
   ...over,
 });
 
@@ -88,7 +90,7 @@ describe('the connections a filter, the facets and a search leave', () => {
   const keys = (narrowing: Narrowing, query = '') => narrowed(rows, narrowing, query).map((kept) => kept.key);
 
   it('counts Connected and Needs attention among all of them, whatever is searched for (a connection that is stopped or starting needs no attention), and keeps what a filter, a value of a facet and a plain search leave in order: every word of the search, in any case, over the name, the plugin\'s text and why a start failed', () => {
-    expect(scopeCounts(rows)).toEqual({ connected: 1, attention: 2 });
+    expect(scopeCounts(rows)).toEqual({ connected: 1, attention: 2, pinned: 0, recent: 0 });
     expect(keys(all)).toEqual(['north', 'south', 'east', 'west', 'lab']);
     expect(keys({ ...all, scope: 'connected' })).toEqual(['north']);
     expect(keys({ ...all, scope: 'attention' })).toEqual(['south', 'east']);
@@ -104,5 +106,39 @@ describe('the connections a filter, the facets and a search leave', () => {
     expect(keys({ ...all, platform: ['EKS'], region: ['us-east-2'] })).toEqual(['south']);
     expect(keys({ ...all, scope: 'attention', platform: ['EKS'] })).toEqual(['south']);
     expect(keys({ ...all, region: ['us-east-1', 'us-east-2'] }, 'sign in')).toEqual(['south']);
+  });
+});
+
+describe('what the person pinned and opened lately', () => {
+  const rows = [
+    row('alpha', 'disconnected'),
+    row('bravo', 'connected', { opened: 100 }),
+    row('charlie', 'disconnected', { pinned: true }),
+    row('delta', 'connected', { pinned: true, opened: 300 }),
+    row('echo', 'unreachable', { opened: 200 }),
+    row('foxtrot', 'disconnected', { opened: 200 }),
+  ];
+  const all: Narrowing = { scope: null, platform: [], region: [] };
+
+  it('says the home page\'s order as the mock does: the pinned first in the order they were pinned, then the ones opened lately, the most recent first (the same moment stays in the host\'s order), then the rest by name; a connection that is pinned AND recent is there once, under the pinned; a pin that no connection has is left out', () => {
+    expect(homeOrder(rows, ['delta', 'charlie']).map((entry) => entry.key)).toEqual(['delta', 'charlie', 'echo', 'foxtrot', 'bravo', 'alpha']);
+    expect(homeOrder(rows, ['charlie', 'delta', 'away']).map((entry) => entry.key)).toEqual(['charlie', 'delta', 'echo', 'foxtrot', 'bravo', 'alpha']);
+    // No pin: the recent lead; nothing pinned or opened: the host's order as it was given.
+    expect(homeOrder(rows, []).map((entry) => entry.key)).toEqual(['delta', 'echo', 'foxtrot', 'bravo', 'alpha', 'charlie']);
+    expect(homeOrder(rows.map((entry) => ({ ...entry, pinned: false, opened: undefined })), []).map((entry) => entry.key)).toEqual(rows.map((entry) => entry.key));
+  });
+
+  it('makes the rows from the pins and the times: a connection is pinned when its key is, and was opened when it has a time; what no connection has is no row', () => {
+    const made = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected')], ['bravo', 'away'], new Map([['alpha', 5], ['away', 9]]));
+    expect(made.map(({ key, pinned, opened }) => [key, pinned, opened])).toEqual([['alpha', false, 5], ['bravo', true, undefined]]);
+    expect(rowsOf([connectionOf('alpha', 'connected')]).map(({ pinned, opened }) => [pinned, opened])).toEqual([[false, undefined]]);
+  });
+
+  it('counts them among all the connections, and leaves the pinned and the recent as filters, together with the facets and a search', () => {
+    expect(SCOPES).toEqual(['connected', 'attention', 'pinned', 'recent']);
+    expect(scopeCounts(rows)).toEqual({ connected: 2, attention: 1, pinned: 2, recent: 4 });
+    expect(narrowed(rows, { ...all, scope: 'pinned' }, '').map((entry) => entry.key)).toEqual(['charlie', 'delta']);
+    expect(narrowed(rows, { ...all, scope: 'recent' }, '').map((entry) => entry.key)).toEqual(['bravo', 'delta', 'echo', 'foxtrot']);
+    expect(narrowed(rows, { ...all, scope: 'recent' }, 'o').map((entry) => entry.key)).toEqual(['bravo', 'echo', 'foxtrot']);
   });
 });
