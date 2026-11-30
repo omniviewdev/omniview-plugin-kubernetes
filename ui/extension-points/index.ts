@@ -116,13 +116,22 @@ export const serviceTabs = definePoint(
   { label: 'Service detail tabs', placement: 'detail-tab' },
 );
 
-/** Kubernetes' ordinary resource sidebar. The mount stays in its owner's workspace and discloses no connection or resource data. */
+/**
+ * Kubernetes' ordinary resource sidebar: the Extensions group after the plugin's own entries. The mount stays in its owner's workspace and discloses no resource data. Its facts are about the CONNECTION the sidebar is for: what the cluster serves
+ * (`clusterCapabilities`), so that an entry can be listed only for a cluster that has what it needs (`when: [{ field: 'clusterCapabilities', includes: 'argo' }]`). **Three states, as the host holds them:** the facts are KNOWN once the plugin has said them (an entry
+ * with a condition is listed or not by them), NOT KNOWN YET while the connection's facts are on their way, are the last ones read and not known to still hold, or cannot be read (the host keeps what it last knew, lists no entry with a condition before the first answer, and
+ * never takes unknown for true), and the facts of another connection are never carried over. An entry with no condition is listed whatever is known. A new name of `clusterCapabilityNames` is a new VALUE of the fact, not another fact.
+ */
 export const sidebarTools = definePoint(
   'kubernetes',
   'sidebar-tools',
   defineProtocol('kubernetes/sidebar-view@1', {
     kind: 'view',
-    fields: {},
+    fields: {
+      /** What the connection's cluster serves: the notable API groups it has installed and answering, by short name, sorted (the names of `clusterCapabilityNames`): the same fact as the `clusterCapabilities` of the object points. `[]` when it serves none of them. Absent when the plugin has not said it. */
+      clusterCapabilities: 'list',
+    },
+    optional: ['clusterCapabilities'],
   }),
   { label: 'Extensions', placement: 'sidebar' },
 );

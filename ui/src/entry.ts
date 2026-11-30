@@ -9,6 +9,7 @@ import { overviewPage } from './overview/page';
 import { podPage } from './pod';
 import { podLogsCard } from './pod/logs/card';
 import { usePodTerminalMenu } from './pod/terminal/menu';
+import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
 // The bundle's one export: what this plugin contributes to the new shell (contribution contract, version 1). The host loads `assets/entry.js`, reads this
@@ -30,6 +31,7 @@ export const contributionV1 = {
     pluginScope: { title: 'Connections', label: 'Kubernetes connections' },
     nodes: sidebarNodes(),
     useNodes: useSidebarNodes,
+    useOutletContext: useSidebarFacts,
   },
   pages: { [OVERVIEW_PAGE]: overviewPage, ...kindPages(), pod: podPage, ...landingPages },
   home: OVERVIEW_PAGE,

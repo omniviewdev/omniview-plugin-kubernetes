@@ -57,9 +57,10 @@ const POD_FACTS = {
 };
 const POD_REQUIRED = ['name', 'namespace', 'uid'];
 
-// What the two points of K1 that are not an object's tabs publish: the contract that the contributors built against package 1.0.0 (a sidebar tool, a terminal item) are bound to. It stays as it is under `@1`.
+// What the two points of K1 that are not an object's tabs publish. The terminal point's facts are the contract that the contributors built against package 1.0.0 are bound to and stay as they are under `@1`; the sidebar point's are the connection's (K2b-2, the
+// package is not published): what its cluster serves, absent when the plugin has not said it.
 const K1_POINTS = [
-  ['sidebar-tools', {}, []],
+  ['sidebar-tools', { clusterCapabilities: 'list' }, ['clusterCapabilities']],
   ['terminal-actions', { kind: 'string', managedBy: 'string' }, ['managedBy']],
 ];
 

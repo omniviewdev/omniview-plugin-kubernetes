@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ShellTreeNode } from './contract/shell';
 import type { SidebarNodeV1 } from './contract/v1';
 import * as entry from './entry';
+import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
 // What the host checks before it builds anything from the bundle (`admit.ts` in omniviewdev/omniview): the export is `contributionV1`, `home` names a
@@ -222,6 +223,8 @@ describe('the contribution', () => {
     expect(contributionV1.sidebar.title).toBe('Resources');
     expect(contributionV1.sidebar.pluginScope).toEqual({ title: 'Connections', label: 'Kubernetes connections' });
     expect(contributionV1.sidebar.useNodes).toBe(useSidebarNodes);
+    // The facts of the extension point of the sidebar's Extensions group (`kubernetes/sidebar-tools`): what the connection serves, so that a contributor's entry can be listed only for a cluster that has what it needs.
+    expect(contributionV1.sidebar.useOutletContext).toBe(useSidebarFacts);
   });
 
   // The palette (C1d, C1e): the plugin registers NO palette provider. Its kinds are rows of the host's own Go to, found by the `keywords` of its sidebar entries (`kinds/index.ts`); resource search is a later
