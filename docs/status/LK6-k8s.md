@@ -32,7 +32,7 @@ Host: `bin/Omniview-server` of `lk-host` via `scripts/ui-next-pods/host.sh`, pri
 
 Audit: no HTTP 4xx or 5xx, no page error; the only console lines are the Wails browser banner and, in Chromium, `/wails/custom.js net::ERR_ABORTED` at page loads (as LK1 to LK5); in WebKit the POSTs to `/wails/runtime` that its reloads cancel.
 
-Showcase screenshots (`~/Notes/omniview/landing-shots/`, 1440×900, both engines, two clusters connected): `2026-11-30_LK6_<what>-<engine>.png` for `home-navigator-folders-with-colors-and-icons`, `connections-folder-open-overflow-edit-and-delete`, `edit-folder-sheet-with-an-unavailable-member`, `edit-folder-sheet-members-picker`, `edit-folder-sheet-renamed-recolored-new-icon`, `connections-folder-after-edit-chip-and-navigator-follow`, `second-page-follows-the-edit`, `delete-folder-question-connections-are-kept` and `connections-all-after-the-folder-is-deleted`.
+Showcase screenshots (`~/Notes/omniview/landing-shots/`, 1440×900, both engines, two clusters connected): `2026-11-30_LK6_<what>-<engine>.png` for `home-navigator-folders-with-colors-and-icons`, `connections-folder-open-overflow-edit-and-delete`, `edit-folder-sheet-with-an-unavailable-member`, `edit-folder-sheet-members-picker`, `edit-folder-sheet-renamed-recolored-new-icon`, `edit-folder-sheet-duplicate-name-refused`, `connections-folder-after-edit-chip-and-navigator-follow`, `second-page-follows-the-edit`, `delete-folder-question-connections-are-kept` and `connections-all-after-the-folder-is-deleted`.
 
 ## Observations (not fixed)
 
