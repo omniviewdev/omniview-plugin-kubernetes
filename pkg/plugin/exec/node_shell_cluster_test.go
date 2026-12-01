@@ -129,7 +129,7 @@ func (c *clusterProof) identity(verbs ...string) *rest.Config {
 func (c *clusterProof) namespaces(names ...string) {
 	for _, name := range names {
 		c.kubectl("create", "namespace", name)
-		c.t.Cleanup(func() { c.kubectl("delete", "namespace", name, "--wait=false") })
+		c.t.Cleanup(func() { c.kubectl("delete", "namespace", name, "--wait=true") }) // the next test creates it again
 	}
 }
 
@@ -254,6 +254,23 @@ func TestNodeShellFailuresOnACluster(t *testing.T) {
 		assert.Equal(t, "pod/"+pod, c.kubectl("get", "pod", pod, "-n", "omniview-shell", "-o", "name"), "the Pod is left")
 		c.kubectl("delete", "pod", pod, "-n", "omniview-shell", "--grace-period=0", "--force")
 		assert.Empty(t, c.pods("omniview-shell"))
+	})
+
+	// A shell that works and loses its Pod is no start that failed: the stream's error ends it, and no label is told.
+	t.Run("killed mid-shell", func(t *testing.T) {
+		require.NoError(t, c.provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage, nodeShellNamespaceID: "omniview-shell"}))
+		c.as = c.admin
+		c.open("killed", c.node)
+		c.input <- exec.StreamInput{SessionID: "killed", Data: []byte("echo it-works\n")}
+		require.Eventually(t, func() bool { return strings.Contains(c.shown("killed"), "it-works\r\n") }, 60*time.Second, 100*time.Millisecond, c.shown("killed"))
+		c.kubectl("delete", c.kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "-n", "omniview-shell", "--grace-period=0", "--force")
+		require.Eventually(t, func() bool { return c.ended("killed") }, 30*time.Second, 100*time.Millisecond)
+		assert.NotContains(t, c.shown("killed"), "Did not start")
+		var errored bool
+		for _, out := range c.output.Outputs() {
+			errored = errored || out.SessionID == "killed" && out.Signal == exec.StreamSignalError
+		}
+		assert.True(t, errored, "the stream's error ends the shell as an error")
 	})
 }
 

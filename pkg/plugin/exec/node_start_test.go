@@ -48,13 +48,18 @@ func waiting(reason string) corev1.ContainerStatus {
 // told runs a start with a terminal that is a pipe, and returns the lines the terminal was shown and what the start returned.
 func told(t *testing.T, native *clients.ClientSet, closed bool) (lines []string, result error) {
 	t.Helper()
+	return toldOn(t, t.Context(), native, closed)
+}
+
+func toldOn(t *testing.T, ctx context.Context, native *clients.ClientSet, closed bool) (lines []string, result error) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 	if closed {
 		require.NoError(t, w.Close())
 	}
-	pc := &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, nil)}
-	result = runNodeShell(t.Context(), pc, native, "worker-1", w, attachedTab(), func() {})
+	pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
+	result = runNodeShell(ctx, pc, native, "worker-1", w, attachedTab(), func() {})
 	_ = w.Close()
 	shown, err := io.ReadAll(r)
 	require.NoError(t, err)
@@ -100,6 +105,7 @@ func TestPodStartReadsTheStatusOfThePod(t *testing.T) {
 		"127 of another way": {corev1.PodFailed, []corev1.ContainerStatus{ended(127, `exec: "nsenter": executable file not found in $PATH`)}, "Did not start · img"},
 		"start error":        {corev1.PodFailed, []corev1.ContainerStatus{ended(128, "failed to create containerd task")}, "Did not start · img"},
 		"exited":             {corev1.PodSucceeded, []corev1.ContainerStatus{ended(0, "")}, "Did not start · img"},
+		"ended before phase": {corev1.PodRunning, []corev1.ContainerStatus{ended(1, "")}, "Did not start · img"},
 		"evicted":            {corev1.PodFailed, nil, "Did not start · img"},
 		"running":            {corev1.PodRunning, []corev1.ContainerStatus{running}, ""},
 	} {
@@ -119,18 +125,26 @@ func TestAStartThatCannotRunIsToldAtOnce(t *testing.T) {
 		want   string
 		made   []string
 	}{
-		"no such node":   {nil, corev1.PodStatus{}, "No such node · worker-1", nil},
-		"node not ready": {workerNode(corev1.ConditionUnknown), corev1.PodStatus{}, "Node not ready · worker-1", nil},
-		"image":          {ready, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{waiting("ErrImagePull")}}, "Image not pulled · busybox:1.37.0", []string{"create kube-system", "delete kube-system"}},
-		"no bash":        {ready, corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{ended(127, nsenterNoBash)}}, "No /bin/bash on node", []string{"create kube-system", "delete kube-system"}},
+		"no such node":        {nil, corev1.PodStatus{}, "No such node · worker-1", nil},
+		"node not ready":      {workerNode(corev1.ConditionUnknown), corev1.PodStatus{}, "Node not ready · worker-1", nil},
+		"node never reported": {&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}, corev1.PodStatus{}, "Node not ready · worker-1", nil},
+		"image":               {ready, corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{waiting("ErrImagePull")}}, "Image not pulled · busybox:1.37.0", []string{"create kube-system", "delete kube-system"}},
+		"no bash":             {ready, corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{ended(127, nsenterNoBash)}}, "No /bin/bash on node", []string{"create kube-system", "delete kube-system"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kube := fake.NewSimpleClientset()
 			if tc.node != nil {
 				require.NoError(t, kube.Tracker().Add(tc.node))
 			}
+			var live bool
+			reads := 0
 			kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
-				return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: action.(clienttesting.GetAction).GetName()}, Status: tc.status}, nil
+				if reads++; reads == 1 { // a read that fails does not end the wait
+					return true, nil, apierrors.NewInternalError(errors.New("a read that fails once"))
+				}
+				name := action.(clienttesting.GetAction).GetName()
+				_, live = liveShells.Load(name)
+				return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: tc.status}, nil
 			})
 			began := time.Now()
 			lines, err := told(t, &clients.ClientSet{KubeClient: kube}, false)
@@ -139,6 +153,8 @@ func TestAStartThatCannotRunIsToldAtOnce(t *testing.T) {
 			assert.Regexp(t, "^omniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0$", lines[0])
 			assert.Equal(t, tc.want, lines[1])
 			assert.Equal(t, tc.made, changes(kube))
+			assert.Equal(t, tc.made != nil, live, "the Pod is the process's own while it is waited for")
+			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is live after its shell has ended", name); return true })
 			assert.Less(t, time.Since(began), 5*time.Second)
 		})
 	}
@@ -165,16 +181,17 @@ func TestANodeThatCannotBeReadIsNotARefusal(t *testing.T) {
 	assert.Equal(t, []string{"create kube-system", "delete kube-system"}, changes(kube))
 }
 
-// The host attaches before the tab's first resize: nothing is done before it, though the handler has returned, and a caller that sends no size is not waited for long.
+// The host attaches before the tab's first resize: nothing is done before it, though the handler has returned; a caller that sends no size is not waited for long,
+// and a tab that closes while the start waits ends it with nothing done.
 func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 	was := attachGrace
 	t.Cleanup(func() { attachGrace = was })
-	for _, sends := range []bool{true, false} {
+	for _, mode := range []string{"sends a size", "sends none", "is closed"} {
 		kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
 		tab, started, done := make(chan exec.SessionResizeInput), make(chan int), make(chan struct{})
 		ctx, cancel := context.WithCancel(t.Context())
 		attachGrace = time.Hour
-		if !sends {
+		if mode == "sends none" {
 			attachGrace = 100 * time.Millisecond
 		}
 		pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
@@ -182,12 +199,27 @@ func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 			defer close(done)
 			_ = runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: kube}, "worker-1", nil, tab, func() { started <- len(kube.Actions()) })
 		}()
-		require.Zero(t, <-started, "the handler returns before anything is done")
-		if sends {
+		select {
+		case actions := <-started:
+			require.Zero(t, actions, "the handler returns before anything is done")
+		case <-time.After(2 * time.Second):
+			t.Fatal("the handler did not return")
+		}
+		switch mode {
+		case "sends a size":
 			require.Never(t, func() bool { return len(kube.Actions()) > 0 }, 200*time.Millisecond, 10*time.Millisecond, "work began before the host attached")
 			tab <- exec.SessionResizeInput{Rows: 24, Cols: 80}
+		case "is closed":
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("a start that was closed went on")
+			}
+			assert.Empty(t, kube.Actions())
+			continue
 		}
-		require.Eventually(t, func() bool { return len(kube.Actions()) > 0 }, 2*time.Second, 10*time.Millisecond, "sends %v", sends)
+		require.Eventually(t, func() bool { return len(kube.Actions()) > 0 }, 2*time.Second, 10*time.Millisecond, mode)
 		cancel()
 		<-done
 	}
@@ -261,29 +293,35 @@ func TestTheSweepTakesAPodThatOutlivedItsDeadlineWhateverItsPhase(t *testing.T) 
 	assert.ElementsMatch(t, []string{"ours", "another-window", "inside-the-margin", "unlabelled"}, kept)
 }
 
-// A Pod that could not be deleted is told in the terminal while it is open, and by the end of the session when it is closed.
+// A Pod that could not be deleted is told in the terminal while it is open, and by the end of the session when it is closed. One that is already gone is not left.
 func TestAFailedCleanupIsTold(t *testing.T) {
-	for _, closed := range []bool{false, true} {
+	forbidden, gone := apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("secret server words")), apierrors.NewNotFound(corev1.Resource("pods"), "p")
+	for _, tc := range []struct {
+		closed bool
+		err    error
+	}{{false, forbidden}, {true, forbidden}, {false, gone}, {true, gone}} {
 		kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
 		kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: action.(clienttesting.GetAction).GetName()}, Status: corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{ended(127, nsenterNoBash)}}}, nil
 		})
-		kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
-			return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("secret server words"))
-		})
-		lines, err := told(t, &clients.ClientSet{KubeClient: kube}, closed)
+		kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.err })
+		lines, err := told(t, &clients.ClientSet{KubeClient: kube}, tc.closed)
 		const left = `^Pod left running · omniview-node-shell-[0-9a-f]{8} · kube-system$`
-		if closed {
+		switch {
+		case tc.err == gone:
+			require.NoError(t, err)
+			assert.LessOrEqual(t, len(lines), 2)
+		case tc.closed:
 			var end *exec.ExecError
 			require.ErrorAs(t, err, &end)
 			assert.Regexp(t, left, end.Error())
 			assert.Equal(t, "Pod left running", end.Title)
-			continue
+		default:
+			require.NoError(t, err)
+			require.Len(t, lines, 3)
+			assert.Equal(t, "No /bin/bash on node", lines[1])
+			assert.Regexp(t, left, lines[2])
+			assert.NotContains(t, strings.Join(lines, "\n"), "secret server words")
 		}
-		require.NoError(t, err)
-		require.Len(t, lines, 3)
-		assert.Equal(t, "No /bin/bash on node", lines[1])
-		assert.Regexp(t, left, lines[2])
-		assert.NotContains(t, strings.Join(lines, "\n"), "secret server words")
 	}
 }

@@ -174,7 +174,7 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 			log.Warnw(baseCtx, "node debug pod cleanup failed; pod may remain",
 				append([]any{"resource_id", debugPodName}, class.LogFields()...)...)
 			left := "Pod left running · " + debugPodName + " · " + namespace
-			if tell(left) != nil && result == nil { // the terminal is closed: the end of the session tells it
+			if tell(left) != nil { // the terminal is closed: the end of the session tells it
 				result = &exec.ExecError{Err: errors.New(left), Title: "Pod left running", Message: left}
 			}
 		}

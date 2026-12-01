@@ -51,7 +51,7 @@ func podStart(pod *corev1.Pod, image string) (label string, running *corev1.Cont
 			running = &c
 		}
 	}
-	if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+	if pod.Status.Phase == corev1.PodFailed { // an eviction or a deadline leaves no container that ended
 		return "Did not start · " + image, nil
 	}
 	return "", running

@@ -190,13 +190,14 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 // Pod behind. One that the server refused stored nothing, and its name may be another's.
 func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefused(t *testing.T) {
 	for name, tc := range map[string]struct {
-		err  error
-		left int
+		err   error
+		left  int
+		label string
 	}{
-		"canceled":       {context.Canceled, 0},
-		"timed out":      {apierrors.NewTimeoutError("too slow", 1), 0},
-		"forbidden":      {apierrors.NewForbidden(corev1.Resource("pods"), "x", errors.New("no")), 1},
-		"already exists": {apierrors.NewAlreadyExists(corev1.Resource("pods"), "x"), 1},
+		"canceled":       {context.Canceled, 0, "Did not start · busybox:1.37.0"},
+		"timed out":      {apierrors.NewTimeoutError("too slow", 1), 0, "Did not start · busybox:1.37.0"},
+		"forbidden":      {apierrors.NewForbidden(corev1.Resource("pods"), "x", errors.New("no")), 1, "Blocked by policy · kube-system"},
+		"already exists": {apierrors.NewAlreadyExists(corev1.Resource("pods"), "x"), 1, "Did not start · busybox:1.37.0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -207,10 +208,11 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 				return true, nil, tc.err
 			})
 			var done []error
-			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			lines, err := toldOn(t, ctx, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, false)
 
+			require.NoError(t, err, "a start that fails is told, and ends cleanly")
+			assert.Equal(t, tc.label, lines[len(lines)-1])
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
 			assert.NotContains(t, done, context.Canceled, "the delete ran on a context that was already done")
