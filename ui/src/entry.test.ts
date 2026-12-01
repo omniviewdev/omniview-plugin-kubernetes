@@ -261,7 +261,7 @@ describe('the contribution', () => {
     const strip = (nodes: readonly SidebarNodeV1[]): unknown => nodes.map(({ keywords: _keywords, children, ...node }) => (children === undefined ? node : { ...node, children: strip(children) }));
 
     expect(older.length).toBe(contributionV1.sidebar.nodes.length);
-    expect(Object.keys(contributionV1)).toEqual(['plugin', 'rail', 'sidebar', 'pages', 'home', 'landing', 'panel']);
+    expect(Object.keys(contributionV1)).toEqual(['plugin', 'rail', 'sidebar', 'pages', 'home', 'landing', 'panel', 'scopes']);
     expect(JSON.stringify(strip(contributionV1.sidebar.nodes))).not.toContain('keywords');
     expect(leaves(strip(contributionV1.sidebar.nodes) as readonly SidebarNodeV1[]).map((leaf) => leaf.id)).toEqual(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id));
   });

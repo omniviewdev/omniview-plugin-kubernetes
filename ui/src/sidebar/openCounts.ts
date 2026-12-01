@@ -1,11 +1,13 @@
 import type { ShellCount } from '../contract/shell';
 
+import { ALL_NAMESPACES, scopeKey, type NamespaceScope } from './scope';
+
 // The counts of the lists that are open. A list that is on screen knows how many objects its kind has, live and from the very source it lists, so the sidebar draws that number for the kind and does not ask for
 // it a second time (`useSidebarCounts`). The list and the sidebar are two components of the host that share nothing but this module, so it is module-level: a list publishes the count it knows while it is
 // mounted (`useKindPage`) and takes it back when it goes, and the sidebar reads what is published.
 //
-// A list is published under the plugin, the connection and the type it reads. Keep-alive tabs keep their lists mounted, so every list that is mounted speaks for its kind; two lists of one kind (a kind
-// open in two tabs) both speak, the later one first, and the kind stays open until both are gone.
+// A list is published under the plugin, the connection, the type and the namespaces it reads: its count is of those, and answers a count of those and of no others. Keep-alive tabs keep their lists mounted, so every list that is mounted speaks for its kind;
+// two lists of one kind (a kind open in two tabs) both speak, the later one first, and the kind stays open until both are gone.
 
 export type OpenCounts = ReadonlyMap<string, ShellCount | null>;
 
@@ -17,9 +19,12 @@ let publications: readonly Publication[] = [];
 let snapshot: OpenCounts = new Map();
 const listeners = new Set<() => void>();
 
-/** Which list a count is of. The parts are encoded, so that no name can pass for the join of two others. */
-export function openKey(plugin: string, connection: string, type: string): string {
-  return JSON.stringify([plugin, connection, type]);
+/**
+ * Which list a count is of. The parts are encoded, so that no name can pass for the join of two others. `scope` is what the list reads: every namespace when it is not said, and for a kind that lives in no namespace, whatever is chosen (the list reads the
+ * same objects in any choice). A choice is one key however it was made.
+ */
+export function openKey(plugin: string, connection: string, type: string, scope: NamespaceScope = ALL_NAMESPACES): string {
+  return JSON.stringify([plugin, connection, type, scopeKey(scope)]);
 }
 
 function change(next: readonly Publication[]): void {

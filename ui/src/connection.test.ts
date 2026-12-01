@@ -287,7 +287,7 @@ describe('namespacesControl: the Namespaces face as the control of the namespace
 
   it('says two things with "or", and three with a comma and a last "or"', () => {
     expect(namespacesControl(oneOf('dev'), ['Nodes', 'Namespaces']).cue).toBe('Does not filter Nodes or Namespaces');
-    expect(namespacesControl(oneOf('dev'), ['Nodes', 'Roles', 'Namespaces']).cue).toBe('Does not filter Nodes, Roles or Namespaces');
+    expect(namespacesControl(oneOf('dev'), ['Nodes', 'Roles', 'Pods']).cue).toBe('Does not filter Nodes, Roles or Pods');
   });
 
   it('keeps a cue of 40 characters, which is what the host draws, and leaves out one that is longer rather than cut it', () => {
