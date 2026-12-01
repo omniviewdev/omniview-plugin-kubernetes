@@ -7,7 +7,7 @@ import { configFacts } from './facts';
 import type { Folder } from './organization/folders';
 import type { Identity } from './organization/identities';
 import { evaluate, factsOf } from './organization/rules';
-import type { Query } from './query';
+import { verdictOf, type Query } from './query';
 
 // What the landing's pages draw, as plain data: the host's connections (its words and roles for where each stands, what it is doing to each, and the labels the facts come from), counted, narrowed and given the action
 // each one is offered. The name that tells two connections of one name apart is the plugin's (`connectionName`), so that a page, the sidebar and the scope lane of the connection's pages say one name. Framework-free,
@@ -168,13 +168,12 @@ const among = (values: readonly string[], fact: string | undefined): boolean => 
 export type Narrowed = { readonly rows: readonly ConnectionRow[]; readonly unknown: number };
 
 /**
- * The rows a filter, the facets and a search leave, in the order they were given, and how many the search left out only because it could not say. A search is its terms (`query.ts`): a token is a rule of a folder's kind, true, false or not known of a connection by the evaluator the folders use (`organization/rules.ts`),
+ * The rows a filter, the facets and a search leave, in the order they were given, and how many the search left out only because it could not say. A search is its terms (`query.ts`): a token is a rule of a folder's kind, true, false or not known of a connection by the evaluator the folders use (`organization/rules.ts`), the positive tokens of one field being alternatives,
  * and a fact that is not known proves nothing, a negative token's too, so a row it leaves is counted and never listed; a word of free text is looked for, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed, why) and what the person wrote of it
  * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
  */
-export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region }: Narrowing, { tokens, free }: Query): Narrowed {
+export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region }: Narrowing, { groups, free }: Query): Narrowed {
   const words = free.map(({ text }) => text.toLowerCase());
-  const rules = tokens.map(({ rule }) => rule);
   let unknown = 0;
   const kept = rows.flatMap((row): readonly ConnectionRow[] => {
     if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region)) {
@@ -187,7 +186,7 @@ export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platfo
       return [];
     }
 
-    const held = rules.length === 0 ? true : evaluate(factsOf(row), rules);
+    const held = groups.length === 0 ? true : verdictOf(groups, factsOf(row));
     if (held !== true) {
       unknown += held === undefined ? 1 : 0;
       return [];

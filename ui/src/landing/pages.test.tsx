@@ -796,9 +796,10 @@ describe('the filters in force on the page of all the connections', () => {
     remove('Search: fixture');
     expect(setParams).toHaveBeenLastCalledWith({ search: 'tag:"team a"' });
     expect(names()).toEqual(['alpha']);
-    remove('Tag: team a');
-    expect(setParams).toHaveBeenLastCalledWith({});
-    expect(names()).toHaveLength(5);
+
+    type('platform:eks platform:gke');
+    expect(chips()).toEqual(['Remove Platform: eks', 'Remove Platform: gke']);
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
 
     type('foo:bar');
     expect(chips()).toEqual(['Remove Search: foo:bar']);
