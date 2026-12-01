@@ -771,15 +771,17 @@ describe('the filters in force on the page of all the connections', () => {
       connection('bravo', 'unauthorized', { description: 'Fixture · bravo' }, { ...eks, 'cloud.region': 'us-east-2' }),
       connection('charlie', 'unreachable', { description: 'Fixture · charlie' }, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }),
       connection('echo', 'disconnected', { description: 'Fixture · echo foo:bar' }),
+      connection('foxtrot', 'disconnected', { description: 'Fixture · foxtrot' }),
     ));
     await settle();
     const type = (text: string) => { fireEvent.change(search(), { target: { value: text } }); };
     const LEFT = 'left out: a fact this search reads is not known.';
+    expect(search()).toHaveAttribute('placeholder', 'Search, or platform:eks -tag:prod');
 
     type('platform:eks  -region:us-east-1 fixture');
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Platform: eks', 'Remove Not region: us-east-1']);
     expect(names()).toEqual(['bravo']);
-    expect(footer()?.textContent).toContain(`1 of 4 connections1 connection ${LEFT}`);
+    expect(footer()?.textContent).toContain(`1 of 5 connections2 connections ${LEFT}`);
 
     const region = screen.getByRole('button', { name: 'Remove Not region: us-east-1' });
     region.focus();
@@ -794,13 +796,17 @@ describe('the filters in force on the page of all the connections', () => {
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Tag: team a']);
     expect(names()).toEqual(['alpha']);
     expect(footer()?.textContent).not.toContain('left out');
+    remove('Search: fixture');
+    expect(setParams).toHaveBeenLastCalledWith({ search: 'tag:"team a"' });
+    expect(names()).toEqual(['alpha']);
     remove('Tag: team a');
-    expect(setParams).toHaveBeenLastCalledWith({ search: 'fixture' });
-    expect(names()).toHaveLength(4);
+    expect(setParams).toHaveBeenLastCalledWith({});
+    expect(names()).toHaveLength(5);
 
     type('foo:bar');
     expect(chips()).toEqual(['Remove Search: foo:bar']);
     expect(names()).toEqual(['echo']);
+    expect(footer()?.textContent).toContain('Not a search field: foo (searched as text). Fields: platform, region, name, status, tag.');
   });
 
   it('has Clear filters, which takes the saved view, the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {

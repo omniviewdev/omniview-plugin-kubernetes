@@ -161,8 +161,12 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       ...personal('recent', 'Recent'),
     ],
   };
-  // A search that reads a fact that is not known for a connection leaves it out, and says how many it left out for that: so that a negative search is never silently wrong.
-  const notes = [refreshing ? 'Refreshing…' : view.failed && rows.length > 0 ? 'The last refresh failed' : undefined, unknown === 0 ? undefined : `${countText(unknown)} left out: a fact this search reads is not known.`].filter((note) => note !== undefined);
+  // What a search could not settle is said beside the count, so that it is never silently wrong: a fact that is not known leaves a connection out, and the page says how many; a name before a colon that no rule reads is searched as text, and the page says which.
+  const notes = [
+    refreshing ? 'Refreshing…' : view.failed && rows.length > 0 ? 'The last refresh failed' : undefined,
+    unknown === 0 ? undefined : `${countText(unknown)} left out: a fact this search reads is not known.`,
+    terms.unknownFields.length === 0 ? undefined : `Not a search field: ${terms.unknownFields.join(', ')} (searched as text). Fields: ${Object.keys(FIELDS).join(', ')}.`,
+  ].filter((note) => note !== undefined);
   const footer: CollectionFooterProps = {
     shown: shown.length,
     total: view.loaded ? { kind: 'exact', value: rows.length } : { kind: 'unknown' },

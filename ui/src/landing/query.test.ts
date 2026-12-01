@@ -15,6 +15,7 @@ describe('the terms of a search', () => {
     expect(read('platform:eks region:us-east-1 name:Prod TAG:Prod')).toEqual({ tokens: ['platform contains eks', 'region contains us-east-1', 'name contains Prod', 'tag contains Prod'], free: [] });
     expect(read('-tag:prod -status:Connected status:"not connected"')).toEqual({ tokens: ['tag not-contains prod', 'status not-equals connected', 'status equals not connected'], free: [] });
     expect(read('tag:"team a" -tag:"team b" "east coast" tag:"open end')).toEqual({ tokens: ['tag contains team a', 'tag not-contains team b', 'tag contains open end'], free: ['east coast'] });
+    expect(read('tag:" team a " name:" "')).toEqual({ tokens: ['tag contains team a'], free: ['name:'] });
   });
 
   it('reads all the rest as free text, as typed and never as an error: an unknown field, an empty value, a value no rule could hold, a minus with no field, a quoted field, and the words of a context\'s ARN', () => {
@@ -24,6 +25,9 @@ describe('the terms of a search', () => {
 
     expect(read('foo:bar tag:x  \t a\u00a0b')).toEqual({ tokens: ['tag contains x'], free: ['foo:bar', 'a', 'b'] });
     expect(read(' \t ')).toEqual({ tokens: [], free: [] });
+
+    // The names before a colon that no rule reads are said, once each and as typed; a field a rule reads with no value is not one of them, and a quoted term is only text.
+    expect(queryOf('foo:bar Foo:x -foo:y tag:z tag: arn:aws "baz:quoted"').unknownFields).toEqual(['foo', 'Foo', 'arn']);
   });
 });
 
@@ -51,7 +55,9 @@ describe('taking terms out of the text', () => {
       const said = queryOf(typed);
       const all = [...said.tokens, ...said.free].sort((a, b) => a.start - b.start);
       for (const term of all) {
-        expect(queryOf(typed.slice(term.start, term.end))).toEqual({ tokens: 'rule' in term ? [{ ...term, start: 0, end: term.end - term.start }] : [], free: 'text' in term ? [{ ...term, start: 0, end: term.end - term.start }] : [] });
+        const alone = queryOf(typed.slice(term.start, term.end));
+        const there = { ...term, start: 0, end: term.end - term.start };
+        expect([alone.tokens, alone.free]).toEqual('rule' in term ? [[there], []] : [[], [there]]);
       }
 
       const rest = queryOf(without(typed, said.tokens));
