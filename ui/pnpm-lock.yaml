@@ -758,7 +758,7 @@ packages:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-py3p/VseUN/S7gc41mvA2oUwKp2hJOSq/20h2/0UcgRIK0RZm15+Ilg9w/0iN8jVtHpBb+vaACpL/FUWAzi5XQ==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-U+bPXTeFo6yLUMTUhgtWo1t6yTVkjFHE/lBigBdteam0dFu/K4KkmVWMZ+ROiCVqPsGw43sa+Lk2kWwSwoIaBA==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
