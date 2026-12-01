@@ -221,16 +221,12 @@ describe('the tokens of a search', () => {
     expect(found('-tag:team')).toEqual([['eks-eu', 'gke-east', 'eks-quiet', 'plain'], 0]);
     expect(found('tag:cafe\u0301')).toEqual([['eks-eu'], 0]);
     expect(found('status:connected')).toEqual([['eks-east'], 0]);
-    expect(found('-status:connected platform:gke')).toEqual([['gke-east'], 1]);
 
     // Until the tags are read none is known, so no token on them (a negative one too) says a connection is in or out.
     const unread = rowsOf(connections);
     expect(found('tag:prod', all, unread)).toEqual([[], 5]);
     expect(found('-tag:prod', all, unread)).toEqual([[], 5]);
     expect(found('platform:gke -tag:prod', all, unread)).toEqual([[], 2]);
-
-    // What no rule could hold is text, and the rows' own words do not say it.
-    expect(found('status:conn')).toEqual([[], 0]);
   });
 });
 

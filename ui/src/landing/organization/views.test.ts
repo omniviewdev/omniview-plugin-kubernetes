@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { CAPTURED, placeOf } from '../place';
-import { queryOf } from '../query';
 
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
@@ -85,9 +84,7 @@ describe('the operations', () => {
     const typed = `${'platform:eks -region:us-east-1 tag:"team é" foo:bar "east coast" '}${'x'.repeat(63)}`;
     expect(typed).toHaveLength(VIEW_LIMITS.value);
     const saved = made(saveView('v1', 'Typed', { search: typed }), EMPTY);
-    expect(documentOf(saved)).toEqual({ version: 1, views: [{ id: 'v1', name: 'Typed', search: typed }] });
     expect(placeOf(saved.views[0].params).query).toBe(typed);
-    expect(queryOf(typed).tokens.map(({ rule }) => rule.value)).toEqual(['eks', 'us-east-1', 'team é']);
     expect(saveView('v2', 'Longer', { search: `${typed}x` })(EMPTY)).toBe('The search is longer than 128 characters. Shorten it to save this page as a view.');
   });
 

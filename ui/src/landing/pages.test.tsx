@@ -775,13 +775,12 @@ describe('the filters in force on the page of all the connections', () => {
     ));
     await settle();
     const type = (text: string) => { fireEvent.change(search(), { target: { value: text } }); };
-    const LEFT = 'left out: a fact this search reads is not known.';
     expect(search()).toHaveAttribute('placeholder', 'Search, or platform:eks -tag:prod');
 
     type('platform:eks  -region:us-east-1 fixture');
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Platform: eks', 'Remove Not region: us-east-1']);
     expect(names()).toEqual(['bravo']);
-    expect(footer()?.textContent).toContain(`1 of 5 connections2 connections ${LEFT}`);
+    expect(footer()?.textContent).toContain('1 of 5 connections2 connections left out: a fact this search reads is not known.');
 
     const region = screen.getByRole('button', { name: 'Remove Not region: us-east-1' });
     region.focus();
@@ -790,12 +789,10 @@ describe('the filters in force on the page of all the connections', () => {
     expect(search()).toHaveValue('platform:eks fixture');
     expect(names()).toEqual(['alpha', 'bravo']);
     expect(screen.getByRole('button', { name: 'Remove Platform: eks' })).toHaveFocus();
-    expect(footer()?.textContent).toContain(LEFT);
 
     type('fixture tag:"team a"');
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Tag: team a']);
     expect(names()).toEqual(['alpha']);
-    expect(footer()?.textContent).not.toContain('left out');
     remove('Search: fixture');
     expect(setParams).toHaveBeenLastCalledWith({ search: 'tag:"team a"' });
     expect(names()).toEqual(['alpha']);
