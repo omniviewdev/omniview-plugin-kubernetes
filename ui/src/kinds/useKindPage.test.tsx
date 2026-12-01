@@ -16,7 +16,9 @@ import { serviceDefinition } from './services/definition';
 import { hostRecord } from './testing';
 import * as kindRows from './useKindRows';
 
-const podsPage = listPage(podDefinition);
+import { detailTarget } from './index';
+
+const podsPage = listPage(podDefinition, detailTarget);
 const usePodsPage = podsPage.usePage;
 type PodsView = kindRows.KindView<PodRow>;
 
@@ -423,7 +425,7 @@ describe('usePodsPage: the connection it starts (a development shortcut: a read 
 });
 
 describe('the same page for another kind: the definition is the only thing that differs', () => {
-  const deploymentsPage = listPage(deploymentDefinition);
+  const deploymentsPage = listPage(deploymentDefinition, detailTarget);
   const mountDeployments = (connection: string | undefined = undefined) =>
     renderHook((props: ContextV1) => deploymentsPage.usePage(props), {
       initialProps: {
@@ -486,7 +488,7 @@ describe('the same page for another kind: the definition is the only thing that 
 // A kind whose mock definition has no state field has no strip of quick filters, and a kind that lives in no namespace is read through the same chain: the page asks the data layer for the
 // kind and the connection, and no namespace comes into it.
 describe('a kind with no quick filters, and a kind of the cluster', () => {
-  const nodesPage = listPage(nodeDefinition);
+  const nodesPage = listPage(nodeDefinition, detailTarget);
   const mountNodes = () =>
     renderHook((props: ContextV1) => nodesPage.usePage(props), {
       initialProps: {
@@ -496,7 +498,7 @@ describe('a kind with no quick filters, and a kind of the cluster', () => {
     });
 
   it('hands the host no strip for a kind that has none: a strip with only All would be a control that filters nothing', () => {
-    const { definition } = listPage(replicaSetDefinition);
+    const { definition } = listPage(replicaSetDefinition, detailTarget);
     expect(definition.title).toBe('ReplicaSets');
     expect(definition).not.toHaveProperty('quickFilters');
   });
@@ -663,7 +665,7 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     know('kind-a');
     usePods.mockReturnValue(view({ rows: someRows(7), complete: true }));
 
-    renderHook((props: ContextV1) => listPage(deploymentDefinition).usePage(props), {
+    renderHook((props: ContextV1) => listPage(deploymentDefinition, detailTarget).usePage(props), {
       initialProps: {
         plugin: 'kubernetes',
         route: { page: 'deployments', connection: 'kind-a', params: {} },
@@ -698,7 +700,7 @@ describe('usePodsPage: a list the user may not read', () => {
     know('kind-a');
     usePods.mockReturnValue(view({ state: denied, complete: false, namespaced: false }));
 
-    const { result } = renderHook((props: ContextV1) => listPage(nodeDefinition).usePage(props), {
+    const { result } = renderHook((props: ContextV1) => listPage(nodeDefinition, detailTarget).usePage(props), {
       initialProps: {
         plugin: 'kubernetes',
         route: { page: 'nodes', connection: 'kind-a', params: {} },
@@ -790,7 +792,7 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
   it('reads no connection fact for a kind that publishes none to its rows', () => {
     know('kind-a');
     usePods.mockReturnValue(view());
-    renderHook((props: ContextV1) => listPage(replicaSetDefinition).usePage(props), { initialProps: context('kind-a') });
+    renderHook((props: ContextV1) => listPage(replicaSetDefinition, detailTarget).usePage(props), { initialProps: context('kind-a') });
     expect(metadata).not.toHaveBeenCalled();
   });
 
@@ -822,8 +824,8 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
     made.record.reference.incarnation = 'uid-1';
     const row = kind.model.row(made);
     usePods.mockReturnValue(view({ rows: [row] }) as never);
-    renderHook((props: ContextV1) => listPage(kind).usePage(props), { initialProps: context('kind-a') });
-    return listDefinition(kind).rowOutlet?.(row);
+    renderHook((props: ContextV1) => listPage(kind, detailTarget).usePage(props), { initialProps: context('kind-a') });
+    return listDefinition(kind, detailTarget).rowOutlet?.(row);
   }
 
   it('gives the menu of a Pods row what the connection serves, once the list is mounted', () => {

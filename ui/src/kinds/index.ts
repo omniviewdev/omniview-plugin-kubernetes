@@ -122,7 +122,7 @@ export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget |
  */
 export function kindPages(): Readonly<Record<string, PageV1>> {
   return Object.fromEntries([
-    ...KINDS.map((kind): [string, PageV1] => [kind.page, listPage(kind)]),
+    ...KINDS.map((kind): [string, PageV1] => [kind.page, listPage(kind, detailTarget)]),
     ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, detailPage(kind, detailTarget)]),
   ]);
 }

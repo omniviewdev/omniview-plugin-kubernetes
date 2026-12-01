@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
-import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, sidebarNodes } from '../kinds';
+import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, detailTarget, sidebarNodes } from '../kinds';
 import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
@@ -259,7 +259,7 @@ describe('useSidebarNodes: a kind whose list is open', () => {
 
 // The page of a kind and the sidebar are two components of the host that share the module's registry and nothing else: here both run, on one fake runtime, with the page the plugin contributes.
 describe('the sidebar and the list of a kind, together', () => {
-  const pods = listPage(podDefinition);
+  const pods = listPage(podDefinition, detailTarget);
   const page: ContextV1 = { plugin: 'kubernetes', route: { page: 'pods', connection: 'kind-a', params: {} } };
   const podRecord = (name: string) => hostRecord({ metadata: { name, namespace: 'checkout' }, status: { phase: 'Running' } }, `row:checkout/${name}`);
   const listReads = () => fake.pending((read) => read.type === PODS?.type && read.pageSize > 1);

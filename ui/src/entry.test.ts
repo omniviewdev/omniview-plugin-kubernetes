@@ -23,7 +23,7 @@ const LISTS = [
 ];
 
 /** The pages of one object that the generic detail page draws, in the order of the sidebar: the first batch of kinds (K2c-1). */
-const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'job', 'cronjob', 'configmap', 'service'];
+const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'service'];
 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
@@ -213,6 +213,7 @@ describe('the contribution', () => {
       ['deployment', 'Deployment', 'deployments', ['namespace']],
       ['statefulset', 'StatefulSet', 'statefulsets', ['namespace']],
       ['daemonset', 'DaemonSet', 'daemonsets', ['namespace']],
+      ['replicaset', 'ReplicaSet', 'replicasets', ['namespace']],
       ['job', 'Job', 'jobs', ['namespace']],
       ['cronjob', 'CronJob', 'cronjobs', ['namespace']],
       ['configmap', 'ConfigMap', 'configmaps', ['namespace']],

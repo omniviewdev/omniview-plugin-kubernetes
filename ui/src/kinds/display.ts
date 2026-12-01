@@ -1,4 +1,5 @@
 import type { Cell, Ratio } from './definition';
+import type { ObjectRef } from './detail/overview';
 import { formatAge, namesText } from './fields';
 import type { KindStatus } from './status';
 
@@ -12,6 +13,10 @@ export const mono = (text: string): Cell => ({ kind: 'text', text, mono: true })
 /** A text, or a dash that says why where the object states none. `code` draws it in the code face: an address, a port. */
 export const textCell = (text: string | undefined, reason: string, code = false): Cell =>
   text === undefined ? none(reason) : { kind: 'text', text, ...(code ? { mono: true as const } : {}) };
+
+/** A reference to another object, drawn as a link when its kind has a page; a dash that says why where there is none. */
+export const refCell = (ref: ObjectRef | undefined, text: string | undefined, reason: string): Cell =>
+  ref === undefined || text === undefined ? none(reason) : { kind: 'ref', ref, text };
 
 /** The first `max` names of a list, how many more there are, and every name in the tip; a dash that says why for a list with no name. */
 export function namesCell(names: readonly string[] | undefined, max: number, reason: string, code = false): Cell {

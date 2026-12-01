@@ -54,9 +54,9 @@ describe('the definition', () => {
     expect(replicaSetDefinition.list.identity.tail(well)).toBe('-86bf766589'.length);
   });
 
-  it('has no quick filters (the mock\'s definition has none: a strip is for a kind with a state field and a `quick` of its own) and no detail page yet', () => {
+  it('has no quick filters (the mock\'s definition has none: a strip is for a kind with a state field and a `quick` of its own) and a page of one object, named by its namespace and its name', () => {
     expect(replicaSetDefinition.list.quickFilters).toEqual([]);
-    expect(replicaSetDefinition.detail).toBeUndefined();
+    expect(replicaSetDefinition.detail).toMatchObject({ page: 'replicaset', identity: ['namespace', 'name'] });
   });
 });
 

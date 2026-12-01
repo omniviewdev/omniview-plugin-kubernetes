@@ -15,6 +15,7 @@ import { configMapDefinition } from './configmaps/definition';
 import type { ConfigMapRow } from './configmaps/row';
 import { deploymentDefinition } from './deployments/definition';
 import type { DeploymentRow } from './deployments/row';
+import type { ObjectRef } from './detail/overview';
 import { jobDefinition } from './jobs/definition';
 import type { JobRow } from './jobs/row';
 import { listDefinition } from './list';
@@ -30,12 +31,18 @@ import { KINDS } from './index';
 
 // The cells are the generic ones (`./cells.tsx`), drawn from the Pod definition: the names below read each cell as the Pods list draws it.
 const fieldOf = (id: string) => podDefinition.fields.find((candidate) => candidate.id === id)!;
+// The registry's resolver, in small: the page of a kind that has one, and nothing for a kind that has none.
+const resolve = ({ kind, name, namespace }: ObjectRef): LinkTarget | undefined =>
+  kind === 'DaemonSet' && namespace !== undefined
+    ? { page: 'daemonset', params: { namespace, name } }
+    : undefined;
 const IdentityCell = ({ row }: { readonly row: PodRow }) => (
   <KindIdentityCell kind={podDefinition} row={row} />
 );
 const field =
   (id: string) =>
-  ({ row }: { readonly row: PodRow }) => <FieldCell field={fieldOf(id)} row={row} />;
+  ({ row }: { readonly row: PodRow }) => <FieldCell field={fieldOf(id)} row={row} resolve={resolve} />;
+const ControlledByCell = field('controlledBy');
 const [ReadyCell, StatusCell, RestartsCell, AgeCell] = ['ready', 'status', 'restarts', 'age'].map(
   field,
 );
@@ -113,7 +120,7 @@ describe('IdentityCell: a tile and a single-line name', () => {
 });
 
 describe('Namespace column', () => {
-  const column = listDefinition(podDefinition).columns.find(({ id }) => id === 'namespace')!;
+  const column = listDefinition(podDefinition, resolve).columns.find(({ id }) => id === 'namespace')!;
 
   it('draws the namespace as plain text with the existing test id', () => {
     render(column.cell(row()));
@@ -382,6 +389,7 @@ describe('IdentityCell for a kind that has a page of one object: the name is a l
       'Deployment',
       'StatefulSet',
       'DaemonSet',
+      'ReplicaSet',
       'Job',
       'CronJob',
       'ConfigMap',
@@ -455,7 +463,7 @@ describe('FieldCell: a state with a tip, and a span that is still running', () =
       updated: 2,
       status: { word: 'Partially ready', role: 'attention' },
     };
-    const { container } = render(<FieldCell field={deploymentField('ready')} row={half} />);
+    const { container } = render(<FieldCell field={deploymentField('ready')} row={half} resolve={resolve} />);
     expect(container).toHaveTextContent('1/2');
     expect(container.querySelector('svg')?.getAttribute('data-ov-glyph')).toBe('status-warning');
     expect(container.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip')).toBe(
@@ -470,7 +478,7 @@ describe('FieldCell: a state with a tip, and a span that is still running', () =
       updated: 2,
       status: { word: 'Available', role: 'healthy' },
     };
-    const { container } = render(<FieldCell field={deploymentField('ready')} row={full} />);
+    const { container } = render(<FieldCell field={deploymentField('ready')} row={full} resolve={resolve} />);
     expect(container).toHaveTextContent('2/2');
     expect(container.querySelector('svg')).toBeNull();
   });
@@ -483,7 +491,7 @@ describe('FieldCell: a state with a tip, and a span that is still running', () =
       startedAt: NOW - 600_000,
       finishedAt: undefined,
     };
-    const { container } = render(<FieldCell field={jobField('duration')} row={running} />);
+    const { container } = render(<FieldCell field={jobField('duration')} row={running} resolve={resolve} />);
     expect(container).toHaveTextContent('10 min');
     act(() => {
       vi.advanceTimersByTime(60_000);
@@ -499,7 +507,7 @@ describe('FieldCell: a state with a tip, and a span that is still running', () =
       startedAt: NOW - 600_000,
       finishedAt: NOW - 144_000,
     };
-    const { container, rerender } = render(<FieldCell field={jobField('duration')} row={done} />);
+    const { container, rerender } = render(<FieldCell field={jobField('duration')} row={done} resolve={resolve} />);
     expect(container).toHaveTextContent('7 min 36 s');
     act(() => {
       vi.advanceTimersByTime(120_000);
@@ -509,6 +517,7 @@ describe('FieldCell: a state with a tip, and a span that is still running', () =
       <FieldCell
         field={jobField('duration')}
         row={{ ...done, startedAt: undefined, finishedAt: undefined }}
+        resolve={resolve}
       />,
     );
     expect(screen.getByRole('img', { name: /has not started/ })).toBeInTheDocument();
@@ -547,6 +556,39 @@ describe('IdentityCell for a cluster-scoped kind', () => {
   });
 });
 
+describe('FieldCell: a reference to another object', () => {
+  const owned = (kind: string) =>
+    row({
+      namespace: 'kube-system',
+      controlledBy: `${kind}/kube-proxy`,
+      controller: { kind, name: 'kube-proxy' },
+    });
+
+  it('links to the page of the kind when it has one, and opening it is the host\'s', () => {
+    render(linked(<ControlledByCell row={owned('DaemonSet')} />));
+    const anchor = screen.getByRole('link', { name: 'DaemonSet/kube-proxy' });
+    expect(anchor).toHaveAttribute('href', '#/kubernetes/daemonset?namespace=kube-system&name=kube-proxy');
+    expect(screen.getByText('DaemonSet/kube-proxy')).toHaveAttribute(
+      'data-ov-tip',
+      'DaemonSet/kube-proxy',
+    );
+
+    fireEvent.click(anchor);
+    expect(opened.map(({ target }) => target)).toEqual([
+      { page: 'daemonset', params: { namespace: 'kube-system', name: 'kube-proxy' } },
+    ]);
+  });
+
+  it('is plain text when the plugin has no page for the kind: no link goes nowhere', () => {
+    render(linked(<ControlledByCell row={owned('ReplicaSet')} />));
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('ReplicaSet/kube-proxy')).toHaveAttribute(
+      'data-ov-tip',
+      'ReplicaSet/kube-proxy',
+    );
+  });
+});
+
 describe('FieldCell: a text that carries a tip', () => {
   const configMapField = (id: string) =>
     configMapDefinition.fields.find((candidate) => candidate.id === id)!;
@@ -566,6 +608,7 @@ describe('FieldCell: a text that carries a tip', () => {
       <FieldCell
         field={configMapField('names')}
         row={configMap(['alpha', 'bravo', 'charlie', 'delta', 'echo'])}
+        resolve={resolve}
       />,
     );
     expect(container).toHaveTextContent('alpha, bravo, charlie +2');
@@ -576,7 +619,7 @@ describe('FieldCell: a text that carries a tip', () => {
 
   it('keeps every key accessible when column width clips a short list', () => {
     const { container } = render(
-      <FieldCell field={configMapField('names')} row={configMap(['alpha', 'bravo'])} />,
+      <FieldCell field={configMapField('names')} row={configMap(['alpha', 'bravo'])} resolve={resolve} />,
     );
     expect(container).toHaveTextContent('alpha, bravo');
     expect(screen.getByText('alpha, bravo')).toHaveAttribute('data-ov-tip', 'alpha, bravo');

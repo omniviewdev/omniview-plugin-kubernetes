@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { listDefinition } from './list';
 import mock from './mock-sorts.json';
 
-import { KINDS } from './index';
+import { KINDS, detailTarget } from './index';
 
 // The 29 kinds sort as the design mock says (K3a). `mock-sorts.json` is what the mock's own definitions say (`hack/mock-sorts/capture.mjs`: `K8s.resourceDefinitions.list()` of k8s-resource-definitions.js, with
 // no connection): for each kind its columns, each column's `sort` (`columns[i].sort = field.sort || SORT[field.format] || 'text'`, :1069, with `SORT` at :973) and the list's `defaultSort` (`:1084`: Name ascending
@@ -57,7 +57,7 @@ describe('every kind sorts as the mock says', () => {
 
   describe.each(KINDS.map((kind) => [kind.kind, kind] as const))('%s', (_name, kind) => {
     const reference = mocked(kind.type);
-    const list = listDefinition(kind);
+    const list = listDefinition(kind, detailTarget);
 
     it("opens on the mock's default sort, a column that sorts", () => {
       expect(list.defaultSort).toEqual({

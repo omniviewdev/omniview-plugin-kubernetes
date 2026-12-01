@@ -6,7 +6,7 @@ import { Activity, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, DetailKvSection, DetailListSection, DetailPageViewV1, DetailTableSection } from '../contract/v1';
-import { KINDS } from '../kinds';
+import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';
@@ -292,7 +292,7 @@ describe('the state of the page: the connection\'s, and nothing else', () => {
   it('says "No connections", with nothing to retry, when the plugin has none: the words the lists say', () => {
     fake.set({ connections: [] });
     const { result } = mount();
-    const list = renderHook(() => listPage(podDefinition).usePage(CONTEXT)).result.current;
+    const list = renderHook(() => listPage(podDefinition, detailTarget).usePage(CONTEXT)).result.current;
 
     expect(state(result.current)).toEqual({ kind: 'failed', message: 'No connections' });
     expect(state(result.current)).toEqual(list.source.state);
@@ -348,7 +348,7 @@ describe('the state of the page: the connection\'s, and nothing else', () => {
       fake.reset(KINDS);
       fake.set({ phase, message });
       const page = mount().result.current.source.state;
-      const list = renderHook(() => listPage(podDefinition).usePage(CONTEXT)).result.current.source.state;
+      const list = renderHook(() => listPage(podDefinition, detailTarget).usePage(CONTEXT)).result.current.source.state;
       cleanup();
 
       expect(page.kind, phase).toBe(list.kind);

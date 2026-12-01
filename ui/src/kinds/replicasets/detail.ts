@@ -1,0 +1,79 @@
+import type { StatusSummaryItem } from '@omniviewdev/kit';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+
+import type { KindCommands } from '../definition';
+import { conditionRows, type ConditionInput } from '../detail/conditions';
+import { annotationModels, labelModels } from '../detail/metadata';
+import { conditionInputs, controllerOf, detailMeta, podTemplateOf, selectorOf, type DetailMeta } from '../detail/object';
+import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { selectorItems, type SelectorDetail } from '../detail/text';
+import { bodyOf, isObject, type Json } from '../object';
+
+import { replicaSetRow, type ReplicaSetRow } from './row';
+
+// The page of one ReplicaSet: what it says of the object a record holds, from the mock's `OVERVIEW.ReplicaSet` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the
+// words are the mock's. The header's word is the list's (`replicaSetRow`), so the page and the row never disagree about what state the ReplicaSet is in. The tables of the template and the related
+// Pods are not here: the status file of K2c-1 says what each needs.
+
+/** The part of a ReplicaSet that its page reads, beyond what its list reads (`./object.ts`). */
+export type ReplicaSetDetail = {
+  readonly metadata: DetailMeta;
+  readonly spec: {
+    readonly selector?: SelectorDetail | undefined;
+    /** The service account of the Pods it makes, from the template. */
+    readonly serviceAccountName?: string | undefined;
+  };
+  /** Undefined when the object holds no status at all. */
+  readonly status?: { readonly conditions?: readonly ConditionInput[] | undefined } | undefined;
+};
+
+const NOTHING: Json = {};
+
+/** What the page reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
+export function replicaSetDetail(host: HostRecord): ReplicaSetDetail {
+  const body = bodyOf(host);
+  const { metadata, spec, status } = isObject(body) ? body : NOTHING;
+  const specification = isObject(spec) ? spec : {};
+  return {
+    metadata: detailMeta(metadata),
+    spec: { selector: selectorOf(specification.selector), serviceAccountName: podTemplateOf(specification).serviceAccountName },
+    status: isObject(status) ? { conditions: conditionInputs(status.conditions) } : undefined,
+  };
+}
+
+/** The Deployment's revision the ReplicaSet is, which the Deployment writes on it. */
+const REVISION = 'deployment.kubernetes.io/revision';
+
+/** The one line that leads the first screen, without the state (the chip says it): `2/3 ready`. A ReplicaSet that does not state its counts says nothing here, as the list does (`./row.ts`). */
+function summaryOf({ desired, ready }: ReplicaSetRow): readonly StatusSummaryItem[] {
+  return desired === undefined || ready === undefined ? [] : [{ value: `${ready}/${desired}`, label: 'ready' }];
+}
+
+export const replicaSetOverview = overviewModel((host): KindOverview => {
+  const row = replicaSetRow(host);
+  const { metadata, spec, status } = replicaSetDetail(host);
+  const owner = controllerOf(metadata.ownerReferences);
+  const account = spec.serviceAccountName;
+  return {
+    state: row.status,
+    createdAt: row.createdAt,
+    summary: summaryOf(row),
+    details: facts(
+      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
+      textFact('revision', 'Revision', metadata.annotations[REVISION]),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
+    ),
+    conditions: conditionRows(status?.conditions),
+    labels: labelModels(metadata.labels),
+    annotations: annotationModels(metadata.annotations),
+  };
+});
+
+/** The commands of a ReplicaSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.ReplicaSet`; K59). Every one of them is offered unavailable (`../detail/commands.ts`). */
+export function replicaSetCommands(): KindCommands {
+  return {
+    primary: { id: 'logs', label: 'Logs' },
+    menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
+  };
+}

@@ -205,6 +205,7 @@ describe('the cells', () => {
   it('shows regular and init container states, the controlling owner and the QoS class', () => {
     const target = row({
       metadata: {
+        namespace: 'checkout',
         ownerReferences: [
           { kind: 'ConfigMap', name: 'other' },
           { kind: 'ReplicaSet', name: 'cart-api', controller: true },
@@ -223,7 +224,11 @@ describe('the cells', () => {
       text: 'app, setup',
       tip: 'app (app): Running, not ready; setup (init): Completed',
     });
-    expect(cell('controlledBy', target)).toEqual({ kind: 'text', text: 'ReplicaSet/cart-api' });
+    expect(cell('controlledBy', target)).toEqual({
+      kind: 'ref',
+      ref: { kind: 'ReplicaSet', name: 'cart-api', namespace: target.namespace },
+      text: 'ReplicaSet/cart-api',
+    });
     expect(cell('qos', target)).toEqual({ kind: 'text', text: 'Burstable' });
     const sort = (id: string) =>
       podDefinition.fields.find((field) => field.id === id)!.sortValue(target);
