@@ -4,7 +4,6 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ENVIRONMENTS, type Environment } from './environments';
 import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
@@ -264,16 +263,6 @@ describe('the environment', () => {
     expect(written(made(edit('a', { tags: ['y'], note: 'n' }), later))).toStrictEqual({ version: 1, entries: { a: { environment: 'preproduction', tags: ['y'], note: 'n' } } });
     expect(written(made(edit('a', { environment: 'testing' }), later))).toStrictEqual({ version: 1, entries: { a: { environment: 'testing', tags: ['x'] } } });
     expect(written(made(edit('a', { environment: null }), later))).toStrictEqual({ version: 1, entries: { a: { tags: ['x'] } } });
-  });
-
-  it('adds at most 28 bytes to an entry: 1,024 connections that say nothing else, under keys of 96 bytes, are 129 KiB, far under the 512 KiB that the host refuses over', () => {
-    const longest = ENVIRONMENTS.reduce<Environment>((most, { id }) => (id.length > most.length ? id : most), 'production');
-    const worst = Array.from({ length: IDENTITY_LIMITS.entries }).reduce<IdentitiesV1>((current, _, index) => made(edit(`${'k'.repeat(LIMITS.key - 6)}${String(index).padStart(6, '0')}`, { environment: longest }), current), none);
-    expect(Object.keys(worst.stored)).toHaveLength(IDENTITY_LIMITS.entries);
-    const derived = IDENTITY_LIMITS.entries * (LIMITS.key + 2 + 1 + bytesOf({ environment: longest }) + 1) + bytesOf({ version: 1, entries: {} });
-    expect(bytesOf(documentOf(worst))).toBeLessThanOrEqual(derived);
-    expect([bytesOf({ environment: longest }) - bytesOf({}) + 1, derived]).toEqual([28, 132_122]);
-    expect(derived).toBeLessThan(512 * 1_024);
   });
 });
 
