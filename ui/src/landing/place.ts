@@ -72,3 +72,9 @@ export function paramsOf({ scope, folder, platform, region, query, presentation,
     ...(view === undefined ? {} : { [VIEW]: view }),
   };
 }
+
+/** The page of all the connections narrowed to one folder and to nothing else: where the home page's link to a folder goes. */
+export const folderParams = (folder: string): Readonly<Record<string, string>> => paramsOf({ scope: null, folder, platform: [], region: [] });
+
+/** The page as a saved view opens it: the view's own parameters, read through the route's parser, and its id. */
+export const viewParams = ({ id, params }: { readonly id: string; readonly params: Readonly<Record<string, string>> }): Readonly<Record<string, string>> => paramsOf({ ...placeOf(params), view: id });

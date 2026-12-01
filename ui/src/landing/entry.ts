@@ -21,6 +21,10 @@ export const LANDING_TILE = { icon: 'ship', tone: 'blue' } as const satisfies { 
 /** How many connections the home page lists before it links to the rest (the mock's `limit`, k8s-connections.js:873). */
 export const HOME_LIMIT = 8;
 
+/** How many connections a folder's card lists before it links to the rest, and how many saved views the Saved views card lists (the mock's `homeCards`: five of each, k8s-connections.js:818,825). */
+export const FOLDER_LIMIT = 5;
+export const VIEWS_LIMIT = 5;
+
 /** What the pages say while the host has not yet read the connections, when it could not, and when the plugin has none (the mock's empty state of `renderHome`: `No connections found`). */
 export const READING_WORDS = 'Reading connections…';
 export const FAILED_WORDS = 'The connections could not be read.';

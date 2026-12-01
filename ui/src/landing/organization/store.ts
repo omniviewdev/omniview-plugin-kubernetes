@@ -155,6 +155,16 @@ export function useStored(plugin: string, key: string, enabled = true): { readon
   return { store, snapshot };
 }
 
+/** Whether the host has answered the first read of every one of these keys, with a value or with the news that it could not read it: a page that draws by the keys waits for it, so that it never draws what a key has not yet decided. True where the host keeps no saved data (nothing to wait for). */
+export function useAnswered(plugin: string, keys: readonly string[]): boolean {
+  const stores = useMemo(() => keys.flatMap((key) => storeOf(plugin, key) ?? []), [plugin, keys]);
+  const subscribe = useMemo(() => (notify: () => void) => {
+    const stops = stores.map((store) => store.subscribe(notify));
+    return () => { for (const stop of stops) { stop(); } };
+  }, [stores]);
+  return useSyncExternalStore(subscribe, () => stores.every((store) => store.getSnapshot().phase !== 'loading'));
+}
+
 /** The organization of this plugin's connections, or nothing where the host has no `pluginData` (or the caller is not `enabled`): then the pages draw no control of it. */
 export function useOrganization(plugin: string, enabled = true): Organization | undefined {
   const { store, snapshot } = useStored(plugin, ORGANIZATION_KEY, enabled);
