@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, bytesOf, collapseConnections, documentOf, EMPTY, LIMITS, movedPast, operations, pin, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
+import { admit, bytesOf, collapseConnections, documentOf, EMPTY, LIMITS, movedPast, operations, pin, pinAll, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
 
 // What a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of an organization, and what binds the writer (the LIMITS): no page, no host.
 
@@ -85,6 +85,13 @@ describe('the operations', () => {
     expect(made(unpin('a'), ready({ version: 1, pins: ['a', 'b', 'a'] })).items).toEqual(['b']);
   });
 
+  it('pinAll pins what it is given after the ones pinned, in its order and once each, in one change; one pinned already keeps its place, and a key a writer may not write refuses them all', () => {
+    const start = ready({ version: 1, pins: ['b', 'a'] });
+    expect(made(pinAll(['c', 'a', 'd', 'c']), start).items).toEqual(['b', 'a', 'c', 'd']);
+    expect(pinAll(['a', 'b'])(start)).toBe(start);
+    expect(pinAll(['x', ''])(start)).toBe(REFUSED.key);
+  });
+
   it('collapses the Connections card by one member, `connectionsCollapsed`, and nothing else; any other value of it reads as open and stays until the person collapses', () => {
     const stored = { version: 1, pins: ['a', 7], later: { deep: [1] } };
     const start = ready(stored);
@@ -127,6 +134,7 @@ describe('the operations', () => {
         [pin('new'), ['a', ...opaque, 'b', 'new']],
         [pin('a'), ['a', ...opaque, 'b']],
       ],
+      pinAll: [[pinAll(['a', 'new', 'newer']), ['a', ...opaque, 'b', 'new', 'newer']]],
       unpin: [
         [unpin('a'), [...opaque, 'b']],
         [unpin('absent'), ['a', ...opaque, 'b']],

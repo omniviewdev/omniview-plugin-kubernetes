@@ -1,5 +1,5 @@
 import { Button, EmptyState, Notice, PageHeader, Stack, Text } from '@omniviewdev/kit';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
 
@@ -13,6 +13,8 @@ import { useFolders } from './organization/folders';
 import { FolderSheet } from './organization/FolderSheet';
 import { IDENTITIES_KEY, useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
+import { useImport } from './organization/import';
+import { ImportOffer, ImportSheet } from './organization/ImportSheet';
 import { RECENT_KEY, useRecent } from './organization/recent';
 import { ORGANIZATION_KEY } from './organization/schema';
 import { useAnswered, useOrganization } from './organization/store';
@@ -44,6 +46,8 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const opened = useRecent(plugin);
   const pins = organization?.pins;
   const details = identities?.known;
+  const [reviewing, setReviewing] = useState(false);
+  const importing = useImport(plugin, reviewing);
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []), [rows, pins]);
@@ -66,9 +70,10 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         title={PLUGIN_TITLE}
         tile={LANDING_TILE}
         facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
-        commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: overflow }}
+        commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: importing === undefined ? overflow : [...(overflow ?? []), { id: 'import', label: 'Import from the previous version…', icon: 'arrow-down-to-line', onSelect: () => { setReviewing(true); } }] }}
       />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
+      {importing === undefined ? null : <ImportOffer importing={importing} onReview={() => { setReviewing(true); }} tell={tell} />}
       {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
       {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
       {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
@@ -110,6 +115,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         <DeleteFolderDialog folders={filing} folder={organize.asked.folder} onLeave={stay} onClose={organize.stopAsking} />
       )}
       {organize.naming === undefined || saved === undefined ? null : <ViewDialog views={saved} ask={organize.naming} onLeave={stay} onClose={organize.stopNaming} />}
+      {importing?.plan !== undefined && reviewing ? <ImportSheet importing={importing} plan={importing.plan} onClose={() => { setReviewing(false); }} /> : null}
     </Stack>
   );
 }

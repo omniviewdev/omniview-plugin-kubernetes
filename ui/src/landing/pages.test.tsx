@@ -44,6 +44,11 @@ const world = vi.hoisted(() => ({
   views: undefined as runtime.PluginData | undefined,
   /** The store the runtime gives a page for `table.v1`: none unless a test says the host holds the person's choice of columns. */
   table: undefined as runtime.PluginData | undefined,
+  /** The store the runtime gives a page for `migration.v1`, the record of the import, and for the previous version's `cluster_favorites`: none unless a test says the host holds them. */
+  migration: undefined as runtime.PluginData | undefined,
+  legacy: undefined as runtime.PluginData | undefined,
+  /** The plugin's own connections as `useConnections` lists them: what the import looks a context name up in. */
+  listed: [] as Array<{ id: string; name: string; data: { context: string } }>,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
@@ -51,10 +56,11 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     get pluginData() {
-      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined && world.table === undefined
+      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined && world.table === undefined && world.migration === undefined && world.legacy === undefined
         ? undefined
-        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : key === 'table.v1' ? world.table : world.data);
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : key === 'table.v1' ? world.table : key === 'migration.v1' ? world.migration : key === 'cluster_favorites' ? world.legacy : world.data);
     },
+    useConnections: () => ({ connections: { data: world.listed, isPending: false } }),
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
       world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
       // A connection that is known and has said nothing answers an empty snapshot, as the host does: its facts are absent, not on their way.
@@ -180,6 +186,9 @@ beforeEach(() => {
   world.folders = undefined;
   world.views = undefined;
   world.table = undefined;
+  world.migration = undefined;
+  world.legacy = undefined;
+  world.listed = [];
 });
 
 afterEach(cleanup);
@@ -2653,5 +2662,47 @@ describe('the columns of the table of all the connections', () => {
     mount(Home, three());
     await settle();
     expect(headers()).toEqual(DEFAULT);
+  });
+});
+
+describe('the import from the previous version', () => {
+  const three = () => ready(connection('alpha-aa', 'disconnected', { name: 'alpha' }), connection('bravo-aa', 'connected', { name: 'bravo' }), connection('charlie-aa', 'disconnected', { name: 'charlie' }));
+  const own = (id: string, name: string, kubeconfigContext: string) => ({ id, name, data: { context: kubeconfigContext } });
+  const overflow = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Kubernetes' }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => entry.textContent);
+  };
+  const dialog = (name: string) => screen.getByRole('dialog', { name });
+  const review = () => screen.queryByRole('button', { name: 'Review…' });
+
+  it('offers on Home and in the header\'s overflow, and imports the pins: Home draws them first at once, the previous key is not written, and a contributor is given none of it', async () => {
+    const [pins, old] = [diskOf({ version: 1, pins: ['bravo-aa'] }), diskOf(['prod-charlie', 'planted-context-5e0b', 'gone'])];
+    [world.data, world.migration, world.legacy] = [pins.window(), diskOf().window(), old.window()];
+    world.listed = [own('alpha-aa', 'alpha', 'prod-alpha'), own('bravo-aa', 'bravo', 'prod-bravo'), own('charlie-aa', 'charlie', 'prod-charlie')];
+    const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+    mount(Home, three(), {}, { extensions: { menu } });
+    await settle();
+    expect(screen.getByText('1 pin can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    expect(overflow()).toEqual(['Import from the previous version…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
+    fireEvent.click(within(dialog('Import from the previous version')).getByRole('button', { name: 'Import' }));
+    await settle();
+    expect([names(), review(), old.writes()]).toEqual([['bravo', 'charlie', 'alpha'], null, 0]);
+    openMenu('alpha');
+    expect(JSON.stringify(menu.mock.calls.map(([asked, key, items, label]) => [asked, key, items.map((entry) => ('label' in entry ? entry.label : entry.id)), label]))).not.toContain('planted-context-5e0b');
+  });
+
+  it('offers "Reset import record…" for a record that cannot be read, makes no offer over it, says in the dialog that the offer will return, and Reset brings it back', async () => {
+    const record = diskOf({ version: 2 });
+    [world.data, world.folders, world.migration, world.legacy] = [diskOf({ version: 1, pins: [] }).window(), diskOf({ version: 1, folders: [] }).window(), record.window(), diskOf(['prod-alpha']).window()];
+    world.listed = [own('alpha-aa', 'alpha', 'prod-alpha')];
+    mount(Home, three());
+    await settle();
+    expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Reset import record…']]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));
+    expect(dialog('Reset import record')).toHaveTextContent('The offer to import from the previous version will return.');
+    fireEvent.click(within(dialog('Reset import record')).getByRole('button', { name: 'Reset' }));
+    await settle();
+    expect([record.stored(), review() !== null]).toEqual([{ version: 1, imported: {} }, true]);
   });
 });
