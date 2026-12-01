@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
+import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { PodRow } from './pods/row';
 import { connectionSentence, kindListSource } from './source';
@@ -138,6 +138,18 @@ describe('kindListSource: a list the user may not read', () => {
     expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['dev', 'checkout'] }).kind).toBe('failed');
     expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['dev', 'checkout'] })).toMatchObject({ message: 'You do not have permission to list Pods in the namespaces checkout and dev.' });
     expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['c', 'a', 'b'] })).toMatchObject({ message: 'You do not have permission to list Pods in the namespaces a, b and c.' });
+  });
+
+  it('names the namespaces up to the cap, which are read by the backend, one source for each', () => {
+    const atTheCap = Array.from({ length: MAX_NAMESPACE_READS }, (_, index) => String.fromCharCode(97 + index));
+
+    expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: atTheCap })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces a, b, c, d, e, f, g and h.' });
+  });
+
+  it('says every namespace above the cap: the page reads them all, through one source, to keep the rows of the namespaces chosen, and that is the list the user may not read', () => {
+    const aboveTheCap = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => String.fromCharCode(97 + index));
+
+    expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: aboveTheCap })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
   });
 
   it('says this cluster for a cluster-scoped kind whatever the scope: a scope of namespaces does not narrow it', () => {

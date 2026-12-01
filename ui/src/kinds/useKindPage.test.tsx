@@ -3,7 +3,9 @@ import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../contract/v1';
+import { KINDS } from '../kinds';
 import { getOpenCounts, openKey, resetOpenCounts } from '../sidebar/openCounts';
+import { MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindDefinition, KindRow } from './definition';
 import { deploymentDefinition } from './deployments/definition';
@@ -190,7 +192,7 @@ describe('usePodsPage: what it hands the host', () => {
       path: ['Kubernetes', 'kind-a', 'Pods'],
       scope: [
         { label: 'Connection', icon: 'server', text: 'kind-a', role: 'connection' },
-        { label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces' },
+        { label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces', dimension: 'namespace' },
       ],
     });
   });
@@ -201,7 +203,7 @@ describe('usePodsPage: what it hands the host', () => {
     expect(frame.path).toEqual(['Kubernetes', 'kind-a', 'Pods']);
     expect(frame.scope).toEqual([
       { label: 'Connection', icon: 'server', text: 'kind-a', role: 'connection' },
-      { label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces' },
+      { label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces', dimension: 'namespace' },
     ]);
   });
 
@@ -449,7 +451,7 @@ describe('the same page for another kind: the definition is the only thing that 
       path: ['Kubernetes', 'kind-a', 'Deployments'],
       scope: [
         { label: 'Connection', icon: 'server', text: 'kind-a', role: 'connection' },
-        { label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces' },
+        { label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces', dimension: 'namespace' },
       ],
     });
   });
@@ -836,5 +838,208 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
 
   it('gives the menu of a Services row what the connection serves, once the list is mounted', () => {
     expect(menuOfMountedList(serviceDefinition, 'v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
+  });
+});
+
+// What the person chose of the namespaces (SC1) reaches a list through `ContextV1.scope`: the host keeps the choice for the connection and hands it to every hook of every tab of it. A host that predates it says nothing, which is every namespace.
+describe('the namespaces a list reads: what the host says is chosen', () => {
+  const chosen = (...values: readonly string[]): ContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
+  const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
+  const named = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
+  const contextIn = (scope: ContextV1['scope'], page = 'pods', connection = 'kind-a'): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection, params: {} }, scope });
+  const mountIn = (scope: ContextV1['scope'], kind: KindDefinition<KindRow> = podDefinition as KindDefinition<KindRow>) =>
+    renderHook((props: ContextV1) => listPage(kind).usePage(props), { initialProps: contextIn(scope, kind.page) });
+  const scopeRead = () => usePods.mock.calls.map(([, options]) => options.scope);
+
+  beforeEach(() => {
+    know('kind-a');
+  });
+
+  it('reads every namespace when the host says nothing, or says any: the data layer is asked for no scope, as it was', () => {
+    mountIn(undefined);
+    mountIn([{ dimension: 'namespace', match: 'any' }]);
+
+    expect(usePods).toHaveBeenCalled();
+    expect(scopeRead().every((scope) => scope === undefined)).toBe(true);
+  });
+
+  it('hands the data layer the namespaces chosen, sorted and each once, as the scope it reads', () => {
+    mountIn(chosen('b', 'a', 'b'));
+
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['a', 'b'] } });
+  });
+
+  it('reads the namespaces chosen for any kind, and leaves it to the data layer to give one to a kind that lives in a namespace and none to one that does not', () => {
+    mountIn(chosen('a'), nodeDefinition as KindDefinition<KindRow>);
+
+    expect(usePods).toHaveBeenLastCalledWith(nodeDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: oneOf('a') });
+  });
+
+  it('hands the data layer one scope for one choice: a host that hands a new array at every render does not make the page read another', () => {
+    const { rerender } = mountIn(chosen('b', 'a'));
+
+    rerender(contextIn(chosen('b', 'a')));
+    rerender(contextIn(chosen('a', 'b', 'a')));
+
+    const scopes = scopeRead();
+    expect(scopes.length).toBeGreaterThanOrEqual(3);
+    expect(scopes[0]).toBeDefined();
+    for (const scope of scopes) {
+      expect(scope).toBe(scopes[0]);
+    }
+  });
+
+  it('reads another scope when the choice changes, and none again when it goes back to every namespace', () => {
+    const { rerender } = mountIn(chosen('a'));
+
+    rerender(contextIn(chosen('a', 'b')));
+    expect(scopeRead().at(-1)).toEqual(oneOf('a', 'b'));
+
+    rerender(contextIn(undefined));
+    expect(scopeRead().at(-1)).toBeUndefined();
+  });
+
+  describe('the Namespaces face of every kind\'s page', () => {
+    /** The kinds that live in no namespace, from what a cluster is: the page of one of them is not narrowed by a namespace. */
+    const CLUSTER_PAGES = ['nodes', 'namespaces', 'ingressclasses', 'persistentvolumes', 'storageclasses', 'clusterroles', 'clusterrolebindings'];
+    const faceOf = (kind: KindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
+
+    it('is tested over the 29 kinds the plugin lists, and the definitions say that 7 of them live in no namespace', () => {
+      expect(KINDS).toHaveLength(29);
+      for (const kind of KINDS) {
+        expect(kind.namespaced).toBe(!CLUSTER_PAGES.includes(kind.page));
+      }
+    });
+
+    it('is the control of the namespace dimension on every page, with no cue, while every namespace is chosen', () => {
+      for (const kind of KINDS) {
+        expect(faceOf(kind, undefined)).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces', dimension: 'namespace' });
+        cleanup();
+      }
+    });
+
+    it('says the choice in its text on every page, and a cue only on the page of a kind that lives in no namespace: the choice does not filter it', () => {
+      for (const kind of KINDS) {
+        const cue = `Does not filter ${kind.nouns.other}`;
+        expect(cue.length).toBeLessThanOrEqual(40);
+
+        expect(faceOf(kind, chosen('dev'))).toEqual({
+          label: 'Namespaces',
+          icon: 'folder-tree',
+          text: 'dev',
+          dimension: 'namespace',
+          ...(CLUSTER_PAGES.includes(kind.page) ? { cue } : {}),
+        });
+        cleanup();
+      }
+    });
+
+    it('says the Nodes\' cue in the words of the mock: "Does not filter Nodes"', () => {
+      expect(faceOf(nodeDefinition as KindDefinition<KindRow>, chosen('dev'))?.cue).toBe('Does not filter Nodes');
+    });
+
+    it('has no cue on a page of a kind that lives in no namespace while every namespace is chosen, or the choice says any', () => {
+      expect(faceOf(nodeDefinition as KindDefinition<KindRow>, undefined)).not.toHaveProperty('cue');
+      cleanup();
+      expect(faceOf(nodeDefinition as KindDefinition<KindRow>, [{ dimension: 'namespace', match: 'any' }])).not.toHaveProperty('cue');
+    });
+
+    it('leaves the cue out when the kind\'s name is too long for the 40 characters a cue has', () => {
+      const long: KindDefinition<KindRow> = { ...(nodeDefinition as KindDefinition<KindRow>), nouns: { one: 'Thing', other: 'Things with a name that is too long' } };
+
+      expect(faceOf(long, chosen('dev'))).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'dev', dimension: 'namespace' });
+    });
+
+    it('says one namespace by its name, two joined by a comma, and more by how many', () => {
+      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('dev'))?.text).toBe('dev');
+      cleanup();
+      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('dev', 'checkout'))?.text).toBe('checkout, dev');
+      cleanup();
+      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('a', 'b', 'c'))?.text).toBe('3 namespaces');
+    });
+
+    it('says the choice from the first render, while the connections are on their way: the page never gains or loses the lane', () => {
+      connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
+
+      const lane = mountIn(chosen('dev')).result.current.frame.scope;
+
+      expect(lane?.map((face) => face.text)).toEqual(['Loading…', 'dev']);
+      expect(lane?.[1]?.dimension).toBe('namespace');
+    });
+  });
+
+  describe('a list the user may not read', () => {
+    const denied = { kind: 'denied', message: 'The operation could not be completed.' } as const;
+
+    it('names the namespaces chosen of a kind that lives in them', () => {
+      usePods.mockReturnValue(view({ state: denied, namespaced: true }));
+
+      expect(mountIn(chosen('b', 'a')).result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces a and b.' });
+      cleanup();
+      expect(mountIn(chosen('dev')).result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespace dev.' });
+    });
+
+    it('names every namespace above the cap, where the page reads them all to keep the rows of the ones chosen: that is the list it was refused', () => {
+      usePods.mockReturnValue(view({ state: denied, namespaced: true }));
+
+      const { result } = mountIn(chosen(...named(MAX_NAMESPACE_READS + 1)));
+
+      expect(result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
+    });
+
+    it('names the cluster for a kind that lives in no namespace, whatever is chosen', () => {
+      usePods.mockReturnValue(view({ state: denied, namespaced: false }));
+
+      const { result } = mountIn(chosen('dev'), nodeDefinition as KindDefinition<KindRow>);
+
+      expect(result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Nodes in this cluster.' });
+    });
+  });
+
+  // A list that is open says how many it lists, under the namespaces it reads: its count answers the sidebar's count of those and of no others.
+  describe('the count it says to the sidebar', () => {
+    const someRows = (count: number) => Array.from({ length: count }, (_, index) => ({ key: `k${String(index)}` })) as unknown as PodsView['rows'];
+
+    it('is said for the namespaces chosen: the list of a choice is the list of that choice', () => {
+      usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
+
+      mountIn(chosen('b', 'a'));
+
+      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a', 'b')), 3]]);
+    });
+
+    it('is said for every namespace when none is chosen, as every list said it', () => {
+      usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
+
+      mountIn(undefined);
+
+      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/pods'), 3]]);
+    });
+
+    it('is said for every namespace by a kind that lives in no namespace, whatever is chosen: a Node count is the same in any choice', () => {
+      usePods.mockReturnValue(view({ rows: someRows(4), loaded: 4, complete: true, namespaced: false }));
+
+      mountIn(chosen('dev'), nodeDefinition as KindDefinition<KindRow>);
+
+      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/nodes'), 4]]);
+    });
+
+    it('is said for the choice above the cap too, and is the count of the rows the page keeps', () => {
+      const above = named(MAX_NAMESPACE_READS + 1);
+      usePods.mockReturnValue(view({ rows: someRows(5), loaded: 5, complete: true }));
+
+      mountIn(chosen(...above));
+
+      expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf(...above)), 5]]);
+    });
+
+    it('moves to the key of the new choice when the choice changes, and leaves none of the old: the old count is not the new choice\'s', () => {
+      usePods.mockReturnValue(view({ rows: someRows(3), loaded: 3, complete: true }));
+      const { rerender } = mountIn(chosen('a'));
+
+      rerender(contextIn(chosen('b')));
+
+      expect([...getOpenCounts().keys()]).toEqual([openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('b'))]);
+    });
   });
 });
