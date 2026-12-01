@@ -1,3 +1,4 @@
+import type { MenuItem, PageHeaderMenuItem } from '@omniviewdev/kit';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -19,6 +20,22 @@ const WEB = {
   status: { phase: 'Running' },
 };
 
+/** One container, one port: the one entry that stays flat. */
+const ONE = { ...WEB, spec: { containers: [{ name: 'app', ports: [{ name: 'http', containerPort: 8080, protocol: 'TCP' }] }] } };
+
+/** Two containers, three ports: the ports of each are the group of its container. A third container declares none. */
+const SEVERAL = {
+  metadata: { name: 'cart-api', namespace: 'checkout' },
+  spec: {
+    containers: [
+      { name: 'app', ports: [{ name: 'http', containerPort: 8080 }] },
+      { name: 'proxy', ports: [{ name: 'http', containerPort: 8080 }, { name: 'admin', containerPort: 9901 }] },
+      { name: 'quiet' },
+    ],
+  },
+  status: { phase: 'Running' },
+};
+
 type Forward = NonNullable<PanelHostV1['ports']>['forward'];
 
 const session = (): PortForwardSessionV1 => ({ sessionId: 'session-1', localPort: 18080, localHost: '127.0.0.1', stop: vi.fn(async () => undefined) });
@@ -26,18 +43,26 @@ const session = (): PortForwardSessionV1 => ({ sessionId: 'session-1', localPort
 /** What the host's `PortForwardError` looks like to a page, which cannot import its class: an `Error` named for it, with the host's code and words. */
 const refusal = (code: string, message: string): Error => Object.assign(new Error(message), { name: 'PortForwardError', code });
 
-/** The hook on a Pod and on a panel handle whose `forward` is the recorder; `press` presses the entry at an index in a user action of its own, as the kit's menu does. */
+/** What the overflow menu could run to forward a port, in the order it draws them: the entries that run, and the actions in the groups of a submenu entry. */
+function actionsOf(entries: readonly PageHeaderMenuItem[]) {
+  const inside = (items: readonly MenuItem[]): Array<Extract<MenuItem, { kind: 'action' }>> =>
+    items.flatMap((item) => (item.kind === 'group' ? inside(item.items) : item.kind === 'action' ? [item] : []));
+  return entries.flatMap((entry) => (entry.items === undefined ? [entry] : inside(entry.items)));
+}
+
+/** The hook on a Pod and on a panel handle whose `forward` is the recorder; `press` presses the action at an index in a user action of its own, as the kit's menu does. */
 function mount(object: unknown = WEB, over: Partial<PodForwardInputs> = {}) {
   const record = hostRecord(object);
   const forward = vi.fn<Forward>();
   const panel: PanelHostV1 = { logs: { open: vi.fn() }, ports: { forward } };
-  const hook = renderHook((props: PodForwardInputs) => usePodForward(props), { initialProps: { panel, record, pod: podDetail(record), name: 'cart-api', ...over } });
+  const props: PodForwardInputs = { panel, record, pod: podDetail(record), name: 'cart-api', ...over };
+  const hook = renderHook((current: PodForwardInputs) => usePodForward(current), { initialProps: props });
   const press = (index: number) => {
     act(() => {
-      hook.result.current.entries[index]?.onSelect();
+      actionsOf(hook.result.current.entries)[index]?.onSelect();
     });
   };
-  return { forward, record, hook, press };
+  return { forward, record, hook, press, props };
 }
 
 describe('declaredTcpPorts: what a Pod declares that the host can forward', () => {
@@ -81,30 +106,58 @@ describe('declaredTcpPorts: what a Pod declares that the host can forward', () =
 });
 
 describe('usePodForward: the entries of the overflow menu', () => {
-  it('has one entry for each declared TCP port, labelled with its number and its name when it has one, that acts and so has no ellipsis', () => {
+  it('has one flat entry for a Pod that declares one TCP port, labelled with its number and its name, that acts and so has no ellipsis', () => {
+    const { hook } = mount(ONE);
+    expect(hook.result.current.entries).toEqual([{ id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) }]);
+  });
+
+  it('has ONE submenu entry for several ports, with an action for each declared TCP port, labelled with its number and its name when it has one', () => {
     const { hook } = mount();
-    expect(hook.result.current.entries.map(({ id, label, disabled }) => ({ id, label, disabled }))).toEqual([
-      { id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false },
-      { id: 'forward-port:1', label: 'Forward port 9090', disabled: false },
+    const { entries } = hook.result.current;
+    expect(entries).toEqual([
+      {
+        id: 'forward-port',
+        label: 'Forward port',
+        items: [
+          { kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) },
+          { kind: 'action', id: 'forward-port:1', label: 'Forward port 9090', disabled: false, onSelect: expect.any(Function) },
+        ],
+      },
+    ]);
+    // An entry with items and no onSelect is the kit's submenu row: it has nothing to run itself.
+    expect(entries[0]).not.toHaveProperty('onSelect');
+  });
+
+  it('groups the ports by container when the Pod has several, in the spec\'s order, a group for each that declares one and named for it: the labels no longer say the container', () => {
+    const { hook } = mount(SEVERAL);
+    expect(hook.result.current.entries).toEqual([
+      {
+        id: 'forward-port',
+        label: 'Forward port',
+        items: [
+          {
+            kind: 'group',
+            id: 'forward-port:container:app',
+            label: 'app',
+            items: [{ kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) }],
+          },
+          {
+            kind: 'group',
+            id: 'forward-port:container:proxy',
+            label: 'proxy',
+            items: [
+              { kind: 'action', id: 'forward-port:1', label: 'Forward port 8080 (http)', disabled: false, onSelect: expect.any(Function) },
+              { kind: 'action', id: 'forward-port:2', label: 'Forward port 9901 (admin)', disabled: false, onSelect: expect.any(Function) },
+            ],
+          },
+        ],
+      },
     ]);
   });
 
-  it('names the container only when the Pod has several, and keeps two ports of the same number apart by it; each entry has an id of its own', () => {
-    const { hook } = mount({
-      metadata: { name: 'cart-api', namespace: 'checkout' },
-      spec: {
-        containers: [
-          { name: 'app', ports: [{ name: 'http', containerPort: 8080 }] },
-          { name: 'proxy', ports: [{ name: 'http', containerPort: 8080 }, { name: 'admin', containerPort: 9901 }] },
-        ],
-      },
-      status: { phase: 'Running' },
-    });
-    expect(hook.result.current.entries.map(({ id, label }) => ({ id, label }))).toEqual([
-      { id: 'forward-port:0', label: 'Forward port 8080 (http) in app' },
-      { id: 'forward-port:1', label: 'Forward port 8080 (http) in proxy' },
-      { id: 'forward-port:2', label: 'Forward port 9901 (admin) in proxy' },
-    ]);
+  it('keeps the one entry of a Pod of several containers flat, and names its container as it did', () => {
+    const { hook } = mount({ ...SEVERAL, spec: { containers: [{ name: 'app' }, { name: 'proxy', ports: [{ name: 'admin', containerPort: 9901 }] }] } });
+    expect(hook.result.current.entries).toEqual([{ id: 'forward-port:0', label: 'Forward port 9901 (admin) in proxy', disabled: false, onSelect: expect.any(Function) }]);
   });
 
   it('has no entry for a Pod that declares no TCP port', () => {
@@ -131,6 +184,13 @@ describe('usePodForward: the entries of the overflow menu', () => {
     expect(hook.result.current.entries).toEqual([]);
     expect(hook.result.current.operation).toBeUndefined();
   });
+
+  it('keeps the same entries while its inputs do not change, so that an unrelated render does not rebuild an open menu', () => {
+    const { hook, props } = mount(SEVERAL);
+    const first = hook.result.current.entries;
+    hook.rerender({ ...props });
+    expect(hook.result.current.entries).toBe(first);
+  });
 });
 
 describe('usePodForward: pressing an entry', () => {
@@ -149,7 +209,15 @@ describe('usePodForward: pressing an entry', () => {
     forward.mockReturnValue(new Promise(() => undefined));
     press(0);
     expect(hook.result.current.operation).toEqual({ title: 'Forward port 8080 of cart-api', state: 'running', text: 'Forwarding port 8080 of cart-api', progress: 'indeterminate' });
-    expect(hook.result.current.entries.map((entry) => entry.disabled)).toEqual([true, true]);
+    expect(actionsOf(hook.result.current.entries).map((entry) => entry.disabled)).toEqual(['Waiting for the host to forward port 8080', 'Waiting for the host to forward port 8080']);
+  });
+
+  it('presses the one flat entry of a Pod that declares one port as it presses the action of a submenu, and gives it the same reason while the host works', () => {
+    const { forward, hook, record, press } = mount(ONE);
+    forward.mockReturnValue(new Promise(() => undefined));
+    press(0);
+    expect(forward).toHaveBeenCalledWith({ resourceId: 'cart-api', resourceKey: 'k8s:/pods', reference: record.record.reference, remotePort: 8080, protocol: 'TCP' });
+    expect(hook.result.current.entries).toEqual([{ id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: 'Waiting for the host to forward port 8080', onSelect: expect.any(Function) }]);
   });
 
   it('leaves the slot at rest once the host has answered, and the entries can be pressed again: the Ports tool is the host\'s answer', async () => {
@@ -162,7 +230,7 @@ describe('usePodForward: pressing an entry', () => {
       await answer.promise;
     });
     expect(hook.result.current.operation).toBeUndefined();
-    expect(hook.result.current.entries.map((entry) => entry.disabled)).toEqual([false, false]);
+    expect(actionsOf(hook.result.current.entries).map((entry) => entry.disabled)).toEqual([false, false]);
   });
 
   it('says what the host refused with in the host\'s own words, as a failed operation the person can dismiss, and not a word it guessed', async () => {
@@ -177,7 +245,7 @@ describe('usePodForward: pressing an entry', () => {
     const { operation } = hook.result.current;
     expect(operation).toMatchObject({ title: 'Forward port 8080 of cart-api', state: 'failed', text: 'Port 8080 could not be forwarded. A forward can only be started from a user action: a click or a key press.' });
     expect(operation).not.toHaveProperty('progress');
-    expect(hook.result.current.entries.map((entry) => entry.disabled)).toEqual([false, false]);
+    expect(actionsOf(hook.result.current.entries).map((entry) => entry.disabled)).toEqual([false, false]);
     act(() => {
       operation?.onDismiss?.();
     });

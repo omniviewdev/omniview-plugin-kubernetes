@@ -496,6 +496,77 @@ describe('the Shell command of the actual Pod detail page', () => {
   });
 });
 
+describe('usePodPage: the commands that act on one of the Pod\'s containers', () => {
+  const uid = 'uid-cart';
+  const instance = (name: string, id: string) => ({ name, containerID: `containerd://${id}`, restartCount: 0, state: { running: {} } });
+  const several = {
+    ...object,
+    kind: 'Pod',
+    metadata: { ...object.metadata, uid },
+    spec: { ...object.spec, containers: [{ name: 'app' }, { name: 'sidecar' }], initContainers: [{ name: 'migrate' }] },
+    status: {
+      phase: 'Running',
+      containerStatuses: [instance('app', 'a'), { ...instance('sidecar', 'b'), state: { waiting: { reason: 'ImagePullBackOff' } } }],
+      initContainerStatuses: [{ name: 'migrate', state: { terminated: { reason: 'Completed', exitCode: 0 } } }],
+    },
+  };
+
+  function mounted() {
+    const record = hostRecord(several);
+    record.route.connection = idOf('kind-a');
+    record.record.reference.incarnation = uid;
+    usePod.mockReturnValue(view({ record, pod: podDetail(record), currentRecord: record }));
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    vi.mocked(runtime.extensionRootOf).mockImplementation((original) => (original === record ? root : undefined));
+    const logsOpen = vi.fn<PanelHostV1['logs']['open']>(() => ({ id: 'session-1', close: vi.fn() }));
+    const terminalOpen = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>(async () => undefined);
+    const page = mount({ panel: { logs: { open: logsOpen }, terminal: { open: terminalOpen } }, connection: record.route.connection });
+    const commands = page.result.current.source.view?.commands;
+    return { record, logsOpen, terminalOpen, commands };
+  }
+
+  it('gives Logs and Shell their containers as the menus of their own buttons, and the overflow menu holds none of them', () => {
+    const { commands } = mounted();
+    expect(commands?.primary?.menu?.map((item) => item.id)).toEqual(['logs:all', 'logs:separator', 'logs:regular', 'logs:init']);
+    expect(commands?.secondary?.[0]?.disabledReason).toBeUndefined();
+    expect(commands?.secondary?.[0]?.menu).toEqual([
+      {
+        kind: 'group',
+        id: 'shell:containers',
+        label: 'Containers',
+        items: [
+          { kind: 'action', id: 'shell:app', label: 'app', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
+          {
+            kind: 'action',
+            id: 'shell:sidecar',
+            label: 'sidecar',
+            icon: 'box',
+            metadata: 'ImagePullBackOff',
+            disabled: 'A shell needs a running container; this one is waiting (ImagePullBackOff)',
+            onSelect: expect.any(Function),
+          },
+        ],
+      },
+    ]);
+    expect(commands?.menu?.map((item) => item.label)).toEqual(['Forward port…', 'Debug container…', 'Events', 'Copy name']);
+  });
+
+  it('opens the logs of the container chosen in a session of its own, and the shell of the container chosen in the Pod\'s own record', () => {
+    const { record, logsOpen, terminalOpen, commands } = mounted();
+    const logsItems = commands?.primary?.menu?.flatMap((item) => (item.kind === 'group' ? item.items : [item])) ?? [];
+    const logsApp = logsItems.find((item) => item.id === 'logs:regular:app');
+    if (logsApp?.kind !== 'action') throw new Error('Logs has no app');
+    logsApp.onSelect();
+    expect(logsOpen).toHaveBeenCalledWith(expect.objectContaining({ id: `pod/${idOf('kind-a')}/checkout/cart-api/app`, title: 'cart-api/app', scope: 'kind-a' }));
+    const [group] = commands?.secondary?.[0]?.menu ?? [];
+    const shellApp = group?.kind === 'group' ? group.items[0] : undefined;
+    if (shellApp?.kind !== 'action') throw new Error('Shell has no app');
+    act(() => shellApp.onSelect());
+    const target = { container: 'app', containerID: 'containerd://a', containerRestart: '0' };
+    expect(terminalOpen).toHaveBeenCalledWith({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...target } }, params: target });
+  });
+});
+
 describe('usePodPage: the three Pod points', () => {
   const uid = 'uid-cart';
   const manifest = { ...object, apiVersion: 'v1', kind: 'Pod', metadata: { ...object.metadata, uid, labels: { 'app.kubernetes.io/instance': 'guestbook' } } };
@@ -597,12 +668,16 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
     usePod.mockReturnValue(view({ pod: podDetail(servingRecord), record: servingRecord }));
   });
 
-  it('has an entry for each TCP port the Pod declares in the place of Forward port…, and asks the host to forward the port of the Pod the page shows, with the reference the host holds of it', () => {
+  it('has one submenu for the ports the Pod declares in the place of Forward port…, and asks the host to forward the port of the Pod the page shows, with the reference the host holds of it', () => {
     const { forward, mounted } = offered();
     const menu = mounted.result.current.source.view?.commands?.menu;
-    expect(menu?.map((item) => item.label)).toEqual(['Forward port 8080 (http)', 'Forward port 9090 (metrics)', 'Debug container…', 'Events', 'Copy name']);
+    expect(menu?.map((item) => item.label)).toEqual(['Forward port', 'Debug container…', 'Events', 'Copy name']);
+    const ports = menu?.[0]?.items ?? [];
+    expect(ports.map((item) => (item.kind === 'action' ? item.label : item.kind))).toEqual(['Forward port 8080 (http)', 'Forward port 9090 (metrics)']);
+    const second = ports[1];
+    if (second?.kind !== 'action') throw new Error('no second port');
     act(() => {
-      menu?.[1]?.onSelect();
+      second.onSelect();
     });
     expect(forward).toHaveBeenCalledTimes(1);
     expect(forward).toHaveBeenCalledWith({ resourceId: 'cart-api', resourceKey: 'k8s:/pods', reference: servingRecord.record.reference, remotePort: 9090, protocol: 'TCP' });
@@ -611,8 +686,10 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
   it('says in the header\'s operation slot that it is forwarding once the press has asked, and has no operation before', () => {
     const { mounted } = offered();
     expect(mounted.result.current.source.view).not.toHaveProperty('operation');
+    const first = mounted.result.current.source.view?.commands?.menu?.[0]?.items?.[0];
+    if (first?.kind !== 'action') throw new Error('no first port');
     act(() => {
-      mounted.result.current.source.view?.commands?.menu?.[0]?.onSelect();
+      first.onSelect();
     });
     expect(mounted.result.current.source.view?.operation).toMatchObject({ state: 'running', text: 'Forwarding port 8080 of cart-api' });
   });

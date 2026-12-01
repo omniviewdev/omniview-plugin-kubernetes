@@ -53,6 +53,22 @@ describe('podLogTargetId: names what is read, the same each time', () => {
     expect(podLogTargetId('arn:aws:eks:eu-west-1:1:cluster/prod', 'a', 'b')).not.toBe(podLogTargetId('arn:aws:eks:eu-west-1:1:cluster', 'prod/a', 'b'));
     expect(podLogTargetId('a/b', 'c', 'd')).not.toBe(podLogTargetId('a', 'b/c', 'd'));
   });
+
+  it('has one more part for one container, encoded as the others are, and the id of every container of the Pod is today\'s', () => {
+    expect(podLogTargetId('kind-a', 'checkout', 'cart-api', undefined)).toBe('pod/kind-a/checkout/cart-api');
+    expect(podLogTargetId('kind-a', 'checkout', 'cart-api', 'app')).toBe('pod/kind-a/checkout/cart-api/app');
+    expect(podLogTargetId('kind-a', 'checkout', 'cart-api', 'a/b c')).toBe('pod/kind-a/checkout/cart-api/a%2Fb%20c');
+  });
+
+  it('tells each container, and all of them, apart; a container name cannot move the cut between the parts', () => {
+    const ids = new Set([
+      podLogTargetId('kind-a', 'checkout', 'cart-api'),
+      podLogTargetId('kind-a', 'checkout', 'cart-api', 'app'),
+      podLogTargetId('kind-a', 'checkout', 'cart-api', 'proxy'),
+      podLogTargetId('kind-a', 'checkout', 'cart-api/app'),
+    ]);
+    expect(ids.size).toBe(4);
+  });
 });
 
 describe('podLogTarget: what the tab and the card say', () => {
@@ -81,6 +97,42 @@ describe('podLogTarget: what the tab and the card say', () => {
   it('opens no stream until the host asks for it', () => {
     podLogTarget(inputs());
     expect(openLogStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('podLogTarget: one container of the Pod', () => {
+  const target = podLogTarget(inputs({ container: 'proxy' }));
+
+  it('has an id of its own, and a title that tells its session from the Pod\'s and from the other containers\': what tells sessions apart goes last', () => {
+    expect(target.id).toBe('pod/kind-a/checkout/cart-api/proxy');
+    expect(target.title).toBe('cart-api/proxy');
+    expect(podLogTarget(inputs()).id).toBe('pod/kind-a/checkout/cart-api');
+    expect(podLogTarget(inputs()).title).toBe('cart-api');
+  });
+
+  it('is still the Pod the lines belong to, in the same connection: the card\'s resource and scope do not change', () => {
+    expect(target.scope).toBe('kind-a');
+    expect(target.resource).toEqual(podLogTarget(inputs()).resource);
+  });
+
+  it('reads that container alone, and the Pod the way it reads all of them', () => {
+    openLogStream.mockReturnValue({ id: 'stream-1' } as unknown as runtime.LogStream);
+    const record = recordIn('kind-a');
+    podLogTarget(inputs({ record, container: 'proxy' })).open();
+    expect(openLogStream).toHaveBeenCalledWith({
+      plugin: 'kubernetes',
+      connection: 'kind-a',
+      resourceKey: 'k8s:/pods',
+      resourceId: 'cart-api',
+      resourceData: record.record.body,
+      reference: record.record.reference,
+      route: record.route,
+      target: 'proxy',
+      follow: true,
+      tailLines: 1000,
+      previous: false,
+      params: { filter_labels: 'container' },
+    });
   });
 });
 

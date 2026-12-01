@@ -1,3 +1,4 @@
+import type { MenuItem } from '@omniviewdev/kit';
 import { podActions, terminalActions } from '@omniviewdev/kubernetes-extension-points';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -8,7 +9,7 @@ import { locateObject } from '../../extensions/object';
 import { useKindObject } from '../../kinds/detail/useKindObject';
 import { hostRecord } from '../../kinds/testing';
 
-import { usePodShell } from './command';
+import { usePodShell, type PodShellCommand } from './command';
 import { usePodTerminalMenu } from './menu';
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
@@ -26,7 +27,15 @@ const observed = new Set<runtime.HostRecord>();
 const root = Object.freeze({}) as runtime.ExtensionRootV1;
 const open = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>();
 const terminal = { open };
-const base = {
+/** A container of the Pod as the test builds it: where it runs, and, when the test says, the state its status reports in place of the default. */
+type Instance = typeof app & { readonly state?: Record<string, unknown> };
+const base: {
+  phase: string;
+  connection: string;
+  uid: string;
+  manager: string;
+  containers: Instance[];
+} = {
   phase: 'Running',
   connection: 'west',
   uid: 'first',
@@ -41,6 +50,11 @@ function pod(
     omitRestart?: boolean;
     nonRegular?: boolean;
     labels?: Record<string, string>;
+    /** Names of init and debug containers: the spec lists them and their statuses say how they went. */
+    init?: string[];
+    debug?: string[];
+    /** The statuses come in the reverse of the spec's order. */
+    reversed?: boolean;
   } = {},
 ) {
   const {
@@ -55,6 +69,13 @@ function pod(
     omitRestart,
     nonRegular,
   } = { ...base, ...over };
+  const { init, debug, reversed } = over;
+  const statuses = containers.map(({ container: name, containerID, containerRestart, state }) => ({
+    name,
+    ...(!omitID && { containerID }),
+    ...(!omitRestart && { restartCount: Number(containerRestart) }),
+    state: state ?? (waiting ? { waiting: {} } : { running: {} }),
+  }));
   const record = hostRecord({
     apiVersion: 'v1',
     kind: 'Pod',
@@ -70,15 +91,18 @@ function pod(
       containers: nonRegular
         ? []
         : containers.map(({ container: name }) => ({ name, image: 'example/image' })),
+      ...(init ? { initContainers: init.map((name) => ({ name })) } : {}),
+      ...(debug ? { ephemeralContainers: debug.map((name) => ({ name })) } : {}),
     },
     status: {
       phase,
-      containerStatuses: containers.map(({ container: name, containerID, containerRestart }) => ({
-        name,
-        ...(!omitID && { containerID }),
-        ...(!omitRestart && { restartCount: Number(containerRestart) }),
-        state: waiting ? { waiting: {} } : { running: {} },
-      })),
+      containerStatuses: reversed ? statuses.toReversed() : statuses,
+      ...(init
+        ? { initContainerStatuses: init.map((name) => ({ name, state: { terminated: { reason: 'Completed', exitCode: 0 } } })) }
+        : {}),
+      ...(debug
+        ? { ephemeralContainerStatuses: debug.map((name) => ({ name, state: { running: {} } })) }
+        : {}),
     },
   });
   record.route.connection = connection;
@@ -308,6 +332,18 @@ describe('Kubernetes session menu: the hit native shell, not the foreground page
   });
 });
 
+/** The containers the Shell button offers: the actions of its group, in order. */
+function offered(shell: PodShellCommand): MenuItem[] {
+  return (shell.button.menu ?? []).flatMap((item) => (item.kind === 'group' ? [...item.items] : []));
+}
+
+/** The `onSelect` of the container of that name in the Shell menu. */
+function chooser(shell: PodShellCommand, label: string): () => void {
+  const item = offered(shell).find((candidate) => candidate.kind === 'action' && candidate.label === label);
+  if (item?.kind !== 'action') throw new Error(`the Shell menu has no ${label}`);
+  return item.onSelect;
+}
+
 describe('native Pod shell launch', () => {
   it('launches only on a user command, with the original record and the selected live container incarnation', () => {
     const record = pod();
@@ -325,23 +361,127 @@ describe('native Pod shell launch', () => {
     });
   });
 
-  it('requires an explicit regular container when several exist', () => {
-    const record = pod({ containers: [app, agent] });
+  it('opens the one regular container from the button, with no menu, whatever init and debug containers the Pod has', () => {
+    const record = pod({ init: ['setup'], debug: ['debugger'] });
     observed.add(record);
     const { result } = renderHook(() => usePodShell(terminal, locate(record)));
-    expect(result.current.button.disabledReason).toBeTruthy();
+    expect(result.current.button.disabledReason).toBeUndefined();
+    expect(result.current.button).not.toHaveProperty('menu');
+    act(() => result.current.button.onSelect());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith({
+      record,
+      route: { page: 'pod', params: { ...locator, ...app } },
+      params: app,
+    });
+  });
+
+  it('offers the regular containers from the button of a Pod with several, in the spec\'s order, and none from the overflow menu', () => {
+    const record = pod({ containers: [app, agent], reversed: true });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(result.current).not.toHaveProperty('entries');
+    expect(result.current.button.disabledReason).toBeUndefined();
+    expect(result.current.button.menu).toEqual([
+      {
+        kind: 'group',
+        id: 'shell:containers',
+        label: 'Containers',
+        items: [
+          { kind: 'action', id: 'shell:app', label: 'app', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
+          { kind: 'action', id: 'shell:agent', label: 'agent', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
+        ],
+      },
+    ]);
+    // A host that predates the menu draws the button plain and presses it: that chooses no container.
     act(() => result.current.button.onSelect());
     expect(open).not.toHaveBeenCalled();
-    expect(result.current.entries.map((entry) => entry.label)).toEqual([
-      'Open shell in app',
-      'Open shell in agent',
-    ]);
-    act(() => result.current.entries[1].onSelect());
+    act(chooser(result.current, 'agent'));
+    expect(open).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith({
       record,
       route: { page: 'pod', params: { ...locator, ...agent } },
       params: agent,
     });
+  });
+
+  it.each([
+    ['waiting', { waiting: { reason: 'ImagePullBackOff' } }, 'ImagePullBackOff', 'A shell needs a running container; this one is waiting (ImagePullBackOff)'],
+    ['waiting with no reason', { waiting: {} }, 'Waiting', 'A shell needs a running container; this one is waiting'],
+    ['terminated', { terminated: { reason: 'Completed', exitCode: 0 } }, 'Completed', 'A shell needs a running container; this one has terminated (Completed)'],
+    ['terminated with no reason', { terminated: { exitCode: 2 } }, 'Terminated', 'A shell needs a running container; this one has terminated'],
+    ['not reported by its status', {}, undefined, 'A shell needs a running container; this one has not started'],
+  ])('lists a container that is %s, disabled with its reason, beside the one that runs', (_, state, word, reason) => {
+    const record = pod({ containers: [app, { ...agent, state }] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(result.current.button.disabledReason).toBeUndefined();
+    expect(offered(result.current)).toEqual([
+      expect.objectContaining({ id: 'shell:app', metadata: 'Running' }),
+      {
+        kind: 'action',
+        id: 'shell:agent',
+        label: 'agent',
+        icon: 'box',
+        ...(word === undefined ? {} : { metadata: word }),
+        disabled: reason,
+        onSelect: expect.any(Function),
+      },
+    ]);
+    // The Menu joins a reason and a state text with "; ", so a reason that ends with a full stop would read ".; Waiting".
+    expect(reason.endsWith('.')).toBe(false);
+    act(chooser(result.current, 'agent'));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('lists a running container whose instance is not verified as disabled too, and says it runs', () => {
+    const record = pod({ containers: [app, { ...agent, containerID: '' }] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(offered(result.current)[1]).toMatchObject({
+      id: 'shell:agent',
+      metadata: 'Running',
+      disabled: 'A shell needs a verified running container; this one is not verified yet',
+    });
+    act(chooser(result.current, 'agent'));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('keeps the button disabled, with no menu, when no container is running: a menu of rows that cannot be chosen is no help', () => {
+    const record = pod({ containers: [app, agent], waiting: true });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(result.current.button.disabledReason).toBe('This Pod has no verified running container.');
+    expect(result.current.button).not.toHaveProperty('menu');
+    act(() => result.current.button.onSelect());
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('lists only the regular containers: the exec backend refuses init and debug containers', () => {
+    const record = pod({ containers: [app, agent], init: ['setup'], debug: ['debugger'] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(offered(result.current).map((item) => item.id)).toEqual(['shell:app', 'shell:agent']);
+  });
+
+  it('keeps the same menu while nothing it draws changes, and draws another when a container changes state', () => {
+    const record = pod({ containers: [app, agent] });
+    const relabelled = pod({ containers: [app, agent], manager: 'someone-else' });
+    const crashing = pod({ containers: [app, { ...agent, state: { waiting: { reason: 'CrashLoopBackOff' } } }] });
+    for (const each of [record, relabelled, crashing]) observed.add(each);
+    const { result, rerender } = renderHook(
+      ({ current }: { current: runtime.HostRecord }) => usePodShell(terminal, locate(current)),
+      { initialProps: { current: record } },
+    );
+    const first = result.current.button.menu;
+    rerender({ current: record });
+    expect(result.current.button.menu).toBe(first);
+    // What the kit compares to dismiss an open menu is what it draws: a label of the Pod is none of it.
+    rerender({ current: relabelled });
+    expect(JSON.stringify(result.current.button.menu)).toBe(JSON.stringify(first));
+    rerender({ current: crashing });
+    expect(JSON.stringify(result.current.button.menu)).not.toBe(JSON.stringify(first));
+    expect(offered(result.current)[1]).toMatchObject({ metadata: 'CrashLoopBackOff' });
   });
 
   it('never opens from a clone, retired witness, obsolete callback, unmounted page, or an older host', () => {
@@ -381,6 +521,37 @@ describe('native Pod shell launch', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('never opens a container from an obsolete menu: a retired or renewed witness, another Pod, or an unmounted page', () => {
+    const west = pod({ containers: [app, agent] }),
+      east = pod({ containers: [app, agent], connection: 'east' });
+    observed.add(west);
+    observed.add(east);
+    const { result, rerender, unmount } = renderHook(
+      ({ record }: { record: runtime.HostRecord }) => usePodShell(terminal, locate(record)),
+      { initialProps: { record: west } },
+    );
+    const stale = chooser(result.current, 'agent');
+    observed.delete(west);
+    act(stale);
+    const renewed = Object.freeze({}) as runtime.ExtensionRootV1;
+    vi.mocked(runtime.extensionRootOf).mockImplementation((record) =>
+      observed.has(record) ? renewed : undefined,
+    );
+    observed.add(west);
+    act(stale);
+    rerender({ record: east });
+    act(stale);
+    expect(open).not.toHaveBeenCalled();
+    // The menu of the render that is current still opens, for the Pod that is current.
+    act(chooser(result.current, 'agent'));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0].record).toBe(east);
+    const closed = chooser(result.current, 'agent');
+    unmount();
+    act(closed);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it('reports a sanitized refusal only at the matching page and never substitutes an unverified launch', async () => {
     const record = pod();
     observed.add(record);
@@ -396,5 +567,21 @@ describe('native Pod shell launch', () => {
     expect(open).toHaveBeenCalledTimes(1);
     act(() => result.current.operation?.onDismiss?.());
     expect(result.current.operation).toBeUndefined();
+  });
+
+  it('reports a sanitized refusal for a container chosen from the menu, and keeps the menu', async () => {
+    const record = pod({ containers: [app, agent] });
+    observed.add(record);
+    open.mockRejectedValueOnce(new Error('sensitive backend detail'));
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    await act(async () => {
+      chooser(result.current, 'agent')();
+    });
+    expect(result.current.operation).toMatchObject({
+      state: 'failed',
+      text: 'The host could not open a shell for this Pod and container.',
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(offered(result.current)).toHaveLength(2);
   });
 });
