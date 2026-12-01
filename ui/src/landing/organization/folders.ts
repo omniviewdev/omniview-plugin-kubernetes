@@ -6,7 +6,7 @@ import { isObject } from '../../kinds/object';
 
 import { cleaned, isColor, type Color } from './identities';
 import { itemsOf, keyOf, ruleOf } from './rules';
-import { readDocument, writable } from './schema';
+import { movedPast, readDocument, writable, type Way } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
 // The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon?, rules?: { mode: 'all', items: [{ field, op, value }] } }] }`, by the rule of `schema.ts` (`rules.ts` says what is unavailable: carried as written, never evaluated, never written over). A name is free text: no contributor is given it and nothing logs it.
@@ -29,6 +29,8 @@ export type Folder = {
   readonly members: ReadonlySet<string>;
   readonly color?: Color | undefined;
   readonly icon?: Icon | undefined;
+  /** Whether its card on the home page is collapsed (`collapsed: true`; any other value reads as open and is kept as it was). */
+  readonly collapsed?: true | undefined;
   readonly stored: Readonly<Record<string, unknown>>;
   readonly held: readonly unknown[];
   /** The `items` of `rules` as stored (none: no rules), or `undefined` when `rules` is not `{ mode: 'all', items }`: it is unavailable as a whole, carried as written, never evaluated (not known) and never written over. */
@@ -51,7 +53,7 @@ function make(carried: Readonly<Record<string, unknown>>, stored: readonly unkno
 
     const { id, name, members } = item;
     if (typeof id === 'string' && id !== '' && !folders.has(id) && typeof name === 'string' && cleaned(name) !== '' && Array.isArray(members)) {
-      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, stored: item, held: members, rules: itemsOf(item.rules) });
+      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, collapsed: item.collapsed === true ? true : undefined, stored: item, held: members, rules: itemsOf(item.rules) });
     }
   }
 
@@ -127,7 +129,7 @@ export const setMember =
   };
 
 /** What the person changed of a folder: only the fields named are written (`null`: the default), and the members and the rules are the ones put in and the ones taken out, never the whole set, so that two windows that change different ones both keep theirs. */
-export type Patch = { readonly name?: string; readonly color?: Color | null; readonly icon?: Icon | null; readonly add?: readonly string[]; readonly remove?: readonly string[]; readonly rules?: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] } };
+export type Patch = { readonly name?: string; readonly color?: Color | null; readonly icon?: Icon | null; readonly collapsed?: true | null; readonly add?: readonly string[]; readonly remove?: readonly string[]; readonly rules?: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] } };
 
 /** Writes the fields `patch` names of a folder as it is NOW, and leaves every other member as stored. A folder another window took out is refused and never brought back. Nothing to change: `current` itself. */
 export const editFolder =
@@ -155,7 +157,7 @@ export const editFolder =
     const items = patch.rules === undefined ? undefined : [...new Map([...kept, ...more].map((item): [string, unknown] => [keyOf(item), item])).values()];
     const rules = items === undefined ? undefined : items.length === 0 && folder.stored.rules === undefined ? null : { ...(isObject(folder.stored.rules) ? folder.stored.rules : {}), mode: 'all', items };
     const next: Record<string, unknown> = { ...folder.stored, members: [...folder.held.filter((item) => !gone.has(item)), ...new Set(add.filter((key) => !folder.members.has(key)))] };
-    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon, rules })) {
+    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon, collapsed: patch.collapsed, rules })) {
       if (value === null) {
         delete next[member];
       } else if (value !== undefined) {
@@ -174,8 +176,16 @@ export const deleteFolder =
     return folder === undefined ? current : make(current.carried, current.stored.filter((item) => item !== folder.stored));
   };
 
+/** Puts a folder on the `way` side of the folder the person saw beside it (`schema.ts`, `movedPast`): one place, and no other folder moves. Nothing to change when either is gone, or when it is there already: the order the person saw is not assumed. */
+export const moveFolder =
+  (id: string, way: Way, next: string): Operation =>
+  (current) => {
+    const stored = movedPast(current.stored, current.folders, id, way, next);
+    return stored === undefined ? current : make(current.carried, stored);
+  };
+
 /** Every operation: `folders.test.ts` makes each over a document full of what the build does not know, and fails when one is added here and not there. */
-export const operations = { createFolder, setMember, editFolder, deleteFolder } as const;
+export const operations = { createFolder, setMember, editFolder, deleteFolder, moveFolder } as const;
 
 export const memberships = ({ folders }: FoldersV1): number => folders.reduce((sum, folder) => sum + folder.members.size, 0);
 

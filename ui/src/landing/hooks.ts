@@ -76,6 +76,8 @@ export type ConnectionActions = {
   /** What the page tells of the last verb that did not work (or of a check that did). Absent: nothing. */
   readonly answer: Answer | undefined;
   readonly dismiss: () => void;
+  /** Tells the page's notice of a change that did not come to be (a move, a collapse), as a verb that did not work is told. */
+  readonly tell: (answer: Answer) => void;
   /** The connection whose tags the person is editing (`organization/IdentitySheet.tsx`), with the name it had when the editor opened. Absent: none. */
   readonly editing: { readonly key: string; readonly name: string } | undefined;
   readonly stopEditing: () => void;
@@ -229,5 +231,5 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));
   });
-  return { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog: (told?: string) => { setDialog(undefined); setAnswer(told === undefined ? undefined : { tone: 'error', title: 'Nothing was reset.', text: told }); } };
+  return { menu, open, answer, dismiss, tell: setAnswer, editing, stopEditing, overflow, dialog, stopDialog: (told?: string) => { setDialog(undefined); setAnswer(told === undefined ? undefined : { tone: 'error', title: 'Nothing was reset.', text: told }); } };
 }

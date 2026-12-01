@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, bytesOf, documentOf, EMPTY, LIMITS, operations, pin, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
+import { admit, bytesOf, collapseConnections, documentOf, EMPTY, LIMITS, operations, pin, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
 
 // What a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of an organization, and what binds the writer (the LIMITS): no page, no host.
 
@@ -85,6 +85,17 @@ describe('the operations', () => {
     expect(made(unpin('a'), ready({ version: 1, pins: ['a', 'b', 'a'] })).items).toEqual(['b']);
   });
 
+  it('collapses the Connections card by one member, `connectionsCollapsed`, and nothing else; any other value of it reads as open and stays until the person collapses', () => {
+    const stored = { version: 1, pins: ['a', 7], later: { deep: [1] } };
+    const start = ready(stored);
+    const closed = made(collapseConnections(true), start);
+    expect([start.collapsed, closed.collapsed, documentOf(closed)]).toEqual([false, true, { ...stored, connectionsCollapsed: true }]);
+    expect([collapseConnections(true)(closed) === closed, collapseConnections(false)(start) === start]).toEqual([true, true]);
+    expect(documentOf(made(collapseConnections(false), closed))).toEqual(stored);
+    const odd = ready({ ...stored, connectionsCollapsed: 'yes' });
+    expect([odd.collapsed, collapseConnections(false)(odd) === odd, documentOf(made(collapseConnections(true), odd)).connectionsCollapsed]).toEqual([false, true, true]);
+  });
+
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key where it was, through every operation there is', () => {
     const unknown = {
       folders: [{ id: 'f1', name: 'Production', members: ['a'], rules: { mode: 'all', items: [{ field: 'platform', value: null }] } }],
@@ -97,7 +108,7 @@ describe('the operations', () => {
     };
     const opaque = [7, null, { x: ['deep', { y: null }] }, '', ['n'], true];
     const stored = { version: 1, pins: ['a', ...opaque, 'b'], ...unknown };
-    const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[]]>> = {
+    const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[], Record<string, unknown>?]>> = {
       pin: [
         [pin('new'), ['a', ...opaque, 'b', 'new']],
         [pin('a'), ['a', ...opaque, 'b']],
@@ -106,14 +117,15 @@ describe('the operations', () => {
         [unpin('a'), [...opaque, 'b']],
         [unpin('absent'), ['a', ...opaque, 'b']],
       ],
+      collapseConnections: [[collapseConnections(true), ['a', ...opaque, 'b'], { connectionsCollapsed: true }]],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
     expect(Object.keys(cases).sort()).toEqual(Object.keys(operations).sort());
     for (const samples of Object.values(cases)) {
-      for (const [operation, pins] of samples) {
+      for (const [operation, pins, extra] of samples) {
         const written = JSON.parse(JSON.stringify(documentOf(made(operation, ready(stored))))) as unknown;
-        expect(written).toStrictEqual({ version: 1, pins, ...unknown });
+        expect(written).toStrictEqual({ version: 1, pins, ...unknown, ...extra });
       }
     }
   });

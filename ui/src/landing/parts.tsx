@@ -81,6 +81,11 @@ export function RowActions({ plugin, row, open, menu }: { readonly plugin: strin
   );
 }
 
+/** The `…` of an item the person put in order (a folder's card, a saved view's row): it opens the menu `menu` for the item by its id, and says which item it is, so that it gets its focus back when the item moves (`organize.ts`). */
+export function ItemMenu({ menu, kind, item }: { readonly menu: string; readonly kind: 'folder' | 'view'; readonly item: { readonly id: string; readonly name: string } }) {
+  return <IconButton icon="ellipsis" label={`Actions for ${kind} ${item.name}`} variant="ghost" size="row" data-organize={`${kind}:${item.id}`} {...menuTrigger(menu, item.id)} />;
+}
+
 /** What the host answered to a verb, in a notice of the page: its own line (it made it safe to show), and a way to put it away. */
 export function AnswerNotice({ answer, onDismiss }: { readonly answer: Answer; readonly onDismiss: () => void }) {
   return (
