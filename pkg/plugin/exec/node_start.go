@@ -10,10 +10,11 @@ import (
 )
 
 // attachGrace is how long a start waits for the tab's first resize, which says that the host has attached: a caller that sends none is not waited for longer.
-// debugPodTimeout is how long it waits for the Pod to run. A test shortens them.
+// debugPodTimeout is how long it waits for the Pod to run, reading it every debugPodPoll. A test shortens them.
 var (
 	attachGrace     = 2 * time.Second
 	debugPodTimeout = 60 * time.Second
+	debugPodPoll    = 500 * time.Millisecond
 )
 
 // liveShells holds the Pods of the shells this process runs, of any window: the sweep leaves them to their deadline.

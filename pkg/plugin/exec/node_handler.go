@@ -205,7 +205,7 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 	waitStarted := time.Now()
 	var label string
 	var up *corev1.ContainerStatus
-	err = wait.PollUntilContextTimeout(leased, 500*time.Millisecond, debugPodTimeout, true, func(ctx context.Context) (bool, error) {
+	err = wait.PollUntilContextTimeout(leased, debugPodPoll, debugPodTimeout, true, func(ctx context.Context) (bool, error) {
 		seen, getErr := pods.Get(ctx, debugPodName, metav1.GetOptions{})
 		if getErr != nil {
 			return false, nil
