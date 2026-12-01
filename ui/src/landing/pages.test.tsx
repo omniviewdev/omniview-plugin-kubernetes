@@ -218,7 +218,7 @@ describe('the home page', () => {
     expect(within(kind).getByText('v1.35.0')).toBeInTheDocument();
     expect(within(orders).getByText('us-east-1')).toBeInTheDocument();
     expect(within(orders).getByRole('img', { name: 'Kubernetes version: Connect to see the version.' })).toBeInTheDocument();
-    expect(within(kind).getByRole('img', { name: 'Region: No region is known for this connection.' })).toBeInTheDocument();
+    expect(within(kind).getByRole('img', { name: 'Region: The kubeconfig does not state a region for this connection.' })).toBeInTheDocument();
     // A call with no connection (the quick view's, while none is shown) reads nothing.
     expect([...new Set(world.asked.flatMap((read) => read.connection ?? []))].sort()).toEqual(['c5', 'c6', 'c7', 'c8', 'down', 'kind-a', 'orders', 'sign']);
     expect(world.asked.filter((read) => read.enabled === false)).toEqual([]);
@@ -520,50 +520,43 @@ describe('the facts of a connection', () => {
     return found;
   };
 
-  it('says what the cluster says while the connection is connected, and what it said last once it is not (muted and told as last known, in place of a dash); the cluster\'s distribution comes before the kubeconfig\'s guess, and the labels say what the cluster does not', () => {
+  it('says one platform and one region for a connection on every surface, what its labels state and never what the cluster reports: the cell, the card, the quick view, the folder rule, the facet and the search; the version stays the cluster\'s, last known once it is not connected; what the labels do not state is not known', async () => {
     const made = [
-      connection('live', 'connected', {}, { 'kubernetes.platform': 'kind', 'cloud.region': 'eu-west-1' }),
-      connection('gone', 'disconnected', {}, { 'kubernetes.platform': 'kind' }),
-      connection('guess', 'disconnected', {}, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }),
-      connection('blank', 'disconnected'),
-      connection('named', 'connected'),
-      connection('older', 'disconnected'),
+      connection('live', 'connected', {}, { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }),
+      connection('gone', 'disconnected', {}, { 'kubernetes.platform': 'eks' }),
+      connection('blank', 'connected'),
     ];
-    world.facts.live = { 'kubernetes.server.version': fact('current', 'v1.31.4-eks-aeac579'), 'kubernetes.distribution': fact('current', 'eks'), 'cloud.region': fact('current', 'us-east-1') };
+    // The cluster of `live` says kind in eu-west-1; the labels say EKS in us-east-1.
+    world.facts.live = { 'kubernetes.server.version': fact('current', 'v1.31.4-eks-aeac579'), 'kubernetes.distribution': fact('current', 'kind'), 'kubernetes.platform': fact('current', 'kind'), 'cloud.region': fact('current', 'eu-west-1') };
     world.facts.gone = { 'kubernetes.server.version': fact('stale', 'v1.30.2+k3s1'), 'kubernetes.distribution': fact('stale', 'k3s'), 'cloud.region': fact('stale', 'eu-central-1') };
-    // A user who may not read the Nodes: no distribution is confirmed, and the platform is what the backend made of the configuration.
-    world.facts.named = { 'kubernetes.server.version': fact('current', 'v1.35.0'), 'kubernetes.platform': fact('current', 'kind') };
-    world.facts.older = { 'kubernetes.platform': fact('stale', 'eks') };
-    mount(ConnectionsList, ready(...made));
+    world.facts.blank = { 'kubernetes.distribution': fact('current', 'kind'), 'cloud.region': fact('current', 'eu-west-1') };
+    world.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] }).window();
+    const { moveTo } = mount(ConnectionsList, ready(...made), {}, { inspector: { show: put } });
+    await settle();
 
-    // The table: the version and the region.
-    const [live, gone, guess, blank] = ['live', 'gone', 'guess', 'blank'].map(rowNamed);
-    expect(within(live).getByText('v1.31.4')).toHaveAttribute('data-ov-tip', 'v1.31.4-eks-aeac579');
+    const [live, gone, blank] = ['live', 'gone', 'blank'].map(rowNamed);
     expect(within(live).getByText('us-east-1')).toBeInTheDocument();
     expect(within(live).queryByText('eu-west-1')).toBeNull();
-    expect(live.querySelector('[data-last-known]')).toBeNull();
+    expect(within(live).getByText('v1.31.4')).toHaveAttribute('data-ov-tip', 'v1.31.4-eks-aeac579');
     expect(within(gone).getByText('v1.30.2')).toHaveAttribute('data-last-known');
-    expect(within(gone).getByText('v1.30.2')).toHaveAttribute('data-ov-tip', 'v1.30.2+k3s1. Last known value. It may be out of date.');
-    expect(within(gone).getByText('eu-central-1')).toHaveAttribute('data-last-known');
-    expect(within(gone).queryByRole('img')).toBeNull();
-    expect(within(guess).getByRole('img', { name: 'Kubernetes version: Connect to see the version.' })).toBeInTheDocument();
-    expect(within(guess).getByText('us-east1')).toBeInTheDocument();
-    expect(guess.querySelector('[data-last-known]')).toBeNull();
-    expect(within(blank).getByRole('img', { name: 'Region: No region is known for this connection.' })).toBeInTheDocument();
-    expect([...new Set(world.asked.flatMap((read) => read.connection ?? []))].sort()).toEqual(['blank', 'gone', 'guess', 'live', 'named', 'older']);
+    const noRegion = 'Region: The kubeconfig does not state a region for this connection.';
+    expect(within(gone).getByRole('img', { name: noRegion })).toBeInTheDocument();
+    expect(within(blank).getByRole('img', { name: noRegion })).toBeInTheDocument();
 
-    // The cards add the platform.
+    await choose('live', 'Quick view');
+    expect(held.record?.rows).toEqual(expect.arrayContaining([{ label: 'Platform', value: 'EKS' }, { label: 'Region', value: 'us-east-1' }, { label: 'Folders', value: 'EKS (by rule)' }]));
+    for (const search of [{ query: 'platform:eks' }, { platform: ['EKS'] }]) {
+      moveTo(paramsOf({ ...placeOf({}), ...search }));
+      expect(names()).toEqual(['gone', 'live']);
+    }
+
     cleanup();
     mountCards(ready(...made));
-    const [liveCard, goneCard, guessCard, blankCard, namedCard, olderCard] = ['live', 'gone', 'guess', 'blank', 'named', 'older'].map(cardNamed);
+    const [liveCard, goneCard, blankCard] = ['live', 'gone', 'blank'].map(cardNamed);
     expect(within(liveCard).getByText('EKS')).not.toHaveAttribute('data-last-known');
-    expect(within(goneCard).getByText('k3s')).toHaveAttribute('data-last-known');
-    expect(within(guessCard).getByText('GKE')).toBeInTheDocument();
-    expect(guessCard.querySelector('[data-last-known]')).toBeNull();
-    expect(within(blankCard).getByRole('img', { name: 'Platform: Connect to see the platform.' })).toBeInTheDocument();
-    expect(within(namedCard).getByText('kind')).toBeInTheDocument();
-    expect(namedCard.querySelector('[data-last-known]')).toBeNull();
-    expect(within(olderCard).getByText('EKS')).toHaveAttribute('data-last-known');
+    expect(within(liveCard).queryByText('kind')).toBeNull();
+    expect(within(goneCard).getByText('EKS')).not.toHaveAttribute('data-last-known');
+    expect(within(blankCard).getByRole('img', { name: 'Platform: The kubeconfig does not state a platform for this connection.' })).toBeInTheDocument();
   });
 });
 
@@ -2344,7 +2337,7 @@ describe('the quick view of a connection', () => {
     act(() => { last()?.primary?.onSelect(); });
     expect(open).toHaveBeenCalledWith('north', undefined);
     await choice('south');
-    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: 'Connect to see the platform.' }, { label: 'Kubernetes', value: 'Connect to see the version.' }, { label: 'Region', value: 'No region is known for this connection.' }, { label: 'Connection ID', value: 'south' }] });
+    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: 'The kubeconfig does not state a platform for this connection.' }, { label: 'Kubernetes', value: 'Connect to see the version.' }, { label: 'Region', value: 'The kubeconfig does not state a region for this connection.' }, { label: 'Connection ID', value: 'south' }] });
   });
 
   it('never gives the host a record it refuses for what a person wrote or a kubeconfig said: forty tags and folders, a note of 5,000 characters, a name of 400, a reason that says nothing, a time no calendar has', async () => {
