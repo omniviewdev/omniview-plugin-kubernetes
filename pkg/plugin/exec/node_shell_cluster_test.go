@@ -97,6 +97,21 @@ func TestNodeShellOnACluster(t *testing.T) {
 	require.Error(t, err)
 	t.Log("missing namespace:", err)
 
+	kubectl("create", "namespace", "psa-baseline")
+	kubectl("label", "namespace", "psa-baseline", "pod-security.kubernetes.io/enforce=baseline")
+	t.Cleanup(func() { kubectl("delete", "namespace", "psa-baseline", "--wait=false") })
+	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "psa-baseline"}))
+	_, err = open("policy")
+	require.Error(t, err)
+	t.Log("policy refusal:", err)
+	assert.Empty(t, pods("psa-baseline"))
+	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "omniview-shell", nodeShellImageID: "registry.invalid/busybox:1.37.0"}))
+	_, err = open("image") // the plugin's own 60 s wait: it ends in an error, and the Pod is deleted
+	require.Error(t, err)
+	t.Log("image not pulled:", err)
+	assert.Empty(t, pods("omniview-shell"))
+	require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage}))
+
 	// A client killed mid-session leaves its Pod running, bounded by the deadline; a start sweeps it only once it has ended.
 	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "omniview-shell"}))
 	child := osexec.Command(os.Args[0], "-test.run=^TestNodeShellOnACluster$")
