@@ -135,9 +135,12 @@ describe('the operations', () => {
     const gke = { ...eks, value: 'GKE' };
     const later = { field: 'label.team', op: 'equals', value: 'x' };
     const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], rules: [eks, later, { ...eks, caseSensitive: true }] }] });
-    const rules = (patch: Patch['rules']) => (documentOf(made(editFolder('f1', { rules: patch }), start)).folders as Array<{ rules?: unknown }>)[0]?.rules;
+    const rules = (patch: Patch['rules'], from = start) => (documentOf(made(editFolder('f1', { rules: patch }), from)).folders as Array<{ rules?: unknown }>)[0]?.rules;
     expect(rules({ add: [gke, gke, eks] })).toEqual([eks, later, { ...eks, caseSensitive: true }, gke]);
     expect(rules({ remove: [eks], add: [gke] })).toEqual([later, { ...eks, caseSensitive: true }, gke]);
+    // What another window put in meanwhile stays when a change made on the rules this one saw is applied after it.
+    const eu = { field: 'region', op: 'contains', value: 'eu-' };
+    expect(rules({ remove: [eks], add: [gke] }, made(editFolder('f1', { rules: { add: [eu] } }), start))).toEqual([later, { ...eks, caseSensitive: true }, eu, gke]);
     expect(rules({ remove: [eks, later, { ...eks, caseSensitive: true }] })).toBeUndefined();
     for (const patch of [{}, { add: [eks] }, { remove: [gke] }]) {
       expect(editFolder('f1', { rules: patch })(start)).toBe(start);
@@ -242,7 +245,7 @@ describe('the limits bind the writer', () => {
     const list = (count: number) => Array.from({ length: count }, (_, index) => rule(`r${String(index)}`));
     const almost = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: [], rules: list(FOLDER_LIMITS.rules - 1) }, { id: 'b', name: 'B', members: [], rules: list(FOLDER_LIMITS.rules) }] });
     const full = made(editFolder('a', { rules: { add: [rule('last')] } }), almost);
-    expect(FOLDER_LIMITS.rules).toBe(8);
+    expect([FOLDER_LIMITS.rules, FOLDER_LIMITS.value]).toEqual([8, 64]);
     expect(refusal(almost, full)).toBeUndefined();
     expect(refusal(full, made(editFolder('a', { rules: { add: [rule('more')] } }), full))).toBe(REFUSED.rules);
     const over = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: [], rules: list(FOLDER_LIMITS.rules + 3) }] });
@@ -277,16 +280,6 @@ describe('two windows over one disk', () => {
     const [a, b] = await twoWindows(disk);
     expect(await Promise.all([change(a, editFolder('f1', { add: ['k3'], color: 'red' })), change(b, editFolder('f1', { remove: ['k1'], name: 'B' }))])).toEqual([undefined, undefined]);
     expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'B', members: ['k2', 'k3'], color: 'red' }] });
-  });
-
-  it('keep the rules two windows put in one folder at the same moment, and the one that was taken out stays out', async () => {
-    const eks = { field: 'platform', op: 'equals', value: 'EKS' };
-    const gke = { ...eks, value: 'GKE' };
-    const eu = { field: 'region', op: 'contains', value: 'eu-' };
-    const disk = diskOf({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], rules: [eks] }] });
-    const [a, b] = await twoWindows(disk);
-    expect(await Promise.all([change(a, editFolder('f1', { rules: { add: [gke] } })), change(b, editFolder('f1', { rules: { remove: [eks], add: [eu] } }))])).toEqual([undefined, undefined]);
-    expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], rules: [gke, eu] }] });
   });
 
   it('make one folder of one name made at the same moment: the second is refused', async () => {

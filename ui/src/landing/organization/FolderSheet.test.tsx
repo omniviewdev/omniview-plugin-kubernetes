@@ -204,21 +204,38 @@ describe('the rules', () => {
     fireEvent.change(within(sheet()).getByRole('combobox', { name: label }), { target: { value } });
   };
   const add = () => within(sheet()).getByRole('button', { name: 'Add rule' });
-  const summary = () => within(sheet()).getByRole('button', { name: /^Matching preview/ });
 
   it('adds a rule, which starts from the first value the connections state, and previews who is in as the draft says (by hand, by the rule or both; the ones the rule says nothing of apart, as not known), and saves it as one added rule', async () => {
     const disk = await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, LABELLED);
     expect(list('Matching connections')).toEqual(['bravoManual']);
+    fireEvent.click(picker());
+    fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
+    expect(list('Matching connections')).toEqual(['bravoManual', 'charlieManual']);
+    fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     fireEvent.click(add());
     expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     expect(list('Connections not known')).toEqual(['charlieNot known']);
-    expect(summary()).toHaveTextContent('2 matches · 1 not known');
+    expect(within(sheet()).getByRole('button', { name: /^Matching preview/ })).toHaveTextContent('2 matches · 1 not known');
     pick('Rule 1 operator', 'not-equals');
     expect(list('Matching connections')).toEqual(['bravoManual + automatic']);
+    // Another field starts again from the first value its connections state.
+    pick('Rule 1 field', 'region');
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('europe-west1');
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     fireEvent.click(save());
     await settle();
     expect(disk.writes()).toBe(1);
-    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...ONE, rules: [{ field: 'platform', op: 'not-equals', value: 'EKS' }] }, PAYMENTS] });
+    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...ONE, rules: [{ field: 'region', op: 'not-equals', value: 'europe-west1' }] }, PAYMENTS] });
+  });
+
+  it('shows the value a rule has though no connection states it, and keeps what a rule holds besides its field, operator and value when it is edited', async () => {
+    const stated = { field: 'platform', op: 'equals', value: 'Rancher', caseSensitive: true };
+    const disk = await open({ version: 1, folders: [{ ...ONE, rules: [stated] }, PAYMENTS] }, () => undefined, LABELLED);
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('Rancher');
+    pick('Rule 1 operator', 'not-equals');
+    fireEvent.click(save());
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...ONE, rules: [{ ...stated, op: 'not-equals' }] }, PAYMENTS] });
   });
 
   it('keeps a rule it cannot read, never evaluates it (the connections the readable rules do not rule out are not known, never in) and takes it out only when told to: a rename alone leaves the rules as stored, and taking it out saves one removed rule', async () => {
@@ -259,12 +276,12 @@ describe('the rules', () => {
   });
 
   it('turns its rules read-only with the rest of the sheet when what is stored turns unreadable while it is open', async () => {
-    const disk = await open({ version: 1, folders: [{ ...ONE, rules: [EKS] }, PAYMENTS] }, () => undefined, LABELLED);
+    const disk = await open({ version: 1, folders: [{ ...ONE, rules: [EKS, { field: 'region', op: 'contains', value: 'eu' }] }, PAYMENTS] }, () => undefined, LABELLED);
     await act(async () => {
       disk.plant({ version: 2, folders: [] });
       await Promise.resolve();
     });
-    const controls = [...['field', 'operator', 'value'].map((part) => within(sheet()).getByRole('combobox', { name: `Rule 1 ${part}` })), within(sheet()).getByRole('button', { name: 'Remove rule 1' }), add()];
-    expect(controls.map((control) => control.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true', 'true', 'true']);
+    const controls = [...['field', 'operator', 'value'].map((part) => within(sheet()).getByRole('combobox', { name: `Rule 1 ${part}` })), within(sheet()).getByRole('textbox', { name: 'Rule 2 value' }), within(sheet()).getByRole('button', { name: 'Remove rule 1' }), add()];
+    expect(controls.map((control) => control.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true', 'true', 'true', 'true']);
   });
 });

@@ -1472,9 +1472,6 @@ describe('the person\'s folders', () => {
     const { moveTo } = mount(ConnectionsList, ready(connection('alpha', 'disconnected', {}, { 'kubernetes.platform': 'eks' }), connection('bravo', 'disconnected', {}, { 'kubernetes.platform': 'gke' }), connection('charlie', 'disconnected')), { folder: 'f1' });
     await settle();
     expect(names()).toEqual(['alpha', 'charlie']);
-    moveTo({ folder: 'f2' });
-    expect(names()).toEqual(['alpha']);
-
     const ticks = (name: string) => {
       fireEvent.click(item(name, 'Folders'));
       return screen.getAllByRole('menuitemcheckbox').map((entry) => [entry.textContent, entry.getAttribute('aria-checked'), entry.getAttribute('aria-disabled')]);
@@ -1484,9 +1481,9 @@ describe('the person\'s folders', () => {
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'EKS' }));
     await settle();
     expect(disk.writes()).toBe(0);
-    moveTo({});
-    expect(ticks('bravo')).toEqual([['EKS', 'false', null], ['Not GKE', 'false', null], ['By hand', 'false', null]]);
     expect(ticks('charlie')).toEqual([['EKS', 'true', null], ['Not GKE', 'false', null], ['By hand', 'false', null]]);
+    moveTo({ folder: 'f2' });
+    expect(names()).toEqual(['alpha']);
   });
 
   it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {

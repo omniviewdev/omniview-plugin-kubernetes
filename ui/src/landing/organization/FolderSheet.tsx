@@ -160,7 +160,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
                   </Stack>
                 );
               })}
-              <Button size="compact" variant="ghost" icon="plus" disabledReason={reason ?? (folder.rules === undefined ? REFUSED.locked : rules.length >= FOLDER_LIMITS.rules ? `Use at most ${String(FOLDER_LIMITS.rules)} rules.` : undefined)} onClick={() => { edit([...rules, { field: 'platform', op: 'equals', value: first('platform') }]); }}>Add rule</Button>
+              <Stack direction="row"><Button size="compact" variant="ghost" icon="plus" disabledReason={reason ?? (folder.rules === undefined ? REFUSED.locked : rules.length >= FOLDER_LIMITS.rules ? `Use at most ${String(FOLDER_LIMITS.rules)} rules.` : undefined)} onClick={() => { edit([...rules, { field: 'platform', op: 'equals', value: first('platform') }]); }}>Add rule</Button></Stack>
             </Stack>
           </Disclosure>
           <Disclosure title="Matching preview" meta={`${String(matching.length)} ${matching.length === 1 ? 'match' : 'matches'}${unknown.length === 0 ? '' : ` · ${String(unknown.length)} not known`}`} defaultOpen>
@@ -168,7 +168,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
               {matching.length === 0 ? <Text as="p" tone="muted">No connection is in the folder.</Text> : <ListRows label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
               {unknown.length === 0 ? null : (
                 <>
-                  <Text as="p" tone="muted">Not known: a fact a rule reads is missing for these connections, so no rule proves them in or out.</Text>
+                  <Text as="p" tone="muted">Not known: for these connections a fact a rule reads is missing, or a rule is unavailable, so the rules prove none of them in or out.</Text>
                   <ListRows label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name, meta: 'Not known' }))} />
                 </>
               )}
