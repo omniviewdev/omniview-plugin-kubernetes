@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectionVerbResultV1 } from '../../contract/v1';
+import styles from '../landing.module.css';
 
 import { IDENTITY_LIMITS, REFUSED, UNREADABLE, useIdentities } from './identities';
 import { IdentitySheet, type Renaming } from './IdentitySheet';
@@ -248,7 +249,7 @@ describe('the sheet', () => {
   });
 
   it('keeps the draft but turns read-only when what is stored turns unreadable while it is open (another window or tool wrote a later version): it says so, every field says why it cannot change, Close is offered and Save is not, and nothing is written', async () => {
-    const { disk } = await open(STORED, undefined, renamer().rename);
+    const { disk } = await open(STORED);
     fireEvent.change(note(), { target: { value: 'my words' } });
     await act(async () => {
       disk.plant({ version: 2, entries: {} });
@@ -256,18 +257,17 @@ describe('the sheet', () => {
     });
     expect(within(sheet()).getByText(UNREADABLE.newer)).toBeInTheDocument();
     expect(note()).toHaveValue('my words');
-    for (const control of [named(), field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
+    for (const control of [field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
       expect(control).toHaveAttribute('aria-disabled', 'true');
     }
 
     // The kit's lane of a field says why, and is the description of its control.
-    for (const control of [named(), field(), note()]) {
+    for (const control of [field(), note()]) {
       expect(control).toHaveAccessibleDescription(expect.stringContaining('The saved tags and notes cannot be changed.'));
     }
     expect(within(sheet()).queryByRole('button', { name: 'Save' })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: /^Remove / })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: 'Use default color' })).toBeNull();
-    expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' })).toBeNull();
     expect(within(sheet()).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     expect(disk.stored()).toEqual({ version: 2, entries: {} });
     expect(disk.writes()).toBe(1);
@@ -322,32 +322,132 @@ describe('the name, where the host can rename the connection', () => {
     expect(apply).toHaveBeenCalledWith('Production EU');
   });
 
-  it('keeps the sheet and everything typed when the host refuses the name, and says its sentence as it is on the field (invalid, described by it) and in an alert, writing nothing else; the next edit takes the message away, and the next try sends the name and then the note', async () => {
+  it('does not let tags that cannot be edited stop a rename: where the saved data is of a later version, or this connection\'s entry cannot be read, the sheet says why and has the tags, note and color unavailable, the name is editable, and Save sends it alone and writes nothing', async () => {
+    for (const [stored, sentence] of [
+      [{ version: 2, entries: {} }, UNREADABLE.newer],
+      [{ version: 1, entries: { north: { tags: 'broken' } } }, REFUSED.entry],
+    ] as const) {
+      const onClose = vi.fn<() => void>();
+      const { apply, rename } = renamer();
+      const { disk } = await open(stored, onClose, rename);
+      expect(within(sheet()).getByText(sentence)).toBeInTheDocument();
+      for (const control of [field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
+        expect(control).toHaveAttribute('aria-disabled', 'true');
+      }
+
+      expect(named()).not.toHaveAttribute('aria-disabled');
+      expect(within(sheet()).getByRole('button', { name: 'Reset to original name' })).toBeInTheDocument();
+      expect(within(sheet()).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+      expect(save()).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.change(named(), { target: { value: 'Production EU' } });
+      fireEvent.click(save());
+      await vi.waitFor(() => {
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+      expect(apply).toHaveBeenCalledWith('Production EU');
+      expect(disk.writes()).toBe(0);
+      cleanup();
+    }
+  });
+
+  it('sends the name alone when what is stored turns unreadable while the sheet is open on a draft of the tags: the draft is let go (not written, not told as a failure) and the sheet closes', async () => {
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    const { disk } = await open(STORED, onClose, rename);
+    fireEvent.change(note(), { target: { value: 'my words' } });
+    await act(async () => {
+      disk.plant({ version: 2, entries: {} });
+      await Promise.resolve();
+    });
+    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledWith('Production EU');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(disk.stored()).toEqual({ version: 2, entries: {} });
+  });
+
+  it('keeps the sheet and everything typed when the host refuses the name, writing nothing else (the tags typed with it too), and says its sentence once: on the field (invalid, described by it, the focus back on it, each time) and, for assistive technology, in the one alert, which draws nothing of its own; the next edit takes it away, and the next try sends the name and then the tags', async () => {
     const SENTENCE = 'A connection name is 120 characters at most.';
     const onClose = vi.fn<() => void>();
     const { apply, rename } = renamer();
-    apply.mockResolvedValueOnce({ ok: false, reason: SENTENCE });
+    apply.mockResolvedValue({ ok: false, reason: SENTENCE });
     const { disk } = await open(STORED, onClose, rename);
     fireEvent.change(named(), { target: { value: 'x'.repeat(121) } });
+    type('typed-tag');
+    enter();
     fireEvent.change(note(), { target: { value: 'typed too' } });
-    fireEvent.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent(SENTENCE);
-    expect(named()).toBeInvalid();
-    expect(named()).toHaveAccessibleDescription(expect.stringContaining(SENTENCE));
-    expect(named()).toHaveValue('x'.repeat(121));
-    expect(note()).toHaveValue('typed too');
-    expect(onClose).not.toHaveBeenCalled();
-    expect(disk.writes()).toBe(0);
+    const refusedAgain = async (attempt: number, typed: string) => {
+      act(() => {
+        save().focus();
+      });
+      fireEvent.click(save());
+      await vi.waitFor(() => {
+        expect(apply).toHaveBeenCalledTimes(attempt);
+        expect(named()).toHaveFocus();
+      });
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(SENTENCE);
+      expect(alert.closest('[data-ov-part="notice"]')).toBeNull();
+      expect(alert).toHaveClass(styles.said);
+      expect(within(sheet()).getAllByText(SENTENCE)).toHaveLength(2);
+      expect(named()).toBeInvalid();
+      expect(named()).toHaveAccessibleDescription(expect.stringContaining(SENTENCE));
+      expect(named()).toHaveValue(typed);
+      expect(chips()).toEqual(['prod', 'team-payments', 'typed-tag']);
+      expect(note()).toHaveValue('typed too');
+      expect(onClose).not.toHaveBeenCalled();
+      expect(disk.writes()).toBe(0);
+    };
 
-    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    await refusedAgain(1, 'x'.repeat(121));
+    fireEvent.change(named(), { target: { value: 'x'.repeat(122) } });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(named()).toBeValid();
+    await refusedAgain(2, 'x'.repeat(122));
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(named()).toBeValid();
+    apply.mockResolvedValue({ ok: true });
+    fireEvent.change(named(), { target: { value: 'Production EU' } });
     fireEvent.click(save());
     await vi.waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
     expect(apply).toHaveBeenLastCalledWith('Production EU');
-    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments'], note: 'typed too', color: 'red' }, south: { tags: ['eu'] } } });
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'typed-tag'], note: 'typed too', color: 'red' }, south: { tags: ['eu'] } } });
+  });
+
+  it('says which part was saved when the name went and the tags did not (and no longer says the name was refused): the sheet stays open on the tags\' sentence, the name is not sent again, and the next Save sends the tags alone', async () => {
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    apply.mockResolvedValueOnce({ ok: false, reason: 'A connection name is 120 characters at most.' });
+    const { disk, window } = await open(STORED, onClose, rename);
+    vi.spyOn(window, 'swap').mockResolvedValueOnce({ kind: 'refused', reason: 'too-large' });
+    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    type('another');
+    enter();
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(named()).toBeInvalid();
+    });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(`The name was saved, but not the tags and note. ${REFUSED.full}`);
+    });
+    expect(named()).toBeValid();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(named()).toHaveValue('Production EU');
+    expect(chips()).toEqual(['prod', 'team-payments', 'another']);
+    expect(disk.writes()).toBe(0);
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'another'], note: 'The payments cluster', color: 'red' }, south: { tags: ['eu'] } } });
   });
 
   it('is busy while the host answers and does not ask twice: Save pressed again and Enter in the field are not answered, a request to close waits, and the answer closes the sheet once', async () => {

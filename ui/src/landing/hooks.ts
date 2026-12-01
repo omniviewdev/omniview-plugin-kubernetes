@@ -91,7 +91,7 @@ export type ConnectionActions = {
 /** What the menu does with the person's organization where the host keeps one: saves a change of it (a pin, a folder) while that connection's items wait, offers its folders, and says why an item is unavailable for a connection (what is saved cannot be read, or a change of that connection is being saved). */
 type Organize = { readonly save: (row: ConnectionRow, change: Promise<string | undefined>, what: string) => Promise<void>; readonly unavailable: (row: ConnectionRow, locked: string | undefined) => string | undefined; readonly pins: Organization | undefined; readonly folders: Folders | undefined; readonly create: (row: ConnectionRow) => void };
 
-/** What the menu does with the person's name and tags where the host keeps them: says what its item is called (it takes the name too where the host can rename), opens the editor for a connection, and says why the item is unavailable for it (what is saved cannot be read, or its own entry cannot). */
+/** What the menu does with the person's name and tags where the host keeps them or can rename: says what its item is called (it takes the name too where the host can rename), opens the editor for a connection, and says why the item is unavailable for it (where the host cannot rename: what is saved cannot be read, or its own entry cannot; where it can, the name is always there to edit). */
 type Identify = { readonly label: string; readonly edit: (row: ConnectionRow) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined };
 
 /** Why the item of a connection waits: the mock's own words for a save that is under way. */
@@ -141,7 +141,7 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
  * the answers of the host. The host's menu resolves the key when it opens, against the rows as they are then, so the items are the connection's own, with what the host would refuse said and not offered; a connection
  * that is gone has none. The page asks the person nothing: `disconnect` and `remove` open the host's own question and run only on a yes. Pin and Unpin change the person's organization (`organization/store.ts`), say in the page's notice the one
  * sentence of why they did not, and are unavailable for a connection while the change of that connection is being saved (as the mock's are while a save is under way). Edit name and tags… (Edit tags… where the host cannot `rename`) opens the editor of the connection's name and of the person's tags, note and avatar color
- * (`organization/IdentitySheet.tsx`, over `organization/identities.ts`) for the connection, once the host has answered the read of what is saved; it is unavailable, with the reason as its tip, while what is saved cannot be read and for a connection whose own entry cannot. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
+ * (`organization/IdentitySheet.tsx`, over `organization/identities.ts`) for the connection, once the host has answered the read of what is saved; where the host cannot rename it is unavailable, with the reason as its tip, while what is saved cannot be read and for a connection whose own entry cannot. Where it can, the item is always there, and the editor opens with the tags unavailable (and says why) when what is saved cannot be read, is not kept at all or has not answered: the name is the host's, and renaming needs none of it. What other plugins offer for a connection (`kubernetes/connection-actions`) follows the page's own items, behind a separator, when the host gives the page `extensions`: it is
  * asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`; none of the organization is one) and the connection's name as its card says it, which is what a
  * command chosen in the menu says it was chosen for.
  */
@@ -207,10 +207,10 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     async (row: ConnectionRow): Promise<void> => {
       setAnswer(undefined);
       const sentence = await identities?.settle();
-      if (sentence === undefined) {
-        // The editor starts from the name the host says of the connection, not from the one this page made of it to tell two of one name apart.
+      if (sentence === undefined || rename !== undefined) {
+        // The editor starts from the name the host says of the connection, not from the one this page made of it to tell two of one name apart. What was not read of the saved data is told in it (`unread`), and does not stop the name.
         const was = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key)?.name ?? row.name;
-        setEditing({ key: row.key, name: row.name, rename: rename === undefined ? undefined : { was, apply: (name) => rename(row.key, name) } });
+        setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, apply: (name) => rename(row.key, name) } });
       } else {
         setAnswer({ tone: 'error', title: `Couldn't edit the tags of ${row.name}.`, text: sentence });
       }
@@ -229,7 +229,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       run,
       windows,
       organize: { save, unavailable: (candidate, locked) => locked ?? (saving.has(candidate.key) ? SAVING : undefined), pins: organization, folders, create: (candidate) => { setDialog({ kind: 'create', key: candidate.key }); } },
-      identify: identities === undefined ? undefined : { label: rename === undefined ? 'Edit tags…' : 'Edit name and tags…', edit, unavailable: (candidate) => identities.unavailable(candidate.key) },
+      identify: identities === undefined && rename === undefined ? undefined : { label: rename === undefined ? 'Edit tags…' : 'Edit name and tags…', edit, unavailable: (candidate) => (rename === undefined ? identities?.unavailable(candidate.key) : undefined) },
     });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.

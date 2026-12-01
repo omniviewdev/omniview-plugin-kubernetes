@@ -102,7 +102,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
           {views.length === 0 ? null : <ViewsSection views={views} menu={organize.viewMenu} />}
         </>
       )}
-      {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+      {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
       {organize.asked === undefined || filing === undefined ? null : organize.asked.kind === 'edit' ? (
         <FolderSheet folder={organize.asked.folder} folders={filing} rows={rows} onClose={organize.stopAsking} />

@@ -1283,7 +1283,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(disk.writes()).toBe(0);
   });
 
-  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read', async () => {
+  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read (where the host can rename it opens all the same, the tags unavailable and the reason said, since the name needs none of it)', async () => {
     const inner = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
     let snapshot: runtime.PluginDataSnapshot = { phase: 'error', value: undefined, revision: '' };
     const listeners = new Set<() => void>();
@@ -1320,6 +1320,18 @@ describe('the person\'s tags, notes and avatar colors', () => {
     await choose('alpha', 'Edit tags…');
     expect(within(sheet()).getByRole('button', { name: 'Remove prod' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
+
+    cleanup();
+    snapshot = { phase: 'error', value: undefined, revision: '' };
+    refresh.mockClear();
+    mount(Home, four(), {}, {}, true);
+    await settle();
+    await choose('alpha', 'Edit name and tags…');
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(within(sheet()).getByText(SENTENCES.unread)).toBeInTheDocument();
+    expect(within(sheet()).getByRole('textbox', { name: 'Tags' })).toHaveAttribute('aria-disabled', 'true');
+    expect(within(sheet()).getByRole('textbox', { name: 'Display name' })).not.toHaveAttribute('aria-disabled');
   });
 
   it('has Edit name and tags… where the host can rename: the editor starts from the name the host says (not the one the page made to tell two of one name apart), sends the typed name to the host, and the page then says it in its row, its search (with no reason under it) and its order', async () => {
@@ -1346,6 +1358,27 @@ describe('the person\'s tags, notes and avatar colors', () => {
     search('ZULU');
     expect(names()).toEqual(['zulu production']);
     expect(screen.queryByText(/^(Tag: |Note matches)/)).toBeNull();
+  });
+
+  it('lets a host that can rename rename a connection when its tags cannot be edited, on either page: where the host keeps no saved data at all, and where what is saved is of a later version, the item is there, the editor has the tags unavailable (and says why), and Save sends the name alone and writes nothing', async () => {
+    for (const Page of [Home, ConnectionsList]) {
+      for (const kept of [undefined, { version: 2, entries: { alpha: { tags: ['x'] } } }]) {
+        world.identities = undefined;
+        const disk = kept === undefined ? undefined : hostHolds(kept);
+        const { rename } = mount(Page, four(), {}, {}, true);
+        await settle();
+        await choose('alpha', 'Edit name and tags…');
+        expect(within(sheet()).getByRole('textbox', { name: 'Tags' })).toHaveAttribute('aria-disabled', 'true');
+        expect(within(sheet()).queryByText(IDENTITIES_UNREADABLE.newer) === null).toBe(kept === undefined);
+        fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: 'Alpha' } });
+        fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
+        await settle();
+        expect(rename).toHaveBeenCalledWith('alpha', 'Alpha');
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(disk?.writes() ?? 0).toBe(0);
+        cleanup();
+      }
+    }
   });
 
   it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor (a name typed there goes to the host\'s rename and nowhere else), a save, a search, a folder\'s page and the saved views', async () => {
