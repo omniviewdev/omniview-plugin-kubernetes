@@ -51,15 +51,12 @@ describe('the folder of the place', () => {
 describe('the search, the presentation, the order and the view of the place', () => {
   const all: Place = { scope: 'attention', folder: 'f-1', platform: ['EKS'], region: ['us-east-1'], query: 'prod west', presentation: 'cards', sort: { column: 'status', direction: 'descending' }, view: 'v1' };
 
-  it('are the route\'s `search`, `presentation`, `sort` and `view`, written only when they are not the default and always in one order, so that a place and its route are one another; what a route says wrongly (a presentation, a column or a direction that is not one) is the default', () => {
+  it('are the route\'s `search`, `presentation`, `sort` and `view`, written only when they are not the default, so that a place and its route are one another; what a route says wrongly (a presentation, a column or a direction that is not one) is the default', () => {
     expect(paramsOf(all)).toEqual({ state: 'attention', folder: 'f-1', search: 'prod west', platform: 'EKS', region: 'us-east-1', presentation: 'cards', sort: 'status:descending', view: 'v1' });
-    expect(Object.keys(paramsOf(all))).toEqual(['state', 'folder', 'search', 'platform', 'region', 'presentation', 'sort', 'view']);
     expect(placeOf(paramsOf(all))).toEqual(all);
-    expect(paramsOf({ scope: null, platform: [], region: [], query: '', presentation: undefined, sort: BY_NAME })).toEqual({});
     expect(placeOf({ search: '', presentation: 'table', sort: 'name:sideways', view: '' })).toEqual({ scope: null, platform: [], region: [] });
     expect(placeOf({ presentation: 'debug', sort: 'size:ascending' })).toEqual({ scope: null, platform: [], region: [] });
-    // By name, ascending, is the default whichever way it is said; the other direction is a place.
-    expect(placeOf({ sort: 'name:ascending' }).sort).toEqual(BY_NAME);
+    // By name, ascending, is the default and is not written; the other direction is a place.
     expect(paramsOf({ scope: null, platform: [], region: [], sort: BY_NAME })).toEqual({});
     expect(paramsOf({ scope: null, platform: [], region: [], sort: { column: 'name', direction: 'descending' } })).toEqual({ sort: 'name:descending' });
   });

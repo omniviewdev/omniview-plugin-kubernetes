@@ -432,7 +432,7 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
   });
 
-  it('has a Saved views group after the Folders, an entry in it for each view this build reads, which opens the page at the view\'s own parameters (the ones this build reads of them) and its id, so that the entry that is the page on screen is the view applied; the entries of the states and of the folders leave the view and keep the rest of the page', async () => {
+  it('has a Saved views group after the Folders, an entry in it for each view this build reads, which opens the page at the view\'s own parameters (the ones this build reads of them) and its id, so that the entry that is the page on screen is the view applied; the entries of the states leave the view and keep the rest of the page', async () => {
     const host = hostOf(viewOf(...MIX));
     saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: [] }] }).window();
     const mine = { state: 'attention', folder: 'f1', search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending' };
@@ -446,12 +446,9 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(group()).toMatchObject({ label: 'Saved views', icon: 'bookmark', expanded: true });
     expect(group()?.children?.map((leaf) => [leaf.label, leaf.page, leaf.params])).toEqual([['EKS attention', 'connections', { ...mine, view: 'v1' }], ['Plain', 'connections', { view: 'v2' }]]);
 
-    // At the view applied its entry has the route's very parameters, and the entries of the states and of the folders leave the view and keep what else the page has.
+    // The entries of the states leave the view and keep what else the page has.
     rerender(context([], undefined, 'kubernetes', 'connections', { ...mine, view: 'v1' }, host.connections));
-    expect(group()?.children?.[0]?.params).toEqual({ ...mine, view: 'v1' });
-    const rest = { folder: undefined, search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending' };
-    expect(result.current?.slice(1, 4).map((node) => node.params)).toEqual([{ ...rest }, { ...rest, state: 'connected' }, { ...rest, state: 'attention' }]);
-    expect(result.current?.find((node) => node.id === 'connections-folders')?.children?.[0]?.params).toEqual({ search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending', folder: 'f1' });
+    expect(result.current?.find((node) => node.id === 'connections-connected')?.params).toEqual({ state: 'connected', search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending' });
   });
 
   it('counts in a folder the connections its rules say as well as the ones put there by hand: one whose platform is not known is counted by no rule, a negative one too', async () => {

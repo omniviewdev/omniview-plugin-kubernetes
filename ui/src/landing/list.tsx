@@ -82,7 +82,17 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const details = identities?.known;
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
-  const place = useMemo(() => placeOf(route.params), [route.params]);
+  const routed = useMemo(() => placeOf(route.params), [route.params]);
+  // The search is typed into a draft of the page's own and written to the route as it goes (it replaces the tab's entry, so Back never steps back a letter). The route is read back only when something else moved it (Back, a view applied, Clear filters): never for a call the window ignored, nor for the echo of what was written.
+  const routedQuery = routed.query ?? '';
+  const [draft, setDraft] = useState(routedQuery);
+  const [seen, setSeen] = useState(routedQuery);
+  if (seen !== routedQuery) {
+    setSeen(routedQuery);
+    setDraft(routedQuery);
+  }
+
+  const place = useMemo(() => ({ ...routed, query: draft }), [routed, draft]);
   const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
   const { refreshing, refresh } = useRefresh(connections);
   // The commands of the folder the route names, once it is read: its sheet and the question before it is deleted. What is asked keeps the folder as it was, so that a change made elsewhere does not close it.
@@ -109,7 +119,9 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     ...(saved.unreadable === 0 ? [] : [{ id: 'views-unavailable', label: `${String(saved.unreadable)} unavailable ${saved.unreadable === 1 ? 'view' : 'views'}`, disabled: 'What is saved for it could not be read, so it cannot be changed here.', onSelect: () => undefined }]),
   ];
   const { query = '', presentation = 'table', sort = BY_NAME } = place;
-  const shown = useMemo(() => narrowed(rows, place, query), [rows, place, query]);
+  // A folder that is not among the folders that were read narrows nothing (its chip stays, so that it can be taken off): the rest of the place applies, as the mock falls back to All. Until they are read the page is loading.
+  const missing = place.folder !== undefined && folder === undefined && filing?.loading !== true;
+  const shown = useMemo(() => narrowed(rows, missing ? { ...place, folder: undefined } : place, query), [rows, place, missing, query]);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);
   const counts = scopeCounts(rows);
@@ -187,7 +199,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         label="Search, filter and view connections"
         end={<SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />}
       >
-        <SearchField label="Search connections" value={query} onValueChange={(next) => { setParams(paramsOf({ ...place, query: next })); }} />
+        <SearchField label="Search connections" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />
         <Facet
           label="Platform"
           all="All platforms"

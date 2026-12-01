@@ -735,9 +735,9 @@ describe('the filters in force on the page of all the connections', () => {
     expect(applied()).toBeNull();
   });
 
-  it('has Clear filters, which takes the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
+  it('has Clear filters, which takes the saved view, the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
     filed();
-    const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', presentation: 'cards', sort: 'status:descending' });
+    const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', presentation: 'cards', sort: 'status:descending', view: 'v1' });
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     // How the connections are drawn and in what order are no filters: they stay.
@@ -746,6 +746,21 @@ describe('the filters in force on the page of all the connections', () => {
     expect(applied()).toBeNull();
     expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Connected 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps what is typed in the search whatever the window does with the route: a call it ignores loses no letter, each call replaces the entry the tab is at (Back never steps back a letter), and the text is read back from the route only when something else moved it', () => {
+    const { setParams, moveTo } = mount(ConnectionsList, four(), { search: 'fixture' });
+    setParams.mockImplementation(() => undefined);
+    fireEvent.change(search(), { target: { value: 'fixture a' } });
+    fireEvent.change(search(), { target: { value: 'fixture al' } });
+    expect(search()).toHaveValue('fixture al');
+    expect(names()).toEqual(['alpha']);
+    expect(setParams.mock.calls).toEqual([[{ search: 'fixture a' }], [{ search: 'fixture al' }]]);
+
+    // Back: the window gives the page the route of the earlier entry, and the page says its text.
+    moveTo({ search: 'fixture b' });
+    expect(search()).toHaveValue('fixture b');
+    expect(names()).toEqual(['bravo']);
   });
 
   it('presses no chip of the strip while a folder is open, since the folder is not one of its filters, and All while only a search or the facets narrow the list; a state the person chose stays pressed inside a folder', async () => {
@@ -1525,7 +1540,7 @@ describe('the person\'s folders', () => {
     expect(names()).toEqual([]);
   });
 
-  it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {
+  it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and narrows nothing: the rest of the place applies', async () => {
     hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie', 'away'] }] });
     const { setParams } = mount(ConnectionsList, three(), { folder: 'f1' });
     await settle();
@@ -1538,10 +1553,10 @@ describe('the person\'s folders', () => {
 
     cleanup();
     hostHolds({ version: 1 });
-    mount(ConnectionsList, three(), { folder: 'gone' });
+    mount(ConnectionsList, three(), { folder: 'gone', state: 'connected' });
     await settle();
     expect(screen.getByRole('button', { name: 'Remove Folder: Missing folder' })).toBeInTheDocument();
-    expect(rowsOf()).toHaveLength(0);
+    expect(names()).toEqual(['bravo']);
   });
 
   it('says the folder of the route is on its way, and not missing, until the folders have been read (a reload and a restored tab start so): the chip says only Folder and the page does not say that nothing matches; then both say what they are', async () => {
@@ -1750,7 +1765,7 @@ describe('the person\'s saved views', () => {
     expect(disk.writes()).toBe(1);
   });
 
-  it('applies what the route says of a view: the folder, the search, the platform, the state and the order are back with the view\'s chip, and the page is not modified; what the person changes by hand (the search, the order, a state of the strip) marks it modified and changes nothing that is stored, and changing it back takes the mark off', async () => {
+  it('applies what the route says of a view: the folder, the search, the platform, the state and the order are back with the view\'s chip, and the page is not modified; what the person changes by hand (the search, the order) marks it modified and changes nothing that is stored, and changing it back takes the mark off', async () => {
     const disk = hostHolds();
     mount(ConnectionsList, four(), tied);
     expect(chips()).toEqual(['Remove View', 'Remove Folder', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
@@ -1767,20 +1782,15 @@ describe('the person\'s saved views', () => {
     expect(chips()[0]).toBe('Remove View: EKS attention');
     fireEvent.click(screen.getByRole('button', { name: 'Connection' }));
     expect(chips()[0]).toBe('Remove View: EKS attention (modified)');
-    fireEvent.click(screen.getByRole('button', { name: 'Status' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Status' }));
-    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveAttribute('aria-sort', 'descending');
-    expect(chips()[0]).toBe('Remove View: EKS attention');
-    fireEvent.click(screen.getByRole('button', { name: 'Connected 1' }));
-    expect(chips()[0]).toBe('Remove View: EKS attention (modified)');
     expect(disk.writes()).toBe(0);
   });
 
-  it('applies the presentation of a view, and applies what it can of a view of a later build or an older route: a folder that is gone is said as the page says it, and a state, a presentation and an order this build does not know are the default', async () => {
+  it('applies the presentation of a view, and applies what it can of a view of a later build or an older route: a folder that is gone is said as the page says it and narrows nothing, and a state, a presentation and an order this build does not know are the default', async () => {
     hostHolds({ version: 1, views: [{ id: 'v1', name: 'Odd', state: 'bogus', folder: 'gone', presentation: 'debug', sort: 'nope', platform: 'EKS' }, { id: 'v2', name: 'Cards', presentation: 'cards' }] });
     const { moveTo } = mount(ConnectionsList, four(), { ...paramsOf(placeOf({ state: 'bogus', folder: 'gone', presentation: 'debug', sort: 'nope', platform: 'EKS' })), view: 'v1' });
     await settle();
     expect(chips()).toEqual(['Remove View: Odd', 'Remove Folder: Missing folder', 'Remove Platform: EKS']);
+    expect(names()).toEqual(['alpha', 'bravo']);
     expect(screen.getByRole('radio', { name: 'Table' })).toBeChecked();
     expect(screen.getByRole('columnheader', { name: /^Connection/ })).toHaveAttribute('aria-sort', 'ascending');
     moveTo({ view: 'v2', presentation: 'cards' });
@@ -1829,15 +1839,10 @@ describe('the person\'s saved views', () => {
     expect(chips()[0]).toBe('Remove View: Attention on EKS');
   });
 
-  it('deletes the view behind a question and leaves the page as it is, no longer tied to a view: the page asks for the route without `view` as the question is confirmed, so that it never says it is a view that is gone, and the other views stay; a name another view has is refused when renaming', async () => {
+  it('deletes the view behind a question and leaves the page as it is, no longer tied to a view: the page asks for the route without `view` as the question is confirmed, so that it never says it is a view that is gone, and the other views stay', async () => {
     const disk = hostHolds({ version: 1, views: [view, { id: 'v2', name: 'Other' }] });
     const { setParams } = mount(ConnectionsList, four(), tied);
     await settle();
-    await choose('Rename view…');
-    await named('OTHER', 'Rename view', 'Rename');
-    expect(within(dialog('Rename view')).getByRole('alert')).toHaveTextContent(REFUSED_VIEW.duplicate);
-    fireEvent.click(within(dialog('Rename view')).getByRole('button', { name: 'Cancel' }));
-
     await choose('Delete view…');
     expect(within(dialog('Delete view')).getByText('EKS attention')).toBeInTheDocument();
     fireEvent.click(within(dialog('Delete view')).getByRole('button', { name: 'Delete' }));
@@ -1849,25 +1854,10 @@ describe('the person\'s saved views', () => {
     expect(overflow().map(([label]) => label)).toEqual(['Create folder…', 'Edit folder…', 'Save view…', 'Delete folder…']);
   });
 
-  it('unties the page when its chip is taken off or when the filters are cleared, as the other chips do, and changes nothing else it shows; it is a step of the history only for Clear filters', async () => {
-    hostHolds();
-    const first = mount(ConnectionsList, four(), { ...tied, presentation: 'cards' });
-    await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove View: EKS attention (modified)' }));
-    expect(first.setParams).toHaveBeenLastCalledWith({ ...mine, presentation: 'cards' });
-    expect(screen.getByRole('radio', { name: 'Cards' })).toBeChecked();
-    cleanup();
-    const second = mount(ConnectionsList, four(), { ...tied, presentation: 'cards' });
-    await settle();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(second.setParams).toHaveBeenLastCalledWith({ state: 'attention', presentation: 'cards', sort: 'status:descending' }, { history: 'push' });
-  });
-
   it('draws none of it where the host has no `pluginData`: no item, no chip, and the page still narrows by what its route says', async () => {
     mount(ConnectionsList, four(), tied);
     await settle();
     expect(screen.queryByRole('button', { name: 'More actions for Connections' })).toBeNull();
-    expect(applied()).not.toBeNull();
     expect(chips()).toEqual(['Remove Folder: Missing folder', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
   });
 

@@ -14,8 +14,8 @@ import { changeIn, useStored, type Admission, type Kind } from './store';
 export const VIEWS_KEY = 'views.v1';
 const VERSION = 1;
 
-/** What binds a writer: the count and the name as the mock has them; `value` is one member's text (a search, the values of a facet). With them, 32 views of the dearest text stay under 85% of the cap (`views.test.ts`). */
-export const VIEW_LIMITS = { views: 32, name: 80, value: 256 } as const;
+/** What binds a writer: the count and the name as the mock has them; `value` is one member's text (a search, the values of a facet), the most that keeps 32 views of the dearest text JSON has (a control character is six bytes) under 85% of the cap (`views.test.ts`). */
+export const VIEW_LIMITS = { views: 32, name: 80, value: 128 } as const;
 
 export type Params = Readonly<Record<string, string>>;
 
@@ -67,7 +67,6 @@ export const REFUSED = {
   name: `A view needs a name of 1 to ${VIEW_LIMITS.name} characters.`,
   duplicate: 'A view with that name already exists.',
   views: `You can have at most ${VIEW_LIMITS.views} saved views. Delete one to make room.`,
-  value: `A filter of this page is longer than ${VIEW_LIMITS.value.toLocaleString('en-US')} characters, so the page cannot be saved as a view.`,
   full: 'Your saved views are full. Delete a view to make room.',
 } as const;
 
@@ -80,8 +79,14 @@ export type Operation = (current: ViewsV1) => ViewsV1 | string;
 const nameProblem = (current: ViewsV1, text: string, own?: string): string | undefined =>
   text === '' || text.length > VIEW_LIMITS.name ? REFUSED.name : current.views.some((view) => view.id !== own && view.name.toLowerCase() === text.toLowerCase()) ? REFUSED.duplicate : undefined;
 
-/** Whether a member of a view is longer than a writer may write it: one member's text is at most `VIEW_LIMITS.value` characters. */
-const tooLong = (members: Params): boolean => Object.values(members).some((value) => value.length > VIEW_LIMITS.value);
+/** What the person calls each member of the page, for the sentence that says one is too long. */
+const CALLED = { state: 'The state filter', folder: 'The folder', search: 'The search', platform: 'The platform filter', region: 'The region filter', presentation: 'The presentation', sort: 'The order' } as const satisfies Record<(typeof CAPTURED)[number], string>;
+
+/** Why a member of the page cannot be written, when one is longer than a writer may write it: the sentence names the filter and says what to do. */
+const tooLong = (members: Params): string | undefined => {
+  const name = CAPTURED.find((member) => member in members && members[member].length > VIEW_LIMITS.value);
+  return name === undefined ? undefined : `${CALLED[name]} is longer than ${String(VIEW_LIMITS.value)} characters. Shorten it to save this page as a view.`;
+};
 
 /** Saves the page's parameters as a view after the others. A name another view has (without regard to case) and an id that is used (also of an item that failed admission) are refused. */
 export const saveView =
@@ -89,7 +94,7 @@ export const saveView =
   (current) => {
     const text = cleaned(name);
     const members = membersOf(params);
-    const refused = nameProblem(current, text) ?? (tooLong(members) ? REFUSED.value : current.stored.some((item) => isObject(item) && item.id === id) ? REFUSED.id : undefined);
+    const refused = nameProblem(current, text) ?? tooLong(members) ?? (current.stored.some((item) => isObject(item) && item.id === id) ? REFUSED.id : undefined);
     return refused ?? make(current.carried, [...current.stored, { id, name: text, ...members }]);
   };
 
@@ -112,12 +117,12 @@ export const replaceView =
   (current) => {
     const view = current.views.find((candidate) => candidate.id === id);
     const members = membersOf(params);
-    if (view === undefined || tooLong(members)) {
-      return view === undefined ? REFUSED.view : REFUSED.value;
+    if (view === undefined) {
+      return REFUSED.view;
     }
 
     const next = { ...Object.fromEntries(Object.entries(view.stored).filter(([name]) => !CAPTURED.some((known) => known === name))), ...members };
-    return JSON.stringify(next) === JSON.stringify(view.stored) ? current : make(current.carried, current.stored.map((item) => (item === view.stored ? next : item)));
+    return tooLong(members) ?? (JSON.stringify(next) === JSON.stringify(view.stored) ? current : make(current.carried, current.stored.map((item) => (item === view.stored ? next : item))));
   };
 
 /** Takes a view out and no other item. Not there (another window took it out): nothing to change. */
