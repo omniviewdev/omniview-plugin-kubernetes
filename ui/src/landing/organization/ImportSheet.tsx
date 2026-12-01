@@ -1,26 +1,36 @@
 import { Button, Disclosure, FormActions, ListRows, Notice, Sheet, Stack, Text } from '@omniviewdev/kit';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 import type { Answer } from '../hooks';
 
-import type { Found, Importing, Plan } from './import';
-import { REFUSED } from './schema';
+import { MARKS, type Found, type Importing, type Plan } from './import';
 
 // The offer to import from the previous version, a notice on Home, and the sheet that previews it (`import.ts`). The offer is never taken on the person's behalf: the sheet lists what WILL be added and what cannot be and why, and nothing is written until Import is pressed.
 
 /** How many rows of a list the sheet draws: the count above it is always exact. */
 const SHOWN = 100;
 
-const named = (found: readonly Found[]) => found.map(({ key, name }) => ({ id: key, title: name }));
+/** What the sheet says of each kind: its name, how it is counted, and how what is brought changes on the way. */
+const KINDS = {
+  pin: { title: 'Pins', one: 'pin', many: 'pins', how: 'Pinned after the connections you have pinned, in the order they were pinned before.' },
+  tags: { title: 'Tags', one: 'set of tags', many: 'sets of tags', how: 'Tidied as they are here: spaces and invisible characters, and two tags that differ only in case are one.' },
+  note: { title: 'Notes', one: 'note', many: 'notes', how: 'The description of a connection becomes its note, on one line.' },
+  color: { title: 'Colours', one: 'colour', many: 'colours', how: 'The nearest colour of those here: where it is only the closest, the row says so.' },
+  recent: { title: 'Recent connections', one: 'recent connection', many: 'recent connections', how: 'Mixed in by time with the connections you opened lately.' },
+} as const;
+
+const named = (found: ReadonlyArray<Found & { readonly text?: string | undefined }>) => found.map(({ key, name, text }) => ({ id: key, title: name, detail: text }));
 const plain = (ids: readonly string[]) => ids.map((id) => ({ id, title: id }));
+/** What counts bring (one for each of `MARKS`), as one list: "3 pins, 2 sets of tags, and 1 note". Nothing: the empty text. */
+const said = (counts: readonly number[]): string =>
+  new Intl.ListFormat('en').format(MARKS.flatMap((mark, at) => (counts[at] === 0 ? [] : [`${String(counts[at])} ${KINDS[mark][counts[at] === 1 ? 'one' : 'many']}`])));
 
 export function ImportOffer({ importing, onReview, tell }: { readonly importing: Importing; readonly onReview: () => void; readonly tell: (answer: Answer) => void }) {
   const { plan, record } = importing;
-  if (record.dismissed || record.done || plan === undefined || plan.add.length === 0) {
+  const what = plan === undefined ? '' : said(MARKS.map((mark) => plan[mark].add.length));
+  if (record.dismissed || record.done || what === '') {
     return null;
   }
-
-  const count = plan.add.length;
 
   const dismiss = (): void => {
     void importing.dismiss().then((sentence) => { if (sentence !== undefined) { tell({ tone: 'error', title: 'Your choice was not saved.', text: sentence }); } });
@@ -36,12 +46,12 @@ export function ImportOffer({ importing, onReview, tell }: { readonly importing:
         </>
       }
     >
-      {`${String(count)} ${count === 1 ? 'pin' : 'pins'} can be brought here. Nothing in the previous version is changed.`}
+      {`${what} can be brought here. Nothing in the previous version is changed.`}
     </Notice>
   );
 }
 
-function Group({ title, why, rows }: { readonly title: string; readonly why: string; readonly rows: ReadonlyArray<{ readonly id: string; readonly title: string }> }) {
+function Group({ title, why, rows }: { readonly title: string; readonly why: string; readonly rows: ReadonlyArray<{ readonly id: string; readonly title: string; readonly detail?: string | undefined }> }) {
   return rows.length === 0 ? null : (
     <Disclosure title={title} meta={String(rows.length)} defaultOpen>
       <Stack gap={8}>
@@ -55,17 +65,17 @@ function Group({ title, why, rows }: { readonly title: string; readonly why: str
 
 export function ImportSheet({ importing, plan, onClose }: { readonly importing: Importing; readonly plan: Plan; readonly onClose: () => void }) {
   const { record } = importing;
-  const [added, setAdded] = useState<number>();
+  const [added, setAdded] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const importable = plan.add.length + plan.kept.length > 0;
+  const importable = MARKS.some((mark) => plan[mark].add.length + plan[mark].kept.length > 0);
   const go = async (): Promise<void> => {
-    const count = plan.add.length;
     setBusy(true);
-    const sentence = await importing.run(plan);
+    const done = await importing.run(plan);
     setBusy(false);
-    setFailure(sentence);
-    setAdded(sentence === undefined ? count : undefined);
+    const wrote = typeof done === 'string' ? '' : said(done);
+    setFailure(typeof done === 'string' ? done : undefined);
+    setAdded(typeof done === 'string' ? undefined : wrote === '' ? 'Nothing new was added.' : `Added: ${wrote}.`);
   };
 
   return (
@@ -78,14 +88,19 @@ export function ImportSheet({ importing, plan, onClose }: { readonly importing: 
       <Stack gap={12}>
         <Text as="p" tone="muted">Nothing in the previous version is changed or deleted. What you already have here is kept as it is.</Text>
         {failure === undefined ? null : <Notice tone="error" live="alert">{failure}</Notice>}
-        {added === undefined ? null : <Notice tone="success" live="status">{added === 0 ? 'Nothing new was added.' : `${String(added)} ${added === 1 ? 'pin was' : 'pins were'} added.`}</Notice>}
-        <Group title="Will be added" why="Pinned after the connections you have pinned, in the order they were pinned before." rows={named(plan.add)} />
-        <Group title="Already pinned here" why="Kept as they are, and recorded: if you unpin one, it is not pinned again." rows={named(plan.kept)} />
+        {added === undefined ? null : <Notice tone="success" live="status">{added}</Notice>}
+        {plan.unread.map((what) => <Notice key={what} tone="warning">{`${what} of the previous version could not be read, so none of it is imported now.`}</Notice>)}
+        {MARKS.map((mark) => (
+          <Fragment key={mark}>
+            <Group title={`${KINDS[mark].title} to add`} why={KINDS[mark].how} rows={named(plan[mark].add)} />
+            <Group title={`${KINDS[mark].title} you have already`} why="Kept as they are, and recorded: none is added, and none comes back if you remove it." rows={named(plan[mark].kept)} />
+            <Group title={`${KINDS[mark].title} left out`} why="Left out whole, never cut. They stay in the previous version." rows={named(plan[mark].left)} />
+          </Fragment>
+        ))}
         <Group title="Not found now" why="No connection with this context name is listed now: a kubeconfig that is not loaded, or a context that was renamed or removed. Import again when it is back." rows={plain(plan.none)} />
-        <Group title="Found in two kubeconfigs" why="It is not known which one was meant, so none is pinned." rows={plain(plan.many)} />
-        <Group title="Left out" why={`${REFUSED.pins} These are left out.`} rows={named(plan.left)} />
+        <Group title="Found in two kubeconfigs" why="It is not known which one was meant, so nothing is imported for it." rows={plain(plan.many)} />
         {importable || added !== undefined ? null : <Text as="p">Nothing to import.</Text>}
-        <Text as="p" tone="muted">Tags, folders and saved views are not imported yet. Later versions of this import will bring them.</Text>
+        <Text as="p" tone="muted">Folders, saved views and display names are not imported yet; later versions of this import will bring them. Avatar images and the metric, node shell and debug settings cannot be imported.</Text>
       </Stack>
     </Sheet>
   );

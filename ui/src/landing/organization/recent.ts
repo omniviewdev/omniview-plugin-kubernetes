@@ -5,7 +5,7 @@ import { useChosenConnection } from '../../connection';
 import type { ContextV1, PageV1 } from '../../contract/v1';
 import { isObject } from '../../kinds/object';
 
-import { bytesOf, LIMITS, readDocument } from './schema';
+import { bytesOf, LIMITS, readDocument, writable } from './schema';
 import { changeIn, storeOf, useStored, type Admission, type Kind } from './store';
 
 // The connections the person opened lately, as this plugin keeps them in its own saved data: ONE JSON document under the key `recent.v1`, apart from `organization.v1` because it is written WITHOUT a click, so it must never conflict with what the
@@ -140,10 +140,27 @@ export const record =
     return make(current.carried, [entry, ...current.items.filter((item) => kept.has(item) || entryOf(item) === undefined)]);
   };
 
+/** Mixes connections opened elsewhere (the import's) into the log, by time: one that has an entry keeps it, and one offered takes only a FREE place of the log's `RECENT_LIMITS.entries`, the newest first, so that what is held is never pushed out. Nothing to add: `current` itself. */
+export const merge =
+  (more: ReadonlyArray<Pick<Entry, 'key' | 'at'>>) =>
+  (current: RecentV1): RecentV1 | string => {
+    const have = new Set(current.entries.map(({ key }) => key));
+    const fresh = more.filter(({ key }) => !have.has(key)).sort((a, b) => b.at - a.at).slice(0, Math.max(0, RECENT_LIMITS.entries - have.size));
+    if (!fresh.every(({ key }) => writable(key))) {
+      return SENTENCES.key;
+    }
+
+    const all = [...current.entries, ...fresh.map(({ key, at }) => ({ key, at, item: { key, at } }))].sort((a, b) => b.at - a.at);
+    return fresh.length === 0 ? current : make(current.carried, [...all.map(({ item }) => item), ...current.items.filter((item) => entryOf(item) === undefined)]);
+  };
+
 /** Every operation on the document, by name: `recent.test.tsx` makes each one over a document full of what this build does not know, and fails when one is added here and not there. */
-export const operations = { record } as const;
+export const operations = { record, merge } as const;
 
 const kind: Kind<RecentV1> = { admit, written: documentOf, refusal, unreadable: SENTENCES, tooLarge: SENTENCES.tooLarge };
+
+/** A change of the recent connections (`changeIn`). */
+export const change = (store: PluginData, operation: (current: RecentV1) => RecentV1 | string): Promise<string | undefined> => changeIn(store, kind, operation);
 
 /** The connection this window last tried to record, and when, for each store: the memory that holds a window to one attempt for a connection each `THROTTLE`. */
 const last = new WeakMap<PluginData, { readonly key: string; readonly at: number }>();

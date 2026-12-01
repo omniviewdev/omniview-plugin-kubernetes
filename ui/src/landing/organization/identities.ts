@@ -220,8 +220,30 @@ export const edit =
     return typeof next !== 'string' && JSON.stringify(next.stored) === JSON.stringify(current.stored) ? current : next;
   };
 
+/** What a connection's entry holds already, as stored: tags, a note, a color. What this build cannot read counts as held (an entry it cannot read holds all three, a color it does not know is one), so that an import never writes over it. */
+export function holds(current: IdentitiesV1, key: string): Readonly<Record<'tags' | 'note' | 'color', boolean>> {
+  const entry: unknown = Object.hasOwn(current.stored, key) ? current.stored[key] : undefined;
+  const read = current.identities.get(key);
+  const unread = entry !== undefined && read === undefined;
+  return { tags: unread || (read?.tags.length ?? 0) > 0, note: unread || read?.note !== undefined, color: unread || (isObject(entry) && typeof entry.color === 'string' && entry.color !== '') };
+}
+
+/** Writes what another source says of connections (the import's), each field only where the entry holds none (`holds`), by `edit`, whose rules bind it. Nothing to write: `current` itself. */
+export const fill =
+  (patches: ReadonlyMap<string, Patch>): Operation =>
+  (current) => {
+    let next: IdentitiesV1 | string = current;
+    for (const [key, { tags, note, color }] of patches) {
+      const has = holds(current, key);
+      const give = { tags: has.tags ? undefined : tags, note: has.note ? undefined : note, color: has.color ? undefined : color };
+      next = typeof next === 'string' || Object.values(give).every((value) => value === undefined) ? next : edit(key, give)(next);
+    }
+
+    return next;
+  };
+
 /** Every operation, by name: `identities.test.ts` makes each over a document full of what this build does not know, and fails when one is added here and not there. */
-export const operations = { edit } as const;
+export const operations = { edit, fill } as const;
 
 /** The tags with one more, as a writer keeps the text (`cleaned`): the list itself when there is nothing to add, else the sentence of why it cannot be added (there already, or one too many). The editor uses it for a tag typed. */
 export function withTag(tags: readonly string[], text: string): readonly string[] | string {

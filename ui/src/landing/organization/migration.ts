@@ -57,21 +57,21 @@ export type Operation = (current: MigrationV1) => MigrationV1 | string;
 /** "Do not ask again": `dismissed` and nothing else. Already so: nothing to change. */
 export const dismiss: Operation = (current) => (current.dismissed ? current : make({ ...current.carried, dismissed: true }, current.imported));
 
-/** Records that the import gave each of these old ids this `mark`, and when. Each has it already: nothing to change. An old id is only ever a key (it can be `__proto__`), never a property assigned on an object. */
+/** Records that the import gave old ids marks, one kind each (`[mark, old ids]`), and when (`at`: not given, the record is not dated, and the offer is still to be made). Each id has its marks already: nothing to change. An old id is only ever a key (it can be `__proto__`), never a property assigned on an object. */
 export const recorded =
-  (ids: readonly string[], mark: string, at: number): Operation =>
+  (given: ReadonlyArray<readonly [mark: string, ids: readonly string[]]>, at?: number): Operation =>
   (current) => {
-    const fresh = [...new Set(ids)].filter((id) => !current.marks.get(id)?.includes(mark));
+    const fresh = given.flatMap(([mark, ids]) => [...new Set(ids)].filter((id) => !current.marks.get(id)?.includes(mark)).map((id) => [id, mark] as const));
     if (fresh.length === 0) {
       return current;
     }
 
     const marks = new Map(current.marks);
-    for (const id of fresh) {
+    for (const [id, mark] of fresh) {
       marks.set(id, [...(marks.get(id) ?? []), mark]);
     }
 
-    return make({ ...current.carried, at }, { ...current.imported, connections: Object.fromEntries(marks) });
+    return make(at === undefined ? current.carried : { ...current.carried, at }, { ...current.imported, connections: Object.fromEntries(marks) });
   };
 
 /** Every operation, by name: `migration.test.ts` makes each one over a record full of what this build does not know and holds it to returning that as it was. */

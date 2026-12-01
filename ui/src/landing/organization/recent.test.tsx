@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../../contract/v1';
 
-import { admit, documentOf, EMPTY, openedOf, operations, RECENT_KEY, RECENT_LIMITS, record, recorded, recordedEach, recordOpen, refusal, SENTENCES, THROTTLE, useRecent, useRecordOpen, type RecentV1 } from './recent';
+import { admit, documentOf, EMPTY, merge, openedOf, operations, RECENT_KEY, RECENT_LIMITS, record, recorded, recordedEach, recordOpen, refusal, SENTENCES, THROTTLE, useRecent, useRecordOpen, type RecentV1 } from './recent';
 import { RETRIES } from './store';
 import { diskOf, type Disk } from './testing';
 
@@ -64,6 +64,16 @@ async function readyWindow(disk: Disk): Promise<PluginData> {
 /** What the recent connections say after an open at `now`; a sentence is a failure of the test. */
 function opened(from: RecentV1, key: string, now: number): RecentV1 {
   const next = record(key, now)(from);
+  if (typeof next === 'string') {
+    throw new Error(next);
+  }
+
+  return next;
+}
+
+/** What the recent connections say once these are mixed in; a sentence is a failure of the test. */
+function merged(from: RecentV1, more: ReadonlyArray<{ key: string; at: number }>): RecentV1 {
+  const next = merge(more)(from);
   if (typeof next === 'string') {
     throw new Error(next);
   }
@@ -185,16 +195,34 @@ describe('what an open records', () => {
     const recent = admitted.kind === 'ready' ? admitted.document : EMPTY;
 
     // Every operation there is is held here: one added to `operations` and not to this list fails this test.
-    const rounds = { record: (current: RecentV1) => opened(current, 'north', T0 + THROTTLE) };
+    const rounds = {
+      record: [(current: RecentV1) => opened(current, 'north', T0 + THROTTLE), [{ key: 'north', at: T0 + THROTTLE, count: 4, tags: ['x'] }, 'junk', { key: 5 }, { key: 'south', at: T0 + 1, note: { deep: true } }]],
+      merge: [(current: RecentV1) => merged(current, [{ key: 'east', at: T0 + 5 }, { key: 'north', at: T0 + 9 }]), [{ key: 'east', at: T0 + 5 }, { key: 'south', at: T0 + 1, note: { deep: true } }, { key: 'north', at: T0, count: 4, tags: ['x'] }, 'junk', { key: 5 }]],
+    } as const;
     expect(Object.keys(operations)).toEqual(Object.keys(rounds));
-    for (const round of Object.values(rounds)) {
-      expect(documentOf(round(recent))).toEqual({
-        version: 1,
-        folders: [{ id: 'later' }],
-        entries: [{ key: 'north', at: T0 + THROTTLE, count: 4, tags: ['x'] }, 'junk', { key: 5 }, { key: 'south', at: T0 + 1, note: { deep: true } }],
-      });
+    for (const [round, entries] of Object.values(rounds)) {
+      expect(documentOf(round(recent))).toEqual({ version: 1, folders: [{ id: 'later' }], entries });
     }
     expect(documentOf(opened(recent, 'east', T0 + THROTTLE))).toEqual({ ...stored, entries: [{ key: 'east', at: T0 + THROTTLE }, ...stored.entries] });
+  });
+
+  it('mixes entries offered into the free places only, the newest offered first, and what the log holds wins and is never pushed out: a connection with an entry keeps its time whatever is offered, the oldest offered are left out first, and a full log takes none, so it is the document itself', () => {
+    const held = admit({ version: 1, entries: [{ key: 'b', at: T0 + 2 }, { key: 'a', at: T0 }] });
+    const from = held.kind === 'ready' ? held.document : EMPTY;
+    const next = merged(from, [{ key: 'a', at: T0 + 9 }, { key: 'c', at: T0 + 1 }, { key: 'd', at: T0 + 3 }]);
+    expect(next.entries.map(({ key, at }) => [key, at])).toEqual([['d', T0 + 3], ['b', T0 + 2], ['c', T0 + 1], ['a', T0]]);
+    expect(merge([{ key: 'a', at: T0 + 9 }, { key: 'b', at: 1 }])(from)).toBe(from);
+
+    let log = EMPTY;
+    for (let index = 0; index < RECENT_LIMITS.entries - 2; index += 1) {
+      log = opened(log, `k${String(index)}`, T0 + index * 1_000);
+    }
+    const some = merged(log, [{ key: 'old', at: 1 }, { key: 'mid', at: T0 + 49_500 }, { key: 'new', at: T0 + 999_000 }, { key: 'older', at: 2 }]);
+    expect([some.entries.length, keysOf(some)[0], ...['mid', 'k0', 'old', 'older'].map((key) => keysOf(some).includes(key))]).toEqual([RECENT_LIMITS.entries, 'new', true, true, false, false]);
+    expect(merge([{ key: 'later', at: T0 + 9_999_999 }, { key: 'even', at: T0 + 9_999_998 }])(some)).toBe(some);
+    const over = admit({ version: 1, entries: Array.from({ length: RECENT_LIMITS.entries + 1 }, (_, at) => ({ key: `k${String(at)}`, at: T0 + at })) });
+    expect(over.kind === 'ready' && merge([{ key: 'x', at: T0 + 999 }, { key: 'y', at: T0 + 998 }])(over.document) === over.document).toBe(true);
+    expect(merge([{ key: '', at: T0 }])(from)).toBe(SENTENCES.key);
   });
 
   it('refuses a key it may not write (empty, or past the length the organization holds a key to) with a sentence, and changes nothing', () => {

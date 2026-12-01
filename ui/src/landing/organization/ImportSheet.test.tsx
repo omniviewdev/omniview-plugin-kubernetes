@@ -8,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useImport } from './import';
 import { ImportOffer, ImportSheet } from './ImportSheet';
-import { LIMITS } from './schema';
+import { LIMITS, REFUSED } from './schema';
 import { SENTENCES } from './store';
 import { diskOf, settle } from './testing';
 
-// The offer and the sheet as a page mounts them, over the host's saved data of the pins, the import's record and the previous version's `cluster_favorites` (a stand-in with the host's own rules, `testing.ts`: every swap is logged by key, every key a page subscribed to, which is
-// what makes the host read it, is remembered, and a swap of the previous key throws) and the plugin's own connections.
+// The offer and the sheet as a page mounts them, over the host's saved data of the pins, the identities, the recent connections and the import's record, and the previous version's `cluster_favorites`, `cluster_overrides` and `cluster_recent` (a stand-in with the host's own rules,
+// `testing.ts`: every swap is logged by key, every key a page subscribed to, which is what makes the host read it, is remembered, and a swap of a previous key throws) and the plugin's own connections.
 
 const world = vi.hoisted(() => ({
   stores: new Map<string, PluginData>(),
@@ -32,11 +32,22 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => ({
 const context = (id: string, name: string, kubeconfigContext = name) => ({ id, name, data: { context: kubeconfigContext } });
 const LISTED = [context('use1-aa', 'prod-use1'), context('apse2-aa', 'prod-apse2'), context('dev-aa', 'kind-dev'), context('dup-a', 'prod-dup'), context('dup-b', 'prod-dup')];
 const OLD = ['prod-use1', 'prod-apse2', 'kind-dev', 'gone-cluster', 'prod-dup'];
+const OVERRIDES = {
+  'prod-use1': { displayName: 'Prod US', tags: ['prod', 'team-a'], description: 'Primary US cluster', avatarColor: '#FF9800', metricConfig: { prometheusPort: 9090 } },
+  'kind-dev': { tags: ['dev'], avatarColor: '#E91E63' },
+  'prod-apse2': { tags: ['prod'], description: 'a'.repeat(513) },
+  'gone-two': { tags: ['x'] },
+};
+const OPENED = { 'prod-use1': { lastAccessed: Date.now() - 5_000, accessCount: 12 }, 'kind-dev': { lastAccessed: Date.now() - 9_000, accessCount: 1 } };
+const HELD = { version: 1, entries: { 'apse2-aa': { tags: ['mine'] } } };
 const ORGANIZATION = 'organization.v1';
 const RECORD = 'migration.v1';
-const LEGACY = 'cluster_favorites';
+const IDENTITIES = 'identities.v1';
+const RECENT = 'recent.v1';
+const LEGACY = ['cluster_favorites', 'cluster_overrides', 'cluster_recent'];
+const [PINS_OLD, OVERRIDES_OLD, OPENED_OLD] = LEGACY;
 const DISMISSED = { version: 1, dismissed: true, imported: {} };
-const NOT_READ = { phase: 'error', value: undefined, revision: '' } as const;
+const FULL = { version: 1, entries: Array.from({ length: 100 }, (_, at) => ({ key: `k${String(at)}`, at: at + 1 })) };
 const LOADING = { phase: 'loading', value: undefined, revision: '' } as const;
 
 beforeEach(() => {
@@ -49,18 +60,19 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-/** The host's three keys over disks that hold these values; where one is left out, nothing is stored under it. The key named `loading` has not answered its first read, and the one named `broken` is a file that is not JSON: the host answers its read with an error. */
-function host(held: { readonly organization?: unknown; readonly record?: unknown; readonly legacy?: unknown; readonly loading?: string; readonly broken?: string } = {}) {
-  const disks = { [ORGANIZATION]: diskOf(held.organization), [RECORD]: diskOf(held.record), [LEGACY]: diskOf(held.legacy) };
+/** The host's seven keys over disks that hold these values; where one is left out, nothing is stored under it. The key named `loading` has not answered its first read, and the one named `broken` could not be read: the runtime's snapshot is then the phase `error` over what an earlier read gave. */
+function host(held: { readonly organization?: unknown; readonly record?: unknown; readonly identities?: unknown; readonly recent?: unknown; readonly legacy?: unknown; readonly overrides?: unknown; readonly opened?: unknown; readonly loading?: string; readonly broken?: string } = {}) {
+  const disks = { [ORGANIZATION]: diskOf(held.organization), [RECORD]: diskOf(held.record), [IDENTITIES]: diskOf(held.identities), [RECENT]: diskOf(held.recent), [PINS_OLD]: diskOf(held.legacy), [OVERRIDES_OLD]: diskOf(held.overrides), [OPENED_OLD]: diskOf(held.opened) };
   for (const [key, disk] of Object.entries(disks)) {
     const window = disk.window();
+    const stale = { phase: 'error', value: disk.stored(), revision: 'stale' } as const;
     world.stores.set(key, {
       ...window,
       subscribe: (listener) => { world.read.add(key); return window.subscribe(listener); },
-      ...(key === held.loading ? { getSnapshot: () => LOADING } : key === held.broken ? { getSnapshot: () => NOT_READ } : {}),
+      ...(key === held.loading ? { getSnapshot: () => LOADING } : key === held.broken ? { getSnapshot: () => stale } : {}),
       swap: (revision, value) => {
         world.swaps.push(key);
-        if (key === LEGACY) { throw new Error('the previous key is never written'); }
+        if (LEGACY.includes(key)) { throw new Error('a previous key is never written'); }
         return world.failing.has(key) ? Promise.resolve({ kind: 'failed', error: new Error('disk') }) : window.swap(revision, value);
       },
     });
@@ -98,24 +110,36 @@ const mount = async (held?: Parameters<typeof host>[0]) => {
 };
 
 describe('the offer', () => {
-  it('is made only when there is a pin to add, and the header\'s item only while the previous key holds ids, the person decided or an import was done: neither where the host keeps no saved data, has not answered, or holds what cannot be read', async () => {
+  it('is made only when something would be added, and the header\'s item only while a previous key holds something to bring, the person decided or an import was done: neither where the host keeps no saved data, has not answered, or holds what cannot be read', async () => {
     const record = { version: 1, imported: { connections: { 'prod-use1': ['pin'] } } };
     const cases: ReadonlyArray<readonly [string, Parameters<typeof host>[0], 'offer' | 'item' | 'none']> = [
       ['a pin to add', { legacy: OLD }, 'offer'],
+      ['tags to add', { overrides: OVERRIDES }, 'offer'],
+      ['a recent connection to add', { opened: OPENED }, 'offer'],
+      ['a full log: what is offered is left out, so nothing is offered', { opened: OPENED, recent: FULL }, 'item'],
       ['the record holds it', { legacy: ['prod-use1'], record }, 'item'],
       ['pinned already', { legacy: ['prod-use1'], organization: { version: 1, pins: ['use1-aa'] } }, 'item'],
       ['no context matches', { legacy: ['gone-cluster', 'prod-dup'] }, 'item'],
+      ['an override with nothing to bring', { overrides: { 'prod-use1': { displayName: 'Prod US', metricConfig: {} } } }, 'none'],
       ['dismissed', { legacy: OLD, record: DISMISSED }, 'item'],
       ['an import finished', { legacy: OLD, record: { version: 1, at: 1, imported: {} } }, 'item'],
       ['a record of a later version', { legacy: OLD, record: { version: 2 } }, 'none'],
       ['pins of a later version', { legacy: OLD, organization: { version: 2 } }, 'none'],
+      ['tags of a later version', { legacy: OLD, identities: { version: 2 } }, 'none'],
+      ['recent connections of a later version', { legacy: OLD, recent: { version: 2 } }, 'none'],
       ['nothing saved before', {}, 'none'],
-      ['not JSON', { broken: LEGACY }, 'none'],
+      ['a previous key that is not JSON: the item is there to say so', { broken: PINS_OLD }, 'item'],
+      ['overrides that are not JSON: the pins are still offered', { legacy: OLD, broken: OVERRIDES_OLD }, 'offer'],
       ['a record that could not be read', { legacy: OLD, broken: RECORD }, 'none'],
       ['pins not answered yet', { legacy: OLD, loading: ORGANIZATION }, 'none'],
       ['pins not answered yet, after a decision', { legacy: OLD, record: DISMISSED, loading: ORGANIZATION }, 'none'],
       ['the record not answered yet', { legacy: OLD, loading: RECORD }, 'none'],
-      ['the previous key not answered yet', { legacy: OLD, loading: LEGACY }, 'none'],
+      ['the previous key not answered yet', { legacy: OLD, loading: PINS_OLD }, 'none'],
+      ['the previous overrides not answered yet', { legacy: OLD, loading: OVERRIDES_OLD }, 'none'],
+      ['the tags not answered yet', { legacy: OLD, loading: IDENTITIES }, 'none'],
+      ['the recent connections not answered yet', { legacy: OLD, loading: RECENT }, 'none'],
+      ['tags that could not be read', { legacy: OLD, broken: IDENTITIES }, 'none'],
+      ['recent connections that could not be read', { legacy: OLD, broken: RECENT }, 'none'],
     ];
     for (const [label, held, shown] of cases) {
       await mount(held);
@@ -134,26 +158,41 @@ describe('the offer', () => {
     expect([review(), item()]).toEqual([null, null]);
   });
 
-  it('says counts and no name, with two actions, previews what will be added and what cannot be and why, and writes nothing until Import: the pins in one union, then the record, never the previous key; a second sheet has nothing to import', async () => {
-    const disks = await mount({ legacy: OLD });
-    expect(screen.getByText('3 pins can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+  it('says counts and no name, with two actions, previews what will be added, kept and left out of each kind and why, and writes nothing until Import: the pins, the identities and the recent connections each in one write, then the record, never a previous key; a second sheet has nothing to import', async () => {
+    const disks = await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD });
+    expect(screen.getByText('3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review…', 'Do not ask again', 'Open']);
     expect(document.body.textContent).not.toContain('prod-use1');
     await press('Review…');
-    expect([list('Will be added'), list('Not found now'), list('Found in two kubeconfigs'), world.swaps]).toEqual([['prod-use1', 'prod-apse2', 'kind-dev'], ['gone-cluster'], ['prod-dup'], []]);
-    expect(within(sheet()).getByText(/Tags, folders and saved views are not imported yet/)).toBeInTheDocument();
+    expect(['Pins', 'Tags', 'Notes', 'Colours', 'Recent connections'].map((kind) => list(`${kind} to add`))).toEqual([
+      ['prod-use1', 'prod-apse2', 'kind-dev'],
+      ['prod-use1prod, team-a', 'kind-devdev'],
+      ['prod-use1Primary US cluster'],
+      ['prod-use1Amber, the closest colour to Orange'],
+      ['prod-use1', 'kind-dev'],
+    ]);
+    expect([list('Tags you have already'), list('Notes left out'), list('Colours left out'), list('Not found now'), list('Found in two kubeconfigs'), world.swaps]).toEqual([
+      ['prod-apse2'], ['prod-apse2The note has 513 characters, and at most 512 are kept: it is not cut.'], ['kind-devPink has no match among the colours here.'], ['gone-cluster', 'gone-two'], ['prod-dup'], [],
+    ]);
+    expect(within(sheet()).getByText(/Folders, saved views and display names are not imported yet/)).toBeInTheDocument();
 
     await press('Import', sheet());
-    expect(world.swaps).toEqual([ORGANIZATION, RECORD]);
+    expect(world.swaps).toEqual([ORGANIZATION, IDENTITIES, RECENT, RECORD]);
     expect(disks[ORGANIZATION].stored()).toEqual({ version: 1, pins: ['use1-aa', 'apse2-aa', 'dev-aa'] });
-    expect(disks[RECORD].stored()).toEqual({ version: 1, at: expect.any(Number), imported: { connections: { 'prod-use1': ['pin'], 'prod-apse2': ['pin'], 'kind-dev': ['pin'] } } });
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('3 pins were added.');
-    expect([list('Not found now'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['gone-cluster'], null, null]);
+    expect(disks[IDENTITIES].stored()).toEqual({ version: 1, entries: { 'use1-aa': { tags: ['prod', 'team-a'], note: 'Primary US cluster', color: 'amber' }, 'dev-aa': { tags: ['dev'] }, 'apse2-aa': { tags: ['mine'] } } });
+    expect(disks[RECENT].stored()).toEqual({ version: 1, entries: [{ key: 'use1-aa', at: OPENED['prod-use1'].lastAccessed }, { key: 'dev-aa', at: OPENED['kind-dev'].lastAccessed }] });
+    expect(disks[RECORD].stored()).toEqual({
+      version: 1,
+      at: expect.any(Number),
+      imported: { connections: { 'prod-use1': ['pin', 'tags', 'note', 'color', 'recent'], 'prod-apse2': ['pin', 'tags'], 'kind-dev': ['pin', 'tags', 'recent'] } },
+    });
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections.');
+    expect([list('Not found now'), list('Colours left out').length, within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['gone-cluster', 'gone-two'], 1, null, null]);
 
     fireEvent.click(within(sheet()).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     await press('Open');
     expect(within(sheet()).getByText('Nothing to import.')).toBeInTheDocument();
-    expect([world.swaps, disks[LEGACY].writes()]).toEqual([[ORGANIZATION, RECORD], 0]);
+    expect([world.swaps, LEGACY.map((key) => disks[key].writes())]).toEqual([[ORGANIZATION, IDENTITIES, RECENT, RECORD], [0, 0, 0]]);
   });
 
   it('tells a choice that could not be saved and keeps the offer; Do not ask again, once saved, writes `dismissed`', async () => {
@@ -169,19 +208,23 @@ describe('the offer', () => {
     expect([review(), disks[RECORD].stored()]).toEqual([null, DISMISSED]);
   });
 
-  it('reads the previous key only until the person has decided: after Do not ask again or an import it is not read, the item stays and the sheet reads it when it is opened; the sheet is not drawn before the key has answered', async () => {
+  it('reads the previous keys only until the person has decided: after Do not ask again or an import none is read, the item stays and the sheet reads them when it is opened; the sheet is not drawn before every one has answered', async () => {
+    const reads = () => LEGACY.map((key) => world.read.has(key));
     for (const record of [DISMISSED, { version: 1, at: 1, imported: {} }]) {
-      await mount({ legacy: OLD, record });
-      expect([world.read.has(LEGACY), item() !== null, review()]).toEqual([false, true, null]);
+      await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD, record });
+      expect([reads(), item() !== null, review()]).toEqual([[false, false, false], true, null]);
       await press('Open');
-      expect([world.read.has(LEGACY), list('Will be added'), review()]).toEqual([true, ['prod-use1', 'prod-apse2', 'kind-dev'], null]);
+      expect([reads(), list('Pins to add'), list('Tags to add'), list('Recent connections to add'), review()]).toEqual([[true, true, true], ['prod-use1', 'prod-apse2', 'kind-dev'], ['prod-use1prod, team-a', 'kind-devdev'], ['prod-use1', 'kind-dev'], null]);
       cleanup();
       world.read.clear();
     }
 
-    await mount({ legacy: OLD, record: DISMISSED, loading: LEGACY });
-    await press('Open');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    for (const loading of [PINS_OLD, OVERRIDES_OLD, OPENED_OLD]) {
+      await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD, record: DISMISSED, loading });
+      await press('Open');
+      expect([loading, screen.queryByRole('dialog')]).toEqual([loading, null]);
+      cleanup();
+    }
   });
 
   it('keeps the sheet when a write fails after the pins and says why; the next Import writes the record and says nothing new was added', async () => {
@@ -198,30 +241,69 @@ describe('the offer', () => {
     expect([within(sheet()).queryByRole('alert'), world.swaps]).toEqual([null, [ORGANIZATION, RECORD, RECORD]]);
   });
 
+  it('keeps the sheet when the identities fail after the pins: it says why, writes nothing past it, and the next Import completes the rest without pinning again', async () => {
+    const disks = await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD });
+    world.failing.add(IDENTITIES);
+    await press('Review…');
+    await press('Import', sheet());
+    expect(within(sheet()).getByRole('alert')).toHaveTextContent(SENTENCES.unsaved);
+    expect([world.swaps, disks[RECORD].writes(), disks[ORGANIZATION].writes()]).toEqual([[ORGANIZATION, IDENTITIES], 0, 1]);
+
+    world.failing.clear();
+    await press('Import', sheet());
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 2 sets of tags, 1 note, 1 colour, and 2 recent connections.');
+    expect([world.swaps, disks[ORGANIZATION].stored()]).toEqual([[ORGANIZATION, IDENTITIES, IDENTITIES, RECENT, RECORD], { version: 1, pins: ['use1-aa', 'apse2-aa', 'dev-aa'] }]);
+    expect(Object.keys(disks[RECORD].stored() as object)).toContain('at');
+  });
+
+  it('says which previous key could not be read, imports the rest and leaves the record undated so that the offer returns once it can be read, and lists as left out what a full log of recent connections has no place for', async () => {
+    const full = { legacy: OLD, overrides: OVERRIDES, opened: OPENED, recent: FULL };
+    const disks = await mount({ ...full, broken: OVERRIDES_OLD });
+    expect(screen.getByText('3 pins can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    await press('Review…');
+    const said = 'The tags, notes and colours of the previous version could not be read, so none of it is imported now.';
+    expect([within(sheet()).getByText(said) !== null, within(sheet()).queryByRole('list', { name: 'Tags to add' }), list('Recent connections left out').length]).toEqual([true, null, 2]);
+    await press('Import', sheet());
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 3 pins.');
+    expect([world.swaps, disks[RECORD].stored()]).toEqual([[ORGANIZATION, RECORD], { version: 1, imported: { connections: { 'prod-use1': ['pin'], 'prod-apse2': ['pin'], 'kind-dev': ['pin'] } } }]);
+    cleanup();
+    await mount({ ...full, record: disks[RECORD].stored(), organization: disks[ORGANIZATION].stored() });
+    expect(screen.getByText('3 sets of tags, 1 note, and 1 colour can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+  });
+
+  it('says what was written and not what the plan said: pins that another window wrote just before Import are not counted', async () => {
+    const disks = await mount({ legacy: ['prod-use1', 'kind-dev'] });
+    await press('Review…');
+    disks[ORGANIZATION].plant({ version: 1, pins: ['use1-aa', 'dev-aa'] });
+    await press('Import', sheet());
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Nothing new was added.');
+  });
+
   it('leaves out, whole and in order, the pins that do not fit under the limit of pins, and draws at most 100 rows of a list with the count exact', async () => {
     await mount({ legacy: OLD, organization: { version: 1, pins: Array.from({ length: LIMITS.pins - 1 }, (_, at) => `p${String(at)}`) } });
     await press('Open');
-    expect([list('Will be added'), list('Left out')]).toEqual([['prod-use1'], ['prod-apse2', 'kind-dev']]);
+    expect([list('Pins to add'), list('Pins left out')]).toEqual([['prod-use1'], [`prod-apse2${REFUSED.pins}`, `kind-dev${REFUSED.pins}`]]);
     cleanup();
     const many = Array.from({ length: 105 }, (_, at) => `ctx-${String(at)}`);
     world.listed = many.map((name, at) => context(`k-${String(at)}`, name));
     await mount({ legacy: many });
     await press('Open');
-    expect(list('Will be added')).toHaveLength(100);
+    expect(list('Pins to add')).toHaveLength(100);
     expect([within(sheet()).getByText('and 5 more'), within(sheet()).getByText('105')].map(Boolean)).toEqual([true, true]);
   });
 
-  it('logs nothing, and writes no name the person wrote: the pins hold keys and the record holds old ids', async () => {
-    const [NAME, CONTEXT] = ['planted-name-9d2c71', 'planted-context-3b8e04'];
+  it('logs nothing, and writes nothing the person wrote into the record: the pins hold keys and the record holds old ids, while the tags and the note go to the identities and are on the sheet, in their own window', async () => {
+    const [NAME, CONTEXT, TAG, NOTE] = ['planted-name-9d2c71', 'planted-context-3b8e04', 'planted-tag-5e71d0', 'planted note 8a4f62'];
     world.listed = [context('planted-aa', NAME, CONTEXT)];
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { logged.push(args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg, { depth: 8 }))).join(' ')); }));
     try {
-      const disks = await mount({ legacy: [CONTEXT, 'other-planted-1c5a'] });
+      const disks = await mount({ legacy: [CONTEXT, 'other-planted-1c5a'], overrides: { [CONTEXT]: { tags: [TAG], description: NOTE } } });
       await press('Review…');
-      expect(within(sheet()).getByText(NAME)).toBeInTheDocument();
+      expect([within(sheet()).getAllByText(NAME).length > 0, sheet().textContent.includes(TAG), sheet().textContent.includes(NOTE)]).toEqual([true, true, true]);
       await press('Import', sheet());
-      expect([logged, JSON.stringify(disks[ORGANIZATION].stored()).includes(NAME), JSON.stringify(disks[RECORD].stored()).includes(NAME), JSON.stringify(disks[RECORD].stored()).includes(CONTEXT)]).toEqual([[], false, false, true]);
+      const [saved, record] = [JSON.stringify(disks[IDENTITIES].stored()), JSON.stringify(disks[RECORD].stored())];
+      expect([logged, JSON.stringify(disks[ORGANIZATION].stored()).includes(NAME), [NAME, TAG, NOTE].map((text) => record.includes(text)), record.includes(CONTEXT), [TAG, NOTE].map((text) => saved.includes(text))]).toEqual([[], false, [false, false, false], true, [true, true]]);
       console.error(disks[RECORD].stored());
       expect(logged.join('\n')).toContain(CONTEXT);
     } finally {

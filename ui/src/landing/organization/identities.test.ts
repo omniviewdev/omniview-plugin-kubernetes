@@ -4,7 +4,7 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
+import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, fill, holds, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
@@ -169,6 +169,11 @@ describe('edit', () => {
         [edit('south', { color: null }), documentWith(entry(), { away: around.away, 'ünï€': around['ünï€'] })],
         [edit('fresh', { tags: ['n'], color: 'cyan' }), documentWith(entry(), { ...around, fresh: { tags: ['n'], color: 'cyan' } })],
       ],
+      fill: [
+        [fill(new Map([['south', { tags: ['n'], note: 'n', color: 'red' }]])), documentWith(entry(), { ...around, south: { color: 'blue', tags: ['n'], note: 'n' } })],
+        [fill(new Map([['north', { tags: ['z'], note: 'z', color: 'red' }], ['away', { note: 'n' }]])), documentWith(entry())],
+        [fill(new Map([['fresh', { tags: ['n'], color: 'cyan' }]])), documentWith(entry(), { ...around, fresh: { tags: ['n'], color: 'cyan' } })],
+      ],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
@@ -195,6 +200,22 @@ describe('edit', () => {
     for (const text of ['k'.repeat(97), '€'.repeat(33), '"'.repeat(49), '😀'.repeat(25)]) {
       expect(edit(text, { note: 'n' })(none)).toBe(REFUSED.key);
     }
+  });
+});
+
+describe('fill', () => {
+  it('writes each field only where the entry holds none, whatever else it holds: tags beside a note, a note beside tags, a color of a later build and an entry it cannot read are never written over, and with nothing to write it is the document itself', () => {
+    const stored = { tagged: { tags: ['mine'] }, noted: { note: 'mine' }, other: { color: 'teal' }, odd: { tags: 'broken' }, junk: { tags: [7] }, blank: { tags: [], note: '' } };
+    const current = ready({ version: 1, entries: stored });
+    const patch = { tags: ['a', 'b'], note: 'n', color: 'red' as const };
+    const all = { tags: ['a', 'b'], note: 'n', color: 'red' };
+    const next = made(fill(new Map(Object.keys({ ...stored, fresh: 0 }).map((key) => [key, patch]))), current);
+    expect(written(next)).toEqual({
+      version: 1,
+      entries: { tagged: { tags: ['mine'], note: 'n', color: 'red' }, noted: { ...all, note: 'mine' }, other: { color: 'teal', tags: ['a', 'b'], note: 'n' }, odd: stored.odd, junk: { ...all, tags: [7, 'a', 'b'] }, blank: all, fresh: all },
+    });
+    expect(['tagged', 'noted', 'other', 'odd', 'junk', 'blank', 'fresh'].map((key) => Object.values(holds(current, key)).join())).toEqual(['true,false,false', 'false,true,false', 'false,false,true', 'true,true,true', 'false,false,false', 'false,false,false', 'false,false,false']);
+    expect(fill(new Map([['tagged', { tags: ['x'] }], ['odd', patch]]))(current)).toBe(current);
   });
 });
 

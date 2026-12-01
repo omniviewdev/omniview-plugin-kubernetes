@@ -1,14 +1,19 @@
 import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { describe, expect, it } from 'vitest';
 
-import { legacyIds, planOf, run } from './import';
+import { isObject } from '../../kinds/object';
+
+import { admit as admitIdentities, fill, IDENTITY_LIMITS, refusal, REFUSED as IDENTITIES_REFUSED } from './identities';
+import { legacy, legacyIds, planOf, run, type Held, type Old } from './import';
 import { admit, type MigrationV1 } from './migration';
+import { admit as admitRecent, RECENT_LIMITS } from './recent';
 import { admit as admitPins, LIMITS } from './schema';
 import { change, SENTENCES } from './store';
-import { diskOf, type Disk } from './testing';
+import { diskOf } from './testing';
 
-// The import of the pins (`import.ts`): how an old id is matched to a connection, what a plan keeps and leaves out, and what a run writes and in what order. The host's saved data is a stand-in with the host's own rules (`testing.ts`).
+// The import (`import.ts`): how the previous version's keys are read, how an old id is matched to a connection, what a plan keeps and leaves out of each kind, and what a run writes and in what order. The host's saved data is a stand-in with the host's own rules (`testing.ts`).
 
+const NOW = Date.UTC(2026, 11, 1);
 const conn = (id: string, context: unknown) => ({ id, name: id, data: context === undefined ? undefined : { context } });
 const LISTED = [conn('use1-1', 'prod-use1'), conn('apse2-1', 'prod-apse2'), conn('apse2-2', 'prod-apse2'), conn('dev-1', 'kind-dev'), conn('none-1', undefined), conn('num-1', 7), conn('case-1', 'Prod-Eu'), conn('proto-1', '__proto__'), conn('cafe-1', 'caf\u00e9')];
 const IDS = ['prod-use1', 'kind-dev', 'gone'];
@@ -20,92 +25,234 @@ const record = (stored?: unknown): MigrationV1 => {
 
   return admitted.document;
 };
-const keys = (found: readonly { readonly key: string }[]) => found.map(({ key }) => key);
-const pinsOf = (disk: Disk) => {
-  const admitted = admitPins(disk.stored());
-  return admitted.kind === 'ready' ? admitted.organization.pins : [];
-};
+/** What the host holds now: nothing stored is an empty document. */
+const held = (pins: readonly string[] = [], identities?: unknown, recent?: unknown): Held => {
+  const [tags, log] = [admitIdentities(identities), admitRecent(recent)];
+  if (tags.kind !== 'ready' || log.kind !== 'ready') {
+    throw new Error('a document was not read');
+  }
 
-describe('the old ids', () => {
-  it('are the old key\'s list of text, each once and in order; what is not stored, not a list or not text holds none, and never throws', () => {
+  return { pins, identities: tags.document, recent: log.document };
+};
+/** The plan for what the previous version said of one context (`prod-use1`, by default), over what is held. */
+const given = (said: { tags?: unknown; description?: unknown; avatarColor?: unknown }, now = held(), id = 'prod-use1') => planOf(legacy([], { [id]: said }, undefined, NOW), LISTED, now, record());
+const keys = (found: readonly { readonly key: string }[]) => found.map(({ key }) => key);
+
+describe('the previous version\'s keys', () => {
+  it('are read for the old ids of the pins: each once and in order; what is not stored, not JSON (the store then holds no value), or not a list of text holds none, and never throws', () => {
     expect(legacyIds(['b', 'a', 'b', '', 7, null, { a: 1 }, 'c'])).toEqual(['b', 'a', 'c']);
     expect([undefined, null, 'a', 7, true, {}, { 0: 'a' }].flatMap((value) => legacyIds(value))).toEqual([]);
   });
 
-  it('are applied to the one connection whose `data.context` is exactly the id, and to none otherwise: no match is not found, two are applied to neither, and nothing is folded, trimmed, normalized or taken from a prototype', () => {
-    const plan = planOf(['prod-use1', 'prod-apse2', 'gone', 'PROD-EU', ' kind-dev', 'kind-dev', '__proto__', 'constructor', 'toString', 'none-1', '7', 'caf\u00e9', 'cafe\u0301'], LISTED, [], record());
-    expect(keys(plan.add)).toEqual(['use1-1', 'dev-1', 'proto-1', 'cafe-1']);
-    expect([plan.none, plan.many, plan.read]).toEqual([['gone', 'PROD-EU', ' kind-dev', 'constructor', 'toString', 'none-1', '7', 'cafe\u0301'], ['prod-apse2'], 13]);
+  it('give an override\'s tags, description and avatar color and a recent entry\'s time and nothing else: the name, the avatar image, the metric, node shell and debug settings and the access count are never read (reading one throws), and nothing is cleaned', () => {
+    const row = (over: object = {}) => {
+      const made: Record<string, unknown> = { tags: ['prod', 'team-a'], description: 'Primary US cluster\nowner: platform', avatarColor: '#2196F3', ...over };
+      for (const member of ['displayName', 'avatar', 'metricConfig', 'nodeShellConfig', 'debugDefaultTemplateId']) {
+        Object.defineProperty(made, member, { enumerable: true, get: () => { throw new Error(`${member} was read`); } });
+      }
+
+      return made;
+    };
+    const seen = (lastAccessed: number) => Object.defineProperty({ lastAccessed }, 'accessCount', { enumerable: true, get: () => { throw new Error('accessCount was read'); } });
+    const old = legacy(['b'], { 'prod-use1': row(), 'kind-dev': row({ tags: ['dev'], description: '', avatarColor: '' }), 'only-a-name': row({ tags: [], description: undefined, avatarColor: undefined }) }, { 'prod-use1': seen(NOW - 5), 'kind-dev': seen(NOW) }, NOW);
+    expect(old).toEqual({
+      pins: ['b'],
+      tags: [['prod-use1', ['prod', 'team-a']], ['kind-dev', ['dev']]],
+      notes: [['prod-use1', 'Primary US cluster\nowner: platform']],
+      colors: [['prod-use1', '#2196F3']],
+      recent: [['prod-use1', NOW - 5], ['kind-dev', NOW]],
+    });
   });
 
-  it('are left out of a plan that the record holds for the pin, kept when pinned already (at the limit too), and counted against the limit: what does not fit is left out whole, in order', () => {
-    const held = record({ version: 1, imported: { connections: { 'prod-use1': ['pin'], 'kind-dev': ['tags'] } } });
-    const plan = planOf(['prod-use1', 'kind-dev', '__proto__'], LISTED, ['proto-1'], held);
-    expect([keys(plan.add), keys(plan.kept), plan.none]).toEqual([['dev-1'], ['proto-1'], []]);
-    const fill = (...more: string[]) => [...Array.from({ length: LIMITS.pins - 1 }, (_, at) => `k${String(at)}`), ...more];
-    const [near, full] = [planOf(['prod-use1', 'kind-dev', '__proto__'], LISTED, fill(), record()), planOf(['prod-use1', 'kind-dev', '__proto__'], LISTED, fill('use1-1'), record())];
-    expect([keys(near.add), keys(near.left)]).toEqual([['use1-1'], ['dev-1', 'proto-1']]);
-    expect([keys(full.add), keys(full.kept), keys(full.left)]).toEqual([[], ['use1-1'], ['dev-1', 'proto-1']]);
+  it('are total: a value that is not the shape of its key, a row that is no object, an override with every member cleared (`{}`, what the edit page leaves), a member of another type, an empty id, and a time that is no time (not a number, before 2015, which is seconds taken for milliseconds, in the future) say nothing, and an id that is an object\'s own name is an id like another', () => {
+    const nothing = legacy(undefined, undefined, undefined, NOW);
+    expect([null, 7, 'x', true, [], [{}]].map((value) => legacy(value, value, value, NOW))).toEqual(Array.from({ length: 6 }, () => nothing));
+    const rows = { '': { tags: ['x'] }, a: null, b: [], c: 'x', d: 7, e: { tags: 'prod', description: 7, avatarColor: {} }, f: { tags: [7, null, {}], description: '', avatarColor: '' }, g: {} };
+    expect(legacy([], rows, rows, NOW)).toEqual(nothing);
+    const times = Object.fromEntries([['str', String(NOW - 1_000)], ['nan', Number.NaN], ['inf', Infinity], ['neg', -1], ['zero', 0], ['seconds', 1_764_500_000], ['before', Date.UTC(2014, 11, 31, 23, 59, 59, 999)], ['future', NOW + 1], ['obj', {}], ['since', Date.UTC(2015, 0, 1)], ['now', NOW]].map(([id, lastAccessed]) => [id, { lastAccessed }]));
+    expect(legacy([], undefined, times, NOW).recent).toEqual([['since', Date.UTC(2015, 0, 1)], ['now', NOW]]);
+    expect(legacy([], { a: { tags: [7, 'x', null, 'y'] } }, undefined, NOW).tags).toEqual([['a', ['x', 'y']]]);
+    const named: unknown = JSON.parse('{"__proto__":{"tags":["x"],"description":"d","avatarColor":"#2196F3"},"constructor":{"lastAccessed":1577836800000}}');
+    expect(legacy([], named, named, NOW)).toMatchObject({ tags: [['__proto__', ['x']]], notes: [['__proto__', 'd']], recent: [['constructor', 1_577_836_800_000]] });
   });
 });
 
-/** The host's two keys as a run writes them, each over a disk of its own: every swap is logged by key, and refused while its key is made to fail. */
-function rig(pinned: readonly string[] = ['keep']) {
-  const disks = { organization: diskOf({ version: 1, pins: pinned }), migration: diskOf() };
+describe('the old ids', () => {
+  it('are applied to the one connection whose `data.context` is exactly the id, and to none otherwise: no match is not found, two are applied to neither, and nothing is folded, trimmed, normalized or taken from a prototype', () => {
+    const ids = ['prod-use1', 'prod-apse2', 'gone', 'PROD-EU', ' kind-dev', 'kind-dev', '__proto__', 'constructor', 'toString', 'none-1', '7', 'caf\u00e9', 'cafe\u0301'];
+    const plan = planOf(legacy(ids), LISTED, held(), record());
+    expect(keys(plan.pin.add)).toEqual(['use1-1', 'dev-1', 'proto-1', 'cafe-1']);
+    expect([plan.none, plan.many, plan.read]).toEqual([['gone', 'PROD-EU', ' kind-dev', 'constructor', 'toString', 'none-1', '7', 'cafe\u0301'], ['prod-apse2'], 13]);
+  });
+
+  it('are left out of a plan that the record holds the mark of the kind for, and the others of the same id are still offered; pins are kept when pinned already (at the limit too) and counted against the limit: what does not fit is left out whole, in order', () => {
+    const marked = record({ version: 1, imported: { connections: { 'prod-use1': ['pin'], 'kind-dev': ['tags'] } } });
+    const both = planOf(legacy(['prod-use1', 'kind-dev', '__proto__'], { 'kind-dev': { tags: ['dev'] }, 'prod-use1': { tags: ['prod'] } }, undefined, NOW), LISTED, held(['proto-1']), marked);
+    expect([keys(both.pin.add), keys(both.pin.kept), keys(both.tags.add), both.none, both.read]).toEqual([['dev-1'], ['proto-1'], ['use1-1'], [], 3]);
+    const fill = (...more: string[]) => [...Array.from({ length: LIMITS.pins - 1 }, (_, at) => `k${String(at)}`), ...more];
+    const [near, full] = [planOf(legacy(IDS.concat('__proto__')), LISTED, held(fill()), record()), planOf(legacy(IDS.concat('__proto__')), LISTED, held(fill('use1-1')), record())];
+    expect([keys(near.pin.add), keys(near.pin.left)]).toEqual([['use1-1'], ['dev-1', 'proto-1']]);
+    expect([keys(full.pin.add), keys(full.pin.kept), keys(full.pin.left)]).toEqual([[], ['use1-1'], ['dev-1', 'proto-1']]);
+  });
+});
+
+describe('what a plan makes of tags, notes and colors', () => {
+  const one = { id: 'prod-use1', key: 'use1-1', name: 'use1-1' };
+
+  it('cleans each tag as the pages do and keeps them whole and in order: of two that differ only in case the first spelling stays; an empty one, one over 64 characters and the ones past 16 are left out and counted, and never cut', () => {
+    const [long, edge] = ['x'.repeat(IDENTITY_LIMITS.tag + 1), 'y'.repeat(IDENTITY_LIMITS.tag)];
+    const later = Array.from({ length: 20 }, (_, at) => `t${String(at)}`);
+    const { tags } = given({ tags: [' prod ', 'Prod', 'team\t a\n', '\u200B', '   ', long, edge, ...later] });
+    const kept = ['prod', 'team a', edge, ...later.slice(0, 13)];
+    expect(tags).toEqual({ add: [{ ...one, value: kept, text: kept.join(', ') }], kept: [], left: [{ ...one, text: 'Left out of the tags: 2 empty, 1 over 64 characters, 7 past the 16 a connection can have.' }] });
+    expect(given({ tags: ['', '  '] }).tags.add).toEqual([]);
+    expect(given({ tags: ['a', 'A', 'á', 'a\u0301'] }).tags.add[0]?.value).toEqual(['a', 'á']);
+  });
+
+  it('writes a note on one line, and leaves one out whole when it is over 512 characters once cleaned: the row says how long it is and nothing of what it says; a note with nothing in it is none', () => {
+    expect(given({ description: 'Primary US\ncluster \u200B owner:  platform' }).note.add).toEqual([{ ...one, value: 'Primary US cluster owner: platform', text: 'Primary US cluster owner: platform' }]);
+    expect(given({ description: 'a'.repeat(IDENTITY_LIMITS.note) }).note.add).toHaveLength(1);
+    const over = given({ description: `${'a'.repeat(IDENTITY_LIMITS.note)}\n b` }).note;
+    expect([over.add, over.left]).toEqual([[], [{ ...one, text: 'The note has 514 characters, and at most 512 are kept: it is not cut.' }]]);
+    expect(given({ description: '  \u200B ' }).note).toEqual({ add: [], kept: [], left: [] });
+  });
+
+  it('maps the ten swatches of the previous version to the palette here: four by name, four to the closest colour (the row says so), and pink, brown and any other value to none, which are listed; the hex is read in any case', () => {
+    const cases: ReadonlyArray<readonly [string, string, string]> = [
+      ['#2196F3', 'blue', 'Blue'], ['#4CAF50', 'green', 'Green'], ['#F44336', 'red', 'Red'], ['#9c27b0', 'purple', 'Purple'],
+      ['#FF9800', 'amber', 'Amber, the closest colour to Orange'], ['#FFC107', 'amber', 'Amber, the closest colour to Yellow'], ['#009688', 'cyan', 'Cyan, the closest colour to Teal'], ['#607D8B', 'gray', 'Gray, the closest colour to Slate'],
+    ];
+    for (const [hex, value, text] of cases) {
+      expect([hex, given({ avatarColor: hex }).color]).toEqual([hex, { add: [{ ...one, value, text }], kept: [], left: [] }]);
+    }
+
+    for (const [hex, word] of [['#E91E63', 'Pink'], ['#795548', 'Brown'], ['#326CE5', 'This colour'], ['constructor', 'This colour'], ['__proto__', 'This colour']]) {
+      expect([hex, given({ avatarColor: hex }).color]).toEqual([hex, { add: [], kept: [], left: [{ ...one, text: `${word} has no match among the colours here.` }] }]);
+    }
+  });
+
+  it('keeps what a connection has, field by field: tags kept beside a note and a color that are added, a note kept beside tags and a color, a color of a later build kept too; an entry that cannot be read is never written over, and is listed under its own reason and not as what the person has', () => {
+    const old = legacy([], Object.fromEntries(['prod-use1', 'kind-dev', '__proto__', 'Prod-Eu'].map((id) => [id, { tags: ['t'], description: 'n', avatarColor: '#F44336' }])), undefined, NOW);
+    const identities = { version: 1, entries: { 'use1-1': { tags: ['mine'] }, 'dev-1': { note: 'mine' }, 'proto-1': { color: 'teal' }, 'case-1': { tags: 'broken' } } };
+    const plan = planOf(old, LISTED, held([], identities), record());
+    expect([plan.tags, plan.note, plan.color].map((part) => [keys(part.add), keys(part.kept), keys(part.left)])).toEqual([
+      [['dev-1', 'proto-1'], ['use1-1'], ['case-1']],
+      [['use1-1', 'proto-1'], ['dev-1'], ['case-1']],
+      [['use1-1', 'dev-1'], ['proto-1'], ['case-1']],
+    ]);
+    expect(plan.tags.left).toEqual([{ id: 'Prod-Eu', key: 'case-1', name: 'case-1', text: IDENTITIES_REFUSED.entry }]);
+  });
+
+  it('gives a connection with no entry a place of the 1,024 when it is given its first field, whether the entries that are there can be read or not, and leaves the later ones out whole, with the sentence of the limit; one that has an entry already needs no place; what is planned is never refused when it is written', () => {
+    const entries = { ...Object.fromEntries(Array.from({ length: IDENTITY_LIMITS.entries - 2 }, (_, at) => [`e${String(at)}`, at < 22 ? { tags: 'broken' } : { tags: ['x'] }])), 'proto-1': { environment: 'production' } };
+    const said = { tags: ['t'], description: 'n', avatarColor: '#F44336' };
+    const old = legacy([], { 'prod-use1': said, 'kind-dev': said, ['__proto__']: said, 'Prod-Eu': said }, undefined, NOW);
+    const now = held([], { version: 1, entries });
+    const plan = planOf(old, LISTED, now, record());
+    expect([plan.tags, plan.note, plan.color].map((part) => [keys(part.add), keys(part.left)])).toEqual(Array.from({ length: 3 }, () => [['use1-1', 'proto-1'], ['dev-1', 'case-1']]));
+    expect(plan.note.left.map(({ text }) => text)).toEqual([IDENTITIES_REFUSED.entries, IDENTITIES_REFUSED.entries]);
+    const written = fill(new Map(plan.tags.add.map(({ key, value }) => [key, { tags: value }])))(now.identities);
+    expect(typeof written === 'string' ? written : refusal(now.identities, written)).toBeUndefined();
+  });
+
+  it('fills only the free places of the log of recent connections, the newest offered first, and never pushes out what is held: a full log takes none and the rest are listed; what the log has is kept, and what the record holds is not offered', () => {
+    const log = (more: number) => ({ version: 1, entries: [...Array.from({ length: more }, (_, at) => ({ key: `k${String(at)}`, at: NOW - 9_000_000 + at })), { key: 'use1-1', at: NOW - 5_000_000 }] });
+    const old = legacy([], undefined, { 'prod-use1': { lastAccessed: NOW }, 'kind-dev': { lastAccessed: NOW - 500_000 }, ['__proto__']: { lastAccessed: NOW - 3_000_000 }, 'Prod-Eu': { lastAccessed: NOW - 2_000_000 } }, NOW);
+    const [full, two] = [log(RECENT_LIMITS.entries - 1), log(RECENT_LIMITS.entries - 3)].map((entries) => planOf(old, LISTED, held([], undefined, entries), record()).recent);
+    expect([keys(full.kept), keys(full.add), keys(full.left)]).toEqual([['use1-1'], [], ['dev-1', 'case-1', 'proto-1']]);
+    expect([two.add.map(({ key, value }) => [key, value]), keys(two.left)]).toEqual([[['dev-1', NOW - 500_000], ['case-1', NOW - 2_000_000]], ['proto-1']]);
+    expect(full.left[0]?.text).toBe(`No place is free among the ${String(RECENT_LIMITS.entries)} recent connections, and yours are kept.`);
+    const done = record({ version: 1, imported: { connections: { 'kind-dev': ['recent'] } } });
+    expect(keys(planOf(old, LISTED, held([], undefined, log(RECENT_LIMITS.entries - 3)), done).recent.add)).toEqual(['case-1', 'proto-1']);
+  });
+});
+
+/** The host's four documents as a run writes them, each over a disk of its own: every swap is logged by key, and the one numbered `failing.at` (from 0, over all of them) is refused. */
+function rig(first: { pins?: readonly string[]; identities?: unknown; recent?: unknown } = {}) {
+  const disks = { organization: diskOf({ version: 1, pins: first.pins ?? ['keep'] }), identities: diskOf(first.identities), recent: diskOf(first.recent), migration: diskOf() };
   const log: string[] = [];
-  const failing = new Set<string>();
-  const store = (key: 'organization' | 'migration'): PluginData => {
+  const failing = { at: -1 };
+  const store = (key: keyof typeof disks): PluginData => {
     const window = disks[key].window();
     return {
       ...window,
       swap: (revision, value) => {
         log.push(key);
-        return failing.has(key) ? Promise.resolve({ kind: 'failed', error: new Error('disk') }) : window.swap(revision, value);
+        return log.length - 1 === failing.at ? Promise.resolve({ kind: 'failed', error: new Error('disk') }) : window.swap(revision, value);
       },
     };
   };
-  const [organization, migration] = [store('organization'), store('migration')];
-  const plan = (ids: readonly string[]) => planOf(ids, LISTED, pinsOf(disks.organization), record(disks.migration.stored()));
-  const go = (ids: readonly string[], made = plan(ids)) => run({ change: (operation) => change(organization, operation) }, migration, made);
-  return { disks, log, failing, plan, go };
+  const stores = { organization: store('organization'), identities: store('identities'), recent: store('recent'), record: store('migration') };
+  const heldNow = (): Held => {
+    const pins = admitPins(disks.organization.stored());
+    return held(pins.kind === 'ready' ? pins.organization.pins : [], disks.identities.stored(), disks.recent.stored());
+  };
+  const plan = (old: Old) => planOf(old, LISTED, heldNow(), record(disks.migration.stored()));
+  const go = (old: Old, made = plan(old)) => run({ ...stores, organization: { change: (operation) => change(stores.organization, operation) } }, made);
+  /** What every document says, but when the record was written. */
+  const settled = () => {
+    const written = disks.migration.stored();
+    return { pins: disks.organization.stored(), identities: disks.identities.stored(), recent: disks.recent.stored(), record: isObject(written) ? { ...written, at: typeof written.at } : written };
+  };
+  return { disks, log, failing, plan, go, settled };
 }
 
 describe('a run', () => {
-  it('writes the pins as one union over what is there and THEN the record, each key whole by one swap: the pins stay where they were, the record names every old id of the plan, with when, and none that is not, and a second run with nothing new writes nothing', async () => {
-    const { disks, log, go } = rig(['dev-1', 'keep']);
-    expect(await go(IDS)).toBeUndefined();
-    expect(log).toEqual(['organization', 'migration']);
-    expect(pinsOf(disks.organization)).toEqual(['dev-1', 'keep', 'use1-1']);
-    expect(disks.migration.stored()).toEqual({ version: 1, at: expect.any(Number), imported: { connections: { 'prod-use1': ['pin'], 'kind-dev': ['pin'] } } });
+  const ALL = legacy(IDS, { 'prod-use1': { tags: ['prod', 'Team A'], description: 'Primary', avatarColor: '#FF9800' }, 'kind-dev': { tags: ['dev'] }, ['__proto__']: { avatarColor: '#E91E63' } }, { 'prod-use1': { lastAccessed: NOW - 1_000 }, 'kind-dev': { lastAccessed: NOW } }, NOW);
+
+  it('writes the pins, then the identities (the tags, notes and colors of every connection, in one write), then the recent connections, and THEN the record with the marks of every kind, each key whole by one swap, and what was there stays; a second run with nothing new writes nothing', async () => {
+    const { disks, log, go } = rig({ pins: ['dev-1', 'keep'], identities: { version: 1, entries: { 'dev-1': { note: 'mine' } } }, recent: { version: 1, entries: [{ key: 'old', at: 1 }] } });
+    expect(await go(ALL)).toEqual([1, 2, 1, 1, 2]);
+    expect(log).toEqual(['organization', 'identities', 'recent', 'migration']);
+    expect(disks.organization.stored()).toEqual({ version: 1, pins: ['dev-1', 'keep', 'use1-1'] });
+    expect(disks.identities.stored()).toEqual({ version: 1, entries: { 'dev-1': { note: 'mine', tags: ['dev'] }, 'use1-1': { tags: ['prod', 'Team A'], note: 'Primary', color: 'amber' } } });
+    expect(disks.recent.stored()).toEqual({ version: 1, entries: [{ key: 'dev-1', at: NOW }, { key: 'use1-1', at: NOW - 1_000 }, { key: 'old', at: 1 }] });
+    expect(disks.migration.stored()).toEqual({
+      version: 1,
+      at: expect.any(Number),
+      imported: { connections: { 'prod-use1': ['pin', 'tags', 'note', 'color', 'recent'], 'kind-dev': ['pin', 'tags', 'recent'] } },
+    });
     log.length = 0;
-    expect([await go(IDS), log]).toEqual([undefined, []]);
+    expect([await go(ALL), log]).toEqual([[0, 0, 0, 0, 0], []]);
   });
 
-  it('writes what the plan names and no more: the record never holds what the limit left out (a later run retries it), and a pin that was there when the plan was made and is gone now is not pinned again', async () => {
-    const full = rig(Array.from({ length: LIMITS.pins - 1 }, (_, at) => `k${String(at)}`));
-    expect(await full.go(IDS)).toBeUndefined();
-    expect([[...record(full.disks.migration.stored()).marks.keys()], keys(full.plan(IDS).left)]).toEqual([['prod-use1'], ['dev-1']]);
+  it('writes what the plan names and no more: the record never holds what a limit left out (a later run retries it), and a pin that was there when the plan was made and is gone now is not pinned again', async () => {
+    const full = rig({ pins: Array.from({ length: LIMITS.pins - 1 }, (_, at) => `k${String(at)}`) });
+    expect(await full.go(legacy(IDS))).toEqual([1, 0, 0, 0, 0]);
+    expect([[...record(full.disks.migration.stored()).marks.keys()], keys(full.plan(legacy(IDS)).pin.left)]).toEqual([['prod-use1'], ['dev-1']]);
 
-    const stale = rig(['keep', 'use1-1']);
-    const made = stale.plan(IDS);
+    const stale = rig({ pins: ['keep', 'use1-1'] });
+    const made = stale.plan(legacy(IDS));
     stale.disks.organization.plant({ version: 1, pins: ['keep'] });
-    expect(await stale.go(IDS, made)).toBeUndefined();
-    expect([pinsOf(stale.disks.organization), [...record(stale.disks.migration.stored()).marks.keys()]]).toEqual([['keep', 'dev-1'], ['kind-dev', 'prod-use1']]);
+    expect(await stale.go(legacy(IDS), made)).toEqual([1, 0, 0, 0, 0]);
+    expect([stale.disks.organization.stored(), [...record(stale.disks.migration.stored()).marks.keys()]]).toEqual([{ version: 1, pins: ['keep', 'dev-1'] }, ['kind-dev', 'prod-use1']]);
   });
 
-  it('a failed write leaves a state that a run again completes: a failed pins write records nothing, and a failure past the pins and before the record leaves the pins, adds no pin the next time, writes the record, and then nothing is written', async () => {
-    const first = rig();
-    first.failing.add('organization');
-    expect([await first.go(IDS), first.log, first.disks.migration.writes()]).toEqual([SENTENCES.unsaved, ['organization'], 0]);
+  it('says what it WROTE and not what the plan said: what another window wrote first is not counted, and a log that has filled up since takes no more', async () => {
+    const { disks, plan, go } = rig();
+    const made = plan(ALL);
+    disks.organization.plant({ version: 1, pins: ['keep', 'use1-1', 'dev-1'] });
+    disks.identities.plant({ version: 1, entries: { 'use1-1': { tags: ['theirs'] } } });
+    disks.recent.plant({ version: 1, entries: Array.from({ length: RECENT_LIMITS.entries }, (_, at) => ({ key: `k${String(at)}`, at: at + 1 })) });
+    expect(await go(ALL, made)).toEqual([0, 1, 1, 1, 0]);
+    expect(disks.identities.stored()).toEqual({ version: 1, entries: { 'use1-1': { tags: ['theirs'], note: 'Primary', color: 'amber' }, 'dev-1': { tags: ['dev'] } } });
+  });
 
-    const { disks, log, failing, plan, go } = rig();
-    failing.add('migration');
-    expect([await go(IDS), log, disks.organization.writes(), disks.migration.writes()]).toEqual([SENTENCES.unsaved, ['organization', 'migration'], 1, 0]);
-    failing.clear();
-    log.length = 0;
-    expect([keys(plan(IDS).add), keys(plan(IDS).kept)]).toEqual([[], ['use1-1', 'dev-1']]);
-    expect([await go(IDS), log, disks.organization.writes(), pinsOf(disks.organization), [...record(disks.migration.stored()).marks.keys()]]).toEqual([undefined, ['migration'], 1, ['keep', 'use1-1', 'dev-1'], ['prod-use1', 'kind-dev']]);
-    log.length = 0;
-    expect([await go(IDS), log]).toEqual([undefined, []]);
+  it('is restartable at every write: a failure at any one of the four leaves what was written whole and nothing recorded past it, and a run again completes into the very documents a clean run makes, adds nothing twice, and then writes nothing', async () => {
+    const clean = rig();
+    expect(await clean.go(ALL)).toEqual([2, 2, 1, 1, 2]);
+    const [want, rest] = [clean.settled(), [[2, 2, 1, 1, 2], [0, 2, 1, 1, 2], [0, 0, 0, 0, 2], [0, 0, 0, 0, 0]]];
+    expect(clean.log).toHaveLength(4);
+    for (let at = 0; at < clean.log.length; at += 1) {
+      const { disks, log, failing, go, settled } = rig();
+      failing.at = at;
+      expect([at, await go(ALL), log]).toEqual([at, SENTENCES.unsaved, clean.log.slice(0, at + 1)]);
+      expect([at, disks.migration.writes()]).toEqual([at, 0]);
+      failing.at = -1;
+      log.length = 0;
+      expect([at, await go(ALL), settled()]).toEqual([at, rest[at], want]);
+      log.length = 0;
+      expect([at, await go(ALL), log]).toEqual([at, [0, 0, 0, 0, 0], []]);
+    }
   });
 });
