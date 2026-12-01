@@ -137,7 +137,7 @@ describe('the contribution', () => {
     expect(landing).toBe('landing');
     expect(pages.landing).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Kubernetes', icon: 'ship' });
     expect(pages.connections).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Connections', icon: 'server', layout: 'pane' });
-    expect(pages['connection-settings']).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Connection settings', icon: 'sliders-horizontal' });
+    expect(pages['connection-settings']).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Connection settings', icon: 'sliders-horizontal', subject: 'id' });
     for (const page of [pages.landing, pages.connections, pages['connection-settings']]) {
       expect(isIconName(page.icon)).toBe(true);
       expect(typeof page.Body).toBe('function');

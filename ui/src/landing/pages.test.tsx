@@ -1411,6 +1411,22 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(rename).toHaveBeenCalledWith('a', 'zulu production');
   });
 
+  it('shows the original name as the name field\'s placeholder and offers Reset only for a renamed connection, once the host gives `sourceName` for any; a host that gives it for none is older and offers Reset as it did', async () => {
+    hostHolds();
+    const [alpha, bravo] = [connection('a', 'connected', { name: 'Alpha prod', sourceName: 'alpha' }), connection('b', 'connected', { name: 'bravo' })];
+    for (const [view, who, placeholder, reset] of [[[alpha, bravo], 'Alpha prod', 'alpha', true], [[alpha, bravo], 'bravo', 'Original name', false], [[bravo], 'bravo', 'Original name', true]] as const) {
+      mount(ConnectionsList, ready(...view), {}, {}, true);
+      await settle();
+      await choose(who, 'Edit name and tags…');
+      const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
+      fireEvent.change(field, { target: { value: '' } });
+      expect(field).toHaveAttribute('placeholder', placeholder);
+      fireEvent.change(field, { target: { value: 'typed' } });
+      expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' }) !== null).toBe(reset);
+      cleanup();
+    }
+  });
+
   it('lets a host that can rename rename a connection whose tags cannot be edited, on either page: with no saved data kept at all, or data of a later version, the item is there, the editor has the tags unavailable, and Save sends the name alone, writing nothing', async () => {
     for (const Page of [Home, ConnectionsList]) {
       for (const kept of [undefined, { version: 2, entries: {} }]) {
@@ -2442,6 +2458,21 @@ describe('the quick view of a connection', () => {
     expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit name and tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }), { detail: 1 });
     expect(shapeOfMenu()).toEqual(row);
+  });
+
+  it('offers Quick view unavailable, saying why, where `hasRoom` says the window has no room for it, and as before where there is room or the host has no `hasRoom`', async () => {
+    for (const [hasRoom, room] of [[undefined, true], [() => true, true], [() => false, false]] as const) {
+      show.mockClear();
+      mount(ConnectionsList, ready(connection('north', 'connected')), {}, { inspector: { show, hasRoom } });
+      await settle();
+      const entry = item('north', 'Quick view');
+      expect(entry.getAttribute('aria-disabled')).toBe(room ? null : 'true');
+      expect(entry.getAttribute('data-ov-tip')).toBe(room ? null : 'The window is too narrow to show the quick view.');
+      fireEvent.click(entry);
+      await settle();
+      expect(show.mock.lastCall?.[0] != null).toBe(room);
+      cleanup();
+    }
   });
 
   it('gives nobody else any of it: the console stays silent, and a contributor asked through the row, through More actions and for a connection whose row the place left out has the five keys of the point and nothing the person wrote', async () => {

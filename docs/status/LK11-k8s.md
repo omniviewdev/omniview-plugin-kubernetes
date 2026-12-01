@@ -26,7 +26,6 @@ Behind the SDK change the owner tags (per-connection settings values): the mock'
 
 ## Gaps for the owners
 
-- **Host: a page of scope `plugin` cannot publish its tab title or face, so two connection-settings tabs read the same.** A custom page of scope `plugin` has the declaration's title, tip and path for every route (`ui-next/plugins/host/contributions.ts:243-253`, `describeCustom`: `title: page.title`, `facets` only for a page of a connection; `ui-next/plugins/host/PluginHost.tsx:773-785`, `ConnectionFace`, publishes the lane for those alone). Seen on the real host: two settings tabs for two connections both read `Connection settings`, tip `Kubernetes › Connection settings`; only the page's own crumb and title (and the sidebar, the Connections row) follow a rename. A per-route face (`facets` from the route's parameters) is the smallest seam.
 - **The page is scope `plugin` because `openPage` cannot name a connection from a page read in none:** the host builds the route with the calling page's connection (`contributions.ts:97-98,130`, `askedParams`/`askedPage`; vendored `ui/src/contract/v1.ts:485-488`), so a page of scope `connection`, which would give the tab, the lane and the crumb the name, cannot be opened for a chosen connection from the landing. Hence scope `plugin` with the key in `id`.
 
 ## Verification

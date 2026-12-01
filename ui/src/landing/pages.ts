@@ -1,7 +1,7 @@
 import type { CustomPageV1 } from '../contract/v1';
 
 import { ConnectionSettings } from './connection';
-import { CONNECTION_PAGE, CONNECTION_TITLE, CONNECTIONS_PAGE, LANDING_PAGE, LANDING_TILE, PLUGIN_TITLE } from './entry';
+import { CONNECTION_PAGE, CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, LANDING_PAGE, LANDING_TILE, PLUGIN_TITLE } from './entry';
 import { Home } from './home';
 import { ConnectionsList } from './list';
 
@@ -14,8 +14,8 @@ export const landingPage = { kind: 'custom', scope: 'plugin', title: PLUGIN_TITL
 /** The page of all the connections. It owns its scrolling, as a data view does: its header, strip and toolbar stay and its rows scroll. */
 export const connectionsPage = { kind: 'custom', scope: 'plugin', title: 'Connections', icon: 'server', layout: 'pane', Body: ConnectionsList } satisfies CustomPageV1;
 
-/** The settings of one connection (the mock's `Connection settings`): a document, with the key of the connection in its route (`entry.ts`). */
-export const connectionPage = { kind: 'custom', scope: 'plugin', title: CONNECTION_TITLE, icon: 'sliders-horizontal', Body: ConnectionSettings } satisfies CustomPageV1;
+/** The settings of one connection (the mock's `Connection settings`): a document, with the key of the connection in its route (`entry.ts`), which the host names in the tab (`subject`) so that two of them read differently and follow a rename. */
+export const connectionPage = { kind: 'custom', scope: 'plugin', title: CONNECTION_TITLE, icon: 'sliders-horizontal', subject: CONNECTION_PARAM, Body: ConnectionSettings } satisfies CustomPageV1;
 
 /** The landing's pages by their ids, for the contribution's `pages`. */
 export const landingPages = { [LANDING_PAGE]: landingPage, [CONNECTIONS_PAGE]: connectionsPage, [CONNECTION_PAGE]: connectionPage };
