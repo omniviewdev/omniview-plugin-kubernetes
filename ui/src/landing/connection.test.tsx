@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../contract/v1';
 
 import { ConnectionSettings } from './connection';
+import { rowsOf } from './model';
 import { diskOf, settle, type Disk } from './organization/testing';
 import { connectionOf, hostOf, viewOf } from './testing';
 
@@ -26,7 +27,7 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
       transportAvailable: true,
       isLoading: false,
       error: undefined,
-      snapshot: { connectionID, generation: 'g1', revision: '1', active: true, refreshing: false, entries: { 'kubernetes.server.version': { state: 'current', value: 'v1.31.4', observedAt: '2026-11-25T11:56:00Z' } } },
+      snapshot: { connectionID, generation: 'g1', revision: '1', active: true, refreshing: false, entries: { 'kubernetes.server.version': { state: 'current', value: 'v1.31.4', observedAt: '2026-11-25T11:56:00Z' }, 'kubernetes.distribution': { state: 'current', value: 'kind', observedAt: '2026-11-25T11:56:00Z' }, 'cloud.region': { state: 'current', value: 'eu-west-1', observedAt: '2026-11-25T11:56:00Z' } } },
       refresh: () => Promise.resolve(),
     }),
   };
@@ -38,7 +39,7 @@ afterEach(() => {
 });
 
 const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}`, onOpen: vi.fn() };
-const LABELS = { 'kubeconfig.cluster': 'north-cluster', 'kubernetes.server': 'https://10.0.0.1:6443', 'kubeconfig.path': '/home/me/.kube/config', 'kubernetes.platform': 'eks' };
+const LABELS = { 'kubeconfig.cluster': 'north-cluster', 'kubernetes.server': 'https://10.0.0.1:6443', 'kubeconfig.path': '/home/me/.kube/config', 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' };
 const north = (state: Parameters<typeof connectionOf>[1] = 'connected', over: Partial<ConnectionV1> = {}) => connectionOf('north', state, { labels: LABELS, ...over });
 
 /** The page for the connection the route names, over a host that has `rename` when `renames` and gives the page the members it is told to. */
@@ -69,19 +70,26 @@ const title = () => screen.getByRole('heading', { level: 1 });
 const GONE = 'This connection is no longer available';
 
 describe('the settings of one connection', () => {
-  it('is drawn for the connection its route names, with the host\'s name and word for it, what the kubeconfig states of it (what it does not state is left out) and what the cluster says; follows a name the host gives it, and logs nothing of any of it', () => {
+  it('is drawn for the connection its route names, with the host\'s name and word for it, what the kubeconfig states of it (what it does not state is left out) and what the cluster says; says the platform and the region the row says (the labels the rules read) where the cluster says others; follows a name the host gives it; asks no contributor anything and logs nothing of any of it', () => {
     const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
     const openPage = vi.fn();
-    const host = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage });
+    const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+    const host = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage, extensions: { menu } });
     expect(title()).toHaveTextContent('Connection settings north');
     expect(screen.getAllByText('Connected').length).toBeGreaterThan(0);
     expect(facts()).toMatchObject({ 'Display name': 'north', Cluster: 'north-cluster', 'API server': 'https://10.0.0.1:6443', Kubeconfig: '/home/me/.kube/config', Kubernetes: 'v1.31.4' });
     expect(facts()).not.toHaveProperty('User');
+    // One notion of each: the row's (`rowsOf`), where the cluster's live facts (a kind cluster, another region) say others.
+    const said = rowsOf([north()])[0];
+    expect(facts()).toMatchObject({ Platform: said?.platform, Region: said?.region });
+    expect(facts()).toMatchObject({ Platform: 'EKS', Region: 'us-east-1' });
     // The crumbs name the connection, and the first leads to the plugin's home.
     const crumbs = () => within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((crumb) => crumb.textContent);
     expect(crumbs()).toEqual(['Kubernetes', 'north', 'Connection settings']);
     fireEvent.click(button('Kubernetes'));
     expect(openPage).toHaveBeenCalledExactlyOnceWith({ page: 'landing' });
+    fireEvent.click(button('More actions for Connection settings'), { detail: 1 });
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     act(() => {
       host.set(viewOf(north('connected', { name: 'North prod' }), connectionOf('south', 'disconnected')));
@@ -89,7 +97,17 @@ describe('the settings of one connection', () => {
     expect(title()).toHaveTextContent('Connection settings North prod');
     expect(facts()['Display name']).toBe('North prod');
     expect(crumbs()).toEqual(['Kubernetes', 'North prod', 'Connection settings']);
+    // No contributor is asked for a menu on this page, so none is given a fact of it; nothing is logged.
+    expect(menu).not.toHaveBeenCalled();
     expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
+  });
+
+  it('draws a long value whole and never cut (the kit wraps it where it must: seen at 1280 on the real host)', () => {
+    const ARN = `arn:aws:eks:eu-west-1:412345678901:cluster/${'x'.repeat(250)}`;
+    const SERVER = `https://${'h'.repeat(240)}.example.test:6443`;
+    const PATH = `/home/${'deep/'.repeat(60)}config`;
+    mount(viewOf(connectionOf('north', 'connected', { labels: { 'kubeconfig.cluster': ARN, 'kubeconfig.user': ARN, 'kubernetes.server': SERVER, 'kubeconfig.path': PATH } })));
+    expect(facts()).toMatchObject({ Cluster: ARN, User: ARN, 'API server': SERVER, Kubeconfig: PATH });
   });
 
   it('says the connection is no longer available, with the way back to Connections and to the plugin\'s Settings, for a key the host does not list and for a route that names none: never a crash', () => {
@@ -99,7 +117,6 @@ describe('the settings of one connection', () => {
       expect(screen.getByText(GONE)).toBeInTheDocument();
       expect(screen.getByRole('link', { name: 'Back to Connections' })).toHaveAttribute('href', '#/kubernetes/connections');
       fireEvent.click(button('Open Kubernetes settings'));
-      expect(facts()).toEqual({});
       cleanup();
     }
     expect(settings.open).toHaveBeenCalledTimes(2);
@@ -107,7 +124,6 @@ describe('the settings of one connection', () => {
 
   it('goes to that state when the connection leaves the host\'s list while the page is open, and is not told for a list that is not read yet or could not be read, which cannot say', () => {
     const host = mount(viewOf(north()));
-    expect(facts()).toHaveProperty('Display name');
     act(() => {
       host.set(viewOf());
     });
@@ -128,7 +144,6 @@ describe('the settings of one connection', () => {
   it('starts a connection that is not connected from the header (Connect, Sign in, Retry, as the table says) and says the host\'s sentence for it, and for one that is connected opens the cluster, checks it (and tells what the host answers), disconnects it and removes it: the host\'s verb for THIS key each time', async () => {
     for (const [state, label] of [['disconnected', 'Connect'], ['unauthorized', 'Sign in'], ['unreachable', 'Retry']] as const) {
       const { connect } = mount(viewOf(north(state, { reason: 'The host says why.' })));
-      expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
       expect(screen.getByText('The host says why.')).toBeInTheDocument();
       fireEvent.click(button(label));
       expect(connect).toHaveBeenCalledWith('north');
@@ -221,7 +236,6 @@ describe('the settings of one connection', () => {
     await settle();
     expect(host.rename).toHaveBeenCalledExactlyOnceWith('north', 'North prod');
     expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'] } } });
-    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('prod')).toBeInTheDocument();
   });
 

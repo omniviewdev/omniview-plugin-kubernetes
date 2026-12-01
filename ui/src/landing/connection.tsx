@@ -116,8 +116,9 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
           </Stack>
         </SectionCard>
       )}
+      {/* The platform and the region are the row's (`rowsOf`: what the labels state), which the folders' rules, the facets and the search read: this page has one notion of each. Only the version has no other source than what the cluster says. */}
       <SectionCard title="Cluster" pad>
-        <KeyValue rows={[{ label: 'Platform', value: <FactValue plugin={plugin} row={row} fact="platform" /> }, { label: 'Region', value: <FactValue plugin={plugin} row={row} fact="region" /> }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
+        <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
       </SectionCard>
       {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}

@@ -1069,7 +1069,7 @@ describe('the person\'s pins', () => {
     world.recent = diskOf({ version: 1, entries: [{ key: 'north', at: 1_735_000_123_456, count: 3 }] }).window();
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
-    mount(Home, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), {}, { extensions: { menu } });
+    mount(Home, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1', 'kubeconfig.cluster': 'Planted-Cluster-4d2f', 'kubeconfig.user': 'Planted-User-4d2f', 'kubernetes.server': 'https://planted-4d2f.example.test', 'kubeconfig.path': '/planted-4d2f/config', 'kubernetes.namespace': 'planted-4d2f' })), {}, { extensions: { menu } });
     await settle();
     openMenu('north');
 
@@ -1077,7 +1077,8 @@ describe('the person\'s pins', () => {
     const [outlet] = menu.mock.lastCall ?? [];
     expect(Object.keys(connectionActions.protocol.fields).sort()).toEqual(FIVE);
     expect(Object.keys(outlet?.context ?? {}).sort()).toEqual(FIVE);
-    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456|9c1e/i);
+    // The labels the connection's own page draws (cluster, user, server, kubeconfig, namespace) are no fact either.
+    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456|9c1e|4d2f/i);
   });
 });
 
