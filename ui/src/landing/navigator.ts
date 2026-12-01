@@ -51,7 +51,7 @@ export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<str
   const opening = (scope: Scope | null): Pick<SidebarNodeV1, 'page' | 'params'> => ({ page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope, folder: undefined }) });
   const personal = (scope: 'recent' | 'pinned', node: Pick<SidebarNodeV1, 'id' | 'label' | 'icon'>): readonly SidebarNodeV1[] =>
     counts[scope] > 0 || here.scope === scope ? [{ ...node, count: count(counts[scope]), ...opening(scope) }] : [];
-  const filed = folders.map((folder): SidebarNodeV1 => ({ id: `connections-folder-${folder.id}`, label: folder.name, icon: 'folder', count: count(rows.filter((row) => row.folders.includes(folder.id)).length), page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope: null, folder: folder.id }) }));
+  const filed = folders.map((folder): SidebarNodeV1 => ({ id: `connections-folder-${folder.id}`, label: folder.name, icon: folder.icon ?? 'folder', tone: folder.color, count: count(rows.filter((row) => row.folders.includes(folder.id)).length), page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope: null, folder: folder.id }) }));
 
   return [
     { id: LANDING_PAGE, label: PLUGIN_TITLE, icon: 'boxes' },

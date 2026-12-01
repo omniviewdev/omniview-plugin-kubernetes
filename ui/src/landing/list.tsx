@@ -10,6 +10,7 @@ import {
   type CollectionFooterProps,
   type DataTableSort,
   type DataViewState,
+  type PageHeaderMenuItem,
   type QuickFiltersProps,
   type SegmentedOption,
   type ValuePickerOption,
@@ -23,8 +24,9 @@ import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
-import { FolderDialog } from './organization/FolderDialogs';
-import { useFolders } from './organization/folders';
+import { DeleteFolderDialog, FolderDialog } from './organization/FolderDialogs';
+import { useFolders, type Folder } from './organization/folders';
+import { FolderSheet } from './organization/FolderSheet';
 import { useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
@@ -88,6 +90,13 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const place = useMemo(() => placeOf(route.params), [route.params]);
   const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
   const { refreshing, refresh } = useRefresh(connections);
+  // The commands of the folder the route names, once it is read: its sheet and the question before it is deleted. What is asked keeps the folder as it was, so that a change made elsewhere does not close it.
+  const [asked, setAsked] = useState<{ readonly kind: 'edit' | 'delete'; readonly folder: Folder }>();
+  const folder = filing?.folders.find((candidate) => candidate.id === place.folder);
+  const own: readonly PageHeaderMenuItem[] = folder === undefined ? [] : [
+    { id: 'folder-edit', label: 'Edit folder…', icon: 'pencil', disabled: view.loaded && (!view.failed || rows.length > 0) ? undefined : 'Wait until the connections are listed.', onSelect: () => { setAsked({ kind: 'edit', folder }); } },
+    { id: 'folder-delete', label: 'Delete folder…', icon: 'trash', destructive: true, onSelect: () => { setAsked({ kind: 'delete', folder }); } },
+  ];
   const [query, setQuery] = useState('');
   const [presentation, setPresentation] = useState<Presentation>('table');
   const [sort, setSort] = useState<DataTableSort | undefined>(BY_NAME);
@@ -138,7 +147,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     label: 'Connections',
     header: (
       <>
-        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: overflow }} />
+        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: [...(overflow ?? []), ...own] }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
         {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
@@ -195,6 +204,11 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       )}
       {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
+      {asked === undefined || filing === undefined ? null : asked.kind === 'edit' ? (
+        <FolderSheet folder={asked.folder} folders={filing} rows={rows} onClose={() => { setAsked(undefined); }} />
+      ) : (
+        <DeleteFolderDialog folders={filing} folder={asked.folder} onClose={() => { setAsked(undefined); }} onLeave={() => { setParams(paramsOf({ ...place, folder: undefined })); }} />
+      )}
     </>
   );
 }

@@ -1,12 +1,10 @@
-import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Sheet, Stack, SwatchPicker, TextInput, type SwatchOption } from '@omniviewdev/kit';
+import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Sheet, Stack, SwatchPicker, TextInput } from '@omniviewdev/kit';
 import { useState, type KeyboardEvent } from 'react';
 
-import { COLORS, edit, IDENTITY_LIMITS, withTag, type Color, type Identities, type Patch } from './identities';
+import { edit, IDENTITY_LIMITS, SWATCHES, withTag, type Color, type Identities, type Patch } from './identities';
 
 // The editor of what the person says of one connection, in the kit's `Sheet`: tags, a note and the color of its avatar. It edits a draft that starts from what is stored when it opens and writes only the fields the person changed, in ONE change (`edit`), so that
 // a field they did not touch, changed in another window meanwhile, survives their save. Enter adds a tag (text left in the field at Save is added too), Backspace in the empty field takes the last out, a chip's × any. Closing asks first when a change is not saved.
-
-const SWATCHES: readonly SwatchOption[] = COLORS.map((color) => ({ color, label: `${color.charAt(0).toUpperCase()}${color.slice(1)}` }));
 
 export type IdentitySheetProps = {
   /** The connection whose details are edited: its key, and the name the page called it when the editor opened. */

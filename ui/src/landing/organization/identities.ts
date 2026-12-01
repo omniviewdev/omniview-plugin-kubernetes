@@ -1,4 +1,4 @@
-import type { DataColor } from '@omniviewdev/kit';
+import type { DataColor, SwatchOption } from '@omniviewdev/kit';
 import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { useMemo } from 'react';
 
@@ -22,7 +22,10 @@ export const COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'gray'
 
 export type Color = (typeof COLORS)[number];
 
-const isColor = (value: unknown): value is Color => COLORS.some((color) => color === value);
+export const isColor = (value: unknown): value is Color => COLORS.some((color) => color === value);
+
+/** What chooses a color of an avatar or of a folder: each of `COLORS`, named. */
+export const SWATCHES: readonly SwatchOption[] = COLORS.map((color) => ({ color, label: `${color.charAt(0).toUpperCase()}${color.slice(1)}` }));
 
 /** What binds a WRITER and never a reader (one that makes none of them larger than it was is allowed): the plan's and the mock's numbers. The size has no limit of its own: the host refuses a value over 512 KiB (`REFUSED.full`). */
 export const IDENTITY_LIMITS = { entries: 1_024, tags: 16, tag: 64, note: 512 } as const;

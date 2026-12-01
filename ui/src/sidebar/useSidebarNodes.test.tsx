@@ -404,7 +404,7 @@ describe('useSidebarNodes: on a page of the landing', () => {
 
   it('has a Folders group between the states and the connections, an entry in it for each folder this build reads with how many of the listed connections it holds, which opens the page at that folder and keeps the facets; the entries of the states leave the folder', async () => {
     const host = hostOf(viewOf(...MIX));
-    saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'beta', 'away'] }, 'broken', { id: 'f2', name: 'Empty', members: [] }] }).window();
+    saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'beta', 'away'], color: 'red', icon: 'shield' }, 'broken', { id: 'f2', name: 'Empty', members: [] }] }).window();
     const { result, rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
     await act(async () => {
       await Promise.resolve();
@@ -413,6 +413,8 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(result.current?.map((node) => node.id).slice(-3)).toEqual(['connections-attention', 'connections-folders', 'connection-list']);
     expect(group()).toMatchObject({ label: 'Folders', icon: 'folder', expanded: true });
     expect(group()?.children?.map((leaf) => [leaf.label, leaf.count, leaf.page, leaf.params])).toEqual([['Production', 2, 'connections', { folder: 'f1' }], ['Empty', 0, 'connections', { folder: 'f2' }]]);
+    // The entry wears the folder's icon and color, and the folder icon and no color where it has none.
+    expect(group()?.children?.map((leaf) => [leaf.icon, leaf.tone])).toEqual([['shield', 'red'], ['folder', undefined]]);
 
     // At a folder with a platform chosen: its entry has the route's very parameters, and the entries of the states leave the folder and keep the platform.
     rerender(context([], undefined, 'kubernetes', 'connections', { folder: 'f1', platform: 'EKS' }, host.connections));
