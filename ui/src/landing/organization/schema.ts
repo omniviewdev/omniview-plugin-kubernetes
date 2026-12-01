@@ -38,6 +38,8 @@ export type OrganizationV1 = {
   readonly items: readonly unknown[];
   /** The connections pinned: the keys among the items, each once, in the order they were pinned. */
   readonly pins: readonly string[];
+  /** Whether the Connections card of the home page is collapsed: `connectionsCollapsed: true`, a member that is read here and stays in `carried` as it was (any other value reads as open). */
+  readonly collapsed: boolean;
   /** The members of the document that this build has no meaning for (what a later slice adds to version 1): kept as they were read and written back as they were. */
   readonly carried: Readonly<Record<string, unknown>>;
 };
@@ -46,7 +48,7 @@ export type OrganizationV1 = {
 const isKey = (item: unknown): item is string => typeof item === 'string' && item !== '';
 
 function make(carried: Readonly<Record<string, unknown>>, items: readonly unknown[]): OrganizationV1 {
-  return { version: VERSION, items, pins: [...new Set(items.filter(isKey))], carried };
+  return { version: VERSION, items, pins: [...new Set(items.filter(isKey))], collapsed: carried.connectionsCollapsed === true, carried };
 }
 
 export const EMPTY: OrganizationV1 = make({}, []);
@@ -117,6 +119,26 @@ export const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON
 /** The id of a folder or a view: 24 random hex digits made in the window (`randomUUID` needs a secure context, and the host serves a browser over plain http). */
 export const newId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
+/** Which side of its neighbour an item of a list the person put in order (the folders, the saved views) is moved to: `up` is before it, `down` after. */
+export type Way = 'up' | 'down';
+
+/**
+ * `stored` with the item `id` put on the `way` side of the item `next`, the one the person saw beside it, and no other item moved: every item stays, the ones this build cannot read too. Nothing to change (`undefined`) when either is not there
+ * (another window took it out), they are one, or the item is on that side already (another window made the same move): a move made twice is made once, and one made over an order another window changed puts the item past `next` wherever both are.
+ */
+export function movedPast(stored: readonly unknown[], items: readonly { readonly id: string; readonly stored: unknown }[], id: string, way: Way, next: string): readonly unknown[] | undefined {
+  const item = items.find((candidate) => candidate.id === id)?.stored;
+  const other = items.find((candidate) => candidate.id === next)?.stored;
+  const from = stored.indexOf(item);
+  const at = stored.indexOf(other);
+  if (from < 0 || at < 0 || from === at || (from < at) === (way === 'up')) {
+    return undefined;
+  }
+
+  const rest = stored.filter((candidate) => candidate !== item);
+  return rest.toSpliced(rest.indexOf(other) + (way === 'down' ? 1 : 0), 0, item);
+}
+
 /** What a write says when a limit refuses it: one sentence for each. */
 export const REFUSED = {
   key: 'That connection cannot be pinned.',
@@ -147,8 +169,16 @@ export const unpin =
   (current) =>
     current.pins.includes(key) ? make(current.carried, current.items.filter((item) => item !== key)) : current;
 
+/** Collapses the Connections card of the home page, or opens it: the member `connectionsCollapsed` and nothing else. Already so: nothing to change. */
+export const collapseConnections =
+  (collapsed: boolean): Operation =>
+  (current) => {
+    const { connectionsCollapsed: _, ...rest } = current.carried;
+    return current.collapsed === collapsed ? current : make(collapsed ? { ...rest, connectionsCollapsed: true } : rest, current.items);
+  };
+
 /** Every operation, by name. `schema.test.ts` makes each one over a document that has members and items this build does not know and holds it to returning them as they were: an operation added later is added here, and so to that test. */
-export const operations = { pin, unpin } as const;
+export const operations = { pin, unpin, collapseConnections } as const;
 
 /**
  * Whether a write may be made: the limits bind the WRITER. A write that makes a count or the size pass its limit, and makes it larger than it was, is refused with its sentence. One that leaves each no larger than it was is always

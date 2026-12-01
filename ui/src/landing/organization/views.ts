@@ -5,7 +5,7 @@ import { isObject } from '../../kinds/object';
 import { CAPTURED } from '../place';
 
 import { cleaned } from './identities';
-import { readDocument } from './schema';
+import { movedPast, readDocument, type Way } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
 // The person's saved views, `views.v1`: `{ version: 1, views: [{ id, name, state?, folder?, search?, platform?, region?, presentation?, sort? }] }`, by the rule of `schema.ts`. A view holds what the route of the page holds (`place.ts`), as text and under the route's own
@@ -133,8 +133,16 @@ export const deleteView =
     return view === undefined ? current : make(current.carried, current.stored.filter((item) => item !== view.stored));
   };
 
+/** Puts a view on the `way` side of the view the person saw beside it (`schema.ts`, `movedPast`): one place, and no other view moves. Nothing to change when either is gone, or when it is there already: the order the person saw is not assumed. */
+export const moveView =
+  (id: string, way: Way, next: string): Operation =>
+  (current) => {
+    const stored = movedPast(current.stored, current.views, id, way, next);
+    return stored === undefined ? current : make(current.carried, stored);
+  };
+
 /** Every operation: `views.test.ts` makes each over a document full of what the build does not know, and fails when one is added here and not there. */
-export const operations = { saveView, renameView, replaceView, deleteView } as const;
+export const operations = { saveView, renameView, replaceView, deleteView, moveView } as const;
 
 /** A write past the count that makes it no larger is allowed, so that a person can take views out. */
 export const refusal = (before: ViewsV1, after: ViewsV1): string | undefined => (after.views.length > VIEW_LIMITS.views && after.views.length > before.views.length ? REFUSED.views : undefined);

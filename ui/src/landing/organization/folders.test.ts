@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, change, createFolder, deleteFolder, documentOf, editFolder, EMPTY, FOLDER_LIMITS, memberships, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation, type Patch } from './folders';
+import { admit, change, createFolder, deleteFolder, documentOf, editFolder, EMPTY, FOLDER_LIMITS, memberships, moveFolder, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation, type Patch } from './folders';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
@@ -46,10 +46,10 @@ describe('admission of what the store holds', () => {
     expect(admit(undefined)).toEqual({ kind: 'ready', document: EMPTY });
   });
 
-  it('reads a color of the avatars\' palette and an icon of the presets, and anything else (a later build\'s, or the wrong type) as none, kept as it was', () => {
-    const stored = [{ id: 'a', name: 'A', members: [], color: 'red', icon: 'shield' }, { id: 'b', name: 'B', members: [], color: 'teal', icon: 7 }, { id: 'c', name: 'C', members: [], color: ['red'], icon: 'rocket' }];
+  it('reads a color of the avatars\' palette, an icon of the presets and `collapsed: true`, and anything else (a later build\'s, or the wrong type) as none, kept as it was', () => {
+    const stored = [{ id: 'a', name: 'A', members: [], color: 'red', icon: 'shield', collapsed: true }, { id: 'b', name: 'B', members: [], color: 'teal', icon: 7, collapsed: 'yes' }, { id: 'c', name: 'C', members: [], color: ['red'], icon: 'rocket', collapsed: false }];
     const read = ready({ version: 1, folders: stored });
-    expect(read.folders.map(({ color, icon }) => [color, icon])).toEqual([['red', 'shield'], [undefined, undefined], [undefined, undefined]]);
+    expect(read.folders.map(({ color, icon, collapsed }) => [color, icon, collapsed])).toEqual([['red', 'shield', true], [undefined, undefined, undefined], [undefined, undefined, undefined]]);
     expect(documentOf(read)).toEqual({ version: 1, folders: stored });
     // The presets are the file's format: a folder saved with any of the eight reads back as it was, whatever the constants of the build say.
     const presets = ['folder', 'boxes', 'server', 'flask-conical', 'shield', 'globe', 'wrench', 'archive'];
@@ -190,6 +190,19 @@ describe('the operations', () => {
     }
   });
 
+  it('puts a folder on the other side of the folder the person saw beside it and moves no other item: what this build cannot read and every member it does not know keep their order; a folder that is there already, one that is not there, and itself are nothing to do', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, name: id.toUpperCase(), members: [] }));
+    const start = ready({ version: 1, folders: [a, 'broken', b, { id: 'bad' }, c], later: { kept: true } });
+    const moved = (id: string, way: 'up' | 'down', next: string) => documentOf(made(moveFolder(id, way, next), start));
+    expect(moved('c', 'up', 'b')).toEqual({ version: 1, folders: [a, 'broken', c, b, { id: 'bad' }], later: { kept: true } });
+    expect(moved('a', 'down', 'b').folders).toEqual(['broken', b, a, { id: 'bad' }, c]);
+    // Past a folder that is not next to it (the order changed since the person saw it): it goes past that folder, and no other folder moves.
+    expect(moved('a', 'down', 'c').folders).toEqual(['broken', b, { id: 'bad' }, c, a]);
+    for (const [id, way, next] of [['a', 'up', 'b'], ['c', 'down', 'b'], ['zz', 'up', 'b'], ['zz', 'down', 'b'], ['c', 'up', 'zz'], ['c', 'up', 'bad'], ['c', 'up', 'c']] as const) {
+      expect(moveFolder(id, way, next)(start)).toBe(start);
+    }
+  });
+
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key or a folder where it was, through every operation there is', () => {
     const first = { id: 'f1', name: ' Production ', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
     const unknown = { identities: { a: { tags: ['prod', 'ünï€ode ☃'], note: 'say "hello" \\ back' } }, home: { sections: [{ id: 'connections', collapsed: false }] }, deep: [[[{ a: [1, 2, { b: null }] }]]], number: 1.5, flag: false, nothing: null };
@@ -205,9 +218,11 @@ describe('the operations', () => {
       editFolder: [
         [editFolder('f1', { name: 'Renamed', color: 'red', icon: 'shield', add: ['b'], remove: ['a'] }), [{ ...first, name: 'Renamed', color: 'red', icon: 'shield', members: [7, null, 'b'] }, ...rest]],
         [editFolder('f1', { color: null }), [{ id: 'f1', name: first.name, members: ['a', 7, null], rules: first.rules }, ...rest]],
+        [editFolder('f1', { collapsed: true }), [{ ...first, collapsed: true }, ...rest]],
         [editFolder('f4', { rules: { remove: [ruled.rules.items[0]], add: [{ field: 'region', op: 'contains', value: 'eu' }] } }), [first, 'broken', { id: 'f2' }, { ...ruled, rules: { ...ruled.rules, items: [ruled.rules.items[1], { field: 'region', op: 'contains', value: 'eu' }] } }]],
       ],
       deleteFolder: [[deleteFolder('f1'), rest]],
+      moveFolder: [[moveFolder('f1', 'down', 'f4'), ['broken', { id: 'f2' }, ruled, first]]],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
@@ -294,6 +309,17 @@ describe('two windows over one disk', () => {
     expect(answers.filter((answer) => answer === undefined)).toHaveLength(1);
     expect(answers).toContain(REFUSED.duplicate);
     expect([...JSON.stringify(disk.stored()).matchAll(/"name"/g)]).toHaveLength(1);
+  });
+
+  it('make one move made at the same moment in two windows once, wherever the folder is by then, and bring nothing back: a move past a folder another window took out is nothing to do', async () => {
+    const [f0, f1, f2] = folders(3);
+    const disk = diskOf({ version: 1, folders: [f0, f1, f2] });
+    const [a, b] = await twoWindows(disk);
+    expect(await Promise.all([change(a, moveFolder('f0', 'down', 'f1')), change(b, moveFolder('f0', 'down', 'f1'))])).toEqual([undefined, undefined]);
+    expect(disk.stored()).toEqual({ version: 1, folders: [f1, f0, f2] });
+    disk.plant({ version: 1, folders: [f0, f2] });
+    expect(await change(a, moveFolder('f0', 'up', 'f1'))).toBeUndefined();
+    expect(disk.writes()).toBe(2);
   });
 
   it('do not bring back a folder another window took out: a connection put in it and an edit of it are refused, nothing is written, and taking it out again is nothing to do', async () => {

@@ -82,3 +82,13 @@
 .last {
   color: var(--ov-fg-muted);
 }
+
+/* The live region that says where a moved folder or view came to be: read by a screen reader and drawn nowhere (out of the flow, so the page's gap does not count it). */
+.said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

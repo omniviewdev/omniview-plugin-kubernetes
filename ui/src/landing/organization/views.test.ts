@@ -4,7 +4,7 @@ import { CAPTURED } from '../place';
 
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
-import { admit, change, deleteView, documentOf, EMPTY, operations, refusal, REFUSED, renameView, replaceView, saveView, VIEW_LIMITS, type Operation, type ViewsV1 } from './views';
+import { admit, change, deleteView, documentOf, EMPTY, moveView, operations, refusal, REFUSED, renameView, replaceView, saveView, VIEW_LIMITS, type Operation, type ViewsV1 } from './views';
 
 // The views the person saved (`views.v1`): what a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of it, what binds the writer (the limits), and two windows over one disk: no page.
 
@@ -109,6 +109,16 @@ describe('the operations', () => {
     expect(replaceView('v1', { state: 'connected' })(same)).toBe(same);
   });
 
+  it('puts a view on the other side of the view the person saw beside it and moves no other item (what it cannot read keeps its order); one that is there already, one that is not there and itself are nothing to do', () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((id) => ({ id, name: id.toUpperCase(), search: id }));
+    const start = ready({ version: 1, views: [a, 'broken', b, { id: 'bad' }, c] });
+    expect(documentOf(made(moveView('c', 'up', 'a'), start)).views).toEqual([c, a, 'broken', b, { id: 'bad' }]);
+    expect(documentOf(made(moveView('a', 'down', 'b'), start)).views).toEqual(['broken', b, a, { id: 'bad' }, c]);
+    for (const [id, way, next] of [['a', 'up', 'b'], ['c', 'down', 'b'], ['zz', 'up', 'b'], ['zz', 'down', 'b'], ['c', 'up', 'zz'], ['c', 'up', 'bad'], ['c', 'up', 'c']] as const) {
+      expect(moveView(id, way, next)(start)).toBe(start);
+    }
+  });
+
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a view where it was, through every operation there is', () => {
     const first = { id: 'v1', name: ' EKS ', state: 'attention', later: { deep: [[{ a: null }]] } };
     const unknown = { home: { sections: [{ id: 'connections', collapsed: false }] }, deep: [[[{ a: [1, 2, { b: null }] }]]], number: 1.5, flag: false, nothing: null };
@@ -118,6 +128,7 @@ describe('the operations', () => {
       renameView: [[renameView('v1', 'Renamed'), [{ ...first, name: 'Renamed' }, ...rest]]],
       replaceView: [[replaceView('v3', { platform: 'EKS' }), [first, 'broken', { id: 'v2' }, { id: 'v3', name: 'Other', later: 7, platform: 'EKS' }]]],
       deleteView: [[deleteView('v1'), rest]],
+      moveView: [[moveView('v1', 'down', 'v3'), ['broken', { id: 'v2' }, rest[2], first]]],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.

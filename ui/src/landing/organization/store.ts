@@ -132,6 +132,8 @@ export async function reset(store: PluginData, revision: string, empty: unknown)
 export type Organization = {
   /** The pinned connections' keys, in the order they were pinned. None while it is read for the first time, and none when what is stored is not read. */
   readonly pins: readonly string[];
+  /** Whether the person collapsed the Connections card of the home page. */
+  readonly collapsed: boolean;
   /** The one sentence a page tells of the organization, in a notice: what is stored could not be read (a later version, or not the shape of this version), or the host could not read the key at the last try. Absent while there is nothing to say, which includes the first read. */
   readonly sentence: string | undefined;
   /** What is stored is not shown and cannot be changed (a later version, or not the shape of this version): the item that pins is unavailable. Not so while the host could not read the key: a change reads it again first. */
@@ -170,7 +172,8 @@ export function useOrganization(plugin: string, enabled = true): Organization | 
   const { store, snapshot } = useStored(plugin, ORGANIZATION_KEY, enabled);
   const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
   const pins = admitted.kind === 'ready' ? admitted.organization.pins : EMPTY.pins;
+  const collapsed = admitted.kind === 'ready' && admitted.organization.collapsed;
   const locked = admitted.kind === 'unreadable';
   const sentence = admitted.kind === 'unreadable' ? UNREADABLE[admitted.why] : snapshot.phase === 'error' ? SENTENCES.unread : undefined;
-  return useMemo(() => (store === undefined ? undefined : { pins, sentence, locked, change: (operation: Operation) => change(store, operation) }), [store, pins, sentence, locked]);
+  return useMemo(() => (store === undefined ? undefined : { pins, collapsed, sentence, locked, change: (operation: Operation) => change(store, operation) }), [store, pins, collapsed, sentence, locked]);
 }

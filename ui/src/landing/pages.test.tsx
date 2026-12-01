@@ -10,7 +10,7 @@ import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../co
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
-import { REFUSED as REFUSED_FOLDER, UNREADABLE as FOLDERS_UNREADABLE } from './organization/folders';
+import { change as changeFolders, deleteFolder, editFolder, moveFolder, REFUSED as REFUSED_FOLDER, UNREADABLE as FOLDERS_UNREADABLE, type Operation as FolderOperation } from './organization/folders';
 import { REFUSED as REFUSED_IDENTITY, UNREADABLE as IDENTITIES_UNREADABLE } from './organization/identities';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
@@ -1685,7 +1685,7 @@ describe('the person\'s folders', () => {
       foldersDisk.plant({ version: 1, folders: 'broken' });
       pinsDisk.plant({ version: 1, pins: 'broken' });
       await settle();
-      expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset pins…', 'Reset folders…']);
+      expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset pins and the Connections card\'s collapse…', 'Reset folders…']);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Reset folders…' }));
       const reset = within(dialog('Reset folders')).getByRole('button', { name: 'Reset' });
       fireEvent.click(reset);
@@ -1695,7 +1695,7 @@ describe('the person\'s folders', () => {
       expect(foldersDisk.stored()).toEqual({ version: 1, folders: [] });
       expect(pinsDisk.stored()).toEqual({ version: 1, pins: 'broken' });
       expect(swap).toHaveBeenCalledTimes(2);
-      expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', null], ['Reset pins…', null]]);
+      expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', null], ['Reset pins and the Connections card\'s collapse…', null]]);
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard');
     }
@@ -1902,7 +1902,9 @@ describe('the cards of the home page', () => {
   };
   const hostHolds = (over: Partial<Record<keyof typeof documents, unknown>> = {}) => {
     const held = { ...documents, ...over };
-    [world.data, world.recent, world.identities, world.folders, world.views] = [held.organization, held.recent, held.identities, held.folders, held.views].map((value) => diskOf(value).window());
+    const disks = [held.organization, held.recent, held.identities, held.folders, held.views].map((value) => diskOf(value));
+    [world.data, world.recent, world.identities, world.folders, world.views] = disks.map((disk) => disk.window());
+    return { pins: disks[0] as Disk, folders: disks[3] as Disk, views: disks[4] as Disk };
   };
   const headings = () => screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
   const card = (title: string) => screen.getByRole('heading', { level: 2, name: title }).closest<HTMLElement>('[data-ov-part="section-card"]') as HTMLElement;
@@ -1925,6 +1927,7 @@ describe('the cards of the home page', () => {
     expect(within(card('Saved views')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['EKS attention', 'Cards', 'Prod', 'Europe', 'Sorted']);
     expect(within(card('Saved views')).getByRole('list', { name: 'Saved views' })).toBeInTheDocument();
     fireEvent.click(within(card('Fleet')).getByRole('button', { name: 'Collapse Fleet' }));
+    await settle();
     expect([within(card('Fleet')).queryByRole('region'), count('Fleet')]).toEqual([null, '6']);
   });
 
@@ -1989,6 +1992,201 @@ describe('the cards of the home page', () => {
       expect(screen.getByText(sentence)).toBeInTheDocument();
       expect(names().slice(0, 3)).toEqual('organization' in over ? ['alpha', 'bravo', 'charlie'] : ['kilo', 'bravo', 'golf']);
       cleanup();
+    }
+  });
+
+  /** Opens the `…` of a card or a row and chooses an item of its menu; what the host answers is let in. */
+  const pickAt = async (label: string, entry: string) => {
+    fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: entry }));
+    await settle();
+  };
+  const said = () => document.querySelector('[role="status"]')?.textContent;
+  const ids = (disk: Disk, key: 'folders' | 'views') => (disk.stored() as Record<typeof key, Array<{ id: string }>>)[key].map((entry) => entry.id);
+  /** The items of the menu of a card or a row in order, each that is unavailable with its reason (the kit's `aria-description`), and its separators as `|`; the menu is closed again. */
+  const shapeOf = (label: string) => {
+    fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
+    const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.getAttribute('aria-disabled') === 'true' ? `${entry.textContent ?? ''} (${entry.getAttribute('aria-description') ?? ''})` : entry.textContent));
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    return shape;
+  };
+
+  it('gives a folder\'s card and a saved view\'s row the `…` menu of the mock: Open, the editor, the moves and Delete behind separators, both moves always there so that no item changes place and the one the item cannot make unavailable with its reason (Already first, Already last: pressing it writes nothing); Open asks the host for the page of the folder or the view, and a host without `openPage` has no Open', async () => {
+    const disks = hostHolds();
+    const openPage = vi.fn();
+    mount(Home, twelve(), {}, { openPage });
+    await settle();
+
+    expect(shapeOf('Actions for folder Fleet')).toEqual(['Open', 'Edit folder…', '|', 'Move up (Already first)', 'Move down', '|', 'Delete folder…']);
+    expect(shapeOf('Actions for folder EKS')).toEqual(['Open', 'Edit folder…', '|', 'Move up', 'Move down', '|', 'Delete folder…']);
+    expect(shapeOf('Actions for folder Empty')).toEqual(['Open', 'Edit folder…', '|', 'Move up', 'Move down (Already last)', '|', 'Delete folder…']);
+    expect(shapeOf('Actions for view EKS attention')).toEqual(['Open', 'Rename…', '|', 'Move up (Already first)', 'Move down', '|', 'Delete…']);
+    expect(shapeOf('Actions for view Sorted')).toEqual(['Open', 'Rename…', '|', 'Move up', 'Move down', '|', 'Delete…']);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for folder Fleet' }), { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
+    await settle();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(disks.folders.writes()).toBe(0);
+    await pickAt('Actions for folder EKS', 'Open');
+    await pickAt('Actions for view Cards', 'Open');
+    expect(openPage.mock.calls).toEqual([[{ page: 'connections', params: { folder: 'f2' } }], [{ page: 'connections', params: { presentation: 'cards', view: 'v2' } }]]);
+
+    cleanup();
+    hostHolds({ folders: { version: 1, folders: documents.folders.folders.slice(0, 1) }, views: { version: 1, views: documents.views.views.slice(0, 1) } });
+    mount(Home, twelve());
+    await settle();
+    expect([shapeOf('Actions for folder Fleet'), shapeOf('Actions for view EKS attention')]).toEqual([['Edit folder…', '|', 'Move up (Already first)', 'Move down (Already last)', '|', 'Delete folder…'], ['Rename…', '|', 'Move up (Already first)', 'Move down (Already last)', '|', 'Delete…']]);
+  });
+
+  it('moves a folder or a saved view one place from its menu: the saved order changes by that move alone, the cards, the Folders submenu of a row and a second window follow it, the focus stays on the moved item\'s `…` so that it can be pressed again, and the new place is said in a polite live region (the person\'s moves only)', async () => {
+    const disks = hostHolds();
+    mount(Home, twelve());
+    await settle();
+    const moved = (button: string) => expect(screen.getByRole('button', { name: button })).toHaveFocus();
+
+    await pickAt('Actions for folder Fleet', 'Move down');
+    expect([headings(), ids(disks.folders, 'folders'), said()]).toEqual([['Connections', 'EKS', 'Fleet', 'Empty', 'Saved views'], ['f2', 'f1', 'f3'], 'Fleet moved to position 2 of 3']);
+    moved('Actions for folder Fleet');
+    await pickAt('Actions for folder Fleet', 'Move down');
+    expect([headings(), said()]).toEqual([['Connections', 'EKS', 'Empty', 'Fleet', 'Saved views'], 'Fleet moved to position 3 of 3']);
+    moved('Actions for folder Fleet');
+    await pickAt('Actions for folder Empty', 'Move up');
+    expect([headings(), said()]).toEqual([['Connections', 'Empty', 'EKS', 'Fleet', 'Saved views'], 'Empty moved to position 1 of 3']);
+    moved('Actions for folder Empty');
+    await pickAt('Actions for view EKS attention', 'Move down');
+    await pickAt('Actions for view Sorted', 'Move up');
+    expect([within(card('Saved views')).getAllByRole('listitem').map((row) => row.textContent), ids(disks.views, 'views'), said()]).toEqual([['Cards', 'EKS attention', 'Prod', 'Sorted', 'Europe'], ['v2', 'v1', 'v3', 'v5', 'v4', 'v6'], 'Sorted moved to position 4 of 6']);
+    moved('Actions for view Sorted');
+
+    // The Folders submenu of a row lists them as they are now, and what another window moves shows with no reload and is not said.
+    fireEvent.click(within(card('Connections')).getByRole('button', { name: 'More actions for alpha' }), { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Folders' }));
+    expect(screen.getAllByRole('menuitemcheckbox').map((entry) => entry.textContent)).toEqual(['Empty', 'EKS', 'Fleet']);
+    fireEvent.keyDown(screen.getAllByRole('menu')[1] as HTMLElement, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await act(async () => {
+      await changeFolders(disks.folders.window(), moveFolder('f1', 'up', 'f2'));
+    });
+    expect([headings(), said()]).toEqual([['Connections', 'Empty', 'Fleet', 'EKS', 'Saved views'], 'Sorted moved to position 4 of 6']);
+  });
+
+  it('makes the move on the order as the host holds it when it takes the change and not as the menu showed it: a move another window made already is not made twice, a move past a folder that is gone does nothing, and nothing is told, said or brought back', async () => {
+    const disks = hostHolds();
+    mount(Home, twelve());
+    await settle();
+    const meanwhile = (operation: FolderOperation) => act(async () => { await changeFolders(disks.folders.window(), operation); });
+    const press = async (label: string, entry: string, operation: FolderOperation) => {
+      fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
+      await meanwhile(operation);
+      fireEvent.click(screen.getByRole('menuitem', { name: entry }));
+      await settle();
+    };
+
+    // Fleet's menu offers Move down past EKS, and another window makes that very move: Fleet is not moved on past Empty.
+    await press('Actions for folder Fleet', 'Move down', moveFolder('f1', 'down', 'f2'));
+    expect(ids(disks.folders, 'folders')).toEqual(['f2', 'f1', 'f3']);
+    // Its Move up is past EKS, which is gone by then.
+    await press('Actions for folder Fleet', 'Move up', deleteFolder('f2'));
+    expect(ids(disks.folders, 'folders')).toEqual(['f1', 'f3']);
+    expect([screen.queryByRole('alert'), said(), disks.folders.writes()]).toEqual([null, '', 2]);
+  });
+
+  it('opens the editors that exist from the menus, each for its own folder or view: Edit folder… the sheet, Delete folder… the question that says its connections are kept, Rename… and Delete… of a view their dialogs; each changes that folder or view and no other', async () => {
+    const disks = hostHolds();
+    mount(Home, twelve());
+    await settle();
+
+    await pickAt('Actions for folder EKS', 'Edit folder…');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await pickAt('Actions for folder Empty', 'Delete folder…');
+    expect(screen.getByRole('dialog', { name: 'Delete folder' })).toHaveTextContent('The connections in it are kept.');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
+    await settle();
+    expect([headings(), ids(disks.folders, 'folders')]).toEqual([['Connections', 'Fleet', 'EKS', 'Saved views'], ['f1', 'f2']]);
+    await pickAt('Actions for view Prod', 'Rename…');
+    fireEvent.change(within(screen.getByRole('dialog', { name: 'Rename view' })).getByRole('textbox', { name: 'Name' }), { target: { value: 'Production' } });
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Rename view' })).getByRole('button', { name: 'Rename' }));
+    await settle();
+    await pickAt('Actions for view Europe', 'Delete…');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete view' })).getByRole('button', { name: 'Delete' }));
+    await settle();
+    expect(within(card('Saved views')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['EKS attention', 'Cards', 'Production', 'Sorted', 'Sixth']);
+    expect(ids(disks.views, 'views')).toEqual(['v1', 'v2', 'v3', 'v5', 'v6']);
+  });
+
+  it('tells in the page\'s notice a move or a collapse the host could not save, as it tells a verb that did not work, and says nothing of where the item is', async () => {
+    hostHolds();
+    vi.spyOn(world.folders as runtime.PluginData, 'swap').mockResolvedValue({ kind: 'failed', error: new Error('no answer') });
+    mount(Home, twelve());
+    await settle();
+
+    await pickAt('Actions for folder Fleet', 'Move down');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't move Fleet. ${SENTENCES.unsaved}`);
+    fireEvent.click(within(card('EKS')).getByRole('button', { name: 'Collapse EKS' }));
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't collapse EKS. ${SENTENCES.unsaved}`);
+    expect([headings(), said()]).toEqual([['Connections', 'Fleet', 'EKS', 'Empty', 'Saved views'], '']);
+  });
+
+  it('remembers what the person collapsed and nothing else: a folder\'s card in its own object and the Connections card in the pins\' document, each by one member; a reload and another window show the cards as they were left; where the host keeps no saved data a card collapses for the page only', async () => {
+    const disks = hostHolds();
+    mount(Home, twelve());
+    await settle();
+
+    fireEvent.click(within(card('Fleet')).getByRole('button', { name: 'Collapse Fleet' }));
+    fireEvent.click(within(card('Connections')).getByRole('button', { name: 'Collapse Connections' }));
+    await settle();
+    const [fleet = {}, ...others] = documents.folders.folders;
+    expect(disks.folders.stored()).toEqual({ ...documents.folders, folders: [{ ...fleet, collapsed: true }, ...others] });
+    expect(disks.pins.stored()).toEqual({ ...documents.organization, connectionsCollapsed: true });
+
+    // A reload shows them as they were left, the others open; expanding writes back what was there before.
+    cleanup();
+    mount(Home, twelve());
+    await settle();
+    expect([within(card('Fleet')).queryByRole('region'), within(card('Connections')).queryByRole('region'), within(card('EKS')).queryByRole('region')?.getAttribute('aria-label')]).toEqual([null, null, 'EKS']);
+    fireEvent.click(within(card('Fleet')).getByRole('button', { name: 'Expand Fleet' }));
+    await settle();
+    expect(disks.folders.stored()).toEqual(documents.folders);
+    fireEvent.click(within(card('Connections')).getByRole('button', { name: 'Expand Connections' }));
+    await settle();
+    expect(disks.pins.stored()).toEqual(documents.organization);
+    await act(async () => {
+      await changeFolders(disks.folders.window(), editFolder('f2', { collapsed: true }));
+    });
+    expect(within(card('EKS')).queryByRole('region')).toBeNull();
+
+    cleanup();
+    world.data = world.recent = world.identities = world.folders = world.views = undefined;
+    mount(Home, twelve());
+    fireEvent.click(within(card('Connections')).getByRole('button', { name: 'Collapse Connections' }));
+    expect(within(card('Connections')).queryByRole('region')).toBeNull();
+    // None of the rest is there either: no `…`, no live region.
+    expect([screen.queryByRole('button', { name: /^Actions for / }), document.querySelector('[role="status"]')]).toEqual([null, null]);
+  });
+
+  it('logs nothing and gives nobody the names the cards hold when the person moves, renames, collapses or deletes: the console stays silent through all of it', async () => {
+    const logged: string[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { logged.push(args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg, { depth: 8 }))).join(' ')); }));
+    try {
+      hostHolds();
+      const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+      mount(Home, twelve(), {}, { extensions: { menu } });
+      await settle();
+      await pickAt('Actions for folder Fleet', 'Move down');
+      await pickAt('Actions for view Cards', 'Move up');
+      fireEvent.click(within(card('EKS')).getByRole('button', { name: 'Collapse EKS' }));
+      await pickAt('Actions for folder Empty', 'Delete folder…');
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
+      await settle();
+      expect(logged).toEqual([]);
+      // The contributors were asked for nothing: no menu of a folder or a view is theirs, and no card is.
+      expect(menu).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
     }
   });
 });

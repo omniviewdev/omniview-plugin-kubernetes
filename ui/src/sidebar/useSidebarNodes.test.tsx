@@ -9,7 +9,9 @@ import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
 import { hueOf } from '../landing/hue';
 import * as model from '../landing/model';
+import { change as changeFolders, moveFolder } from '../landing/organization/folders';
 import { diskOf } from '../landing/organization/testing';
+import { change as changeViews, moveView } from '../landing/organization/views';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
@@ -449,6 +451,24 @@ describe('useSidebarNodes: on a page of the landing', () => {
     // The entries of the states leave the view and keep what else the page has.
     rerender(context([], undefined, 'kubernetes', 'connections', { ...mine, view: 'v1' }, host.connections));
     expect(result.current?.find((node) => node.id === 'connections-connected')?.params).toEqual({ state: 'connected', search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending' });
+  });
+
+  it('lists the folders and the saved views in the order the person put them in, not by name, and follows a move made in another window with no reload', async () => {
+    const host = hostOf(viewOf(...MIX));
+    const filed = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: [] }, 'broken', { id: 'f2', name: 'Alpha', members: [] }, { id: 'f3', name: 'Beta', members: [] }] });
+    const shelf = diskOf({ version: 1, views: [{ id: 'v1', name: 'Plain' }, { id: 'v2', name: 'EKS attention' }] });
+    [saved.folders, saved.views] = [filed.window(), shelf.window()];
+    const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const labels = () => ['connections-folders', 'connections-views'].map((id) => result.current?.find((node) => node.id === id)?.children?.map((leaf) => leaf.label));
+    expect(labels()).toEqual([['Production', 'Alpha', 'Beta'], ['Plain', 'EKS attention']]);
+    await act(async () => {
+      await changeFolders(filed.window(), moveFolder('f3', 'up', 'f1'));
+      await changeViews(shelf.window(), moveView('v2', 'up', 'v1'));
+    });
+    expect(labels()).toEqual([['Beta', 'Production', 'Alpha'], ['EKS attention', 'Plain']]);
   });
 
   it('counts in a folder the connections its rules say as well as the ones put there by hand: one whose platform is not known is counted by no rule, a negative one too', async () => {
