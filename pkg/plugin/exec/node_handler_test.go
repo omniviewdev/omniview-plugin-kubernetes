@@ -35,10 +35,39 @@ func nodeShellProvider(t *testing.T, set map[string]any) settings.Provider {
 	return provider
 }
 
+func shellPod(name, namespace string, phase corev1.PodPhase, labelled bool) *corev1.Pod {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}, Status: corev1.PodStatus{Phase: phase}}
+	if labelled {
+		pod.Labels = map[string]string{nodeShellLabel: "true"}
+	}
+	return pod
+}
+
+func podNames(t *testing.T, kube *fake.Clientset) (names []string) {
+	list, err := kube.CoreV1().Pods(metav1.NamespaceAll).List(t.Context(), metav1.ListOptions{})
+	require.NoError(t, err)
+	for _, pod := range list.Items {
+		names = append(names, pod.Name)
+	}
+	return names
+}
+
+// Only an ended shell is swept: one that is Pending or Running may be the shell of another window.
+func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		shellPod("succeeded", "shells", corev1.PodSucceeded, true), shellPod("failed", "shells", corev1.PodFailed, true),
+		shellPod("running", "shells", corev1.PodRunning, true), shellPod("pending", "shells", corev1.PodPending, true),
+		shellPod("unknown", "shells", corev1.PodUnknown, true), shellPod("not-a-shell", "shells", corev1.PodFailed, false),
+		shellPod("elsewhere", "other", corev1.PodFailed, true))
+	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
+	assert.ElementsMatch(t, []string{"running", "pending", "unknown", "not-a-shell", "elsewhere"}, podNames(t, kube))
+}
+
 // The Pod is what the API server receives: every field of the spec, in the configured namespace and with the configured
-// image. A shell that does not start deletes it.
+// image. A start sweeps the Pods that have ended, and a shell that does not start deletes its own.
 func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testing.T) {
-	kube := fake.NewSimpleClientset()
+	kube := fake.NewSimpleClientset(shellPod("ended", "omniview-shell", corev1.PodFailed, true), shellPod("running", "omniview-shell", corev1.PodRunning, true),
+		shellPod("ended-elsewhere", "other", corev1.PodFailed, true))
 	var sent *corev1.Pod
 	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		pod := action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
@@ -73,7 +102,8 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 			verbs = append(verbs, action.GetVerb()+" "+action.GetNamespace())
 		}
 	}
-	assert.Equal(t, []string{"create omniview-shell", "delete omniview-shell"}, verbs)
+	assert.Equal(t, []string{"delete omniview-shell", "create omniview-shell", "delete omniview-shell"}, verbs) // the ended Pod, then the Pod of this shell
+	assert.ElementsMatch(t, []string{"running", "ended-elsewhere"}, podNames(t, kube))
 }
 
 func TestNodeShellSettings(t *testing.T) {
@@ -101,11 +131,13 @@ func TestNodeShellSettings(t *testing.T) {
 func TestLatestSizeHoldsTheNewestUntilRead(t *testing.T) {
 	in := make(chan exec.SessionResizeInput)
 	out := latestSize(t.Context(), in)
-	go func() {
-		for i := int32(1); i <= 3; i++ {
-			in <- exec.SessionResizeInput{Cols: i, Rows: i} // taken at once, though nobody reads out yet: the SDK would drop it after 500 ms
+	for i := int32(1); i <= 3; i++ {
+		select {
+		case in <- exec.SessionResizeInput{Cols: i, Rows: i}: // taken at once, though nobody reads out yet
+		case <-time.After(time.Second):
+			t.Fatal("the SDK drops a resize that nobody takes within 500 ms")
 		}
-	}()
+	}
 	require.Eventually(t, func() bool {
 		select {
 		case size := <-out:

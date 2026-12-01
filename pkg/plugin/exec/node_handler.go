@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -117,6 +118,9 @@ func runNodeShell(
 	log := execLogger(ctx)
 	baseCtx := execBaseContext(ctx)
 	span := trace.SpanFromContext(baseCtx)
+	if err := sweepEnded(leased, pods); err != nil {
+		log.Warnw(baseCtx, "node debug pod sweep failed", diag.ClassifyError(err, false).LogFields()...)
+	}
 	createStarted := time.Now()
 	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
 	if err != nil {
@@ -178,6 +182,23 @@ func runNodeShell(
 	}
 	started()
 	return run()
+}
+
+// sweepEnded deletes the Pods of Node shells that have ended. A Pod that is Pending or Running
+// may be the shell of another window, and is never touched.
+func sweepEnded(ctx context.Context, pods typedcorev1.PodInterface) error {
+	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: nodeShellLabel + "=true"})
+	if err != nil {
+		return err
+	}
+	for _, pod := range list.Items {
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // latestSize keeps only the newest size until the exec stream asks for it:

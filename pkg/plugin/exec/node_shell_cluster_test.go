@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	osexec "os/exec"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -47,8 +46,6 @@ func TestNodeShellOnACluster(t *testing.T) {
 	pods := func(namespace string) string {
 		return kubectl("get", "pods", "-n", namespace, "-l", nodeShellLabel+"=true", "-o", `jsonpath={range .items[*]}{.metadata.namespace} {.spec.containers[0].image} {.spec.nodeName} {.spec.activeDeadlineSeconds} {.spec.automountServiceAccountToken} {.status.phase}{"\n"}{end}`)
 	}
-	kubectl("create", "namespace", "omniview-shell")
-	t.Cleanup(func() { kubectl("delete", "namespace", "omniview-shell", "--wait=false") })
 
 	provider, output, input := nodeShellProvider(t, nil), exectest.NewRecordingOutput(), make(chan exec.StreamInput)
 	handler := nodeExecHandler(func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
@@ -64,13 +61,14 @@ func TestNodeShellOnACluster(t *testing.T) {
 		return manager.CreateResourceSession(pc, exec.SessionOptions{ID: id, ResourcePlugin: handler.Plugin, ResourceKey: handler.Resource, Command: handler.DefaultCommand,
 			Route: &resourcev2.AccessRoute{Connection: "kind"}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": node}})})
 	}
-	size := regexp.MustCompile(`\d+ \d+\r\n`)
-	stty := func(id string) string {
-		seen, found := len(size.FindAll(output.AllData(), -1)), [][]byte(nil)
-		input <- exec.StreamInput{SessionID: id, Data: []byte("stty size\n")}
-		require.Eventually(t, func() bool { found = size.FindAll(output.AllData(), -1); return len(found) > seen }, 20*time.Second, 100*time.Millisecond)
-		return strings.TrimSpace(string(found[len(found)-1]))
+	if namespace := os.Getenv("OMNIVIEW_NODE_SHELL_ORPHAN"); namespace != "" { // the plugin that the last step kills
+		require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: namespace}))
+		_, err = open("orphan")
+		require.NoError(t, err)
+		time.Sleep(time.Hour)
 	}
+	kubectl("create", "namespace", "omniview-shell")
+	t.Cleanup(func() { kubectl("delete", "namespace", "omniview-shell", "--wait=false") })
 
 	session, err := open("defaults") // kube-system and busybox:1.37.0, which nobody set
 	require.NoError(t, err)
@@ -78,9 +76,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "kube-system busybox:1.37.0 "+node+" 14400 false Running", pods("kube-system"))
 	t.Log("spec as stored:", kubectl("get", "pods", "-n", "kube-system", "-l", nodeShellLabel+"=true", "-o", "jsonpath={.items[0].spec}"))
-	before := stty(session.ID)
 	require.NoError(t, manager.ResizeSession(nil, session.ID, 31, 97))
-	assert.Equal(t, "31 97", stty(session.ID), "the remote tty was %q before the resize", before)
+	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("stty size\n")}
+	require.Eventually(t, func() bool { return strings.Contains(string(output.AllData()), "31 97\r\n") }, 20*time.Second, 100*time.Millisecond, "the remote tty did not take the size")
 	require.NoError(t, manager.CloseSession(pc, session.ID)) // the tab closes
 	require.Eventually(t, func() bool { return pods("kube-system") == "" }, 30*time.Second, 500*time.Millisecond)
 
@@ -99,4 +97,27 @@ func TestNodeShellOnACluster(t *testing.T) {
 	_, err = open("no namespace")
 	require.Error(t, err)
 	t.Log("missing namespace:", err)
+
+	// A client killed mid-session leaves its Pod running, bounded by the deadline; a start sweeps it only once it has ended.
+	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "omniview-shell"}))
+	child := osexec.Command(os.Args[0], "-test.run=^TestNodeShellOnACluster$")
+	child.Env = append(os.Environ(), "OMNIVIEW_NODE_SHELL_ORPHAN=omniview-shell")
+	require.NoError(t, child.Start())
+	require.Eventually(t, func() bool { return strings.HasSuffix(pods("omniview-shell"), "Running") }, 60*time.Second, 500*time.Millisecond)
+	require.NoError(t, child.Process.Kill())
+	_ = child.Wait()
+	orphan := kubectl("get", "pods", "-n", "omniview-shell", "-o", "name")
+	t.Log("after the kill:", pods("omniview-shell"))
+	_, err = open("live") // another window's start leaves the running Pod of the dead plugin
+	require.NoError(t, err)
+	assert.Equal(t, 2, strings.Count(pods("omniview-shell"), "Running"), pods("omniview-shell"))
+	kubectl("patch", orphan, "-n", "omniview-shell", "-p", `{"spec":{"activeDeadlineSeconds":5}}`) // the deadline, come early
+	ended := func() string {
+		return kubectl("get", orphan, "-n", "omniview-shell", "-o", "jsonpath={.status.phase} {.status.reason}")
+	}
+	require.Eventually(t, func() bool { return ended() == "Failed DeadlineExceeded" }, 60*time.Second, time.Second)
+	_, err = open("next") // this start sweeps the ended Pod, and not the one of the shell that runs
+	require.NoError(t, err)
+	assert.NotContains(t, kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), orphan)
+	assert.Equal(t, 2, strings.Count(pods("omniview-shell"), "Running"), pods("omniview-shell"))
 }
