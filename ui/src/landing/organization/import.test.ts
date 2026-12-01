@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { Nameable } from '../../connection';
 import { isObject } from '../../kinds/object';
 
-import { admit as admitFolders, change as changeFolders, deleteFolder, editFolder, REFUSED as FOLDERS_REFUSED } from './folders';
-import { admit as admitIdentities, fill, IDENTITY_LIMITS, refusal, REFUSED as IDENTITIES_REFUSED } from './identities';
+import { admit as admitFolders, change as changeFolders, deleteFolder, editFolder } from './folders';
+import { admit as admitIdentities, fill, IDENTITY_LIMITS, refusal } from './identities';
 import { legacy, legacyFolders, legacyIds, planOf, run, type Held, type Old } from './import';
 import { WHY } from './legacyRules';
 import { admit, type MigrationV1 } from './migration';
@@ -109,7 +109,7 @@ describe('what a plan makes of tags, notes and colors', () => {
     const later = Array.from({ length: 20 }, (_, at) => `t${String(at)}`);
     const { tags } = given({ tags: [' prod ', 'Prod', 'team\t a\n', '\u200B', '   ', long, edge, ...later] });
     const kept = ['prod', 'team a', edge, ...later.slice(0, 13)];
-    expect(tags).toEqual({ add: [{ ...one, value: kept, text: kept.join(', ') }], kept: [], left: [{ ...one, text: 'Left out of the tags: 2 empty, 1 over 64 characters, 7 past the 16 a connection can have.' }] });
+    expect(tags).toEqual({ add: [{ ...one, value: kept, text: kept.join(', ') }], kept: [], left: [{ ...one, text: '2 empty, 1 too long, 7 over the limit' }] });
     expect(given({ tags: ['', '  '] }).tags.add).toEqual([]);
     expect(given({ tags: ['a', 'A', 'á', 'a\u0301'] }).tags.add[0]?.value).toEqual(['a', 'á']);
   });
@@ -118,21 +118,21 @@ describe('what a plan makes of tags, notes and colors', () => {
     expect(given({ description: 'Primary US\ncluster \u200B owner:  platform' }).note.add).toEqual([{ ...one, value: 'Primary US cluster owner: platform', text: 'Primary US cluster owner: platform' }]);
     expect(given({ description: 'a'.repeat(IDENTITY_LIMITS.note) }).note.add).toHaveLength(1);
     const over = given({ description: `${'a'.repeat(IDENTITY_LIMITS.note)}\n b` }).note;
-    expect([over.add, over.left]).toEqual([[], [{ ...one, text: 'The note has 514 characters, and at most 512 are kept: it is not cut.' }]]);
+    expect([over.add, over.left]).toEqual([[], [{ ...one, text: 'Too long' }]]);
     expect(given({ description: '  \u200B ' }).note).toEqual({ add: [], kept: [], left: [] });
   });
 
   it('maps the ten swatches of the previous version to the palette here: four by name, four to the closest colour (the row says so), and pink, brown and any other value to none, which are listed; the hex is read in any case', () => {
     const cases: ReadonlyArray<readonly [string, string, string]> = [
       ['#2196F3', 'blue', 'Blue'], ['#4CAF50', 'green', 'Green'], ['#F44336', 'red', 'Red'], ['#9c27b0', 'purple', 'Purple'],
-      ['#FF9800', 'amber', 'Amber, the closest colour to Orange'], ['#FFC107', 'amber', 'Amber, the closest colour to Yellow'], ['#009688', 'cyan', 'Cyan, the closest colour to Teal'], ['#607D8B', 'gray', 'Gray, the closest colour to Slate'],
+      ['#FF9800', 'amber', 'Closest: Amber'], ['#FFC107', 'amber', 'Closest: Amber'], ['#009688', 'cyan', 'Closest: Cyan'], ['#607D8B', 'gray', 'Closest: Gray'],
     ];
     for (const [hex, value, text] of cases) {
       expect([hex, given({ avatarColor: hex }).color]).toEqual([hex, { add: [{ ...one, value, text }], kept: [], left: [] }]);
     }
 
-    for (const [hex, word] of [['#E91E63', 'Pink'], ['#795548', 'Brown'], ['#326CE5', 'This colour'], ['constructor', 'This colour'], ['__proto__', 'This colour']]) {
-      expect([hex, given({ avatarColor: hex }).color]).toEqual([hex, { add: [], kept: [], left: [{ ...one, text: `${word} has no match among the colours here.` }] }]);
+    for (const [hex, word] of [['#E91E63', 'Pink'], ['#795548', 'Brown'], ['#326CE5', 'Other'], ['constructor', 'Other'], ['__proto__', 'Other']]) {
+      expect([hex, given({ avatarColor: hex }).color]).toEqual([hex, { add: [], kept: [], left: [{ ...one, text: `No match: ${word}` }] }]);
     }
   });
 
@@ -145,7 +145,7 @@ describe('what a plan makes of tags, notes and colors', () => {
       [['use1-1', 'proto-1'], ['dev-1'], ['case-1']],
       [['use1-1', 'dev-1'], ['proto-1'], ['case-1']],
     ]);
-    expect(plan.tags.left).toEqual([{ id: 'Prod-Eu', key: 'case-1', name: 'case-1', text: IDENTITIES_REFUSED.entry }]);
+    expect(plan.tags.left).toEqual([{ id: 'Prod-Eu', key: 'case-1', name: 'case-1', text: 'Not readable' }]);
   });
 
   it('gives a connection with no entry a place of the 1,024 when it is given its first field, whether the entries that are there can be read or not, and leaves the later ones out whole, with the sentence of the limit; one that has an entry already needs no place; what is planned is never refused when it is written', () => {
@@ -155,7 +155,7 @@ describe('what a plan makes of tags, notes and colors', () => {
     const now = held([], { version: 1, entries });
     const plan = planOf(old, LISTED, now, record());
     expect([plan.tags, plan.note, plan.color].map((part) => [keys(part.add), keys(part.left)])).toEqual(Array.from({ length: 3 }, () => [['use1-1', 'proto-1'], ['dev-1', 'case-1']]));
-    expect(plan.note.left.map(({ text }) => text)).toEqual([IDENTITIES_REFUSED.entries, IDENTITIES_REFUSED.entries]);
+    expect(plan.note.left.map(({ text }) => text)).toEqual(['Over the limit', 'Over the limit']);
     const written = fill(new Map(plan.tags.add.map(({ key, value }) => [key, { tags: value }])))(now.identities);
     expect(typeof written === 'string' ? written : refusal(now.identities, written)).toBeUndefined();
   });
@@ -166,7 +166,7 @@ describe('what a plan makes of tags, notes and colors', () => {
     const [full, two] = [log(RECENT_LIMITS.entries - 1), log(RECENT_LIMITS.entries - 3)].map((entries) => planOf(old, LISTED, held([], undefined, entries), record()).recent);
     expect([keys(full.kept), keys(full.add), keys(full.left)]).toEqual([['use1-1'], [], ['dev-1', 'case-1', 'proto-1']]);
     expect([two.add.map(({ key, value }) => [key, value]), keys(two.left)]).toEqual([[['dev-1', NOW - 500_000], ['case-1', NOW - 2_000_000]], ['proto-1']]);
-    expect(full.left[0]?.text).toBe(`No place is free among the ${String(RECENT_LIMITS.entries)} recent connections, and yours are kept.`);
+    expect(full.left[0]?.text).toBe('Log is full');
     const done = record({ version: 1, imported: { connections: { 'kind-dev': ['recent'] } } });
     expect(keys(planOf(old, LISTED, held([], undefined, log(RECENT_LIMITS.entries - 3)), done).recent.add)).toEqual(['case-1', 'proto-1']);
   });
@@ -205,22 +205,23 @@ describe('the folders of the previous version', () => {
     const mine = { version: 1, folders: [{ id: 'mine', name: 'PRODUCTION', members: ['other'], rules: { mode: 'all', items: [{ field: 'tag', op: 'equals', value: 'x' }] } }] };
     const groups = [group('g1', '  Prod\u202Euction ', ['prod-use1']), group('g2', ' Dev \t Team ', ['kind-dev']), group('g3', 'dev team', ['prod-use1']), group('g4', ' \u200B '), group('g5', 'x'.repeat(81)), group('g6', 'x'.repeat(80)), group('g7', 'Done')];
     const plan = filed(groups, undefined, held([], undefined, undefined, mine), { version: 1, imported: { connections: { g7: ['folder'] } } });
-    expect([names(plan.add), names(plan.kept), plan.left.map(({ id, text }) => [id, text])]).toEqual([['Dev Team', 'x'.repeat(80)], ['Production', 'dev team'], [['g4', FOLDERS_REFUSED.name], ['g5', FOLDERS_REFUSED.name]]]);
+    expect([names(plan.add), names(plan.kept), plan.left.map(({ id, text }) => [id, text])]).toEqual([['Dev Team', 'x'.repeat(80)], ['Production', 'dev team'], [['g4', 'Name not allowed'], ['g5', 'Name not allowed']]]);
   });
 
   it('hold the connections their old ids name, each by exactly one connection: the ones that name none or two are counted for the folder, in the words of its row, and never named', () => {
     const plan = filed([group('g', 'G', ['prod-use1', 'kind-dev', 'gone', 'prod-apse2', 'kind-dev', '__proto__', 'PROD-USE1', 'none-1']), group('h', 'H', ['gone']), group('i', 'I', ['kind-dev'])]);
-    expect(plan.add.map(({ value, text }) => [value.members, text])).toEqual([[['use1-1', 'dev-1', 'proto-1'], '3 connections by hand, 3 not found now, 1 in two kubeconfigs'], [[], '0 connections by hand, 1 not found now'], [['dev-1'], '1 connection by hand']]);
+    expect(plan.add.map(({ value, text }) => [value.members, text])).toEqual([[['use1-1', 'dev-1', 'proto-1'], '3 connections, 3 not found, 1 in two kubeconfigs'], [[], '0 connections, 1 not found'], [['dev-1'], '1 connection']]);
   });
 
   it('stop at the limits, whole and in the old order: the first folder that does not fit under 32 folders, or whose members would take all the folders past 1,024 connections, is left out with every later one that would add a folder (what is held counts); a folder that is only kept is kept', () => {
     const wide = Array.from({ length: 100 }, (_, at) => conn(`k${String(at)}`, `ctx${String(at)}`));
     const [ids, big] = [(from: number, count: number) => Array.from({ length: count }, (_, at) => `ctx${String(from + at)}`), { version: 1, folders: [{ id: 'big', name: 'Big', members: Array.from({ length: 1_000 }, (_, at) => `m${String(at)}`) }] }];
     const members = filed([group('a', 'A', ids(0, 20)), group('b', 'B', ids(20, 20)), group('c', 'C', ids(40, 4)), group('d', 'big', ids(50, 5))], undefined, held([], undefined, undefined, big), undefined, wide);
-    expect([names(members.add), members.left.map(({ name, text }) => [name, text]), names(members.kept)]).toEqual([['A'], [['B', FOLDERS_REFUSED.members], ['C', FOLDERS_REFUSED.members]], ['big']]);
+    expect([names(members.add), members.left.map(({ name, text }) => [name, text]), names(members.kept)]).toEqual([['A'], [['B', 'Over the limit'], ['C', 'Over the limit']], ['big']]);
+    expect(names(filed([group('a', 'A', ids(0, 24))], undefined, held([], undefined, undefined, big), undefined, wide).add)).toEqual(['A']);
     const full = { version: 1, folders: Array.from({ length: 31 }, (_, at) => ({ id: `f${String(at)}`, name: `Mine ${String(at)}`, members: [] })) };
     const next = filed([group('a', 'A'), group('b', 'B'), group('c', 'C'), group('d', 'mine 3')], undefined, held([], undefined, undefined, full));
-    expect([names(next.add), next.left.map(({ text }) => text), names(next.kept)]).toEqual([['A'], [FOLDERS_REFUSED.folders, FOLDERS_REFUSED.folders], ['mine 3']]);
+    expect([names(next.add), next.left.map(({ text }) => text), names(next.kept)]).toEqual([['A'], ['Over the limit', 'Over the limit'], ['mine 3']]);
   });
 
   it('take the color and icon of the previous version that have a match here (four colors by name, orange and yellow as amber, teal as cyan, slate as gray; the seven icons that have a preset) and the default for the rest, however odd a value is', () => {

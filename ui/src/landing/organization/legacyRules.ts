@@ -8,16 +8,16 @@ import type { Op, Rule } from './rules';
 
 /** Why a rule, or a folder's rules, are not brought. */
 export const WHY = {
-  unreadable: 'The rules could not be read.',
-  count: `More than ${String(FOLDER_LIMITS.rules)} rules; a folder here has at most ${String(FOLDER_LIMITS.rules)}.`,
-  or: 'The rules were joined by "or"; here every rule must hold.',
-  operator: 'It uses an operator with no match here (exists, does not exist, matches regex).',
-  tag: '"Tag does not equal" and "does not contain" mean something else here.',
-  provider: 'The provider is read differently here (it is the platform now).',
-  field: 'It reads the id, a label, metadata or data, which have no match here.',
-  name: 'The names shown here are not the names the rule matched.',
-  connected: 'Only "connected" equal or not equal to true or false can be brought.',
-  value: `A value must have 1 to ${String(FOLDER_LIMITS.value)} characters.`,
+  unreadable: 'Unreadable',
+  count: 'Too many rules',
+  or: 'Joined by "or"',
+  operator: 'Unsupported operator',
+  tag: 'Unsupported tag operator',
+  provider: 'Provider rule',
+  field: 'Unsupported field',
+  name: 'Names differ',
+  connected: 'Unsupported state',
+  value: 'Bad value',
 } as const;
 
 const NOTHING: Readonly<Record<string, unknown>> = {};

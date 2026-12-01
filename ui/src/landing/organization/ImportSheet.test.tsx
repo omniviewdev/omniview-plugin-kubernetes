@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useImport } from './import';
 import { ImportOffer, ImportSheet } from './ImportSheet';
 import { WHY } from './legacyRules';
-import { LIMITS, REFUSED } from './schema';
+import { LIMITS } from './schema';
 import { SENTENCES } from './store';
 import { diskOf, settle } from './testing';
 
@@ -179,21 +179,19 @@ describe('the offer', () => {
 
   it('says counts and no name, with two actions, previews what will be added, kept and left out of each kind and why, and writes nothing until Import: the pins, the identities and the recent connections each in one write, then the record, never a previous key; a second sheet has nothing to import', async () => {
     const disks = await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD });
-    expect(screen.getByText('3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review…', 'Do not ask again', 'Open']);
     expect(document.body.textContent).not.toContain('prod-use1');
     await press('Review…');
-    expect(['Pins', 'Tags', 'Notes', 'Colours', 'Recent connections'].map((kind) => list(`${kind} to add`))).toEqual([
+    expect(['Pins', 'Tags', 'Notes', 'Colours', 'Recent'].map((kind) => list(kind))).toEqual([
       ['prod-use1', 'prod-apse2', 'kind-dev'],
       ['prod-use1prod, team-a', 'kind-devdev'],
       ['prod-use1Primary US cluster'],
-      ['prod-use1Amber, the closest colour to Orange'],
+      ['prod-use1Closest: Amber'],
       ['prod-use1', 'kind-dev'],
     ]);
-    expect([list('Tags you have already'), list('Notes left out'), list('Colours left out'), list('Not found now'), list('Found in two kubeconfigs'), world.swaps]).toEqual([
-      ['prod-apse2'], ['prod-apse2The note has 513 characters, and at most 512 are kept: it is not cut.'], ['kind-devPink has no match among the colours here.'], ['gone-cluster', 'gone-two'], ['prod-dup'], [],
-    ]);
-    expect(within(sheet()).getByText(/Saved views and display names are not imported yet/)).toBeInTheDocument();
+    expect([list('Not imported'), world.swaps]).toEqual([['prod-apse2Tags · Already set', 'prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupIn two kubeconfigs'], []]);
+    expect(sheet().querySelectorAll('p')).toHaveLength(0);
 
     await press('Import', sheet());
     expect(world.swaps).toEqual([ORGANIZATION, IDENTITIES, RECENT, RECORD]);
@@ -205,12 +203,12 @@ describe('the offer', () => {
       at: expect.any(Number),
       imported: { connections: { 'prod-use1': ['pin', 'tags', 'note', 'color', 'recent'], 'prod-apse2': ['pin', 'tags'], 'kind-dev': ['pin', 'tags', 'recent'] } },
     });
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections.');
-    expect([list('Not found now'), list('Colours left out').length, within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['gone-cluster', 'gone-two'], 1, null, null]);
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 3 pins, 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
+    expect([list('Not imported'), within(sheet()).queryByRole('button', { name: /^Import/ }), review()]).toEqual([['prod-apse2Notes · Too long', 'kind-devColours · No match: Pink', 'gone-clusterNot found', 'gone-twoNot found', 'prod-dupIn two kubeconfigs'], null, null]);
 
     fireEvent.click(within(sheet()).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     await press('Open');
-    expect(within(sheet()).getByText('Nothing to import.')).toBeInTheDocument();
+    expect(within(sheet()).getByText('Nothing to import')).toBeInTheDocument();
     expect([world.swaps, LEGACY.map((key) => disks[key].writes())]).toEqual([[ORGANIZATION, IDENTITIES, RECENT, RECORD], [0, 0, 0, 0, 0]]);
   });
 
@@ -233,7 +231,7 @@ describe('the offer', () => {
       await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD, record });
       expect([reads(), item() !== null, review()]).toEqual([[false, false, false, false, false], true, null]);
       await press('Open');
-      expect([reads(), list('Pins to add'), list('Tags to add'), list('Recent connections to add'), review()]).toEqual([[true, true, true, true, true], ['prod-use1', 'prod-apse2', 'kind-dev'], ['prod-use1prod, team-a', 'kind-devdev'], ['prod-use1', 'kind-dev'], null]);
+      expect([reads(), list('Pins'), list('Tags'), list('Recent'), review()]).toEqual([[true, true, true, true, true], ['prod-use1', 'prod-apse2', 'kind-dev'], ['prod-use1prod, team-a', 'kind-devdev'], ['prod-use1', 'kind-dev'], null]);
       cleanup();
       world.read.clear();
     }
@@ -258,7 +256,7 @@ describe('the offer', () => {
 
     world.failing.clear();
     await press('Import', sheet());
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Nothing new was added.');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Nothing imported');
     expect(within(sheet()).getByRole('status').closest('[data-ov-part="footer"]')).not.toBeNull();
     expect([within(sheet()).queryByRole('alert'), world.swaps]).toEqual([null, [ORGANIZATION, RECORD, RECORD]]);
   });
@@ -273,7 +271,7 @@ describe('the offer', () => {
 
     world.failing.clear();
     await press('Import', sheet());
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 2 sets of tags, 1 note, 1 colour, and 2 recent connections.');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 2 sets of tags, 1 note, 1 colour, and 2 recent connections');
     expect([world.swaps, disks[ORGANIZATION].stored()]).toEqual([[ORGANIZATION, IDENTITIES, IDENTITIES, RECENT, RECORD], { version: 1, pins: ['use1-aa', 'apse2-aa', 'dev-aa'] }]);
     expect(Object.keys(disks[RECORD].stored() as object)).toContain('at');
   });
@@ -281,16 +279,15 @@ describe('the offer', () => {
   it('says which previous key could not be read, imports the rest and leaves the record undated so that the offer returns once it can be read, and lists as left out what a full log of recent connections has no place for', async () => {
     const full = { legacy: OLD, overrides: OVERRIDES, opened: OPENED, recent: FULL };
     const disks = await mount({ ...full, broken: OVERRIDES_OLD });
-    expect(screen.getByText('3 pins can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
     await press('Review…');
-    const said = 'The tags, notes and colours of the previous version could not be read, so none of it is imported now.';
-    expect([within(sheet()).getByText(said) !== null, within(sheet()).queryByRole('list', { name: 'Tags to add' }), list('Recent connections left out').length]).toEqual([true, null, 2]);
+    expect([within(sheet()).queryByRole('list', { name: 'Tags' }), list('Not imported')]).toEqual([null, ['prod-use1Recent · Log is full', 'kind-devRecent · Log is full', 'gone-clusterNot found', 'prod-dupIn two kubeconfigs', 'Tags, notes and coloursCould not be read']]);
     await press('Import', sheet());
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 3 pins.');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 3 pins');
     expect([world.swaps, disks[RECORD].stored()]).toEqual([[ORGANIZATION, RECORD], { version: 1, imported: { connections: { 'prod-use1': ['pin'], 'prod-apse2': ['pin'], 'kind-dev': ['pin'] } } }]);
     cleanup();
     await mount({ ...full, record: disks[RECORD].stored(), organization: disks[ORGANIZATION].stored() });
-    expect(screen.getByText('3 sets of tags, 1 note, and 1 colour can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
   });
 
   it('says what was written and not what the plan said: pins that another window wrote just before Import are not counted', async () => {
@@ -298,30 +295,29 @@ describe('the offer', () => {
     await press('Review…');
     disks[ORGANIZATION].plant({ version: 1, pins: ['use1-aa', 'dev-aa'] });
     await press('Import', sheet());
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Nothing new was added.');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Nothing imported');
   });
 
   it('leaves out, whole and in order, the pins that do not fit under the limit of pins, and draws at most 100 rows of a list with the count exact', async () => {
     await mount({ legacy: OLD, organization: { version: 1, pins: Array.from({ length: LIMITS.pins - 1 }, (_, at) => `p${String(at)}`) } });
     await press('Open');
-    expect([list('Pins to add'), list('Pins left out')]).toEqual([['prod-use1'], [`prod-apse2${REFUSED.pins}`, `kind-dev${REFUSED.pins}`]]);
+    expect([list('Pins'), list('Not imported')]).toEqual([['prod-use1'], ['prod-apse2Pins · Over the limit', 'kind-devPins · Over the limit', 'gone-clusterNot found', 'prod-dupIn two kubeconfigs']]);
     cleanup();
     const many = Array.from({ length: 105 }, (_, at) => `ctx-${String(at)}`);
     world.listed = many.map((name, at) => context(`k-${String(at)}`, name));
     await mount({ legacy: many });
     await press('Open');
-    expect(list('Pins to add')).toHaveLength(100);
+    expect(list('Pins')).toHaveLength(100);
     expect([within(sheet()).getByText('and 5 more'), within(sheet()).getByText('105')].map(Boolean)).toEqual([true, true]);
   });
 
   it('previews each folder in the old order with the connections found (those that name none or two are counted), what comes across of its rules and why a folder has none, keeps a folder named like one here, and writes the folders after the recent connections and before the record', async () => {
     const disks = await mount({ groups: GROUPS, sections: SECTIONS, folders: MINE });
-    expect(screen.getByText('2 folders can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
     await press('Review…');
-    expect([list('Folders to add'), list('Folders you have already'), list('Rules of the folders')]).toEqual([
-      ['EKS0 connections by hand', 'Production2 connections by hand, 1 not found now, 1 in two kubeconfigs'],
-      ['kind'],
-      [`EKSRules not imported: ${WHY.or}`, 'ProductionRules: Tag equals prod and Status equals not connected.'],
+    expect([list('Folders'), list('Not imported')]).toEqual([
+      ['EKS0 connections', 'Production2 connections, 2 rules, 1 not found, 1 in two kubeconfigs'],
+      ['kindFolders · Already set', `EKSRules not imported: ${WHY.or}`],
     ]);
     await press('Import', sheet());
     expect(world.swaps).toEqual([FOLDERS, RECORD]);
@@ -329,7 +325,7 @@ describe('the offer', () => {
       version: 1,
       folders: [MINE.folders[0], { id: expect.any(String), name: 'EKS', members: [], collapsed: true }, { id: expect.any(String), name: 'Production', members: ['use1-aa', 'dev-aa'], color: 'blue', icon: 'shield', rules: { mode: 'all', items: [{ field: 'tag', op: 'equals', value: 'prod' }, { field: 'status', op: 'equals', value: 'not connected' }] } }],
     });
-    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 2 folders.');
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Imported: 2 folders');
     expect(disks[RECORD].stored()).toEqual({ version: 1, at: expect.any(Number), imported: { connections: { 'g-eks': ['folder'], 'g-prod': ['folder'], 'g-kind': ['folder'] } } });
     expect([GROUPS_OLD, SECTIONS_OLD].map((key) => disks[key].writes())).toEqual([0, 0]);
   });
@@ -341,7 +337,7 @@ describe('the offer', () => {
     for (const [what, held] of cases) {
       await mount(held);
       await press('Open');
-      expect(within(sheet()).getByText(`Your saved ${what} could not be read, so nothing can be imported now.`)).toBeInTheDocument();
+      expect(within(sheet()).getByText(`Saved ${what} could not be read`)).toBeInTheDocument();
       expect([what, within(sheet()).queryByRole('button', { name: /^Import/ }), review(), world.swaps]).toEqual([what, null, null, []]);
       cleanup();
       world.stores.clear();
@@ -352,8 +348,7 @@ describe('the offer', () => {
     for (const broken of [GROUPS_OLD, SECTIONS_OLD]) {
       const disks = await mount({ legacy: OLD, groups: GROUPS, sections: SECTIONS, broken });
       await press('Review…');
-      expect(within(sheet()).getByText('The folders of the previous version could not be read, so none of it is imported now.')).toBeInTheDocument();
-      expect(within(sheet()).queryByRole('list', { name: 'Folders to add' })).toBeNull();
+      expect([list('Not imported'), within(sheet()).queryByRole('list', { name: 'Folders' })]).toEqual([['gone-clusterNot found', 'prod-dupIn two kubeconfigs', 'FoldersCould not be read'], null]);
       await press('Import', sheet());
       expect([broken, world.swaps, Object.keys(disks[RECORD].stored() as object).includes('at')]).toEqual([broken, [ORGANIZATION, RECORD], false]);
       cleanup();
@@ -371,7 +366,7 @@ describe('the offer', () => {
       const groups = [{ id: 'planted-group', name: FOLDER, connectionIds: [CONTEXT], ruleSet: { logic: 'and', rules: [{ field: 'tag', operator: 'equals', value: RULE }] } }];
       const disks = await mount({ legacy: [CONTEXT, 'other-planted-1c5a'], overrides: { [CONTEXT]: { tags: [TAG], description: NOTE } }, groups });
       await press('Review…');
-      expect([within(sheet()).getAllByText(NAME).length > 0, sheet().textContent.includes(TAG), sheet().textContent.includes(NOTE), sheet().textContent.includes(FOLDER), sheet().textContent.includes(RULE)]).toEqual([true, true, true, true, true]);
+      expect([within(sheet()).getAllByText(NAME).length > 0, sheet().textContent.includes(TAG), sheet().textContent.includes(NOTE), sheet().textContent.includes(FOLDER), sheet().textContent.includes(RULE)]).toEqual([true, true, true, true, false]);
       await press('Import', sheet());
       const [saved, record, filed] = [JSON.stringify(disks[IDENTITIES].stored()), JSON.stringify(disks[RECORD].stored()), JSON.stringify(disks[FOLDERS].stored())];
       expect([logged, JSON.stringify(disks[ORGANIZATION].stored()).includes(NAME), [NAME, TAG, NOTE, FOLDER, RULE].map((text) => record.includes(text)), record.includes(CONTEXT), [TAG, NOTE].map((text) => saved.includes(text)), [FOLDER, RULE].map((text) => filed.includes(text))]).toEqual([[], false, [false, false, false, false, false], true, [true, true], [true, true]]);

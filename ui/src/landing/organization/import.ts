@@ -4,13 +4,13 @@ import { useMemo } from 'react';
 import { connectionName, type Nameable } from '../../connection';
 import { isObject } from '../../kinds/object';
 
-import { addFolders, admit as admitFolders, change as changeFolders, FOLDER_LIMITS, FOLDERS_KEY, memberships, REFUSED as FOLDER_REFUSED, type FoldersV1, type Icon, type Made } from './folders';
-import { admit as admitIdentities, change as changeIdentities, cleaned, fill, holds, IDENTITIES_KEY, IDENTITY_LIMITS, REFUSED as TAGS_REFUSED, type Color, type IdentitiesV1, type Patch } from './identities';
+import { addFolders, admit as admitFolders, change as changeFolders, FOLDER_LIMITS, FOLDERS_KEY, memberships, type FoldersV1, type Icon, type Made } from './folders';
+import { admit as admitIdentities, change as changeIdentities, cleaned, fill, holds, IDENTITIES_KEY, IDENTITY_LIMITS, type Color, type IdentitiesV1, type Patch } from './identities';
 import { translated } from './legacyRules';
 import { admit, change as changeRecord, dismiss, EMPTY as NO_RECORD, MIGRATION_KEY, recorded, type MigrationV1 } from './migration';
 import { admit as admitRecent, change as changeRecent, merge, RECENT_KEY, RECENT_LIMITS, type RecentV1 } from './recent';
 import type { Rule } from './rules';
-import { LIMITS, newId, ORGANIZATION_KEY, pinAll, REFUSED } from './schema';
+import { LIMITS, newId, ORGANIZATION_KEY, pinAll } from './schema';
 import { useAnswered, useOrganization, useStored, type Organization } from './store';
 
 // The import from the previous version (`docs/status/LK16-design-k8s.md`): its pins, what it kept of each connection (tags, description as a note, avatar color, last opening) and its folders, each kind one more list of `Old`, `Plan` and `run`. The previous version names a connection by its kubeconfig CONTEXT NAME,
@@ -100,11 +100,14 @@ export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: 
   };
 }
 
-/** The previous version's ten swatches (by hex, as it wrote them) and what each comes to: the color of this palette that it is or is the closest to, and the words the sheet says it in (none for pink and brown). A key is upper case, so never a name an object has of its own. */
+/** The previous version's ten swatches (by hex, as it wrote them) and what each comes to: the color of this palette that it is or is the closest to, and the label the sheet gives it (none for pink and brown). A key is upper case, so never a name an object has of its own. */
 const SWATCH: Partial<Record<string, readonly [Color | undefined, string]>> = {
   '#2196F3': ['blue', 'Blue'], '#4CAF50': ['green', 'Green'], '#F44336': ['red', 'Red'], '#9C27B0': ['purple', 'Purple'], '#E91E63': [undefined, 'Pink'], '#795548': [undefined, 'Brown'],
-  '#FF9800': ['amber', 'Amber, the closest colour to Orange'], '#FFC107': ['amber', 'Amber, the closest colour to Yellow'], '#009688': ['cyan', 'Cyan, the closest colour to Teal'], '#607D8B': ['gray', 'Gray, the closest colour to Slate'],
+  '#FF9800': ['amber', 'Closest: Amber'], '#FFC107': ['amber', 'Closest: Amber'], '#009688': ['cyan', 'Closest: Cyan'], '#607D8B': ['gray', 'Closest: Gray'],
 };
+
+/** Why a row is left out when a limit has no room for it. */
+const OVER = 'Over the limit';
 
 /** The tags of one old override as this build keeps them, whole and in order: each `cleaned`; one empty then, or over a tag's limit, is left out and never cut; of two that differ only in case the first stays; past a connection's limit the rest are left out. Why, as counts. */
 function tagsOf(raw: readonly string[]): { readonly kept: string[]; readonly why: string | undefined } {
@@ -118,8 +121,8 @@ function tagsOf(raw: readonly string[]): { readonly kept: string[]; readonly why
     }
   }
 
-  const said = ([[empty, 'empty'], [long, `over ${String(IDENTITY_LIMITS.tag)} characters`], [past, `past the ${String(IDENTITY_LIMITS.tags)} a connection can have`]] as const).filter(([count]) => count > 0).map(([count, what]) => `${String(count)} ${what}`);
-  return { kept, why: said.length === 0 ? undefined : `Left out of the tags: ${said.join(', ')}.` };
+  const said = ([[empty, 'empty'], [long, 'too long'], [past, 'over the limit']] as const).filter(([count]) => count > 0).map(([count, what]) => `${String(count)} ${what}`);
+  return { kept, why: said.length === 0 ? undefined : said.join(', ') };
 }
 
 /** An old id that one connection answers to: the connection's key, and the name the pages call it. */
@@ -154,7 +157,7 @@ export type Held = { readonly pins: readonly string[]; readonly identities: Iden
 
 const part = <V = undefined>(): Part<V> => ({ add: [], kept: [], left: [] });
 
-/** What one old folder becomes here: its members (connection keys), color, icon and collapse, its rules, and why it has none when it has none (`refused`, a sentence). */
+/** What one old folder becomes here: its members (connection keys), color, icon and collapse, its rules, and why it has none when it has none (`refused`, a label). */
 export type Draft = Omit<Made, 'id' | 'name' | 'rules'> & { readonly rules: readonly Rule[]; readonly refused?: string | undefined };
 
 /** The previous version's icons that have a preset here, by the preset: the others of its 25 take the default. */
@@ -177,7 +180,7 @@ function planFolders(old: readonly OldFolder[], byContext: ReadonlyMap<string, R
     }
 
     if (name === '' || name.length > FOLDER_LIMITS.name) {
-      out.left.push({ ...one, text: FOLDER_REFUSED.name });
+      out.left.push({ ...one, text: 'Name not allowed' });
       continue;
     }
 
@@ -188,7 +191,7 @@ function planFolders(old: readonly OldFolder[], byContext: ReadonlyMap<string, R
 
     const found = members.map((member) => byContext.get(member) ?? []);
     const keys = found.flatMap((matches) => (matches.length === 1 ? [matches[0].id] : []));
-    full ??= count >= FOLDER_LIMITS.folders ? FOLDER_REFUSED.folders : total + keys.length > FOLDER_LIMITS.members ? FOLDER_REFUSED.members : undefined;
+    full ??= count >= FOLDER_LIMITS.folders || total + keys.length > FOLDER_LIMITS.members ? OVER : undefined;
     if (full !== undefined) {
       out.left.push({ ...one, text: full });
       continue;
@@ -197,9 +200,9 @@ function planFolders(old: readonly OldFolder[], byContext: ReadonlyMap<string, R
     [count, total] = [count + 1, total + keys.length];
     names.add(name.toLowerCase());
     const items = translated(logic, rules, agree);
-    const lost = ([[found.filter((matches) => matches.length === 0).length, 'not found now'], [found.filter((matches) => matches.length > 1).length, 'in two kubeconfigs']] as const).filter(([n]) => n > 0).map(([n, what]) => `${String(n)} ${what}`);
+    const lost = ([[found.filter((matches) => matches.length === 0).length, 'not found'], [found.filter((matches) => matches.length > 1).length, 'in two kubeconfigs']] as const).filter(([n]) => n > 0).map(([n, what]) => `${String(n)} ${what}`);
     const value: Draft = { members: keys, color: SWATCH[(color ?? '').toUpperCase()]?.[0], icon: icon !== undefined && Object.hasOwn(ICON, icon) ? ICON[icon] : undefined, collapsed: collapsed ? true : undefined, rules: typeof items === 'string' ? [] : items, refused: typeof items === 'string' ? items : undefined };
-    out.add.push({ ...one, value, text: [`${String(keys.length)} ${keys.length === 1 ? 'connection' : 'connections'} by hand`, ...lost].join(', ') });
+    out.add.push({ ...one, value, text: [`${String(keys.length)} ${keys.length === 1 ? 'connection' : 'connections'}`, ...(value.rules.length > 0 ? [`${String(value.rules.length)} ${value.rules.length === 1 ? 'rule' : 'rules'}`] : []), ...lost].join(', ') });
   }
 
   return out;
@@ -229,11 +232,11 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
   // A connection with no entry among the identities takes a place of the 1,024 when it is given its first field.
   const entried = new Set(Object.keys(now.identities.stored));
   const give = <V>(to: Part<V>, one: Found, value: V, text?: string): void => {
-    if (entried.has(one.key) || entried.size < IDENTITY_LIMITS.entries) { entried.add(one.key); to.add.push({ ...one, value, text }); } else { to.left.push({ ...one, text: TAGS_REFUSED.entries }); }
+    if (entried.has(one.key) || entried.size < IDENTITY_LIMITS.entries) { entried.add(one.key); to.add.push({ ...one, value, text }); } else { to.left.push({ ...one, text: OVER }); }
   };
   const has = (one: Found) => holds(now.identities, one.key);
   // What the connection has is kept as it is: an entry this build cannot read is never written over, and is listed as that, not as what the person has.
-  const keep = (to: Part<unknown>, one: Found) => (Object.hasOwn(now.identities.stored, one.key) && !now.identities.identities.has(one.key) ? to.left.push({ ...one, text: TAGS_REFUSED.entry }) : to.kept.push(one));
+  const keep = (to: Part<unknown>, one: Found) => (Object.hasOwn(now.identities.stored, one.key) && !now.identities.identities.has(one.key) ? to.left.push({ ...one, text: 'Not readable' }) : to.kept.push(one));
   const pinned = new Set(now.pins);
 
   each('pin', old.pins.map((id) => [id, null] as const), (one) => {
@@ -242,7 +245,7 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
     } else if (pin.add.length < LIMITS.pins - now.pins.length) {
       pin.add.push({ ...one, value: undefined });
     } else {
-      pin.left.push({ ...one, text: REFUSED.pins });
+      pin.left.push({ ...one, text: OVER });
     }
   });
   each('tags', old.tags, (one, raw) => {
@@ -255,17 +258,17 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
     if (has(one).note) { keep(note, one); return; }
     const text = cleaned(raw);
     if (text.length > IDENTITY_LIMITS.note) {
-      note.left.push({ ...one, text: `The note has ${String(text.length)} characters, and at most ${String(IDENTITY_LIMITS.note)} are kept: it is not cut.` });
+      note.left.push({ ...one, text: 'Too long' });
     } else if (text !== '') {
       give(note, one, text, text);
     }
   });
   each('color', old.colors, (one, raw) => {
-    const [to, words = 'This colour'] = SWATCH[raw.toUpperCase()] ?? [];
+    const [to, words = 'Other'] = SWATCH[raw.toUpperCase()] ?? [];
     if (has(one).color) {
       keep(color, one);
     } else if (to === undefined) {
-      color.left.push({ ...one, text: `${words} has no match among the colours here.` });
+      color.left.push({ ...one, text: `No match: ${words}` });
     } else {
       give(color, one, to, words);
     }
@@ -275,7 +278,7 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
   each('recent', old.recent, (one, at) => { if (logged.has(one.key)) { recent.kept.push(one); } else { recent.add.push({ ...one, value: at }); } });
   // What the person holds is never pushed out of the log: what is offered takes the places that are free, the newest first.
   recent.add.sort((a, b) => b.value - a.value);
-  recent.left.push(...recent.add.splice(Math.max(0, RECENT_LIMITS.entries - logged.size)).map((one) => ({ ...one, text: `No place is free among the ${String(RECENT_LIMITS.entries)} recent connections, and yours are kept.` })));
+  recent.left.push(...recent.add.splice(Math.max(0, RECENT_LIMITS.entries - logged.size)).map((one) => ({ ...one, text: 'Log is full' })));
 
   // What the `name` rules of the previous version matched was its display name, or else the context: they come across only when every connection is called the same here.
   const display = new Map(old.names);
@@ -365,7 +368,7 @@ export function useImport(plugin: string, reviewing: boolean): Importing | undef
     // A key that could not be read says nothing (its snapshot may still hold what an earlier read gave), and the sheet says so. The folders need both of theirs: one brought without its order or collapse would be recorded as done.
     const [a, b, c, d, e] = olds.map(({ phase, value }) => (phase === 'ready' ? value : undefined));
     const unfiled = olds[3].phase === 'error' || olds[4].phase === 'error';
-    const unread = ['The pins', 'The tags, notes and colours', 'The recent connections'].filter((_, at) => olds[at].phase === 'error').concat(unfiled ? ['The folders'] : []);
+    const unread = ['Pins', 'Tags, notes and colours', 'Recent connections'].filter((_, at) => olds[at].phase === 'error').concat(unfiled ? ['Folders'] : []);
     const plan = listed === undefined || olds.some(({ phase }) => phase === 'loading') ? undefined : planOf(legacy(a, b, c, undefined, unfiled ? undefined : d, unfiled ? undefined : e), listed, { pins: organization.pins, identities: tags.document, recent: log.document, folders: filed.document }, record, unread);
     return record.dismissed || record.done || (plan?.read ?? 0) + (plan?.unread.length ?? 0) > 0 ? { plan, record, blocked, ...writing } : undefined;
   }, [store, identityStore, recentStore, folderStore, organization, snapshot, identitySnapshot, recentSnapshot, folderSnapshot, answered, record, listed, pins, overrides, opened, groups, sections]);

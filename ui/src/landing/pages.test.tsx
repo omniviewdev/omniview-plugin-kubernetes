@@ -2686,7 +2686,7 @@ describe('the import from the previous version', () => {
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
     mount(Home, three(), {}, { extensions: { menu } });
     await settle();
-    expect(screen.getByText('1 pin can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
     expect(overflow()).toEqual(['Create folder…', 'Import from the previous version…']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
     fireEvent.click(within(dialog('Import from the previous version')).getByRole('button', { name: 'Import' }));
@@ -2705,7 +2705,7 @@ describe('the import from the previous version', () => {
     expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Import from the previous version…', 'Reset import record…']]);
     // The header's item opens a sheet that says which document cannot be read; no import is offered over it.
     fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
-    expect(dialog('Import from the previous version')).toHaveTextContent('Your saved import record could not be read, so nothing can be imported now.');
+    expect(dialog('Import from the previous version')).toHaveTextContent('Saved import record could not be read');
     fireEvent.click(within(dialog('Import from the previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     overflow();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));
