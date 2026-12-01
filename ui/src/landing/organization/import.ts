@@ -4,39 +4,86 @@ import { useMemo } from 'react';
 import { connectionName, type Nameable } from '../../connection';
 import { isObject } from '../../kinds/object';
 
+import { addFolders, admit as admitFolders, change as changeFolders, FOLDER_LIMITS, FOLDERS_KEY, memberships, REFUSED as FOLDER_REFUSED, type FoldersV1, type Icon, type Made } from './folders';
 import { admit as admitIdentities, change as changeIdentities, cleaned, fill, holds, IDENTITIES_KEY, IDENTITY_LIMITS, REFUSED as TAGS_REFUSED, type Color, type IdentitiesV1, type Patch } from './identities';
-import { admit, change as changeRecord, dismiss, MIGRATION_KEY, recorded, type MigrationV1 } from './migration';
+import { translated } from './legacyRules';
+import { admit, change as changeRecord, dismiss, EMPTY as NO_RECORD, MIGRATION_KEY, recorded, type MigrationV1 } from './migration';
 import { admit as admitRecent, change as changeRecent, merge, RECENT_KEY, RECENT_LIMITS, type RecentV1 } from './recent';
-import { LIMITS, ORGANIZATION_KEY, pinAll, REFUSED } from './schema';
+import type { Rule } from './rules';
+import { LIMITS, newId, ORGANIZATION_KEY, pinAll, REFUSED } from './schema';
 import { useAnswered, useOrganization, useStored, type Organization } from './store';
 
-// The import from the previous version (`docs/status/LK16-design-k8s.md`): its pins and what it kept of each connection (tags, description as a note, avatar color, last opening), each kind one more list of `Old`, `Plan` and `run`. The previous version names a connection by its kubeconfig CONTEXT NAME,
+// The import from the previous version (`docs/status/LK16-design-k8s.md`): its pins, what it kept of each connection (tags, description as a note, avatar color, last opening) and its folders, each kind one more list of `Old`, `Plan` and `run`. The previous version names a connection by its kubeconfig CONTEXT NAME,
 // never a key here (`<slug>-<10 hex>`, `pkg/connid`): each is looked up, exactly, in the `data.context` of the plugin's own connections and is applied only when ONE has it. The previous keys are only READ (`useImport` keeps their snapshots, never their stores); the record holds old ids and nothing the person wrote.
 
-/** The previous version's keys: the pins, the overrides of each connection (its tags, description and avatar color are all that is taken) and the recent connections. */
+/** The previous version's keys: the pins, the overrides of each connection (its tags, description, avatar color and, for its `name` rules, display name are all that is taken), the recent connections, and the folders (`cluster_groups`) with the collapse and order of their cards of Home (`hub_sections`). */
 export const LEGACY_PINS = 'cluster_favorites';
-const [LEGACY_OVERRIDES, LEGACY_RECENT] = ['cluster_overrides', 'cluster_recent'];
-/** The kinds of a plan, which are the marks of the record, in the order an import writes them. */
-export const MARKS = ['pin', 'tags', 'note', 'color', 'recent'] as const;
-const KEYS = [ORGANIZATION_KEY, MIGRATION_KEY, IDENTITIES_KEY, RECENT_KEY];
+const [LEGACY_OVERRIDES, LEGACY_RECENT, LEGACY_GROUPS, LEGACY_SECTIONS] = ['cluster_overrides', 'cluster_recent', 'cluster_groups', 'hub_sections'];
+/** The kinds of a plan, which are the marks of the record (a folder's, by its old id), in the order an import writes them. */
+export const MARKS = ['pin', 'tags', 'note', 'color', 'recent', 'folder'] as const;
+const KEYS = [ORGANIZATION_KEY, MIGRATION_KEY, IDENTITIES_KEY, RECENT_KEY, FOLDERS_KEY];
 
 /** The old key's value as a list of old ids, each once, in order. What is not stored, not JSON (the store then holds no value), or not a list of text holds none: nothing to import, never an error. */
 export const legacyIds = (value: unknown): readonly string[] => (Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id !== ''))] : []);
 
-/** What the previous version said, as it wrote it: the old ids it pinned and, for each other kind, the old ids it says something of, with what. Nothing is cleaned or limited here. */
+/** What the previous version said, as it wrote it: the old ids it pinned and, for each other kind, the old ids it says something of, with what, and its folders. Nothing is cleaned or limited here. */
 export type Old = {
   readonly pins: readonly string[];
   readonly tags: ReadonlyArray<readonly [string, readonly string[]]>;
   readonly notes: ReadonlyArray<readonly [string, string]>;
   readonly colors: ReadonlyArray<readonly [string, string]>;
   readonly recent: ReadonlyArray<readonly [string, number]>;
+  /** The display names (of old ids that have one): all that the folders' `name` rules are checked against. */
+  readonly names: ReadonlyArray<readonly [string, string]>;
+  readonly folders: readonly OldFolder[];
+};
+
+/** A folder of the previous version (a group of `cluster_groups`): its old id and name, the old ids of its members, its color (a hex) and icon, whether `hub_sections` kept its card collapsed, and its rule set as it was (`rules` none: no rule set; `undefined`: not a list of rules). Its image is never read. */
+export type OldFolder = {
+  readonly id: string;
+  readonly name: string;
+  readonly members: readonly string[];
+  readonly color: string | undefined;
+  readonly icon: string | undefined;
+  readonly collapsed: boolean;
+  readonly logic: unknown;
+  readonly rules: readonly unknown[] | undefined;
 };
 
 /**
- * `Old` from the three previous values as the host holds them: anything, or nothing; never throws. Of an override only its tags (the texts among them), description and avatar color are read, never its name, its avatar image or its metric, node shell and debug settings, in one pass
- * over the entries whatever one embeds. A recent entry says `lastAccessed` when that is a time in milliseconds (from 2015 on, so not seconds taken for them, and not after `now`); `accessCount` is not read.
+ * The folders of `cluster_groups` in the order the previous version's navigator showed them (by the place of `group:<id>` in `hub_sections`, the ones it has none for after those, each in the order of the list), whatever the two values are: never throws. A group with no text for an id or a name is
+ * none, an id counts once, and a card is collapsed when the first section of its group says so.
  */
-export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: number = Date.now()): Old {
+export function legacyFolders(groups: unknown, sections: unknown): readonly OldFolder[] {
+  const cards = new Map<string, readonly [at: number, collapsed: boolean]>();
+  for (const [at, section] of (Array.isArray(sections) ? sections : []).entries()) {
+    if (isObject(section) && typeof section.type === 'string' && section.type.startsWith('group:') && !cards.has(section.type.slice(6))) {
+      cards.set(section.type.slice(6), [at, section.collapsed === true]);
+    }
+  }
+
+  const seen = new Set<string>();
+  const folders = (Array.isArray(groups) ? groups : []).flatMap((group: unknown): OldFolder[] => {
+    if (!isObject(group)) {
+      return [];
+    }
+
+    const { id, name, color, icon, connectionIds, ruleSet } = group;
+    if (typeof id !== 'string' || id === '' || typeof name !== 'string' || seen.has(id)) {
+      return [];
+    }
+
+    seen.add(id);
+    return [{ id, name, members: legacyIds(connectionIds), color: typeof color === 'string' ? color : undefined, icon: typeof icon === 'string' ? icon : undefined, collapsed: cards.get(id)?.[1] === true, logic: isObject(ruleSet) ? ruleSet.logic : undefined, rules: ruleSet === undefined || ruleSet === null ? [] : isObject(ruleSet) && Array.isArray(ruleSet.rules) ? ruleSet.rules : undefined }];
+  });
+  return folders.toSorted((a, b) => (cards.get(a.id)?.[0] ?? Number.MAX_SAFE_INTEGER) - (cards.get(b.id)?.[0] ?? Number.MAX_SAFE_INTEGER));
+}
+
+/**
+ * `Old` from the previous values as the host holds them: anything, or nothing; never throws. Of an override only its display name (for the `name` rules), tags (the texts among them), description and avatar color are read, never its avatar image or its metric, node shell and debug settings, in one pass
+ * over the entries whatever one embeds. A recent entry says `lastAccessed` when that is a time in milliseconds (from 2015 on, so not seconds taken for them, and not after `now`); `accessCount` is not read. The folders come from `groups` and `sections` (`legacyFolders`).
+ */
+export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: number = Date.now(), groups?: unknown, sections?: unknown): Old {
   const rows = (value: unknown) => (isObject(value) ? Object.entries(value).flatMap(([id, row]) => (id !== '' && isObject(row) ? [[id, row] as const] : [])) : []);
   const told = rows(overrides);
   return {
@@ -48,6 +95,8 @@ export function legacy(pins: unknown, overrides: unknown, recent: unknown, now: 
     notes: told.flatMap(([id, { description }]) => (typeof description === 'string' && description !== '' ? [[id, description] as const] : [])),
     colors: told.flatMap(([id, { avatarColor }]) => (typeof avatarColor === 'string' && avatarColor !== '' ? [[id, avatarColor] as const] : [])),
     recent: rows(recent).flatMap(([id, { lastAccessed: at }]) => (typeof at === 'number' && at >= Date.UTC(2015, 0, 1) && at <= now ? [[id, at] as const] : [])),
+    names: told.flatMap(([id, { displayName }]) => (typeof displayName === 'string' && displayName !== '' ? [[id, displayName] as const] : [])),
+    folders: legacyFolders(groups, sections),
   };
 }
 
@@ -90,6 +139,7 @@ export type Plan = {
   readonly note: Part<string>;
   readonly color: Part<Color>;
   readonly recent: Part<number>;
+  readonly folder: Part<Draft>;
   /** Old ids that no connection listed has as its context, and that two or more have (applied to none). */
   readonly none: readonly string[];
   readonly many: readonly string[];
@@ -100,9 +150,60 @@ export type Plan = {
 };
 
 /** What is here now, as the host holds it. */
-export type Held = { readonly pins: readonly string[]; readonly identities: IdentitiesV1; readonly recent: RecentV1 };
+export type Held = { readonly pins: readonly string[]; readonly identities: IdentitiesV1; readonly recent: RecentV1; readonly folders: FoldersV1 };
 
 const part = <V = undefined>(): Part<V> => ({ add: [], kept: [], left: [] });
+
+/** What one old folder becomes here: its members (connection keys), color, icon and collapse, its rules, and why it has none when it has none (`refused`, a sentence). */
+export type Draft = Omit<Made, 'id' | 'name' | 'rules'> & { readonly rules: readonly Rule[]; readonly refused?: string | undefined };
+
+/** The previous version's icons that have a preset here, by the preset: the others of its 25 take the default. */
+const ICON: Readonly<Record<string, Icon>> = { LuFolder: 'folder', LuServer: 'server', LuShield: 'shield', LuGlobe: 'globe', LuWrench: 'wrench', LuTestTube: 'flask-conical', LuBox: 'boxes' };
+
+/**
+ * The folders to bring, whole and in the old order (a folder has no key before it is made: its old id stands for it in the plan); the ones the record holds are done. One whose name a folder here has, without regard to case (an earlier one of this plan too), is KEPT as it is and gets nothing, its members
+ * either. One that does not fit under 32 folders, or whose members would take all the folders past 1,024 connections (counting what is here), is left out with every later one: whole, never cut. A member is the ONE connection its old id names; the others are counted, never named.
+ */
+function planFolders(old: readonly OldFolder[], byContext: ReadonlyMap<string, ReadonlyArray<{ readonly id: string }>>, held: FoldersV1, record: MigrationV1, agree: () => boolean): Part<Draft> {
+  const out = part<Draft>();
+  const names = new Set(held.folders.map(({ name }) => name.toLowerCase()));
+  let [count, total] = [held.folders.length, memberships(held)];
+  let full: string | undefined;
+  for (const { id, name: raw, members, color, icon, collapsed, logic, rules } of old) {
+    const name = cleaned(raw);
+    const one = { id, key: id, name };
+    if (record.marks.get(id)?.includes('folder') === true) {
+      continue;
+    }
+
+    if (name === '' || name.length > FOLDER_LIMITS.name) {
+      out.left.push({ ...one, text: FOLDER_REFUSED.name });
+      continue;
+    }
+
+    if (names.has(name.toLowerCase())) {
+      out.kept.push(one);
+      continue;
+    }
+
+    const found = members.map((member) => byContext.get(member) ?? []);
+    const keys = found.flatMap((matches) => (matches.length === 1 ? [matches[0].id] : []));
+    full ??= count >= FOLDER_LIMITS.folders ? FOLDER_REFUSED.folders : total + keys.length > FOLDER_LIMITS.members ? FOLDER_REFUSED.members : undefined;
+    if (full !== undefined) {
+      out.left.push({ ...one, text: full });
+      continue;
+    }
+
+    [count, total] = [count + 1, total + keys.length];
+    names.add(name.toLowerCase());
+    const items = translated(logic, rules, agree);
+    const lost = ([[found.filter((matches) => matches.length === 0).length, 'not found now'], [found.filter((matches) => matches.length > 1).length, 'in two kubeconfigs']] as const).filter(([n]) => n > 0).map(([n, what]) => `${String(n)} ${what}`);
+    const value: Draft = { members: keys, color: SWATCH[(color ?? '').toUpperCase()]?.[0], icon: icon !== undefined && Object.hasOwn(ICON, icon) ? ICON[icon] : undefined, collapsed: collapsed ? true : undefined, rules: typeof items === 'string' ? [] : items, refused: typeof items === 'string' ? items : undefined };
+    out.add.push({ ...one, value, text: [`${String(keys.length)} ${keys.length === 1 ? 'connection' : 'connections'} by hand`, ...lost].join(', ') });
+  }
+
+  return out;
+}
 
 /** The plan for what the previous version said (`old`), over the connections `listed` now and what `now` holds: what the record holds for an old id and a kind is done, and is nowhere in the plan. What a connection has already wins, field by field. */
 export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id: string }>, now: Held, record: MigrationV1, unread: readonly string[] = []): Plan {
@@ -176,11 +277,17 @@ export function planOf(old: Old, listed: ReadonlyArray<Nameable & { readonly id:
   recent.add.sort((a, b) => b.value - a.value);
   recent.left.push(...recent.add.splice(Math.max(0, RECENT_LIMITS.entries - logged.size)).map((one) => ({ ...one, text: `No place is free among the ${String(RECENT_LIMITS.entries)} recent connections, and yours are kept.` })));
 
-  return { pin, tags, note, color, recent, none: [...none], many: [...many], read: seen.size, unread };
+  // What the `name` rules of the previous version matched was its display name, or else the context: they come across only when every connection is called the same here.
+  const display = new Map(old.names);
+  let agreed: boolean | undefined;
+  const agree = () => (agreed ??= listed.every((connection) => { const context = connection.data?.context; return typeof context === 'string' && (display.get(context) ?? context) === connectionName(connection, listed); }));
+  const folder = planFolders(old.folders, byContext, now.folders, record, agree);
+
+  return { pin, tags, note, color, recent, folder, none: [...none], many: [...many], read: seen.size + old.folders.length, unread };
 }
 
-/** Where a run writes: the pins, the identities, the recent log and the record. */
-export type Targets = { readonly organization: Pick<Organization, 'change'>; readonly identities: PluginData; readonly recent: PluginData; readonly record: PluginData };
+/** Where a run writes: the pins, the identities, the recent log, the folders and the record. */
+export type Targets = { readonly organization: Pick<Organization, 'change'>; readonly identities: PluginData; readonly recent: PluginData; readonly folders: PluginData; readonly record: PluginData };
 
 /** `op` as the engine applies it (to the document the host holds NOW, again on a conflict) that notes in `wrote` how much the application that is written added, by `size`: what was WRITTEN, which a plan made before, or in another window, may say more of. */
 const noting =
@@ -192,39 +299,43 @@ const noting =
   };
 
 /**
- * Brings a plan across, each document whole by compare-and-swap and in this order: the pins, the identities (the tags, notes and colors of all the connections, in one write), the recent connections, and THEN the record of every old id the plan names, once, with the
+ * Brings a plan across, each document whole by compare-and-swap and in this order: the pins, the identities (the tags, notes and colors of all the connections, in one write), the recent connections, the folders (in one write, after the ones there), and THEN the record of every old id the plan names, once, with the
  * mark of each kind (and dated only when every previous key was read). Whatever fails stops the run and says why; else it says what it WROTE, a count for each of `MARKS`. A run again adds nothing twice (each operation skips what is held), and one with nothing new writes nothing.
  */
-export async function run({ organization, identities, recent, record }: Targets, plan: Plan): Promise<string | readonly number[]> {
+export async function run({ organization, identities, recent, folders, record }: Targets, plan: Plan): Promise<string | readonly number[]> {
   const patches = new Map<string, Patch>();
   for (const [field, { add }] of [['tags', plan.tags], ['note', plan.note], ['color', plan.color]] as const) {
     for (const { key, value } of add) { patches.set(key, { ...patches.get(key), [field]: value }); }
   }
 
-  const wrote: number[][] = [[], [], []];
+  const wrote: number[][] = [[], [], [], []];
   const failed =
     (await organization.change(noting(wrote[0], pinAll(plan.pin.add.map(({ key }) => key)), (doc) => [doc.pins.length]))) ??
     (await changeIdentities(identities, noting(wrote[1], fill(patches), (doc) => (['tags', 'note', 'color'] as const).map((field) => [...doc.identities.keys()].filter((key) => holds(doc, key)[field]).length)))) ??
     (await changeRecent(recent, noting(wrote[2], merge(plan.recent.add.map(({ key, value: at }) => ({ key, at }))), (doc) => [doc.entries.length]))) ??
+    (await changeFolders(folders, noting(wrote[3], addFolders(plan.folder.add.map(({ name, value }) => ({ ...value, id: newId(), name }))), (doc) => [doc.folders.length]))) ??
     (await changeRecord(record, recorded(MARKS.map((mark) => [mark, [...plan[mark].add, ...plan[mark].kept].map(({ id }) => id)] as const), plan.unread.length === 0 ? Date.now() : undefined)));
   return failed ?? wrote.flat();
 }
 
 export type Importing = {
-  /** What an import would do now: not known while a previous key or the list of connections has not been read. */
+  /** What an import would do now: not known while a previous key or the list of connections has not been read, and none while a document it writes cannot be read (`blocked`). */
   readonly plan: Plan | undefined;
   readonly record: MigrationV1;
+  /** The documents that cannot be read (a later version, another shape, or a read that failed), by the words of the sheet: while there is one, nothing is imported. */
+  readonly blocked: readonly string[];
   readonly dismiss: () => Promise<string | undefined>;
   readonly run: (plan: Plan) => Promise<string | readonly number[]>;
 };
 
-/** The import as a page has it, where its header item is to be offered (a previous key holds something or could not be read, or the person decided, or an import was done) and the pins, the identities, the recent connections and the record have answered and can be written (not a later version, another shape, or a read that failed). */
+/** The import as a page has it, where its header item is to be offered (a previous key holds something or could not be read, or the person decided, or an import was done, or a document it writes cannot be read) and the pins, the identities, the recent connections, the folders and the record have answered. */
 export function useImport(plugin: string, reviewing: boolean): Importing | undefined {
   const { connections } = useConnections({ plugin });
   const organization = useOrganization(plugin);
   const { store, snapshot } = useStored(plugin, MIGRATION_KEY);
   const { store: identityStore, snapshot: identitySnapshot } = useStored(plugin, IDENTITIES_KEY);
   const { store: recentStore, snapshot: recentSnapshot } = useStored(plugin, RECENT_KEY);
+  const { store: folderStore, snapshot: folderSnapshot } = useStored(plugin, FOLDERS_KEY);
   const answered = useAnswered(plugin, KEYS);
   const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
   const record = admitted.kind === 'ready' ? admitted.document : undefined;
@@ -234,18 +345,28 @@ export function useImport(plugin: string, reviewing: boolean): Importing | undef
   const { snapshot: pins } = useStored(plugin, LEGACY_PINS, reading);
   const { snapshot: overrides } = useStored(plugin, LEGACY_OVERRIDES, reading);
   const { snapshot: opened } = useStored(plugin, LEGACY_RECENT, reading);
+  const { snapshot: groups } = useStored(plugin, LEGACY_GROUPS, reading);
+  const { snapshot: sections } = useStored(plugin, LEGACY_SECTIONS, reading);
   const listed = connections.data;
   return useMemo(() => {
-    const [tags, log] = [admitIdentities(identitySnapshot.value), admitRecent(recentSnapshot.value)];
-    if (store === undefined || identityStore === undefined || recentStore === undefined || organization === undefined || organization.sentence !== undefined || tags.kind !== 'ready' || log.kind !== 'ready' || record === undefined || !answered || [snapshot, identitySnapshot, recentSnapshot].some(({ phase }) => phase === 'error')) {
+    const [tags, log, filed] = [admitIdentities(identitySnapshot.value), admitRecent(recentSnapshot.value), admitFolders(folderSnapshot.value)];
+    if (store === undefined || identityStore === undefined || recentStore === undefined || folderStore === undefined || organization === undefined || !answered) {
       return undefined;
     }
 
-    const olds = [pins, overrides, opened];
-    // A key that could not be read says nothing (its snapshot may still hold what an earlier read gave), and the sheet says so.
-    const [a, b, c] = olds.map(({ phase, value }) => (phase === 'ready' ? value : undefined));
-    const unread = ['The pins', 'The tags, notes and colours', 'The recent connections'].filter((_, at) => olds[at].phase === 'error');
-    const plan = listed === undefined || olds.some(({ phase }) => phase === 'loading') ? undefined : planOf(legacy(a, b, c), listed, { pins: organization.pins, identities: tags.document, recent: log.document }, record, unread);
-    return record.dismissed || record.done || (plan?.read ?? 0) + (plan?.unread.length ?? 0) > 0 ? { plan, record, dismiss: () => changeRecord(store, dismiss), run: (made: Plan) => run({ organization, identities: identityStore, recent: recentStore, record: store }, made) } : undefined;
-  }, [store, identityStore, recentStore, organization, snapshot, identitySnapshot, recentSnapshot, answered, record, listed, pins, overrides, opened]);
+    const writing = { dismiss: () => changeRecord(store, dismiss), run: (made: Plan) => run({ organization, identities: identityStore, recent: recentStore, folders: folderStore, record: store }, made) };
+    // What cannot be read, for whatever reason, blocks the whole import (there is no half import), and the sheet names it.
+    const blocked = ([['pins', organization.sentence === undefined], ['tags and notes', tags.kind === 'ready' && identitySnapshot.phase !== 'error'], ['recent connections', log.kind === 'ready' && recentSnapshot.phase !== 'error'], ['folders', filed.kind === 'ready' && folderSnapshot.phase !== 'error'], ['import record', record !== undefined && snapshot.phase !== 'error']] as const).flatMap(([what, fine]) => (fine ? [] : [what]));
+    if (blocked.length > 0 || tags.kind !== 'ready' || log.kind !== 'ready' || filed.kind !== 'ready' || record === undefined) {
+      return { plan: undefined, record: record ?? NO_RECORD, blocked, ...writing };
+    }
+
+    const olds = [pins, overrides, opened, groups, sections];
+    // A key that could not be read says nothing (its snapshot may still hold what an earlier read gave), and the sheet says so. The folders need both of theirs: one brought without its order or collapse would be recorded as done.
+    const [a, b, c, d, e] = olds.map(({ phase, value }) => (phase === 'ready' ? value : undefined));
+    const unfiled = olds[3].phase === 'error' || olds[4].phase === 'error';
+    const unread = ['The pins', 'The tags, notes and colours', 'The recent connections'].filter((_, at) => olds[at].phase === 'error').concat(unfiled ? ['The folders'] : []);
+    const plan = listed === undefined || olds.some(({ phase }) => phase === 'loading') ? undefined : planOf(legacy(a, b, c, undefined, unfiled ? undefined : d, unfiled ? undefined : e), listed, { pins: organization.pins, identities: tags.document, recent: log.document, folders: filed.document }, record, unread);
+    return record.dismissed || record.done || (plan?.read ?? 0) + (plan?.unread.length ?? 0) > 0 ? { plan, record, blocked, ...writing } : undefined;
+  }, [store, identityStore, recentStore, folderStore, organization, snapshot, identitySnapshot, recentSnapshot, folderSnapshot, answered, record, listed, pins, overrides, opened, groups, sections]);
 }

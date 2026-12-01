@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { isObject } from '../../kinds/object';
 
 import { cleaned, isColor, type Color } from './identities';
-import { itemsOf, keyOf, ruleOf } from './rules';
+import { itemsOf, keyOf, ruleOf, type Rule } from './rules';
 import { movedPast, readDocument, writable, type Way } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
@@ -184,8 +184,32 @@ export const moveFolder =
     return stored === undefined ? current : make(current.carried, stored);
   };
 
+/** A whole folder an import makes: its members, look and rules (`rules` are its items; none: it has no `rules`). */
+export type Made = { readonly id: string; readonly name: string; readonly members: readonly string[]; readonly color?: Color | undefined; readonly icon?: Icon | undefined; readonly collapsed?: true | undefined; readonly rules?: readonly Rule[] | undefined };
+
+/** Adds whole folders after the ones there, in this order and in one write. One whose name another folder has, without regard to case, is not added and adds nothing to that folder. Nothing to add: `current` itself. */
+export const addFolders =
+  (made: readonly Made[]): Operation =>
+  (current) => {
+    const names = new Set(current.folders.map(({ name }) => name.toLowerCase()));
+    const fresh: Made[] = [];
+    for (const folder of made) {
+      if (!names.has(folder.name.toLowerCase())) {
+        names.add(folder.name.toLowerCase());
+        fresh.push(folder);
+      }
+    }
+
+    if (fresh.length === 0) {
+      return current;
+    }
+
+    const items = fresh.map(({ id, name, members, color, icon, collapsed, rules = [] }) => ({ id, name, members: [...new Set(members)], ...(color && { color }), ...(icon && { icon }), ...(collapsed && { collapsed }), ...(rules.length > 0 && { rules: { mode: 'all', items: rules } }) }));
+    return fresh.some(({ members }) => !members.every(writable)) ? REFUSED.key : make(current.carried, [...current.stored, ...items]);
+  };
+
 /** Every operation: `folders.test.ts` makes each over a document full of what the build does not know, and fails when one is added here and not there. */
-export const operations = { createFolder, setMember, editFolder, deleteFolder, moveFolder } as const;
+export const operations = { createFolder, setMember, editFolder, deleteFolder, moveFolder, addFolders } as const;
 
 export const memberships = ({ folders }: FoldersV1): number => folders.reduce((sum, folder) => sum + folder.members.size, 0);
 
