@@ -92,3 +92,21 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* A cell of several items: the first clips on its own, so that the count of the others (muted) stays in view. */
+.many {
+  display: flex;
+  gap: var(--ov-spacing-4);
+  min-width: 0;
+}
+
+.many > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rest {
+  flex: none;
+  color: var(--ov-fg-muted);
+}
