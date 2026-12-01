@@ -8,6 +8,7 @@ import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
 import { hueOf } from '../landing/hue';
+import * as model from '../landing/model';
 import { diskOf } from '../landing/organization/testing';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
@@ -31,6 +32,10 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
         : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : key === 'folders.v1' ? saved.folders : saved.data);
     },
   };
+});
+vi.mock('../landing/model', async (importActual) => {
+  const actual = await importActual<typeof model>();
+  return { ...actual, rowsOf: vi.fn(actual.rowsOf) };
 });
 
 const GROUPS = SIDEBAR_GROUPS.map((group) => group.id);
@@ -452,6 +457,17 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(await counts({ ...tags.window(), subscribe: () => () => undefined })).toEqual([['has', 0], ['lacks', 0]]);
     expect(await counts(diskOf({ version: 2, entries: {} }).window())).toEqual([['has', 0], ['lacks', 0]]);
     expect(await counts(tags.window())).toEqual([['has', 1], ['lacks', 1]]);
+  });
+
+  it('makes the rows once for the connections and what the person did, not at each state of the page', async () => {
+    const host = hostOf(viewOf(...MIX));
+    const { rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    vi.mocked(model.rowsOf).mockClear();
+    rerender(context([], undefined, 'kubernetes', 'connections', { state: 'connected' }, host.connections));
+    expect(model.rowsOf).not.toHaveBeenCalled();
   });
 
   it('reads what the person pinned, filed, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {

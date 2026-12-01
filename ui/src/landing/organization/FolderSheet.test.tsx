@@ -223,11 +223,13 @@ describe('the rules', () => {
     expect(within(sheet()).getByRole('button', { name: /^Matching preview/ })).toHaveTextContent('2 matches · 1 not known');
     pick('Rule 1 operator', 'not-equals');
     expect(list('Matching connections')).toEqual(['bravoManual + automatic']);
+    expect(list('Connections not known')).toEqual(['charlieNot known']);
     // Another field starts again from Equals and the first value its connections state.
     pick('Rule 1 field', 'region');
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 operator' })).toHaveValue('equals');
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('europe-west1');
     pick('Rule 1 operator', 'not-equals');
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('europe-west1');
     expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     fireEvent.click(save());
     await settle();
@@ -246,12 +248,12 @@ describe('the rules', () => {
   });
 
   it('offers a closed choice for Status with the two operators that suit it, and the tags the connections have for Tag', async () => {
-    const tagged = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected')], [], undefined, new Map([['alpha', { tags: ['prod', 'eu'], note: undefined, color: undefined }]]));
+    const tagged = rowsOf([connectionOf('alpha', 'disconnected'), connectionOf('bravo', 'disconnected')], [], undefined, new Map([['alpha', { tags: ['prod', 'eu'], note: undefined, color: undefined }]]));
     await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, tagged);
     fireEvent.click(add());
     pick('Rule 1 field', 'status');
     expect([choices('Rule 1 operator'), choices('Rule 1 value')]).toEqual([['Equals', 'Does not equal'], ['Choose a value', 'connected', 'not connected']]);
-    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
+    expect(list('Matching connections')).toEqual(['bravoManual']);
     pick('Rule 1 field', 'tag');
     expect(choices('Rule 1 value')).toEqual(['Choose a value', 'eu', 'prod']);
   });
@@ -293,14 +295,15 @@ describe('the rules', () => {
       cleanup();
       await open(stored);
       expect(says(REFUSED.locked)).toBe(true);
+      expect(list('Connections not known')).toHaveLength(2);
       expect(add()).toHaveAccessibleDescription(REFUSED.locked);
     }
   });
 
   it('says when the rules still include a connection the draft takes out by hand, in the singular and the plural', async () => {
-    await open({ version: 1, folders: [{ ...ruled({ field: 'region', op: 'not-equals', value: 'nowhere' }), members: ['alpha', 'bravo'] }, PAYMENTS] }, () => undefined, LABELLED);
+    await open({ version: 1, folders: [{ ...ruled({ field: 'region', op: 'not-equals', value: 'nowhere' }), members: ['alpha', 'bravo'] }, PAYMENTS] }, () => undefined, [...LABELLED, ...rowsOf([connectionOf('delta', 'disconnected', { labels: { 'cloud.region': 'ap-1' } })])]);
     const still = ['Automatic rules still include this connection.', 'Automatic rules still include these connections.'] as const;
-    expect(list('Matching connections')).toEqual(['alphaManual + automatic', 'bravoManual + automatic']);
+    expect(list('Matching connections')).toEqual(['alphaManual + automatic', 'bravoManual + automatic', 'deltaAutomatic']);
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'alpha' }));
     expect(still.map(says)).toEqual([true, false]);
@@ -309,13 +312,9 @@ describe('the rules', () => {
   });
 
   it('draws at most 256 connections in each list of the preview and says how many more there are', async () => {
-    const many = rowsOf(Array.from({ length: 300 }, (_, index) => connectionOf(`k${String(index).padStart(3, '0')}`, 'disconnected')));
-    for (const [item, shown] of [[{ field: 'status', op: 'equals', value: 'not connected' }, 'Matching connections'], [EKS, 'Connections not known']] as const) {
-      cleanup();
-      await open({ version: 1, folders: [{ ...ruled(item), members: [] }, PAYMENTS] }, () => undefined, many);
-      expect(list(shown)).toHaveLength(256);
-      expect(says('and 44 more')).toBe(true);
-    }
+    const many = rowsOf(Array.from({ length: 600 }, (_, index) => connectionOf(`k${String(index).padStart(3, '0')}`, 'disconnected')));
+    await open({ version: 1, folders: [{ ...ruled(EKS), members: many.slice(0, 300).map((row) => row.key) }, PAYMENTS] }, () => undefined, many);
+    expect([list('Matching connections').length, list('Connections not known').length, within(sheet()).getAllByText('and 44 more').length]).toEqual([256, 256, 2]);
   });
 
   it('turns its rules read-only with the rest of the sheet when what is stored turns unreadable while it is open', async () => {

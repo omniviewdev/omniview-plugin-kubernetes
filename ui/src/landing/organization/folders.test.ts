@@ -140,7 +140,7 @@ describe('the operations', () => {
     const rules = (patch: Patch['rules'], from = start) => (documentOf(made(editFolder('f1', { rules: patch }), from)).folders as Array<{ rules?: unknown }>)[0]?.rules;
     const kept = (items: unknown[]) => ({ mode: 'all', items, note: 'kept' });
     expect(rules({ add: [gke, gke, eks] })).toEqual(kept([eks, later, odd, gke]));
-    expect(rules({ remove: [eks], add: [gke] })).toEqual(kept([later, odd, gke]));
+    expect(rules({ remove: [{ ...eks }], add: [gke] })).toEqual(kept([later, odd, gke]));
     // What another window put in meanwhile stays when a change made on the rules this one saw is applied after it.
     const eu = { field: 'region', op: 'contains', value: 'eu-' };
     expect(rules({ remove: [eks], add: [gke] }, made(editFolder('f1', { rules: { add: [eu] } }), start))).toEqual(kept([later, odd, eu, gke]));
@@ -155,6 +155,7 @@ describe('the operations', () => {
     const ok = { field: 'region', op: 'not-equals', value: 'x'.repeat(FOLDER_LIMITS.value) };
     const first = made(editFolder('f1', { rules: { add: [ok] } }), start);
     expect([first.folders[0]?.rules, (documentOf(first).folders as Array<{ rules?: unknown }>)[0]?.rules]).toEqual([[ok], { mode: 'all', items: [ok] }]);
+    expect(editFolder('f1', { rules: {} })(start)).toBe(start);
     for (const bad of [{ ...ok, field: 'label.team' }, { ...ok, op: 'regex' }, { ...ok, value: '' }, { ...ok, value: 'x'.repeat(FOLDER_LIMITS.value + 1) }, { ...ok, field: 'status' }, { field: 'status', op: 'contains', value: 'connected' }, { ...ok, caseSensitive: true }, { field: 'region', op: 'equals' }, 'rule']) {
       expect(editFolder('f1', { rules: { add: [bad] } })(start)).toBe(REFUSED.rule);
     }
