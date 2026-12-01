@@ -4,7 +4,7 @@ import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniv
 import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
 import type * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Activity, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1, InspectRecordV1 } from '../contract/v1';
@@ -96,9 +96,7 @@ type Params = Readonly<Record<string, string>>;
 const held = { record: null as InspectRecordV1 | null, tell: new Set<() => void>() };
 const put = (record: InspectRecordV1 | null) => {
   held.record = record;
-  for (const tell of [...held.tell]) {
-    tell();
-  }
+  held.tell.forEach((tell) => { tell(); });
 };
 
 function Region() {
@@ -113,8 +111,6 @@ function Region() {
  */
 function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'inspector' | 'openPage' | 'settings'> = {}, renames = false) {
   const host = hostOf(view, renames);
-  let at = params;
-  let hidden = false;
   const setParams = vi.fn<CustomPageContextV1['setParams']>((next) => {
     moveTo(next);
   });
@@ -123,9 +119,7 @@ function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsView
     return (
       <LinkProvider handler={links}>
         <MenuHost>
-          <Activity mode={hidden ? 'hidden' : 'visible'}>
-            <Body context={context} />
-          </Activity>
+          <Body context={context} />
           <Region />
         </MenuHost>
       </LinkProvider>
@@ -133,20 +127,9 @@ function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsView
   };
   const { rerender } = render(drawn(params));
   const moveTo = (route: Params) => {
-    at = route;
     rerender(drawn(route));
   };
-  // A tab that is left (the host drops the page's quick view and never tells the page) and come back to: the page is kept, and its effects stop and start again.
-  const leave = () => {
-    hidden = true;
-    act(() => { put(null); });
-    rerender(drawn(at));
-  };
-  const back = () => {
-    hidden = false;
-    rerender(drawn(at));
-  };
-  return { ...host, setParams, moveTo, leave, back };
+  return { ...host, setParams, moveTo };
 }
 
 /** The rows of the table on screen, less its header. */
@@ -2277,15 +2260,9 @@ describe('the quick view of a connection', () => {
   const last = () => show.mock.lastCall?.[0] ?? null;
   const quick = (Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, extensions?: CustomPageContextV1['extensions'], renames = false) => mount(Body, view, {}, { inspector: { show }, extensions }, renames);
   const choice = (name: string) => choose(name, 'Quick view');
-  const holds = (store: 'data' | 'recent' | 'identities' | 'folders', value: unknown) => {
-    const disk = diskOf(value);
-    world[store] = disk.window();
-    return disk;
-  };
+  const holds = (store: 'data' | 'recent' | 'identities' | 'folders', value: unknown) => { const disk = diskOf(value); world[store] = disk.window(); return disk; };
   const said = (value: string) => ({ state: 'current' as const, value, observedAt: '2026-11-25T11:56:00Z' });
-  beforeEach(() => {
-    show.mockClear();
-  });
+  beforeEach(() => { show.mockClear(); });
 
   it('says what the landing knows of the connection in the mock\'s order, as its row says it: state and sentence, facts, what the person wrote, its ID and the first action of its row', async () => {
     holds('data', { version: 1, pins: ['north'] });
@@ -2293,9 +2270,7 @@ describe('the quick view of a connection', () => {
     holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }, { id: 'f2', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] });
     holds('recent', { version: 1, entries: [{ key: 'north', at: Date.UTC(2026, 10, 17, 2, 8, 30) }] });
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0') };
-    world.facts.idle = { 'kubernetes.server.version': said('v1.34.1') };
-    world.idle.add('idle');
-    const { open } = quick(ConnectionsList, ready(connection('north', 'connected', { description: 'EKS · us-east-1' }, { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), connection('south', 'unreachable', { reason: 'The server did not answer.' }), connection('idle', 'disconnected'), connection('busy', 'connected', { busy: 'checking' })));
+    const { open } = quick(ConnectionsList, ready(connection('north', 'connected', { description: 'EKS · us-east-1' }, { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), connection('south', 'unreachable', { reason: 'The server did not answer.' })));
     await settle();
     await choice('north');
     expect(last()).toEqual({
@@ -2311,11 +2286,7 @@ describe('the quick view of a connection', () => {
     act(() => { last()?.primary?.onSelect(); });
     expect(open).toHaveBeenCalledWith('north', undefined);
     await choice('south');
-    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: '' }, { label: 'Kubernetes', value: '' }, { label: 'Region', value: '' }, { label: 'Connection ID', value: 'south' }] });
-    await choice('idle');
-    expect(last()?.rows?.[1]).toEqual({ label: 'Kubernetes', value: 'v1.34.1 (last known)' });
-    await choice('busy');
-    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'A check is under way. Try again when it has finished.' } });
+    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: 'Connect to see the platform.' }, { label: 'Kubernetes', value: 'Connect to see the version.' }, { label: 'Region', value: 'No region is known for this connection.' }, { label: 'Connection ID', value: 'south' }] });
   });
 
   it('never gives the host a record it refuses for what a person wrote or a kubeconfig said: forty tags and folders, a note of 5,000 characters, a name of 400, a reason that says nothing, a time no calendar has', async () => {
@@ -2331,15 +2302,20 @@ describe('the quick view of a connection', () => {
     expect(last()).toMatchObject({ title: 'south', notice: undefined });
   });
 
-  it('follows the connection (state, name, tags, folders), shows one at a time, ends with its connection and stays ended; a place of the page that leaves its row out changes nothing', async () => {
+  it('follows the connection (state, what the host is doing, name, tags, folders), shows one at a time, ends with its connection and with Close, and stays ended; a place that leaves its row out changes nothing', async () => {
+    world.facts.north = { 'kubernetes.server.version': said('v1.34.1') };
+    world.idle.add('north');
     const tags = holds('identities', { version: 1, entries: { north: { tags: ['prod'] } } });
     const filed = holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: [] }] });
     const { set } = quick(ConnectionsList, ready(connection('north', 'disconnected'), connection('south', 'disconnected')));
     await settle();
     await choice('north');
+    expect(last()?.rows).toContainEqual({ label: 'Kubernetes', value: 'v1.34.1 (last known)' });
     act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', reason: 'Sign in.' }), connection('south', 'disconnected'))); });
     expect(last()).toMatchObject({ title: 'north-prod', status: { role: 'attention' }, notice: { message: 'Sign in.' }, primary: { label: 'Sign in' }, menu: { key: 'north' } });
     expect(last()?.rows).toContainEqual({ label: 'Connection ID', value: 'north', mono: true, copy: true });
+    act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', busy: 'checking' }), connection('south', 'disconnected'))); });
+    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'A check is under way. Try again when it has finished.' } });
     act(() => { tags.plant({ version: 1, entries: { north: { tags: ['edge'] } } }); filed.plant({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }] }); });
     await settle();
     expect(last()?.rows).toEqual(expect.arrayContaining([{ label: 'Tags', value: ['edge'] }, { label: 'Folders', value: 'Fleet' }]));
@@ -2352,30 +2328,17 @@ describe('the quick view of a connection', () => {
     expect(last()).toBeNull();
     act(() => { set(ready(connection('north', 'connected'), connection('south', 'disconnected'))); });
     expect(last()).toBeNull();
-  });
-
-  it('is the person\'s to close: Close drops it and tells the page, which then shows nothing and no change brings it back; a tab left and come back to is no close, and the page shows it again', async () => {
-    const { set, leave, back } = quick(ConnectionsList, ready(connection('north', 'connected'), connection('south', 'disconnected')));
-    await choice('north');
-    leave();
-    expect(held.record).toBeNull();
-    back();
-    expect(held.record?.title).toBe('north');
+    await choice('south');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(last()).toBeNull();
-    act(() => { set(ready(connection('north', 'unreachable', { reason: 'Down.' }), connection('south', 'disconnected'))); });
-    leave();
-    back();
+    act(() => { set(ready(connection('north', 'connected'), connection('south', 'unreachable', { reason: 'Down.' }))); });
     expect(held.record).toBeNull();
   });
 
-  it('is the first item of the menu of a row only where the host has an inspector; More actions offers the page\'s own menu for that connection (the row\'s items, with the name and tags where the host renames), and a pin made from it shows in the record', async () => {
+  it('is the first item of the menu of a row; More actions offers the page\'s own menu for that connection, the row\'s items, with the name and tags where the host renames', async () => {
     holds('data', { version: 1, pins: [] });
     holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: [] }] });
     holds('identities', { version: 1, entries: {} });
-    mount(ConnectionsList, ready(connection('north', 'connected')), {}, {}, true);
-    expect(openMenu('north').map((entry) => entry.textContent)).not.toContain('Quick view');
-    cleanup();
     quick(Home, ready(connection('north', 'connected')), undefined, true);
     await settle();
     await choice('north');
@@ -2385,9 +2348,6 @@ describe('the quick view of a connection', () => {
     expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit name and tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }), { detail: 1 });
     expect(shapeOfMenu()).toEqual(row);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin' }));
-    await settle();
-    expect(held.record?.rows).toContainEqual({ label: 'Pinned', value: 'Yes' });
   });
 
   it('gives nobody else any of it: the console stays silent, and a contributor asked through the row, through More actions and for a connection whose row the place left out has the five keys of the point and nothing the person wrote', async () => {

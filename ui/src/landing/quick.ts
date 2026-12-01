@@ -11,10 +11,10 @@ import type { Folder } from './organization/folders';
 // The quick view of a connection (the mock's drawer, `inspectRecord` in k8s-connections.js): a record the page gives the host (`context.inspector`, LH4c), which draws it in the window's right region. It says what the landing knows of the connection, from the row's own
 // derivations (`facts.ts`, `primaryOf`), and its More actions is the page's one menu for the connection (`useConnectionActions`), contributors' items included, so there is no second list of actions. The record goes to the host alone: nothing here is logged or given to a contributor.
 
-/** The cluster's facts as the record says them: text, with the last known value marked as such; empty for a fact that is not known or is on its way, which the panel draws as its dash. */
+/** The cluster's facts as the record says them: text, with the last known value marked as such; a fact that is not known says why, in the words of its row's tip; one on its way is empty, which the panel draws as its dash. */
 type Facts = { readonly platform: string; readonly version: string; readonly region: string };
 
-const said = (shown: Shown): string => (shown.kind !== 'text' ? '' : shown.last === true ? `${shown.text} (last known)` : shown.text);
+const said = (shown: Shown): string => (shown.kind === 'text' ? (shown.last === true ? `${shown.text} (last known)` : shown.text) : shown.kind === 'missing' ? shown.reason : '');
 
 /** The host refuses a record whose list value holds more items than this. */
 const ITEMS = 16;
