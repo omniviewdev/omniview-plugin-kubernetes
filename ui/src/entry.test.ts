@@ -37,21 +37,23 @@ describe('the contribution', () => {
     expect(contributionV1.rail).toBe(true);
   });
 
-  it('declares the namespace dimension a person narrows a connection by, in the words of the lane, so that the host draws the control and keeps the choice (SC1)', () => {
-    expect(contributionV1.scopes).toEqual([
-      {
-        dimension: 'namespace',
-        label: 'Namespaces',
-        icon: 'folder-tree',
-        words: { all: 'All namespaces', other: 'namespaces', search: 'Search namespaces', empty: 'No namespaces' },
-      },
-    ]);
-  });
+  // The host refuses a bundle whose dimension it cannot draw, and a bundle that is refused is not drawn at all: a word that grows past a limit takes the plugin with it (SC1: the words are the face's text and the picker's title, field and empty
+  // state, which have a fixed room). At most two dimensions; the name 64 characters, `label`, `search` and `empty` 40, `all` 24 (it is the face's text) and `other` 20.
+  it('declares dimensions the host admits: at most two, each with a glyph the kit has and words within the limits of the host', () => {
+    const limits = { dimension: 64, label: 40, all: 24, other: 20, search: 40, empty: 40 } as const;
 
-  it('declares a glyph the kit has, and no more dimensions than the host takes', () => {
+    expect(contributionV1.scopes.length).toBeGreaterThan(0);
     expect(contributionV1.scopes.length).toBeLessThanOrEqual(2);
-    for (const dimension of contributionV1.scopes) {
-      expect(isIconName(dimension.icon)).toBe(true);
+    for (const { dimension, label, icon, words } of contributionV1.scopes) {
+      expect(isIconName(icon)).toBe(true);
+      expect(dimension.length).toBeGreaterThan(0);
+      expect(dimension.length).toBeLessThanOrEqual(limits.dimension);
+      expect(label.length).toBeGreaterThan(0);
+      expect(label.length).toBeLessThanOrEqual(limits.label);
+      for (const word of ['all', 'other', 'search', 'empty'] as const) {
+        expect(words[word].length, word).toBeGreaterThan(0);
+        expect(words[word].length, word).toBeLessThanOrEqual(limits[word]);
+      }
     }
   });
 

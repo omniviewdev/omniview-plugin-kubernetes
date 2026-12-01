@@ -6,9 +6,9 @@ import {
   ALL_NAMESPACES,
   isNamespaced,
   MAX_NAMESPACE_READS,
-  NAMESPACE_SCOPE,
   namespaceScopeOf,
   namespacesOf,
+  narrowPlan,
   readPlan,
   scopeConstraint,
   scopeFaceText,
@@ -109,17 +109,6 @@ const choice = (...values: readonly string[]): readonly ScopeSelectionV1[] => [{
 /** A choice of this many namespaces, named so that the order of their names is not the order they are given in. */
 const many = (count: number): readonly string[] => Array.from({ length: count }, (_, index) => `ns-${String(count - index).padStart(2, '0')}`);
 
-describe('NAMESPACE_SCOPE: what the plugin declares of the dimension it is narrowed by', () => {
-  it('is the namespace dimension of the Kubernetes types, in the words of the lane', () => {
-    expect(NAMESPACE_SCOPE).toEqual({
-      dimension: 'namespace',
-      label: 'Namespaces',
-      icon: 'folder-tree',
-      words: { all: 'All namespaces', other: 'namespaces', search: 'Search namespaces', empty: 'No namespaces' },
-    });
-  });
-});
-
 describe('namespaceScopeOf: what the host says is chosen, read as the scope this plugin reads', () => {
   it('is every namespace when the host says nothing: a host that predates the choice, or a route that names no connection', () => {
     expect(namespaceScopeOf(undefined)).toBe(ALL_NAMESPACES);
@@ -195,9 +184,7 @@ describe('readPlan: how a kind is read in a scope', () => {
     }
   });
 
-  it('reads one source for each namespace up to the cap, which is eight: more sources are more informers and more probes before the first rows', () => {
-    expect(MAX_NAMESPACE_READS).toBe(8);
-
+  it('hands the namespaces to the backend up to the cap, as one source that follows them: more sources are more informers and more probes before the first rows', () => {
     const atTheCap = readPlan(oneOf(...many(MAX_NAMESPACE_READS)), true);
 
     expect(atTheCap.constraint).toEqual([{ dimension: 'namespace', match: 'oneOf', values: [...many(MAX_NAMESPACE_READS)].sort() }]);
@@ -215,6 +202,21 @@ describe('readPlan: how a kind is read in a scope', () => {
 
   it('is the same plan for the same scope however it was made: a hook that holds a plan by the scope\'s key holds one value', () => {
     expect(readPlan(scopeOfKey(scopeKey(oneOf('b', 'a'))), true)).toEqual(readPlan(oneOf('a', 'b'), true));
+  });
+});
+
+describe('narrowPlan: a choice above the cap, read as the namespaces chosen', () => {
+  const names = many(MAX_NAMESPACE_READS + 1);
+
+  it('hands the backend every namespace chosen, sorted and each once, however many there are, and keeps every row it answers', () => {
+    const plan = narrowPlan(oneOf(...names, ...names));
+
+    expect(plan.constraint).toEqual([{ dimension: 'namespace', match: 'oneOf', values: [...names].sort() }]);
+    expect(plan.keep).toBeUndefined();
+  });
+
+  it('says the namespaces chosen as what it reads, so that the words of a refusal name them and not every namespace', () => {
+    expect(scopeText(narrowPlan(oneOf('b', 'a')).read)).toBe('the namespaces a and b');
   });
 });
 

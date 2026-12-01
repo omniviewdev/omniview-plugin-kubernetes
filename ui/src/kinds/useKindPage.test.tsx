@@ -1024,7 +1024,7 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
       expect([...getOpenCounts().entries()]).toEqual([[openKey('kubernetes', 'kind-a', 'k8s:/nodes'), 4]]);
     });
 
-    it('is said for the choice above the cap too, and is the count of the rows the page keeps', () => {
+    it('is said under the key of the choice above the cap too, with the number of rows the data layer hands over', () => {
       const above = named(MAX_NAMESPACE_READS + 1);
       usePods.mockReturnValue(view({ rows: someRows(5), loaded: 5, complete: true }));
 

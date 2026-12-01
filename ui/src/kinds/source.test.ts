@@ -164,6 +164,30 @@ describe('kindListSource: a list the user may not read', () => {
     expect(state).not.toHaveProperty('retry');
   });
 
+  // What the words of a refusal name is what the view says it read (`KindView.read`): the namespaces chosen, the namespaces a page fell back to when it was refused every namespace, or every namespace while the page reads them all to keep the rows of a few.
+  // The page that read them knows; the words do not work it out again from what was chosen.
+  describe('the namespaces the view says it read', () => {
+    const refusedReading = (read: NamespaceScope, over: Partial<PodsView> = {}) => kindListSource(view({ state: { kind: 'denied' }, read, ...over }), 'Pods').state;
+
+    it('names them, sorted', () => {
+      expect(refusedReading({ kind: 'oneOf', namespaces: ['dev', 'checkout'] })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces checkout and dev.' });
+    });
+
+    it('names all nine of the namespaces a page fell back to, and not every namespace: that is the read that was refused now', () => {
+      const nine = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => String.fromCharCode(97 + index));
+
+      expect(refusedReading({ kind: 'oneOf', namespaces: nine })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces a, b, c, d, e, f, g, h and i.' });
+    });
+
+    it('says every namespace when that is what the view read', () => {
+      expect(refusedReading(ALL_NAMESPACES)).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
+    });
+
+    it('says this cluster for a kind that lives in no namespace, whatever the view says it read', () => {
+      expect(refusedReading({ kind: 'oneOf', namespaces: ['dev'] }, { namespaced: false })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in this cluster.' });
+    });
+  });
+
   it('does not take Retry from the other failures: a cluster that did not answer is still asked again', () => {
     const retry = vi.fn(async () => undefined);
     const state = podsListSource(view({ state: { kind: 'unreachable' }, retry })).state;

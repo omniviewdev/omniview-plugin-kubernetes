@@ -721,4 +721,25 @@ describe('the namespaces the list is read in', () => {
     expect(pages[0]).toEqual({ pluginID: 'kubernetes', request, collection: false });
     expect(request.request.pageSize).toBe(256);
   });
+
+  // What the page says it read (`KindView.read`) is what the words of a refusal name: the namespaces chosen up to the cap, and every namespace when none is chosen, when the page reads them all to keep the rows of a few, and for a kind that lives in none.
+  it.each<[string, NamespaceScope | undefined, NamespaceScope]>([
+    ['none is chosen', undefined, ALL_NAMESPACES],
+    ['every namespace is chosen', ALL_NAMESPACES, ALL_NAMESPACES],
+    ['a few are chosen: sorted and each once', oneOf('b', 'a', 'b'), oneOf('a', 'b')],
+    ['the cap is chosen', oneOf(...named(MAX_NAMESPACE_READS)), oneOf(...named(MAX_NAMESPACE_READS))],
+    ['more than the cap are chosen: every namespace is read, to keep the rows of a few', oneOf(...named(MAX_NAMESPACE_READS + 1)), ALL_NAMESPACES],
+  ])('says it read what the plan reads when %s', (_name, scope, read) => {
+    answer();
+
+    expect(renderIn(scope).result.current.read).toEqual(read);
+  });
+
+  it('says it read every namespace for a kind that lives in none, whatever is chosen', () => {
+    answer({ types: [{ type: nodeDefinition.type, operations: ['enumerate'], namespaced: false }] });
+
+    const { result } = renderHook(() => useKindRows(nodeDefinition, { connectionID: 'kind-a', scope: oneOf('a', 'b') }));
+
+    expect(result.current.read).toEqual(ALL_NAMESPACES);
+  });
 });
