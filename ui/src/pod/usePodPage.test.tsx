@@ -1,6 +1,7 @@
+import { MenuHost, PageHeader } from '@omniviewdev/kit';
 import { podActions, podOverview, podTabs } from '@omniviewdev/kubernetes-extension-points';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../contract/v1';
@@ -503,7 +504,11 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
     ...object,
     kind: 'Pod',
     metadata: { ...object.metadata, uid },
-    spec: { ...object.spec, containers: [{ name: 'app' }, { name: 'sidecar' }], initContainers: [{ name: 'migrate' }] },
+    spec: {
+      ...object.spec,
+      containers: [{ name: 'app', ports: [{ name: 'http', containerPort: 8080 }] }, { name: 'sidecar', ports: [{ name: 'metrics', containerPort: 9090 }] }],
+      initContainers: [{ name: 'migrate' }],
+    },
     status: {
       phase: 'Running',
       containerStatuses: [instance('app', 'a'), { ...instance('sidecar', 'b'), state: { waiting: { reason: 'ImagePullBackOff' } } }],
@@ -520,7 +525,8 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
     vi.mocked(runtime.extensionRootOf).mockImplementation((original) => (original === record ? root : undefined));
     const logsOpen = vi.fn<PanelHostV1['logs']['open']>(() => ({ id: 'session-1', close: vi.fn() }));
     const terminalOpen = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>(async () => undefined);
-    const page = mount({ panel: { logs: { open: logsOpen }, terminal: { open: terminalOpen } }, connection: record.route.connection });
+    const forward = vi.fn<NonNullable<PanelHostV1['ports']>['forward']>(() => new Promise(() => undefined));
+    const page = mount({ panel: { logs: { open: logsOpen }, terminal: { open: terminalOpen }, ports: { forward } }, connection: record.route.connection });
     const commands = page.result.current.source.view?.commands;
     return { record, logsOpen, terminalOpen, commands };
   }
@@ -548,7 +554,7 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
         ],
       },
     ]);
-    expect(commands?.menu?.map((item) => item.label)).toEqual(['Forward port…', 'Debug container…', 'Events', 'Copy name']);
+    expect(commands?.menu?.map((item) => item.label)).toEqual(['Forward port', 'Debug container…', 'Events', 'Copy name']);
   });
 
   it('opens the logs of the container chosen in a session of its own, and the shell of the container chosen in the Pod\'s own record', () => {
@@ -564,6 +570,34 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
     act(() => shellApp.onSelect());
     const target = { container: 'app', containerID: 'containerd://a', containerRestart: '0' };
     expect(terminalOpen).toHaveBeenCalledWith({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...target } }, params: target });
+  });
+
+  it('is drawn by the kit\'s header as two menu buttons that open the containers, with the reason a container cannot be chosen, and one submenu of the ports in the overflow menu', () => {
+    const { commands, logsOpen, terminalOpen } = mounted();
+    render(
+      <MenuHost>
+        <PageHeader title="cart-api" commands={commands} />
+      </MenuHost>,
+    );
+    expect(screen.getByRole('button', { name: 'Logs' })).toHaveAttribute('aria-haspopup', 'menu');
+    expect(screen.getByRole('button', { name: 'Shell' })).toHaveAttribute('aria-haspopup', 'menu');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Shell' }));
+    const shell = screen.getByRole('menu');
+    const sidecar = within(shell).getByRole('menuitem', { name: 'sidecar' });
+    expect(sidecar).toHaveAttribute('aria-disabled', 'true');
+    expect(sidecar).toHaveAttribute('aria-description', expect.stringContaining('A shell needs a running container; this one is waiting (ImagePullBackOff)'));
+    fireEvent.click(within(shell).getByRole('menuitem', { name: 'app' }));
+    expect(terminalOpen).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Logs' }));
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'migrate' }));
+    expect(logsOpen).toHaveBeenCalledWith(expect.objectContaining({ id: `pod/${idOf('kind-a')}/checkout/cart-api/migrate`, title: 'cart-api/migrate' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /more actions/i }));
+    const overflow = screen.getByRole('menu');
+    expect(within(overflow).getByRole('menuitem', { name: 'Forward port' })).toHaveAttribute('aria-haspopup', 'menu');
+    expect(within(overflow).queryByRole('menuitem', { name: /open shell in/i })).toBeNull();
   });
 });
 

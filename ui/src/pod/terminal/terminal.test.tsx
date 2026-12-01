@@ -430,6 +430,8 @@ describe('native Pod shell launch', () => {
     ]);
     // The Menu joins a reason and a state text with "; ", so a reason that ends with a full stop would read ".; Waiting".
     expect(reason.endsWith('.')).toBe(false);
+    // The one container that runs is not the choice of a plain press either: the menu is where a container is chosen.
+    act(() => result.current.button.onSelect());
     act(chooser(result.current, 'agent'));
     expect(open).not.toHaveBeenCalled();
   });
@@ -550,6 +552,20 @@ describe('native Pod shell launch', () => {
     unmount();
     act(closed);
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens through the host handle of the render that drew the menu: a menu that outlives its handle would call a host that is gone', () => {
+    const record = pod({ containers: [app, agent] });
+    observed.add(record);
+    const renewed = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>().mockResolvedValue(undefined);
+    const { result, rerender } = renderHook(
+      ({ host }: { host: PanelHostV1['terminal'] }) => usePodShell(host, locate(record)),
+      { initialProps: { host: terminal } },
+    );
+    rerender({ host: { open: renewed } });
+    act(chooser(result.current, 'agent'));
+    expect(renewed).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('reports a sanitized refusal only at the matching page and never substitutes an unverified launch', async () => {

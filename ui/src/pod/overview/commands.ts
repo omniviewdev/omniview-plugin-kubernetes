@@ -4,8 +4,8 @@ import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
 
-// Logs, Shell and Forward port use the host's respective panel handles. The other commands retain the kit's
-// unavailable presentation. The shell command carries explicit container choices for multi-container Pods.
+// Logs, Shell and Forward port use the host's respective panel handles. The other commands retain the kit's unavailable presentation. A command that acts on one container offers the containers from its own button (a `menu` of the Logs
+// and of the Shell button, drawn as a menu button), and the overflow menu holds none of them; Forward port holds its ports as one submenu entry, or one flat entry for one port.
 export type PodAction = 'delete' | 'forward-port' | 'debug' | 'events' | 'copy-name';
 
 /** Where a still-unavailable header command reports an invocation; the kit never dispatches a disabled item. */
@@ -33,6 +33,7 @@ export function podCommands(
       label: 'Logs',
       onSelect: logs.onSelect,
       ...(logs.disabledReason === undefined ? {} : { disabledReason: logs.disabledReason }),
+      ...(logs.menu === undefined ? {} : { menu: logs.menu }),
     },
     secondary: [shell.button],
     danger: {
@@ -42,7 +43,6 @@ export function podCommands(
       disabledReason: 'Delete is not available yet.',
     },
     menu: [
-      ...shell.entries,
       ...(forward.entries.length === 0 ? [item('forward-port', 'Forward port…')] : forward.entries),
       item('debug', 'Debug container…'),
       item('events', 'Events'),

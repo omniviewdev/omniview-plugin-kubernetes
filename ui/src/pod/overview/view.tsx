@@ -8,7 +8,7 @@ import type { PodShellCommand } from '../terminal/command';
 
 import { ImageCell, ReadyCell, Run, Since, StateCell } from './cells';
 import { podCommands, type PodAction } from './commands';
-import type { ConditionRow, ContainerKind, ContainerRow, PodOverview, TagModel, VolumeRow } from './model';
+import { CONTAINER_KIND_TITLES, type ConditionRow, type ContainerKind, type ContainerRow, type PodOverview, type TagModel, type VolumeRow } from './model';
 
 // A Pod's Overview as the host draws it: the header's state, facts and commands, the counts, and the Overview tab's summary and sections (the contribution contract's
 // `DetailView`). What the page says is `model.ts`'s; this file decides how it is drawn, from the kit's atoms. It imports the kit and the model only.
@@ -120,9 +120,9 @@ function sectionsOf(overview: PodOverview): readonly DetailSection[] {
   const details: readonly KeyValueRow[] = overview.details.map((row) => ({ id: row.id, label: row.label, value: row.text, mono: row.mono }));
   const sections: ReadonlyArray<DetailSection | undefined> = [
     details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows: details },
-    overview.containers.length === 0 ? undefined : containersSection('containers', 'Containers', 20, 'regular', overview.containers),
-    overview.initContainers.length === 0 ? undefined : containersSection('init-containers', 'Init containers', 21, 'init', overview.initContainers),
-    overview.debugContainers.length === 0 ? undefined : containersSection('ephemeral-containers', 'Debug containers', 22, 'ephemeral', overview.debugContainers),
+    overview.containers.length === 0 ? undefined : containersSection('containers', CONTAINER_KIND_TITLES.regular, 20, 'regular', overview.containers),
+    overview.initContainers.length === 0 ? undefined : containersSection('init-containers', CONTAINER_KIND_TITLES.init, 21, 'init', overview.initContainers),
+    overview.debugContainers.length === 0 ? undefined : containersSection('ephemeral-containers', CONTAINER_KIND_TITLES.ephemeral, 22, 'ephemeral', overview.debugContainers),
     overview.volumes.length === 0
       ? undefined
       : ({ id: 'volumes', kind: 'table', title: 'Volumes', priority: 30, columns: VOLUME_COLUMNS, rows: overview.volumes, getRowKey: (row) => row.name } satisfies DetailTableSection<VolumeRow>),
