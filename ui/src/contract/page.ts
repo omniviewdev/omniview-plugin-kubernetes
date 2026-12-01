@@ -1,4 +1,4 @@
-// Vendored from omniviewdev/omniview 8e4416abcabdd977cb378970a3c12efe15f4f4a7 (ui-next/page/index.ts, only its type exports of the definitions): types only. Do not edit; hack/vendor-host.sh writes it.
+// Vendored from omniviewdev/omniview 1cc173a2ba88daf534c9329ebc9afc30363dfdd4 (ui-next/page/index.ts, only its type exports of the definitions): types only. Do not edit; hack/vendor-host.sh writes it.
 export type { ListPageDefinition, ListQuickFilter, ListQuickFilters, ListSource, ListSourceState, MenuOutlet, RowDetail } from './definition';
 export type {
   DetailIdentity,
