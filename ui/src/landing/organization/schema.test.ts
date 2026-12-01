@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, bytesOf, collapseConnections, documentOf, EMPTY, LIMITS, operations, pin, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
+import { admit, bytesOf, collapseConnections, documentOf, EMPTY, LIMITS, movedPast, operations, pin, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
 
 // What a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of an organization, and what binds the writer (the LIMITS): no page, no host.
 
@@ -94,6 +94,20 @@ describe('the operations', () => {
     expect(documentOf(made(collapseConnections(false), closed))).toEqual(stored);
     const odd = ready({ ...stored, connectionsCollapsed: 'yes' });
     expect([odd.collapsed, collapseConnections(false)(odd) === odd, documentOf(made(collapseConnections(true), odd)).connectionsCollapsed]).toEqual([false, true, true]);
+  });
+
+  it('moves an item without losing or adding any, whatever the list (readable items among what this build cannot read) and the move, and a move made twice is made once', () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+    const bag = (list: readonly unknown[]) => list.map((item) => JSON.stringify(item)).sort();
+    for (let round = 0; round < 300; round += 1) {
+      const slots = Array.from({ length: 2 + random(7) }, (_, at) => (random(3) === 0 ? { stored: ['broken', null, 7][random(3)] } : { id: `i${String(at)}`, stored: { id: `i${String(at)}` } }));
+      const [stored, items] = [slots.map((slot) => slot.stored), slots.flatMap((slot) => ('id' in slot ? [{ id: slot.id, stored: slot.stored }] : []))];
+      const ids = [...items.map(({ id }) => id), 'gone'];
+      const [id, way, next] = [ids[random(ids.length)] ?? '', random(2) === 0 ? 'up' : 'down', ids[random(ids.length)] ?? ''] as const;
+      const once = movedPast(stored, items, id, way, next) ?? stored;
+      expect([bag(once), movedPast(once, items, id, way, next)]).toEqual([bag(stored), undefined]);
+    }
   });
 
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key where it was, through every operation there is', () => {

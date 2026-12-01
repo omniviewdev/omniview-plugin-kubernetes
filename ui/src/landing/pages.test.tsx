@@ -1685,7 +1685,7 @@ describe('the person\'s folders', () => {
       foldersDisk.plant({ version: 1, folders: 'broken' });
       pinsDisk.plant({ version: 1, pins: 'broken' });
       await settle();
-      expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset pins…', 'Reset folders…']);
+      expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset pins and the Connections card\'s collapse…', 'Reset folders…']);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Reset folders…' }));
       const reset = within(dialog('Reset folders')).getByRole('button', { name: 'Reset' });
       fireEvent.click(reset);
@@ -1695,7 +1695,7 @@ describe('the person\'s folders', () => {
       expect(foldersDisk.stored()).toEqual({ version: 1, folders: [] });
       expect(pinsDisk.stored()).toEqual({ version: 1, pins: 'broken' });
       expect(swap).toHaveBeenCalledTimes(2);
-      expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', null], ['Reset pins…', null]]);
+      expect(overflow('Kubernetes').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')])).toEqual([['Create folder…', null], ['Reset pins and the Connections card\'s collapse…', null]]);
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard');
     }
@@ -2017,24 +2017,30 @@ describe('the cards of the home page', () => {
   };
   const said = () => document.querySelector('[role="status"]')?.textContent;
   const ids = (disk: Disk, key: 'folders' | 'views') => (disk.stored() as Record<typeof key, Array<{ id: string }>>)[key].map((entry) => entry.id);
+  /** The items of the menu of a card or a row in order, each that is unavailable with its reason (the kit's `aria-description`), and its separators as `|`; the menu is closed again. */
   const shapeOf = (label: string) => {
     fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
-    const shape = shapeOfMenu();
+    const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.getAttribute('aria-disabled') === 'true' ? `${entry.textContent ?? ''} (${entry.getAttribute('aria-description') ?? ''})` : entry.textContent));
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     return shape;
   };
 
-  it('gives a folder\'s card and a saved view\'s row the `…` menu of the mock: Open, the editor, the moves and Delete behind a separator, with no Move up for the first, no Move down for the last and no move where there is one; Open asks the host for the page of the folder or the view, and a host without `openPage` has no Open', async () => {
-    hostHolds();
+  it('gives a folder\'s card and a saved view\'s row the `…` menu of the mock: Open, the editor, the moves and Delete behind separators, both moves always there so that no item changes place and the one the item cannot make unavailable with its reason (Already first, Already last: pressing it writes nothing); Open asks the host for the page of the folder or the view, and a host without `openPage` has no Open', async () => {
+    const disks = hostHolds();
     const openPage = vi.fn();
     mount(Home, twelve(), {}, { openPage });
     await settle();
 
-    expect(shapeOf('Actions for folder Fleet')).toEqual(['Open', 'Edit folder…', '|', 'Move down', '|', 'Delete folder…']);
+    expect(shapeOf('Actions for folder Fleet')).toEqual(['Open', 'Edit folder…', '|', 'Move up (Already first)', 'Move down', '|', 'Delete folder…']);
     expect(shapeOf('Actions for folder EKS')).toEqual(['Open', 'Edit folder…', '|', 'Move up', 'Move down', '|', 'Delete folder…']);
-    expect(shapeOf('Actions for folder Empty')).toEqual(['Open', 'Edit folder…', '|', 'Move up', '|', 'Delete folder…']);
-    expect(shapeOf('Actions for view EKS attention')).toEqual(['Open', 'Rename…', '|', 'Move down', '|', 'Delete…']);
+    expect(shapeOf('Actions for folder Empty')).toEqual(['Open', 'Edit folder…', '|', 'Move up', 'Move down (Already last)', '|', 'Delete folder…']);
+    expect(shapeOf('Actions for view EKS attention')).toEqual(['Open', 'Rename…', '|', 'Move up (Already first)', 'Move down', '|', 'Delete…']);
     expect(shapeOf('Actions for view Sorted')).toEqual(['Open', 'Rename…', '|', 'Move up', 'Move down', '|', 'Delete…']);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for folder Fleet' }), { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
+    await settle();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(disks.folders.writes()).toBe(0);
     await pickAt('Actions for folder EKS', 'Open');
     await pickAt('Actions for view Cards', 'Open');
     expect(openPage.mock.calls).toEqual([[{ page: 'connections', params: { folder: 'f2' } }], [{ page: 'connections', params: { presentation: 'cards', view: 'v2' } }]]);
@@ -2043,7 +2049,7 @@ describe('the cards of the home page', () => {
     hostHolds({ folders: { version: 1, folders: documents.folders.folders.slice(0, 1) }, views: { version: 1, views: documents.views.views.slice(0, 1) } });
     mount(Home, twelve());
     await settle();
-    expect([shapeOf('Actions for folder Fleet'), shapeOf('Actions for view EKS attention')]).toEqual([['Edit folder…', '|', 'Delete folder…'], ['Rename…', '|', 'Delete…']]);
+    expect([shapeOf('Actions for folder Fleet'), shapeOf('Actions for view EKS attention')]).toEqual([['Edit folder…', '|', 'Move up (Already first)', 'Move down (Already last)', '|', 'Delete folder…'], ['Rename…', '|', 'Move up (Already first)', 'Move down (Already last)', '|', 'Delete…']]);
   });
 
   it('moves a folder or a saved view one place from its menu: the saved order changes by that move alone, the cards, the Folders submenu of a row and a second window follow it, the focus stays on the moved item\'s `…` so that it can be pressed again, and the new place is said in a polite live region (the person\'s moves only)', async () => {

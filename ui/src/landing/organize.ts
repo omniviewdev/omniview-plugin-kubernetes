@@ -21,15 +21,17 @@ type Entry = { readonly id: string; readonly name: string };
 
 const NONE: readonly never[] = [];
 
-/** The items that move the item at `at` one place: no Move up for the first, no Move down for the last. */
+/** The items that move the item at `at` one place. Both are always there, so that no item of the menu changes place: the one the item cannot make is unavailable and says why (the first has no Move up, the last no Move down). */
 function moves<T extends Entry>(list: readonly T[], at: number, run: (way: Way, next: T) => void): readonly MenuItem[] {
-  const before = at > 0 ? list[at - 1] : undefined;
-  const after = at < list.length - 1 ? list[at + 1] : undefined;
-  return [
-    ...(before === undefined && after === undefined ? [] : [{ kind: 'separator', id: 'moves' } satisfies MenuItem]),
-    ...(before === undefined ? [] : [{ kind: 'action', id: 'up', label: 'Move up', icon: 'arrow-up', onSelect: () => { run('up', before); } } satisfies MenuItem]),
-    ...(after === undefined ? [] : [{ kind: 'action', id: 'down', label: 'Move down', icon: 'arrow-down', onSelect: () => { run('down', after); } } satisfies MenuItem]),
-  ];
+  const move = (way: Way, next: T | undefined): MenuItem => ({
+    kind: 'action',
+    id: way,
+    label: way === 'up' ? 'Move up' : 'Move down',
+    icon: way === 'up' ? 'arrow-up' : 'arrow-down',
+    disabled: next === undefined ? (way === 'up' ? 'Already first' : 'Already last') : undefined,
+    onSelect: () => { if (next !== undefined) { run(way, next); } },
+  });
+  return [{ kind: 'separator', id: 'moves' }, move('up', at > 0 ? list[at - 1] : undefined), move('down', at < list.length - 1 ? list[at + 1] : undefined)];
 }
 
 /** `page` is the live region the page draws, a child of the page's own element: the controls of its items are looked for there, since another page of the window may be kept alive and draw the same folders. */
@@ -61,7 +63,7 @@ export function useOrganize(page: RefObject<HTMLElement | null>, openPage: Custo
       setSaid({ text: `${item.name} moved to position ${String(list.findIndex((entry) => entry.id === item.id) + 1)} of ${String(list.length)}`, control: `${kind}:${item.id}` });
     }
   };
-  // The control of the item that was moved gets the focus that moving its card took, once the page is drawn at the new order.
+  // The engines leave the focus on the body when a focused button is moved in the page (`insertBefore`, measured in Chromium and WebKit): the moved item's control gets it back once the page is drawn at the new order.
   useLayoutEffect(() => {
     [...(page.current?.parentElement?.querySelectorAll<HTMLElement>('[data-organize]') ?? [])].find((control) => control.dataset.organize === said?.control)?.focus();
   }, [said, page]);

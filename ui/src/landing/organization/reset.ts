@@ -11,7 +11,7 @@ import { admit as admitViews, documentOf as viewsDocument, EMPTY as VIEWS_EMPTY,
 export type Resettable = { readonly name: string; readonly store: PluginData; readonly shown: PluginDataSnapshot; readonly empty: unknown };
 
 const KEYS: ReadonlyArray<{ readonly name: string; readonly admit: (value: unknown) => { readonly kind: string }; readonly empty: unknown }> = [
-  { name: 'pins', admit: admitPins, empty: pinsDocument(PINS_EMPTY) },
+  { name: 'pins and the Connections card\'s collapse', admit: admitPins, empty: pinsDocument(PINS_EMPTY) },
   { name: 'folders', admit: admitFolders, empty: foldersDocument(FOLDERS_EMPTY) },
   { name: 'tags and notes', admit: admitIdentities, empty: identitiesDocument(IDENTITIES_EMPTY) },
   { name: 'recent connections', admit: admitRecent, empty: recentDocument(RECENT_EMPTY) },

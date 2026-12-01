@@ -96,7 +96,7 @@ What the window opens when the plugin is opened and no connection is chosen (Hom
 
 | Key | Holds | The writer's limits (a write no larger than before is always allowed) | Worst case this build writes | `Reset…` says |
 |---|---|---|---|---|
-| `organization.v1` | the pins | 1,024 pins; a key of at most 96 bytes; 256 KiB | 99 KiB, derived in `schema.test.ts` | pins |
+| `organization.v1` | the pins, and whether the Connections card of the home page is collapsed (`connectionsCollapsed`) | 1,024 pins; a key of at most 96 bytes; 256 KiB | 99 KiB, derived in `schema.test.ts` | pins and the Connections card's collapse |
 | `folders.v1` | the folders | 32 folders; a name of 1 to 80 characters; 1,024 memberships in all the folders together (a connection in two folders counts twice); 8 rules in a folder, each with a value of 1 to 64 characters; a key of at most 96 bytes; no size of its own: the limits keep it under 256 KiB, and the host refuses a value over 512 KiB | at most 172 KiB, derived in `folders.test.ts` (under 85% of 256 KiB) | folders |
 | `identities.v1` | the tags, note and color of a connection | 1,024 connections; 16 tags of 64 characters and a note of 512 for each; a key of at most 96 bytes; the host refuses over 512 KiB | above its cap by design: only the host's refusal bounds it, and the sentence says what to remove | tags and notes |
 | `recent.v1` | the connections opened lately | 100 entries; a key of at most 96 bytes; 64 KiB | under a third of its cap (`recent.test.tsx`) | recent connections |
