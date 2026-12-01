@@ -206,7 +206,7 @@ describe('what an open records', () => {
     expect(documentOf(opened(recent, 'east', T0 + THROTTLE))).toEqual({ ...stored, entries: [{ key: 'east', at: T0 + THROTTLE }, ...stored.entries] });
   });
 
-  it('mixes entries offered by time, and what the log holds wins: a connection with an entry keeps its time whatever is offered, the newest 100 stay and the oldest drop whether offered or held, and entries that would all fall off the end are the document itself', () => {
+  it('mixes entries offered into the free places only, the newest offered first, and what the log holds wins and is never pushed out: a connection with an entry keeps its time whatever is offered, the oldest offered are left out first, and a full log takes none, so it is the document itself', () => {
     const held = admit({ version: 1, entries: [{ key: 'b', at: T0 + 2 }, { key: 'a', at: T0 }] });
     const from = held.kind === 'ready' ? held.document : EMPTY;
     const next = merged(from, [{ key: 'a', at: T0 + 9 }, { key: 'c', at: T0 + 1 }, { key: 'd', at: T0 + 3 }]);
@@ -214,12 +214,14 @@ describe('what an open records', () => {
     expect(merge([{ key: 'a', at: T0 + 9 }, { key: 'b', at: 1 }])(from)).toBe(from);
 
     let log = EMPTY;
-    for (let index = 0; index < RECENT_LIMITS.entries; index += 1) {
+    for (let index = 0; index < RECENT_LIMITS.entries - 2; index += 1) {
       log = opened(log, `k${String(index)}`, T0 + index * 1_000);
     }
-    expect(merge([{ key: 'old', at: T0 - 1 }])(log)).toBe(log);
-    const cut = merged(log, [{ key: 'mid', at: T0 + 49_500 }, { key: 'old', at: 1 }]);
-    expect([cut.entries.length, keysOf(cut).includes('mid'), keysOf(cut).includes('k0'), keysOf(cut).includes('old')]).toEqual([RECENT_LIMITS.entries, true, false, false]);
+    const some = merged(log, [{ key: 'old', at: 1 }, { key: 'mid', at: T0 + 49_500 }, { key: 'new', at: T0 + 999_000 }, { key: 'older', at: 2 }]);
+    expect([some.entries.length, keysOf(some)[0], ...['mid', 'k0', 'old', 'older'].map((key) => keysOf(some).includes(key))]).toEqual([RECENT_LIMITS.entries, 'new', true, true, false, false]);
+    expect(merge([{ key: 'later', at: T0 + 9_999_999 }, { key: 'even', at: T0 + 9_999_998 }])(some)).toBe(some);
+    const over = admit({ version: 1, entries: Array.from({ length: RECENT_LIMITS.entries + 1 }, (_, at) => ({ key: `k${String(at)}`, at: T0 + at })) });
+    expect(over.kind === 'ready' && merge([{ key: 'x', at: T0 + 999 }, { key: 'y', at: T0 + 998 }])(over.document) === over.document).toBe(true);
     expect(merge([{ key: '', at: T0 }])(from)).toBe(SENTENCES.key);
   });
 

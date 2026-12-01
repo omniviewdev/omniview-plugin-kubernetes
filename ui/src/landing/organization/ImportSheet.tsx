@@ -21,15 +21,13 @@ const KINDS = {
 
 const named = (found: ReadonlyArray<Found & { readonly text?: string | undefined }>) => found.map(({ key, name, text }) => ({ id: key, title: name, detail: text }));
 const plain = (ids: readonly string[]) => ids.map((id) => ({ id, title: id }));
-/** What a plan brings, as one list: "3 pins, 2 sets of tags, and 1 note". Nothing: the empty text. */
-const said = (plan: Plan): string =>
-  new Intl.ListFormat('en').format(
-    MARKS.flatMap((mark) => (plan[mark].add.length === 0 ? [] : [`${String(plan[mark].add.length)} ${KINDS[mark][plan[mark].add.length === 1 ? 'one' : 'many']}`])),
-  );
+/** What counts bring (one for each of `MARKS`), as one list: "3 pins, 2 sets of tags, and 1 note". Nothing: the empty text. */
+const said = (counts: readonly number[]): string =>
+  new Intl.ListFormat('en').format(MARKS.flatMap((mark, at) => (counts[at] === 0 ? [] : [`${String(counts[at])} ${KINDS[mark][counts[at] === 1 ? 'one' : 'many']}`])));
 
 export function ImportOffer({ importing, onReview, tell }: { readonly importing: Importing; readonly onReview: () => void; readonly tell: (answer: Answer) => void }) {
   const { plan, record } = importing;
-  const what = plan === undefined ? '' : said(plan);
+  const what = plan === undefined ? '' : said(MARKS.map((mark) => plan[mark].add.length));
   if (record.dismissed || record.done || what === '') {
     return null;
   }
@@ -72,12 +70,12 @@ export function ImportSheet({ importing, plan, onClose }: { readonly importing: 
   const [busy, setBusy] = useState(false);
   const importable = MARKS.some((mark) => plan[mark].add.length + plan[mark].kept.length > 0);
   const go = async (): Promise<void> => {
-    const what = said(plan);
     setBusy(true);
-    const sentence = await importing.run(plan);
+    const done = await importing.run(plan);
     setBusy(false);
-    setFailure(sentence);
-    setAdded(sentence === undefined ? (what === '' ? 'Nothing new was added.' : `Added: ${what}.`) : undefined);
+    const wrote = typeof done === 'string' ? '' : said(done);
+    setFailure(typeof done === 'string' ? done : undefined);
+    setAdded(typeof done === 'string' ? undefined : wrote === '' ? 'Nothing new was added.' : `Added: ${wrote}.`);
   };
 
   return (
@@ -91,6 +89,7 @@ export function ImportSheet({ importing, plan, onClose }: { readonly importing: 
         <Text as="p" tone="muted">Nothing in the previous version is changed or deleted. What you already have here is kept as it is.</Text>
         {failure === undefined ? null : <Notice tone="error" live="alert">{failure}</Notice>}
         {added === undefined ? null : <Notice tone="success" live="status">{added}</Notice>}
+        {plan.unread.map((what) => <Notice key={what} tone="warning">{`${what} of the previous version could not be read, so none of it is imported now.`}</Notice>)}
         {MARKS.map((mark) => (
           <Fragment key={mark}>
             <Group title={`${KINDS[mark].title} to add`} why={KINDS[mark].how} rows={named(plan[mark].add)} />

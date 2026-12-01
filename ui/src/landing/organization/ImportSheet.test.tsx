@@ -47,7 +47,7 @@ const RECENT = 'recent.v1';
 const LEGACY = ['cluster_favorites', 'cluster_overrides', 'cluster_recent'];
 const [PINS_OLD, OVERRIDES_OLD, OPENED_OLD] = LEGACY;
 const DISMISSED = { version: 1, dismissed: true, imported: {} };
-const NOT_READ = { phase: 'error', value: undefined, revision: '' } as const;
+const FULL = { version: 1, entries: Array.from({ length: 100 }, (_, at) => ({ key: `k${String(at)}`, at: at + 1 })) };
 const LOADING = { phase: 'loading', value: undefined, revision: '' } as const;
 
 beforeEach(() => {
@@ -60,15 +60,16 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-/** The host's seven keys over disks that hold these values; where one is left out, nothing is stored under it. The key named `loading` has not answered its first read, and the one named `broken` is a file that is not JSON: the host answers its read with an error. */
+/** The host's seven keys over disks that hold these values; where one is left out, nothing is stored under it. The key named `loading` has not answered its first read, and the one named `broken` could not be read: the runtime's snapshot is then the phase `error` over what an earlier read gave. */
 function host(held: { readonly organization?: unknown; readonly record?: unknown; readonly identities?: unknown; readonly recent?: unknown; readonly legacy?: unknown; readonly overrides?: unknown; readonly opened?: unknown; readonly loading?: string; readonly broken?: string } = {}) {
   const disks = { [ORGANIZATION]: diskOf(held.organization), [RECORD]: diskOf(held.record), [IDENTITIES]: diskOf(held.identities), [RECENT]: diskOf(held.recent), [PINS_OLD]: diskOf(held.legacy), [OVERRIDES_OLD]: diskOf(held.overrides), [OPENED_OLD]: diskOf(held.opened) };
   for (const [key, disk] of Object.entries(disks)) {
     const window = disk.window();
+    const stale = { phase: 'error', value: disk.stored(), revision: 'stale' } as const;
     world.stores.set(key, {
       ...window,
       subscribe: (listener) => { world.read.add(key); return window.subscribe(listener); },
-      ...(key === held.loading ? { getSnapshot: () => LOADING } : key === held.broken ? { getSnapshot: () => NOT_READ } : {}),
+      ...(key === held.loading ? { getSnapshot: () => LOADING } : key === held.broken ? { getSnapshot: () => stale } : {}),
       swap: (revision, value) => {
         world.swaps.push(key);
         if (LEGACY.includes(key)) { throw new Error('a previous key is never written'); }
@@ -115,6 +116,7 @@ describe('the offer', () => {
       ['a pin to add', { legacy: OLD }, 'offer'],
       ['tags to add', { overrides: OVERRIDES }, 'offer'],
       ['a recent connection to add', { opened: OPENED }, 'offer'],
+      ['a full log: what is offered is left out, so nothing is offered', { opened: OPENED, recent: FULL }, 'item'],
       ['the record holds it', { legacy: ['prod-use1'], record }, 'item'],
       ['pinned already', { legacy: ['prod-use1'], organization: { version: 1, pins: ['use1-aa'] } }, 'item'],
       ['no context matches', { legacy: ['gone-cluster', 'prod-dup'] }, 'item'],
@@ -126,7 +128,7 @@ describe('the offer', () => {
       ['tags of a later version', { legacy: OLD, identities: { version: 2 } }, 'none'],
       ['recent connections of a later version', { legacy: OLD, recent: { version: 2 } }, 'none'],
       ['nothing saved before', {}, 'none'],
-      ['not JSON', { broken: PINS_OLD }, 'none'],
+      ['a previous key that is not JSON: the item is there to say so', { broken: PINS_OLD }, 'item'],
       ['overrides that are not JSON: the pins are still offered', { legacy: OLD, broken: OVERRIDES_OLD }, 'offer'],
       ['a record that could not be read', { legacy: OLD, broken: RECORD }, 'none'],
       ['pins not answered yet', { legacy: OLD, loading: ORGANIZATION }, 'none'],
@@ -252,6 +254,29 @@ describe('the offer', () => {
     expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 2 sets of tags, 1 note, 1 colour, and 2 recent connections.');
     expect([world.swaps, disks[ORGANIZATION].stored()]).toEqual([[ORGANIZATION, IDENTITIES, IDENTITIES, RECENT, RECORD], { version: 1, pins: ['use1-aa', 'apse2-aa', 'dev-aa'] }]);
     expect(Object.keys(disks[RECORD].stored() as object)).toContain('at');
+  });
+
+  it('says which previous key could not be read, imports the rest and leaves the record undated so that the offer returns once it can be read, and lists as left out what a full log of recent connections has no place for', async () => {
+    const full = { legacy: OLD, overrides: OVERRIDES, opened: OPENED, recent: FULL };
+    const disks = await mount({ ...full, broken: OVERRIDES_OLD });
+    expect(screen.getByText('3 pins can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+    await press('Review…');
+    const said = 'The tags, notes and colours of the previous version could not be read, so none of it is imported now.';
+    expect([within(sheet()).getByText(said) !== null, within(sheet()).queryByRole('list', { name: 'Tags to add' }), list('Recent connections left out').length]).toEqual([true, null, 2]);
+    await press('Import', sheet());
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Added: 3 pins.');
+    expect([world.swaps, disks[RECORD].stored()]).toEqual([[ORGANIZATION, RECORD], { version: 1, imported: { connections: { 'prod-use1': ['pin'], 'prod-apse2': ['pin'], 'kind-dev': ['pin'] } } }]);
+    cleanup();
+    await mount({ ...full, record: disks[RECORD].stored(), organization: disks[ORGANIZATION].stored() });
+    expect(screen.getByText('3 sets of tags, 1 note, and 1 colour can be brought here. Nothing in the previous version is changed.')).toBeInTheDocument();
+  });
+
+  it('says what was written and not what the plan said: pins that another window wrote just before Import are not counted', async () => {
+    const disks = await mount({ legacy: ['prod-use1', 'kind-dev'] });
+    await press('Review…');
+    disks[ORGANIZATION].plant({ version: 1, pins: ['use1-aa', 'dev-aa'] });
+    await press('Import', sheet());
+    expect(within(sheet()).getByRole('status')).toHaveTextContent('Nothing new was added.');
   });
 
   it('leaves out, whole and in order, the pins that do not fit under the limit of pins, and draws at most 100 rows of a list with the count exact', async () => {

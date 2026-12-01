@@ -140,18 +140,18 @@ export const record =
     return make(current.carried, [entry, ...current.items.filter((item) => kept.has(item) || entryOf(item) === undefined)]);
   };
 
-/** Mixes connections opened elsewhere (the import's) into the log by time: one that has an entry keeps it, whatever time is offered, and the log keeps its newest `RECENT_LIMITS.entries`, as `record` does. No entry offered stays: `current` itself. */
+/** Mixes connections opened elsewhere (the import's) into the log, by time: one that has an entry keeps it, and one offered takes only a FREE place of the log's `RECENT_LIMITS.entries`, the newest first, so that what is held is never pushed out. Nothing to add: `current` itself. */
 export const merge =
   (more: ReadonlyArray<Pick<Entry, 'key' | 'at'>>) =>
   (current: RecentV1): RecentV1 | string => {
     const have = new Set(current.entries.map(({ key }) => key));
-    const fresh = more.filter(({ key }) => !have.has(key));
+    const fresh = more.filter(({ key }) => !have.has(key)).sort((a, b) => b.at - a.at).slice(0, Math.max(0, RECENT_LIMITS.entries - have.size));
     if (!fresh.every(({ key }) => writable(key))) {
       return SENTENCES.key;
     }
 
-    const newest = [...current.entries, ...fresh.map(({ key, at }) => ({ key, at, item: { key, at } }))].sort((a, b) => b.at - a.at).slice(0, RECENT_LIMITS.entries);
-    return newest.some(({ key }) => !have.has(key)) ? make(current.carried, [...newest.map(({ item }) => item), ...current.items.filter((item) => entryOf(item) === undefined)]) : current;
+    const all = [...current.entries, ...fresh.map(({ key, at }) => ({ key, at, item: { key, at } }))].sort((a, b) => b.at - a.at);
+    return fresh.length === 0 ? current : make(current.carried, [...all.map(({ item }) => item), ...current.items.filter((item) => entryOf(item) === undefined)]);
   };
 
 /** Every operation on the document, by name: `recent.test.tsx` makes each one over a document full of what this build does not know, and fails when one is added here and not there. */

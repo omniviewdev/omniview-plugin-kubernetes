@@ -38,7 +38,7 @@ describe('the import record', () => {
     expect([{ version: 2, imported: 7 }, ...bad].map(why)).toEqual(['newer', ...bad.map(() => 'malformed')]);
   });
 
-  it('records a mark for an old id once, with when, and nothing for what has it: an old id that is `__proto__` is a key like another', () => {
+  it('records a mark for an old id once, with when it is given and none when it is not (the record is then not done), and nothing for what has it: an old id that is `__proto__` is a key like another', () => {
     const first = made(recorded([['pin', ['a', '__proto__', 'a']]], 9), EMPTY);
     const connections: unknown = first.imported.connections;
     expect([first.marks.get('a'), first.marks.get('__proto__'), first.carried.at]).toEqual([['pin'], ['pin'], 9]);
@@ -47,6 +47,7 @@ describe('the import record', () => {
     expect(recorded([['pin', ['a', '__proto__']]], 10)(first)).toBe(first);
     const more = made(recorded([['tags', ['a', 'b']], ['pin', ['a']], ['note', ['b', 'b']]], 11), first);
     expect([more.marks.get('a'), more.marks.get('b'), more.carried.at]).toEqual([['pin', 'tags'], ['tags', 'note'], 11]);
+    expect([made(recorded([['recent', ['a']]]), EMPTY).done, made(recorded([['recent', ['a']]]), more).carried.at]).toEqual([false, 11]);
   });
 
   it('returns every member it does not know, at the depth it was found, through every operation there is', () => {
