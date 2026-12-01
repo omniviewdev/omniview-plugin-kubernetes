@@ -702,4 +702,23 @@ describe('the namespaces the list is read in', () => {
 
     expect(result.current.firstCount).toEqual({ kind: 'exact', value: '1' });
   });
+
+  // optimisations.md MNR-D1 / T-22: a page reads through the old table's arguments with ONE collection observer, and a choice of namespaces does not add a source to it: a few namespaces are one source that follows them, and above the cap one source of every namespace.
+  it.each<[string, NamespaceScope]>([
+    ['every namespace', ALL_NAMESPACES],
+    ['a few namespaces', oneOf('ns-1', 'ns-2')],
+    ['more namespaces than the cap', oneOf(...named(MAX_NAMESPACE_READS + 1))],
+  ])('keeps one collection observer and one first page for the page, with the old table\'s arguments, when %s are chosen', (_name, scope) => {
+    answer({ page: [pod('a', 'ns-1')] });
+
+    renderIn(scope);
+
+    const collections = resources.mock.calls.map(([options]) => options).filter((options) => options.collection === true);
+    const pages = resources.mock.calls.map(([options]) => options).filter((options) => options.collection === false);
+    expect(collections).toHaveLength(1);
+    expect(pages).toHaveLength(1);
+    expect(collections[0]).toEqual({ pluginID: 'kubernetes', request, collection: true, live: true });
+    expect(pages[0]).toEqual({ pluginID: 'kubernetes', request, collection: false });
+    expect(request.request.pageSize).toBe(256);
+  });
 });

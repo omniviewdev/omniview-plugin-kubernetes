@@ -133,6 +133,15 @@ describe('usePodPage: the scope lane is there from the first render', () => {
     expect(lane(mount({ connection: idOf('kind-a') }).result.current.scope)).toEqual(['Connection: kind-a', 'Namespaces: checkout']);
   });
 
+  it('says the namespace of the Pod as plain text whatever the person chose of the namespaces: it names no dimension to pick from, and the choice moves the page to no other Pod (SC1)', () => {
+    const { result } = renderHook((props: ContextV1) => usePodPage(props), {
+      initialProps: { ...context(), scope: [{ dimension: 'namespace', match: 'oneOf', values: ['elsewhere'] }] },
+    });
+
+    expect(result.current.scope?.[1]).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'checkout' });
+    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ namespace: 'checkout', name: 'cart-api' }));
+  });
+
   it('has the connection the page reads when the route names none, and a word for it while the connections are on their way, and when there are none', () => {
     know('kind-a', 'kind-b');
     expect(lane(mount().result.current.scope)).toEqual(['Connection: kind-a', 'Namespaces: checkout']);
