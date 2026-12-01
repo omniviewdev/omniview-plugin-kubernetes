@@ -53,6 +53,21 @@ Run once from an earlier version of the test and not kept (the unit table holds 
 
 An exec refused for lack of `pods/exec` shows `Did not start · <image>` after 0.6 s and the Pod is deleted: the error that reaches the plugin is already sanitized to a class that does not say 403.
 
+## Through the host (Chromium and WebKit)
+
+Host `Omniview-server` at c660ab475 (`OMNIVIEW_UI=next task build:server`), one fresh private HOME and port per engine (`scripts/ui-next-pods/host.sh`), the plugin from `hack/package.sh` of this branch rebased on 3d9e57b2 (K3's Node shell action and confirmation), kind `ov-ns-k2`, headless 1440x900. Node page, Node shell, Open shell. 20 of 20 checks in Chromium and 20 of 20 in WebKit.
+
+| Case | In the terminal tab |
+|---|---|
+| Default | the first line `omniview-node-shell-<8 hex> · kube-system · busybox:1.37.0`, then the Node's own prompt `root@ov-ns-k2-worker:/#`; closing the tab removes the Pod |
+| Settings, `Node shell image` = `registry.invalid/busybox:1.37.0` | the first line with that image, `Image not pulled · registry.invalid/busybox:1.37.0`, `[Process ended]`; the tab says `Ended` and the host shows no `could not start` or `failed` text; no Pod is left |
+| Settings, `Node shell namespace` = `psa-baseline` (PSA `baseline`) | the first line with `psa-baseline`, `Blocked by policy · psa-baseline`, `[Process ended]`, `Ended`; no Pod anywhere |
+| Both settings back to their defaults | the default shell starts again |
+
+Timing is read from the terminal's pixels against a `kubectl get pod -w` of the Pod (the screen reader's tree refreshes once a second, so it cannot say when a line is drawn). The Pod exists 0.1 s after the click. The kubelet reports `ErrImagePull` 0.35 to 0.9 s after the Pod was created (0.47 to 1.0 s from the click, five rounds in all); the image label is drawn 156 ms (Chromium) and 408 ms (WebKit) after that report in the two runs above, and 158, 182 and 224 ms after it in three more Chromium rounds, so 0.65 to 1.2 s from the click. The policy label is drawn with the first line, 0.24 s (Chromium) and 0.17 s (WebKit) from the click. The wait is the kubelet's, plus at most one poll of 500 ms.
+
+The audit of both engines holds no HTTP 4xx or 5xx, page error or console error; the only requests that failed are the host's own superseded `POST /wails/runtime` fetches (9 in Chromium, 12 in WebKit; the K3 note counts 10 to 12 for a run of its own). Showcase: `~/Notes/omniview/landing-shots/2026-12-01_NS-K2_first-line-<engine>.png` and `..._image-not-pulled-<engine>.png`.
+
 ## Mutants
 
 Scratch copy, one change at a time: 72 mutants of the labels, the status reading, the Node check, the attach wait, the live set, the cleanup line, the UID pin and the sweep. 68 are killed by the unit tests; the other 4 (a shell's end told as a failed start in two ways, a shell's error swallowed, resizes not forwarded) by the cluster test. None survives. The first round left 4 alive (a terminated container before the phase says, the label of a failed create, the error of a lost Pod, an unused phase test); each got an assertion or was removed.
@@ -65,4 +80,4 @@ Product: 167 lines added and 67 removed, the 13 of `resourcers.WaitForPodRunning
 
 - The Node going down while the Pod waits: it ends as `Timed out`.
 - The exec refused by RBAC is not told apart from `Did not start`.
-- Not run through the host or the UI (K3's Node shell action is not landed): the lines, their order and the end of the session are what the SDK's exec manager delivers.
+- Through the host only the first line and the labels for an unpullable image and a blocked namespace were run. The other labels are proved by the cluster test and the unit table. The native app was not run.
