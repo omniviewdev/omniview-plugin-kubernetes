@@ -15,11 +15,15 @@ export function readOf(connection: string): MetadataRead | undefined {
   return holders.get(connection)?.at(-1)?.read;
 }
 
-/** Reads the connection's facts through the runtime's metadata hook (which subscribes and fetches and never connects) and says them to `readOf` for as long as the row is mounted. */
-export function usePublishRead(plugin: string, connection: string): void {
+/** Reads the connection's facts through the runtime's metadata hook (which subscribes and fetches and never connects), says them to `readOf` for as long as the caller (a row, or the quick view of the connection) is mounted, and gives them back. No connection: nothing is read or said. */
+export function usePublishRead(plugin: string, connection: string | undefined): MetadataRead {
   const { snapshot, transportAvailable, supported, isLoading, error } = useConnectionMetadata({ pluginID: plugin, connectionID: connection });
   const read = useMemo<MetadataRead>(() => ({ snapshot, transportAvailable, supported, isLoading, error }), [snapshot, transportAvailable, supported, isLoading, error]);
   useEffect(() => {
+    if (connection === undefined) {
+      return undefined;
+    }
+
     const holder: Holder = { read };
     holders.set(connection, [...(holders.get(connection) ?? []), holder]);
     return () => {
@@ -31,4 +35,5 @@ export function usePublishRead(plugin: string, connection: string): void {
       }
     };
   }, [connection, read]);
+  return read;
 }

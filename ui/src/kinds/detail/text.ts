@@ -18,8 +18,8 @@ export function deletedTitle(name: string): string {
 
 /** `2026-11-17 02:08 UTC`: the instant, to the minute, in UTC (the mock's `stampOf`). Undefined for what is not a time. */
 export function utcStamp(value: string | number | undefined): string | undefined {
-  const time = typeof value === 'number' ? value : Date.parse(value ?? '');
-  return Number.isFinite(time) ? `${new Date(time).toISOString().slice(0, 16).replace('T', ' ')} UTC` : undefined;
+  const time = new Date(typeof value === 'number' ? value : Date.parse(value ?? ''));
+  return Number.isNaN(time.getTime()) ? undefined : `${time.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
 
 /** A count or a percentage as the API wrote it (`maxSurge` is `1` or `25%`); nothing for what is neither. */

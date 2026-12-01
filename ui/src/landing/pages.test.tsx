@@ -1,12 +1,13 @@
 import { inspect } from 'node:util';
 
-import { LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
+import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
 import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
 import type * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../contract/v1';
+import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1, InspectRecordV1 } from '../contract/v1';
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
@@ -91,12 +92,24 @@ const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}${t
 
 type Params = Readonly<Record<string, string>>;
 
+// The window's side of the quick view (`context.inspector`): the record the page last gave it, drawn on the kit's own panel as the host's region does. Close drops it and then tells the page; More actions opens the page's menu by the id and the key the record names.
+const held = { record: null as InspectRecordV1 | null, tell: new Set<() => void>() };
+const put = (record: InspectRecordV1 | null) => {
+  held.record = record;
+  held.tell.forEach((tell) => { tell(); });
+};
+
+function Region() {
+  const record = useSyncExternalStore((tell) => { held.tell.add(tell); return () => { held.tell.delete(tell); }; }, () => held.record);
+  return record === null ? null : <InspectorPanel title={record.title} menu={record.menu} onClose={() => { put(null); record.onClose?.(); }} />;
+}
+
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it, and, as the window does, gives the SAME page the new route at once. `moveTo` is what the window does when the
  * tab moves by another way (an entry of the sidebar, Back or a link). `members` are what a host that has them gives a page besides: `extensions`
  * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection) and `settings` (the window's Settings on the plugin's page); a host that predates one gives none of it. `renames` gives the handle `rename`, as a host that has it does.
  */
-function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'openPage' | 'settings'> = {}, renames = false) {
+function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'inspector' | 'openPage' | 'settings'> = {}, renames = false) {
   const host = hostOf(view, renames);
   const setParams = vi.fn<CustomPageContextV1['setParams']>((next) => {
     moveTo(next);
@@ -107,6 +120,7 @@ function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsView
       <LinkProvider handler={links}>
         <MenuHost>
           <Body context={context} />
+          <Region />
         </MenuHost>
       </LinkProvider>
     );
@@ -154,6 +168,7 @@ function mountCards(view: ConnectionsViewV1, params: Params = {}) {
 
 beforeEach(() => {
   world.facts = {};
+  held.record = null;
   world.idle = new Set<string>();
   world.asked = [];
   world.data = undefined;
@@ -204,7 +219,8 @@ describe('the home page', () => {
     expect(within(orders).getByText('us-east-1')).toBeInTheDocument();
     expect(within(orders).getByRole('img', { name: 'Kubernetes version: Connect to see the version.' })).toBeInTheDocument();
     expect(within(kind).getByRole('img', { name: 'Region: No region is known for this connection.' })).toBeInTheDocument();
-    expect([...new Set(world.asked.map((read) => read.connection))].sort()).toEqual(['c5', 'c6', 'c7', 'c8', 'down', 'kind-a', 'orders', 'sign']);
+    // A call with no connection (the quick view's, while none is shown) reads nothing.
+    expect([...new Set(world.asked.flatMap((read) => read.connection ?? []))].sort()).toEqual(['c5', 'c6', 'c7', 'c8', 'down', 'kind-a', 'orders', 'sign']);
     expect(world.asked.filter((read) => read.enabled === false)).toEqual([]);
 
     // The way to all of them is the kit's link to the other page, with how many there are.
@@ -522,7 +538,7 @@ describe('the facts of a connection', () => {
     expect(within(guess).getByText('us-east1')).toBeInTheDocument();
     expect(guess.querySelector('[data-last-known]')).toBeNull();
     expect(within(blank).getByRole('img', { name: 'Region: No region is known for this connection.' })).toBeInTheDocument();
-    expect([...new Set(world.asked.map((read) => read.connection))].sort()).toEqual(['blank', 'gone', 'guess', 'live', 'named', 'older']);
+    expect([...new Set(world.asked.flatMap((read) => read.connection ?? []))].sort()).toEqual(['blank', 'gone', 'guess', 'live', 'named', 'older']);
 
     // The cards add the platform.
     cleanup();
@@ -2231,6 +2247,132 @@ describe('the cards of the home page', () => {
       expect(logged).toEqual([]);
       // The contributors were asked for nothing: no menu of a folder or a view is theirs, and no card is.
       expect(menu).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
+    }
+  });
+});
+
+describe('the quick view of a connection', () => {
+  const show = vi.fn<NonNullable<CustomPageContextV1['inspector']>['show']>(put);
+  const last = () => show.mock.lastCall?.[0] ?? null;
+  const quick = (Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, extensions?: CustomPageContextV1['extensions'], renames = false) => mount(Body, view, {}, { inspector: { show }, extensions }, renames);
+  const choice = (name: string) => choose(name, 'Quick view');
+  const holds = (store: 'data' | 'recent' | 'identities' | 'folders', value: unknown) => { const disk = diskOf(value); world[store] = disk.window(); return disk; };
+  const said = (value: string) => ({ state: 'current' as const, value, observedAt: '2026-11-25T11:56:00Z' });
+  beforeEach(() => { show.mockClear(); });
+
+  it('says what the landing knows of the connection in the mock\'s order, as its row says it: state and sentence, facts, what the person wrote, its ID and the first action of its row', async () => {
+    holds('data', { version: 1, pins: ['north'] });
+    holds('identities', { version: 1, entries: { north: { tags: ['prod', 'payments'], note: 'Owned by the platform team.' } } });
+    holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }, { id: 'f2', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] });
+    holds('recent', { version: 1, entries: [{ key: 'north', at: Date.UTC(2026, 10, 17, 2, 8, 30) }] });
+    world.facts.north = { 'kubernetes.server.version': said('v1.35.0') };
+    const { open } = quick(ConnectionsList, ready(connection('north', 'connected', { description: 'EKS · us-east-1' }, { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), connection('south', 'unreachable', { reason: 'The server did not answer.' })));
+    await settle();
+    await choice('north');
+    expect(last()).toEqual({
+      title: 'north',
+      icon: 'server',
+      meta: 'EKS · us-east-1',
+      status: { label: 'Connected', role: 'healthy' },
+      rows: [{ label: 'Platform', value: 'EKS' }, { label: 'Kubernetes', value: 'v1.35.0' }, { label: 'Region', value: 'us-east-1' }, { label: 'Last opened', value: '2026-11-17 02:08 UTC' }, { label: 'Pinned', value: 'Yes' }, { label: 'Folders', value: 'Fleet, EKS (by rule)' }, { label: 'Tags', value: ['prod', 'payments'] }, { label: 'Note', value: 'Owned by the platform team.' }, { label: 'Connection ID', value: 'north', mono: true, copy: true }],
+      primary: { label: 'Open', onSelect: expect.any(Function), busy: false },
+      menu: { id: expect.any(String), key: 'north' },
+      onClose: expect.any(Function),
+    });
+    act(() => { last()?.primary?.onSelect(); });
+    expect(open).toHaveBeenCalledWith('north', undefined);
+    await choice('south');
+    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: 'Connect to see the platform.' }, { label: 'Kubernetes', value: 'Connect to see the version.' }, { label: 'Region', value: 'No region is known for this connection.' }, { label: 'Connection ID', value: 'south' }] });
+  });
+
+  it('never gives the host a record it refuses for what a person wrote or a kubeconfig said: forty tags and folders, a note of 5,000 characters, a name of 400, a reason that says nothing, a time no calendar has', async () => {
+    holds('folders', { version: 1, folders: Array.from({ length: 40 }, (_, at) => ({ id: `f${String(at)}`, name: `Folder ${String(at)}`, members: ['north'] })) });
+    holds('identities', { version: 1, entries: { north: { tags: Array.from({ length: 40 }, (_, at) => `tag-${String(at)}`), note: 'n'.repeat(5_000) } } });
+    holds('recent', { version: 1, entries: [{ key: 'north', at: 1e300 }] });
+    quick(ConnectionsList, ready(connection('north', 'unreachable', { name: 'a'.repeat(400), reason: 'r'.repeat(2_000) }), connection('south', 'unreachable', { reason: '   ' })));
+    await settle();
+    await choice('a'.repeat(400));
+    expect(last()?.rows?.map(({ label }) => label)).toEqual(['Platform', 'Kubernetes', 'Region', 'Folders', 'Tags', 'Note', 'Connection ID']);
+    expect(last()?.rows?.find(({ label }) => label === 'Tags')?.value).toHaveLength(16);
+    await choice('south');
+    expect(last()).toMatchObject({ title: 'south', notice: undefined });
+  });
+
+  it('follows the connection (state, what the host is doing, name, tags, folders), shows one at a time, ends with its connection and with Close, and stays ended; a place that leaves its row out changes nothing', async () => {
+    world.facts.north = { 'kubernetes.server.version': said('v1.34.1') };
+    world.idle.add('north');
+    const tags = holds('identities', { version: 1, entries: { north: { tags: ['prod'] } } });
+    const filed = holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: [] }] });
+    const { set } = quick(ConnectionsList, ready(connection('north', 'disconnected'), connection('south', 'disconnected')));
+    await settle();
+    await choice('north');
+    expect(last()?.rows).toContainEqual({ label: 'Kubernetes', value: 'v1.34.1 (last known)' });
+    act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', reason: 'Sign in.' }), connection('south', 'disconnected'))); });
+    expect(last()).toMatchObject({ title: 'north-prod', status: { role: 'attention' }, notice: { message: 'Sign in.' }, primary: { label: 'Sign in' }, menu: { key: 'north' } });
+    expect(last()?.rows).toContainEqual({ label: 'Connection ID', value: 'north', mono: true, copy: true });
+    act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', busy: 'checking' }), connection('south', 'disconnected'))); });
+    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'A check is under way. Try again when it has finished.' } });
+    act(() => { tags.plant({ version: 1, entries: { north: { tags: ['edge'] } } }); filed.plant({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }] }); });
+    await settle();
+    expect(last()?.rows).toEqual(expect.arrayContaining([{ label: 'Tags', value: ['edge'] }, { label: 'Folders', value: 'Fleet' }]));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'sou' } });
+    expect(names()).toEqual(['south']);
+    expect(held.record?.title).toBe('north-prod');
+    await choice('south');
+    expect(last()?.title).toBe('south');
+    act(() => { set(ready(connection('north', 'connected'))); });
+    expect(last()).toBeNull();
+    act(() => { set(ready(connection('north', 'connected'), connection('south', 'disconnected'))); });
+    expect(last()).toBeNull();
+    await choice('south');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(last()).toBeNull();
+    act(() => { set(ready(connection('north', 'connected'), connection('south', 'unreachable', { reason: 'Down.' }))); });
+    expect(held.record).toBeNull();
+  });
+
+  it('is the first item of the menu of a row; More actions offers the page\'s own menu for that connection, the row\'s items, with the name and tags where the host renames', async () => {
+    holds('data', { version: 1, pins: [] });
+    holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: [] }] });
+    holds('identities', { version: 1, entries: {} });
+    quick(Home, ready(connection('north', 'connected')), undefined, true);
+    await settle();
+    await choice('north');
+    openMenu('north');
+    const row = shapeOfMenu();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit name and tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }), { detail: 1 });
+    expect(shapeOfMenu()).toEqual(row);
+  });
+
+  it('gives nobody else any of it: the console stays silent, and a contributor asked through the row, through More actions and for a connection whose row the place left out has the five keys of the point and nothing the person wrote', async () => {
+    const logged: string[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method).mockImplementation((...args: unknown[]) => { logged.push(args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg, { depth: 8 }))).join(' ')); }));
+    try {
+      holds('data', { version: 1, pins: ['north'] });
+      holds('identities', { version: 1, entries: { north: { tags: ['planted-tag-7f3a91'], note: 'planted note c4d210' } } });
+      holds('folders', { version: 1, folders: [{ id: 'f1', name: 'planted-folder-5be2c8', members: ['north'] }] });
+      world.facts.north = { 'kubernetes.server.version': said('v1.35.0') };
+      const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+      quick(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' }), connection('south', 'disconnected')), { menu });
+      await settle();
+      await choice('north');
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'sou' } });
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }), { detail: 1 });
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      const FIVE = ['clusterCapabilities', 'kubernetesVersion', 'provider', 'region', 'state'];
+      expect(Object.keys(connectionActions.protocol.fields).sort()).toEqual(FIVE);
+      expect(menu.mock.calls.map(([outlet]) => Object.keys(outlet.context).sort())).toEqual([FIVE, FIVE]);
+      expect(JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]))).not.toMatch(/planted|c4d210/);
+      expect(logged).toEqual([]);
+      console.error({ held: 'planted-tag-7f3a91' });
+      expect(logged.join('\n')).toContain('planted-tag-7f3a91');
     } finally {
       for (const spy of spies) {
         spy.mockRestore();
