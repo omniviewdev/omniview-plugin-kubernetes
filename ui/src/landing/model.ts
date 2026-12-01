@@ -6,6 +6,7 @@ import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '../contr
 import { configFacts } from './facts';
 import type { Folder } from './organization/folders';
 import type { Identity } from './organization/identities';
+import { evaluate } from './organization/rules';
 
 // What the landing's pages draw, as plain data: the host's connections (its words and roles for where each stands, what it is doing to each, and the labels the facts come from), counted, narrowed and given the action
 // each one is offered. The name that tells two connections of one name apart is the plugin's (`connectionName`), so that a page, the sidebar and the scope lane of the connection's pages say one name. Framework-free,
@@ -38,7 +39,10 @@ export type ConnectionRow = {
   readonly note: string | undefined;
   /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
   readonly color: DataColor | undefined;
+  /** The folders it is in, by id: the ones that hold it by hand and the ones whose rules all hold of it (`organization/rules.ts`), the union, computed here and never stored. */
   readonly folders: readonly string[];
+  /** Of those, the ones it is in because their rules hold of it (it may be in by hand too): the menu cannot take it out of them. */
+  readonly automatic: readonly string[];
   /** Why a search leaves the row when its name and text do not say (a tag or the note matched): the row says it in its second line. Only `narrowed` sets it. */
   readonly why?: string;
 };
@@ -51,13 +55,15 @@ const UNNAMED: ReadonlyMap<string, Identity> = new Map();
 
 /**
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
- * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
 export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities: ReadonlyMap<string, Identity> = UNNAMED, folders: readonly Folder[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
     const identity = identities.get(connection.key);
+    const facts = { platform, region };
+    const ruled = folders.filter((folder) => evaluate(facts, folder.rules) === true);
     return {
       key: connection.key,
       name: connectionName(connection, connections),
@@ -74,7 +80,8 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       tags: identity?.tags ?? [],
       note: identity?.note,
       color: identity?.color,
-      folders: folders.filter((folder) => folder.members.has(connection.key)).map((folder) => folder.id),
+      folders: folders.filter((folder) => folder.members.has(connection.key) || ruled.includes(folder)).map((folder) => folder.id),
+      automatic: ruled.map((folder) => folder.id),
     };
   });
 }

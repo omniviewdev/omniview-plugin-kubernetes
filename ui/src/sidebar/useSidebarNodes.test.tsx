@@ -426,6 +426,16 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
   });
 
+  it('counts in a folder the connections its rules say as well as the ones put there by hand: one whose platform is not known is counted by no rule, a negative one too', async () => {
+    const host = hostOf(viewOf(connectionOf('alpha', 'connected', { labels: { 'kubernetes.platform': 'eks' } }), connectionOf('beta', 'disconnected', { labels: { 'kubernetes.platform': 'gke' } }), connectionOf('gamma', 'disconnected')));
+    saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['gamma'], rules: [{ field: 'platform', op: 'equals', value: 'EKS' }] }, { id: 'f2', name: 'Not GKE', members: [], rules: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] }] }).window();
+    const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current?.find((node) => node.id === 'connections-folders')?.children?.map((leaf) => [leaf.label, leaf.count])).toEqual([['EKS', 2], ['Not GKE', 1]]);
+  });
+
   it('reads what the person pinned, filed, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
     const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
     const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();

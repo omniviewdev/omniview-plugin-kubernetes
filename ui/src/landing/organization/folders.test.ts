@@ -56,6 +56,13 @@ describe('admission of what the store holds', () => {
     expect(ready({ version: 1, folders: presets.map((icon, index) => ({ id: `f${String(index)}`, name: icon, members: [], icon })) }).folders.map(({ icon }) => icon)).toEqual(presets);
   });
 
+  it('reads the rules of a folder as the items it holds, in order, whatever they say (what cannot be evaluated is `rules.test.ts`\'s), and a `rules` that is no list as nothing to read, kept as it was', () => {
+    const stored = [{ id: 'a', name: 'A', members: [], rules: [{ field: 'platform', op: 'equals', value: 'EKS' }, { field: 'label.team', op: 'equals', value: 'x' }, 'odd'] }, { id: 'b', name: 'B', members: [] }, { id: 'c', name: 'C', members: [], rules: { mode: 'all', items: [] } }];
+    const read = ready({ version: 1, folders: stored });
+    expect(read.folders.map(({ rules }) => rules)).toEqual([stored[0]?.rules, [], undefined]);
+    expect(documentOf(read)).toEqual({ version: 1, folders: stored });
+  });
+
   it('fails closed on a later version and on what is not the shape of this version, and never reads a count or a size: past the limits it is shown as it is', () => {
     expect(admit({ version: 2, folders: 'garbage' })).toEqual({ kind: 'unreadable', why: 'newer' });
     for (const value of [null, [], 'text', {}, { version: 0, folders: [] }, { version: 1, folders: null }, { version: 1, folders: 'a' }, { version: 1, folders: {} }]) {
@@ -123,6 +130,32 @@ describe('the operations', () => {
     }
   });
 
+  it('puts rules in and takes them out as sets, on the rules as they are NOW: a rule is in once, taking one out takes its twins (the same JSON) and no other, an item it cannot read stays unless it is named, and the last one out leaves no `rules`; what changes nothing is the document itself', () => {
+    const eks = { field: 'platform', op: 'equals', value: 'EKS' };
+    const gke = { ...eks, value: 'GKE' };
+    const later = { field: 'label.team', op: 'equals', value: 'x' };
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], rules: [eks, later, { ...eks, caseSensitive: true }] }] });
+    const rules = (patch: Patch['rules']) => (documentOf(made(editFolder('f1', { rules: patch }), start)).folders as Array<{ rules?: unknown }>)[0]?.rules;
+    expect(rules({ add: [gke, gke, eks] })).toEqual([eks, later, { ...eks, caseSensitive: true }, gke]);
+    expect(rules({ remove: [eks], add: [gke] })).toEqual([later, { ...eks, caseSensitive: true }, gke]);
+    expect(rules({ remove: [eks, later, { ...eks, caseSensitive: true }] })).toBeUndefined();
+    for (const patch of [{}, { add: [eks] }, { remove: [gke] }]) {
+      expect(editFolder('f1', { rules: patch })(start)).toBe(start);
+    }
+  });
+
+  it('refuses a rule a writer may not write (a field or an operator the lists do not have, no value, a value over 64 characters) and any change of rules where `rules` holds what is no list, which stays as it is while the rest of the folder can be edited', () => {
+    const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }, { id: 'f2', name: 'B', members: [], rules: { mode: 'any', items: [] } }] });
+    const ok = { field: 'region', op: 'not-equals', value: 'x'.repeat(FOLDER_LIMITS.value) };
+    expect(made(editFolder('f1', { rules: { add: [ok] } }), start).folders[0]?.rules).toEqual([ok]);
+    for (const bad of [{ ...ok, field: 'label.team' }, { ...ok, field: 'name' }, { ...ok, op: 'regex' }, { ...ok, value: '' }, { ...ok, value: 'x'.repeat(FOLDER_LIMITS.value + 1) }, { field: 'region', op: 'equals' }, 'rule']) {
+      expect(editFolder('f1', { rules: { add: [bad] } })(start)).toBe(REFUSED.rule);
+    }
+
+    expect(editFolder('f2', { rules: { add: [ok] } })(start)).toBe(REFUSED.locked);
+    expect(documentOf(made(editFolder('f2', { name: 'C' }), start))).toMatchObject({ folders: [{}, { name: 'C', rules: { mode: 'any', items: [] } }] });
+  });
+
   it('refuses an edit of a folder it does not read (not there, or failed admission), a name with no text, over 80 characters or one another folder has (its own, in another case, is fine), and a key a writer may not write', () => {
     const start = ready({ version: 1, folders: [{ id: 'f1', name: 'A', members: [] }, { id: 'f2', name: 'B', members: [] }, { id: 'bad', name: 'Bad' }] });
     for (const id of ['nope', 'bad']) {
@@ -152,7 +185,8 @@ describe('the operations', () => {
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is not a key or a folder where it was, through every operation there is', () => {
     const first = { id: 'f1', name: ' Production ', members: ['a', 7, null], color: 'blue', rules: { mode: 'all', items: [{ field: 'platform', value: null }] } };
     const unknown = { identities: { a: { tags: ['prod', 'ünï€ode ☃'], note: 'say "hello" \\ back' } }, home: { sections: [{ id: 'connections', collapsed: false }] }, deep: [[[{ a: [1, 2, { b: null }] }]]], number: 1.5, flag: false, nothing: null };
-    const rest = ['broken', { id: 'f2' }];
+    const ruled = { id: 'f4', name: 'Ruled', members: [], rules: [{ field: 'platform', op: 'equals', value: 'EKS', caseSensitive: true }, { field: 'tag', op: 'equals', value: 7 }] };
+    const rest = ['broken', { id: 'f2' }, ruled];
     const cases: Record<string, ReadonlyArray<readonly [Operation, readonly unknown[]]>> = {
       createFolder: [[createFolder('f3', 'New', 'b'), [first, ...rest, { id: 'f3', name: 'New', members: ['b'] }]]],
       setMember: [
@@ -163,6 +197,7 @@ describe('the operations', () => {
       editFolder: [
         [editFolder('f1', { name: 'Renamed', color: 'red', icon: 'shield', add: ['b'], remove: ['a'] }), [{ ...first, name: 'Renamed', color: 'red', icon: 'shield', members: [7, null, 'b'] }, ...rest]],
         [editFolder('f1', { color: null }), [{ id: 'f1', name: first.name, members: ['a', 7, null], rules: first.rules }, ...rest]],
+        [editFolder('f4', { rules: { remove: [ruled.rules[0]], add: [{ field: 'region', op: 'contains', value: 'eu', note: 'kept' }] } }), [first, 'broken', { id: 'f2' }, { ...ruled, rules: [ruled.rules[1], { field: 'region', op: 'contains', value: 'eu', note: 'kept' }] }]],
       ],
       deleteFolder: [[deleteFolder('f1'), rest]],
     };
@@ -202,13 +237,28 @@ describe('the limits bind the writer', () => {
     expect(refusal(over, made(setMember('a', 'more', true), over))).toBe(REFUSED.members);
   });
 
+  it('refuses a ninth rule of a folder and allows the eighth; past the limit already (another tool took it there) what makes it no larger is allowed, so that a person can take rules out; the limit is for each folder', () => {
+    const rule = (value: string) => ({ field: 'region', op: 'equals', value });
+    const list = (count: number) => Array.from({ length: count }, (_, index) => rule(`r${String(index)}`));
+    const almost = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: [], rules: list(FOLDER_LIMITS.rules - 1) }, { id: 'b', name: 'B', members: [], rules: list(FOLDER_LIMITS.rules) }] });
+    const full = made(editFolder('a', { rules: { add: [rule('last')] } }), almost);
+    expect(FOLDER_LIMITS.rules).toBe(8);
+    expect(refusal(almost, full)).toBeUndefined();
+    expect(refusal(full, made(editFolder('a', { rules: { add: [rule('more')] } }), full))).toBe(REFUSED.rules);
+    const over = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: [], rules: list(FOLDER_LIMITS.rules + 3) }] });
+    expect(refusal(over, made(editFolder('a', { rules: { remove: [rule('r0')] } }), over))).toBeUndefined();
+    expect(refusal(over, made(editFolder('a', { rules: { add: [rule('more')] } }), over))).toBe(REFUSED.rules);
+  });
+
   it('keeps the document this build writes far under the cap, whatever the folders: the worst case, derived from the limits, is at most 85% of it', () => {
-    // 32 folders named with the dearest text a writer can write (a euro sign: three bytes a character; a control character is cleaned away), an id of 24 digits, and the 1,024 memberships of the longest keys, spread over all of them.
+    // 32 folders named with the dearest text a writer can write (a euro sign: three bytes a character; a control character is cleaned away), an id of 24 digits, the 1,024 memberships of the longest keys spread over all of them, and 8 rules in each of the longest field and operator, with a value of 64 euro signs.
     const members = Array.from({ length: FOLDER_LIMITS.members }, (_, index) => String(index).padStart(LIMITS.key, 'k'));
     const each = FOLDER_LIMITS.members / FOLDER_LIMITS.folders;
-    const worst = ready({ version: 1, folders: Array.from({ length: FOLDER_LIMITS.folders }, (_, index) => ({ id: String(index).padStart(24, 'f'), name: '€'.repeat(FOLDER_LIMITS.name), members: members.slice(index * each, (index + 1) * each), color: 'purple', icon: 'flask-conical' })) });
+    const rules = Array.from({ length: FOLDER_LIMITS.rules }, () => ({ field: 'platform', op: 'not-contains', value: '€'.repeat(FOLDER_LIMITS.value) }));
+    const worst = ready({ version: 1, folders: Array.from({ length: FOLDER_LIMITS.folders }, (_, index) => ({ id: String(index).padStart(24, 'f'), name: '€'.repeat(FOLDER_LIMITS.name), members: members.slice(index * each, (index + 1) * each), color: 'purple', icon: 'flask-conical', rules })) });
     expect(memberships(worst)).toBe(FOLDER_LIMITS.members);
-    const derived = FOLDER_LIMITS.folders * (24 + FOLDER_LIMITS.name * 3 + 80) + FOLDER_LIMITS.members * (LIMITS.key + 3);
+    // Besides its text a folder is at most 80 bytes of keys and punctuation, its list of rules 11, and a rule 52 around its value.
+    const derived = FOLDER_LIMITS.folders * (24 + FOLDER_LIMITS.name * 3 + 80 + 11 + FOLDER_LIMITS.rules * (52 + FOLDER_LIMITS.value * 3)) + FOLDER_LIMITS.members * (LIMITS.key + 3);
     expect(bytesOf(documentOf(worst))).toBeLessThanOrEqual(derived);
     expect(derived).toBeLessThanOrEqual(0.85 * LIMITS.bytes);
   });
@@ -227,6 +277,16 @@ describe('two windows over one disk', () => {
     const [a, b] = await twoWindows(disk);
     expect(await Promise.all([change(a, editFolder('f1', { add: ['k3'], color: 'red' })), change(b, editFolder('f1', { remove: ['k1'], name: 'B' }))])).toEqual([undefined, undefined]);
     expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'B', members: ['k2', 'k3'], color: 'red' }] });
+  });
+
+  it('keep the rules two windows put in one folder at the same moment, and the one that was taken out stays out', async () => {
+    const eks = { field: 'platform', op: 'equals', value: 'EKS' };
+    const gke = { ...eks, value: 'GKE' };
+    const eu = { field: 'region', op: 'contains', value: 'eu-' };
+    const disk = diskOf({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], rules: [eks] }] });
+    const [a, b] = await twoWindows(disk);
+    expect(await Promise.all([change(a, editFolder('f1', { rules: { add: [gke] } })), change(b, editFolder('f1', { rules: { remove: [eks], add: [eu] } }))])).toEqual([undefined, undefined]);
+    expect(disk.stored()).toEqual({ version: 1, folders: [{ id: 'f1', name: 'A', members: [], rules: [gke, eu] }] });
   });
 
   it('make one folder of one name made at the same moment: the second is refused', async () => {

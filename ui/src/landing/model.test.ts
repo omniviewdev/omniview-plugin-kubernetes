@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConnectionStateV1 } from '../contract/v1';
 
 import { allowedOf, homeOrder, lineOf, narrowed, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
+import type { Folder } from './organization/folders';
 import { connectionOf, folderOf, WORDS } from './testing';
 
 // What the landing's pages say of the connections, as data: how they stand, which action each is offered, what the menu allows, and what a filter, the facets and a search leave. The pages draw these answers
@@ -25,6 +26,7 @@ const row = (key: string, state: ConnectionStateV1, over: Partial<ConnectionRow>
   note: undefined,
   color: undefined,
   folders: [],
+  automatic: [],
   ...over,
 });
 
@@ -198,5 +200,22 @@ describe('what the person put in folders', () => {
     expect(narrowed(rows, { ...all, folder: 'f1', scope: 'connected' }, '').map((entry) => entry.key)).toEqual(['alpha']);
     expect(narrowed(rows, { ...all, folder: 'f1' }, 'char').map((entry) => entry.key)).toEqual(['charlie']);
     expect(narrowed(rows, { ...all, folder: 'gone' }, '')).toEqual([]);
+  });
+
+  it('puts a connection in the folders its rules say as well as the ones it was put in (the union, computed and never stored) and marks those it is in by a rule, by hand too or not: every rule must hold, and a fact that is not known puts it in by no rule, a negative one too, as a rule it cannot read puts none', () => {
+    const labelled = (key: string, labels: Record<string, string>) => connectionOf(key, 'connected', { labels });
+    const connections = [labelled('eks-east', { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), labelled('eks-eu', { 'kubernetes.platform': 'eks', 'cloud.region': 'eu-west-1' }), labelled('gke-east', { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east-1' }), labelled('plain', {}), labelled('no-region', { 'kubernetes.platform': 'eks' })];
+    const eks = { field: 'platform', op: 'equals', value: 'eks' };
+    const abroad = { field: 'region', op: 'not-equals', value: 'US-EAST-1' };
+    const ruled = (id: string, rules: readonly unknown[], ...keys: string[]): Folder => ({ ...folderOf(id, id, ...keys), rules });
+    const filed = rowsOf(connections, [], undefined, undefined, [ruled('eks', [eks], 'plain', 'eks-eu'), ruled('abroad', [abroad]), ruled('both', [eks, abroad]), ruled('none', []), ruled('odd', [eks, { field: 'name', op: 'equals', value: 'x' }])]);
+    expect(filed.map((entry) => [entry.key, entry.folders, entry.automatic])).toEqual([
+      ['eks-east', ['eks'], ['eks']],
+      ['eks-eu', ['eks', 'abroad', 'both'], ['eks', 'abroad', 'both']],
+      ['gke-east', [], []],
+      ['plain', ['eks'], []],
+      ['no-region', ['eks'], ['eks']],
+    ]);
+    expect(narrowed(filed, { ...all, folder: 'both' }, '').map((entry) => entry.key)).toEqual(['eks-eu']);
   });
 });

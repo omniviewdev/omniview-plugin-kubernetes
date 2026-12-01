@@ -1461,6 +1461,28 @@ describe('the person\'s folders', () => {
     expect(disk.stored()).toMatchObject({ folders: [{}, {}, broken, { name: 'Staging', members: ['charlie'] }] });
   });
 
+  it('lists in a folder the connections its rules say as well as the ones put there by hand, and the Folders submenu shows those ticked and unavailable with the reason "Added by a rule" (a press writes nothing) while the others stay as they were: a connection whose platform is not known is in by no rule, a negative one too, and keeps a hand-made membership', async () => {
+    const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['charlie'], rules: [{ field: 'platform', op: 'equals', value: 'EKS' }] }, { id: 'f2', name: 'Not GKE', members: [], rules: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] }, { id: 'f3', name: 'By hand', members: [] }] });
+    const { moveTo } = mount(ConnectionsList, ready(connection('alpha', 'disconnected', {}, { 'kubernetes.platform': 'eks' }), connection('bravo', 'disconnected', {}, { 'kubernetes.platform': 'gke' }), connection('charlie', 'disconnected')), { folder: 'f1' });
+    await settle();
+    expect(names()).toEqual(['alpha', 'charlie']);
+    moveTo({ folder: 'f2' });
+    expect(names()).toEqual(['alpha']);
+
+    const ticks = (name: string) => {
+      fireEvent.click(item(name, 'Folders'));
+      return screen.getAllByRole('menuitemcheckbox').map((entry) => [entry.textContent, entry.getAttribute('aria-checked'), entry.getAttribute('aria-disabled')]);
+    };
+    expect(ticks('alpha')).toEqual([['EKS', 'true', 'true'], ['Not GKE', 'true', 'true'], ['By hand', 'false', null]]);
+    expect(screen.getByRole('menuitemcheckbox', { name: 'EKS' })).toHaveAccessibleDescription('Added by a rule');
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'EKS' }));
+    await settle();
+    expect(disk.writes()).toBe(0);
+    moveTo({});
+    expect(ticks('bravo')).toEqual([['EKS', 'false', null], ['Not GKE', 'false', null], ['By hand', 'false', null]]);
+    expect(ticks('charlie')).toEqual([['EKS', 'true', null], ['Not GKE', 'false', null], ['By hand', 'false', null]]);
+  });
+
   it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {
     hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie', 'away'] }] });
     const { setParams } = mount(ConnectionsList, three(), { folder: 'f1' });
