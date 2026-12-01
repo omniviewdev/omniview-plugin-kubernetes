@@ -11,7 +11,8 @@ Branch `ui-next/action-target-menus`, cut from `feature/ui-next` at 7691afac (#3
 - `477269d852` build(ui-next): vendor the kit's header command target menus (host 1cc173a2b, unmerged): generated files only.
 - `8d60b95423` test(ui-next): ... (red): the tests below, run against the code before the change: 42 tests failed and two files (`overview/commands.test.ts`, `overview/view.test.tsx`) could not run, each for the missing feature.
 - `62a8b61da5` feat(ui-next): the commands that act on one container open the containers from the command.
-- This note.
+- `ebb7e9837c` docs(ui-next): this note.
+- `98b1348482` test(ui-next): type the action helper of the Forward port tests (a helper's types; no behaviour).
 
 ## What is built
 
@@ -74,7 +75,7 @@ A host that predates the target menus draws a command that has a `menu` as the p
 
 ## Gates
 
-In `ui/`: `pnpm run typecheck` (six projects), `pnpm run lint`, `pnpm test` (154 files, **5,419 tests**: every file under `src/pod`, and the files outside it that import a changed module: `entry.ts`'s tests, `kinds/detail/conditions.test.ts` and `metadata.test.ts` (they read `podOverview`) and `kinds/rowMenus.test.tsx`), `pnpm run test:scripts` (44 of 44), `pnpm run build` (typecheck, `vite build`, `check-bundle`): all exit 0, on the tree of the third commit. `src/pod` alone: 12 files, 313 tests. Go is untouched and was not run.
+In `ui/`, on the code of `98b1348482` (the commits after `62a8b61da5` change this note and a test helper's types): `pnpm run typecheck` (six projects), `pnpm run lint`, `pnpm test` (154 files, **5,419 tests**: every file under `src/pod`, and the files outside it that import a changed module: `entry.ts`'s tests, `kinds/detail/conditions.test.ts` and `metadata.test.ts` (they read `podOverview`) and `kinds/rowMenus.test.tsx`), `pnpm run test:scripts` (44 of 44), `pnpm run build` (typecheck, `vite build`, `check-bundle`): all exit 0. `src/pod` alone: 12 files, 313 tests. Go is untouched and was not run.
 
 ## Not verified
 
