@@ -239,11 +239,9 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       const sentence = await identities?.settle();
       if (sentence === undefined || rename !== undefined) {
         // The editor starts from the name the host says of the connection, not from the one this page made of it to tell two of one name apart. What was not read of the saved data is told in it (`unread`), and does not stop the name.
-        const view = connections.getSnapshot().connections;
-        const known = view.find((candidate) => candidate.key === row.key);
+        const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
         const was = known?.name ?? row.name;
-        // A host that gives `sourceName` (LH8) gives it for every renamed connection: one that gives it for none may predate it, and the sheet then offers Reset as it did.
-        setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, source: known?.sourceName, sends: view.some((candidate) => candidate.sourceName !== undefined), apply: (name) => rename(row.key, name) } });
+        setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, source: known?.sourceName, apply: (name) => rename(row.key, name) } });
       } else {
         setAnswer({ tone: 'error', title: `Couldn't edit the tags of ${row.name}.`, text: sentence });
       }

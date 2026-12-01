@@ -1411,11 +1411,11 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(rename).toHaveBeenCalledWith('a', 'zulu production');
   });
 
-  it('shows the original name as the name field\'s placeholder and offers Reset only for a renamed connection, once the host gives `sourceName` for any; a host that gives it for none is older and offers Reset as it did', async () => {
+  it('shows the source\'s name as the name field\'s placeholder and offers Reset only while the connection is renamed (`sourceName` present); otherwise the placeholder is its own name and there is no Reset', async () => {
     hostHolds();
-    const [alpha, bravo] = [connection('a', 'connected', { name: 'Alpha prod', sourceName: 'alpha' }), connection('b', 'connected', { name: 'bravo' })];
-    for (const [view, who, placeholder, reset] of [[[alpha, bravo], 'Alpha prod', 'alpha', true], [[alpha, bravo], 'bravo', 'Original name', false], [[bravo], 'bravo', 'Original name', true]] as const) {
-      mount(ConnectionsList, ready(...view), {}, {}, true);
+    const view = ready(connection('a', 'connected', { name: 'Alpha prod', sourceName: 'alpha' }), connection('b', 'connected', { name: 'bravo' }));
+    for (const [who, placeholder, reset] of [['Alpha prod', 'alpha', true], ['bravo', 'bravo', false]] as const) {
+      mount(ConnectionsList, view, {}, {}, true);
       await settle();
       await choose(who, 'Edit name and tags…');
       const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
