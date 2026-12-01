@@ -1146,7 +1146,7 @@ The plugin automatically discovers clusters from your `~/.kube/config` file. You
 - Add clusters manually with custom kubeconfig paths
 - Configure per-cluster display preferences (name, color, avatar)
 - Set namespace restrictions per connection
-- Configure node shell image and command overrides
+- Set the node shell image and namespace in the plugin settings, for every connection
 
 Connection discovery asks the API server for aggregated discovery, which returns
 every group, version and resource from `/api` and `/apis` in two requests. Servers

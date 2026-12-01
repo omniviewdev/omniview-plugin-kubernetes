@@ -128,6 +128,8 @@ func main() {
 				Type:        settings.Integer,
 				Default:     9090,
 			},
+			exec.NodeShellImageSetting(),
+			exec.NodeShellNamespaceSetting(),
 		},
 	})
 
