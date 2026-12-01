@@ -52,7 +52,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
           <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
         ) : (
           <Stack gap={12} align="center">
-            <EmptyState icon="server" title="This connection is no longer available" hint="It may have been removed, or its kubeconfig may have changed." action={settingsAction(settings)} />
+            <EmptyState icon="server" title="This connection is no longer available" hint="" action={settingsAction(settings)} />
             <Link to={{ page: CONNECTIONS_PAGE }}>Back to Connections</Link>
           </Stack>
         )}
@@ -90,17 +90,17 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
       {!answered || identify === undefined ? null : (
         <SectionCard title="Organization" pad>
           <Stack gap={12}>
-            <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? 'How this connection is named in lists and search.' : row.tags.join(', ')}>
+            <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
               <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
             </Field>
             <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
             {foldering === undefined ? null : (
               <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
                 <Stack gap={12}>
-                  {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders yet.</Text> : null}
+                  {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders</Text> : null}
                   {foldering.folders.map((folder) => {
                     const { checked, disabled, onChange } = membership(row, folder, organize.save, foldering.change);
-                    const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}.`;
+                    const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}`;
                     return (
                       <Field key={folder.id} label={folder.name} layout="row" help={why}>
                         <Checkbox checked={checked} disabledReason={why ?? organize.unavailable(row, foldering.sentence)} onCheckedChange={onChange} />
@@ -111,7 +111,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
               </Disclosure>
             )}
             {pin === undefined ? null : (
-              <Field label="Pinned" layout="row" help="Pinned connections appear on Home.">
+              <Field label="Pinned" layout="row">
                 <Toggle checked={row.pinned} disabledReason={pin.disabled} onCheckedChange={pin.toggle} />
               </Field>
             )}

@@ -19,7 +19,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { CustomPageContextV1 } from '../contract/v1';
 
 import { allColumns, connectionCard } from './collection';
-import { FAILED_WORDS, NONE_HINT } from './entry';
+import { FAILED_WORDS } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
@@ -104,7 +104,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const [asked, setAsked] = useState<{ readonly kind: 'edit' | 'delete'; readonly folder: Folder }>();
   const folder = filing?.folders.find((candidate) => candidate.id === place.folder);
   const own: readonly PageHeaderMenuItem[] = folder === undefined ? [] : [
-    { id: 'folder-edit', label: 'Edit folder…', icon: 'pencil', disabled: view.loaded && (!view.failed || rows.length > 0) ? undefined : 'Wait until the connections are listed.', onSelect: () => { setAsked({ kind: 'edit', folder }); } },
+    { id: 'folder-edit', label: 'Edit folder…', icon: 'pencil', disabled: view.loaded && (!view.failed || rows.length > 0) ? undefined : 'Connections not listed', onSelect: () => { setAsked({ kind: 'edit', folder }); } },
     { id: 'folder-delete', label: 'Delete folder…', icon: 'trash', destructive: true, onSelect: () => { setAsked({ kind: 'delete', folder }); } },
   ];
   // The saved view the route names, once it is read, and whether the page is still at what it holds. What is asked keeps the view as it was, so that a change made elsewhere does not close it.
@@ -121,7 +121,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const savedItems: readonly PageHeaderMenuItem[] = saved === undefined ? [] : [
     { id: 'view-save', label: 'Save view…', icon: 'bookmark', disabled: saved.sentence, onSelect: () => { setNaming({ kind: 'save', params: held }); } },
     ...tiedItems,
-    ...(saved.unreadable === 0 ? [] : [{ id: 'views-unavailable', label: `${String(saved.unreadable)} unavailable ${saved.unreadable === 1 ? 'view' : 'views'}`, disabled: 'What is saved for it could not be read, so it cannot be changed here.', onSelect: () => undefined }]),
+    ...(saved.unreadable === 0 ? [] : [{ id: 'views-unavailable', label: `${String(saved.unreadable)} unavailable ${saved.unreadable === 1 ? 'view' : 'views'}`, disabled: 'Could not be read', onSelect: () => undefined }]),
   ];
   const { query = '', presentation = 'table', sort = BY_NAME } = place;
   // A folder that is not among the folders that were read narrows nothing (its chip stays, so that it can be taken off): the rest of the place applies, as the mock falls back to All. Until they are read the page is loading.
@@ -131,7 +131,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   // What the person chose of the columns: the table draws what they show, and the picker offers every one they may choose. A change they could not save is told as a verb that did not work is.
   const catalog = useMemo(() => allColumns({ plugin, menu, open, folders: filing?.folders }), [plugin, menu, open, filing?.folders]);
   const { offered, shown: chosen, columns, custom } = useMemo(() => layoutOf(catalog, layout.hidden, sort.column), [catalog, layout.hidden, sort.column]);
-  const columnOptions = useMemo(() => offered.map(({ id, header }) => ({ value: id, label: header, disabledReason: id === sort.column ? 'The table is sorted by it.' : undefined })), [offered, sort.column]);
+  const columnOptions = useMemo(() => offered.map(({ id, header }) => ({ value: id, label: header, disabledReason: id === sort.column ? 'Sorted' : undefined })), [offered, sort.column]);
   const told = (sentence: string | undefined): void => {
     if (sentence !== undefined) {
       tell({ tone: 'error', title: "Couldn't change the columns.", text: sentence });
@@ -153,7 +153,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     : view.failed && rows.length === 0
       ? { kind: 'error', message: FAILED_WORDS, onRetry: refresh }
       : rows.length === 0
-        ? { kind: 'empty', hint: NONE_HINT, action: settingsAction(settings) }
+        ? { kind: 'empty', action: settingsAction(settings) }
         : shown.length === 0
           ? { kind: 'no-match' }
           : { kind: 'ready' };
@@ -178,8 +178,8 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   // What a search could not settle is said beside the count, so that it is never silently wrong: a fact that is not known leaves a connection out, and the page says how many; a name before a colon that no rule reads is searched as text, and the page says which.
   const notes = [
     refreshing ? 'Refreshing…' : view.failed && rows.length > 0 ? 'The last refresh failed' : undefined,
-    unknown === 0 ? undefined : `${countText(unknown)} left out: a fact this search reads is not known.`,
-    terms.unknownFields.length === 0 ? undefined : `Not a search field: ${terms.unknownFields.join(', ')} (searched as text). Fields: ${Object.keys(FIELDS).join(', ')}.`,
+    unknown === 0 ? undefined : `${unknown.toLocaleString('en-US')} not known`,
+    terms.unknownFields.length === 0 ? undefined : `${terms.unknownFields.join(', ')}: searched as text`,
   ].filter((note) => note !== undefined);
   const footer: CollectionFooterProps = {
     shown: shown.length,
@@ -251,7 +251,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         <Facet
           label="Platform"
           all="All platforms"
-          empty="No connection states its platform."
+          empty="No platforms"
           options={platforms}
           values={place.platform}
           onChange={(platform) => {
@@ -261,7 +261,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         <Facet
           label="Environment"
           all="All environments"
-          empty="No connection has an environment. Choose one when you edit a connection's tags."
+          empty="No environments"
           options={environments}
           values={place.environment}
           onChange={(environment) => {
@@ -272,7 +272,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
           <Facet
             label="Region"
             all="All regions"
-            empty="No connection states its region."
+            empty="No regions"
             options={regions}
             values={place.region}
             onChange={(region) => {

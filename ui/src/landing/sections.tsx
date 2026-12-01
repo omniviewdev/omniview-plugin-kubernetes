@@ -30,17 +30,12 @@ type ConnectionsProps = {
   readonly actions?: ReactNode;
 };
 
-/** A card of connections: their rows in the compact table, and the way to all of them. A card that holds none says why (the mock's compact empty state), in a line, as the kit has no such part. */
+/** A card of connections: their rows in the compact table, and the way to all of them. A card that holds none says so, in a line, as the kit has no such part. */
 export function ConnectionsSection({ title, rows, limit, to, columns, menu, collapse, actions }: ConnectionsProps) {
   return (
     <SectionCard title={title} meta={String(rows.length)} collapse={collapse === undefined ? { defaultOpen: true } : { open: !collapse.collapsed, onOpenChange: (open) => { collapse.onChange(!open); } }} actions={actions} pad={rows.length === 0}>
       {rows.length === 0 ? (
-        <Stack direction="row" gap={8} align="baseline">
-          <Text>No connections in {title}</Text>
-          <Text variant="caption" tone="muted">
-            Add members or an automatic rule.
-          </Text>
-        </Stack>
+        <Text>No connections</Text>
       ) : (
         <>
           <DataTable<ConnectionRow> label={title} rows={rows.slice(0, limit)} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />

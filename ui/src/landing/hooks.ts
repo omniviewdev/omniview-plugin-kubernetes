@@ -64,7 +64,7 @@ const FAILED: Readonly<Record<Verb | 'open', (name: string) => string>> = {
  */
 export function answerOf(verb: Verb | 'open', name: string, result: ConnectionOpenResultV1 | ConnectionVerbResultV1): Answer | undefined {
   if (result.ok) {
-    return verb === 'check' ? { tone: 'success', title: 'Check passed.', text: `${name} is healthy.` } : undefined;
+    return verb === 'check' ? { tone: 'success', title: 'Check passed.', text: name } : undefined;
   }
 
   return 'cancelled' in result && result.cancelled === true ? undefined : { tone: 'error', title: FAILED[verb](name), text: result.reason };
@@ -101,11 +101,11 @@ type Organize = { readonly save: (row: ConnectionRow, change: Promise<string | u
 /** What the menu does with the person's name and tags where the host keeps them or can rename: says what its item is called (it takes the name too where the host can rename), opens the editor for a connection, and says why the item is unavailable for it (where the host cannot rename: what is saved cannot be read, or its own entry cannot; where it can, the name is always there to edit). */
 type Identify = { readonly label: string; readonly edit: (row: ConnectionRow) => Promise<void>; readonly unavailable: (row: ConnectionRow) => string | undefined };
 
-/** Why the item of a connection waits: the mock's own words for a save that is under way. */
-const SAVING = 'Wait for the organization save to finish.';
+/** Why the item of a connection waits: a save of it is under way. */
+const SAVING = 'Saving…';
 
 /** Why the quick view's item waits: a narrow window, where the host draws no region (`inspector.hasRoom`, LH7). */
-const NO_ROOM = 'The window is too narrow to show the quick view.';
+const NO_ROOM = 'Window too narrow';
 
 /** Why a folder's box of a connection cannot be changed by hand: a rule of the folder puts the connection in it. */
 const BY_RULE = 'Added by a rule';
@@ -124,7 +124,7 @@ export const pinOf = (row: ConnectionRow, { save, unavailable, pins }: Organize)
 function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, { folders, unreadable, sentence, change }: Folders): MenuItem {
   const items: readonly MenuItem[] = [
     ...folders.map((folder): MenuItem => ({ kind: 'checkbox', id: folder.id, label: folder.name, ...membership(row, folder, save, change) })),
-    ...(unreadable === 0 ? [] : [{ kind: 'action', id: 'unreadable', label: `${String(unreadable)} unavailable ${unreadable === 1 ? 'folder' : 'folders'}`, disabled: 'What is saved for it could not be read, so it cannot be changed here.', onSelect: () => undefined } satisfies MenuItem]),
+    ...(unreadable === 0 ? [] : [{ kind: 'action', id: 'unreadable', label: `${String(unreadable)} unavailable ${unreadable === 1 ? 'folder' : 'folders'}`, disabled: 'Could not be read', onSelect: () => undefined } satisfies MenuItem]),
     { kind: 'separator', id: 'new-separator' },
     { kind: 'action', id: 'new-folder', label: 'New folder…', icon: 'folder-plus', onSelect: () => { create(row); } },
   ];

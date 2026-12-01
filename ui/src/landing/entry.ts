@@ -34,4 +34,3 @@ export const VIEWS_LIMIT = 5;
 export const READING_WORDS = 'Reading connections…';
 export const FAILED_WORDS = 'The connections could not be read.';
 export const NONE_TITLE = 'No connections found';
-export const NONE_HINT = 'Kubernetes reads them from your kubeconfig files.';

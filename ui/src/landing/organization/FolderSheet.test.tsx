@@ -81,7 +81,7 @@ describe('the sheet', () => {
     expect(within(within(sheet()).getByRole('list', { name: 'Unavailable connections' })).getByText('gone')).toBeInTheDocument();
     expect([radio('Red'), radio('Shield')].map((chosen) => chosen.getAttribute('aria-checked'))).toEqual(['true', 'true']);
     expect(save()).toHaveAttribute('aria-disabled', 'true');
-    expect(save()).toHaveAccessibleDescription('Change a value before saving.');
+    expect(save()).toHaveAccessibleDescription('No changes');
     rename(' ');
     expect(save()).toHaveAccessibleDescription('Enter a name.');
     fireEvent.keyDown(name(), { key: 'Enter' });
@@ -158,7 +158,6 @@ describe('the sheet', () => {
     for (const ask of [() => fireEvent.click(within(sheet()).getByRole('button', { name: 'Cancel' })), escape, () => fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }))]) {
       ask();
       const question = screen.getByRole('dialog', { name: 'Discard changes' });
-      expect(question).toHaveTextContent('Your changes to Production are lost');
       fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
       expect(name()).toHaveValue('Changed');
     }
@@ -182,7 +181,7 @@ describe('the sheet', () => {
       expect(control).toHaveAttribute('aria-disabled', 'true');
     }
 
-    expect(name()).toHaveAccessibleDescription(expect.stringContaining('The saved folders cannot be changed.'));
+    expect(name()).toHaveAccessibleDescription(expect.stringContaining('Cannot be changed'));
     expect(within(sheet()).queryByRole('button', { name: 'Save' })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: 'Use default color' })).toBeNull();
     expect(within(sheet()).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
@@ -219,11 +218,11 @@ describe('the rules', () => {
     expect(within(sheet()).queryByRole('list', { name: 'Connections not known' })).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
-    expect(list('Connections not known')).toEqual(['charlieNot known']);
-    expect(within(sheet()).getByRole('button', { name: /^Matching preview/ })).toHaveTextContent('2 matches · 1 not known');
+    expect(list('Connections not known')).toEqual(['charlie']);
+    expect([within(sheet()).getByRole('button', { name: /^Matches/ }), within(sheet()).getByRole('button', { name: /^Not known/ })].map((group) => group.textContent)).toEqual(['Matches2', 'Not known1']);
     pick('Rule 1 operator', 'not-equals');
     expect(list('Matching connections')).toEqual(['bravoManual + automatic']);
-    expect(list('Connections not known')).toEqual(['charlieNot known']);
+    expect(list('Connections not known')).toEqual(['charlie']);
     // Another field starts again from Equals and the first value its connections state.
     pick('Rule 1 field', 'region');
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 operator' })).toHaveValue('equals');
@@ -260,8 +259,8 @@ describe('the rules', () => {
     const odd = { ...EKS, caseSensitive: true };
     const stored = { version: 1, folders: [ruled(EKS, LATER, odd), PAYMENTS] };
     const first = await open(stored, () => undefined, LABELLED);
-    expect(within(sheet()).getAllByText(/^Unavailable: /)).toHaveLength(2);
-    expect([list('Matching connections'), list('Connections not known')]).toEqual([['bravoManual'], ['alphaNot known', 'charlieNot known']]);
+    expect(within(sheet()).getAllByText('Unavailable')).toHaveLength(2);
+    expect([list('Matching connections'), list('Connections not known')]).toEqual([['bravoManual'], ['alpha', 'charlie']]);
     rename('Renamed');
     fireEvent.click(save());
     await settle();
@@ -294,25 +293,24 @@ describe('the rules', () => {
       await open(stored);
       expect(says(REFUSED.locked)).toBe(true);
       expect(list('Connections not known')).toHaveLength(2);
-      expect(add()).toHaveAccessibleDescription(REFUSED.locked);
+      expect(add()).toHaveAccessibleDescription('Cannot be changed');
     }
   });
 
-  it('says when the rules still include a connection the draft takes out by hand, in the singular and the plural', async () => {
+  it('keeps a connection the draft takes out by hand in the preview while a rule still includes it, as Automatic', async () => {
     await open({ version: 1, folders: [{ ...ruled({ field: 'region', op: 'not-equals', value: 'nowhere' }), members: ['alpha', 'bravo'] }, PAYMENTS] }, () => undefined, [...LABELLED, ...rowsOf([connectionOf('delta', 'disconnected', { labels: { 'cloud.region': 'ap-1' } })])]);
-    const still = ['Automatic rules still include this connection.', 'Automatic rules still include these connections.'] as const;
     expect(list('Matching connections')).toEqual(['alphaManual + automatic', 'bravoManual + automatic', 'deltaAutomatic']);
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'alpha' }));
-    expect(still.map(says)).toEqual([true, false]);
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual + automatic', 'deltaAutomatic']);
     fireEvent.click(screen.getByRole('option', { name: 'bravo' }));
-    expect(still.map(says)).toEqual([false, true]);
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoAutomatic', 'deltaAutomatic']);
   });
 
   it('draws at most 256 connections in each list of the preview and says how many more there are', async () => {
     const many = rowsOf(Array.from({ length: 600 }, (_, index) => connectionOf(`k${String(index).padStart(3, '0')}`, 'disconnected')));
     await open({ version: 1, folders: [{ ...ruled(EKS), members: many.slice(0, 300).map((row) => row.key) }, PAYMENTS] }, () => undefined, many);
-    expect([list('Matching connections').length, list('Connections not known').length, within(sheet()).getAllByText('and 44 more').length]).toEqual([256, 256, 2]);
+    expect([list('Matching connections').length, list('Connections not known').length, within(sheet()).getAllByText('+44').length]).toEqual([256, 256, 2]);
   });
 
   it('turns its rules read-only with the rest of the sheet when what is stored turns unreadable while it is open', async () => {

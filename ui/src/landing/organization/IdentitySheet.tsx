@@ -58,7 +58,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   const why = identities?.unavailable(key) ?? target.unread;
   const locked = identities === undefined || why !== undefined;
   const saves = !locked || rename !== undefined;
-  const reason = locked ? 'The saved tags and notes cannot be changed.' : undefined;
+  const reason = locked ? 'Cannot be changed' : undefined;
   // An environment that this version does not know (a later one wrote it) is listed, unavailable, so that the select says what is stored: it stays unless the person chooses another or none.
   const known = was.environment === undefined || isEnvironment(was.environment);
   const environments = known ? ENVIRONMENT_OPTIONS : [...ENVIRONMENT_OPTIONS, { value: was.environment ?? '', label: UNAVAILABLE, disabled: true }];
@@ -153,7 +153,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
         footer={
           <FormActions
             cancel={{ label: saves ? 'Cancel' : 'Close', onSelect: ask }}
-            primary={saves ? { label: 'Save', busy, disabledReason: dirty ? undefined : 'Change a value before saving.', onSelect: () => void save() } : undefined}
+            primary={saves ? { label: 'Save', busy, disabledReason: dirty ? undefined : 'No changes', onSelect: () => void save() } : undefined}
           />
         }
       >
@@ -175,7 +175,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
                   {refused}
                 </div>
               )}
-              <Field label="Display name" layout="stacked" help="Shown in place of the original name. Your kubeconfig is not changed." message={refused === undefined ? undefined : { kind: 'error', text: refused }}>
+              <Field label="Display name" layout="stacked" message={refused === undefined ? undefined : { kind: 'error', text: refused }}>
                 <TextInput
                   key={refusals}
                   // The first field of a dialog takes the focus when it opens, as the kit says of `autoFocus`, and takes it back each time the host refuses the name (a new key makes a new field, which takes it).
@@ -209,7 +209,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
               )}
             </>
           )}
-          <Field label="Tags" layout="stacked" help="Press Enter to add a tag." disabledReason={reason} message={problem === undefined ? undefined : { kind: 'error', text: problem }}>
+          <Field label="Tags" layout="stacked" disabledReason={reason} message={problem === undefined ? undefined : { kind: 'error', text: problem }}>
             <Stack gap={8}>
               {/* The kit's field has no key of its own for Backspace: the keys of the field reach this element as they bubble. */}
               <div role="presentation" onKeyDown={onKeyDown}>
@@ -250,7 +250,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
               )}
             </Stack>
           </Field>
-          <Field label="Environment" layout="stacked" help={known ? 'Chosen by you, never read from the kubeconfig. Folder rules and search (env:) use it.' : 'A newer version of this plugin saved an environment this version does not know. It stays until you choose another.'} disabledReason={reason}>
+          <Field label="Environment" layout="stacked" disabledReason={reason}>
             <Select
               value={environment ?? ''}
               options={environments}
@@ -260,7 +260,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
               }}
             />
           </Field>
-          <Field label="Note" layout="stacked" aside="optional" help="Saved as plain text on this computer. Do not put passwords or tokens here." disabledReason={reason}>
+          <Field label="Note" layout="stacked" aside="optional" help="Plain text. No passwords or tokens." disabledReason={reason}>
             <TextInput
               value={note}
               maxLength={IDENTITY_LIMITS.note}
@@ -300,7 +300,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
       {asking ? (
         <ConfirmDialog
           title="Discard changes"
-          message={`Your changes to ${name} are lost, and it goes back to how it was saved.`}
+          message=""
           confirmLabel="Discard"
           tone="danger"
           onConfirm={onClose}

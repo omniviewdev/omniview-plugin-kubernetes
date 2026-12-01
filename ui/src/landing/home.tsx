@@ -4,7 +4,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import type { CustomPageContextV1 } from '../contract/v1';
 
 import { connectionColumns } from './collection';
-import { CONNECTIONS_PAGE, FAILED_WORDS, FOLDER_LIMIT, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
+import { CONNECTIONS_PAGE, FAILED_WORDS, FOLDER_LIMIT, HOME_LIMIT, LANDING_TILE, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import styles from './landing.module.css';
 import { homeOrder, rowsOf, summaryOf } from './model';
@@ -96,7 +96,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
           {READING_WORDS}
         </Text>
       )}
-      {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint={NONE_HINT} action={settingsAction(settings)} /> : null}
+      {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint="" action={settingsAction(settings)} /> : null}
       {rows.length === 0 || !answered ? null : (
         <>
           {filing === undefined ? null : <span role="status" className={styles.said}>{organize.said}</span>}

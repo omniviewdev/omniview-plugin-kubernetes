@@ -78,12 +78,12 @@ describe('the sheet', () => {
     expect(field()).toHaveFocus();
     expect(chips()).toEqual(['prod', 'team-payments']);
     expect(note()).toHaveValue('The payments cluster');
-    expect(note()).toHaveAccessibleDescription('Saved as plain text on this computer. Do not put passwords or tokens here.');
+    expect(note()).toHaveAccessibleDescription('Plain text. No passwords or tokens.');
     expect(within(sheet()).getByRole('radio', { name: 'Red' })).toBeChecked();
     expect(within(sheet()).getAllByRole('radio')).toHaveLength(7);
     expect([environment().value, Array.from(environment().options, (option) => option.textContent)]).toEqual(['', ['None', 'Production', 'Staging', 'Development', 'Testing']]);
     expect(save()).toHaveAttribute('aria-disabled', 'true');
-    expect(save()).toHaveAccessibleDescription('Change a value before saving.');
+    expect(save()).toHaveAccessibleDescription('No changes');
     // The tags of another connection are not drawn.
     expect(within(sheet()).queryByText('eu')).toBeNull();
   });
@@ -184,7 +184,6 @@ describe('the sheet', () => {
     const { disk } = await open(later, onClose);
     expect(environment()).toHaveValue('preproduction');
     expect(within(sheet()).getByRole('option', { name: 'Unavailable environment' })).toBeDisabled();
-    expect(environment()).toHaveAccessibleDescription(/does not know/);
     fireEvent.change(note(), { target: { value: 'a note' } });
     fireEvent.click(save());
     await vi.waitFor(() => {
@@ -252,7 +251,6 @@ describe('the sheet', () => {
     for (const ask of [() => fireEvent.click(within(sheet()).getByRole('button', { name: 'Cancel' })), () => escape(sheet()), () => fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }))]) {
       ask();
       const question = screen.getByRole('dialog', { name: 'Discard changes' });
-      expect(question).toHaveTextContent('Your changes to North are lost');
       expect(onClose).toHaveBeenCalledTimes(3);
       fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
       expect(screen.queryByRole('dialog', { name: 'Discard changes' })).toBeNull();
@@ -283,7 +281,7 @@ describe('the sheet', () => {
 
     // The kit's lane of a field says why, and is the description of its control.
     for (const control of [field(), note()]) {
-      expect(control).toHaveAccessibleDescription(expect.stringContaining('The saved tags and notes cannot be changed.'));
+      expect(control).toHaveAccessibleDescription(expect.stringContaining('Cannot be changed'));
     }
     expect(within(sheet()).queryByRole('button', { name: 'Save' })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: /^Remove / })).toBeNull();

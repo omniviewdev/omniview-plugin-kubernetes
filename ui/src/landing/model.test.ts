@@ -68,18 +68,18 @@ describe('the action a connection is offered first', () => {
 });
 
 describe('what the menu of a connection allows', () => {
-  it('offers Connect only to one that is not connected, Check and Disconnect only to one that is, and nothing but the name\'s copy while the host is doing something to it, which it would refuse in a sentence; each verb that is not offered says why', () => {
+  it('offers Connect only to one that is not connected, Check and Disconnect only to one that is, and nothing but the name\'s copy while the host is doing something to it, which it would refuse; each verb that is not offered says why, in the word the row says for what the host is doing', () => {
     const allowed = (state: ConnectionStateV1, busy?: ConnectionRow['busy']) => allowedOf({ state, busy });
 
     expect(allowed('connected')).toEqual({ open: undefined, connect: 'Already connected.', check: undefined, disconnect: undefined, remove: undefined });
-    expect(allowed('disconnected')).toEqual({ open: undefined, connect: undefined, check: 'Connect first to check it.', disconnect: 'Already disconnected.', remove: undefined });
+    expect(allowed('disconnected')).toEqual({ open: undefined, connect: undefined, check: 'Not connected.', disconnect: 'Already disconnected.', remove: undefined });
     expect(allowed('certificate')).toMatchObject({ open: undefined, connect: undefined, disconnect: 'Not connected.' });
 
     // The host's own stop waits behind a start that does not end, so a connection that is connecting is not checked, disconnected or removed, and one that a verb holds takes no second verb.
-    for (const refused of [allowed('connecting'), allowed('connected', 'checking'), allowed('disconnected', 'removing')]) {
-      expect(Object.values(refused).every((reason) => reason?.endsWith('Try again when it has finished.'))).toBe(true);
+    for (const [refused, word] of [[allowed('connecting'), 'Connecting…'], [allowed('connected', 'checking'), 'Checking…'], [allowed('disconnected', 'removing'), 'Removing…']] as const) {
+      expect(Object.values(refused)).toEqual([word, word, word, word, word]);
     }
-    expect(allowed('connected', 'disconnecting').remove).toBe('A disconnect is under way. Try again when it has finished.');
+    expect(allowed('connected', 'disconnecting').remove).toBe('Disconnecting…');
 
     // What a row says of where the connection stands: the host's word, until the host is doing something to it.
     expect(standingOf(row('a', 'connected'))).toEqual({ word: 'Connected', role: 'healthy' });

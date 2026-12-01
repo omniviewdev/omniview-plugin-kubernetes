@@ -206,9 +206,9 @@ describe('the settings of one connection', () => {
     const ruled = screen.getByRole('checkbox', { name: 'EKS clusters' });
     expect(ruled).toBeChecked();
     expect(ruled).toHaveAttribute('aria-disabled', 'true');
-    expect(ruled).toHaveAccessibleDescription(/Added by a rule: Platform equals EKS and Name contains north\./);
-    // The sentence is drawn under the folder's name, not only held in the box's description.
-    expect(screen.getAllByText(/Added by a rule: Platform equals EKS and Name contains north\./).some((node) => !node.hasAttribute('hidden'))).toBe(true);
+    expect(ruled).toHaveAccessibleDescription(/Added by a rule: Platform equals EKS and Name contains north/);
+    // The line is drawn under the folder's name, not only held in the box's description.
+    expect(screen.getAllByText('Added by a rule: Platform equals EKS and Name contains north').some((node) => !node.hasAttribute('hidden'))).toBe(true);
     fireEvent.click(ruled);
     await settle();
     expect(disk.writes()).toBe(0);
