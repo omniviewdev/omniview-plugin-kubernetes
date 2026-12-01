@@ -225,7 +225,7 @@ describe('the operations', () => {
       moveFolder: [[moveFolder('f1', 'down', 'f4'), ['broken', { id: 'f2' }, ruled, first]]],
       // A folder named like one that is there (without regard to case) is not added and adds nothing to it; the folders made are whole, after the ones there, in order.
       addFolders: [
-        [addFolders([{ id: 'f5', name: 'Added', members: ['b', 'b'], color: 'red', icon: 'shield', collapsed: true, rules: [{ field: 'tag', op: 'equals', value: 'prod' }] }, { id: 'f8', name: 'ADDED', members: ['c'] }, { id: 'f6', name: 'production', members: ['c'] }, { id: 'f7', name: 'Plain', members: [] }]), [first, ...rest, { id: 'f5', name: 'Added', members: ['b'], color: 'red', icon: 'shield', collapsed: true, rules: { mode: 'all', items: [{ field: 'tag', op: 'equals', value: 'prod' }] } }, { id: 'f7', name: 'Plain', members: [] }]],
+        [addFolders([{ id: 'f5', name: 'Added', members: ['b', 'b'], color: 'red', icon: 'shield', collapsed: true, rules: [{ field: 'tag', op: 'equals', value: 'prod' }, { field: 'status', op: 'equals', value: 'not connected' }, { field: 'name', op: 'contains', value: 'eu' }] }, { id: 'f8', name: 'ADDED', members: ['c'] }, { id: 'f6', name: 'production', members: ['c'] }, { id: 'f7', name: 'Plain', members: [] }]), [first, ...rest, { id: 'f5', name: 'Added', members: ['b'], color: 'red', icon: 'shield', collapsed: true, rules: { mode: 'all', items: [{ field: 'tag', op: 'equals', value: 'prod' }, { field: 'status', op: 'equals', value: 'not connected' }, { field: 'name', op: 'contains', value: 'eu' }] } }, { id: 'f7', name: 'Plain', members: [] }]],
         [addFolders([{ id: 'f6', name: 'PRODUCTION', members: ['c'] }]), [first, ...rest]],
       ],
     };

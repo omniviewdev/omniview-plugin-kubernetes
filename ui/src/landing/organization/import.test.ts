@@ -178,7 +178,8 @@ const named = (context: string, more: object = {}) => ({ id: `${context}-id`, na
 const group = (id: string, name: string, connectionIds: readonly unknown[] = [], more: object = {}) => ({ id, name, connectionIds, ...more });
 const rules = (logic: string, ...found: ReadonlyArray<readonly [string, string, string]>) => ({ ruleSet: { logic, rules: found.map(([field, operator, value]) => ({ id: 'r', field, operator, value })) } });
 const TAG = { field: 'tag', op: 'equals', value: 'prod' } as const;
-const GROUPS = [group('g-prod', ' Production ', ['prod-use1', 'kind-dev', 'gone'], { color: '#FF9800', icon: 'LuShield', ...rules('and', ['tag', 'equals', 'prod']) }), group('g-misc', 'Misc', [], { icon: 'LuStar', ...rules('or', ['provider', 'equals', 'eks'], ['id', 'contains', 'x']) })];
+const AWAY = { field: 'status', op: 'equals', value: 'not connected' } as const;
+const GROUPS = [group('g-prod', ' Production ', ['prod-use1', 'kind-dev'], { color: '#FF9800', icon: 'LuShield', ...rules('and', ['tag', 'equals', 'prod'], ['isConnected', 'equals', 'false']) }), group('g-misc', 'Misc', [], { icon: 'LuStar', ...rules('or', ['provider', 'equals', 'eks'], ['id', 'contains', 'x']) })];
 const SECTIONS = [{ type: 'connected', collapsed: false }, { type: 'group:g-misc', collapsed: true }, { type: 'group:g-prod', collapsed: false }];
 /** The folders of a plan for these groups (and the cards of Home), over what is held, the record and the connections listed. */
 const filed = (groups: unknown, sections?: unknown, now = held(), marks?: unknown, listed: Listed = LISTED) => planOf(legacy([], undefined, undefined, NOW, groups, sections), listed, now, record(marks)).folder;
@@ -208,9 +209,25 @@ describe('the folders of the previous version', () => {
     expect([names(plan.add), names(plan.kept), plan.left.map(({ id, text }) => [id, text])]).toEqual([['Dev Team', 'x'.repeat(80)], ['Production', 'dev team'], [['g4', 'Name not allowed'], ['g5', 'Name not allowed']]]);
   });
 
-  it('hold the connections their old ids name, each by exactly one connection: the ones that name none or two are counted for the folder, in the words of its row, and never named', () => {
-    const plan = filed([group('g', 'G', ['prod-use1', 'kind-dev', 'gone', 'prod-apse2', 'kind-dev', '__proto__', 'PROD-USE1', 'none-1']), group('h', 'H', ['gone']), group('i', 'I', ['kind-dev'])]);
-    expect(plan.add.map(({ value, text }) => [value.members, text])).toEqual([[['use1-1', 'dev-1', 'proto-1'], '3 connections, 3 not found, 1 in two kubeconfigs'], [[], '0 connections, 1 not found'], [['dev-1'], '1 connection']]);
+  it('come only when every member names exactly one connection: a folder with one that names none, or two, is left out with its label and not recorded, and a later import brings it once they are found', () => {
+    const plan = filed([group('g', 'G', ['prod-use1', 'kind-dev']), group('h', 'H', ['prod-use1', 'gone']), group('i', 'I', ['prod-apse2']), group('j', 'J', ['none-1', 'gone']), group('k', 'K')]);
+    expect([plan.add.map(({ value, text }) => [value.members, text]), plan.left.map(({ name, text }) => [name, text])]).toEqual([[[['use1-1', 'dev-1'], '2 connections'], [[], '0 connections']], [['H', 'Members not found'], ['I', 'Members in two kubeconfigs'], ['J', 'Members not found']]]);
+    expect(filed([group('h', 'H', ['prod-use1', 'gone'])], undefined, held(), undefined, [...LISTED, conn('gone-1', 'gone')]).add.map(({ value }) => value.members)).toEqual([['use1-1', 'gone-1']]);
+  });
+
+  it('wait while no connection is listed: nothing is planned, kept or left out, not even a folder with no members and a `name` rule, and once they are listed the folders are planned', () => {
+    const groups = [group('g', 'G', [], rules('and', ['name', 'contains', 'prod'])), group('h', 'H')];
+    const now = held([], undefined, undefined, { version: 1, folders: [{ id: 'x', name: 'h', members: [] }] });
+    expect([[], LISTED].map((listed) => {
+      const { add, kept, left } = filed(groups, undefined, now, undefined, listed);
+      return [add.length, kept.length, left.length];
+    })).toEqual([[0, 0, 0], [1, 1, 0]]);
+  });
+
+  it('bring a tag rule only while no tag of a listed connection was cut by a limit (one too long, or past 16): else the folder comes with its members and no rules, labelled', () => {
+    const tagged = group('t', 'T', ['kind-dev'], rules('and', ['tag', 'contains', 'prod']));
+    const built = (tags: readonly string[], id = 'prod-use1') => planOf(legacy([], { [id]: { tags } }, undefined, NOW, [tagged]), LISTED, held(), record()).folder.add[0].value;
+    expect([built(['prod']).rules.length, built(['x'.repeat(65), 'prod']).refused, built(Array.from({ length: 17 }, (_, at) => `t${String(at)}`)).refused, built(['', ' ']).refused, built(['x'.repeat(65)], 'gone').refused]).toEqual([1, WHY.cut, WHY.cut, undefined, undefined]);
   });
 
   it('stop at the limits, whole and in the old order: the first folder that does not fit under 32 folders, or whose members would take all the folders past 1,024 connections, is left out with every later one that would add a folder (what is held counts); a folder that is only kept is kept', () => {
@@ -291,7 +308,7 @@ describe('a run', () => {
     expect(disks.recent.stored()).toEqual({ version: 1, entries: [{ key: 'dev-1', at: NOW }, { key: 'use1-1', at: NOW - 1_000 }, { key: 'old', at: 1 }] });
     expect(disks.folders.stored()).toEqual({
       version: 1,
-      folders: [mine, { id: expect.any(String), name: 'Misc', members: [], collapsed: true }, { id: expect.any(String), name: 'Production', members: ['use1-1', 'dev-1'], color: 'amber', icon: 'shield', rules: { mode: 'all', items: [TAG] } }],
+      folders: [mine, { id: expect.any(String), name: 'Misc', members: [], collapsed: true }, { id: expect.any(String), name: 'Production', members: ['use1-1', 'dev-1'], color: 'amber', icon: 'shield', rules: { mode: 'all', items: [TAG, AWAY] } }],
     });
     expect(disks.migration.stored()).toEqual({
       version: 1,

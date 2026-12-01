@@ -45,7 +45,7 @@ export function ImportOffer({ importing, onReview, tell }: { readonly importing:
   }
 
   const dismiss = (): void => {
-    void importing.dismiss().then((sentence) => { if (sentence !== undefined) { tell({ tone: 'error', title: 'Your choice was not saved.', text: sentence }); } });
+    void importing.dismiss().then((sentence) => { if (sentence !== undefined) { tell({ tone: 'error', title: sentence, text: '' }); } });
   };
 
   return (
@@ -67,7 +67,7 @@ function Group({ title, rows }: { readonly title: string; readonly rows: readonl
     <Disclosure title={title} meta={String(rows.length)} defaultOpen>
       <Stack gap={8}>
         <ListRows label={title} rows={rows.slice(0, SHOWN)} />
-        {rows.length > SHOWN ? <Text as="p" tone="muted">{`and ${String(rows.length - SHOWN)} more`}</Text> : null}
+        {rows.length > SHOWN ? <Text as="p" tone="muted">{`+${String(rows.length - SHOWN)}`}</Text> : null}
       </Stack>
     </Disclosure>
   );
@@ -114,7 +114,7 @@ export function ImportSheet({ importing, onClose }: { readonly importing: Import
   return blocked.length === 0 ? null : (
     <Sheet title="Import from the previous version" icon="arrow-down-to-line" onClose={onClose} footer={<FormActions cancel={{ label: 'Close', onSelect: onClose }} />}>
       <Stack gap={12}>
-        {blocked.map((what) => <Notice key={what} tone="warning">{`Saved ${what} could not be read`}</Notice>)}
+        {blocked.map((sentence) => <Notice key={sentence} tone="warning">{sentence}</Notice>)}
       </Stack>
     </Sheet>
   );

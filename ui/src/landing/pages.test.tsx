@@ -13,6 +13,7 @@ import { Home } from './home';
 import { ConnectionsList } from './list';
 import { change as changeFolders, deleteFolder, editFolder, moveFolder, REFUSED as REFUSED_FOLDER, UNREADABLE as FOLDERS_UNREADABLE, type Operation as FolderOperation } from './organization/folders';
 import { REFUSED as REFUSED_IDENTITY, UNREADABLE as IDENTITIES_UNREADABLE } from './organization/identities';
+import { UNREADABLE as RECORD_UNREADABLE } from './organization/migration';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { CHANGED, SENTENCES } from './organization/store';
@@ -2703,9 +2704,9 @@ describe('the import from the previous version', () => {
     mount(Home, three());
     await settle();
     expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Import from the previous version…', 'Reset import record…']]);
-    // The header's item opens a sheet that says which document cannot be read; no import is offered over it.
+    // The header's item opens a sheet that says the store's sentence of the document that cannot be read; no import is offered over it.
     fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
-    expect(dialog('Import from the previous version')).toHaveTextContent('Saved import record could not be read');
+    expect(dialog('Import from the previous version')).toHaveTextContent(RECORD_UNREADABLE.newer);
     fireEvent.click(within(dialog('Import from the previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     overflow();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));

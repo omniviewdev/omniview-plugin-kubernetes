@@ -8,11 +8,12 @@ import { evaluate, factsOf, type Rule } from './rules';
 
 type OldRule = { readonly id: string; readonly field: string; readonly operator: string; readonly value: string };
 const rule = (field: string, operator: string, value: string): OldRule => ({ id: 'r', field, operator, value });
-const [yes, no] = [() => true, () => false];
+const holds = (name: boolean, tag = true) => ({ name: () => name, tag: () => tag });
+const yes = holds(true);
 const of = (field: Rule['field'], op: Rule['op'], value: string): Rule => ({ field, op, value });
 
 describe('the rules of a folder of the previous version', () => {
-  it('come across as the one rule that matches the same connections, or are refused with their reason: every field and operator there was, and the limits of a value', () => {
+  it('come across as the one rule that matches the same connections, or are refused with their label: every field and operator there was, and the limits of a value, which must be what the import leaves of it once cleaned', () => {
     const table: ReadonlyArray<readonly [string, string, string, Rule | string]> = [
       ['tag', 'equals', 'Prod', of('tag', 'equals', 'Prod')], ['tag', 'contains', 'od', of('tag', 'contains', 'od')], ['tag', 'equals', 'x'.repeat(64), of('tag', 'equals', 'x'.repeat(64))],
       ['tag', 'not_equals', 'x', WHY.tag], ['tag', 'not_contains', 'x', WHY.tag],
@@ -24,13 +25,15 @@ describe('the rules of a folder of the previous version', () => {
       ['name', 'matches_regex', 'p.*', WHY.operator], ['name', 'not_exists', '', WHY.operator],
       ['provider', 'equals', 'eks', WHY.provider], ['id', 'equals', 'x', WHY.field], ['label:region', 'contains', 'eu', WHY.field], ['metadata:kubernetes.server_url', 'equals', 'x', WHY.field], ['data:server_url', 'exists', '', WHY.field],
       ['tag', 'equals', '', WHY.value], ['tag', 'contains', 'x'.repeat(65), WHY.value], ['name', 'equals', '', WHY.value], ['Tag', 'equals', 'x', WHY.unreadable], ['', 'equals', 'x', WHY.unreadable],
+      ['tag', 'equals', 'e\u0301', WHY.value], ['tag', 'equals', '\u00e9', of('tag', 'equals', '\u00e9')], ['tag', 'contains', 'pro\u200Bd', WHY.value], ['tag', 'equals', 'a  b', WHY.value], ['tag', 'equals', 'a\tb', WHY.value], ['tag', 'equals', ' x', WHY.value], ['name', 'contains', 'x ', WHY.value], ['tag', 'equals', 'a b', of('tag', 'equals', 'a b')],
     ];
     for (const [field, operator, value, want] of table) {
       expect([field, operator, value, translated('and', [rule(field, operator, value)], yes)]).toEqual([field, operator, value, typeof want === 'string' ? want : [want]]);
     }
 
-    // The names are asked about only for a `name` rule, and a name rule is refused when they do not agree.
-    expect([translated('and', [rule('name', 'equals', 'x')], no), translated('and', [rule('tag', 'equals', 'x'), rule('isConnected', 'equals', 'true')], no)]).toEqual([WHY.name, [of('tag', 'equals', 'x'), of('status', 'equals', 'connected')]]);
+    // The names are asked about only for a `name` rule and the tags only for a `tag` rule: a name rule is refused when the names differ, a tag rule when a limit cut a tag.
+    const [named, cut] = [holds(false), holds(true, false)];
+    expect([translated('and', [rule('name', 'equals', 'x')], named), translated('and', [rule('tag', 'equals', 'x'), rule('isConnected', 'equals', 'true')], named), translated('and', [rule('tag', 'contains', 'x')], cut), translated('and', [rule('name', 'equals', 'x'), rule('isConnected', 'equals', 'true')], cut)]).toEqual([WHY.name, [of('tag', 'equals', 'x'), of('status', 'equals', 'connected')], WHY.cut, [of('name', 'equals', 'x'), of('status', 'equals', 'connected')]]);
   });
 
   it('are refused when they cannot be read: a rule set that is no list, a rule that is no object or has a member that is no text; and never throw', () => {
