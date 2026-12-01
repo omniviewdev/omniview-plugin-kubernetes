@@ -10,17 +10,23 @@ import (
 
 const nodeShellImageID, nodeShellNamespaceID = "node_shell_image", "node_shell_namespace"
 
-// imageRef is a name with a tag or a registry:port, and at most one sha256 digest: no scheme, no credentials.
-var imageRef = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._/-]|:[A-Za-z0-9._-])*(?:@sha256:[0-9a-f]{64})?$`)
+// imageRef is the reference grammar of registry clients, [domain[:port]/]path[:tag][@sha256:digest], with lowercase path components: no scheme, no credentials.
+const imageDomain, imageName = `[A-Za-z0-9]+(?:-+[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+(?:-+[A-Za-z0-9]+)*)*(?::[0-9]+)?`, `[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*`
+
+var imageRef = regexp.MustCompile(`^(?:` + imageDomain + `/)?` + imageName + `(?:/` + imageName + `)*(?::\w[\w.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$`)
+
+func validImage(s string) bool     { return len(s) <= 255 && imageRef.MatchString(s) }
+func validNamespace(s string) bool { return len(validation.IsDNS1123Label(s)) == 0 }
+func validNode(s string) bool      { return len(validation.IsDNS1123Subdomain(s)) == 0 }
 
 func NodeShellImageSetting() settings.Setting {
 	return settings.Setting{ID: nodeShellImageID, Label: "Node shell image", Type: settings.Text, Default: debugPodImage,
-		Validator: textValidator("Invalid image", func(s string) bool { return len(s) <= 255 && imageRef.MatchString(s) })}
+		Validator: textValidator("Invalid image", validImage)}
 }
 
 func NodeShellNamespaceSetting() settings.Setting {
 	return settings.Setting{ID: nodeShellNamespaceID, Label: "Node shell namespace", Type: settings.Text, Default: debugPodNamespace,
-		Validator: textValidator("Invalid namespace", func(s string) bool { return len(validation.IsDNS1123Label(s)) == 0 })}
+		Validator: textValidator("Invalid namespace", validNamespace)}
 }
 
 func textValidator(invalid string, ok func(string) bool) func(any) settings.ValidationResult {
@@ -36,15 +42,9 @@ func textValidator(invalid string, ok func(string) bool) func(any) settings.Vali
 	}
 }
 
-// nodeShellConfig reads the plugin's settings at each start, so a change applies to the next shell.
+// nodeShellConfig reads the plugin's settings at each start; a value that cannot be read is empty, and the start refuses it.
 func nodeShellConfig(ctx *types.PluginContext) (image, namespace string) {
-	read := func(id, fallback string) string {
-		if ctx.PluginConfig != nil {
-			if value, err := ctx.PluginConfig.GetString(id); err == nil && value != "" {
-				return value
-			}
-		}
-		return fallback
-	}
-	return read(nodeShellImageID, debugPodImage), read(nodeShellNamespaceID, debugPodNamespace)
+	image, _ = ctx.PluginConfig.GetString(nodeShellImageID)
+	namespace, _ = ctx.PluginConfig.GetString(nodeShellNamespaceID)
+	return image, namespace
 }

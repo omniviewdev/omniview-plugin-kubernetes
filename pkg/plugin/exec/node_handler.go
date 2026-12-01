@@ -2,7 +2,11 @@ package exec
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -26,6 +30,7 @@ const (
 	debugPodNamespace = "kube-system"
 	debugPodTimeout   = 60 * time.Second
 	debugPodImage     = "busybox:1.37.0"
+	debugPodPrefix    = "omniview-node-shell-"
 	nodeShellLabel    = "omniview/node-shell"
 )
 
@@ -59,28 +64,30 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 	}
 }
 
-// runNodeShell creates a privileged debug pod on the target node using nsenter to access the host namespaces,
-// then execs into it. The pod is deleted when the shell ends or fails to start; leased is the context of the lease.
-func runNodeShell(
-	leased context.Context,
-	ctx *types.PluginContext,
-	native *clients.ClientSet,
-	nodeName string,
-	tty *os.File,
-	resize <-chan exec.SessionResizeInput,
-	started func(),
-) error {
+// runNodeShell creates a privileged debug pod on the target node, execs into it, and deletes it when the shell ends or fails to start.
+func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clients.ClientSet, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) error {
 	image, namespace := nodeShellConfig(ctx)
+	switch { // what the settings' validators or the DNS rules refuse never reaches the API
+	case !validNode(nodeName):
+		return resourcev2.NewError("INVALID_REQUEST", "Invalid node name")
+	case !validImage(image):
+		return resourcev2.NewError("INVALID_REQUEST", "Invalid image")
+	case !validNamespace(namespace):
+		return resourcev2.NewError("INVALID_REQUEST", "Invalid namespace")
+	}
 	pods := native.KubeClient.CoreV1().Pods(namespace)
 
 	// Define the privileged debug pod.
+	var id [4]byte
+	_, _ = rand.Read(id[:])
+	debugPodName := debugPodPrefix + hex.EncodeToString(id[:])
 	privileged := true
 	hostPID := true
 	zero := int64(0)
 	no, deadline := false, int64(4*time.Hour/time.Second)
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "omniview-node-shell-",
+			Name: debugPodName,
 			Labels: map[string]string{
 				"app.kubernetes.io/managed-by": "omniview",
 				nodeShellLabel:                 "true",
@@ -101,7 +108,8 @@ func runNodeShell(
 					SecurityContext: &corev1.SecurityContext{
 						Privileged: &privileged,
 					},
-					ImagePullPolicy: corev1.PullIfNotPresent,
+					ImagePullPolicy:          corev1.PullIfNotPresent,
+					TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 				},
 			},
 			AutomountServiceAccountToken:  &no,
@@ -122,15 +130,21 @@ func runNodeShell(
 		log.Warnw(baseCtx, "node debug pod sweep failed", diag.ClassifyError(err, false).LogFields()...)
 	}
 	createStarted := time.Now()
-	created, err := pods.Create(leased, pod, metav1.CreateOptions{})
+	_, err := pods.Create(leased, pod, metav1.CreateOptions{})
 	if err != nil {
 		class := diag.ClassifyError(err, false)
 		span.AddEvent("debug_pod_create_failed", trace.WithAttributes(class.SpanAttrs()...))
 		log.Warnw(baseCtx, "node debug pod create failed",
 			append([]any{"resource_id", nodeName}, class.LogFields()...)...)
+		if !refused(err) { // the server may have stored the Pod before the call ended: the name is ours, so delete it
+			deleteCtx, stop := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+			defer stop()
+			if delErr := pods.Delete(deleteCtx, debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero}); delErr != nil && !apierrors.IsNotFound(delErr) {
+				log.Warnw(baseCtx, "node debug pod cleanup failed; pod may remain", "resource_id", debugPodName)
+			}
+		}
 		return remoteerr.Sanitize("create debug pod", err)
 	}
-	debugPodName := created.Name
 	span.AddEvent("debug_pod_created", trace.WithAttributes(
 		attribute.String("resource.id", debugPodName),
 		attribute.String("node", nodeName),
@@ -184,15 +198,20 @@ func runNodeShell(
 	return run()
 }
 
-// sweepEnded deletes the Pods of Node shells that have ended. A Pod that is Pending or Running
-// may be the shell of another window, and is never touched.
+// refused reports an answer of the API server that stored nothing, a 4xx; a 409 also says that the name is another's.
+func refused(err error) bool {
+	var status apierrors.APIStatus
+	return errors.As(err, &status) && status.Status().Code/100 == 4
+}
+
+// sweepEnded deletes the Pods of Node shells that have ended, by their name and labels: a Pending or Running Pod may be another window's shell.
 func sweepEnded(ctx context.Context, pods typedcorev1.PodInterface) error {
-	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: nodeShellLabel + "=true"})
+	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/managed-by=omniview," + nodeShellLabel + "=true"})
 	if err != nil {
 		return err
 	}
 	for _, pod := range list.Items {
-		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+		if strings.HasPrefix(pod.Name, debugPodPrefix) && (pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed) {
 			if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 				return err
 			}
@@ -201,14 +220,17 @@ func sweepEnded(ctx context.Context, pods typedcorev1.PodInterface) error {
 	return nil
 }
 
-// latestSize keeps only the newest size until the exec stream asks for it:
-// the SDK drops a resize that nobody takes within 500 ms.
+// latestSize keeps only the newest size until the exec stream asks for it: the SDK drops a resize that nobody takes within 500 ms.
 func latestSize(ctx context.Context, in <-chan exec.SessionResizeInput) <-chan exec.SessionResizeInput {
 	out := make(chan exec.SessionResizeInput, 1)
 	go func() {
+		defer close(out)
 		for {
 			select {
-			case size := <-in:
+			case size, ok := <-in:
+				if !ok {
+					return
+				}
 				select {
 				case <-out:
 				default:
