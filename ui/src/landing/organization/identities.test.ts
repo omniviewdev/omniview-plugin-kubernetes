@@ -77,7 +77,7 @@ describe('admission of what the store holds', () => {
       folders: [{ id: 'f' }],
       entries: {
         north: { tags: ['Prod', ...odd, 'team-payments'], note: 'The payments cluster', color: 'purple', environment: 'production', later: { deep: [1, { x: null }] } },
-        south: { note: '' },
+        south: { note: '', environment: '' },
         west: { environment: 'preproduction' },
       },
     };

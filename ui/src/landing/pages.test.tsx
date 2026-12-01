@@ -810,9 +810,9 @@ describe('the filters in force on the page of all the connections', () => {
     expect(footer()?.textContent).toContain('Not a search field: foo (searched as text). Fields: platform, region, name, status, tag, environment.');
   });
 
-  it('has Clear filters, which takes the saved view, the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
+  it('has Clear filters, which takes the saved view, the folder, the search and the values of every facet off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
     filed();
-    const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', presentation: 'cards', sort: 'status:descending', view: 'v1' });
+    const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', environment: 'staging', presentation: 'cards', sort: 'status:descending', view: 'v1' });
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     // How the connections are drawn and in what order are no filters: they stay.
@@ -1585,6 +1585,7 @@ describe('the environment the person chose', () => {
     fireEvent.click(screen.getByRole('option', { name: /^Staging/ }));
     expect(setParams.mock.lastCall).toEqual([{ environment: 'staging' }]);
     moveTo({ environment: 'staging' });
+    expect(facet()).toHaveTextContent('1 selected');
     expect(names()).toEqual(['alpha']);
     expect(screen.getByRole('button', { name: 'Remove Environment: staging' })).toBeInTheDocument();
     expect(footer()).toHaveTextContent('1 of 4 connections');
