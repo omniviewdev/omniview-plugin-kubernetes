@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, change, createFolder, deleteFolder, documentOf, editFolder, EMPTY, FOLDER_LIMITS, memberships, moveFolder, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation, type Patch } from './folders';
+import { addFolders, admit, change, createFolder, deleteFolder, documentOf, editFolder, EMPTY, FOLDER_LIMITS, memberships, moveFolder, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation, type Patch } from './folders';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
@@ -223,6 +223,11 @@ describe('the operations', () => {
       ],
       deleteFolder: [[deleteFolder('f1'), rest]],
       moveFolder: [[moveFolder('f1', 'down', 'f4'), ['broken', { id: 'f2' }, ruled, first]]],
+      // A folder named like one that is there (without regard to case) is not added and adds nothing to it; the folders made are whole, after the ones there, in order.
+      addFolders: [
+        [addFolders([{ id: 'f5', name: 'Added', members: ['b', 'b'], color: 'red', icon: 'shield', collapsed: true, rules: [{ field: 'tag', op: 'equals', value: 'prod' }, { field: 'status', op: 'equals', value: 'not connected' }, { field: 'name', op: 'contains', value: 'eu' }] }, { id: 'f8', name: 'ADDED', members: ['c'] }, { id: 'f6', name: 'production', members: ['c'] }, { id: 'f7', name: 'Plain', members: [] }]), [first, ...rest, { id: 'f5', name: 'Added', members: ['b'], color: 'red', icon: 'shield', collapsed: true, rules: { mode: 'all', items: [{ field: 'tag', op: 'equals', value: 'prod' }, { field: 'status', op: 'equals', value: 'not connected' }, { field: 'name', op: 'contains', value: 'eu' }] } }, { id: 'f7', name: 'Plain', members: [] }]],
+        [addFolders([{ id: 'f6', name: 'PRODUCTION', members: ['c'] }]), [first, ...rest]],
+      ],
     };
 
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.
@@ -255,6 +260,7 @@ describe('the limits bind the writer', () => {
     expect(refusal(reached, made(setMember('a', 'more', true), reached))).toBe(REFUSED.members);
     expect(refusal(reached, made(createFolder('c', 'C', 'z'), reached))).toBe(REFUSED.members);
     expect(refusal(reached, made(editFolder('a', { add: ['x'] }), reached))).toBe(REFUSED.members);
+    expect([addFolders([{ id: 'z', name: 'Z', members: ['k'.repeat(LIMITS.key + 1)] }])(near), refusal(reached, made(addFolders([{ id: 'z', name: 'Z', members: ['x'] }]), reached))]).toEqual([REFUSED.key, REFUSED.members]);
     const over = ready({ version: 1, folders: [{ id: 'a', name: 'A', members: keys(FOLDER_LIMITS.members + 6) }] });
     expect(refusal(over, made(setMember('a', 'k0', false), over))).toBeUndefined();
     expect(refusal(over, made(setMember('a', 'more', true), over))).toBe(REFUSED.members);

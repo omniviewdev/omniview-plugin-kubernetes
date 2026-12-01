@@ -115,7 +115,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         <DeleteFolderDialog folders={filing} folder={organize.asked.folder} onLeave={stay} onClose={organize.stopAsking} />
       )}
       {organize.naming === undefined || saved === undefined ? null : <ViewDialog views={saved} ask={organize.naming} onLeave={stay} onClose={organize.stopNaming} />}
-      {importing?.plan !== undefined && reviewing ? <ImportSheet importing={importing} plan={importing.plan} onClose={() => { setReviewing(false); }} /> : null}
+      {importing !== undefined && reviewing ? <ImportSheet importing={importing} onClose={() => { setReviewing(false); }} /> : null}
     </Stack>
   );
 }

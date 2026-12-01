@@ -5,8 +5,7 @@ import { isObject } from '../../kinds/object';
 import { readRecordDocument } from './schema';
 import { changeIn, type Admission, type Kind } from './store';
 
-// The record of the import from the previous version, `migration.v1`: `{ version: 1, dismissed?: true, at?: ms, imported: { connections: { "<old id>": ["pin", …] } } }`, by the rule of `schema.ts`. `imported` is what the import added, by the OLD id (a
-// context name) and one mark for each kind of thing, and never a name the person wrote: what is in it is never added again, so a pin the person removes afterwards does not come back. A later kind adds a mark, or a member beside `connections`.
+// The record of the import from the previous version, `migration.v1`: `{ version: 1, dismissed?: true, at?: ms, imported: { connections: { "<old id>": ["pin", …] } } }`, by the rule of `schema.ts`. `imported` is what the import added, by the OLD id (a context name; for the mark `folder`, a folder's id: the marks tell the kinds apart) and one mark for each kind of thing, and never a name the person wrote: what is in it is never added again, so a pin the person removes afterwards does not come back. A later kind adds a mark, or a member beside `connections`.
 // `dismissed` is "Do not ask again"; `at` is when an import last wrote, after which the offer is not made again (the header's item stays).
 
 export const MIGRATION_KEY = 'migration.v1';
