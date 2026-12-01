@@ -224,7 +224,7 @@ describe('change', () => {
 
     const waiting = reading(loading, loading);
     expect(await change(waiting.store, pin('a'))).toBe(SENTENCES.reading);
-    expect(SENTENCES.reading).not.toMatch(/could not be read/);
+    expect(SENTENCES.reading).not.toMatch(/cannot be read/);
     expect(waiting.swap).not.toHaveBeenCalled();
   });
 

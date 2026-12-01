@@ -103,20 +103,20 @@ export function admit(value: unknown): Admission<IdentitiesV1> {
 
 /** What the pages say when they cannot change what is stored: one sentence for each reason it could not be read. */
 export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Your saved tags and notes were written by a newer version of this plugin, so they are not shown and cannot be changed here.',
-  malformed: 'Your saved tags and notes could not be read, so they are not shown and cannot be changed.',
+  newer: 'Saved tags and notes are from a newer version.',
+  malformed: 'Saved tags and notes cannot be read. Reset to continue.',
 };
 
 /** What a write says when a limit or a rule refuses it. */
 export const REFUSED = {
   key: 'Tags cannot be saved for that connection.',
-  entry: 'What is saved for this connection could not be read, so it cannot be changed here.',
+  entry: 'The tags and note of this connection cannot be read.',
   tags: `A connection can have at most ${IDENTITY_LIMITS.tags} tags.`,
   tag: `A tag can have at most ${IDENTITY_LIMITS.tag} characters.`,
   duplicate: 'That tag is already there.',
   note: `A note can have at most ${IDENTITY_LIMITS.note} characters.`,
   entries: `Tags and notes can be saved for at most ${IDENTITY_LIMITS.entries.toLocaleString('en-US')} connections.`,
-  full: 'Your saved tags and notes are full. Remove a note or some tags to make room.',
+  full: 'Tags and notes are too large to save. Remove a note or tags.',
 } as const;
 
 /** The JSON that the store holds for the identities: the members of a later slice as they were read, the version and the entries as they were read and changed. */

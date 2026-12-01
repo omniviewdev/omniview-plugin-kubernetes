@@ -119,7 +119,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
     if (sentence === undefined) {
       onClose();
     } else {
-      setFailure(renaming === undefined ? sentence : `The name was saved, but not the tags and note. ${sentence}`);
+      setFailure(renaming === undefined ? sentence : `Name saved. Tags and note not saved. ${sentence}`);
     }
   };
   // A request to close (Escape, the close control, Cancel) leaves at once when nothing would be lost, asks first when something would, and is not answered while the save runs.

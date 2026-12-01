@@ -293,18 +293,18 @@ Code at `c865f8aa87`. 465 strings considered in 178 rows: 22 deleted, 35 replace
 
 - `Plain text. No passwords or tokens.`: the one safety line.
 - `Enter a name.`, `Give every rule a value.`, `Use at most 8 rules.`: validation that tells the person what to fix.
-- The stores' own sentences (`UNREADABLE`, `REFUSED`, `SENTENCES` and `CHANGED` of `organization/*.ts`, for example `Your saved folders were written by a newer version of this plugin, so they are not shown and cannot be changed here.`) and the host's own (the refusal of a name, the reason line of a start that failed): each is shown once, in a notice or on the field.
-- `The name was saved, but not the tags and note. {the store's sentence}`: the result of a save that half worked.
+- The stores' own sentences (`UNREADABLE`, `REFUSED`, `SENTENCES` and `CHANGED` of `organization/*.ts`, for example `Saved folders are from a newer version.`) and the host's own (the refusal of a name, the reason line of a start that failed): each is shown once, in a notice or on the field.
+- `Name saved. Tags and note not saved. {the store's sentence}`: the result of a save that half worked.
 - `The connections could not be read.` (with Retry), `This connection is no longer available` (the title of that empty state), `The last refresh failed` (the footer's state) and `Couldn't {verb} {name}.` (the title of a failure; the sentence of the host or the store follows).
 
 ### For the owner to decide
 
-- The stores' own sentences are kept verbatim as the rule says; several are two sentences (a refusal and what to do). Say if they should be cut to one.
+- The stores' refusal sentences are cut to a state and, where there is an action, the action (list below).
 - `ConfirmDialog.message` and `EmptyState.hint` are required by the kit, so they are `""`: an empty paragraph that adds a small gap. The kit's own words (the empty and no-match titles of the Connections page, `Working`, `Type X to confirm`) are not this plugin's and are unchanged.
 - The version's dash and the quick view's row say `Not connected` (a 3-word alternative is `Connect to see`).
 - Two 3-word placeholders stay: `Add a tag` (the only cue for the Enter key now) and `Choose a value` (a value select with nothing to choose).
-- The Reset sheet says nothing of what Reset does or loses; the page's notice has the store's sentence.
-- `Matches 0` is a heading with no rows. `Added by a rule: Platform equals EKS and Region contains eu-` stays as the label and the rule's own text, without the full stop.
+- The Reset sheet has one line under its title: what Reset removes (list below).
+- `Added by a rule: Platform equals EKS and Region contains eu-` stays as the label and the rule's own text, without the full stop.
 
 ### Verification
 
@@ -312,3 +312,43 @@ Code at `c865f8aa87`. 465 strings considered in 178 rows: 22 deleted, 35 replace
 - Real host, Omniview-server at 8e4416abc (lk-host4), private HOME and ports, `/tmp/copy/audit.mjs` on Chromium and WebKit, 51 of 51 checks each, over three hosts: one with folders (a member and a rule this build cannot read, rules unavailable as a whole, an item that cannot be read), a saved view that is tied and one that cannot be read, an unknown environment and, later, documents of a later version; one that keeps nothing of the person's; one with no connection. Opened and read: Home and its empty folder card, Edit folder (rules and preview, an unavailable member and rule, rules unavailable as a whole, Discard changes), Create folder, Name and tags (an environment this build does not know, Discard changes), Save, Rename, Replace and Delete view, the footer with an unknown field, a fact not known and both, Columns with the sorted column, the row menu (Check, Disconnect, an unavailable folder), the quick view, the Reset dialog of the saved views (the table layout's is offered too), the settings page with and without folders, the Environment facet with nothing to choose from, and both empty states. No removed sentence is drawn, tipped or described on any of them; no text of the sheets and of the footer is cut off by its box (a script compares the box of each text with its content); there is no console error, page error or failed call beyond the host's own browser-mode banner and an aborted HEAD of `custom.js`. At 700 px the quick view item says `Window too narrow`.
 - Showcase, 1440x900, in `~/Notes/omniview/landing-shots/` as `2026-12-01_COPY_<surface>-before-chromium.png`, `-after-chromium.png` and `-after-webkit.png` (the befores from the base commit's build): `edit-folder-sheet-rules-and-preview`, `name-and-tags-sheet`, `connections-footer-not-known-and-unknown-field`, `home-empty-folder`, `delete-folder-confirmation`, `reset-dialog`, `connection-settings-page`.
 - Not verified: the native window; Windows and Linux; `Connecting…`, `Saving…` and the other reasons that last a moment (unit tests only).
+
+### Follow-up: `landing/copy-follow`
+
+- Matching preview: an empty group is not drawn; with nothing in either the preview says `No matches`.
+- Reset sheet: the line under the title is `Removes all pins.` / `Removes all saved folders on this computer.` / `Removes all tags and notes on this computer.` / `Removes all recent connections on this computer.` / `Removes all saved views on this computer.` / `Removes the saved table layout on this computer.` / `Removes the import record on this computer.` (it replaces `Cannot be read`); the confirm button is `Reset pins`, `Reset folders`, `Reset tags and notes`, `Reset recent connections`, `Reset saved views`, `Reset table layout`, `Reset import record` (it was `Reset`).
+- The stores' sentences, old → new (the rest of the refusals are validation of a name, a limit or a rule, and are unchanged):
+
+| where | old | new |
+|---|---|---|
+| `schema.ts` newer | `Your saved organization was written by a newer version of this plugin, so it is shown empty and cannot be changed here.` | `Saved pins are from a newer version.` |
+| `schema.ts` malformed | `Your saved organization could not be read, so it is shown empty and cannot be changed.` | `Saved pins cannot be read. Reset to continue.` |
+| `schema.ts` bytes | `Your saved organization is too large to add to.` | `Pins are too large to save.` |
+| `folders.ts` newer | `Your saved folders were written by a newer version of this plugin, so they are not shown and cannot be changed here.` | `Saved folders are from a newer version.` |
+| `folders.ts` malformed | `Your saved folders could not be read, so they are not shown and cannot be changed.` | `Saved folders cannot be read. Reset to continue.` |
+| `folders.ts` full | `Your saved folders are full. Remove a folder, or take connections out of one, to make room.` | `Folders are too large to save. Remove a folder or connections.` |
+| `folders.ts` locked | `The saved rules of this folder could not be read, so they cannot be changed here.` | `The rules of this folder cannot be read.` |
+| `identities.ts` newer | `Your saved tags and notes were written by a newer version of this plugin, so they are not shown and cannot be changed here.` | `Saved tags and notes are from a newer version.` |
+| `identities.ts` malformed | `Your saved tags and notes could not be read, so they are not shown and cannot be changed.` | `Saved tags and notes cannot be read. Reset to continue.` |
+| `identities.ts` entry | `What is saved for this connection could not be read, so it cannot be changed here.` | `The tags and note of this connection cannot be read.` |
+| `identities.ts` full | `Your saved tags and notes are full. Remove a note or some tags to make room.` | `Tags and notes are too large to save. Remove a note or tags.` |
+| `views.ts` newer | `Your saved views were written by a newer version of this plugin, so they are not shown and cannot be changed here.` | `Saved views are from a newer version.` |
+| `views.ts` malformed | `Your saved views could not be read, so they are not shown and cannot be changed.` | `Saved views cannot be read. Reset to continue.` |
+| `views.ts` full | `Your saved views are full. Delete a view to make room.` | `Saved views are too large to save. Delete a view.` |
+| `table.ts` newer | `Your saved table layout was written by a newer version of this plugin, so it is not shown and cannot be changed here.` | `Table layout is from a newer version.` |
+| `table.ts` malformed | `Your saved table layout could not be read, so it is not shown and cannot be changed.` | `Table layout cannot be read. Reset to continue.` |
+| `table.ts` too large | `Your saved table layout is too large to change. Reset it to start again.` | `Table layout is too large to save. Reset to continue.` |
+| `migration.ts` newer | `Your saved import record was written by a newer version of this plugin, so it cannot be changed here.` | `Import record is from a newer version.` |
+| `migration.ts` malformed | `Your saved import record could not be read, so it cannot be changed.` | `Import record cannot be read. Reset to continue.` |
+| `migration.ts` too large | `Your saved import record is too large to add to.` | `Import record is too large to save.` |
+| `recent.ts` newer | `Your recent connections were written by a newer version of this plugin, so they are left as they are.` | `Recent connections are from a newer version.` |
+| `recent.ts` malformed | `Your recent connections could not be read, so they are left as they are.` | `Recent connections cannot be read.` |
+| `recent.ts` too large | `Your recent connections are too large to add to.` | `Recent connections are too large to save.` |
+| `store.ts` unread | `Your saved organization could not be read just now.` | `Saved data cannot be read. Try again.` |
+| `store.ts` reading | `Your saved organization is still being read. Try again in a moment.` | `Saved data is being read. Try again.` |
+| `store.ts` unsaved | `The change could not be saved. Try again.` | `Not saved. Try again.` |
+| `store.ts` busy | `Your saved organization changed in another window while this was being saved. Try again.` | `Changed in another window. Try again.` |
+| `store.ts` changed (Reset) | `The saved data changed in another window, so nothing was reset. Open Reset again to see it as it is now.` | `Changed in another window. Open Reset again.` |
+| `IdentitySheet.tsx` half save | `The name was saved, but not the tags and note. {sentence}` | `Name saved. Tags and note not saved. {sentence}` |
+
+`ConfirmDialog.message` and `EmptyState.hint` stay `""` (required by the kit): unchanged.

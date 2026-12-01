@@ -57,8 +57,8 @@ export function admit(value: unknown): Admission<ViewsV1> {
 }
 
 export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Your saved views were written by a newer version of this plugin, so they are not shown and cannot be changed here.',
-  malformed: 'Your saved views could not be read, so they are not shown and cannot be changed.',
+  newer: 'Saved views are from a newer version.',
+  malformed: 'Saved views cannot be read. Reset to continue.',
 };
 
 export const REFUSED = {
@@ -67,7 +67,7 @@ export const REFUSED = {
   name: `A view needs a name of 1 to ${VIEW_LIMITS.name} characters.`,
   duplicate: 'A view with that name already exists.',
   views: `You can have at most ${VIEW_LIMITS.views} saved views. Delete one to make room.`,
-  full: 'Your saved views are full. Delete a view to make room.',
+  full: 'Saved views are too large to save. Delete a view.',
 } as const;
 
 export const documentOf = ({ stored, carried }: ViewsV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, views: stored });

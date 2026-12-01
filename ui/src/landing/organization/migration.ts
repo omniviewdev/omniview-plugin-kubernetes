@@ -45,8 +45,8 @@ export function admit(value: unknown): Admission<MigrationV1> {
 }
 
 export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Your saved import record was written by a newer version of this plugin, so it cannot be changed here.',
-  malformed: 'Your saved import record could not be read, so it cannot be changed.',
+  newer: 'Import record is from a newer version.',
+  malformed: 'Import record cannot be read. Reset to continue.',
 };
 
 export const documentOf = ({ imported, carried }: MigrationV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, imported });
@@ -76,7 +76,7 @@ export const recorded =
 /** Every operation, by name: `migration.test.ts` makes each one over a record full of what this build does not know and holds it to returning that as it was. */
 export const operations = { dismiss, recorded } as const;
 
-const kind: Kind<MigrationV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: UNREADABLE, tooLarge: 'Your saved import record is too large to add to.' };
+const kind: Kind<MigrationV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: UNREADABLE, tooLarge: 'Import record is too large to save.' };
 
 /** A change of the record (`changeIn`). */
 export const change = (store: PluginData, operation: Operation): Promise<string | undefined> => changeIn(store, kind, operation);
