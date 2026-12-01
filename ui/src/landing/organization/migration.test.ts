@@ -39,14 +39,14 @@ describe('the import record', () => {
   });
 
   it('records a mark for an old id once, with when, and nothing for what has it: an old id that is `__proto__` is a key like another', () => {
-    const first = made(recorded(['a', '__proto__', 'a'], 'pin', 9), EMPTY);
+    const first = made(recorded([['pin', ['a', '__proto__', 'a']]], 9), EMPTY);
     const connections: unknown = first.imported.connections;
     expect([first.marks.get('a'), first.marks.get('__proto__'), first.carried.at]).toEqual([['pin'], ['pin'], 9]);
     expect([isObject(connections) && Object.hasOwn(connections, '__proto__'), Object.getPrototypeOf(connections) === Object.prototype]).toEqual([true, true]);
     expect(ready(JSON.parse(JSON.stringify(documentOf(first)))).marks.get('__proto__')).toEqual(['pin']);
-    expect(recorded(['a', '__proto__'], 'pin', 10)(first)).toBe(first);
-    const more = made(recorded(['a'], 'tags', 11), first);
-    expect([more.marks.get('a'), more.carried.at]).toEqual([['pin', 'tags'], 11]);
+    expect(recorded([['pin', ['a', '__proto__']]], 10)(first)).toBe(first);
+    const more = made(recorded([['tags', ['a', 'b']], ['pin', ['a']], ['note', ['b', 'b']]], 11), first);
+    expect([more.marks.get('a'), more.marks.get('b'), more.carried.at]).toEqual([['pin', 'tags'], ['tags', 'note'], 11]);
   });
 
   it('returns every member it does not know, at the depth it was found, through every operation there is', () => {
@@ -55,8 +55,8 @@ describe('the import record', () => {
     const cases: Record<string, ReadonlyArray<readonly [Operation, unknown]>> = {
       dismiss: [[dismiss, { ...stored, dismissed: true }]],
       recorded: [
-        [recorded(['b'], 'pin', 7), { ...connections({ a: ['pin', 'future'], b: ['pin'] }), at: 7 }],
-        [recorded(['a'], 'tags', 8), { ...connections({ a: ['pin', 'future', 'tags'] }), at: 8 }],
+        [recorded([['pin', ['b']]], 7), { ...connections({ a: ['pin', 'future'], b: ['pin'] }), at: 7 }],
+        [recorded([['tags', ['a']], ['note', ['a', 'b']]], 8), { ...connections({ a: ['pin', 'future', 'tags', 'note'], b: ['note'] }), at: 8 }],
       ],
     };
     // An operation added to `operations` is added here: this test is what holds it to returning what it does not know.

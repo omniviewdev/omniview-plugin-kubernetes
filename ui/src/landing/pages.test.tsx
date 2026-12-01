@@ -44,9 +44,11 @@ const world = vi.hoisted(() => ({
   views: undefined as runtime.PluginData | undefined,
   /** The store the runtime gives a page for `table.v1`: none unless a test says the host holds the person's choice of columns. */
   table: undefined as runtime.PluginData | undefined,
-  /** The store the runtime gives a page for `migration.v1`, the record of the import, and for the previous version's `cluster_favorites`: none unless a test says the host holds them. */
+  /** The store the runtime gives a page for `migration.v1`, the record of the import, and for the previous version's `cluster_favorites`, `cluster_overrides` and `cluster_recent`: none unless a test says the host holds them. */
   migration: undefined as runtime.PluginData | undefined,
   legacy: undefined as runtime.PluginData | undefined,
+  overrides: undefined as runtime.PluginData | undefined,
+  opened: undefined as runtime.PluginData | undefined,
   /** The plugin's own connections as `useConnections` lists them: what the import looks a context name up in. */
   listed: [] as Array<{ id: string; name: string; data: { context: string } }>,
 }));
@@ -56,9 +58,9 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     get pluginData() {
-      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined && world.table === undefined && world.migration === undefined && world.legacy === undefined
+      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined && world.table === undefined && world.migration === undefined && world.legacy === undefined && world.overrides === undefined && world.opened === undefined
         ? undefined
-        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : key === 'table.v1' ? world.table : key === 'migration.v1' ? world.migration : key === 'cluster_favorites' ? world.legacy : world.data);
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : key === 'table.v1' ? world.table : key === 'migration.v1' ? world.migration : key === 'cluster_favorites' ? world.legacy : key === 'cluster_overrides' ? world.overrides : key === 'cluster_recent' ? world.opened : world.data);
     },
     useConnections: () => ({ connections: { data: world.listed, isPending: false } }),
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
@@ -187,7 +189,7 @@ beforeEach(() => {
   world.views = undefined;
   world.table = undefined;
   world.migration = undefined;
-  world.legacy = undefined;
+  world.legacy = world.overrides = world.opened = undefined;
   world.listed = [];
 });
 
@@ -2677,7 +2679,7 @@ describe('the import from the previous version', () => {
 
   it('offers on Home and in the header\'s overflow, and imports the pins: Home draws them first at once, the previous key is not written, and a contributor is given none of it', async () => {
     const [pins, old] = [diskOf({ version: 1, pins: ['bravo-aa'] }), diskOf(['prod-charlie', 'planted-context-5e0b', 'gone'])];
-    [world.data, world.migration, world.legacy] = [pins.window(), diskOf().window(), old.window()];
+    [world.data, world.migration, world.legacy, world.identities, world.recent, world.overrides, world.opened] = [pins.window(), diskOf().window(), old.window(), diskOf().window(), diskOf().window(), diskOf().window(), diskOf().window()];
     world.listed = [own('alpha-aa', 'alpha', 'prod-alpha'), own('bravo-aa', 'bravo', 'prod-bravo'), own('charlie-aa', 'charlie', 'prod-charlie')];
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
     mount(Home, three(), {}, { extensions: { menu } });
@@ -2694,7 +2696,7 @@ describe('the import from the previous version', () => {
 
   it('offers "Reset import record…" for a record that cannot be read, makes no offer over it, says in the dialog that the offer will return, and Reset brings it back', async () => {
     const record = diskOf({ version: 2 });
-    [world.data, world.folders, world.migration, world.legacy] = [diskOf({ version: 1, pins: [] }).window(), diskOf({ version: 1, folders: [] }).window(), record.window(), diskOf(['prod-alpha']).window()];
+    [world.data, world.folders, world.migration, world.legacy, world.identities, world.recent, world.overrides, world.opened] = [diskOf({ version: 1, pins: [] }).window(), diskOf({ version: 1, folders: [] }).window(), record.window(), diskOf(['prod-alpha']).window(), diskOf().window(), diskOf().window(), diskOf().window(), diskOf().window()];
     world.listed = [own('alpha-aa', 'alpha', 'prod-alpha')];
     mount(Home, three());
     await settle();
