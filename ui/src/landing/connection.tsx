@@ -1,0 +1,127 @@
+import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb } from '@omniviewdev/kit';
+import { useMemo, useSyncExternalStore } from 'react';
+
+import type { CustomPageContextV1 } from '../contract/v1';
+
+import { CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, FAILED_WORDS, LANDING_PAGE, PLUGIN_TITLE, READING_WORDS } from './entry';
+import { membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
+import { allowedOf, primaryOf, rowsOf, standingOf, toneOf } from './model';
+import { FolderDialog } from './organization/FolderDialogs';
+import { FOLDERS_KEY, useFolders } from './organization/folders';
+import { IDENTITIES_KEY, sheetTitle, useIdentities } from './organization/identities';
+import { IdentitySheet } from './organization/IdentitySheet';
+import { said } from './organization/rules';
+import { ORGANIZATION_KEY } from './organization/schema';
+import { useAnswered, useOrganization } from './organization/store';
+import { AnswerNotice, FactValue, OrganizationNotice } from './parts';
+
+// The settings of one connection (the mock's `renderConnection`, k8s-connections.js): the connection the route's `id` names, as the host lists it, in the mock's cards and words. Connection: what the kubeconfig states of the context, read-only. Organization: the rows of the
+// connection's menu as controls (the name and tags, whose editor is the menu's own sheet; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. Cluster: the facts the table shows. The header has the state,
+// the verbs the menu has and the host asks for. What the mock draws here that is a setting OF the connection (namespaces, refresh, the kubeconfig, authentication) needs the host to keep values per connection, which it does not: none of it is drawn.
+
+/** What the kubeconfig states of the context, in the mock's words and order (the keys are `connection_labels.go`'s): a fact the connection does not state is left out, as the mock leaves it out. */
+const CONTEXT: ReadonlyArray<readonly [label: string, key: string, mono?: true]> = [['Cluster', 'kubeconfig.cluster'], ['API server', 'kubernetes.server', true], ['User', 'kubeconfig.user'], ['Kubeconfig', 'kubeconfig.path', true], ['Default namespace', 'kubernetes.namespace']];
+
+const TILE = { icon: 'server', tone: 'blue' } as const;
+
+/** The saved documents the controls of the organization are drawn from: they wait until the host has answered each (a pin that is not read yet is not an unpinned connection). */
+const KEYS = [ORGANIZATION_KEY, FOLDERS_KEY, IDENTITIES_KEY];
+
+export function ConnectionSettings({ context }: { readonly context: CustomPageContextV1 }) {
+  const { connections, openPage, plugin, route, settings } = context;
+  const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
+  const organization = useOrganization(plugin);
+  const identities = useIdentities(plugin);
+  const filing = useFolders(plugin);
+  const answered = useAnswered(plugin, KEYS);
+  const pins = organization?.pins;
+  const rows = useMemo(() => rowsOf(view.connections, pins, undefined, identities?.known, filing?.folders), [view.connections, pins, identities?.known, filing?.folders]);
+  const { open, run, organize, identify, answer, dismiss, editing, stopEditing, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
+  const { refreshing, refresh } = useRefresh(connections);
+  const key = route.params[CONNECTION_PARAM];
+  const row = rows.find((candidate) => candidate.key === key);
+  const home: PageHeaderCrumb = { label: PLUGIN_TITLE, onSelect: openPage === undefined ? undefined : () => { openPage({ page: LANDING_PAGE }); } };
+
+  // A key the host does not list (the connection was removed, or its kubeconfig changed) is a state of its own and not a crash; until the host has answered, or when it could not, the page says that instead.
+  if (row === undefined) {
+    return (
+      <Stack gap={12}>
+        <PageHeader title={CONNECTION_TITLE} tile={TILE} path={[home, { label: CONNECTION_TITLE }]} />
+        {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
+          <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
+        ) : (
+          <Stack gap={12} align="center">
+            <EmptyState icon="server" title="This connection is no longer available" hint="It may have been removed, or its kubeconfig may have changed." action={settingsAction(settings)} />
+            <Link to={{ page: CONNECTIONS_PAGE }}>Back to Connections</Link>
+          </Stack>
+        )}
+      </Stack>
+    );
+  }
+
+  const { word, role } = standingOf(row);
+  const connected = row.state === 'connected';
+  const allowed = allowedOf(row);
+  const first = primaryOf(row);
+  const pin = pinOf(row, organize);
+  const { folders: foldering } = organize;
+  const labels = view.connections.find((candidate) => candidate.key === key)?.labels ?? {};
+  const commands: PageHeaderCommands = {
+    primary: connected
+      ? { id: 'open', label: 'Open cluster', icon: 'arrow-right', disabledReason: allowed.open, onSelect: () => { open(row); } }
+      : { id: 'connect', label: first.label === 'Open' ? 'Connect' : first.label, icon: 'plug', busy: first.busy, disabledReason: allowed.connect, onSelect: () => { run('connect', row); } },
+    // Where a certificate is not trusted the mock sends the person to the plugin's settings, and a retry alone will not help.
+    secondary: [...(connected ? [{ id: 'check', label: 'Check connection', icon: 'circle-check' as const, disabledReason: allowed.check, onSelect: () => { run('check', row); } }] : []), ...(row.state === 'certificate' ? (settingsCommands(settings).secondary ?? []) : [])],
+    danger: connected ? { id: 'disconnect', label: 'Disconnect', icon: 'unplug', disabledReason: allowed.disconnect, onSelect: () => { run('disconnect', row); } } : undefined,
+    menu: [{ id: 'remove', label: 'Remove connection…', icon: 'trash', destructive: true, disabled: allowed.remove, onSelect: () => { run('remove', row); } }],
+  };
+  const facts: readonly KeyValueRow[] = [{ label: 'Display name', value: row.name }, ...CONTEXT.flatMap(([label, name, mono]) => (labels[name] ? [{ label, value: labels[name], mono }] : []))];
+
+  return (
+    <Stack gap={12}>
+      <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={TILE} state={{ label: word, role }} commands={commands} />
+      {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
+      {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
+      {row.reason === undefined ? null : <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status">{row.reason}</Notice>}
+      <SectionCard title="Connection" pad>
+        <KeyValue rows={facts} />
+      </SectionCard>
+      {!answered || identify === undefined ? null : (
+        <SectionCard title="Organization" pad>
+          <Stack gap={12}>
+            <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? 'How this connection is named in lists and search.' : row.tags.join(', ')}>
+              <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
+            </Field>
+            {foldering === undefined ? null : (
+              <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
+                <Stack gap={12}>
+                  {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders yet.</Text> : null}
+                  {foldering.folders.map((folder) => {
+                    const { checked, disabled, onChange } = membership(row, folder, organize.save, foldering.change);
+                    const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}.`;
+                    return (
+                      <Field key={folder.id} label={folder.name} layout="row" help={why}>
+                        <Checkbox checked={checked} disabledReason={why ?? organize.unavailable(row, foldering.sentence)} onCheckedChange={onChange} />
+                      </Field>
+                    );
+                  })}
+                </Stack>
+              </Disclosure>
+            )}
+            {pin === undefined ? null : (
+              <Field label="Pinned" layout="row" help="Pinned connections appear on Home.">
+                <Toggle checked={row.pinned} disabledReason={pin.disabled} onCheckedChange={pin.toggle} />
+              </Field>
+            )}
+          </Stack>
+        </SectionCard>
+      )}
+      {/* The platform and the region are the row's (`rowsOf`: what the labels state), which the folders' rules, the facets and the search read: this page has one notion of each. Only the version has no other source than what the cluster says. */}
+      <SectionCard title="Cluster" pad>
+        <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
+      </SectionCard>
+      {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+      {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
+    </Stack>
+  );
+}

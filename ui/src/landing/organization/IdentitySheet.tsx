@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent } from 'react';
 import type { ConnectionVerbResultV1 } from '../../contract/v1';
 import styles from '../landing.module.css';
 
-import { edit, IDENTITY_LIMITS, SWATCHES, withTag, type Color, type Identities, type Patch } from './identities';
+import { edit, IDENTITY_LIMITS, sheetTitle, SWATCHES, withTag, type Color, type Identities, type Patch } from './identities';
 
 // The editor of what the person says of one connection, in the kit's `Sheet`: tags, a note and the color of its avatar. It edits a draft that starts from what is stored when it opens and writes only the fields the person changed, in ONE change (`edit`), so that
 // a field they did not touch, changed in another window meanwhile, survives their save. Enter adds a tag (text left in the field at Save is added too), Backspace in the empty field takes the last out, a chip's × any. Closing asks first when a change is not saved.
@@ -133,7 +133,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   return (
     <>
       <Sheet
-        title={rename === undefined ? 'Tags and note' : 'Name and tags'}
+        title={sheetTitle(rename !== undefined)}
         icon="pencil"
         size="narrow"
         meta={name}

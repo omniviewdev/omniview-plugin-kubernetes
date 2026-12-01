@@ -30,6 +30,9 @@ export const SWATCHES: readonly SwatchOption[] = COLORS.map((color) => ({ color,
 /** What binds a WRITER and never a reader (one that makes none of them larger than it was is allowed): the plan's and the mock's numbers. The size has no limit of its own: the host refuses a value over 512 KiB (`REFUSED.full`). */
 export const IDENTITY_LIMITS = { entries: 1_024, tags: 16, tag: 64, note: 512 } as const;
 
+/** What the editor of a connection's name and tags is called, and the row of the connection's page that opens it: it takes the name too where the host can rename. */
+export const sheetTitle = (renames: boolean): string => (renames ? 'Name and tags' : 'Tags and note');
+
 /** What one connection's entry says, as this build reads it: its tags in order, its note (none when empty) and the color of its avatar (none: the kit's tint of its name). */
 export type Identity = {
   readonly tags: readonly string[];

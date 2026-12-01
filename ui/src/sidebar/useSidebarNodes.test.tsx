@@ -326,6 +326,8 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(hooks.useConnectionReadiness).not.toHaveBeenCalledWith(expect.objectContaining({ enabled: true }));
 
     const nodes = result.current ?? [];
+    // The settings of one connection are read in no connection either: its sidebar is the same navigator.
+    expect(mount(context([], undefined, 'kubernetes', 'connection-settings', { id: 'alpha' }, host.connections)).result.current?.map((node) => node.id)).toEqual(nodes.map((node) => node.id));
     expect(nodes.map((node) => [node.id, node.label, node.count])).toEqual([
       ['landing', 'Kubernetes', undefined],
       ['connections-all', 'All connections', 3],

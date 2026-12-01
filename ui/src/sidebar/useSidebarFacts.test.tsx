@@ -74,6 +74,7 @@ describe('the facts of the sidebar\'s extension point', () => {
 
     world.asked = [];
     expect(mount('b', 'landing').result.current).toBeUndefined();
+    expect(mount('b', 'connection-settings').result.current).toBeUndefined();
     expect(mount(undefined).result.current).toBeUndefined();
     expect(world.asked).toEqual([]);
   });

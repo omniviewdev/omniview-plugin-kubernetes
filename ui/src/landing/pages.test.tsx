@@ -392,7 +392,7 @@ describe('the menu of a connection', () => {
     const north = menuOf('north');
     // The group of what opens the connection ends with it, and what other plugins add is last, behind a separator.
     const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
-    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
+    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', 'Connection settings', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
     open.mockResolvedValueOnce({ ok: false, reason: sentence });
     fireEvent.click(north.byName('Open in new window'));
     await act(async () => {
@@ -410,6 +410,18 @@ describe('the menu of a connection', () => {
     cleanup();
     mount(Home, view, {}, { settings: { open: vi.fn() }, extensions: { menu } });
     expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+  });
+
+  it('opens the connection\'s settings with its key, as a link would and not in a new tab, from Connection settings on the home page and on the page of all the connections alike, where the host gives the page `openPage`; the item is there for a connection the host is busy with', () => {
+    const openPage = vi.fn();
+    for (const Body of [Home, ConnectionsList]) {
+      mount(Body, ready(connection('north-key', 'connected', { name: 'north' }), connection('busy', 'connected', { busy: 'checking' })), {}, { openPage });
+      expect(menuOf('busy').byName('Connection settings')).not.toHaveAttribute('aria-disabled');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      fireEvent.click(menuOf('north').byName('Connection settings'));
+      cleanup();
+    }
+    expect(openPage.mock.calls).toEqual(Array.from({ length: 2 }, () => [{ page: 'connection-settings', params: { id: 'north-key' } }]));
   });
 });
 
@@ -1057,7 +1069,7 @@ describe('the person\'s pins', () => {
     world.recent = diskOf({ version: 1, entries: [{ key: 'north', at: 1_735_000_123_456, count: 3 }] }).window();
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
-    mount(Home, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), {}, { extensions: { menu } });
+    mount(Home, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1', 'kubeconfig.cluster': 'Planted-Cluster-4d2f', 'kubeconfig.user': 'Planted-User-4d2f', 'kubernetes.server': 'https://planted-4d2f.example.test', 'kubeconfig.path': '/planted-4d2f/config', 'kubernetes.namespace': 'planted-4d2f' })), {}, { extensions: { menu } });
     await settle();
     openMenu('north');
 
@@ -1065,7 +1077,8 @@ describe('the person\'s pins', () => {
     const [outlet] = menu.mock.lastCall ?? [];
     expect(Object.keys(connectionActions.protocol.fields).sort()).toEqual(FIVE);
     expect(Object.keys(outlet?.context ?? {}).sort()).toEqual(FIVE);
-    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456|9c1e/i);
+    // The labels the connection's own page draws (cluster, user, server, kubeconfig, namespace) are no fact either.
+    expect(JSON.stringify(menu.mock.calls.map(([asked]) => asked))).not.toMatch(/pin|recent|opened|1735000123456|9c1e|4d2f/i);
   });
 });
 
