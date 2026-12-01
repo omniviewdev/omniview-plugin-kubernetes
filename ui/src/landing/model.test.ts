@@ -96,7 +96,7 @@ describe('the connections a filter, the facets and a search leave', () => {
     row('west', 'disconnected', { name: 'west', platform: 'kind' }),
     row('lab', 'connecting', { name: 'lab' }),
   ];
-  const all: Narrowing = { scope: null, platform: [], region: [] };
+  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
   const keys = (narrowing: Narrowing, query = '') => narrowed(rows, narrowing, query).map((kept) => kept.key);
 
   it('counts Connected and Needs attention among all of them, whatever is searched for (a connection that is stopped or starting needs no attention), and keeps what a filter, a value of a facet and a plain search leave in order: every word of the search, in any case, over the name, the plugin\'s text and why a start failed', () => {
@@ -128,7 +128,7 @@ describe('what the person pinned and opened lately', () => {
     row('echo', 'unreachable', { opened: 200 }),
     row('foxtrot', 'disconnected', { opened: 200 }),
   ];
-  const all: Narrowing = { scope: null, platform: [], region: [] };
+  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
 
   it('says the home page\'s order as the mock does: the pinned first in the order they were pinned, then the ones opened lately, the most recent first (the same moment stays in the host\'s order), then the rest by name; a connection that is pinned AND recent is there once, under the pinned; a pin that no connection has is left out', () => {
     expect(homeOrder(rows, ['delta', 'charlie']).map((entry) => entry.key)).toEqual(['delta', 'charlie', 'echo', 'foxtrot', 'bravo', 'alpha']);
@@ -159,7 +159,7 @@ describe('what the person wrote of the connections', () => {
     ['bravo', { tags: ['eu'], note: undefined, color: undefined }],
     ['away', { tags: ['prod'], note: undefined, color: 'red' as const }],
   ]);
-  const all: Narrowing = { scope: null, platform: [], region: [] };
+  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
   const rows = rowsOf([connectionOf('alpha', 'connected', { description: 'EKS · us-east-1' }), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
   const found = (query: string) => narrowed(rows, all, query).map(({ key, why }) => [key, why]);
 
@@ -204,7 +204,7 @@ describe('the tokens of a search', () => {
     labelled('plain', 'disconnected', {}),
   ];
   const written = new Map([['eks-east', { tags: ['Prod', 'team a'], note: undefined, color: undefined }], ['eks-eu', { tags: ['Café'], note: undefined, color: undefined }]]);
-  const all: Narrowing = { scope: null, platform: [], region: [] };
+  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
   /** The keys a search leaves, and how many connections it left out only because a fact is not known. */
   const found = (query: string, narrowing = all, rows = rowsOf(connections, [], undefined, written)) => {
     const { rows: kept, unknown } = narrowedBy(rows, narrowing, queryOf(query));
@@ -234,9 +234,41 @@ describe('the tokens of a search', () => {
   });
 });
 
+describe('the environment the person chose', () => {
+  const entry = (environment: string) => ({ tags: [], note: undefined, color: undefined, environment });
+  const written = new Map([['prod-a', entry('production')], ['prod-b', entry('production')], ['stage', entry('staging')], ['later', entry('preproduction')]]);
+  const connections = ['prod-a', 'prod-b', 'stage', 'later', 'plain'].map((key) => connectionOf(key, 'disconnected'));
+  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  /** The keys a search leaves, and how many connections it left out only because a fact is not known. */
+  const found = (query: string, rows = rowsOf(connections, [], undefined, written)) => {
+    const { rows: kept, unknown } = narrowedBy(rows, all, queryOf(query));
+    return [kept.map(({ key }) => key), unknown];
+  };
+
+  it('is on the row as the id is stored, whether this build knows it or not, and in front of what else the second line says; none for a connection that has none', () => {
+    expect(rowsOf(connections, [], undefined, written).map(({ environment }) => environment)).toEqual(['production', 'production', 'staging', 'preproduction', undefined]);
+    const none = { why: undefined, reason: undefined, description: undefined };
+    expect([
+      lineOf({ ...none, environment: 'production', why: 'Tag: eu', reason: 'No.', description: 'EKS' }),
+      lineOf({ ...none, environment: 'preproduction' }),
+      lineOf({ ...none, description: 'EKS' }),
+      lineOf(none),
+    ]).toEqual(['Production · Tag: eu', 'Unavailable environment', 'EKS', undefined]);
+  });
+
+  it('narrows by env: as a closed choice, true, false or not known: a connection with none set, one with an id of a later build and every one while the key is not read are left out of the positive token and of the negative one alike, and counted', () => {
+    expect(found('env:production')).toEqual([['prod-a', 'prod-b'], 2]);
+    expect(found('-env:production')).toEqual([['stage'], 2]);
+    expect(found('ENV:Staging environment:production')).toEqual([['prod-a', 'prod-b', 'stage'], 2]);
+    expect(found('env:production', rowsOf(connections))).toEqual([[], 5]);
+    // The facet is two-valued, as the platform's is: a connection with none, or with an id of a later build, is in no value of it.
+    expect(narrowed(rowsOf(connections, [], undefined, written), { ...all, environment: ['production', 'staging'] }, '').map(({ key }) => key)).toEqual(['prod-a', 'prod-b', 'stage']);
+  });
+});
+
 describe('what the person put in folders', () => {
   const rows = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, undefined, [folderOf('f1', 'Production', 'alpha', 'charlie', 'away'), folderOf('f2', 'Dev', 'bravo')]);
-  const all: Narrowing = { scope: null, platform: [], region: [] };
+  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
   const ruled = (id: string, rules: readonly unknown[], ...keys: string[]): Folder => ({ ...folderOf(id, id, ...keys), rules });
 
   it('gives each row the folders it is in, by id (a member that no connection is has no row), and narrows to one folder\'s members together with a filter and a search; a folder that is not there leaves nothing', () => {
@@ -270,5 +302,15 @@ describe('what the person put in folders', () => {
     const written = new Map([['alpha', { tags: ['Production', 'eu'], note: undefined, color: undefined }], ['bravo', { tags: [], note: undefined, color: undefined }]]);
     expect(rowsOf(connections, [], undefined, undefined, folders).map((entry) => entry.folders)).toEqual([['up'], ['rav'], []]);
     expect(rowsOf(connections, [], undefined, written, folders).map((entry) => entry.folders)).toEqual([['prod', 'up'], ['quiet', 'rav'], ['quiet']]);
+  });
+
+  it('puts a connection in a folder by its environment as a closed choice: Equals and Does not equal take in only a connection whose environment is one of the ids, and a connection with none, one of a later build and every one while the key is not read are in by neither; a rule that names an id of a later build puts none in', () => {
+    const connections = ['prod-a', 'stage', 'later', 'plain'].map((key) => connectionOf(key, 'disconnected'));
+    const item = (op: string, value: string) => ({ field: 'environment', op, value });
+    const folders = [ruled('prod', [item('equals', 'production')]), ruled('else', [item('not-equals', 'production')]), ruled('next', [item('equals', 'preproduction')])];
+    const entry = (environment: string) => ({ tags: [], note: undefined, color: undefined, environment });
+    const written = new Map([['prod-a', entry('production')], ['stage', entry('staging')], ['later', entry('preproduction')]]);
+    expect(rowsOf(connections, [], undefined, written, folders).map((one) => one.folders)).toEqual([['prod'], ['else'], [], []]);
+    expect(rowsOf(connections, [], undefined, undefined, folders).map((one) => one.folders)).toEqual([[], [], [], []]);
   });
 });

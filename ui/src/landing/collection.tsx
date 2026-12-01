@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Since } from '../kinds/detail/cells';
 
 import { lineOf, toneOf, type ConnectionRow } from './model';
+import { environmentWord } from './organization/environments';
 import type { Folder } from './organization/folders';
 import { ConnectionIdentity, ConnectionStatus, FactValue, Many, RowActions } from './parts';
 
@@ -28,9 +29,9 @@ export type ChoosableColumn = DataTableColumn<ConnectionRow> & { readonly choice
 const COUNT = 28;
 
 /**
- * Every column of the table, in the mock's order: the connection, its state, its Kubernetes version and its region, which start shown, the columns the mock hides at first that the row knows (platform, pinned, tags, folders, last opened), and its buttons. The fixed ones keep their width whatever a row says, so that a row
+ * Every column of the table, in the mock's order: the connection, its state, its Kubernetes version and its region, which start shown, the columns the mock hides at first that the row knows (platform, environment, pinned, tags, folders, last opened), and its buttons. The fixed ones keep their width whatever a row says, so that a row
  * that goes from `Sign in` to `Open` moves no other column: the version and the buttons have the mock's widths (`HOME_WIDTHS`, `ACTIONS_WIDTH`), and the state and the region are wider than the mock's (140 and 90): the kit's cell keeps 10 px each side, and the
- * host's longest word for a state (`Certificate problem`, 120 px beside a 16 px glyph) and the longest AWS region (`ap-southeast-2`, 95 px) need it. The mock's other optional columns (nodes, environment, account, cluster, user, kubeconfig, API server, default namespace, connection ID) are not here:
+ * host's longest word for a state (`Certificate problem`, 120 px beside a 16 px glyph) and the longest AWS region (`ap-southeast-2`, 95 px) need it. The mock's other optional columns (nodes, account, cluster, user, kubeconfig, API server, default namespace, connection ID) are not here:
  * the row does not know them. A list of columns keeps its identity: the page makes it once for the same plugin, menu, folders and way of opening.
  */
 export function allColumns({ plugin, menu, open, folders = [] }: CollectionInput): ReadonlyArray<ChoosableColumn> {
@@ -60,6 +61,7 @@ export function allColumns({ plugin, menu, open, folders = [] }: CollectionInput
     { id: 'version', header: 'Kubernetes', fit: 'fixed', width: 130, choice: true, cell: (row) => <FactValue plugin={plugin} row={row} fact="version" /> },
     { id: 'region', header: 'Region', fit: 'fixed', width: 120, choice: true, cell: (row) => <FactValue plugin={plugin} row={row} fact="region" /> },
     { id: 'platform', header: 'Platform', fit: 'fixed', width: 140, choice: false, cell: (row) => <FactValue plugin={plugin} row={row} fact="platform" /> },
+    { id: 'environment', header: 'Environment', fit: 'fixed', width: 150, choice: false, cell: (row) => environmentWord(row.environment) ?? <MissingValue name="No environment" /> },
     { id: 'pinned', header: 'Pinned', fit: 'fixed', width: 90, choice: false, cell: (row) => (row.pinned ? 'Pinned' : <MissingValue name="Not pinned" />) },
     { id: 'tags', header: 'Tags', fit: 'flex', trail: COUNT, choice: false, text: (row) => row.tags?.[0] ?? '', cell: (row) => (row.tags === undefined ? null : <Many items={row.tags} none="No tags" />) },
     { id: 'folders', header: 'Folders', fit: 'flex', trail: COUNT, choice: false, text: (row) => foldersOf(row)[0] ?? '', cell: (row) => <Many items={foldersOf(row)} none="No folders" /> },

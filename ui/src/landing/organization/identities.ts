@@ -4,13 +4,14 @@ import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';
 
+import type { Environment } from './environments';
 import { bytesOf, LIMITS, readRecordDocument } from './schema';
 import { changeIn, SENTENCES, useStored, type Admission, type Kind } from './store';
 
-// What the person says of each connection that a kubeconfig cannot: tags, a note and the color of its avatar, under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
+// What the person says of each connection that a kubeconfig cannot: tags, a note, the color of its avatar and the environment it is (`environments.ts`), under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
 // plugin or logged. It keeps the rule of `schema.ts`: reading is shape (an entry too: one that cannot be read is carried as it was and never written over), writing is limits, and what is not known is carried at every depth.
 //
-//   { "version": 1, "entries": { "<connection key>": { "tags": ["prod", "team-payments"], "note": "…", "color": "purple" } } }
+//   { "version": 1, "entries": { "<connection key>": { "tags": ["prod", "team-payments"], "note": "…", "color": "purple", "environment": "production" } } }
 
 /** The key of the plugin's saved data that holds the document. */
 export const IDENTITIES_KEY = 'identities.v1';
@@ -33,11 +34,12 @@ export const IDENTITY_LIMITS = { entries: 1_024, tags: 16, tag: 64, note: 512 } 
 /** What the editor of a connection's name and tags is called, and the row of the connection's page that opens it: it takes the name too where the host can rename. */
 export const sheetTitle = (renames: boolean): string => (renames ? 'Name and tags' : 'Tags and note');
 
-/** What one connection's entry says, as this build reads it: its tags in order, its note (none when empty) and the color of its avatar (none: the kit's tint of its name). */
+/** What one connection's entry says, as this build reads it: its tags in order, its note (none when empty), the color of its avatar (none: the kit's tint of its name) and the id of its environment as stored, whether this build knows it or not (none when not set). */
 export type Identity = {
   readonly tags: readonly string[];
   readonly note: string | undefined;
   readonly color: Color | undefined;
+  readonly environment?: string | undefined;
 };
 
 /** What the host drops from the text it shows (`ui-next/shell/core/fields/text.ts`): control, format (bidirectional overrides, zero width, tags) and private-use characters and lone surrogates; but not ZWNJ and ZWJ, which Persian and emoji sequences are spelled with. */
@@ -57,12 +59,12 @@ function identityOf(entry: unknown): Identity | undefined {
     return undefined;
   }
 
-  const { tags = [], note, color } = entry;
-  if (!Array.isArray(tags) || (note !== undefined && typeof note !== 'string') || (color !== undefined && typeof color !== 'string')) {
+  const { tags = [], note, color, environment } = entry;
+  if (!Array.isArray(tags) || (note !== undefined && typeof note !== 'string') || (color !== undefined && typeof color !== 'string') || (environment !== undefined && typeof environment !== 'string')) {
     return undefined;
   }
 
-  return { tags: tags.filter(isTag), note: note === '' ? undefined : note, color: isColor(color) ? color : undefined };
+  return { tags: tags.filter(isTag), note: note === '' ? undefined : note, color: isColor(color) ? color : undefined, environment: environment === '' ? undefined : environment };
 }
 
 export type IdentitiesV1 = {
@@ -157,8 +159,8 @@ function tidy(was: readonly string[], wanted: readonly string[]): string[] | str
   return kept;
 }
 
-/** What the person changed of one connection: only the fields named are written; a color of `null` is the default. */
-export type Patch = { readonly tags?: readonly string[]; readonly note?: string; readonly color?: Color | null };
+/** What the person changed of one connection: only the fields named are written; a color or an environment of `null` is none. */
+export type Patch = { readonly tags?: readonly string[]; readonly note?: string; readonly color?: Color | null; readonly environment?: Environment | null };
 
 /**
  * Writes the fields `patch` names of a connection and leaves every other member of its entry as stored, so that two windows that change different fields of one connection both keep their change. An entry with nothing left is taken out; one
@@ -209,6 +211,10 @@ export const edit =
 
       if (patch.color !== undefined) {
         put('color', patch.color ?? undefined);
+      }
+
+      if (patch.environment !== undefined) {
+        put('environment', patch.environment ?? undefined);
       }
     });
     return typeof next !== 'string' && JSON.stringify(next.stored) === JSON.stringify(current.stored) ? current : next;

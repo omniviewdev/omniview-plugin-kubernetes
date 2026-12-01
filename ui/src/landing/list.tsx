@@ -23,6 +23,7 @@ import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import { ENVIRONMENTS } from './organization/environments';
 import { DeleteFolderDialog, FolderDialog } from './organization/FolderDialogs';
 import { useFolders, type Folder } from './organization/folders';
 import { FolderSheet } from './organization/FolderSheet';
@@ -44,7 +45,7 @@ import { queryOf, without } from './query';
 // at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet, the search, the switch and the order replace the page's own, so a choice among the
 // values of a facet is not a step back. A saved view is a name for a place: the page tied to one (`view`) says so, and says it is modified once the place is not the view's, which changes nothing that is stored (`organization/views.ts`). A picker that is open stays across a change of the place.
 //
-// What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment and the Debug presentation. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the
+// What the mock has and this has not: the grouping of the cards by environment (they stay grouped by platform) and the Debug presentation. The environment the person chose (`organization/environments.ts`) is a facet of its own beside the platform and the region, and is said in the second line of a row and of a card. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the
 // connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name. The table's columns are the mock's (`collection.tsx`): four start shown, and the Columns picker at the end of the toolbar (the kit's multi-select picker, for the mock's chooser: it has no
 // order, no widths and no pin) shows or hides the others, in `table.v1` (`organization/table.ts`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
 
@@ -141,6 +142,8 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const counts = scopeCounts(rows);
   const platforms = useMemo(() => optionsOf(rows, 'platform'), [rows]);
   const regions = useMemo(() => optionsOf(rows, 'region'), [rows]);
+  // The environment's facet lists the choices that some connection has, in the order of the choices and by their labels: an id this build does not know is no choice to make.
+  const environments = useMemo(() => ENVIRONMENTS.flatMap(({ id, label }) => { const count = rows.filter((row) => row.environment === id).length; return count === 0 ? [] : [{ value: id, label, description: countText(count) }]; }), [rows]);
   // The region is a facet only where most connections state one; a region that is chosen stays, so that what narrows the list can always be seen and taken off.
   const regional = place.region.length > 0 || statedForMost(rows, 'region');
   const groups = useMemo(() => (presentation === 'cards' ? groupsOf(shown) : undefined), [presentation, shown]);
@@ -186,7 +189,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     status: notes.length === 0 ? undefined : { text: notes.join(' · '), busy: refreshing || undefined },
   };
   // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet and the search are not); the search is a chip for each of its tokens (`query.ts`) and one for the rest of its text, and a chip takes only its own terms out of the text. Clear filters takes them all off and leaves the strip's state. The first is the saved view the page is tied to: taking it off unties the page and changes nothing it shows.
-  const valueChips = (facet: 'platform' | 'region', name: string) =>
+  const valueChips = (facet: 'platform' | 'region' | 'environment', name: string) =>
     place[facet].map((value) => ({ id: `${facet}:${value}`, label: `${name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, [facet]: place[facet].filter((other) => other !== value) })); } }));
   const applied: DataViewApplied = {
     items: [
@@ -199,10 +202,11 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         return { id: `token:${String(at)}`, label: `${op.startsWith('not-') ? `Not ${name.toLowerCase()}` : name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, query: without(query, [token]) })); } };
       }),
       ...valueChips('platform', 'Platform'),
+      ...valueChips('environment', 'Environment'),
       ...valueChips('region', 'Region'),
     ],
     onClear: () => {
-      setParams(paramsOf({ ...place, query: '', folder: undefined, platform: [], region: [], view: undefined }), { history: 'push' });
+      setParams(paramsOf({ ...place, query: '', folder: undefined, platform: [], region: [], environment: [], view: undefined }), { history: 'push' });
     },
   };
   const frame = {
@@ -252,6 +256,16 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
           values={place.platform}
           onChange={(platform) => {
             setParams(paramsOf({ ...place, platform }));
+          }}
+        />
+        <Facet
+          label="Environment"
+          all="All environments"
+          empty="No connection has an environment. Choose one when you edit a connection's tags."
+          options={environments}
+          values={place.environment}
+          onChange={(environment) => {
+            setParams(paramsOf({ ...place, environment }));
           }}
         />
         {regional ? (

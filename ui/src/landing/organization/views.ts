@@ -8,7 +8,7 @@ import { cleaned } from './identities';
 import { movedPast, readDocument, type Way } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
-// The person's saved views, `views.v1`: `{ version: 1, views: [{ id, name, state?, folder?, search?, platform?, region?, presentation?, sort? }] }`, by the rule of `schema.ts`. A view holds what the route of the page holds (`place.ts`), as text and under the route's own
+// The person's saved views, `views.v1`: `{ version: 1, views: [{ id, name, state?, folder?, search?, platform?, region?, environment?, presentation?, sort? }] }`, by the rule of `schema.ts`. A view holds what the route of the page holds (`place.ts`), as text and under the route's own
 // names, so that applying one is opening the page at them: a value this build has no meaning for is ignored then and kept as it was. A name and a search are free text: no contributor is given them and nothing logs them.
 
 export const VIEWS_KEY = 'views.v1';
@@ -80,7 +80,7 @@ const nameProblem = (current: ViewsV1, text: string, own?: string): string | und
   text === '' || text.length > VIEW_LIMITS.name ? REFUSED.name : current.views.some((view) => view.id !== own && view.name.toLowerCase() === text.toLowerCase()) ? REFUSED.duplicate : undefined;
 
 /** What the person calls each member of the page, for the sentence that says one is too long. */
-const CALLED = { state: 'The state filter', folder: 'The folder', search: 'The search', platform: 'The platform filter', region: 'The region filter', presentation: 'The presentation', sort: 'The order' } as const satisfies Record<(typeof CAPTURED)[number], string>;
+const CALLED = { state: 'The state filter', folder: 'The folder', search: 'The search', platform: 'The platform filter', region: 'The region filter', environment: 'The environment filter', presentation: 'The presentation', sort: 'The order' } as const satisfies Record<(typeof CAPTURED)[number], string>;
 
 /** Why a member of the page cannot be written, when one is longer than a writer may write it: the sentence names the filter and says what to do. */
 const tooLong = (members: Params): string | undefined => {

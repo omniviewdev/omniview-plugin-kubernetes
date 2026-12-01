@@ -242,13 +242,16 @@ describe('the rules', () => {
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('Rancher');
   });
 
-  it('offers a closed choice for Status with the two operators that suit it, and the tags the connections have for Tag', async () => {
-    const tagged = rowsOf([connectionOf('alpha', 'disconnected'), connectionOf('bravo', 'disconnected')], [], undefined, new Map([['alpha', { tags: ['prod', 'eu'], note: undefined, color: undefined }]]));
+  it('offers a closed choice for Status and for Environment with the two operators that suit them, and the tags the connections have for Tag', async () => {
+    const tagged = rowsOf([connectionOf('alpha', 'disconnected'), connectionOf('bravo', 'disconnected')], [], undefined, new Map([['alpha', { tags: ['prod', 'eu'], note: undefined, color: undefined, environment: 'production' }]]));
     await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, tagged);
     fireEvent.click(add());
     pick('Rule 1 field', 'status');
     expect([choices('Rule 1 operator'), choices('Rule 1 value')]).toEqual([['Equals', 'Does not equal'], ['Choose a value', 'connected', 'not connected']]);
     expect(list('Matching connections')).toEqual(['bravoManual']);
+    pick('Rule 1 field', 'environment');
+    expect([choices('Rule 1 operator'), choices('Rule 1 value')]).toEqual([['Equals', 'Does not equal'], ['Choose a value', 'production', 'staging', 'development', 'testing']]);
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     pick('Rule 1 field', 'tag');
     expect(choices('Rule 1 value')).toEqual(['Choose a value', 'eu', 'prod']);
   });

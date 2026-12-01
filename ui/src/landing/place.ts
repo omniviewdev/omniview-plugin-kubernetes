@@ -21,12 +21,13 @@ const FOLDER = 'folder';
 const SEARCH = 'search';
 const PLATFORM = 'platform';
 const REGION = 'region';
+const ENVIRONMENT = 'environment';
 const PRESENTATION = 'presentation';
 const SORT = 'sort';
 const VIEW = 'view';
 
 /** What a saved view holds: every parameter but its own, `view`. */
-export const CAPTURED = [STATE, FOLDER, SEARCH, PLATFORM, REGION, PRESENTATION, SORT] as const;
+export const CAPTURED = [STATE, FOLDER, SEARCH, PLATFORM, REGION, ENVIRONMENT, PRESENTATION, SORT] as const;
 
 /** The columns the table sorts by (`collection.tsx`). */
 const SORTABLE: readonly string[] = ['name', 'status'];
@@ -55,11 +56,11 @@ function sortOf(text: string | undefined): DataTableSort | undefined {
 /** The place a route's parameters say. A route with none says every connection; what is not known is left out: a state that is not one. */
 export function placeOf(params: Readonly<Record<string, string>>): Place {
   const text = (name: string): string | undefined => (params[name] === '' ? undefined : params[name]);
-  return { scope: scopeOf(params[STATE]), folder: text(FOLDER), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]), query: text(SEARCH), presentation: params[PRESENTATION] === 'cards' ? 'cards' : undefined, sort: sortOf(params[SORT]), view: text(VIEW) };
+  return { scope: scopeOf(params[STATE]), folder: text(FOLDER), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]), environment: valuesOf(params[ENVIRONMENT]), query: text(SEARCH), presentation: params[PRESENTATION] === 'cards' ? 'cards' : undefined, sort: sortOf(params[SORT]), view: text(VIEW) };
 }
 
 /** The route parameters that say a place: only what is not the default, so that every connection has none. */
-export function paramsOf({ scope, folder, platform, region, query, presentation, sort, view }: Place): Readonly<Record<string, string>> {
+export function paramsOf({ scope, folder, platform, region, environment, query, presentation, sort, view }: Place): Readonly<Record<string, string>> {
   const encode = (values: readonly string[]): string => values.map(encodeURIComponent).join(',');
   return {
     ...(scope === null ? {} : { [STATE]: scope }),
@@ -67,6 +68,7 @@ export function paramsOf({ scope, folder, platform, region, query, presentation,
     ...(query === undefined || query === '' ? {} : { [SEARCH]: query }),
     ...(platform.length === 0 ? {} : { [PLATFORM]: encode(platform) }),
     ...(region.length === 0 ? {} : { [REGION]: encode(region) }),
+    ...(environment.length === 0 ? {} : { [ENVIRONMENT]: encode(environment) }),
     ...(presentation === 'cards' ? { [PRESENTATION]: presentation } : {}),
     ...(sort === undefined || (sort.column === BY_NAME.column && sort.direction === BY_NAME.direction) ? {} : { [SORT]: `${sort.column}:${sort.direction}` }),
     ...(view === undefined ? {} : { [VIEW]: view }),
@@ -74,7 +76,7 @@ export function paramsOf({ scope, folder, platform, region, query, presentation,
 }
 
 /** The page of all the connections narrowed to one folder and to nothing else: where the home page's link to a folder goes. */
-export const folderParams = (folder: string): Readonly<Record<string, string>> => paramsOf({ scope: null, folder, platform: [], region: [] });
+export const folderParams = (folder: string): Readonly<Record<string, string>> => paramsOf({ scope: null, folder, platform: [], region: [], environment: [] });
 
 /** The page as a saved view opens it: the view's own parameters, read through the route's parser, and its id. */
 export const viewParams = ({ id, params }: { readonly id: string; readonly params: Readonly<Record<string, string>> }): Readonly<Record<string, string>> => paramsOf({ ...placeOf(params), view: id });

@@ -11,7 +11,7 @@ import { isObject } from '../../kinds/object';
 //   when a write is made; the items that are not entries are still carried). Edits are field-level, idempotent operations on the fresh document; only `changeIn` may `swap` (`store.ts`; `recent.v1` keeps this rule too). Data of different size
 //   or churn gets its own key.
 //
-// WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour; the environment will join them) in their OWN key, `identities.v1` (`identities.ts`, built: it keeps this rule): with 1,024 connections and modest tags and notes they measure 286 to
+// WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour and environment) in their OWN key, `identities.v1` (`identities.ts`, built: it keeps this rule): with 1,024 connections and modest tags and notes they measure 286 to
 // 514 KiB, which the cap of this document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns in `table.v1` (`table.ts`, built: the same), the import's
 // marker will be in `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
 //

@@ -1,7 +1,9 @@
 import { isObject } from '../../kinds/object';
 
+import { ENVIRONMENTS, isEnvironment } from './environments';
+
 // A folder's automatic rules, `rules: { mode: 'all', items: [{ field, op, value }] }` in `folders.v1`: a connection is in the folder when EVERY item holds (the one mode there is). An item reads a fact the page shows (never a label key or anything else a kubeconfig says) and is true,
-// false or NOT KNOWN: a fact that is missing or not read yet (the tags, until `identities.v1` is read) is proved by no item. UNAVAILABLE is whatever this build cannot read: an unknown `mode`, a `rules` that is not `{ mode, items }`, an item with an unknown field or operator, a value that
+// false or NOT KNOWN: a fact that is missing or not read yet (the tags and the environment, until `identities.v1` is read) is proved by no item. UNAVAILABLE is whatever this build cannot read: an unknown `mode`, a `rules` that is not `{ mode, items }`, an item with an unknown field or operator, a value that
 // is no text or is empty, or ANY key beyond `field`, `op` and `value`. It is carried as written, shown unavailable, never evaluated, and counts as not known: nothing unknown ever makes a folder match, and a readable item that is false still makes it false. Pure.
 
 type Test = (fact: string, value: string) => boolean;
@@ -19,15 +21,16 @@ const EVERY: readonly Op[] = ['equals', 'not-equals', 'contains', 'not-contains'
 
 type Fact = { readonly label: string; readonly ops: readonly Op[]; readonly values?: readonly string[] };
 
-export type RuleField = 'platform' | 'region' | 'name' | 'status' | 'tag';
+export type RuleField = 'platform' | 'region' | 'name' | 'status' | 'tag' | 'environment';
 
-/** The facts an item can read, in the sheet's words: where the connection runs, its name as the page shows it, whether it is connected (a closed choice) and the person's tags (a positive operator wants one tag to say it, a negative one wants no tag to). */
+/** The facts an item can read, in the sheet's words: where the connection runs, its name as the page shows it, whether it is connected (a closed choice), the person's tags (a positive operator wants one tag to say it, a negative one wants no tag to) and the environment they chose (a closed choice). */
 export const FIELDS: Readonly<Record<RuleField, Fact>> = {
   platform: { label: 'Platform', ops: EVERY },
   region: { label: 'Region', ops: EVERY },
   name: { label: 'Name', ops: EVERY },
   status: { label: 'Status', ops: ['equals', 'not-equals'], values: ['connected', 'not connected'] },
   tag: { label: 'Tag', ops: EVERY },
+  environment: { label: 'Environment', ops: ['equals', 'not-equals'], values: ENVIRONMENTS.map(({ id }) => id) },
 };
 
 export type Rule = { readonly field: RuleField; readonly op: Op; readonly value: string };
@@ -35,13 +38,14 @@ export type Rule = { readonly field: RuleField; readonly op: Op; readonly value:
 /** What a connection states of the facts an item reads: `undefined` is not known. */
 export type Facts = Readonly<Record<RuleField, readonly string[] | undefined>>;
 
-/** The facts of a row. `tags` is `undefined` until the person's tags have been read, and while they cannot be: no tag is known then. */
-export const factsOf = ({ platform, region, name, state, tags }: { readonly platform: string | undefined; readonly region: string | undefined; readonly name: string; readonly state: string; readonly tags: readonly string[] | undefined }): Facts => ({
+/** The facts of a row. `tags` is `undefined` until the person's tags have been read, and while they cannot be: no tag is known then. The environment is known only when it is one of the closed choices: none set, an id of a later build and a key not read are not known. */
+export const factsOf = ({ platform, region, name, state, tags, environment }: { readonly platform: string | undefined; readonly region: string | undefined; readonly name: string; readonly state: string; readonly tags: readonly string[] | undefined; readonly environment?: string | undefined }): Facts => ({
   platform: platform === undefined ? undefined : [platform],
   region: region === undefined ? undefined : [region],
   name: [name],
   status: [state === 'connected' ? 'connected' : 'not connected'],
   tag: tags,
+  environment: isEnvironment(environment) ? [environment] : undefined,
 });
 
 export const isField = (value: unknown): value is RuleField => typeof value === 'string' && Object.hasOwn(FIELDS, value);

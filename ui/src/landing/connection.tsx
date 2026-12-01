@@ -6,6 +6,7 @@ import type { CustomPageContextV1 } from '../contract/v1';
 import { CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, FAILED_WORDS, LANDING_PAGE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { allowedOf, primaryOf, rowsOf, standingOf, toneOf } from './model';
+import { environmentWord } from './organization/environments';
 import { FolderDialog } from './organization/FolderDialogs';
 import { FOLDERS_KEY, useFolders } from './organization/folders';
 import { IDENTITIES_KEY, sheetTitle, useIdentities } from './organization/identities';
@@ -16,7 +17,7 @@ import { useAnswered, useOrganization } from './organization/store';
 import { AnswerNotice, FactValue, OrganizationNotice } from './parts';
 
 // The settings of one connection (the mock's `renderConnection`, k8s-connections.js): the connection the route's `id` names, as the host lists it, in the mock's cards and words. Connection: what the kubeconfig states of the context, read-only. Organization: the rows of the
-// connection's menu as controls (the name and tags, whose editor is the menu's own sheet; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. Cluster: the facts the table shows. The header has the state,
+// connection's menu as controls (the name and tags, whose editor is the menu's own sheet and also sets the environment, which is said beside it; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. Cluster: the facts the table shows. The header has the state,
 // the verbs the menu has and the host asks for. What the mock draws here that is a setting OF the connection (namespaces, refresh, the kubeconfig, authentication) needs the host to keep values per connection, which it does not: none of it is drawn.
 
 /** What the kubeconfig states of the context, in the mock's words and order (the keys are `connection_labels.go`'s): a fact the connection does not state is left out, as the mock leaves it out. */
@@ -92,6 +93,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
             <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? 'How this connection is named in lists and search.' : row.tags.join(', ')}>
               <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
             </Field>
+            <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
             {foldering === undefined ? null : (
               <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
                 <Stack gap={12}>
