@@ -23,7 +23,7 @@ afterEach(cleanup);
 
 function Editor({ onClose, apply }: { readonly onClose: () => void; readonly apply?: Renaming['apply'] }) {
   const identities = useIdentities('kubernetes');
-  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North', rename: apply === undefined ? undefined : { was: 'north-source', apply } }} identities={identities} onClose={onClose} />;
+  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North', rename: apply === undefined ? undefined : { was: 'north-source', source: 'north', apply } }} identities={identities} onClose={onClose} />;
 }
 
 /** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). `apply` is the host's `rename`, where it can: the connection's name is `north-source` now. */

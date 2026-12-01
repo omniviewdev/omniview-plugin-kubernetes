@@ -104,6 +104,9 @@ type Identify = { readonly label: string; readonly edit: (row: ConnectionRow) =>
 /** Why the item of a connection waits: the mock's own words for a save that is under way. */
 const SAVING = 'Wait for the organization save to finish.';
 
+/** Why the quick view's item waits: a narrow window, where the host draws no region (`inspector.hasRoom`, LH7). */
+const NO_ROOM = 'The window is too narrow to show the quick view.';
+
 /** Why a folder's box of a connection cannot be changed by hand: a rule of the folder puts the connection in it. */
 const BY_RULE = 'Added by a rule';
 
@@ -132,7 +135,7 @@ function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, 
  * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): its quick view first (where the host has a place to draw it: `quick.ts`), what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
  * person's organization: the items are left out where it does not), the verbs on its connection, the page of its settings (where the host can open a page), its name, and removing it. An item the host would refuse says why.
  */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | 'run' | 'organize' | 'identify'> & { readonly windows: boolean; readonly quick: (() => void) | undefined; readonly settings: (() => void) | undefined }): readonly MenuItem[] {
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | 'run' | 'organize' | 'identify'> & { readonly windows: boolean; readonly quick: { readonly show: () => void; readonly unavailable: string | undefined } | undefined; readonly settings: (() => void) | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   const { organize, identify } = actions;
   const { folders } = organize;
@@ -143,7 +146,7 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | '
     ...(identify === undefined ? [] : [{ kind: 'action', id: 'tags', label: identify.label, icon: 'pencil', disabled: identify.unavailable(row), onSelect: () => { void identify.edit(row); } } satisfies MenuItem]),
   ];
   return [
-    ...(actions.quick === undefined ? [] : [{ kind: 'action', id: 'quick', label: 'Quick view', icon: 'panel-right-open', onSelect: actions.quick } satisfies MenuItem]),
+    ...(actions.quick === undefined ? [] : [{ kind: 'action', id: 'quick', label: 'Quick view', icon: 'panel-right-open', disabled: actions.quick.unavailable, onSelect: actions.quick.show } satisfies MenuItem]),
     { kind: 'action', id: 'open', label: row.state === 'connected' ? 'Open' : 'Connect and open', icon: 'boxes', disabled: allowed.open, onSelect: () => { actions.open(row); } },
     { kind: 'action', id: 'open-new', label: 'Open in new tab', icon: 'copy', disabled: allowed.open, onSelect: () => { actions.open(row, { newTab: true }); } },
     ...(actions.windows ? [{ kind: 'action', id: 'open-window', label: 'Open in new window', icon: 'external-link', disabled: allowed.open, onSelect: () => { actions.open(row, { newWindow: true }); } } satisfies MenuItem] : []),
@@ -236,8 +239,9 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       const sentence = await identities?.settle();
       if (sentence === undefined || rename !== undefined) {
         // The editor starts from the name the host says of the connection, not from the one this page made of it to tell two of one name apart. What was not read of the saved data is told in it (`unread`), and does not stop the name.
-        const was = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key)?.name ?? row.name;
-        setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, apply: (name) => rename(row.key, name) } });
+        const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
+        const was = known?.name ?? row.name;
+        setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, source: known?.sourceName, apply: (name) => rename(row.key, name) } });
       } else {
         setAnswer({ tone: 'error', title: `Couldn't edit the tags of ${row.name}.`, text: sentence });
       }
@@ -253,7 +257,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       return undefined;
     }
 
-    const own = itemsOf(row, { open, run, windows, quick: context.inspector === undefined ? undefined : () => { peek(row.key); }, settings: openPage === undefined ? undefined : () => { openPage({ page: CONNECTION_PAGE, params: { [CONNECTION_PARAM]: row.key } }); }, organize, identify });
+    const own = itemsOf(row, { open, run, windows, quick: context.inspector === undefined ? undefined : { show: () => { peek(row.key); }, unavailable: context.inspector.hasRoom?.() === false ? NO_ROOM : undefined }, settings: openPage === undefined ? undefined : () => { openPage({ page: CONNECTION_PAGE, params: { [CONNECTION_PARAM]: row.key } }); }, organize, identify });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));

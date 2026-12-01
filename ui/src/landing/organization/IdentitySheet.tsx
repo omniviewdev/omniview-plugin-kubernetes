@@ -16,8 +16,11 @@ import { edit, IDENTITY_LIMITS, sheetTitle, SWATCHES, withTag, type Color, type 
 /** What the environment's select offers: none, which clears it, and the closed choices. */
 const ENVIRONMENT_OPTIONS: readonly SelectOption[] = [{ value: '', label: 'None' }, ...ENVIRONMENTS.map(({ id, label }) => ({ value: id, label }))];
 
-/** How the sheet renames the connection where the host can (`ConnectionsHostV1.rename`): the name the host says of it now, and the call that gives it another (an empty name gives its original back). The answer is the host's own sentence when it refuses. */
-export type Renaming = { readonly was: string; readonly apply: (name: string) => Promise<ConnectionVerbResultV1> };
+/**
+ * How the sheet renames the connection where the host can (`ConnectionsHostV1.rename`): the name the host says of it now, and the call that gives it another (an empty name gives its original back). The answer is the host's own sentence when it refuses.
+ * `source` is the original name, present only while the connection is renamed (LH8): it is the field's placeholder (the connection's own name is the original otherwise), and Reset is offered only while it is present.
+ */
+export type Renaming = { readonly was: string; readonly source?: string | undefined; readonly apply: (name: string) => Promise<ConnectionVerbResultV1> };
 
 export type IdentitySheetProps = {
   /** The connection whose details are edited: its key, the name the page called it when the editor opened, where the host can rename it, how, and, when the host's saved data had not answered by then, why its tags cannot be edited. */
@@ -179,7 +182,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
                   // eslint-disable-next-line jsx-a11y-x/no-autofocus
                   autoFocus
                   value={named}
-                  placeholder="Original name"
+                  placeholder={rename.source ?? rename.was}
                   onValueChange={(text) => {
                     setRefused(undefined);
                     edited();
@@ -188,7 +191,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
                   onCommit={() => void save()}
                 />
               </Field>
-              {named === '' ? null : (
+              {named === '' || rename.source === undefined ? null : (
                 <Stack direction="row">
                   <Button
                     size="compact"

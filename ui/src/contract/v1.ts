@@ -218,12 +218,22 @@ export type { ShellAccent, ShellScopeFace } from './shell';
 // screen with something open (so the view is back after a tab switch, and again once a refused record is fixed), and sets its state from `onClose`. The functions in a record are the page's own: the host contains them (one that throws is said in the console and harms nothing) and holds them to the page that made them, as `setParams` is, so a call from a page that left the screen is refused and a record's
 // functions are called only while it is the one on screen. A contributor never has the member (decision A29): the page context is made in one place, `CustomContribution`, for the owner's Body. Not built: a quick view of a list row, a point for peers to add a section, and any saved open state.
 //
+// The quick view's room (LH7) is minor, on the terms of the quick view's own paragraph above: `inspector` gains ONE NEW optional member, `hasRoom()`, which answers whether the window is wide enough to draw the region NOW (1,024 px or more: below it the host draws nothing and calls `onClose` at once). It is a read, not a subscription: a page asks when it builds what it offers (a row's menu, a press) and hides its quick view item, or says why, when the answer is false.
+// (1) Nothing is removed, renamed or given another meaning. (2) Every bundle written before it is drawn as before. (3) A host that predates it leaves `hasRoom` absent, which a page that asks tests for (`inspector?.hasRoom?.() ?? true`): it is never drawn wrong, for `show` still draws nothing in a window that cannot hold the region.
+//
 // The rename verb (LH3b) is minor, on the terms of the open verbs (LH1): `ConnectionsHostV1` gains ONE NEW optional member, `rename`. Nothing that exists is removed, renamed or given another meaning (`ConnectionV1.name` is still what a person reads: the name a person gave the connection when one did), and every bundle written before it is admitted and drawn as before (`admit.test.ts` keeps one).
 // Rule (3) cannot be kept by the letter, as for `openPage`: a host that predates it leaves `rename` absent from the handle, which a plugin that offers a name field tests for (`typeof context.connections.rename === 'function'`) and hides the field when it is absent.
 // `rename(key, name)` is answered as every verb of the handle is, `{ ok: true }` or `{ ok: false, reason }` in a sentence and never a rejection. The host binds it to the plugin whose handle the page was given, so a page names a connection of its own plugin and of no other; like the other verbs it is not held to the page that made it. The name is the person's text and the host decides what it may be
 // (one line of at most 120 characters, with no tabs, line breaks or invisible formatting characters). It keeps it for the connection, across restarts, and says it wherever it says that connection, in every window and with no reload (the view's `name`, Home, the palette, the scope lane's picker, the face of every tab, the status bar's path and an overview's heading); what the source says of the connection
 // (data, labels, description) goes on following the source, and a started client stays started. An empty `name` gives the source's own name back. A refusal answers the host's own sentence ("A connection name is 120 characters at most.", "<plugin> is restarting; try again in a moment."), which the page shows as it is: it changes nothing and tells no window.
 // The answer comes once the window's list was read again, as long as that read takes; a read that fails leaves the view as it was and the answer is still ok. The host draws no dialog: the plugin draws its own field.
+//
+// The source's name (LH8) is minor, on the terms of the rename verb: `ConnectionV1` gains ONE NEW optional member, `sourceName`, the name the connection's source gave it, present only while a person's own name is `name`. (1) Nothing that exists is removed, renamed or given another meaning: `name` is still what a person reads. (2) Every bundle written before it is admitted and drawn as before.
+// (3) Rule (3) cannot be kept by the letter, as for `rename`: a host that predates it leaves `sourceName` absent, which a name field tests for. It is absent for a connection nobody named and once the name is given back (`rename(key, '')`), is cut as a name is (200 characters) and follows the source. The host tells it to the page of the connection's own plugin and to no other, and to no contributor, the MCP relay, the console or a log.
+//
+// The subject of a page (LH8) is minor, on the same terms: `CustomPageV1` gains ONE NEW optional member, `subject`, the name of the route parameter that holds the key of the one connection of THIS plugin that a page of scope `plugin` is about (a connection's settings, opened with `openPage({ page, params: { id: key } })`). (1) A page that declares none is described as it was. (2) Every bundle written before it is admitted and drawn as before.
+// (3) Admission refuses a `subject` that is not a non-empty string, by name; a host that predates it draws every tab of the page alike, as the page was. The host says the connection by its NAME (never the key) in the tab (the qualifier of tabs that read alike), the status bar's path and the palette's tab row, from its own live list: a rename changes them with no reload and no call of the page, a saved tab shows its last name until the list has the connection, and a route
+// that names no connection of this plugin says none. The name goes to the window's tabs and to no one else: not another plugin, a contributor, the console or a log.
 //
 // Everything a plugin may use at run time is the shared list (`../loader/specifiers.ts`): React, the kit and, with the curated runtime entry, the
 // data hooks. A contribution is plain data and functions; it never reaches into the shell's DOM and never imports the host.
@@ -387,6 +397,8 @@ export type ConnectionV1 = {
   readonly key: string;
   /** What a person reads. Never empty and never the key. */
   readonly name: string;
+  /** The name the connection's source gave it (LH8), present only while a person's own name (`rename`) is `name`: a name field offers it where it is empty and offers to give it back only when it is here. Absent for a connection nobody named, and once the name is given back. */
+  readonly sourceName?: string | undefined;
   /** The plugin's secondary text for it (the SDK connection's description: a region, a provider), one line as the host makes it: white space collapsed, at most 200 characters. Absent when the plugin gives none. */
   readonly description?: string | undefined;
   /** The labels the plugin's backend put on the connection (the SDK connection's `labels`), as it gave them: the ones whose value is text, in the order the host lists them, and `{}` when there are none. The same object while they do not change, so a page that reads them is not drawn again. The host reads none of them. */
@@ -494,9 +506,9 @@ export type CustomPageContextV1 = ContextV1 & {
   /**
    * The quick view of one thing the page shows (LH4c): `show(record)` draws it in the window's right region beside the page, `show(null)` drops it, and a new record replaces the old in place. Its admission, its lifecycle (what drops it, and that the host does not call `onClose` for that), its callbacks and its bounds are written once, in the paragraph at the head of this file and in `InspectRecordV1`. Call it from a
    * person's action or from `useEffect`, never while rendering. A page that keeps something open mirrors its own state, which brings the view back after the host dropped it with the page: `useEffect(() => { inspector?.show(open === undefined ? null : { ...recordOf(open), onClose: () => { setOpen(undefined); } }); }, [inspector, open]);` where `onClose` only means "the person closed it". A call is held to
-   * the page that made it, as `setParams` is. Absent on a host that predates it: a plugin tests for it.
+   * the page that made it, as `setParams` is. Absent on a host that predates it: a plugin tests for it. `hasRoom()` says, before anything is shown, whether the window can draw the region now (see the paragraph at the head of this file); absent on a host that predates it.
    */
-  readonly inspector?: { readonly show: (record: InspectRecordV1 | null) => void } | undefined;
+  readonly inspector?: { readonly show: (record: InspectRecordV1 | null) => void; readonly hasRoom?: (() => boolean) | undefined } | undefined;
   /**
    * What the page asks of the host to let other plugins add to the menus it registers itself (EX7b). `menu` is called INSIDE a menu's opening (the definition of a kit `useMenu`, or a `PageHeader`'s `extendMenu.items`) and nowhere else: not while the page renders and not in an effect. It takes the outlet
    * that the plugin's SDK builds for one of its own menu points (`menuOutlet(point, facts)`, the value a list's `rowOutlet` and a header's `headerMenuOutlet` hold), the key of what the menu is about (`scopeKey`: a card's or a row's key, at most 256 characters; the page's own for a menu of the page) and the
@@ -579,6 +591,8 @@ export type CustomPageV1 = {
   /** The tab's glyph, a name from the kit's registry. A name the host's kit does not have draws the host's own glyph, as a tab's glyph does. */
   readonly icon: IconName;
   readonly layout?: 'document' | 'pane' | undefined;
+  /** For a page of scope `plugin` (LH8, the paragraph at the head of this file): the name of the route parameter that holds the key of the one connection of THIS plugin the page is about. The host says that connection by its name in the page's tabs, so two tabs of the page differ, and follows a rename by itself. Ignored on a page of scope `connection`. */
+  readonly subject?: string | undefined;
   readonly Body: ComponentType<{ readonly context: CustomPageContextV1 }>;
 };
 

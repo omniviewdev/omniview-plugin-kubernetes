@@ -9,7 +9,7 @@ export const LANDING_PAGE = 'landing';
 /** The id of the page of all the connections: the home page links to it, and the sidebar's navigator opens it with the state filter and the facets it is given (`place.ts`). */
 export const CONNECTIONS_PAGE = 'connections';
 
-/** The id of the page of one connection's settings, the route parameter that holds the connection's key (the word `connection` is the host's own, for the connection a page is read in, and a page read in none is never given it) and what the tab says: one title, as the host takes one for a page, so the page's own header names the connection. */
+/** The id of the page of one connection's settings, the route parameter that holds the connection's key (the word `connection` is the host's own, for the connection a page is read in, and a page read in none is never given it) and what the tab says: one title, which the host qualifies with the connection's name (`subject`, `pages.ts`). */
 export const CONNECTION_PAGE = 'connection-settings';
 export const CONNECTION_PARAM = 'id';
 export const CONNECTION_TITLE = 'Connection settings';
