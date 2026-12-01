@@ -3,8 +3,10 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { ConnectionVerbResultV1 } from '../../contract/v1';
+
 import { IDENTITY_LIMITS, REFUSED, UNREADABLE, useIdentities } from './identities';
-import { IdentitySheet } from './IdentitySheet';
+import { IdentitySheet, type Renaming } from './IdentitySheet';
 import { SENTENCES } from './store';
 import { diskOf, settle, type Disk } from './testing';
 
@@ -19,20 +21,26 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
 
 afterEach(cleanup);
 
-function Editor({ onClose }: { readonly onClose: () => void }) {
+function Editor({ onClose, rename }: { readonly onClose: () => void; readonly rename?: Renaming }) {
   const identities = useIdentities('kubernetes');
-  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North' }} identities={identities} onClose={onClose} />;
+  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North', rename }} identities={identities} onClose={onClose} />;
 }
 
-/** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). */
-async function open(stored?: unknown, onClose: () => void = () => undefined): Promise<{ disk: Disk; window: PluginData }> {
+/** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). `rename` is how the page lets it rename the connection, where the host can. */
+async function open(stored?: unknown, onClose: () => void = () => undefined, rename?: Renaming): Promise<{ disk: Disk; window: PluginData }> {
   const disk = diskOf(stored);
   const window = disk.window();
   window.subscribe(() => undefined);
   await window.refresh();
   host.store = window;
-  render(<Editor onClose={onClose} />);
+  render(<Editor onClose={onClose} rename={rename} />);
   return { disk, window };
+}
+
+/** The host's `rename` as the page hands it to the sheet: the connection's name now is `north-source`, and every call is answered `ok` until a test says otherwise. */
+function renamer() {
+  const apply = vi.fn<Renaming['apply']>(() => Promise.resolve({ ok: true }));
+  return { apply, rename: { was: 'north-source', apply } satisfies Renaming };
 }
 
 /** Another window of the host writes `value` while the sheet is open. */
@@ -45,7 +53,8 @@ async function elsewhere(disk: Disk, value: unknown): Promise<void> {
   });
 }
 
-const sheet = () => screen.getByRole('dialog', { name: 'Tags and note' });
+const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and tags)$/ });
+const named = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
 const field = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Tags' });
 const note = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: /^Note/ });
 const save = () => within(sheet()).getByRole('button', { name: 'Save' });
@@ -239,7 +248,7 @@ describe('the sheet', () => {
   });
 
   it('keeps the draft but turns read-only when what is stored turns unreadable while it is open (another window or tool wrote a later version): it says so, every field says why it cannot change, Close is offered and Save is not, and nothing is written', async () => {
-    const { disk } = await open(STORED);
+    const { disk } = await open(STORED, undefined, renamer().rename);
     fireEvent.change(note(), { target: { value: 'my words' } });
     await act(async () => {
       disk.plant({ version: 2, entries: {} });
@@ -247,19 +256,134 @@ describe('the sheet', () => {
     });
     expect(within(sheet()).getByText(UNREADABLE.newer)).toBeInTheDocument();
     expect(note()).toHaveValue('my words');
-    for (const control of [field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
+    for (const control of [named(), field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
       expect(control).toHaveAttribute('aria-disabled', 'true');
     }
 
     // The kit's lane of a field says why, and is the description of its control.
-    for (const control of [field(), note()]) {
+    for (const control of [named(), field(), note()]) {
       expect(control).toHaveAccessibleDescription(expect.stringContaining('The saved tags and notes cannot be changed.'));
     }
     expect(within(sheet()).queryByRole('button', { name: 'Save' })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: /^Remove / })).toBeNull();
     expect(within(sheet()).queryByRole('button', { name: 'Use default color' })).toBeNull();
+    expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' })).toBeNull();
     expect(within(sheet()).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     expect(disk.stored()).toEqual({ version: 2, entries: {} });
     expect(disk.writes()).toBe(1);
+  });
+});
+
+describe('the name, where the host can rename the connection', () => {
+  it('is the first field, with the name the host says and the focus; Enter in it sends a changed name to the host as it was typed (no limit and no clean-up of the plugin\'s: the host decides what a name may be) and the sheet closes, and with nothing changed does nothing; with only the name changed nothing is written to the saved data', async () => {
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    const { disk } = await open(STORED, onClose, rename);
+    expect(sheet()).toHaveAccessibleName('Name and tags');
+    expect(named()).toHaveValue('north-source');
+    expect(named()).toHaveFocus();
+    expect(named()).not.toHaveAttribute('maxlength');
+    expect(save()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    expect(onClose).not.toHaveBeenCalled();
+    const TYPED = `  Production\u202eEU ${'x'.repeat(200)} `;
+    fireEvent.change(named(), { target: { value: TYPED } });
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledWith(TYPED);
+    expect(disk.writes()).toBe(0);
+  });
+
+  it('never sends the host a name that was not changed: saving only a note writes the note and asks the host nothing', async () => {
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    const { disk } = await open(STORED, onClose, rename);
+    fireEvent.change(note(), { target: { value: 'a new note' } });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).not.toHaveBeenCalled();
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments'], note: 'a new note', color: 'red' }, south: { tags: ['eu'] } } });
+  });
+
+  it('needs none of the saved data to rename: with the saved data out of reach, a changed name alone goes to the host and the sheet closes', async () => {
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    const { window } = await open(STORED, onClose, rename);
+    vi.spyOn(window, 'getSnapshot').mockReturnValue({ phase: 'error', value: undefined, revision: '' });
+    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledWith('Production EU');
+  });
+
+  it('keeps the sheet and everything typed when the host refuses the name, and says its sentence as it is on the field (invalid, described by it) and in an alert, writing nothing else; the next edit takes the message away, and the next try sends the name and then the note', async () => {
+    const SENTENCE = 'A connection name is 120 characters at most.';
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    apply.mockResolvedValueOnce({ ok: false, reason: SENTENCE });
+    const { disk } = await open(STORED, onClose, rename);
+    fireEvent.change(named(), { target: { value: 'x'.repeat(121) } });
+    fireEvent.change(note(), { target: { value: 'typed too' } });
+    fireEvent.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(SENTENCE);
+    expect(named()).toBeInvalid();
+    expect(named()).toHaveAccessibleDescription(expect.stringContaining(SENTENCE));
+    expect(named()).toHaveValue('x'.repeat(121));
+    expect(note()).toHaveValue('typed too');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(disk.writes()).toBe(0);
+
+    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(named()).toBeValid();
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenLastCalledWith('Production EU');
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments'], note: 'typed too', color: 'red' }, south: { tags: ['eu'] } } });
+  });
+
+  it('is busy while the host answers and does not ask twice: Save pressed again and Enter in the field are not answered, a request to close waits, and the answer closes the sheet once', async () => {
+    const gate = Promise.withResolvers<ConnectionVerbResultV1>();
+    const onClose = vi.fn<() => void>();
+    const apply = vi.fn<Renaming['apply']>(() => gate.promise);
+    await open(STORED, onClose, { was: 'north-source', apply });
+    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    fireEvent.click(save());
+    await settle();
+    expect(save()).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(save());
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    escape(sheet());
+    expect(screen.queryByRole('dialog', { name: 'Discard changes' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    gate.resolve({ ok: true });
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('has Reset to original name while the field has text: it empties the field, and Save then asks the host for the empty name, which gives the original back', async () => {
+    const onClose = vi.fn<() => void>();
+    const { apply, rename } = renamer();
+    await open(STORED, onClose, rename);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
+    expect(named()).toHaveValue('');
+    expect(named()).toHaveAttribute('placeholder', 'Original name');
+    expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' })).toBeNull();
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith('');
   });
 });

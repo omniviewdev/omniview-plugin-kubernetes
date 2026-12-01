@@ -94,10 +94,10 @@ type Params = Readonly<Record<string, string>>;
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it, and, as the window does, gives the SAME page the new route at once. `moveTo` is what the window does when the
  * tab moves by another way (an entry of the sidebar, Back or a link). `members` are what a host that has them gives a page besides: `extensions`
- * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection) and `settings` (the window's Settings on the plugin's page); a host that predates one gives none of it.
+ * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection) and `settings` (the window's Settings on the plugin's page); a host that predates one gives none of it. `renames` gives the handle `rename`, as a host that has it does.
  */
-function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'openPage' | 'settings'> = {}) {
-  const host = hostOf(view);
+function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'openPage' | 'settings'> = {}, renames = false) {
+  const host = hostOf(view, renames);
   const setParams = vi.fn<CustomPageContextV1['setParams']>((next) => {
     moveTo(next);
   });
@@ -1171,7 +1171,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     world.identities = disk.window();
     return disk;
   };
-  const sheet = () => screen.getByRole('dialog', { name: 'Tags and note' });
+  const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and tags)$/ });
   /** The tile of a connection's row: its fill, and the color of it. */
   const tileOf = (name: string) => {
     const row = rowsOf().find((candidate) => within(candidate).queryByRole('button', { name, exact: true }) !== null);
@@ -1194,6 +1194,8 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
     await choose('charlie', 'Edit tags…');
     expect(within(sheet()).getByText('charlie')).toBeInTheDocument();
+    expect(sheet()).toHaveAccessibleName('Tags and note');
+    expect(within(sheet()).queryByRole('textbox', { name: 'Display name' })).toBeNull();
     fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Tags' }), { target: { value: 'prod' } });
     fireEvent.keyDown(within(sheet()).getByRole('textbox', { name: 'Tags' }), { key: 'Enter' });
     fireEvent.click(within(sheet()).getByRole('radio', { name: 'Purple' }));
@@ -1320,7 +1322,33 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save, a search, a folder\'s page and the saved views', async () => {
+  it('has Edit name and tags… where the host can rename: the editor starts from the name the host says (not the one the page made to tell two of one name apart), sends the typed name to the host, and the page then says it in its row, its search (with no reason under it) and its order', async () => {
+    hostHolds();
+    const view = (first: string) => ready(connection('a', 'connected', { name: first, description: 'EKS · us-east-1' }), connection('b', 'disconnected', { name: 'prod', description: 'EKS · eu-west-1' }), connection('c', 'disconnected', { name: 'staging' }));
+    const { rename, set } = mount(ConnectionsList, view('prod'), {}, {}, true);
+    rename.mockImplementation((_key, name) => {
+      set(view(name));
+      return Promise.resolve({ ok: true });
+    });
+    await settle();
+    expect(names()).toEqual(['prod · EKS · eu-west-1', 'prod · EKS · us-east-1', 'staging']);
+
+    await choose('prod · EKS · us-east-1', 'Edit name and tags…');
+    const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
+    expect(field).toHaveValue('prod');
+    fireEvent.change(field, { target: { value: 'zulu production' } });
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(rename).toHaveBeenCalledOnce();
+    expect(rename).toHaveBeenCalledWith('a', 'zulu production');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(names()).toEqual(['prod', 'staging', 'zulu production']);
+    search('ZULU');
+    expect(names()).toEqual(['zulu production']);
+    expect(screen.queryByText(/^(Tag: |Note matches)/)).toBeNull();
+  });
+
+  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor (a name typed there goes to the host\'s rename and nowhere else), a save, a search, a folder\'s page and the saved views', async () => {
     const TAG = 'planted-tag-7f3a91';
     const NOTE = 'planted note c4d210 with words';
     const FOLDER = 'planted-folder-5be2c8';
@@ -1331,6 +1359,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const SEARCHED = 'searched-9c41de';
     const TYPED_VIEW = 'typed-view-61e0a8';
     const RENAMED_VIEW = 'renamed-view-d4f07b';
+    const NAMED = 'planted-name-b83e5d';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1347,17 +1376,24 @@ describe('the person\'s tags, notes and avatar colors', () => {
       const shelf = diskOf({ version: 1, views: [{ id: 'v9', name: PLANTED_VIEW, search: SEARCHED }] });
       world.views = shelf.window();
       const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
-      mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } });
+      const north = (over: Partial<ConnectionV1> = {}) => ready(connection('north', 'connected', over, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' }));
+      const { rename, set } = mount(ConnectionsList, north(), { folder: 'f1' }, { extensions: { menu } }, true);
+      rename.mockImplementation((_key, name) => {
+        set(north({ name }));
+        return Promise.resolve({ ok: true });
+      });
       await settle();
       search('planted-tag');
       expect(names()).toEqual(['north']);
-      await choose('north', 'Edit tags…');
+      await choose('north', 'Edit name and tags…');
       expect(within(sheet()).getByRole('textbox', { name: /^Note/ })).toHaveValue(NOTE);
       fireEvent.change(within(sheet()).getByRole('textbox', { name: /^Note/ }), { target: { value: `${NOTE} again` } });
+      fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: NAMED } });
       fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
       await settle();
-      openMenu('north');
+      openMenu(NAMED);
       expect(JSON.stringify(disk.stored())).toContain('again');
+      expect(rename).toHaveBeenCalledWith('north', NAMED);
       fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Folders' }));
       expect(screen.getByRole('menuitemcheckbox', { name: FOLDER })).toHaveAttribute('aria-checked', 'true');
       fireEvent.click(screen.getByRole('menuitemcheckbox', { name: FOLDER }));
@@ -1413,6 +1449,14 @@ describe('the person\'s tags, notes and avatar colors', () => {
       for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TYPED_VIEW, RENAMED_VIEW]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
+      }
+
+      // The name the person typed went to the host's `rename`. The page says it as the host now does, so the card's name (said to the person, never to a contributor's code) is it, and no fact, no document and no console line holds it.
+      expect(menu.mock.lastCall?.[3]).toBe(NAMED);
+      expect(JSON.stringify(menu.mock.calls.map(([asked, key, own]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id))]))).not.toContain(NAMED);
+      expect(logged.join('\n')).not.toContain(NAMED);
+      for (const kept of [disk, filed, shelf]) {
+        expect(JSON.stringify(kept.stored())).not.toContain(NAMED);
       }
 
       // The look at what is logged does see an object: a document logged whole would have been caught.
