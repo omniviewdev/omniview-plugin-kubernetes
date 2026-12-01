@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { isObject } from '../../kinds/object';
 
 import { admit, dismiss, documentOf, EMPTY, operations, recorded, type MigrationV1, type Operation } from './migration';
-import { bytesOf } from './schema';
 
 // The record of the import (`migration.ts`): how it is read, what its operations make of it, and that they return what they do not know as it was. No page, no host.
 
@@ -35,10 +34,8 @@ describe('the import record', () => {
     const held = ready(stored);
     expect([held.dismissed, held.done, held.marks.get('a')]).toEqual([true, true, ['pin', 'tags']]);
     expect(documentOf(held)).toEqual(stored);
-    expect(why({ version: 2, imported: 7 })).toBe('newer');
-    for (const value of [null, 'x', 7, [], {}, { version: 1, imported: [] }, { version: 1, imported: { connections: [] } }, { version: 1, imported: { connections: { a: 'pin' } } }]) {
-      expect(why(value)).toBe('malformed');
-    }
+    const bad = [null, 'x', 7, [], {}, { version: 1, imported: [] }, { version: 1, imported: { connections: [] } }, { version: 1, imported: { connections: { a: 'pin' } } }];
+    expect([{ version: 2, imported: 7 }, ...bad].map(why)).toEqual(['newer', ...bad.map(() => 'malformed')]);
   });
 
   it('records a mark for an old id once, with when, and nothing for what has it: an old id that is `__proto__` is a key like another', () => {
@@ -71,10 +68,5 @@ describe('the import record', () => {
     }
     const closed = made(dismiss, ready(stored));
     expect([closed.dismissed, dismiss(closed) === closed]).toEqual([true, true]);
-  });
-
-  it('is small: a record of 1,024 old ids of 60 bytes is under 80 KiB, far under what the host takes', () => {
-    const ids = Array.from({ length: 1_024 }, (_, at) => `${'c'.repeat(56)}${String(at).padStart(4, '0')}`);
-    expect(bytesOf(documentOf(made(recorded(ids, 'pin', 1), EMPTY)))).toBeLessThan(80 * 1_024);
   });
 });

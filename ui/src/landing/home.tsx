@@ -46,8 +46,8 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const opened = useRecent(plugin);
   const pins = organization?.pins;
   const details = identities?.known;
-  const importing = useImport(plugin);
   const [reviewing, setReviewing] = useState(false);
+  const importing = useImport(plugin, reviewing);
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []), [rows, pins]);
@@ -115,7 +115,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         <DeleteFolderDialog folders={filing} folder={organize.asked.folder} onLeave={stay} onClose={organize.stopAsking} />
       )}
       {organize.naming === undefined || saved === undefined ? null : <ViewDialog views={saved} ask={organize.naming} onLeave={stay} onClose={organize.stopNaming} />}
-      {importing !== undefined && reviewing ? <ImportSheet importing={importing} onClose={() => { setReviewing(false); }} /> : null}
+      {importing?.plan !== undefined && reviewing ? <ImportSheet importing={importing} plan={importing.plan} onClose={() => { setReviewing(false); }} /> : null}
     </Stack>
   );
 }

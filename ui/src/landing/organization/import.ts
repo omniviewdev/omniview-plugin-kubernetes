@@ -8,13 +8,13 @@ import { LIMITS, ORGANIZATION_KEY, pinAll } from './schema';
 import { useAnswered, useOrganization, useStored, type Organization } from './store';
 
 // The import of the previous version's pins (`docs/status/LK16-design-k8s.md`; the first kind, which the others append to). The previous version kept its pins under `cluster_favorites`: a list of text, each a kubeconfig CONTEXT NAME, in the order they were pinned. A context
-// name is never a key here (a key is `<slug>-<10 hex>`, `pkg/connid`): each is looked up, exactly, in the `data.context` of the plugin's own connections and is applied only when ONE connection has it. The previous key is only READ, as a snapshot (`useStored` gives
-// this file no way to write it); what is written is `organization.v1` and the record, and the record holds old ids and no name.
+// name is never a key here (a key is `<slug>-<10 hex>`, `pkg/connid`): each is looked up, exactly, in the `data.context` of the plugin's own connections and is applied only when ONE connection has it. The previous key is only READ: `useImport` keeps the snapshot of its
+// store and not the store, so this file has no way to write it; what is written is `organization.v1` and the record, and the record holds old ids and no name.
 
 /** The previous version's key of the pins. */
 export const LEGACY_PINS = 'cluster_favorites';
 const MARK = 'pin';
-const KEYS = [ORGANIZATION_KEY, MIGRATION_KEY, LEGACY_PINS];
+const KEYS = [ORGANIZATION_KEY, MIGRATION_KEY];
 
 /** The old key's value as a list of old ids, each once, in order. What is not stored, not JSON (the store then holds no value), or not a list of text holds none: nothing to import, never an error. */
 export const legacyIds = (value: unknown): readonly string[] => (Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id !== ''))] : []);
@@ -76,29 +76,31 @@ export async function run(organization: Pick<Organization, 'change'>, record: Pl
 }
 
 export type Importing = {
-  readonly plan: Plan;
+  /** What an import would do now: not known while the previous key or the list of connections has not been read. */
+  readonly plan: Plan | undefined;
   readonly record: MigrationV1;
-  /** The record's store: what "Not now" is remembered by until the page is loaded again. */
-  readonly store: PluginData;
   readonly dismiss: () => Promise<string | undefined>;
-  readonly run: () => Promise<string | undefined>;
+  readonly run: (plan: Plan) => Promise<string | undefined>;
 };
 
-/** The import as a page has it, once the host has answered the pins, the record and the previous key and the plugin's connections are listed. Nothing where the host keeps no saved data, and where the pins or the record cannot be read (a later version, another shape, a read that failed): nothing would be written. */
-export function useImport(plugin: string): Importing | undefined {
+/** The import as a page has it, where its header item is to be offered (the previous key holds ids, or the person decided, or an import was done) and the pins and the record have answered and can be written (not a later version, another shape, or a read that failed). */
+export function useImport(plugin: string, reviewing: boolean): Importing | undefined {
   const { connections } = useConnections({ plugin });
   const organization = useOrganization(plugin);
-  const { store: older, snapshot: old } = useStored(plugin, LEGACY_PINS);
   const { store, snapshot } = useStored(plugin, MIGRATION_KEY);
   const answered = useAnswered(plugin, KEYS);
-  const listed = connections.data;
   const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
+  const record = admitted.kind === 'ready' ? admitted.document : undefined;
+  const undecided = answered && record !== undefined && !record.dismissed && !record.done;
+  // The previous key is read until the person has decided, and while the sheet is open: a decision leaves it unread (a later kind's key may be large) and the plan unknown. Nor is a plan made over connections not listed yet: an empty list would say every id is gone.
+  const { snapshot: old } = useStored(plugin, LEGACY_PINS, reviewing || undecided);
+  const listed = connections.data;
   return useMemo(() => {
-    if (older === undefined || store === undefined || organization === undefined || organization.sentence !== undefined || snapshot.phase === 'error' || !answered || listed === undefined || admitted.kind !== 'ready') {
+    if (store === undefined || organization === undefined || organization.sentence !== undefined || snapshot.phase === 'error' || !answered || record === undefined) {
       return undefined;
     }
 
-    const plan = planOf(legacyIds(old.value), listed, organization.pins, admitted.document);
-    return { plan, record: admitted.document, store, dismiss: () => changeRecord(store, dismiss), run: () => run(organization, store, plan) };
-  }, [older, store, organization, snapshot.phase, answered, listed, admitted, old.value]);
+    const plan = listed === undefined || old.phase === 'loading' ? undefined : planOf(legacyIds(old.value), listed, organization.pins, record);
+    return record.dismissed || record.done || (plan?.read ?? 0) > 0 ? { plan, record, dismiss: () => changeRecord(store, dismiss), run: (made: Plan) => run(organization, store, made) } : undefined;
+  }, [store, organization, snapshot.phase, answered, record, listed, old]);
 }
