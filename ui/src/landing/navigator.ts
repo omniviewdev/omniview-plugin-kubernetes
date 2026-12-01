@@ -4,11 +4,12 @@ import { CONNECTIONS_PAGE, LANDING_PAGE, PLUGIN_TITLE } from './entry';
 import { hueOf } from './hue';
 import { scopeCounts, type ConnectionRow, type Scope } from './model';
 import type { Folder } from './organization/folders';
+import type { View } from './organization/views';
 import { paramsOf, placeOf } from './place';
 
 // What the plugin's sidebar is while one of the landing's two pages is on screen (the mock's `sidebar`, k8s-connections.js): the way back to the plugin's home, the state filters of the page of all the connections with
 // how many connections each holds (the mock's order: All connections, Recent, Pinned, Connected, Needs attention), and the connections themselves, each a leaf that opens that connection. The window draws no sidebar for a page that is read in no connection but the one the plugin's hook answers
-// for it, so this is all there is; the saved views of the mock are not here, because they are not built.
+// for it, so this is all there is.
 
 /** The ids of the entries. A leaf that opens a page with parameters has an id that is no page's key (a host that predates the members would else open that page without them). */
 const ALL = 'connections-all';
@@ -17,6 +18,7 @@ const ATTENTION = 'connections-attention';
 const RECENT = 'connections-recent';
 const PINNED = 'connections-pinned';
 const FOLDERS = 'connections-folders';
+const VIEWS = 'connections-views';
 const LIST = 'connection-list';
 
 /** The state of a connection says it needs a look when the host gives it the role of a warning or an error: the badge says it in the host's word, and never by its colour alone. */
@@ -39,10 +41,11 @@ function leafOf(row: ConnectionRow): SidebarNodeV1 {
  * the parameter that says it (`place.ts`) and the values of the facets the page has now, so that choosing one keeps the facets, and the entry that is selected is the one whose parameters are the page's: with a facet chosen it is still the
  * entry of the state, and never the plain entry of the page. The counts are of every connection, whatever the facets and the search leave, as the strip's are, and they are held (`null`) until the host has read the connections and not said
  * when it could not, so that no count is a zero that was not counted. Recent and Pinned have an entry only while they hold a connection (the mock's), or while the page is at them, so that the entry of where the page is always exists. The
- * group of the connections starts open.
+ * group of the connections starts open. The Saved views group has an entry for each view, which opens the page at the view's own parameters and its id (`view`), so the entry that is the page on screen is the view applied and not changed; the entries of the states and
+ * of the folders leave the view and keep what else the page has.
  */
-export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<string, string>>, rows: readonly ConnectionRow[], folders: readonly Folder[] = []): readonly SidebarNodeV1[] {
-  const here = placeOf(params);
+export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<string, string>>, rows: readonly ConnectionRow[], folders: readonly Folder[] = [], views: readonly View[] = []): readonly SidebarNodeV1[] {
+  const here = { ...placeOf(params), view: undefined };
   const counted = view.loaded && (!view.failed || rows.length > 0);
   const counts = scopeCounts(rows);
   const count = (n: number): number | null => (counted ? n : null);
@@ -50,6 +53,7 @@ export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<str
   const personal = (scope: 'recent' | 'pinned', node: Pick<SidebarNodeV1, 'id' | 'label' | 'icon'>): readonly SidebarNodeV1[] =>
     counts[scope] > 0 || here.scope === scope ? [{ ...node, count: count(counts[scope]), ...opening(scope) }] : [];
   const filed = folders.map((folder): SidebarNodeV1 => ({ id: `connections-folder-${folder.id}`, label: folder.name, icon: folder.icon ?? 'folder', tone: folder.color, count: count(rows.filter((row) => row.folders.includes(folder.id)).length), page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope: null, folder: folder.id }) }));
+  const saved = views.map((entry): SidebarNodeV1 => ({ id: `connections-view-${entry.id}`, label: entry.name, icon: 'bookmark', page: CONNECTIONS_PAGE, params: paramsOf({ ...placeOf(entry.params), view: entry.id }) }));
 
   return [
     { id: LANDING_PAGE, label: PLUGIN_TITLE, icon: 'boxes' },
@@ -59,6 +63,7 @@ export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<str
     { id: CONNECTED, label: 'Connected', icon: 'plug', count: count(counts.connected), ...opening('connected') },
     { id: ATTENTION, label: 'Needs attention', icon: 'triangle-alert', count: count(counts.attention), ...opening('attention') },
     ...(filed.length === 0 ? [] : [{ id: FOLDERS, label: 'Folders', icon: 'folder' as const, expanded: true, children: filed }]),
+    ...(saved.length === 0 ? [] : [{ id: VIEWS, label: 'Saved views', icon: 'bookmark' as const, expanded: true, children: saved }]),
     ...(rows.length === 0 ? [] : [{ id: LIST, label: 'Connections', icon: 'server' as const, count: rows.length, expanded: true, children: rows.map(leafOf) }]),
   ];
 }

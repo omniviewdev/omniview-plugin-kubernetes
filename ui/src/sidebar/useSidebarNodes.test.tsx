@@ -18,18 +18,18 @@ import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
 // skeleton stays) while it does not know which connection it is for. The reads themselves, what they cost and what they say are `useSidebarCounts.test.tsx`'s; here is what the host is handed.
-const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined, identities: undefined as runtime.PluginData | undefined, folders: undefined as runtime.PluginData | undefined }));
+const saved = vi.hoisted(() => ({ data: undefined as runtime.PluginData | undefined, recent: undefined as runtime.PluginData | undefined, identities: undefined as runtime.PluginData | undefined, folders: undefined as runtime.PluginData | undefined, views: undefined as runtime.PluginData | undefined }));
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('./testing');
   return {
     ...actual,
     ...fakes,
-    // The saved data the landing's navigator reads (`organization.v1`, `folders.v1`, `recent.v1` and `identities.v1`): none is a host that predates `pluginData`.
+    // The saved data the landing's navigator reads (`organization.v1`, `folders.v1`, `views.v1`, `recent.v1` and `identities.v1`): none is a host that predates `pluginData`.
     get pluginData() {
-      return saved.data === undefined && saved.recent === undefined && saved.identities === undefined && saved.folders === undefined
+      return saved.data === undefined && saved.recent === undefined && saved.identities === undefined && saved.folders === undefined && saved.views === undefined
         ? undefined
-        : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : key === 'folders.v1' ? saved.folders : saved.data);
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : key === 'folders.v1' ? saved.folders : key === 'views.v1' ? saved.views : saved.data);
     },
   };
 });
@@ -62,6 +62,7 @@ beforeEach(() => {
   saved.recent = undefined;
   saved.identities = undefined;
   saved.folders = undefined;
+  saved.views = undefined;
 });
 
 afterEach(() => {
@@ -431,6 +432,28 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
   });
 
+  it('has a Saved views group after the Folders, an entry in it for each view this build reads, which opens the page at the view\'s own parameters (the ones this build reads of them) and its id, so that the entry that is the page on screen is the view applied; the entries of the states and of the folders leave the view and keep the rest of the page', async () => {
+    const host = hostOf(viewOf(...MIX));
+    saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: [] }] }).window();
+    const mine = { state: 'attention', folder: 'f1', search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending' };
+    saved.views = diskOf({ version: 1, views: [{ id: 'v1', name: 'EKS attention', ...mine, later: 'x' }, 'broken', { id: 'v2', name: 'Plain', state: 'bogus', presentation: 'debug', sort: 'bogus' }] }).window();
+    const { result, rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const group = () => result.current?.find((node) => node.id === 'connections-views');
+    expect(result.current?.map((node) => node.id).slice(-3)).toEqual(['connections-folders', 'connections-views', 'connection-list']);
+    expect(group()).toMatchObject({ label: 'Saved views', icon: 'bookmark', expanded: true });
+    expect(group()?.children?.map((leaf) => [leaf.label, leaf.page, leaf.params])).toEqual([['EKS attention', 'connections', { ...mine, view: 'v1' }], ['Plain', 'connections', { view: 'v2' }]]);
+
+    // At the view applied its entry has the route's very parameters, and the entries of the states and of the folders leave the view and keep what else the page has.
+    rerender(context([], undefined, 'kubernetes', 'connections', { ...mine, view: 'v1' }, host.connections));
+    expect(group()?.children?.[0]?.params).toEqual({ ...mine, view: 'v1' });
+    const rest = { folder: undefined, search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending' };
+    expect(result.current?.slice(1, 4).map((node) => node.params)).toEqual([{ ...rest }, { ...rest, state: 'connected' }, { ...rest, state: 'attention' }]);
+    expect(result.current?.find((node) => node.id === 'connections-folders')?.children?.[0]?.params).toEqual({ search: 'prod', platform: 'EKS', presentation: 'cards', sort: 'status:descending', folder: 'f1' });
+  });
+
   it('counts in a folder the connections its rules say as well as the ones put there by hand: one whose platform is not known is counted by no rule, a negative one too', async () => {
     const host = hostOf(viewOf(connectionOf('alpha', 'connected', { labels: { 'kubernetes.platform': 'eks' } }), connectionOf('beta', 'disconnected', { labels: { 'kubernetes.platform': 'gke' } }), connectionOf('gamma', 'disconnected')));
     saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['gamma'], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }, { id: 'f2', name: 'Not GKE', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] } }] }).window();
@@ -467,28 +490,30 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(model.rowsOf).not.toHaveBeenCalled();
   });
 
-  it('reads what the person pinned, filed, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
+  it('reads what the person pinned, filed, saved as a view, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {
     const organization = diskOf({ version: 1, pins: ['alpha'] }).window();
     const recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: 5 }] }).window();
     const identities = diskOf({ version: 1, entries: { alpha: { color: 'red' } } }).window();
     const folders = diskOf({ version: 1, folders: [] }).window();
-    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe'), vi.spyOn(identities, 'subscribe'), vi.spyOn(folders, 'subscribe')];
+    const views = diskOf({ version: 1, views: [] }).window();
+    const subscribed = [vi.spyOn(organization, 'subscribe'), vi.spyOn(recent, 'subscribe'), vi.spyOn(identities, 'subscribe'), vi.spyOn(folders, 'subscribe'), vi.spyOn(views, 'subscribe')];
     saved.data = organization;
     saved.recent = recent;
     saved.identities = identities;
     saved.folders = folders;
+    saved.views = views;
 
     const { rerender } = mount(context(['workloads']));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0, 0]);
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
 
     rerender(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1, 1]);
+    expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
   });
 
   it('draws a connection\'s row in the color the person gave its avatar (the tone the tile has on the pages), and in the hue of its name where they gave none or gave one this build does not know', async () => {
