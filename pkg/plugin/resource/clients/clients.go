@@ -150,6 +150,14 @@ func (l *InformerLease) Close() error {
 	return l.err
 }
 
+// InformerSynced reports whether a source of every object of the resource in the namespace is open and has synced: a reader may rely on it without asking the API server whether it can list.
+func (cs *ClientSet) InformerSynced(namespace string, gvr schema.GroupVersionResource) bool {
+	cs.informersMu.Lock()
+	source := cs.informers[informerKey{namespace: namespace, resource: gvr}]
+	cs.informersMu.Unlock()
+	return source != nil && !source.retiring && source.informer.HasSynced()
+}
+
 // InformerShutdown closes when connection teardown starts. Consumers must still
 // close their own leases; shutdown also stops sources whose consumers are late.
 func (cs *ClientSet) InformerShutdown() <-chan struct{} {

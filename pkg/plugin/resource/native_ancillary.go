@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.opentelemetry.io/otel"
@@ -22,8 +23,27 @@ import (
 // namespacesGVR is the collection the namespace scope dimension lists. A list of Namespaces holds the same source of it, so the watch shares that one.
 var namespacesGVR = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 
-// scopeWatchSyncTimeout bounds the wait for the first list of the namespaces; the same bound a source gives its informers.
-const scopeWatchSyncTimeout = 30 * time.Second
+var (
+	// scopeWatchSyncTimeout bounds the wait for the first list of the namespaces; the same bound a source gives its informers.
+	scopeWatchSyncTimeout = 30 * time.Second
+	// acquireScopeHealth subscribes the watch to the probe of its connection; a test replaces it.
+	acquireScopeHealth = resourcers.AcquireInformerHealth
+)
+
+var _ resourcev2.ScopeValuesWatcher = (*kubernetesProvider)(nil)
+
+// scopeValuesHandler tells of the changes of the set of namespace names: one that appears and one that goes. The namespaces the source holds when the handler joins are told of as
+// initial, and the one signal after the sync stands for them; an update never changes the set of names.
+func scopeValuesHandler(changed func()) cache.ResourceEventHandler {
+	return cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(_ any, isInitial bool) {
+			if !isInitial {
+				changed()
+			}
+		},
+		DeleteFunc: func(any) { changed() },
+	}
+}
 
 func (p *kubernetesProvider) ScopeValues(ctx context.Context, route resourcev2.AccessRoute, dimension string) (values []string, err error) {
 	if dimension != "namespace" {
@@ -36,14 +56,14 @@ func (p *kubernetesProvider) ScopeValues(ctx context.Context, route resourcev2.A
 	return values, err
 }
 
-// WatchScopeValues tells the host to read the namespaces again whenever one is created or deleted. An update never changes the set of names, so it is not watched.
-// The source of the namespaces is the one a list of them holds when it is open, and the watch closes only its own interest in it.
+// WatchScopeValues tells the host to read the namespaces again whenever one is created or deleted.
+// The source of the namespaces is the one a list of them holds when it is open, and the watch closes only its own interest in it. It ends, and releases the source, when the
+// connection is torn down or its API server is found unreachable; the host opens it again.
 func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourcev2.AccessRoute, dimension string, changed func()) error {
 	if dimension != "namespace" {
 		return resourcev2.NewError("UNSUPPORTED", "Kubernetes does not declare this scope dimension")
 	}
 	return p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
-		parent := ctx
 		lifetime := client.InformerShutdown()
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -54,45 +74,47 @@ func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourc
 				cancel()
 			}
 		}()
-		// The connection being torn down ends the watch with no error, as a host that is told to open it again finds; only the caller's own cancellation is an error.
-		ended := func() error { return parent.Err() }
-		lease, err := client.AcquireInformer(ctx, "", namespacesGVR, cache.ResourceEventHandlerDetailedFuncs{
-			// The objects the source holds when the handler joins are told of as initial; the one signal after the sync stands for all of them.
-			AddFunc: func(_ any, isInitial bool) {
-				if !isInitial {
-					changed()
-				}
-			},
-			DeleteFunc: func(any) { changed() },
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return ended()
-			}
-			return err
-		}
-		defer lease.Close()
-		if !lease.Informer.HasSynced() {
-			// The reflector retries a refused list for ever and says nothing; the list the source makes is asked once more, so that a refusal ends the watch classified as ScopeValues does.
-			// A source that is already synced has proved it can list, and no list is made for it.
+		// An informer that cannot list is retried by its reflector for ever and says nothing, so the list is asked once first, and a refusal ends the watch classified as ScopeValues does.
+		// A source that has synced has proved it can list; a source that retires between this check and the acquire is a new informer, and a refusal then ends in the sync timeout.
+		if !client.InformerSynced("", namespacesGVR) {
 			if _, err := client.DynamicClient.Resource(namespacesGVR).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
 				if ctx.Err() != nil {
-					return ended()
+					return nil
 				}
 				return fmt.Errorf("failed to list namespaces: %w", err)
 			}
 		}
+		lease, err := client.AcquireInformer(ctx, "", namespacesGVR, scopeValuesHandler(changed))
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		defer lease.Close()
 		syncCtx, stopSync := context.WithTimeout(ctx, scopeWatchSyncTimeout)
 		defer stopSync()
 		if !cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced) {
 			if ctx.Err() != nil {
-				return ended()
+				return nil
 			}
 			return resourcev2.NewError("UNAVAILABLE", "informer cache sync timed out")
 		}
+		unhealthy, releaseHealth, err := acquireScopeHealth(ctx, client, lease.Informer)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		defer releaseHealth()
 		changed()
-		<-ctx.Done()
-		return ended()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-unhealthy:
+			return resourcev2.NewError("UNAVAILABLE", "Kubernetes API is unreachable")
+		}
 	})
 }
 
