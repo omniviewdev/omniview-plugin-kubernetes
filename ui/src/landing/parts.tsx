@@ -3,7 +3,7 @@ import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
 
 import { usePublishRead } from '../extensions/reads';
 
-import { platformOf, regionOf, versionOf } from './facts';
+import { statedOf, versionOf, type Shown } from './facts';
 import type { Answer } from './hooks';
 import styles from './landing.module.css';
 import { allowedOf, lineOf, primaryOf, standingOf, type ConnectionRow } from './model';
@@ -104,16 +104,8 @@ export function AnswerNotice({ answer, onDismiss }: { readonly answer: Answer; r
   );
 }
 
-const READERS = { version: versionOf, platform: platformOf, region: regionOf } as const;
-
-/**
- * One fact of a connection (`facts.ts`): what the cluster publishes of it, which this reads through `useConnectionMetadata` (a read that never connects) for every connection whether or not it is connected: the host
- * keeps the last known value of a fact, so a connection that is not connected still says what it said last, drawn muted and told as last known. Else what the configuration says. What is not known is the kit's dash,
- * with what it is and why in its tip; what is on its way is left empty.
- */
-export function FactValue({ plugin, row, fact }: { readonly plugin: string; readonly row: ConnectionRow; readonly fact: keyof typeof READERS }) {
-  const read = useConnectionMetadata({ pluginID: plugin, connectionID: row.key });
-  const shown = READERS[fact](row, read);
+/** A fact as the cell draws it: the kit's dash for what is not known, with what it is and why in its tip; empty for what is on its way; the last known value muted. */
+function Told({ shown }: { readonly shown: Shown }) {
   switch (shown.kind) {
     case 'text':
       if (shown.last === true) {
@@ -130,4 +122,14 @@ export function FactValue({ plugin, row, fact }: { readonly plugin: string; read
     case 'waiting':
       return null;
   }
+}
+
+/** The version, the one fact only the cluster says: read through `useConnectionMetadata` (a read that never connects) for every connection whether or not it is connected, the host keeping the last known value. */
+function Version({ plugin, row }: { readonly plugin: string; readonly row: ConnectionRow }) {
+  return <Told shown={versionOf(row, useConnectionMetadata({ pluginID: plugin, connectionID: row.key }))} />;
+}
+
+/** One fact of a connection (`facts.ts`): the version is the cluster's, the platform and the region are the row's. */
+export function FactValue({ plugin, row, fact }: { readonly plugin: string; readonly row: ConnectionRow; readonly fact: 'version' | 'platform' | 'region' }) {
+  return fact === 'version' ? <Version plugin={plugin} row={row} /> : <Told shown={statedOf(row, fact)} />;
 }

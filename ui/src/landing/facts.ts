@@ -1,15 +1,14 @@
 import type { ConnectionStateV1, ConnectionV1 } from '../contract/v1';
 import { versionText } from '../kinds/fields';
-import { KEYS, distributionWords, platformWords, readFact, type Fact, type MetadataRead } from '../overview/facts';
+import { KEYS, platformWords, readFact, type Fact, type MetadataRead } from '../overview/facts';
 
-// The facts a connection's row and card say of the cluster: which platform it runs on, in which region, and which Kubernetes it is. Each comes from something the plugin already has, and from nothing else: no
-// connection is opened to read one (the host's seam says a page is never left to start one), and a fact that is not known is said as not known, never as a guess.
+// The facts a connection's row and card say of the cluster: which platform it runs on, in which region, and which Kubernetes it is. No connection is opened to read one (the host's seam says a page is never left to start one), and
+// a fact that is not known is said as not known, never as a guess.
 //
-//   - FROM THE CONFIGURATION, which is there without connecting: the labels the backend gives every connection it discovers (`pkg/plugin/resource/connection_labels.go`), which the host's list carries on each
-//     connection (`ConnectionV1.labels`): the cloud the credentials are for (`kubernetes.platform`: `eks`, `gke`, `aks`, `kind`, ..., set only when the kubeconfig says it for sure) and the region it names (`cloud.region`).
-//   - FROM THE CLUSTER: what the backend publishes about a connection through `useConnectionMetadata`, which reads and never connects (`pkg/plugin/resource/connection_metadata.go` lists the keys: the server's version,
-//     the distribution it is, the region of the cloud it is in). It is read for every connection, because the host keeps the last known value of each fact for a connection that is not connected: a fact is current
-//     while the connection is connected and last known after, and a last known value is drawn muted, as what it was and not as what it is, in place of a dash.
+//   - THE PLATFORM AND THE REGION come from the labels the backend gives every connection it discovers (`pkg/plugin/resource/connection_labels.go`), which the host's list carries on each connection (`ConnectionV1.labels`):
+//     the cloud the credentials are for (`kubernetes.platform`: `eks`, `gke`, `aks`, `kind`, ...) and the region it names (`cloud.region`). The cluster's own report of them is the Overview's, not the landing's.
+//   - THE VERSION is what the backend publishes through `useConnectionMetadata`, which reads and never connects. It is read for each row that draws it, because the host keeps the last known value of a fact for a connection
+//     that is not connected: a fact is current while the connection is connected and last known after, and a last known value is drawn muted, as what it was and not as what it is, in place of a dash.
 //
 // What the plugin does not have for a connection, and so does not say: how many Nodes it has (a count of the Nodes is a read of the cluster for each connection, not a fact the backend publishes), and which
 // environment it is (production, staging: nothing in the configuration or the cluster says it).
@@ -26,8 +25,10 @@ export type ConfigFacts = {
 };
 
 /**
- * The platform and the region a connection's labels state; each is undefined when the labels do not state it. The backend sets `kubernetes.platform` only when the kubeconfig says where the cluster runs for sure (a
- * credential command of a cloud, a cloud's address or naming format, a local cluster's documented names): a sign-in command alone is not a place the cluster runs. The words are the Overview's.
+ * THE ONE RULE for the platform and the region of a connection, read by every surface (the table, the cards, Home, the quick view, the settings page, the facets, the folders' rules, the search tokens, the sort and the sidebar):
+ * what its labels state, else not known. The sidebar, the folders and the saved views are made from the host's list alone, for every connection at once and without a read of any (`useSidebarNodes`), so a cluster's own
+ * report (a hook for each connection) cannot reach all of them; a value only some surfaces have would be two values for one connection. The backend sets `kubernetes.platform` only when the kubeconfig says where the cluster
+ * runs for sure (a credential command of a cloud, a cloud's address or naming format, a local cluster's documented names): a sign-in command alone is not a place the cluster runs. The words are the Overview's.
  */
 export function configFacts({ labels }: Pick<ConnectionV1, 'labels'>): ConfigFacts {
   const platform = text(labels[KEYS.platform]);
@@ -63,18 +64,6 @@ const lastKnown = (shown: string, tip: string | undefined): Shown => ({ kind: 't
 /** The text of a fact that has a value to say: the current one or the last known one. Anything else says no text. */
 const valueOf = (fact: Fact): string | undefined => (fact.state === 'current' || fact.state === 'stale' ? text(fact.value) : undefined);
 
-/** A fact as a cell draws it, in the given words: plain while it is current, muted and told as last known when it is the last known value of one that is not. Nothing when the fact has no text. */
-function said(fact: Fact, words: (text: string) => string): Shown | undefined {
-  const value = valueOf(fact);
-  if (value === undefined) {
-    return undefined;
-  }
-
-  return fact.state === 'stale' ? lastKnown(words(value), undefined) : { kind: 'text', text: words(value) };
-}
-
-const asIs = (value: string): string => value;
-
 /** The Kubernetes version of a connection: the server's, as the backend last read it. It is the Overview's words for it (`v1.31.4`, the whole version for the tip). */
 export function versionOf(row: FactsOf, read: MetadataRead): Shown {
   const name = 'Kubernetes version';
@@ -98,40 +87,10 @@ export function versionOf(row: FactsOf, read: MetadataRead): Shown {
 }
 
 /**
- * The platform of a connection. The distribution the cluster confirms, current or last known, comes before what the configuration only guesses; then the platform the cluster says it runs on while it is current (the
- * backend's reading of the configuration, the address of the server and the version), then the kubeconfig's labels, and last, in place of a dash, the platform the cluster last said.
+ * The platform or the region of a row, as every surface says it: the row's own (`rowsOf`), which is what the labels state, or not known. The cell, the card, the quick view, the facets, the folder rules, the search and the sort
+ * read the same value, which no cluster's report changes: a connection never says `kind` in one place and `EKS` in another.
  */
-export function platformOf(row: FactsOf, read: MetadataRead): Shown {
-  const distribution = readFact(read, KEYS.distribution);
-  const platform = readFact(read, KEYS.platform);
-  const confirmed = said(distribution, distributionWords);
-  if (confirmed !== undefined) {
-    return confirmed;
-  }
-
-  const observed = platform.state === 'current' ? said(platform, platformWords) : undefined;
-  if (observed !== undefined) {
-    return observed;
-  }
-
-  if (row.platform !== undefined) {
-    return { kind: 'text', text: row.platform };
-  }
-
-  return said(platform, platformWords) ?? (distribution.state === 'loading' ? WAITING : missing('Platform', row.state === 'connected' ? 'The cluster does not say which platform it runs on.' : 'Connect to see the platform.'));
-}
-
-/** The region of a connection: what the cluster says it is in while it is current, else what the configuration says, and last, in place of a dash, the region the cluster last said. */
-export function regionOf(row: FactsOf, read: MetadataRead): Shown {
-  const fact = readFact(read, REGION_KEY);
-  const observed = fact.state === 'current' ? said(fact, asIs) : undefined;
-  if (observed !== undefined) {
-    return observed;
-  }
-
-  if (row.region !== undefined) {
-    return { kind: 'text', text: row.region };
-  }
-
-  return said(fact, asIs) ?? (fact.state === 'loading' ? WAITING : missing('Region', 'No region is known for this connection.'));
+export function statedOf(row: FactsOf, fact: 'platform' | 'region'): Shown {
+  const value = row[fact];
+  return value === undefined ? missing(fact === 'platform' ? 'Platform' : 'Region', `The kubeconfig does not state a ${fact} for this connection.`) : { kind: 'text', text: value };
 }

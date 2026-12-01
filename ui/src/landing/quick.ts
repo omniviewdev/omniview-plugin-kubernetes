@@ -4,7 +4,7 @@ import type { CustomPageContextV1, InspectRecordV1 } from '../contract/v1';
 import { usePublishRead } from '../extensions/reads';
 import { utcStamp } from '../kinds/detail/text';
 
-import { platformOf, regionOf, versionOf, type Shown } from './facts';
+import { statedOf, versionOf, type Shown } from './facts';
 import { allowedOf, primaryOf, standingOf, toneOf, type ConnectionRow } from './model';
 import type { Folder } from './organization/folders';
 
@@ -72,9 +72,9 @@ export function useQuickView({ inspector, plugin }: Pick<CustomPageContextV1, 'i
 
   // The facts are read for the connection that is shown and for no other, and said to the menu as a row says them (`reads.ts`), so that More actions asks contributors with the facts its row would. They are text before they are a dependency, so that a read that is the same again shows nothing again.
   const read = usePublishRead(plugin, row?.key);
-  const platform = row === undefined ? '' : said(platformOf(row, read));
+  const platform = row === undefined ? '' : said(statedOf(row, 'platform'));
   const version = row === undefined ? '' : said(versionOf(row, read));
-  const region = row === undefined ? '' : said(regionOf(row, read));
+  const region = row === undefined ? '' : said(statedOf(row, 'region'));
   const record = useMemo(
     () => (row === undefined ? null : recordOf(row, { platform, version, region }, folders, menu, open, () => { set(undefined); })),
     [row, platform, version, region, folders, menu, open, set],
