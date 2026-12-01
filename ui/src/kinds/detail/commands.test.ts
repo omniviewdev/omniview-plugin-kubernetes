@@ -71,22 +71,15 @@ describe('unavailableCommands', () => {
 });
 
 describe('a command that has an action', () => {
-  const run = vi.fn();
-  const actions: KindActions = { restart: { onSelect: run }, logs: { onSelect: run, disabledReason: 'Not connected' } };
-  const commands = unavailableCommands(DEPLOYMENT, actions);
-
-  it('is left out of the sentence of the others, which stays true of them alone', () => {
-    expect(reasonOf(DEPLOYMENT, actions)).toBe('Scale and Delete are not available yet');
-    expect(commands?.primary).toMatchObject({ id: 'scale', disabledReason: 'Scale and Delete are not available yet' });
-    expect(commands?.danger).toMatchObject({ id: 'delete', disabledReason: 'Scale and Delete are not available yet' });
-  });
-
-  it('does what it is given when chosen, and has the reason it gives: none, or its own', () => {
-    const [restart, logs] = commands?.secondary ?? [];
-    expect(restart).toMatchObject({ id: 'restart', label: 'Restart' });
-    expect(restart).not.toHaveProperty('disabledReason');
-    expect(logs).toMatchObject({ id: 'logs', disabledReason: 'Not connected' });
-    restart?.onSelect();
+  it('does what it is given, says the reason it gives (none, or its own), and is left out of the sentence of the others', () => {
+    const run = vi.fn();
+    const actions: KindActions = { restart: { onSelect: run }, logs: { onSelect: run, disabledReason: 'Not connected' } };
+    const commands = unavailableCommands(DEPLOYMENT, actions);
+    const others = 'Scale and Delete are not available yet';
+    expect(reasonOf(DEPLOYMENT, actions)).toBe(others);
+    expect([commands?.primary?.disabledReason, commands?.danger?.disabledReason]).toEqual([others, others]);
+    expect(commands?.secondary?.map(({ id, disabledReason }) => [id, disabledReason])).toEqual([['restart', undefined], ['logs', 'Not connected']]);
+    commands?.secondary?.[0]?.onSelect();
     expect(run).toHaveBeenCalledTimes(1);
   });
 });

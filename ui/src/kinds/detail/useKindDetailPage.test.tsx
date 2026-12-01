@@ -342,14 +342,12 @@ describe('useKindDetailPage: the commands that do something', () => {
     return renderHook(() => useKindDetailPage(kind, { ...context(route), panel }, resolve)).result.current;
   };
 
-  it('tells the kind\'s hook where it is and which object is current, and hands the host what the hook answers and nothing for contributors', () => {
+  it('tells the kind\'s hook where it is and which object is current, hands the host what it answers, and contributors nothing', () => {
     const { source } = page();
     expect(useActions).toHaveBeenLastCalledWith({ page: 'node', name: 'kind-worker', panel, record: RECORD });
     expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', onSelect: run });
     expect(source.view?.operation).toBe(operation);
-    for (const member of ['extensionRoot', 'extensionScopeKey', 'tabOutlet', 'headerMenuOutlet']) {
-      expect(source.view).not.toHaveProperty(member);
-    }
+    expect(Object.keys(source.view ?? {}).filter((key) => /^(extension|tabOutlet|headerMenuOutlet)/.test(key))).toEqual([]);
   });
 
   it.each([
