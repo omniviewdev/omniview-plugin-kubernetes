@@ -23,7 +23,6 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
@@ -43,7 +42,18 @@ func nodeShellProvider(t *testing.T, set map[string]any) settings.Provider {
 var shellLabels = map[string]string{"app.kubernetes.io/managed-by": "omniview", nodeShellLabel: "true"}
 
 func shellPod(name, namespace string, phase corev1.PodPhase, labels map[string]string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}, Status: corev1.PodStatus{Phase: phase}}
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels, CreationTimestamp: metav1.Now()}, Status: corev1.PodStatus{Phase: phase}}
+}
+
+func workerNode(ready corev1.ConditionStatus) *corev1.Node {
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
+}
+
+// attachedTab is the resize channel of a tab that has attached and sent its first size.
+func attachedTab() <-chan exec.SessionResizeInput {
+	tab := make(chan exec.SessionResizeInput, 1)
+	tab <- exec.SessionResizeInput{Rows: 24, Cols: 80}
+	return tab
 }
 
 func podNames(t *testing.T, kube *fake.Clientset) (names []string) {
@@ -64,7 +74,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "worker-1", nil, nil, func() { t.Error("started") })
+	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "worker-1", nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -104,8 +114,8 @@ func (s podSpy) Delete(ctx context.Context, name string, options metav1.DeleteOp
 	return s.PodInterface.Delete(ctx, name, options)
 }
 
-// Only an ended shell is swept: one that is Pending or Running may be the shell of another window, and a Pod that merely
-// carries a label, or two, or a name, is not the app's to delete.
+// An ended shell is swept, and so is one that outlived its deadline and a margin whatever its phase; one that is Pending or Running and younger
+// may be the shell of another window, and a Pod that merely carries a label, or two, or a name, is not the app's to delete.
 func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
 	name := func(suffix string) string { return debugPodPrefix + suffix }
 	only := func(key string) map[string]string { return map[string]string{key: shellLabels[key]} }
@@ -115,7 +125,7 @@ func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
 		shellPod(name("unknown"), "shells", corev1.PodUnknown, shellLabels), shellPod(name("elsewhere"), "other", corev1.PodFailed, shellLabels),
 		shellPod(name("unlabelled"), "shells", corev1.PodFailed, nil), shellPod(name("no-owner"), "shells", corev1.PodFailed, only(nodeShellLabel)),
 		shellPod(name("no-marker"), "shells", corev1.PodFailed, only("app.kubernetes.io/managed-by")), shellPod("by-hand-"+debugPodPrefix+"x", "shells", corev1.PodFailed, shellLabels))
-	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
+	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells"), debugPodStale))
 	assert.ElementsMatch(t, []string{name("running"), name("pending"), name("unknown"), name("elsewhere"), name("unlabelled"), name("no-owner"), name("no-marker"), "by-hand-" + debugPodPrefix + "x"}, podNames(t, kube))
 }
 
@@ -124,13 +134,13 @@ func TestSweepToleratesAPodThatIsGoneButNotAFailedDelete(t *testing.T) {
 	var deleteErr error
 	kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, deleteErr })
 	deleteErr = apierrors.NewNotFound(corev1.Resource("pods"), "x") // gone between the list and the delete
-	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
+	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells"), debugPodStale))
 	deleteErr = apierrors.NewForbidden(corev1.Resource("pods"), "x", errors.New("no"))
-	require.Error(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
+	require.Error(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells"), debugPodStale))
 }
 
 func TestASweepThatFailsDoesNotBlockTheStart(t *testing.T) {
-	kube := fake.NewSimpleClientset()
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
 	kube.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", errors.New("no"))
 	})
@@ -143,7 +153,7 @@ func TestASweepThatFailsDoesNotBlockTheStart(t *testing.T) {
 // a context that the end of the lease does not cancel.
 func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testing.T) {
 	ended, running, elsewhere := debugPodPrefix+"aaaaaaaa", debugPodPrefix+"bbbbbbbb", debugPodPrefix+"cccccccc"
-	kube := fake.NewSimpleClientset(shellPod(ended, "omniview-shell", corev1.PodFailed, shellLabels), shellPod(running, "omniview-shell", corev1.PodRunning, shellLabels),
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue), shellPod(ended, "omniview-shell", corev1.PodFailed, shellLabels), shellPod(running, "omniview-shell", corev1.PodRunning, shellLabels),
 		shellPod(elsewhere, "other", corev1.PodFailed, shellLabels))
 	var sent *corev1.Pod
 	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -190,7 +200,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
-			kube := fake.NewSimpleClientset()
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
 			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 				require.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), action.(clienttesting.CreateAction).GetObject(), action.GetNamespace()))
 				cancel() // the caller is gone by the time the answer comes
@@ -199,7 +209,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.Error(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "worker-1", nil, nil, nil))
+			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -258,7 +268,7 @@ func TestNodeShellSettings(t *testing.T) {
 
 func TestLatestSizeHoldsTheNewestUntilRead(t *testing.T) {
 	in := make(chan exec.SessionResizeInput)
-	out := latestSize(t.Context(), in)
+	out, _ := latestSize(t.Context(), in)
 	for i := int32(1); i <= 3; i++ {
 		select {
 		case in <- exec.SessionResizeInput{Cols: i, Rows: i}: // taken at once, though nobody reads out yet
@@ -278,7 +288,7 @@ func TestLatestSizeHoldsTheNewestUntilRead(t *testing.T) {
 
 func TestLatestSizeEndsWhenItsInputCloses(t *testing.T) {
 	in := make(chan exec.SessionResizeInput)
-	out := latestSize(t.Context(), in)
+	out, _ := latestSize(t.Context(), in)
 	close(in)
 	select {
 	case _, ok := <-out:
@@ -334,45 +344,4 @@ func TestNodeSessionHandlerRefusals(t *testing.T) {
 			assert.ErrorContains(t, err, tc.want)
 		})
 	}
-}
-
-// TestWaitForPodRunning_DebugPod verifies WaitForPodRunning works for the
-// debug pod pattern used by NodeHandler.
-func TestWaitForPodRunning_DebugPod(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "omniview-node-debug-test-1234",
-			Namespace: debugPodNamespace,
-		},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodRunning,
-		},
-	}
-
-	fakeClient := fake.NewSimpleClientset(pod)
-
-	err := resourcers.WaitForPodRunning(
-		t.Context(), fakeClient, debugPodNamespace, "omniview-node-debug-test-1234", debugPodTimeout,
-	)
-	require.NoError(t, err)
-}
-
-// TestWaitForPodRunning_Pending verifies WaitForPodRunning times out for pending pods.
-func TestWaitForPodRunning_Pending(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "pending-debug",
-			Namespace: debugPodNamespace,
-		},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodPending,
-		},
-	}
-
-	fakeClient := fake.NewSimpleClientset(pod)
-
-	err := resourcers.WaitForPodRunning(
-		t.Context(), fakeClient, debugPodNamespace, "pending-debug", 3*time.Second,
-	)
-	require.Error(t, err)
 }
