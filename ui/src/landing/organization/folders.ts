@@ -5,16 +5,17 @@ import { useMemo } from 'react';
 import { isObject } from '../../kinds/object';
 
 import { cleaned, isColor, type Color } from './identities';
+import { itemsOf, keyOf, ruleOf } from './rules';
 import { readDocument, writable } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
-// The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon? }] }`, by the rule of `schema.ts`. A name is free text: no contributor is given it and nothing logs it.
+// The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon?, rules?: { mode: 'all', items: [{ field, op, value }] } }] }`, by the rule of `schema.ts` (`rules.ts` says what is unavailable: carried as written, never evaluated, never written over). A name is free text: no contributor is given it and nothing logs it.
 
 export const FOLDERS_KEY = 'folders.v1';
 const VERSION = 1;
 
-/** What binds a writer. `members` counts the connections in all the folders together; the size has no limit of its own (the worst case is far under the host's). */
-export const FOLDER_LIMITS = { folders: 32, name: 80, members: 1_024 } as const;
+/** What binds a writer. `members` counts the connections in all the folders together; `rules` and `value` (its characters) are for one folder: with them, 32 folders in the worst case stay under 85% of the cap (`folders.test.ts`; the plan's 16 rules of 256 would not). */
+export const FOLDER_LIMITS = { folders: 32, name: 80, members: 1_024, rules: 8, value: 64 } as const;
 
 /** A folder's colors are an avatar's (`COLORS`); its icons are the mock's eight presets, all in the kit's registry. A value this build does not know reads as none and is kept as it was. */
 export const ICONS = ['folder', 'boxes', 'server', 'flask-conical', 'shield', 'globe', 'wrench', 'archive'] as const satisfies readonly IconName[];
@@ -30,6 +31,8 @@ export type Folder = {
   readonly icon?: Icon | undefined;
   readonly stored: Readonly<Record<string, unknown>>;
   readonly held: readonly unknown[];
+  /** The `items` of `rules` as stored (none: no rules), or `undefined` when `rules` is not `{ mode: 'all', items }`: it is unavailable as a whole, carried as written, never evaluated (not known) and never written over. */
+  readonly rules: readonly unknown[] | undefined;
 };
 
 export type FoldersV1 = {
@@ -48,7 +51,7 @@ function make(carried: Readonly<Record<string, unknown>>, stored: readonly unkno
 
     const { id, name, members } = item;
     if (typeof id === 'string' && id !== '' && !folders.has(id) && typeof name === 'string' && cleaned(name) !== '' && Array.isArray(members)) {
-      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, stored: item, held: members });
+      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, stored: item, held: members, rules: itemsOf(item.rules) });
     }
   }
 
@@ -76,6 +79,9 @@ export const REFUSED = {
   folders: `You can have at most ${FOLDER_LIMITS.folders} folders. Remove one to make room.`,
   members: `Your folders hold ${FOLDER_LIMITS.members.toLocaleString('en-US')} connections in all, which is the most. Take a connection out of a folder to make room.`,
   full: 'Your saved folders are full. Remove a folder, or take connections out of one, to make room.',
+  rule: `A rule needs a field and an operator from the lists, and a value of 1 to ${FOLDER_LIMITS.value} characters.`,
+  rules: `A folder can have at most ${FOLDER_LIMITS.rules} rules. Remove one to make room.`,
+  locked: 'The saved rules of this folder could not be read, so they cannot be changed here.',
 } as const;
 
 export const documentOf = ({ stored, carried }: FoldersV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, folders: stored });
@@ -120,8 +126,8 @@ export const setMember =
     return member && !writable(key) ? REFUSED.key : make(current.carried, current.stored.map((item) => (item === folder.stored ? { ...folder.stored, members: held } : item)));
   };
 
-/** What the person changed of a folder: only the fields named are written (`null`: the default) and the members are the ones put in and the ones taken out, never the whole set, so that two windows that change different members both keep theirs. */
-export type Patch = { readonly name?: string; readonly color?: Color | null; readonly icon?: Icon | null; readonly add?: readonly string[]; readonly remove?: readonly string[] };
+/** What the person changed of a folder: only the fields named are written (`null`: the default), and the members and the rules are the ones put in and the ones taken out, never the whole set, so that two windows that change different ones both keep theirs. */
+export type Patch = { readonly name?: string; readonly color?: Color | null; readonly icon?: Icon | null; readonly add?: readonly string[]; readonly remove?: readonly string[]; readonly rules?: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] } };
 
 /** Writes the fields `patch` names of a folder as it is NOW, and leaves every other member as stored. A folder another window took out is refused and never brought back. Nothing to change: `current` itself. */
 export const editFolder =
@@ -139,9 +145,17 @@ export const editFolder =
       return refused ?? REFUSED.key;
     }
 
+    const { add: more = [], remove: less = [] } = patch.rules ?? {};
+    if (patch.rules !== undefined && (folder.rules === undefined || more.some((item) => (ruleOf(item)?.value.length ?? Infinity) > FOLDER_LIMITS.value))) {
+      return folder.rules === undefined ? REFUSED.locked : REFUSED.rule;
+    }
+
     const gone = new Set<unknown>(remove);
+    const kept = (folder.rules ?? []).filter((item) => !less.some((other) => keyOf(other) === keyOf(item)));
+    const items = patch.rules === undefined ? undefined : [...new Map([...kept, ...more].map((item): [string, unknown] => [keyOf(item), item])).values()];
+    const rules = items === undefined ? undefined : items.length === 0 && folder.stored.rules === undefined ? null : { ...(isObject(folder.stored.rules) ? folder.stored.rules : {}), mode: 'all', items };
     const next: Record<string, unknown> = { ...folder.stored, members: [...folder.held.filter((item) => !gone.has(item)), ...new Set(add.filter((key) => !folder.members.has(key)))] };
-    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon })) {
+    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon, rules })) {
       if (value === null) {
         delete next[member];
       } else if (value !== undefined) {
@@ -165,9 +179,11 @@ export const operations = { createFolder, setMember, editFolder, deleteFolder } 
 
 export const memberships = ({ folders }: FoldersV1): number => folders.reduce((sum, folder) => sum + folder.members.size, 0);
 
+const ruleCount = (folder: Folder | undefined): number => folder?.rules?.length ?? 0;
+
 /** A write past a limit that makes it no larger than it was is allowed, so that a person can take things out. */
 export const refusal = (before: FoldersV1, after: FoldersV1): string | undefined =>
-  after.folders.length > FOLDER_LIMITS.folders && after.folders.length > before.folders.length ? REFUSED.folders : memberships(after) > FOLDER_LIMITS.members && memberships(after) > memberships(before) ? REFUSED.members : undefined;
+  after.folders.length > FOLDER_LIMITS.folders && after.folders.length > before.folders.length ? REFUSED.folders : memberships(after) > FOLDER_LIMITS.members && memberships(after) > memberships(before) ? REFUSED.members : after.folders.some((folder) => ruleCount(folder) > FOLDER_LIMITS.rules && ruleCount(folder) > ruleCount(before.folders.find((was) => was.id === folder.id))) ? REFUSED.rules : undefined;
 
 const kind: Kind<FoldersV1> = { admit, written: documentOf, refusal, unreadable: UNREADABLE, tooLarge: REFUSED.full };
 

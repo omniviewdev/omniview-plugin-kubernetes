@@ -96,7 +96,7 @@ const SAVING = 'Wait for the organization save to finish.';
 
 function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, { folders, unreadable, sentence, change }: Folders): MenuItem {
   const items: readonly MenuItem[] = [
-    ...folders.map((folder): MenuItem => ({ kind: 'checkbox', id: folder.id, label: folder.name, checked: row.folders.includes(folder.id), onChange: (checked) => { void save(row, change(setMember(folder.id, row.key, checked)), 'change the folders of'); } })),
+    ...folders.map((folder): MenuItem => ({ kind: 'checkbox', id: folder.id, label: folder.name, checked: row.folders.includes(folder.id), disabled: row.automatic.includes(folder.id) ? 'Added by a rule' : undefined, onChange: (checked) => { void save(row, change(setMember(folder.id, row.key, checked)), 'change the folders of'); } })),
     ...(unreadable === 0 ? [] : [{ kind: 'action', id: 'unreadable', label: `${String(unreadable)} unavailable ${unreadable === 1 ? 'folder' : 'folders'}`, disabled: 'What is saved for it could not be read, so it cannot be changed here.', onSelect: () => undefined } satisfies MenuItem]),
     { kind: 'separator', id: 'new-separator' },
     { kind: 'action', id: 'new-folder', label: 'New folder…', icon: 'folder-plus', onSelect: () => { create(row); } },

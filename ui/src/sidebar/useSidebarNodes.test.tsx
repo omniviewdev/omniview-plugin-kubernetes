@@ -8,6 +8,7 @@ import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
 import { hueOf } from '../landing/hue';
+import * as model from '../landing/model';
 import { diskOf } from '../landing/organization/testing';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
@@ -31,6 +32,10 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
         : ({ key }: { key: string }) => (key === 'recent.v1' ? saved.recent : key === 'identities.v1' ? saved.identities : key === 'folders.v1' ? saved.folders : saved.data);
     },
   };
+});
+vi.mock('../landing/model', async (importActual) => {
+  const actual = await importActual<typeof model>();
+  return { ...actual, rowsOf: vi.fn(actual.rowsOf) };
 });
 
 const GROUPS = SIDEBAR_GROUPS.map((group) => group.id);
@@ -424,6 +429,42 @@ describe('useSidebarNodes: on a page of the landing', () => {
     // At a state with a platform chosen, the folder's entry leaves the state and keeps the platform.
     rerender(context([], undefined, 'kubernetes', 'connections', { state: 'connected', platform: 'EKS' }, host.connections));
     expect(group()?.children?.[0]?.params).toEqual({ folder: 'f1', platform: 'EKS' });
+  });
+
+  it('counts in a folder the connections its rules say as well as the ones put there by hand: one whose platform is not known is counted by no rule, a negative one too', async () => {
+    const host = hostOf(viewOf(connectionOf('alpha', 'connected', { labels: { 'kubernetes.platform': 'eks' } }), connectionOf('beta', 'disconnected', { labels: { 'kubernetes.platform': 'gke' } }), connectionOf('gamma', 'disconnected')));
+    saved.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['gamma'], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }, { id: 'f2', name: 'Not GKE', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] } }] }).window();
+    const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current?.find((node) => node.id === 'connections-folders')?.children?.map((leaf) => [leaf.label, leaf.count])).toEqual([['EKS', 2], ['Not GKE', 1]]);
+  });
+
+  it('counts a folder by a tag rule only once the tags are read: before that, and while they cannot be read, no rule puts a connection in, a negative one too', async () => {
+    const host = hostOf(viewOf(connectionOf('alpha', 'connected'), connectionOf('beta', 'disconnected')));
+    const tagged = (id: string, op: string) => ({ id, name: id, members: [], rules: { mode: 'all', items: [{ field: 'tag', op, value: 'prod' }] } });
+    saved.folders = diskOf({ version: 1, folders: [tagged('has', 'contains'), tagged('lacks', 'not-contains')] }).window();
+    const tags = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } });
+    const counts = async (identities: runtime.PluginData) => {
+      saved.identities = identities;
+      const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      return result.current?.find((node) => node.id === 'connections-folders')?.children?.map((leaf) => [leaf.label, leaf.count]);
+    };
+    expect(await counts({ ...tags.window(), subscribe: () => () => undefined })).toEqual([['has', 0], ['lacks', 0]]);
+    expect(await counts(diskOf({ version: 2, entries: {} }).window())).toEqual([['has', 0], ['lacks', 0]]);
+    expect(await counts(tags.window())).toEqual([['has', 1], ['lacks', 1]]);
+  });
+
+  it('makes the rows once for the connections and what the person did, not at each state of the page', async () => {
+    const host = hostOf(viewOf(...MIX));
+    const { rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
+    vi.mocked(model.rowsOf).mockClear();
+    rerender(context([], undefined, 'kubernetes', 'connections', { state: 'connected' }, host.connections));
+    expect(model.rowsOf).not.toHaveBeenCalled();
   });
 
   it('reads what the person pinned, filed, opened and gave a color for the navigator only: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there, and the landing subscribes to each once', async () => {

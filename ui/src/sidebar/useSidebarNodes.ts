@@ -4,6 +4,7 @@ import { useChosenConnection } from '../connection';
 import type { SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
+import { rowsOf } from '../landing/model';
 import { navigatorOf } from '../landing/navigator';
 import { useFolders } from '../landing/organization/folders';
 import { useIdentities } from '../landing/organization/identities';
@@ -33,12 +34,14 @@ export function useSidebarNodes({ plugin, route, open, connections }: SidebarCon
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
-  // What the person pinned, opened and gave a color is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
+  // What the person pinned, filed, opened and gave a color or tags is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
   const pins = useOrganization(plugin, landing)?.pins;
   const folders = useFolders(plugin, landing)?.folders;
   const opened = useRecent(plugin, landing);
-  const identities = useIdentities(plugin, landing)?.entries;
+  const identities = useIdentities(plugin, landing)?.known;
   const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
-  const navigator = useMemo(() => (landing ? navigatorOf(view, params, pins, opened, identities, folders) : undefined), [landing, view, params, pins, opened, identities, folders]);
+  // The rows (with who is in each folder) are made when the connections or what the person did change, and not at each state of the page.
+  const rows = useMemo(() => (landing ? rowsOf(view.connections, pins, opened, identities, folders) : undefined), [landing, view.connections, pins, opened, identities, folders]);
+  const navigator = useMemo(() => (rows === undefined ? undefined : navigatorOf(view, params, rows, folders)), [view, params, rows, folders]);
   return landing ? navigator : resources;
 }

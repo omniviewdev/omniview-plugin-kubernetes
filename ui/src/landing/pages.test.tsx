@@ -1305,6 +1305,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const FOLDER = 'planted-folder-5be2c8';
     const TYPED = 'typed-folder-8d2f61';
     const RENAMED = 'renamed-folder-3a9c7e';
+    const RULE = 'typed-rule-6e1b40';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1346,9 +1347,14 @@ describe('the person\'s tags, notes and avatar colors', () => {
       fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
       fireEvent.click(screen.getByRole('menuitem', { name: 'Edit folder…' }));
       fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('textbox', { name: /^Name/ }), { target: { value: RENAMED } });
+      // A rule typed into it is the person's too.
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Add rule' }));
+      fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('combobox', { name: 'Rule 1 operator' }), { target: { value: 'contains' } });
+      fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('textbox', { name: 'Rule 1 value' }), { target: { value: RULE } });
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Save' }));
       await settle();
       expect(JSON.stringify(filed.stored())).toContain(RENAMED);
+      expect(JSON.stringify(filed.stored())).toContain(RULE);
       fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
@@ -1363,7 +1369,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED]) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }
@@ -1459,6 +1465,38 @@ describe('the person\'s folders', () => {
     await create('Staging');
     expect(disk.writes()).toBe(writes + 1);
     expect(disk.stored()).toMatchObject({ folders: [{}, {}, broken, { name: 'Staging', members: ['charlie'] }] });
+  });
+
+  it('lists in a folder the connections its rules say as well as the ones put there by hand, and the Folders submenu shows those ticked and unavailable with the reason "Added by a rule" (a press writes nothing) while the others stay as they were: a connection whose platform is not known is in by no rule, a negative one too, and keeps a hand-made membership', async () => {
+    const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['charlie'], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }, { id: 'f2', name: 'Not GKE', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] } }, { id: 'f3', name: 'By hand', members: [] }] });
+    const { moveTo } = mount(ConnectionsList, ready(connection('alpha', 'disconnected', {}, { 'kubernetes.platform': 'eks' }), connection('bravo', 'disconnected', {}, { 'kubernetes.platform': 'gke' }), connection('charlie', 'disconnected')), { folder: 'f1' });
+    await settle();
+    expect(names()).toEqual(['alpha', 'charlie']);
+    const ticks = (name: string) => {
+      fireEvent.click(item(name, 'Folders'));
+      return screen.getAllByRole('menuitemcheckbox').map((entry) => [entry.textContent, entry.getAttribute('aria-checked'), entry.getAttribute('aria-disabled')]);
+    };
+    expect(ticks('alpha')).toEqual([['EKS', 'true', 'true'], ['Not GKE', 'true', 'true'], ['By hand', 'false', null]]);
+    expect(screen.getByRole('menuitemcheckbox', { name: 'EKS' })).toHaveAccessibleDescription('Added by a rule');
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'EKS' }));
+    await settle();
+    expect(disk.writes()).toBe(0);
+    expect(ticks('charlie')).toEqual([['EKS', 'true', null], ['Not GKE', 'false', null], ['By hand', 'false', null]]);
+    moveTo({ folder: 'f2' });
+    expect(names()).toEqual(['alpha']);
+  });
+
+  it('puts nothing in a folder by a tag rule, a negative one too, while the tags are not read: neither page holds a connection in it by tags it has not read', async () => {
+    hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Quiet', members: [], rules: { mode: 'all', items: [{ field: 'tag', op: 'not-contains', value: 'prod' }] } }] });
+    const tags = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
+    world.identities = { ...tags, subscribe: () => () => undefined };
+    mount(Home, three());
+    await settle();
+    expect(checks('bravo')).toEqual([['Quiet', 'false']]);
+    cleanup();
+    mount(ConnectionsList, three(), { folder: 'f1' });
+    await settle();
+    expect(names()).toEqual([]);
   });
 
   it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {

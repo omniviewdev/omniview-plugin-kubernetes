@@ -27,20 +27,20 @@ const PAYMENTS = { id: 'f2', name: 'Payments', members: [] };
 const STORED = { version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'gone'], color: 'red', icon: 'shield', rules: { mode: 'all' } }, PAYMENTS] };
 
 /** The sheet for the first folder, on the folder as it was when it opened (as the page opens it). */
-function Editor({ onClose }: { readonly onClose: () => void }) {
+function Editor({ onClose, rows }: { readonly onClose: () => void; readonly rows: typeof ROWS }) {
   const folders = useFolders('kubernetes');
   const [folder] = useState(() => folders?.folders[0]);
-  return folders === undefined || folder === undefined ? null : <FolderSheet folder={folder} folders={folders} rows={ROWS} onClose={onClose} />;
+  return folders === undefined || folder === undefined ? null : <FolderSheet folder={folder} folders={folders} rows={rows} onClose={onClose} />;
 }
 
 /** The sheet over a host that holds `stored` and has answered its first read (the page opens it only then). */
-async function open(stored: unknown = STORED, onClose: () => void = () => undefined): Promise<Disk> {
+async function open(stored: unknown = STORED, onClose: () => void = () => undefined, rows = ROWS): Promise<Disk> {
   const disk = diskOf(stored);
   const window = disk.window();
   window.subscribe(() => undefined);
   await window.refresh();
   host.store = window;
-  render(<Editor onClose={onClose} />);
+  render(<Editor onClose={onClose} rows={rows} />);
   return disk;
 }
 
@@ -187,5 +187,138 @@ describe('the sheet', () => {
     expect(within(sheet()).queryByRole('button', { name: 'Use default color' })).toBeNull();
     expect(within(sheet()).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     expect(disk.writes()).toBe(1);
+  });
+});
+
+describe('the rules', () => {
+  const LABELLED = rowsOf([
+    connectionOf('alpha', 'disconnected', { labels: { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' } }),
+    connectionOf('bravo', 'disconnected', { labels: { 'kubernetes.platform': 'gke', 'cloud.region': 'europe-west1' } }),
+    connectionOf('charlie', 'disconnected'),
+  ]);
+  const ONE = { id: 'f1', name: 'Production', members: ['bravo'] };
+  const EKS = { field: 'platform', op: 'equals', value: 'EKS' };
+  const LATER = { field: 'version', op: 'equals', value: 'x' };
+  const ruled = (...items: unknown[]) => ({ ...ONE, rules: { mode: 'all', items } });
+  const list = (label: string) => within(within(sheet()).getByRole('list', { name: label })).getAllByRole('listitem').map((row) => row.textContent);
+  const pick = (label: string, value: string) => {
+    fireEvent.change(within(sheet()).getByRole('combobox', { name: label }), { target: { value } });
+  };
+  const choices = (label: string) => Array.from(within(sheet()).getByRole<HTMLSelectElement>('combobox', { name: label }).options, (option) => option.textContent);
+  const says = (text: string) => within(sheet()).queryAllByText(text).some((node) => !node.hasAttribute('hidden'));
+  const add = () => within(sheet()).getByRole('button', { name: 'Add rule' });
+
+  it('adds a rule, which starts from the first value the connections state, and previews who is in as the draft says (by hand, by the rule or both; one in by hand is listed once, and the ones the rule says nothing of are apart, as not known), and saves it as one added rule', async () => {
+    const disk = await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, LABELLED);
+    expect(list('Matching connections')).toEqual(['bravoManual']);
+    fireEvent.click(picker());
+    fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
+    expect(list('Matching connections')).toEqual(['bravoManual', 'charlieManual']);
+    fireEvent.click(add());
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual', 'charlieManual']);
+    expect(within(sheet()).queryByRole('list', { name: 'Connections not known' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
+    expect(list('Connections not known')).toEqual(['charlieNot known']);
+    expect(within(sheet()).getByRole('button', { name: /^Matching preview/ })).toHaveTextContent('2 matches · 1 not known');
+    pick('Rule 1 operator', 'not-equals');
+    expect(list('Matching connections')).toEqual(['bravoManual + automatic']);
+    expect(list('Connections not known')).toEqual(['charlieNot known']);
+    // Another field starts again from Equals and the first value its connections state.
+    pick('Rule 1 field', 'region');
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 operator' })).toHaveValue('equals');
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('europe-west1');
+    pick('Rule 1 operator', 'not-equals');
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('europe-west1');
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
+    fireEvent.click(save());
+    await settle();
+    expect(disk.writes()).toBe(1);
+    expect(disk.stored()).toEqual({ version: 1, folders: [ruled({ field: 'region', op: 'not-equals', value: 'europe-west1' }), PAYMENTS] });
+  });
+
+  it('shows the value a rule has though no connection states it', async () => {
+    await open({ version: 1, folders: [ruled({ ...EKS, value: 'Rancher' }), PAYMENTS] }, () => undefined, LABELLED);
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('Rancher');
+  });
+
+  it('offers a closed choice for Status with the two operators that suit it, and the tags the connections have for Tag', async () => {
+    const tagged = rowsOf([connectionOf('alpha', 'disconnected'), connectionOf('bravo', 'disconnected')], [], undefined, new Map([['alpha', { tags: ['prod', 'eu'], note: undefined, color: undefined }]]));
+    await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, tagged);
+    fireEvent.click(add());
+    pick('Rule 1 field', 'status');
+    expect([choices('Rule 1 operator'), choices('Rule 1 value')]).toEqual([['Equals', 'Does not equal'], ['Choose a value', 'connected', 'not connected']]);
+    expect(list('Matching connections')).toEqual(['bravoManual']);
+    pick('Rule 1 field', 'tag');
+    expect(choices('Rule 1 value')).toEqual(['Choose a value', 'eu', 'prod']);
+  });
+
+  it('keeps a rule it cannot read (a field of a later build, a key beyond field, operator and value), never evaluates it (the connections the readable rules do not rule out are not known, never in) and takes it out only when told to: a rename alone leaves the rules as stored, and taking them out saves them as removed', async () => {
+    const odd = { ...EKS, caseSensitive: true };
+    const stored = { version: 1, folders: [ruled(EKS, LATER, odd), PAYMENTS] };
+    const first = await open(stored, () => undefined, LABELLED);
+    expect(within(sheet()).getAllByText(/^Unavailable: /)).toHaveLength(2);
+    expect([list('Matching connections'), list('Connections not known')]).toEqual([['bravoManual'], ['alphaNot known', 'charlieNot known']]);
+    rename('Renamed');
+    fireEvent.click(save());
+    await settle();
+    expect(first.stored()).toEqual({ version: 1, folders: [{ ...ruled(EKS, LATER, odd), name: 'Renamed' }, PAYMENTS] });
+
+    cleanup();
+    const second = await open(stored, () => undefined, LABELLED);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove rule 3' }));
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove rule 2' }));
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
+    fireEvent.click(save());
+    await settle();
+    expect(second.stored()).toEqual({ version: 1, folders: [ruled(EKS), PAYMENTS] });
+  });
+
+  it('waits for a value for every rule before it saves (a text one under Contains) and offers no ninth rule, and says why; where `rules` is unavailable as a whole (no items, or a mode of a later build) it says so and offers none', async () => {
+    await open({ version: 1, folders: [ruled(...Array.from({ length: 8 }, (_, index) => ({ ...EKS, value: `v${String(index)}` }))), PAYMENTS] });
+    expect(add()).toHaveAccessibleDescription('Use at most 8 rules.');
+
+    cleanup();
+    await open({ version: 1, folders: [ONE, PAYMENTS] });
+    fireEvent.click(add());
+    expect(save()).toHaveAccessibleDescription('Give every rule a value.');
+    pick('Rule 1 operator', 'contains');
+    fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Rule 1 value' }), { target: { value: 'eu-' } });
+    expect(save()).not.toHaveAttribute('aria-disabled', 'true');
+
+    for (const stored of [STORED, { version: 1, folders: [{ ...ONE, rules: { mode: 'any', items: [EKS] } }, PAYMENTS] }]) {
+      cleanup();
+      await open(stored);
+      expect(says(REFUSED.locked)).toBe(true);
+      expect(list('Connections not known')).toHaveLength(2);
+      expect(add()).toHaveAccessibleDescription(REFUSED.locked);
+    }
+  });
+
+  it('says when the rules still include a connection the draft takes out by hand, in the singular and the plural', async () => {
+    await open({ version: 1, folders: [{ ...ruled({ field: 'region', op: 'not-equals', value: 'nowhere' }), members: ['alpha', 'bravo'] }, PAYMENTS] }, () => undefined, [...LABELLED, ...rowsOf([connectionOf('delta', 'disconnected', { labels: { 'cloud.region': 'ap-1' } })])]);
+    const still = ['Automatic rules still include this connection.', 'Automatic rules still include these connections.'] as const;
+    expect(list('Matching connections')).toEqual(['alphaManual + automatic', 'bravoManual + automatic', 'deltaAutomatic']);
+    fireEvent.click(picker());
+    fireEvent.click(screen.getByRole('option', { name: 'alpha' }));
+    expect(still.map(says)).toEqual([true, false]);
+    fireEvent.click(screen.getByRole('option', { name: 'bravo' }));
+    expect(still.map(says)).toEqual([false, true]);
+  });
+
+  it('draws at most 256 connections in each list of the preview and says how many more there are', async () => {
+    const many = rowsOf(Array.from({ length: 600 }, (_, index) => connectionOf(`k${String(index).padStart(3, '0')}`, 'disconnected')));
+    await open({ version: 1, folders: [{ ...ruled(EKS), members: many.slice(0, 300).map((row) => row.key) }, PAYMENTS] }, () => undefined, many);
+    expect([list('Matching connections').length, list('Connections not known').length, within(sheet()).getAllByText('and 44 more').length]).toEqual([256, 256, 2]);
+  });
+
+  it('turns its rules read-only with the rest of the sheet when what is stored turns unreadable while it is open', async () => {
+    const disk = await open({ version: 1, folders: [ruled(EKS, { field: 'region', op: 'contains', value: 'eu' }), PAYMENTS] }, () => undefined, LABELLED);
+    await act(async () => {
+      disk.plant({ version: 2, folders: [] });
+      await Promise.resolve();
+    });
+    const controls = [...['field', 'operator', 'value'].map((part) => within(sheet()).getByRole('combobox', { name: `Rule 1 ${part}` })), within(sheet()).getByRole('textbox', { name: 'Rule 2 value' }), within(sheet()).getByRole('button', { name: 'Remove rule 1' }), add()];
+    expect(controls.map((control) => control.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true', 'true', 'true', 'true']);
   });
 });

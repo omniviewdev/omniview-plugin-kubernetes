@@ -6,6 +6,7 @@ import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '../contr
 import { configFacts } from './facts';
 import type { Folder } from './organization/folders';
 import type { Identity } from './organization/identities';
+import { evaluate, factsOf } from './organization/rules';
 
 // What the landing's pages draw, as plain data: the host's connections (its words and roles for where each stands, what it is doing to each, and the labels the facts come from), counted, narrowed and given the action
 // each one is offered. The name that tells two connections of one name apart is the plugin's (`connectionName`), so that a page, the sidebar and the scope lane of the connection's pages say one name. Framework-free,
@@ -33,12 +34,15 @@ export type ConnectionRow = {
   readonly pinned: boolean;
   /** When the person last opened it (`organization/recent.ts`: recorded when a page of it was on screen while it was connected): milliseconds since the epoch. Absent: not as far as this plugin knows. */
   readonly opened: number | undefined;
-  /** What the person wrote of it (`organization/identities.ts`): its tags in their order, which the editor shows, and its note. The search reads both; nothing draws them. */
-  readonly tags: readonly string[];
+  /** What the person wrote of it (`organization/identities.ts`): its tags in their order, which the editor shows, and its note. The search reads both; nothing draws them. No tags at all (`undefined`) until the key is read, and while it cannot be: no rule then says a tag is there or is not. */
+  readonly tags: readonly string[] | undefined;
   readonly note: string | undefined;
   /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
   readonly color: DataColor | undefined;
+  /** The folders it is in, by id: the ones that hold it by hand and the ones whose rules all hold of it (`organization/rules.ts`), the union, computed here and never stored. */
   readonly folders: readonly string[];
+  /** Of those, the ones it is in because their rules hold of it (it may be in by hand too): the menu cannot take it out of them. */
+  readonly automatic: readonly string[];
   /** Why a search leaves the row when its name and text do not say (a tag or the note matched): the row says it in its second line. Only `narrowed` sets it. */
   readonly why?: string;
 };
@@ -46,21 +50,22 @@ export type ConnectionRow = {
 /** What no connection has been opened: the default of `rowsOf`, the same map every time. */
 const NEVER: ReadonlyMap<string, number> = new Map();
 
-/** What no connection has been given: the default of `rowsOf`. */
-const UNNAMED: ReadonlyMap<string, Identity> = new Map();
-
 /**
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
- * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
-export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities: ReadonlyMap<string, Identity> = UNNAMED, folders: readonly Folder[] = []): readonly ConnectionRow[] {
+export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities?: ReadonlyMap<string, Identity>, folders: readonly Folder[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
-    const identity = identities.get(connection.key);
+    const identity = identities?.get(connection.key);
+    const name = connectionName(connection, connections);
+    const tags = identities === undefined ? undefined : (identity?.tags ?? []);
+    const facts = factsOf({ platform, region, name, state: connection.state, tags });
+    const ruled = folders.filter((folder) => evaluate(facts, folder.rules) === true);
     return {
       key: connection.key,
-      name: connectionName(connection, connections),
+      name,
       description: connection.description,
       state: connection.state,
       word: connection.word,
@@ -71,10 +76,11 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       region,
       pinned: pinned.has(connection.key),
       opened: opened.get(connection.key),
-      tags: identity?.tags ?? [],
+      tags,
       note: identity?.note,
       color: identity?.color,
-      folders: folders.filter((folder) => folder.members.has(connection.key)).map((folder) => folder.id),
+      folders: folders.filter((folder) => folder.members.has(connection.key) || ruled.includes(folder)).map((folder) => folder.id),
+      automatic: ruled.map((folder) => folder.id),
     };
   });
 }
@@ -169,14 +175,14 @@ export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platfo
     }
 
     const said = [row.name, row.description, row.reason].join('\n').toLowerCase();
-    const written = [...row.tags, row.note].join('\n').toLowerCase();
+    const written = [...(row.tags ?? []), row.note].join('\n').toLowerCase();
     if (!words.every((word) => said.includes(word) || written.includes(word))) {
       return [];
     }
 
     // The words that only the person's own text holds: the first tag that has one says why the row is there, else the note.
     const only = words.filter((word) => !said.includes(word));
-    const tag = row.tags.find((candidate) => only.some((word) => candidate.toLowerCase().includes(word)));
+    const tag = (row.tags ?? []).find((candidate) => only.some((word) => candidate.toLowerCase().includes(word)));
     return only.length === 0 ? [row] : [{ ...row, why: tag === undefined ? 'Note matches' : `Tag: ${tag}` }];
   });
 }

@@ -62,4 +62,4 @@ export function hostOf(first: ConnectionsViewV1) {
 }
 
 /** A folder as the folders are read (`organization/folders.ts`): its members, and the object it was read from. */
-export const folderOf = (id: string, name: string, ...keys: readonly string[]): Folder => ({ id, name, members: new Set(keys), stored: { id, name, members: keys }, held: keys });
+export const folderOf = (id: string, name: string, ...keys: readonly string[]): Folder => ({ id, name, members: new Set(keys), stored: { id, name, members: keys }, held: keys, rules: [] });
