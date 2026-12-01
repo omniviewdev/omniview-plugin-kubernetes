@@ -324,6 +324,20 @@ func TestScopeValuesWatchEndsWhenTheConnectionIsUnhealthy(t *testing.T) {
 	assert.Equal(t, 2, f.watches(), "the watch released its source")
 }
 
+// A connection already found unreachable is not a live watch: the host is not told to read, and the watch ends.
+func TestScopeValuesWatchOfAnUnhealthyConnectionSignalsNothing(t *testing.T) {
+	f := newScopeWatchFixture(t, "default")
+	unhealthy := make(chan struct{})
+	close(unhealthy)
+	acquireScopeHealth = func(context.Context, *clients.ClientSet, interface{ LastSyncResourceVersion() string }) (<-chan struct{}, func(), error) {
+		return unhealthy, func() {}, nil
+	}
+	t.Cleanup(func() { acquireScopeHealth = resourcers.AcquireInformerHealth })
+	w := f.watch("namespace")
+	require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(w.end(t)))
+	assert.Empty(t, w.signals, "a watch that was never live signalled")
+}
+
 func TestScopeValuesWatchEndsWhenTheCacheDoesNotSync(t *testing.T) {
 	f := newScopeWatchFixture(t, "default")
 	f.api.withholdSync = true
