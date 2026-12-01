@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALL_NAMESPACES, isNamespaced, scopeConstraint, scopeKey, scopeText, type NamespaceScope } from './scope';
+import type { ScopeSelectionV1 } from '../contract/v1';
 
-// The namespaces a count (or a list) is read in: all of them, or one of a chosen few. There is no namespace menu yet, so the sidebar and the lists read all of them; the scope is still a value of its own
-// so that the day there is a menu a change of scope is a change of input, and what depends on it (what is asked, what is kept, what a refusal says) follows.
+import {
+  ALL_NAMESPACES,
+  isNamespaced,
+  MAX_NAMESPACE_READS,
+  NAMESPACE_SCOPE,
+  namespaceScopeOf,
+  namespacesOf,
+  readPlan,
+  scopeConstraint,
+  scopeFaceText,
+  scopeKey,
+  scopeOfKey,
+  scopeText,
+  type NamespaceScope,
+} from './scope';
+
+// The namespaces a count (or a list) is read in: all of them, or one of a chosen few. The person chooses them in the scope lane (SC1) and the host hands the choice to every hook of the connection (`ContextV1.scope`); the scope is a value of its
+// own, an input of what reads, so that a change of choice changes what is asked, what is kept and what a refusal says, and nothing else.
 
 const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
 
@@ -86,5 +102,145 @@ describe('isNamespaced: what the catalog says of a type', () => {
 
   it('looks at the dimension\'s name, not at a type that happens to mention a namespace', () => {
     expect(isNamespaced({ queryDimensions: [dimension('namespaces'), dimension('Namespace')] })).toBe(false);
+  });
+});
+
+const choice = (...values: readonly string[]): readonly ScopeSelectionV1[] => [{ dimension: 'namespace', match: 'oneOf', values }];
+/** A choice of this many namespaces, named so that the order of their names is not the order they are given in. */
+const many = (count: number): readonly string[] => Array.from({ length: count }, (_, index) => `ns-${String(count - index).padStart(2, '0')}`);
+
+describe('NAMESPACE_SCOPE: what the plugin declares of the dimension it is narrowed by', () => {
+  it('is the namespace dimension of the Kubernetes types, in the words of the lane', () => {
+    expect(NAMESPACE_SCOPE).toEqual({
+      dimension: 'namespace',
+      label: 'Namespaces',
+      icon: 'folder-tree',
+      words: { all: 'All namespaces', other: 'namespaces', search: 'Search namespaces', empty: 'No namespaces' },
+    });
+  });
+});
+
+describe('namespaceScopeOf: what the host says is chosen, read as the scope this plugin reads', () => {
+  it('is every namespace when the host says nothing: a host that predates the choice, or a route that names no connection', () => {
+    expect(namespaceScopeOf(undefined)).toBe(ALL_NAMESPACES);
+    expect(namespaceScopeOf([])).toBe(ALL_NAMESPACES);
+  });
+
+  it('is every namespace for an entry that says any', () => {
+    expect(namespaceScopeOf([{ dimension: 'namespace', match: 'any' }])).toBe(ALL_NAMESPACES);
+  });
+
+  it('is the chosen few for a oneOf, sorted and each once, so that one choice is one read however the host listed it', () => {
+    expect(namespaceScopeOf(choice('b', 'a', 'b'))).toEqual({ kind: 'oneOf', namespaces: ['a', 'b'] });
+    expect(scopeKey(namespaceScopeOf(choice('b', 'a')))).toBe(scopeKey(namespaceScopeOf(choice('a', 'b', 'a'))));
+  });
+
+  it('reads the entry of its own dimension and no other: what is chosen of another dimension says nothing of namespaces', () => {
+    const zones: ScopeSelectionV1 = { dimension: 'zone', match: 'oneOf', values: ['north'] };
+
+    expect(namespaceScopeOf([zones])).toBe(ALL_NAMESPACES);
+    expect(namespaceScopeOf([zones, ...choice('dev')])).toEqual({ kind: 'oneOf', namespaces: ['dev'] });
+  });
+
+  it('takes a oneOf of no value for no choice: the host never says one, and a read of no namespace is not what a person chose', () => {
+    expect(namespaceScopeOf(choice())).toBe(ALL_NAMESPACES);
+  });
+
+  it('does not change what it is given', () => {
+    const values = Object.freeze(['b', 'a']);
+    const selection = Object.freeze([Object.freeze({ dimension: 'namespace', match: 'oneOf' as const, values })]);
+
+    expect(namespaceScopeOf(selection)).toEqual({ kind: 'oneOf', namespaces: ['a', 'b'] });
+    expect(values).toEqual(['b', 'a']);
+  });
+});
+
+describe('namespacesOf: the namespaces a scope names', () => {
+  it('is none for every namespace, and the names sorted and each once for a chosen few', () => {
+    expect(namespacesOf(ALL_NAMESPACES)).toEqual([]);
+    expect(namespacesOf(oneOf())).toEqual([]);
+    expect(namespacesOf(oneOf('b', 'a', 'b'))).toEqual(['a', 'b']);
+  });
+});
+
+describe('scopeOfKey: the scope a key stands for', () => {
+  it('is the inverse of scopeKey: the key says the content, so a hook that holds one value for one content holds it by the key', () => {
+    for (const scope of [oneOf('a'), oneOf('a', 'b'), oneOf('a,b', 'c"d')]) {
+      expect(scopeOfKey(scopeKey(scope))).toEqual(scope);
+    }
+  });
+
+  it('is the one object that says every namespace for the key of every namespace', () => {
+    expect(scopeOfKey(scopeKey(ALL_NAMESPACES))).toBe(ALL_NAMESPACES);
+    expect(scopeOfKey(scopeKey(oneOf()))).toBe(ALL_NAMESPACES);
+  });
+});
+
+describe('readPlan: how a kind is read in a scope', () => {
+  it('is a read with no constraint and no filter for every namespace', () => {
+    expect(readPlan(ALL_NAMESPACES, true)).toEqual({ constraint: undefined, keep: undefined, read: ALL_NAMESPACES });
+  });
+
+  it('hands a kind that lives in a namespace the namespaces chosen, sorted and each once, and keeps every row it reads', () => {
+    const plan = readPlan(oneOf('b', 'a', 'b'), true);
+
+    expect(plan.constraint).toEqual([{ dimension: 'namespace', match: 'oneOf', values: ['a', 'b'] }]);
+    expect(plan.keep).toBeUndefined();
+    expect(scopeText(plan.read)).toBe('the namespaces a and b');
+  });
+
+  it('hands a kind that lives in no namespace nothing, whatever is chosen: the backend refuses a namespace for it', () => {
+    for (const scope of [ALL_NAMESPACES, oneOf('a'), oneOf('a', 'b'), oneOf(...many(MAX_NAMESPACE_READS + 1))]) {
+      expect(readPlan(scope, false)).toEqual({ constraint: undefined, keep: undefined, read: ALL_NAMESPACES });
+    }
+  });
+
+  it('reads one source for each namespace up to the cap, which is eight: more sources are more informers and more probes before the first rows', () => {
+    expect(MAX_NAMESPACE_READS).toBe(8);
+
+    const atTheCap = readPlan(oneOf(...many(MAX_NAMESPACE_READS)), true);
+
+    expect(atTheCap.constraint).toEqual([{ dimension: 'namespace', match: 'oneOf', values: [...many(MAX_NAMESPACE_READS)].sort() }]);
+    expect(atTheCap.keep).toBeUndefined();
+  });
+
+  it('reads every namespace above the cap, through one source, and keeps the rows of the namespaces chosen', () => {
+    const names = many(MAX_NAMESPACE_READS + 1);
+    const plan = readPlan(oneOf(...names), true);
+
+    expect(plan.constraint).toBeUndefined();
+    expect(plan.keep).toEqual(new Set(names));
+    expect(plan.read).toBe(ALL_NAMESPACES);
+  });
+
+  it('is the same plan for the same scope however it was made: a hook that holds a plan by the scope\'s key holds one value', () => {
+    expect(readPlan(scopeOfKey(scopeKey(oneOf('b', 'a'))), true)).toEqual(readPlan(oneOf('a', 'b'), true));
+  });
+});
+
+// What the lane's face says of the choice for a host that predates SC1 (a host that has it writes the text itself, by the same rule): every namespace, or the one or two that fit in the 24 characters of a face, or how many.
+describe('scopeFaceText: what the Namespaces face says of the choice', () => {
+  it('says every namespace for all of them', () => {
+    expect(scopeFaceText(ALL_NAMESPACES)).toBe('All namespaces');
+    expect(scopeFaceText(oneOf())).toBe('All namespaces');
+  });
+
+  it('says one namespace by its name, and two joined by a comma when both fit in 24 characters', () => {
+    expect(scopeFaceText(oneOf('dev'))).toBe('dev');
+    expect(scopeFaceText(oneOf('north', 'south'))).toBe('north, south');
+    expect(scopeFaceText(oneOf('north', 'south-east-000000'))).toBe('north, south-east-000000');
+  });
+
+  it('says how many when two do not fit, and for three or more however short', () => {
+    expect(scopeFaceText(oneOf('north', 'south-east-0000000'))).toBe('2 namespaces');
+    expect(scopeFaceText(oneOf('a', 'b', 'c'))).toBe('3 namespaces');
+    expect(scopeFaceText(oneOf(...many(12)))).toBe('12 namespaces');
+  });
+
+  it('cuts one name that is longer than 24 characters with an ellipsis, so that no count says "1 namespaces"', () => {
+    const text = scopeFaceText(oneOf('a-very-long-namespace-name-indeed'));
+
+    expect(text).toHaveLength(24);
+    expect(text.endsWith('…')).toBe(true);
   });
 });

@@ -2,7 +2,8 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { connectionFace, connectionName, useChosenConnection } from './connection';
+import { connectionFace, connectionName, namespacesControl, namespacesFace, useChosenConnection } from './connection';
+import { ALL_NAMESPACES, type NamespaceScope } from './sidebar/scope';
 
 // The runtime answers the list of connections: what is under test is which connection the page reads and what the frame calls it. The ID of a connection is a key and a route
 // (`<slug>-<10 hex>`); the frame prints the connection's NAME, so no fake here has an id that equals its name.
@@ -253,5 +254,56 @@ describe('connectionFace: what a host without the role marker reads', () => {
       expect(face.role).toBe('connection');
       expect(face.icon).toBe('server');
     }
+  });
+});
+
+const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
+
+// The Namespaces face of a list page is the control of the namespace dimension (SC1): it names the dimension, so that the host makes the picker and keeps the choice, and says the choice in its own text for a host that predates it. The
+// face of the page of one object, which sits in one namespace, is plain text: it says where the object is, and there is nothing to choose.
+describe('namespacesControl: the Namespaces face as the control of the namespace dimension', () => {
+  it('names the dimension, so that the host draws the picker, and says every namespace when nothing is chosen', () => {
+    expect(namespacesControl(ALL_NAMESPACES, [])).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces', dimension: 'namespace' });
+  });
+
+  it('says the choice in its text, for a host that predates the control', () => {
+    expect(namespacesControl(oneOf('dev'), []).text).toBe('dev');
+    expect(namespacesControl(oneOf('dev', 'checkout'), []).text).toBe('checkout, dev');
+    expect(namespacesControl(oneOf('a', 'b', 'c'), []).text).toBe('3 namespaces');
+  });
+
+  it('has no cue while every namespace is chosen, whatever the page does not filter', () => {
+    expect(namespacesControl(ALL_NAMESPACES, ['Nodes'])).not.toHaveProperty('cue');
+  });
+
+  it('has no cue for a page the choice narrows in everything it lists', () => {
+    expect(namespacesControl(oneOf('dev'), [])).not.toHaveProperty('cue');
+  });
+
+  it('says what the choice does not filter, while a few namespaces are chosen', () => {
+    expect(namespacesControl(oneOf('dev'), ['Nodes'])).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'dev', dimension: 'namespace', cue: 'Does not filter Nodes' });
+    expect(namespacesControl(oneOf('a', 'b'), ['Persistent Volumes']).cue).toBe('Does not filter Persistent Volumes');
+  });
+
+  it('says two things with "or", and three with a comma and a last "or"', () => {
+    expect(namespacesControl(oneOf('dev'), ['Nodes', 'Namespaces']).cue).toBe('Does not filter Nodes or Namespaces');
+    expect(namespacesControl(oneOf('dev'), ['Nodes', 'Roles', 'Namespaces']).cue).toBe('Does not filter Nodes, Roles or Namespaces');
+  });
+
+  it('keeps a cue of 40 characters, which is what the host draws, and leaves out one that is longer rather than cut it', () => {
+    const fits = 'x'.repeat(40 - 'Does not filter '.length);
+
+    expect(namespacesControl(oneOf('dev'), [fits]).cue).toBe(`Does not filter ${fits}`);
+    expect(namespacesControl(oneOf('dev'), [`${fits}x`])).not.toHaveProperty('cue');
+  });
+});
+
+describe('namespacesFace: the namespace an object sits in', () => {
+  it('is plain text, with no dimension to choose: the page of one object has one namespace and nothing to pick', () => {
+    const face = namespacesFace('shop');
+
+    expect(face).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'shop' });
+    expect(face).not.toHaveProperty('dimension');
+    expect(face).not.toHaveProperty('cue');
   });
 });

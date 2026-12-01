@@ -37,6 +37,24 @@ describe('the contribution', () => {
     expect(contributionV1.rail).toBe(true);
   });
 
+  it('declares the namespace dimension a person narrows a connection by, in the words of the lane, so that the host draws the control and keeps the choice (SC1)', () => {
+    expect(contributionV1.scopes).toEqual([
+      {
+        dimension: 'namespace',
+        label: 'Namespaces',
+        icon: 'folder-tree',
+        words: { all: 'All namespaces', other: 'namespaces', search: 'Search namespaces', empty: 'No namespaces' },
+      },
+    ]);
+  });
+
+  it('declares a glyph the kit has, and no more dimensions than the host takes', () => {
+    expect(contributionV1.scopes.length).toBeLessThanOrEqual(2);
+    for (const dimension of contributionV1.scopes) {
+      expect(isIconName(dimension.icon)).toBe(true);
+    }
+  });
+
   it('opens the Overview page, and every entry of its sidebar opens a page of the contribution: the Overview first, then the kinds', () => {
     expect(contributionV1.home).toBe('overview');
     expect(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id)).toEqual(['overview', ...LISTS]);
