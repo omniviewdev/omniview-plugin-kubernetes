@@ -5,7 +5,7 @@ import { isObject } from '../../kinds/object';
 
 /** The facts a rule can read, in the words the sheet says them in. The labels of a connection may state either, or neither. */
 export const FIELDS = { platform: 'Platform', region: 'Region' } as const;
-export type Field = keyof typeof FIELDS;
+export type RuleField = keyof typeof FIELDS;
 
 type Test = (fact: string, value: string) => boolean;
 
@@ -18,12 +18,12 @@ export const OPS = {
 } as const satisfies Record<string, { readonly label: string; readonly test: Test }>;
 export type Op = keyof typeof OPS;
 
-export type Rule = { readonly field: Field; readonly op: Op; readonly value: string };
+export type Rule = { readonly field: RuleField; readonly op: Op; readonly value: string };
 
 /** What a connection states of the facts a rule reads: `undefined` is not known. */
-export type Facts = Readonly<Record<Field, string | undefined>>;
+export type Facts = Readonly<Record<RuleField, string | undefined>>;
 
-const isField = (value: unknown): value is Field => typeof value === 'string' && Object.hasOwn(FIELDS, value);
+export const isField = (value: unknown): value is RuleField => typeof value === 'string' && Object.hasOwn(FIELDS, value);
 const isOp = (value: unknown): value is Op => typeof value === 'string' && Object.hasOwn(OPS, value);
 
 /** The rule an item of `rules` says, by SHAPE: a field and an operator this build has, and a text value. Any other item (a field or an operator of a later build) is not read: it is carried as it was, shown unavailable and never evaluated. */

@@ -1305,6 +1305,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const FOLDER = 'planted-folder-5be2c8';
     const TYPED = 'typed-folder-8d2f61';
     const RENAMED = 'renamed-folder-3a9c7e';
+    const RULE = 'typed-rule-6e1b40';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1346,9 +1347,14 @@ describe('the person\'s tags, notes and avatar colors', () => {
       fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
       fireEvent.click(screen.getByRole('menuitem', { name: 'Edit folder…' }));
       fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('textbox', { name: /^Name/ }), { target: { value: RENAMED } });
+      // A rule typed into it is the person's too.
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Add rule' }));
+      fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('combobox', { name: 'Rule 1 operator' }), { target: { value: 'contains' } });
+      fireEvent.change(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('textbox', { name: 'Rule 1 value' }), { target: { value: RULE } });
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Save' }));
       await settle();
       expect(JSON.stringify(filed.stored())).toContain(RENAMED);
+      expect(JSON.stringify(filed.stored())).toContain(RULE);
       fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
       fireEvent.click(screen.getByRole('menuitem', { name: 'Delete folder…' }));
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
@@ -1363,7 +1369,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED]) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }
