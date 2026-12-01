@@ -7,11 +7,12 @@ import { CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, FAILED_WORDS, LAN
 import { membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { allowedOf, primaryOf, rowsOf, standingOf, toneOf } from './model';
 import { FolderDialog } from './organization/FolderDialogs';
-import { useFolders } from './organization/folders';
-import { sheetTitle, useIdentities } from './organization/identities';
+import { FOLDERS_KEY, useFolders } from './organization/folders';
+import { IDENTITIES_KEY, sheetTitle, useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { said } from './organization/rules';
-import { useOrganization } from './organization/store';
+import { ORGANIZATION_KEY } from './organization/schema';
+import { useAnswered, useOrganization } from './organization/store';
 import { AnswerNotice, FactValue, OrganizationNotice } from './parts';
 
 // The settings of one connection (the mock's `renderConnection`, k8s-connections.js): the connection the route's `id` names, as the host lists it, in the mock's cards and words. Connection: what the kubeconfig states of the context, read-only. Organization: the rows of the
@@ -23,12 +24,16 @@ const CONTEXT: ReadonlyArray<readonly [label: string, key: string, mono?: true]>
 
 const TILE = { icon: 'server', tone: 'blue' } as const;
 
+/** The saved documents the controls of the organization are drawn from: they wait until the host has answered each (a pin that is not read yet is not an unpinned connection). */
+const KEYS = [ORGANIZATION_KEY, FOLDERS_KEY, IDENTITIES_KEY];
+
 export function ConnectionSettings({ context }: { readonly context: CustomPageContextV1 }) {
   const { connections, openPage, plugin, route, settings } = context;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const organization = useOrganization(plugin);
   const identities = useIdentities(plugin);
   const filing = useFolders(plugin);
+  const answered = useAnswered(plugin, KEYS);
   const pins = organization?.pins;
   const rows = useMemo(() => rowsOf(view.connections, pins, undefined, identities?.known, filing?.folders), [view.connections, pins, identities?.known, filing?.folders]);
   const { open, run, organize, identify, answer, dismiss, editing, stopEditing, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
@@ -45,10 +50,10 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
         {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
           <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
         ) : (
-          <>
+          <Stack gap={12} align="center">
             <EmptyState icon="server" title="This connection is no longer available" hint="It may have been removed, or its kubeconfig may have changed." action={settingsAction(settings)} />
             <Link to={{ page: CONNECTIONS_PAGE }}>Back to Connections</Link>
-          </>
+          </Stack>
         )}
       </Stack>
     );
@@ -81,14 +86,12 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
       <SectionCard title="Connection" pad>
         <KeyValue rows={facts} />
       </SectionCard>
-      {identify === undefined && pin === undefined && foldering === undefined ? null : (
+      {!answered || identify === undefined ? null : (
         <SectionCard title="Organization" pad>
           <Stack gap={12}>
-            {identify === undefined ? null : (
-              <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? 'How this connection is named in lists and search.' : row.tags.join(', ')}>
-                <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
-              </Field>
-            )}
+            <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? 'How this connection is named in lists and search.' : row.tags.join(', ')}>
+              <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
+            </Field>
             {foldering === undefined ? null : (
               <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
                 <Stack gap={12}>

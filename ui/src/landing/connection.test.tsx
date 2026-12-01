@@ -71,20 +71,24 @@ const GONE = 'This connection is no longer available';
 describe('the settings of one connection', () => {
   it('is drawn for the connection its route names, with the host\'s name and word for it, what the kubeconfig states of it (what it does not state is left out) and what the cluster says; follows a name the host gives it, and logs nothing of any of it', () => {
     const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
-    const host = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage: vi.fn() });
+    const openPage = vi.fn();
+    const host = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage });
     expect(title()).toHaveTextContent('Connection settings north');
     expect(screen.getAllByText('Connected').length).toBeGreaterThan(0);
     expect(facts()).toMatchObject({ 'Display name': 'north', Cluster: 'north-cluster', 'API server': 'https://10.0.0.1:6443', Kubeconfig: '/home/me/.kube/config', Kubernetes: 'v1.31.4' });
     expect(facts()).not.toHaveProperty('User');
     // The crumbs name the connection, and the first leads to the plugin's home.
-    expect(button('Kubernetes')).toBeInTheDocument();
-    expect(screen.getAllByText('north').length).toBeGreaterThan(1);
+    const crumbs = () => within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((crumb) => crumb.textContent);
+    expect(crumbs()).toEqual(['Kubernetes', 'north', 'Connection settings']);
+    fireEvent.click(button('Kubernetes'));
+    expect(openPage).toHaveBeenCalledExactlyOnceWith({ page: 'landing' });
 
     act(() => {
       host.set(viewOf(north('connected', { name: 'North prod' }), connectionOf('south', 'disconnected')));
     });
     expect(title()).toHaveTextContent('Connection settings North prod');
     expect(facts()['Display name']).toBe('North prod');
+    expect(crumbs()).toEqual(['Kubernetes', 'North prod', 'Connection settings']);
     expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
   });
 
@@ -121,10 +125,11 @@ describe('the settings of one connection', () => {
     expect(screen.queryByText(GONE)).toBeNull();
   });
 
-  it('starts a connection that is not connected from the header (Connect, Sign in, Retry, as the table says), and for one that is connected opens the cluster, checks it, disconnects it and removes it: the host\'s verb for THIS key each time', () => {
+  it('starts a connection that is not connected from the header (Connect, Sign in, Retry, as the table says) and says the host\'s sentence for it, and for one that is connected opens the cluster, checks it (and tells what the host answers), disconnects it and removes it: the host\'s verb for THIS key each time', async () => {
     for (const [state, label] of [['disconnected', 'Connect'], ['unauthorized', 'Sign in'], ['unreachable', 'Retry']] as const) {
-      const { connect } = mount(viewOf(north(state)));
+      const { connect } = mount(viewOf(north(state, { reason: 'The host says why.' })));
       expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+      expect(screen.getByText('The host says why.')).toBeInTheDocument();
       fireEvent.click(button(label));
       expect(connect).toHaveBeenCalledWith('north');
       cleanup();
@@ -133,6 +138,7 @@ describe('the settings of one connection', () => {
     const { open, check, disconnect, remove } = mount(viewOf(north()));
     fireEvent.click(button('Open cluster'));
     fireEvent.click(button('Check connection'));
+    expect(await screen.findByText('Check passed.')).toBeInTheDocument();
     fireEvent.click(button('Disconnect'));
     fireEvent.click(button('More actions for Connection settings'), { detail: 1 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove connection…' }));
@@ -152,9 +158,10 @@ describe('the settings of one connection', () => {
     expect(settings.open).toHaveBeenCalledTimes(1);
   });
 
-  it('pins and unpins through the switch with the change the menu makes, which the host keeps; and where what is saved cannot be read the switch says so and changes nothing', async () => {
+  it('draws the controls of the organization once the host has answered the first read of what is saved (a pin not read yet is not a connection that is not pinned), and pins and unpins through the switch with the change the menu makes, which the host keeps; where what is saved cannot be read the switch says so and changes nothing', async () => {
     const { 'organization.v1': disk } = holds();
     mount(viewOf(north()));
+    expect(screen.queryByRole('switch', { name: 'Pinned' })).toBeNull();
     await settle();
     const pinned = () => screen.getByRole('switch', { name: 'Pinned' });
     fireEvent.click(pinned());
@@ -176,7 +183,7 @@ describe('the settings of one connection', () => {
   });
 
   it('puts the connection in a folder by hand and takes it out, as the menu\'s Folders do; a folder whose rule puts it in is checked and read-only, with the rule that does', async () => {
-    const rule = { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] };
+    const rule = { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }, { field: 'name', op: 'contains', value: 'north' }] };
     const { 'folders.v1': disk } = holds({ 'folders.v1': { version: 1, folders: [{ id: 'f1', name: 'Platform team', members: [] }, { id: 'f2', name: 'EKS clusters', members: [], rules: rule }] } });
     mount(viewOf(north()));
     await settle();
@@ -184,7 +191,9 @@ describe('the settings of one connection', () => {
     const ruled = screen.getByRole('checkbox', { name: 'EKS clusters' });
     expect(ruled).toBeChecked();
     expect(ruled).toHaveAttribute('aria-disabled', 'true');
-    expect(ruled).toHaveAccessibleDescription(/Added by a rule: Platform equals EKS\./);
+    expect(ruled).toHaveAccessibleDescription(/Added by a rule: Platform equals EKS and Name contains north\./);
+    // The sentence is drawn under the folder's name, not only held in the box's description.
+    expect(screen.getAllByText(/Added by a rule: Platform equals EKS and Name contains north\./).some((node) => !node.hasAttribute('hidden'))).toBe(true);
     fireEvent.click(ruled);
     await settle();
     expect(disk.writes()).toBe(0);
@@ -216,14 +225,19 @@ describe('the settings of one connection', () => {
     expect(screen.getByText('prod')).toBeInTheDocument();
   });
 
-  it('draws only the controls the host can back: no Organization card where it keeps no saved data and cannot rename, and the name and tags alone where it can only rename', () => {
+  it('draws only the controls the host can back: no Organization card where it keeps no saved data and cannot rename, the name and tags alone where it can only rename, and the tags and note without the name where it cannot rename', async () => {
     mount(viewOf(north()));
     expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
     cleanup();
     mount(viewOf(north()), { id: 'north' }, {}, true);
     expect(screen.getByRole('heading', { name: 'Organization' })).toBeInTheDocument();
-    expect(button('Edit…')).toBeInTheDocument();
+    expect(screen.getByText('Name and tags')).toBeInTheDocument();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Folders/ })).toBeNull();
+    cleanup();
+    holds();
+    mount(viewOf(north()));
+    await settle();
+    expect(screen.getByText('Tags and note')).toBeInTheDocument();
   });
 });

@@ -415,13 +415,13 @@ describe('the menu of a connection', () => {
   it('opens the connection\'s settings with its key, as a link would and not in a new tab, from Connection settings on the home page and on the page of all the connections alike, where the host gives the page `openPage`; the item is there for a connection the host is busy with', () => {
     const openPage = vi.fn();
     for (const Body of [Home, ConnectionsList]) {
-      mount(Body, ready(connection('north', 'connected'), connection('busy', 'connected', { busy: 'checking' })), {}, { openPage });
+      mount(Body, ready(connection('north-key', 'connected', { name: 'north' }), connection('busy', 'connected', { busy: 'checking' })), {}, { openPage });
       expect(menuOf('busy').byName('Connection settings')).not.toHaveAttribute('aria-disabled');
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       fireEvent.click(menuOf('north').byName('Connection settings'));
       cleanup();
     }
-    expect(openPage.mock.calls).toEqual(Array.from({ length: 2 }, () => [{ page: 'connection-settings', params: { id: 'north' } }]));
+    expect(openPage.mock.calls).toEqual(Array.from({ length: 2 }, () => [{ page: 'connection-settings', params: { id: 'north-key' } }]));
   });
 });
 
