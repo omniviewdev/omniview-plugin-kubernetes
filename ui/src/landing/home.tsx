@@ -20,8 +20,8 @@ import { folderParams } from './place';
 import { ConnectionsSection, ViewsSection } from './sections';
 
 // The plugin's home page, the page the window opens when the plugin is opened and no connection is chosen (the mock's `renderHome`, k8s-connections.js): the plugin's header, with how the connections stand in its facts
-// line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and its cards (`sections.tsx`, the mock's `homeCards`): the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them;
-// a card for each folder, with the first five of its connections (put there by hand or by its rules); and the saved views. The connections are the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the mock's (`homeOrder`): the
+// line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and its cards (`sections.tsx`, the mock's `homeCards`): the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them when there are more;
+// a card for each folder, with the first five of its connections (put there by hand or by its rules) and the way to all of them when there are more; and the saved views. The connections are the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the mock's (`homeOrder`): the
 // person's pins first, in the order they were pinned (`organization/`, where the host keeps their organization), then the connections they opened lately, the most recent first (`organization/recent.ts`), then the host's: by name.
 // The cards draw the connections, so they wait until the host has answered the keys the rows are drawn from (earlier they would show a list in the wrong order, or a tile of the wrong color), and a key that cannot be read leaves out its own card alone
 // (the folders, or the tags their rules read; the views). A host that keeps no saved data draws the card of the connections only.
@@ -86,7 +86,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint={NONE_HINT} action={settingsAction(settings)} /> : null}
       {rows.length === 0 || !answered ? null : (
         <>
-          <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} always columns={columns} menu={menu} />
+          <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} />
           {folders.map((folder) => (
             <ConnectionsSection key={folder.id} title={folder.name} rows={rows.filter((row) => row.folders.includes(folder.id))} limit={FOLDER_LIMIT} to={{ page: CONNECTIONS_PAGE, params: folderParams(folder.id) }} columns={columns} menu={menu} />
           ))}

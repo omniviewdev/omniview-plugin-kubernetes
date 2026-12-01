@@ -1928,7 +1928,7 @@ describe('the cards of the home page', () => {
     expect([within(card('Fleet')).queryByRole('region'), count('Fleet')]).toEqual([null, '6']);
   });
 
-  it('links each card to the page of all the connections as the mock does: the card of every connection always, a folder only when it holds more than it lists (and then narrowed to that folder), and each saved view by name, opening the page as the view says with its id', async () => {
+  it('links each card to the page of all the connections as the mock does, only when it holds more than it lists: the card of every connection above eight, a folder above five (and then narrowed to that folder), and each saved view by name, opening the page as the view says with its id', async () => {
     hostHolds();
     mount(Home, twelve());
     await settle();
@@ -1943,10 +1943,11 @@ describe('the cards of the home page', () => {
     expect(within(card('Saved views')).getByRole('link', { name: 'Europe' })).toBeInTheDocument();
   });
 
-  it('draws no card but the connections\' where the host keeps no saved data (with the way to all of them however few they are, as it always did), and none at all while there is no connection (the empty state alone), whatever is saved', async () => {
-    mount(Home, ready(connection('alpha', 'connected'), connection('bravo', 'disconnected')));
+  it('draws no card but the connections\' where the host keeps no saved data, with no way to all of them while it lists them all (eight), and none at all while there is no connection (the empty state alone), whatever is saved', async () => {
+    mount(Home, ready(...['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel'].map((key) => connection(key, 'disconnected'))));
     expect(headings()).toEqual(['Connections']);
-    expect(screen.getByRole('link', { name: 'View all 2' })).toBeInTheDocument();
+    expect(names()).toHaveLength(8);
+    expect(screen.queryByRole('link', { name: /View all/ })).toBeNull();
 
     cleanup();
     hostHolds();

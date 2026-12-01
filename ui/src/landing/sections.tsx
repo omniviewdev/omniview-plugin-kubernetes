@@ -18,16 +18,14 @@ type ConnectionsProps = {
   readonly rows: readonly ConnectionRow[];
   /** How many of them it lists. */
   readonly limit: number;
-  /** Where the way to all of them goes. */
+  /** Where the way to all of them goes: shown only when the card lists fewer than it holds. */
   readonly to: LinkTarget;
-  /** The way to all of them is there whatever the count, as the home page's card of every connection has always had it; else only when the card lists fewer than it holds. */
-  readonly always?: boolean;
   readonly columns: ReadonlyArray<DataTableColumn<ConnectionRow>>;
   readonly menu: string;
 };
 
 /** A card of connections: their rows in the compact table, and the way to all of them. A card that holds none says why (the mock's compact empty state), in a line, as the kit has no such part. */
-export function ConnectionsSection({ title, rows, limit, to, always = false, columns, menu }: ConnectionsProps) {
+export function ConnectionsSection({ title, rows, limit, to, columns, menu }: ConnectionsProps) {
   return (
     <SectionCard title={title} meta={String(rows.length)} collapse={{ defaultOpen: true }} pad={rows.length === 0}>
       {rows.length === 0 ? (
@@ -40,7 +38,7 @@ export function ConnectionsSection({ title, rows, limit, to, always = false, col
       ) : (
         <>
           <DataTable<ConnectionRow> label={title} rows={rows.slice(0, limit)} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />
-          {always || rows.length > limit ? (
+          {rows.length > limit ? (
             <Stack pad={8}>
               <Link to={to}>
                 <Icon name="arrow-right" /> View all {String(rows.length)}
