@@ -1,5 +1,4 @@
 import {
-  Chip,
   DataView,
   PageHeader,
   SearchField,
@@ -9,6 +8,7 @@ import {
   type CardGridContent,
   type CollectionFooterProps,
   type DataTableSort,
+  type DataViewApplied,
   type DataViewState,
   type PageHeaderMenuItem,
   type QuickFiltersProps,
@@ -22,7 +22,7 @@ import type { CustomPageContextV1 } from '../contract/v1';
 import { connectionCard, connectionColumns } from './collection';
 import { FAILED_WORDS, NONE_HINT } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
-import { settingsCommands, useConnectionActions, useRefresh } from './hooks';
+import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
 import { DeleteFolderDialog, FolderDialog } from './organization/FolderDialogs';
 import { useFolders, type Folder } from './organization/folders';
@@ -35,7 +35,7 @@ import { AnswerNotice, OrganizationNotice } from './parts';
 import { paramsOf, placeOf, scopeOf } from './place';
 
 // The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention and, once the person has any, Pinned and Recent),
-// a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the connections in either, and the footer that counts them. The connections are the
+// a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the filters in force as removable chips, the connections in either, and the footer that counts them. The connections are the
 // window's (`context.connections`), narrowed here by what the person asks for. The state filter and the facets are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
 // at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet replaces the page's own, so a choice among the
 // values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
@@ -115,7 +115,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     : view.failed && rows.length === 0
       ? { kind: 'error', message: FAILED_WORDS, onRetry: refresh }
       : rows.length === 0
-        ? { kind: 'empty', hint: NONE_HINT }
+        ? { kind: 'empty', hint: NONE_HINT, action: settingsAction(settings) }
         : shown.length === 0
           ? { kind: 'no-match' }
           : { kind: 'ready' };
@@ -126,6 +126,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     label: 'Connection state',
     total: view.loaded ? rows.length : undefined,
     selected: place.scope,
+    narrowed: place.folder !== undefined,
     onSelect: (id) => {
       setParams(paramsOf({ ...place, scope: scopeOf(id), folder: undefined }), { history: 'push' });
     },
@@ -142,6 +143,22 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     noun: 'connection',
     plural: 'connections',
     status: refreshing ? { text: 'Refreshing…', busy: true } : view.failed && rows.length > 0 ? { text: 'The last refresh failed' } : undefined,
+  };
+  // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet are not) or in the page's own state (the search); Clear filters takes them all off and leaves the strip's state.
+  const searched = query.trim();
+  const valueChips = (facet: 'platform' | 'region', name: string) =>
+    place[facet].map((value) => ({ id: `${facet}:${value}`, label: `${name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, [facet]: place[facet].filter((other) => other !== value) })); } }));
+  const applied: DataViewApplied = {
+    items: [
+      ...(place.folder === undefined ? [] : [{ id: 'folder', label: filing?.loading === true ? 'Folder' : `Folder: ${folder?.name ?? 'Missing folder'}`, onRemove: () => { setParams(paramsOf({ ...place, folder: undefined }), { history: 'push' }); } }]),
+      ...(searched === '' ? [] : [{ id: 'search', label: `Search: ${searched}`, onRemove: () => { setQuery(''); } }]),
+      ...valueChips('platform', 'Platform'),
+      ...valueChips('region', 'Region'),
+    ],
+    onClear: () => {
+      setQuery('');
+      setParams(paramsOf({ ...place, folder: undefined, platform: [], region: [] }), { history: 'push' });
+    },
   };
   const frame = {
     label: 'Connections',
@@ -183,9 +200,9 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
             }}
           />
         ) : null}
-        {place.folder === undefined ? null : <Chip onRemove={() => { setParams(paramsOf({ ...place, folder: undefined }), { history: 'push' }); }}>{`Folder${filing?.loading === true ? '' : `: ${filing?.folders.find((folder) => folder.id === place.folder)?.name ?? 'Missing folder'}`}`}</Chip>}
       </WorkspaceToolbar>
     ),
+    applied,
     footer,
     state,
   };
