@@ -275,3 +275,40 @@ Every user-visible string under `ui/src/landing/**` (the sidebar's entries are `
 | delete | 22 | |
 | label (replaced by a label) | 35 | |
 | keep | 408 | |
+
+## Result
+
+Code at `c865f8aa87`. 465 strings considered in 178 rows: 22 deleted, 35 replaced by a label, 408 kept (titles, field, button and menu labels, counts, item names, state words, validation, and the stores' own sentences). `ui/src` product code: +79 −90 lines (net −11) and −3,494 bytes of the 13 files it touches; tests +42 −48. Go is untouched.
+
+### What the pages say now
+
+- **Edit folder.** No help under Connections, no paragraph over the rules, no placeholder on a text value, no notice that the rules still include a connection (its row in the preview says `Automatic`). A rule this build cannot read says `Unavailable`. The preview is two groups with their counts and rows, `Matches 3` and `Not known 4` (the rows of `Not known` carry no word of their own; a list past 256 ends in `+N`, as in the import sheet). A locked sheet's fields and Add rule say `Cannot be changed` (the notice above says the store's sentence once). Save with nothing changed says `No changes`.
+- **Name and tags.** No help under Display name, Tags or Environment. Note keeps the ONE safety line: `Plain text. No passwords or tokens.`
+- **Confirmations.** Discard changes, Delete folder, Replace saved view and Delete view are their title, the subject's name where there is one, and Cancel and the verb. The kit takes `message` as a required string, so it is `""`. The Reset sheet is its title, a `Cannot be read` meta line, Copy saved data, Cancel and Reset.
+- **Empty states.** A folder card with no connection says `No connections`. Home's empty state and the Connections page's lose the hint (the kit's required `hint` is `""`); the title and the way to the settings stay. The settings page says `No folders`, and has no help under Name and tags (its tags stay as the line, when there are any) or under Pinned.
+- **Search footer.** `2 not known · owner: searched as text`.
+- **Reasons** (the tip or the description of a disabled control, a dash or a row), 1 to 3 words: `Connecting…`, `Checking…`, `Disconnecting…`, `Removing…` (the words the Status column says), `Not connected.`, `Saving…`, `Window too narrow`, `Could not be read`, `Sorted`, `Connections not listed`, `No platforms`, `No environments`, `No regions`. The dash of a fact that is not known says `Not stated`, `Not connected`, `Could not be read` or `Not reported`; the tip of a last known version ends in `Last known`; a check that passed says `Check passed.` and the connection's name.
+
+### Sentences that stay
+
+- `Plain text. No passwords or tokens.`: the one safety line.
+- `Enter a name.`, `Give every rule a value.`, `Use at most 8 rules.`: validation that tells the person what to fix.
+- The stores' own sentences (`UNREADABLE`, `REFUSED`, `SENTENCES` and `CHANGED` of `organization/*.ts`, for example `Your saved folders were written by a newer version of this plugin, so they are not shown and cannot be changed here.`) and the host's own (the refusal of a name, the reason line of a start that failed): each is shown once, in a notice or on the field.
+- `The name was saved, but not the tags and note. {the store's sentence}`: the result of a save that half worked.
+- `The connections could not be read.` (with Retry), `This connection is no longer available` (the title of that empty state), `The last refresh failed` (the footer's state) and `Couldn't {verb} {name}.` (the title of a failure; the sentence of the host or the store follows).
+
+### For the owner to decide
+
+- The stores' own sentences are kept verbatim as the rule says; several are two sentences (a refusal and what to do). Say if they should be cut to one.
+- `ConfirmDialog.message` and `EmptyState.hint` are required by the kit, so they are `""`: an empty paragraph that adds a small gap. The kit's own words (the empty and no-match titles of the Connections page, `Working`, `Type X to confirm`) are not this plugin's and are unchanged.
+- The version's dash and the quick view's row say `Not connected` (a 3-word alternative is `Connect to see`).
+- Two 3-word placeholders stay: `Add a tag` (the only cue for the Enter key now) and `Choose a value` (a value select with nothing to choose).
+- The Reset sheet says nothing of what Reset does or loses; the page's notice has the store's sentence.
+- `Matches 0` is a heading with no rows. `Added by a rule: Platform equals EKS and Region contains eu-` stays as the label and the rule's own text, without the full stop.
+
+### Verification
+
+- At `c865f8aa87`: `pnpm run lint`, `pnpm run build`, `pnpm test` (153 files, 5,356 tests: the count of LK16c; no test is deleted, the assertions of removed sentences are now labels, roles and counts, or are gone where the behaviour they pinned is gone) and `pnpm run test:scripts` (44 of 44) pass.
+- Real host, Omniview-server at 8e4416abc (lk-host4), private HOME and ports, `/tmp/copy/audit.mjs` on Chromium and WebKit, 51 of 51 checks each, over three hosts: one with folders (a member and a rule this build cannot read, rules unavailable as a whole, an item that cannot be read), a saved view that is tied and one that cannot be read, an unknown environment and, later, documents of a later version; one that keeps nothing of the person's; one with no connection. Opened and read: Home and its empty folder card, Edit folder (rules and preview, an unavailable member and rule, rules unavailable as a whole, Discard changes), Create folder, Name and tags (an environment this build does not know, Discard changes), Save, Rename, Replace and Delete view, the footer with an unknown field, a fact not known and both, Columns with the sorted column, the row menu (Check, Disconnect, an unavailable folder), the quick view, the Reset dialog of the saved views (the table layout's is offered too), the settings page with and without folders, the Environment facet with nothing to choose from, and both empty states. No removed sentence is drawn, tipped or described on any of them; no text of the sheets and of the footer is cut off by its box (a script compares the box of each text with its content); there is no console error, page error or failed call beyond the host's own browser-mode banner and an aborted HEAD of `custom.js`. At 700 px the quick view item says `Window too narrow`.
+- Showcase, 1440x900, in `~/Notes/omniview/landing-shots/` as `2026-12-01_COPY_<surface>-before-chromium.png`, `-after-chromium.png` and `-after-webkit.png` (the befores from the base commit's build): `edit-folder-sheet-rules-and-preview`, `name-and-tags-sheet`, `connections-footer-not-known-and-unknown-field`, `home-empty-folder`, `delete-folder-confirmation`, `reset-dialog`, `connection-settings-page`.
+- Not verified: the native window; Windows and Linux; `Connecting…`, `Saving…` and the other reasons that last a moment (unit tests only).
