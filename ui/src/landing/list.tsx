@@ -29,11 +29,13 @@ import { FolderSheet } from './organization/FolderSheet';
 import { useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
+import { FIELDS } from './organization/rules';
 import { useOrganization } from './organization/store';
 import { ViewDialog, type ViewAsk } from './organization/ViewDialogs';
 import { useViews } from './organization/views';
 import { AnswerNotice, OrganizationNotice } from './parts';
 import { BY_NAME, paramsOf, placeOf, scopeOf, type Presentation } from './place';
+import { queryOf, without } from './query';
 
 // The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention and, once the person has any, Pinned and Recent),
 // a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the filters in force as removable chips, the connections in either, and the footer that counts them. The connections are the
@@ -121,7 +123,8 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const { query = '', presentation = 'table', sort = BY_NAME } = place;
   // A folder that is not among the folders that were read narrows nothing (its chip stays, so that it can be taken off): the rest of the place applies, as the mock falls back to All. Until they are read the page is loading.
   const missing = place.folder !== undefined && folder === undefined && filing?.loading !== true;
-  const shown = useMemo(() => narrowed(rows, missing ? { ...place, folder: undefined } : place, query), [rows, place, missing, query]);
+  const terms = useMemo(() => queryOf(query), [query]);
+  const { rows: shown, unknown } = useMemo(() => narrowed(rows, missing ? { ...place, folder: undefined } : place, terms), [rows, place, missing, terms]);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);
   const counts = scopeCounts(rows);
@@ -158,22 +161,32 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       ...personal('recent', 'Recent'),
     ],
   };
+  // What a search could not settle is said beside the count, so that it is never silently wrong: a fact that is not known leaves a connection out, and the page says how many; a name before a colon that no rule reads is searched as text, and the page says which.
+  const notes = [
+    refreshing ? 'Refreshing…' : view.failed && rows.length > 0 ? 'The last refresh failed' : undefined,
+    unknown === 0 ? undefined : `${countText(unknown)} left out: a fact this search reads is not known.`,
+    terms.unknownFields.length === 0 ? undefined : `Not a search field: ${terms.unknownFields.join(', ')} (searched as text). Fields: ${Object.keys(FIELDS).join(', ')}.`,
+  ].filter((note) => note !== undefined);
   const footer: CollectionFooterProps = {
     shown: shown.length,
     total: view.loaded ? { kind: 'exact', value: rows.length } : { kind: 'unknown' },
     noun: 'connection',
     plural: 'connections',
-    status: refreshing ? { text: 'Refreshing…', busy: true } : view.failed && rows.length > 0 ? { text: 'The last refresh failed' } : undefined,
+    status: notes.length === 0 ? undefined : { text: notes.join(' · '), busy: refreshing || undefined },
   };
-  // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet and the search are not); Clear filters takes them all off and leaves the strip's state. The first is the saved view the page is tied to: taking it off unties the page and changes nothing it shows.
-  const searched = query.trim();
+  // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet and the search are not); the search is a chip for each of its tokens (`query.ts`) and one for the rest of its text, and a chip takes only its own terms out of the text. Clear filters takes them all off and leaves the strip's state. The first is the saved view the page is tied to: taking it off unties the page and changes nothing it shows.
   const valueChips = (facet: 'platform' | 'region', name: string) =>
     place[facet].map((value) => ({ id: `${facet}:${value}`, label: `${name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, [facet]: place[facet].filter((other) => other !== value) })); } }));
   const applied: DataViewApplied = {
     items: [
       ...(place.view === undefined || saved === undefined ? [] : [{ id: 'view', label: saved.loading ? 'View' : `View: ${tied?.name ?? 'Missing view'}${modified ? ' (modified)' : ''}`, onRemove: () => { setParams(paramsOf({ ...place, view: undefined })); } }]),
       ...(place.folder === undefined ? [] : [{ id: 'folder', label: filing?.loading === true ? 'Folder' : `Folder: ${folder?.name ?? 'Missing folder'}`, onRemove: () => { setParams(paramsOf({ ...place, folder: undefined }), { history: 'push' }); } }]),
-      ...(searched === '' ? [] : [{ id: 'search', label: `Search: ${searched}`, onRemove: () => { setParams(paramsOf({ ...place, query: '' })); } }]),
+      ...(terms.free.length === 0 ? [] : [{ id: 'search', label: `Search: ${terms.free.map(({ start, end }) => query.slice(start, end)).join(' ')}`, onRemove: () => { setParams(paramsOf({ ...place, query: without(query, terms.free) })); } }]),
+      ...terms.tokens.map((token, at) => {
+        const { field, op, value } = token.rule;
+        const name = FIELDS[field].label;
+        return { id: `token:${String(at)}`, label: `${op.startsWith('not-') ? `Not ${name.toLowerCase()}` : name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, query: without(query, [token]) })); } };
+      }),
       ...valueChips('platform', 'Platform'),
       ...valueChips('region', 'Region'),
     ],
@@ -199,7 +212,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         label="Search, filter and view connections"
         end={<SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />}
       >
-        <SearchField label="Search connections" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />
+        <SearchField label="Search connections" placeholder="Search, or platform:eks -tag:prod" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />
         <Facet
           label="Platform"
           all="All platforms"

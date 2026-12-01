@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { ConnectionStateV1 } from '../contract/v1';
 
-import { allowedOf, homeOrder, lineOf, narrowed, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
+import { allowedOf, homeOrder, lineOf, narrowed as narrowedBy, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
 import type { Folder } from './organization/folders';
+import { queryOf } from './query';
 import { connectionOf, folderOf, WORDS } from './testing';
+
+/** The rows a search leaves, from its text. */
+const narrowed = (rows: readonly ConnectionRow[], narrowing: Narrowing, query: string) => narrowedBy(rows, narrowing, queryOf(query)).rows;
 
 // What the landing's pages say of the connections, as data: how they stand, which action each is offered, what the menu allows, and what a filter, the facets and a search leave. The pages draw these answers
 // (`pages.test.tsx`).
@@ -187,6 +191,46 @@ describe('what the person wrote of the connections', () => {
     // The second line says why the row is there before it says why the start failed, and that before what the plugin says of the connection.
     expect(lineOf({ why: 'Tag: eu', reason: 'It did not answer.', description: 'EKS' })).toBe('Tag: eu');
     expect(lineOf({ why: undefined, reason: 'It did not answer.', description: 'EKS' })).toBe('It did not answer.');
+  });
+});
+
+describe('the tokens of a search', () => {
+  const labelled = (key: string, state: ConnectionStateV1, labels: Record<string, string>) => connectionOf(key, state, { labels });
+  const connections = [
+    labelled('eks-east', 'connected', { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }),
+    labelled('eks-eu', 'disconnected', { 'kubernetes.platform': 'eks', 'cloud.region': 'eu-west-1' }),
+    labelled('gke-east', 'disconnected', { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }),
+    labelled('eks-quiet', 'disconnected', { 'kubernetes.platform': 'eks' }),
+    labelled('plain', 'disconnected', {}),
+  ];
+  const written = new Map([['eks-east', { tags: ['Prod', 'team a'], note: undefined, color: undefined }], ['eks-eu', { tags: ['Café'], note: undefined, color: undefined }]]);
+  const all: Narrowing = { scope: null, platform: [], region: [] };
+  /** The keys a search leaves, and how many connections it left out only because a fact is not known. */
+  const found = (query: string, narrowing = all, rows = rowsOf(connections, [], undefined, written)) => {
+    const { rows: kept, unknown } = narrowedBy(rows, narrowing, queryOf(query));
+    return [kept.map(({ key }) => key), unknown];
+  };
+
+  it('narrows by each token as a folder\'s rule does (contains, in any case and spelling of an accent; the status equals) and by all of them with the free text; a connection whose fact is not known is neither listed nor dropped silently, a negative token\'s too: it is counted, once the rest of the search and the filters would have left it', () => {
+    expect(found('platform:EKS')).toEqual([['eks-east', 'eks-eu', 'eks-quiet'], 1]);
+    expect(found('region:east')).toEqual([['eks-east', 'gke-east'], 2]);
+    expect(found('platform:eks region:east')).toEqual([['eks-east'], 2]);
+    expect(found('platform:eks -region:us-east-1')).toEqual([['eks-eu'], 2]);
+    expect(found('platform:eks platform:gke -region:us-east-1')).toEqual([['eks-eu', 'gke-east'], 2]);
+    expect(found('-region:us-east-1 quiet')).toEqual([[], 1]);
+    expect(found('platform:eks', { ...all, scope: 'connected' })).toEqual([['eks-east'], 0]);
+
+    // The tags: any tag says a positive token and none a negative one, and a connection with none is known to have none; the negative tokens all hold.
+    expect(found('tag:PROD')).toEqual([['eks-east'], 0]);
+    expect(found('-tag:team')).toEqual([['eks-eu', 'gke-east', 'eks-quiet', 'plain'], 0]);
+    expect(found('-tag:caf -tag:team')).toEqual([['gke-east', 'eks-quiet', 'plain'], 0]);
+    expect(found('tag:cafe\u0301')).toEqual([['eks-eu'], 0]);
+    expect(found('status:connected')).toEqual([['eks-east'], 0]);
+
+    // Until the tags are read none is known, so no token on them (a negative one too) says a connection is in or out.
+    const unread = rowsOf(connections);
+    expect(found('-tag:prod', all, unread)).toEqual([[], 5]);
+    expect(found('platform:gke -tag:prod', all, unread)).toEqual([[], 2]);
   });
 });
 

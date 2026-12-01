@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CAPTURED } from '../place';
+import { CAPTURED, placeOf } from '../place';
 
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
@@ -78,6 +78,14 @@ describe('the operations', () => {
     for (const id of ['v1', 'bad']) {
       expect(saveView(id, 'B', {})(start)).toBe(REFUSED.id);
     }
+  });
+
+  it('keeps a search of the token syntax as it was typed, to the last of its 128 characters (quotes, a minus, colons and an accent are plain text to the store), and the page\'s route reads the same terms back from it; one character more is refused', () => {
+    const typed = `${'platform:eks -region:us-east-1 tag:"team é" foo:bar "east coast" '}${'x'.repeat(63)}`;
+    expect(typed).toHaveLength(VIEW_LIMITS.value);
+    const saved = made(saveView('v1', 'Typed', { search: typed }), EMPTY);
+    expect(placeOf(saved.views[0].params).query).toBe(typed);
+    expect(saveView('v2', 'Longer', { search: `${typed}x` })(EMPTY)).toBe('The search is longer than 128 characters. Shorten it to save this page as a view.');
   });
 
   it('writes the name of a view alone (cleaned): its own name in another case is fine, another view\'s is not, the same name is nothing to do, and a view it does not read (not there, or failed admission) is refused', () => {
