@@ -241,6 +241,13 @@ describe('the way to the plugin\'s settings', () => {
     expect(screen.getByText('No connections found')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open Kubernetes settings' }));
     expect(settings.open).toHaveBeenCalledTimes(3);
+
+    // The page of all the connections has it too, as the action of its own empty state.
+    cleanup();
+    mount(ConnectionsList, ready(), {}, { settings });
+    expect(screen.getByText('No Connections')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Kubernetes settings' }));
+    expect(settings.open).toHaveBeenCalledTimes(4);
   });
 
   it('is drawn by none of the three where the host gives the page no settings (a host that predates it), and the pages say all they said before', () => {
@@ -253,6 +260,11 @@ describe('the way to the plugin\'s settings', () => {
 
     mount(Home, ready());
     expect(screen.getByText('No connections found')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /settings/i })).toBeNull();
+
+    cleanup();
+    mount(ConnectionsList, ready());
+    expect(screen.getByText('No Connections')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /settings/i })).toBeNull();
   });
 });
@@ -648,6 +660,95 @@ describe('the page of all the connections', () => {
     moveTo({ platform: 'kind' });
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
     expect(footer()).toHaveTextContent('1 of 3 connections');
+  });
+});
+
+describe('the filters in force on the page of all the connections', () => {
+  const four = () => {
+    const eks = { 'kubernetes.platform': 'eks' };
+    return ready(
+      connection('alpha', 'connected', { description: 'Fixture · alpha' }, { ...eks, 'cloud.region': 'us-east-1' }),
+      connection('bravo', 'unauthorized', { description: 'Fixture · bravo' }, { ...eks, 'cloud.region': 'us-east-2' }),
+      connection('charlie', 'unreachable', { description: 'Fixture · charlie' }, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }),
+      connection('delta', 'disconnected', { description: 'Fixture · delta' }, { 'kubernetes.platform': 'kind', 'cloud.region': 'us-east-1' }),
+    );
+  };
+  const filed = () => {
+    world.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'bravo', 'delta'] }] }).window();
+  };
+  const search = () => screen.getByRole('searchbox', { name: 'Search connections' });
+  const applied = () => screen.queryByRole('group', { name: 'Applied filters' });
+  /** What each chip of the row takes off, by the name of its Remove button. */
+  const chips = () => within(applied() as HTMLElement).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+  const remove = (what: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `Remove ${what}` }));
+  };
+
+  it('says each filter in force as a chip of its own: the folder, the search, then each value of the platform and of the region; a chip takes off only its own, the way the control that set it does (the folder as a step of the history, a value as the facet\'s picker does, the search in the page\'s own state), and the focus stays in the row; with none in force there is no row', async () => {
+    filed();
+    const { setParams, moveTo } = mount(ConnectionsList, four(), { folder: 'f1', platform: 'EKS,kind', region: 'us-east-1' });
+    await settle();
+    fireEvent.change(search(), { target: { value: ' alpha ' } });
+    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: alpha', 'Remove Platform: EKS', 'Remove Platform: kind', 'Remove Region: us-east-1']);
+    expect(names()).toEqual(['alpha']);
+
+    remove('Search: alpha');
+    expect(search()).toHaveValue('');
+    expect(names()).toEqual(['alpha', 'delta']);
+    expect(setParams).not.toHaveBeenCalled();
+
+    // The window gives the page the route it asked for, and the row follows it.
+    const eks = screen.getByRole('button', { name: 'Remove Platform: EKS' });
+    eks.focus();
+    fireEvent.click(eks);
+    expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'kind', region: 'us-east-1' });
+    moveTo({ folder: 'f1', platform: 'kind', region: 'us-east-1' });
+    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Platform: kind', 'Remove Region: us-east-1']);
+    expect(names()).toEqual(['delta']);
+    expect(screen.getByRole('button', { name: 'Remove Platform: kind' })).toHaveFocus();
+
+    remove('Region: us-east-1');
+    expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'kind' });
+    moveTo({ folder: 'f1', platform: 'kind' });
+    remove('Folder: Production');
+    expect(setParams).toHaveBeenLastCalledWith({ platform: 'kind' }, { history: 'push' });
+    moveTo({ platform: 'kind' });
+    expect(chips()).toEqual(['Remove Platform: kind']);
+
+    remove('Platform: kind');
+    expect(setParams).toHaveBeenLastCalledWith({});
+    moveTo({});
+    expect(applied()).toBeNull();
+    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta']);
+    fireEvent.change(search(), { target: { value: '   ' } });
+    expect(applied()).toBeNull();
+  });
+
+  it('has Clear filters, which takes the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
+    filed();
+    const { setParams, moveTo } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', platform: 'EKS', region: 'us-east-1' });
+    await settle();
+    fireEvent.change(search(), { target: { value: 'alpha' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(setParams.mock.calls).toEqual([[{ state: 'connected' }, { history: 'push' }]]);
+    expect(search()).toHaveValue('');
+    moveTo({ state: 'connected' });
+    expect(applied()).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connected 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('presses no chip of the strip while a folder is open, since the folder is not one of its filters, and All while only a search or the facets narrow the list; a state the person chose stays pressed inside a folder', async () => {
+    filed();
+    const pressed = () => within(screen.getByRole('group', { name: 'Connection state' })).getAllByRole('button').filter((chip) => chip.getAttribute('aria-pressed') === 'true').map((chip) => chip.textContent);
+    const { moveTo } = mount(ConnectionsList, four(), { platform: 'EKS', region: 'us-east-1' });
+    await settle();
+    fireEvent.change(search(), { target: { value: 'alpha' } });
+    expect(pressed()).toEqual(['All 4']);
+    moveTo({ folder: 'f1' });
+    expect(pressed()).toEqual([]);
+    moveTo({ folder: 'f1', state: 'connected' });
+    expect(pressed()).toEqual(['Connected 1']);
   });
 });
 
