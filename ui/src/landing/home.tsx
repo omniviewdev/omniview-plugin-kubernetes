@@ -1,5 +1,5 @@
 import { Button, EmptyState, Notice, PageHeader, Stack, Text } from '@omniviewdev/kit';
-import { useMemo, useRef, useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
 
@@ -53,8 +53,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const folders = details === undefined ? [] : (filing?.folders ?? []);
   const views = filing?.loading === true ? [] : (saved?.views ?? []);
   const { menu, open, answer, dismiss, tell, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
-  const region = useRef<HTMLSpanElement>(null);
-  const organize = useOrganize(region, context.openPage, organization, filing, saved, tell);
+  const organize = useOrganize(context.openPage, organization, filing, saved, tell);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
 
@@ -95,7 +94,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint={NONE_HINT} action={settingsAction(settings)} /> : null}
       {rows.length === 0 || !answered ? null : (
         <>
-          {filing === undefined ? null : <span ref={region} role="status" className={styles.said}>{organize.said}</span>}
+          {filing === undefined ? null : <span role="status" className={styles.said}>{organize.said}</span>}
           <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} collapse={organize.collapse.connections} />
           {folders.map((folder) => (
             <ConnectionsSection key={folder.id} title={folder.name} rows={rows.filter((row) => row.folders.includes(folder.id))} limit={FOLDER_LIMIT} to={{ page: CONNECTIONS_PAGE, params: folderParams(folder.id) }} columns={columns} menu={menu} collapse={organize.collapse.folder(folder)} actions={<ItemMenu menu={organize.folderMenu} kind="folder" item={folder} />} />

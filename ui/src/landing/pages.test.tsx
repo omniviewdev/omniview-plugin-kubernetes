@@ -1910,20 +1910,6 @@ describe('the cards of the home page', () => {
   const card = (title: string) => screen.getByRole('heading', { level: 2, name: title }).closest<HTMLElement>('[data-ov-part="section-card"]') as HTMLElement;
   const count = (title: string) => card(title).querySelector('[data-ov-part="meta"]')?.textContent;
   const listed = (title: string) => within(within(card(title)).getByRole('region', { name: title })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('button')[0]?.textContent);
-  // jsdom keeps the focus of a node that is moved in the page; the engines do not (the node leaves the document and comes back), so a moved card loses it: this lets go of it as they do.
-  let letGo: (() => void) | undefined;
-  beforeEach(() => {
-    const insertBefore = Node.prototype.insertBefore;
-    const spy = vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function insert(this: Node, node: Node, child: Node | null) {
-      if (node.parentNode !== null && node.contains(document.activeElement)) {
-        (document.activeElement as HTMLElement).blur();
-      }
-
-      return insertBefore.call(this, node, child) as Node;
-    });
-    letGo = () => { spy.mockRestore(); };
-  });
-  afterEach(() => { letGo?.(); });
 
   it('draws the mock\'s cards in its order, each with how many connections it holds and the first of them: all of them (pinned first, then the recent, then by name; eight), a folder each (five; by hand and by its rules, not what is kept for a connection that is not listed) and the saved views (five); a folder with none says why', async () => {
     hostHolds();
@@ -2082,25 +2068,6 @@ describe('the cards of the home page', () => {
       await changeFolders(disks.folders.window(), moveFolder('f1', 'up', 'f2'));
     });
     expect([headings(), said()]).toEqual([['Connections', 'Empty', 'Fleet', 'EKS', 'Saved views'], 'Sorted moved to position 4 of 6']);
-  });
-
-  it('gives the focus back to the control of ITS page when another page of the window, kept alive, draws the same folders', async () => {
-    hostHolds();
-    const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'landing', connection: undefined, params: {} }, connections: hostOf(twelve()).connections, setParams: vi.fn() };
-    render(
-      <LinkProvider handler={links}>
-        <MenuHost>
-          <Home context={context} />
-          <Home context={context} />
-        </MenuHost>
-      </LinkProvider>,
-    );
-    await settle();
-    const second = () => screen.getAllByRole('button', { name: 'Actions for folder Fleet' })[1] as HTMLElement;
-    fireEvent.click(second(), { detail: 1 });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move down' }));
-    await settle();
-    expect(second()).toHaveFocus();
   });
 
   it('makes the move on the order as the host holds it when it takes the change and not as the menu showed it: a move another window made already is not made twice, a move past a folder that is gone does nothing, and nothing is told, said or brought back', async () => {
