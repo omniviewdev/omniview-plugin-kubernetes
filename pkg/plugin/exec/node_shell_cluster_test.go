@@ -30,10 +30,9 @@ func (leaseStub) WithConnection(ctx context.Context, route resourcev2.AccessRout
 // The shells open through the SDK's exec manager on the clients a lease would hold, and the Pods are read back with kubectl.
 func TestNodeShellOnACluster(t *testing.T) {
 	kubeconfig, node := os.Getenv("OMNIVIEW_PROOF_KUBECONFIG"), os.Getenv("OMNIVIEW_PROOF_NODE")
-	if kubeconfig == "" {
-		t.Skip("OMNIVIEW_PROOF_KUBECONFIG names no cluster")
+	if kubeconfig == "" || node == "" {
+		t.Skip("OMNIVIEW_PROOF_KUBECONFIG and OMNIVIEW_PROOF_NODE name no cluster and node")
 	}
-	require.NotEmpty(t, node, "OMNIVIEW_PROOF_NODE names a node of the cluster")
 	config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	require.NoError(t, err)
 	kube, err := kubernetes.NewForConfig(config)
