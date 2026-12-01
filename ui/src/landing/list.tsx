@@ -84,7 +84,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const identities = useIdentities(plugin);
   const opened = useRecent(plugin);
   const pins = organization?.pins;
-  const details = identities?.entries;
+  const details = identities?.known;
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
   const place = useMemo(() => placeOf(route.params), [route.params]);

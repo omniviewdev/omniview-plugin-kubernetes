@@ -32,7 +32,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const identities = useIdentities(plugin);
   const opened = useRecent(plugin);
   const pins = organization?.pins;
-  const details = identities?.entries;
+  const details = identities?.known;
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
   const listed = useMemo(() => homeOrder(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);

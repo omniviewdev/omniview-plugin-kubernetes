@@ -1,15 +1,12 @@
 import { isObject } from '../../kinds/object';
 
-// A folder's automatic rules, `rules: [{ field, op, value }]` in `folders.v1`: a connection is in the folder when EVERY rule holds of it. A rule reads one of the two facts the page's facets are made of (`facts.ts`), never a label key, a name or
-// anything else a kubeconfig says. Each rule is true, false or NOT KNOWN, and a fact that is missing is proved by no rule, whatever it says. Pure: no page and no store.
-
-/** The facts a rule can read, in the words the sheet says them in. The labels of a connection may state either, or neither. */
-export const FIELDS = { platform: 'Platform', region: 'Region' } as const;
-export type RuleField = keyof typeof FIELDS;
+// A folder's automatic rules, `rules: { mode: 'all', items: [{ field, op, value }] }` in `folders.v1`: a connection is in the folder when EVERY item holds (the one mode there is). An item reads a fact the page shows (never a label key or anything else a kubeconfig says) and is true,
+// false or NOT KNOWN: a fact that is missing or not read yet (the tags, until `identities.v1` is read) is proved by no item. UNAVAILABLE is whatever this build cannot read: an unknown `mode`, a `rules` that is not `{ mode, items }`, an item with an unknown field or operator, a value that
+// is no text or is empty, or ANY key beyond `field`, `op` and `value`. It is carried as written, shown unavailable, never evaluated, and counts as not known: nothing unknown ever makes a folder match, and a readable item that is false still makes it false. Pure.
 
 type Test = (fact: string, value: string) => boolean;
 
-/** What a rule can say, by the name it is stored under: the sheet's words, and what it asks of a fact and the value (both in lower case). */
+/** What an item can say, by the name it is stored under: the sheet's words, and what it asks of a fact and the value (both folded). */
 export const OPS = {
   equals: { label: 'Equals', test: (fact, value) => fact === value },
   'not-equals': { label: 'Does not equal', test: (fact, value) => fact !== value },
@@ -18,30 +15,73 @@ export const OPS = {
 } as const satisfies Record<string, { readonly label: string; readonly test: Test }>;
 export type Op = keyof typeof OPS;
 
+const EVERY: readonly Op[] = ['equals', 'not-equals', 'contains', 'not-contains'];
+
+type Fact = { readonly label: string; readonly ops: readonly Op[]; readonly values?: readonly string[] };
+
+export type RuleField = 'platform' | 'region' | 'name' | 'status' | 'tag';
+
+/** The facts an item can read, in the sheet's words: where the connection runs, its name as the page shows it, whether it is connected (a closed choice) and the person's tags (a positive operator wants one tag to say it, a negative one wants no tag to). */
+export const FIELDS: Readonly<Record<RuleField, Fact>> = {
+  platform: { label: 'Platform', ops: EVERY },
+  region: { label: 'Region', ops: EVERY },
+  name: { label: 'Name', ops: EVERY },
+  status: { label: 'Status', ops: ['equals', 'not-equals'], values: ['connected', 'not connected'] },
+  tag: { label: 'Tag', ops: EVERY },
+};
+
 export type Rule = { readonly field: RuleField; readonly op: Op; readonly value: string };
 
-/** What a connection states of the facts a rule reads: `undefined` is not known. */
-export type Facts = Readonly<Record<RuleField, string | undefined>>;
+/** What a connection states of the facts an item reads: `undefined` is not known. */
+export type Facts = Readonly<Record<RuleField, readonly string[] | undefined>>;
+
+/** The facts of a row. `tags` is `undefined` until the person's tags have been read, and while they cannot be: no tag is known then. */
+export const factsOf = ({ platform, region, name, state, tags }: { readonly platform: string | undefined; readonly region: string | undefined; readonly name: string; readonly state: string; readonly tags: readonly string[] | undefined }): Facts => ({
+  platform: platform === undefined ? undefined : [platform],
+  region: region === undefined ? undefined : [region],
+  name: [name],
+  status: [state === 'connected' ? 'connected' : 'not connected'],
+  tag: tags,
+});
 
 export const isField = (value: unknown): value is RuleField => typeof value === 'string' && Object.hasOwn(FIELDS, value);
 const isOp = (value: unknown): value is Op => typeof value === 'string' && Object.hasOwn(OPS, value);
 
-/** The rule an item of `rules` says, by SHAPE: a field and an operator this build has, and a text value. Any other item (a field or an operator of a later build) is not read: it is carried as it was, shown unavailable and never evaluated. */
-export const ruleOf = (item: unknown): Rule | undefined => (isObject(item) && isField(item.field) && isOp(item.op) && typeof item.value === 'string' ? { field: item.field, op: item.op, value: item.value } : undefined);
+/** The item an entry of `items` says, by SHAPE, or `undefined` when it is unavailable. `draft` lets the value be empty: an item the person is still writing. */
+export function ruleOf(item: unknown, draft = false): Rule | undefined {
+  if (!isObject(item) || !Object.keys(item).every((key) => key === 'field' || key === 'op' || key === 'value') || !isField(item.field) || !isOp(item.op) || typeof item.value !== 'string') {
+    return undefined;
+  }
+
+  const { ops, values } = FIELDS[item.field];
+  return ops.includes(item.op) && (values === undefined ? draft || item.value !== '' : values.includes(item.value)) ? { field: item.field, op: item.op, value: item.value } : undefined;
+}
+
+/** The items of a folder's `rules` as stored: none where it is absent, the items of `{ mode: 'all', items }`, and `undefined` for whatever else, which is unavailable as a whole. */
+export const itemsOf = (rules: unknown): readonly unknown[] | undefined => (rules === undefined ? [] : isObject(rules) && rules.mode === 'all' && Array.isArray(rules.items) ? rules.items : undefined);
 
 /** An item as the one rule it is: two items of the same JSON are one rule, which is what a change adds or takes out. */
 export const keyOf = (item: unknown): string => JSON.stringify(item);
 
-/** Whether a rule holds of a connection, case aside. Not known (`undefined`) when its fact is not, for every operator: "does not equal" and "does not contain" prove nothing of a connection whose fact is missing. */
+const fold = (text: string): string => text.normalize('NFC').toLowerCase();
+
+/** Whether an item holds of a connection, case and the spelling of an accent aside. A positive operator wants one of its values to say it (its tags are many), a negative one wants none to. Not known (`undefined`) when the fact is not, for every operator: "does not equal" and "does not contain" prove nothing of a connection whose fact is missing. */
 export function holds({ field, op, value }: Rule, facts: Facts): boolean | undefined {
-  const fact = facts[field];
-  return fact === undefined ? undefined : OPS[op].test(fact.toLowerCase(), value.toLowerCase());
+  const known = facts[field];
+  if (known === undefined) {
+    return undefined;
+  }
+
+  const says = (fact: string): boolean => OPS[op].test(fold(fact), fold(value));
+  return op.startsWith('not-') ? known.every(says) : known.some(says);
 }
 
-const NONE: readonly unknown[] = [];
+/** Every item at once (AND): false as soon as one is false (nothing can make it true again), else not known when one is not known or is unavailable, else true. No item is false: a folder with none adds nothing. Items that are `undefined` (`rules` is unavailable as a whole) are not known. */
+export function evaluate(facts: Facts, items: readonly unknown[] | undefined): boolean | undefined {
+  if (items === undefined) {
+    return undefined;
+  }
 
-/** Every rule at once (AND): false as soon as one is false (nothing can make it true again), else not known when one is not known or is not read, else true. No rule is false: a folder with none adds nothing. */
-export function evaluate(facts: Facts, items: readonly unknown[] = NONE): boolean | undefined {
   let all: boolean | undefined = items.length > 0;
   for (const item of items) {
     const rule = ruleOf(item);

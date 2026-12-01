@@ -1,38 +1,48 @@
 import { describe, expect, it } from 'vitest';
 
-import { evaluate, FIELDS, holds, OPS, ruleOf, type Facts, type Op, type Rule } from './rules';
+import { evaluate, factsOf, FIELDS, holds, OPS, ruleOf, type Op, type Rule } from './rules';
 
-// What a folder's rules say of a connection: true, false or not known (`undefined`), for each operator, together (AND) and by what is stored. No page.
+// What a folder's rules say of a connection: true, false or not known (`undefined`), for each field and operator, together (AND) and by what is stored. No page.
 
 const rule = (op: Op, value: string, field: Rule['field'] = 'platform'): Rule => ({ field, op, value });
-const EKS: Facts = { platform: 'EKS', region: undefined };
+const ROW = { platform: 'EKS', region: undefined, name: 'Alpha', state: 'connected', tags: ['Prod', 'eu'] };
+const EKS = factsOf(ROW);
 const yes = rule('equals', 'EKS');
 const no = rule('equals', 'GKE');
 const unknown = rule('not-equals', 'us-east-1', 'region');
 
 describe('one rule', () => {
-  it('answers true or false of a fact that is known, case aside, for each of the four operators (a whole value for equals, any part of the fact for contains)', () => {
+  it('answers true or false of a fact that is known, for each of the four operators (a whole value for equals, any part of the fact for contains), folding case and the way an accent is spelled', () => {
     const table: ReadonlyArray<readonly [Op, string, boolean]> = [['equals', 'eks', true], ['equals', 'gke', false], ['equals', 'ek', false], ['not-equals', 'gke', true], ['not-equals', 'EKS', false], ['contains', 'ks', true], ['contains', 'x', false], ['not-contains', 'x', true], ['not-contains', 'EK', false]];
     expect(table.map(([op, value]) => holds(rule(op, value), EKS))).toEqual(table.map(([, , want]) => want));
     expect(Object.keys(OPS)).toEqual(['equals', 'not-equals', 'contains', 'not-contains']);
+    const cafe = factsOf({ ...ROW, name: 'Cafe\u0301' });
+    expect([holds(rule('equals', 'CAFÉ', 'name'), cafe), holds(rule('contains', 'afé', 'name'), cafe)]).toEqual([true, true]);
   });
 
-  it('is NOT KNOWN of a fact that is not known, for every operator: a negative rule never takes such a connection in, and a positive one never leaves it out as a mismatch', () => {
-    expect((Object.keys(OPS) as Op[]).map((op) => holds(rule(op, 'us-east-1', 'region'), EKS))).toEqual([undefined, undefined, undefined, undefined]);
+  it('is NOT KNOWN of a fact that is not known (a region nothing says, tags not read yet), for every operator: a negative rule never takes such a connection in, and a positive one never leaves it out as a mismatch', () => {
+    const unread = factsOf({ ...ROW, tags: undefined });
+    expect((Object.keys(OPS) as Op[]).flatMap((op) => [holds(rule(op, 'x', 'region'), EKS), holds(rule(op, 'x', 'tag'), unread)])).toEqual(Array.from({ length: 8 }, () => undefined));
+  });
+
+  it('reads the tags as a list: a positive operator wants one tag to say it and a negative one wants no tag to, so that a connection with no tag is in a negative rule and in no positive one; Status is connected or not connected, a closed choice', () => {
+    const table: ReadonlyArray<readonly [Op, string, boolean, boolean]> = [['contains', 'ro', true, false], ['equals', 'EU', true, false], ['equals', 'ro', false, false], ['not-contains', 'ro', false, true], ['not-equals', 'eu', false, true], ['not-contains', 'x', true, true]];
+    expect(table.map(([op, value]) => [holds(rule(op, value, 'tag'), EKS), holds(rule(op, value, 'tag'), factsOf({ ...ROW, tags: [] }))])).toEqual(table.map(([op, , some, none]) => [some, op.startsWith('not-') ? none : false]));
+    expect([holds(rule('equals', 'connected', 'status'), EKS), holds(rule('equals', 'not connected', 'status'), factsOf({ ...ROW, state: 'connecting' }))]).toEqual([true, true]);
+    expect([FIELDS.status.ops, FIELDS.status.values]).toEqual([['equals', 'not-equals'], ['connected', 'not connected']]);
   });
 });
 
 describe('all the rules of a folder', () => {
-  it('is true only when every rule is true, false as soon as one is false (whatever else is not known, in any order), not known when none is false and one is not known; no rule matches nothing', () => {
+  it('is true only when every rule is true, false as soon as one is false (whatever else is not known, in any order), not known when none is false and one is not known; no rule matches nothing, and where `rules` is unavailable as a whole (`undefined`) nothing is known', () => {
     expect([evaluate(EKS, [yes, yes]), evaluate(EKS, [yes, no]), evaluate(EKS, [no, yes]), evaluate(EKS, [yes, unknown]), evaluate(EKS, [unknown, no]), evaluate(EKS, [no, unknown]), evaluate(EKS, [unknown])]).toEqual([true, false, false, undefined, false, false, undefined]);
-    expect([evaluate(EKS, []), evaluate(EKS), evaluate({ platform: undefined, region: undefined }, [])]).toEqual([false, false, false]);
+    expect([evaluate(EKS, []), evaluate(factsOf({ ...ROW, platform: undefined }), []), evaluate(EKS, undefined)]).toEqual([false, false, undefined]);
   });
 
-  it('reads by shape and never evaluates what it cannot read (a label key, a name, a later build\'s field or operator, no text value, no object): such an item is not known, so it never adds a connection and never hides a false one; a member it does not know does not matter', () => {
-    const items = [{ field: 'label.team', op: 'equals', value: 'x' }, { field: 'name', op: 'equals', value: 'x' }, { field: 'platform', op: 'matches', value: 'x' }, { field: 'platform', op: 'equals', value: 7 }, { field: 'platform', op: 'equals' }, 'rule', null, [yes]];
-    expect([Object.keys(FIELDS), items.map(ruleOf)]).toEqual([['platform', 'region'], items.map(() => undefined)]);
+  it('reads by shape and never evaluates what it cannot read (a label key, a field, an operator or a value of a later build, no text, an empty value, a key beyond field, operator and value, no object): such an item is not known, so it never adds a connection and never hides a false one', () => {
+    const items = [{ field: 'label.team', op: 'equals', value: 'x' }, { field: 'version', op: 'equals', value: 'x' }, { field: 'platform', op: 'matches', value: 'x' }, { field: 'platform', op: 'equals', value: 7 }, { field: 'platform', op: 'equals' }, { ...yes, value: '' }, { ...yes, caseSensitive: true }, { ...yes, id: 'r1' }, { field: 'status', op: 'contains', value: 'connected' }, { field: 'status', op: 'equals', value: 'up' }, 'rule', null, [yes]];
+    expect(items.map((item) => ruleOf(item))).toEqual(items.map(() => undefined));
     expect(items.map((item) => [evaluate(EKS, [item]), evaluate(EKS, [yes, item]), evaluate(EKS, [no, item])])).toEqual(items.map(() => [undefined, undefined, false]));
-    expect(ruleOf({ field: 'region', op: 'contains', value: 'eu', caseSensitive: true, id: 'r1' })).toEqual({ field: 'region', op: 'contains', value: 'eu' });
-    expect(ruleOf({ field: 'platform', op: 'equals', value: '' })).toEqual({ field: 'platform', op: 'equals', value: '' });
+    expect([ruleOf(yes), ruleOf({ ...yes, value: '' }, true)]).toEqual([yes, { ...yes, value: '' }]);
   });
 });

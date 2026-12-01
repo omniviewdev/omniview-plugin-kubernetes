@@ -193,6 +193,7 @@ describe('what the person wrote of the connections', () => {
 describe('what the person put in folders', () => {
   const rows = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, undefined, [folderOf('f1', 'Production', 'alpha', 'charlie', 'away'), folderOf('f2', 'Dev', 'bravo')]);
   const all: Narrowing = { scope: null, platform: [], region: [] };
+  const ruled = (id: string, rules: readonly unknown[], ...keys: string[]): Folder => ({ ...folderOf(id, id, ...keys), rules });
 
   it('gives each row the folders it is in, by id (a member that no connection is has no row), and narrows to one folder\'s members together with a filter and a search; a folder that is not there leaves nothing', () => {
     expect(rows.map((entry) => entry.folders)).toEqual([['f1'], ['f2'], ['f1']]);
@@ -207,8 +208,7 @@ describe('what the person put in folders', () => {
     const connections = [labelled('eks-east', { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), labelled('eks-eu', { 'kubernetes.platform': 'eks', 'cloud.region': 'eu-west-1' }), labelled('gke-east', { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east-1' }), labelled('plain', {}), labelled('no-region', { 'kubernetes.platform': 'eks' })];
     const eks = { field: 'platform', op: 'equals', value: 'eks' };
     const abroad = { field: 'region', op: 'not-equals', value: 'US-EAST-1' };
-    const ruled = (id: string, rules: readonly unknown[], ...keys: string[]): Folder => ({ ...folderOf(id, id, ...keys), rules });
-    const filed = rowsOf(connections, [], undefined, undefined, [ruled('eks', [eks], 'plain', 'eks-eu'), ruled('abroad', [abroad]), ruled('both', [eks, abroad]), ruled('none', []), ruled('odd', [eks, { field: 'name', op: 'equals', value: 'x' }])]);
+    const filed = rowsOf(connections, [], undefined, undefined, [ruled('eks', [eks], 'plain', 'eks-eu'), ruled('abroad', [abroad]), ruled('both', [eks, abroad]), ruled('none', []), ruled('odd', [eks, { field: 'version', op: 'equals', value: 'x' }]), ruled('strict', [{ ...abroad, caseSensitive: true }])]);
     expect(filed.map((entry) => [entry.key, entry.folders, entry.automatic])).toEqual([
       ['eks-east', ['eks'], ['eks']],
       ['eks-eu', ['eks', 'abroad', 'both'], ['eks', 'abroad', 'both']],
@@ -217,5 +217,14 @@ describe('what the person put in folders', () => {
       ['no-region', ['eks'], ['eks']],
     ]);
     expect(narrowed(filed, { ...all, folder: 'both' }, '').map((entry) => entry.key)).toEqual(['eks-eu']);
+  });
+
+  it('reads the tags only once they are known: with no identities read, no rule (a negative one too) says a tag is there or is not; with them, any tag says a positive rule and no tag a negative one; name and status read the row as the page shows it', () => {
+    const connections = [connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')];
+    const item = (field: string, op: string, value: string) => ({ field, op, value });
+    const folders = [ruled('prod', [item('tag', 'contains', 'PROD')]), ruled('quiet', [item('tag', 'not-contains', 'prod')]), ruled('up', [item('status', 'equals', 'connected')]), ruled('rav', [item('name', 'contains', 'RAV')])];
+    const written = new Map([['alpha', { tags: ['Production', 'eu'], note: undefined, color: undefined }], ['bravo', { tags: [], note: undefined, color: undefined }]]);
+    expect(rowsOf(connections, [], undefined, undefined, folders).map((entry) => entry.folders)).toEqual([['up'], ['rav'], []]);
+    expect(rowsOf(connections, [], undefined, written, folders).map((entry) => entry.folders)).toEqual([['prod', 'up'], ['quiet', 'rav'], ['quiet']]);
   });
 });

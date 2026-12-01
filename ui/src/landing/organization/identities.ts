@@ -253,6 +253,8 @@ export const change = (store: PluginData, operation: Operation): Promise<string 
 export type Identities = {
   /** What each connection's entry says, by key, for the entries this build reads. None while the first read has not answered, and none when what is stored is not read. */
   readonly entries: ReadonlyMap<string, Identity>;
+  /** What each connection's entry says once the key has been READ and can be read: none until then (the first read has not answered) and none while it cannot be. No tag is known before that, so no rule that reads one is true or false (`rules.ts`). */
+  readonly known: ReadonlyMap<string, Identity> | undefined;
   /** The one sentence a page tells when what is stored is not read (a later version, or not the shape of this version). */
   readonly sentence: string | undefined;
   /** Why the tags of a connection cannot be edited now: what is stored is not read, or its own entry is not. Nothing when they can. */
@@ -285,10 +287,11 @@ export function useIdentities(plugin: string, enabled = true): Identities | unde
     const sentence = admitted.kind === 'unreadable' ? UNREADABLE[admitted.why] : undefined;
     return {
       entries: identities,
+      known: snapshot.phase === 'ready' && admitted.kind === 'ready' ? identities : undefined,
       sentence,
       unavailable: (key: string) => sentence ?? (Object.hasOwn(stored, key) && !identities.has(key) ? REFUSED.entry : undefined),
       settle: () => settle(store),
       change: (operation: Operation) => change(store, operation),
     };
-  }, [store, admitted]);
+  }, [store, admitted, snapshot.phase]);
 }

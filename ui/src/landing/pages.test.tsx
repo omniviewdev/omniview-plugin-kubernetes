@@ -1468,7 +1468,7 @@ describe('the person\'s folders', () => {
   });
 
   it('lists in a folder the connections its rules say as well as the ones put there by hand, and the Folders submenu shows those ticked and unavailable with the reason "Added by a rule" (a press writes nothing) while the others stay as they were: a connection whose platform is not known is in by no rule, a negative one too, and keeps a hand-made membership', async () => {
-    const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['charlie'], rules: [{ field: 'platform', op: 'equals', value: 'EKS' }] }, { id: 'f2', name: 'Not GKE', members: [], rules: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] }, { id: 'f3', name: 'By hand', members: [] }] });
+    const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'EKS', members: ['charlie'], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }, { id: 'f2', name: 'Not GKE', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'not-equals', value: 'GKE' }] } }, { id: 'f3', name: 'By hand', members: [] }] });
     const { moveTo } = mount(ConnectionsList, ready(connection('alpha', 'disconnected', {}, { 'kubernetes.platform': 'eks' }), connection('bravo', 'disconnected', {}, { 'kubernetes.platform': 'gke' }), connection('charlie', 'disconnected')), { folder: 'f1' });
     await settle();
     expect(names()).toEqual(['alpha', 'charlie']);
@@ -1484,6 +1484,24 @@ describe('the person\'s folders', () => {
     expect(ticks('charlie')).toEqual([['EKS', 'true', null], ['Not GKE', 'false', null], ['By hand', 'false', null]]);
     moveTo({ folder: 'f2' });
     expect(names()).toEqual(['alpha']);
+  });
+
+  it('puts nothing in a folder by a tag rule, a negative one too, while the tags are not read: neither page holds a connection in it by tags it has not read', async () => {
+    hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Quiet', members: [], rules: { mode: 'all', items: [{ field: 'tag', op: 'not-contains', value: 'prod' }] } }] });
+    const tags = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
+    world.identities = { ...tags, subscribe: () => () => undefined };
+    mount(Home, three());
+    await settle();
+    expect(checks('bravo')).toEqual([['Quiet', 'false']]);
+    cleanup();
+    mount(ConnectionsList, three(), { folder: 'f1' });
+    await settle();
+    expect(names()).toEqual([]);
+    cleanup();
+    world.identities = tags;
+    mount(ConnectionsList, three(), { folder: 'f1' });
+    await settle();
+    expect(names()).toEqual(['bravo', 'charlie']);
   });
 
   it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {

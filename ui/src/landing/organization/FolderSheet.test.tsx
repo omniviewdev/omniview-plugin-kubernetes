@@ -198,67 +198,87 @@ describe('the rules', () => {
   ]);
   const ONE = { id: 'f1', name: 'Production', members: ['bravo'] };
   const EKS = { field: 'platform', op: 'equals', value: 'EKS' };
-  const LATER = { field: 'tag', op: 'equals', value: 'x' };
+  const LATER = { field: 'version', op: 'equals', value: 'x' };
+  const ruled = (...items: unknown[]) => ({ ...ONE, rules: { mode: 'all', items } });
   const list = (label: string) => within(within(sheet()).getByRole('list', { name: label })).getAllByRole('listitem').map((row) => row.textContent);
   const pick = (label: string, value: string) => {
     fireEvent.change(within(sheet()).getByRole('combobox', { name: label }), { target: { value } });
   };
+  const choices = (label: string) => Array.from(within(sheet()).getByRole<HTMLSelectElement>('combobox', { name: label }).options, (option) => option.textContent);
+  const says = (text: string) => within(sheet()).queryAllByText(text).some((node) => !node.hasAttribute('hidden'));
   const add = () => within(sheet()).getByRole('button', { name: 'Add rule' });
 
-  it('adds a rule, which starts from the first value the connections state, and previews who is in as the draft says (by hand, by the rule or both; the ones the rule says nothing of apart, as not known), and saves it as one added rule', async () => {
+  it('adds a rule, which starts from the first value the connections state, and previews who is in as the draft says (by hand, by the rule or both; one in by hand is listed once, and the ones the rule says nothing of are apart, as not known), and saves it as one added rule', async () => {
     const disk = await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, LABELLED);
     expect(list('Matching connections')).toEqual(['bravoManual']);
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     expect(list('Matching connections')).toEqual(['bravoManual', 'charlieManual']);
-    fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     fireEvent.click(add());
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual', 'charlieManual']);
+    expect(within(sheet()).queryByRole('list', { name: 'Connections not known' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     expect(list('Connections not known')).toEqual(['charlieNot known']);
     expect(within(sheet()).getByRole('button', { name: /^Matching preview/ })).toHaveTextContent('2 matches · 1 not known');
     pick('Rule 1 operator', 'not-equals');
     expect(list('Matching connections')).toEqual(['bravoManual + automatic']);
-    // Another field starts again from the first value its connections state.
+    // Another field starts again from Equals and the first value its connections state.
     pick('Rule 1 field', 'region');
+    expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 operator' })).toHaveValue('equals');
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('europe-west1');
+    pick('Rule 1 operator', 'not-equals');
     expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     fireEvent.click(save());
     await settle();
     expect(disk.writes()).toBe(1);
-    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...ONE, rules: [{ field: 'region', op: 'not-equals', value: 'europe-west1' }] }, PAYMENTS] });
+    expect(disk.stored()).toEqual({ version: 1, folders: [ruled({ field: 'region', op: 'not-equals', value: 'europe-west1' }), PAYMENTS] });
   });
 
-  it('shows the value a rule has though no connection states it, and keeps what a rule holds besides its field, operator and value when it is edited', async () => {
-    const stated = { field: 'platform', op: 'equals', value: 'Rancher', caseSensitive: true };
-    const disk = await open({ version: 1, folders: [{ ...ONE, rules: [stated] }, PAYMENTS] }, () => undefined, LABELLED);
+  it('shows the value a rule has though no connection states it', async () => {
+    const stated = { ...EKS, value: 'Rancher' };
+    const disk = await open({ version: 1, folders: [ruled(stated), PAYMENTS] }, () => undefined, LABELLED);
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('Rancher');
     pick('Rule 1 operator', 'not-equals');
     fireEvent.click(save());
     await settle();
-    expect(disk.stored()).toEqual({ version: 1, folders: [{ ...ONE, rules: [{ ...stated, op: 'not-equals' }] }, PAYMENTS] });
+    expect(disk.stored()).toEqual({ version: 1, folders: [ruled({ ...stated, op: 'not-equals' }), PAYMENTS] });
   });
 
-  it('keeps a rule it cannot read, never evaluates it (the connections the readable rules do not rule out are not known, never in) and takes it out only when told to: a rename alone leaves the rules as stored, and taking it out saves one removed rule', async () => {
-    const stored = { version: 1, folders: [{ ...ONE, rules: [EKS, LATER] }, PAYMENTS] };
+  it('offers a closed choice for Status with the two operators that suit it, and the tags the connections have for Tag', async () => {
+    const tagged = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected')], [], undefined, new Map([['alpha', { tags: ['prod', 'eu'], note: undefined, color: undefined }]]));
+    await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, tagged);
+    fireEvent.click(add());
+    pick('Rule 1 field', 'status');
+    expect([choices('Rule 1 operator'), choices('Rule 1 value')]).toEqual([['Equals', 'Does not equal'], ['Choose a value', 'connected', 'not connected']]);
+    expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
+    pick('Rule 1 field', 'tag');
+    expect(choices('Rule 1 value')).toEqual(['Choose a value', 'eu', 'prod']);
+  });
+
+  it('keeps a rule it cannot read (a field of a later build, a key beyond field, operator and value), never evaluates it (the connections the readable rules do not rule out are not known, never in) and takes it out only when told to: a rename alone leaves the rules as stored, and taking them out saves them as removed', async () => {
+    const odd = { ...EKS, caseSensitive: true };
+    const stored = { version: 1, folders: [ruled(EKS, LATER, odd), PAYMENTS] };
     const first = await open(stored, () => undefined, LABELLED);
-    expect(within(sheet()).getByText(/^Unavailable: /)).toBeInTheDocument();
+    expect(within(sheet()).getAllByText(/^Unavailable: /)).toHaveLength(2);
     expect([list('Matching connections'), list('Connections not known')]).toEqual([['bravoManual'], ['alphaNot known', 'charlieNot known']]);
     rename('Renamed');
     fireEvent.click(save());
     await settle();
-    expect(first.stored()).toEqual({ version: 1, folders: [{ ...ONE, name: 'Renamed', rules: [EKS, LATER] }, PAYMENTS] });
+    expect(first.stored()).toEqual({ version: 1, folders: [{ ...ruled(EKS, LATER, odd), name: 'Renamed' }, PAYMENTS] });
 
     cleanup();
     const second = await open(stored, () => undefined, LABELLED);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove rule 3' }));
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Remove rule 2' }));
     expect(list('Matching connections')).toEqual(['alphaAutomatic', 'bravoManual']);
     fireEvent.click(save());
     await settle();
-    expect(second.stored()).toEqual({ version: 1, folders: [{ ...ONE, rules: [EKS] }, PAYMENTS] });
+    expect(second.stored()).toEqual({ version: 1, folders: [ruled(EKS), PAYMENTS] });
   });
 
-  it('waits for a value for every rule before it saves (a text one under Contains) and offers no ninth rule, and says why; where `rules` holds what is no list it says so and offers none', async () => {
-    await open({ version: 1, folders: [{ ...ONE, rules: Array.from({ length: 8 }, (_, index) => ({ ...EKS, value: `v${String(index)}` })) }, PAYMENTS] });
+  it('waits for a value for every rule before it saves (a text one under Contains) and offers no ninth rule, and says why; where `rules` is unavailable as a whole (no items, or a mode of a later build) it says so and offers none', async () => {
+    await open({ version: 1, folders: [ruled(...Array.from({ length: 8 }, (_, index) => ({ ...EKS, value: `v${String(index)}` }))), PAYMENTS] });
     expect(add()).toHaveAccessibleDescription('Use at most 8 rules.');
 
     cleanup();
@@ -269,14 +289,37 @@ describe('the rules', () => {
     fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Rule 1 value' }), { target: { value: 'eu-' } });
     expect(save()).not.toHaveAttribute('aria-disabled', 'true');
 
-    cleanup();
-    await open();
-    expect(within(sheet()).getAllByText(REFUSED.locked).some((text) => !text.hasAttribute('hidden'))).toBe(true);
-    expect(add()).toHaveAccessibleDescription(REFUSED.locked);
+    for (const stored of [STORED, { version: 1, folders: [{ ...ONE, rules: { mode: 'any', items: [EKS] } }, PAYMENTS] }]) {
+      cleanup();
+      await open(stored);
+      expect(says(REFUSED.locked)).toBe(true);
+      expect(add()).toHaveAccessibleDescription(REFUSED.locked);
+    }
+  });
+
+  it('says when the rules still include a connection the draft takes out by hand, in the singular and the plural', async () => {
+    await open({ version: 1, folders: [{ ...ruled({ field: 'region', op: 'not-equals', value: 'nowhere' }), members: ['alpha', 'bravo'] }, PAYMENTS] }, () => undefined, LABELLED);
+    const still = ['Automatic rules still include this connection.', 'Automatic rules still include these connections.'] as const;
+    expect(list('Matching connections')).toEqual(['alphaManual + automatic', 'bravoManual + automatic']);
+    fireEvent.click(picker());
+    fireEvent.click(screen.getByRole('option', { name: 'alpha' }));
+    expect(still.map(says)).toEqual([true, false]);
+    fireEvent.click(screen.getByRole('option', { name: 'bravo' }));
+    expect(still.map(says)).toEqual([false, true]);
+  });
+
+  it('draws at most 256 connections in each list of the preview and says how many more there are', async () => {
+    const many = rowsOf(Array.from({ length: 300 }, (_, index) => connectionOf(`k${String(index).padStart(3, '0')}`, 'disconnected')));
+    for (const [item, shown] of [[{ field: 'status', op: 'equals', value: 'not connected' }, 'Matching connections'], [EKS, 'Connections not known']] as const) {
+      cleanup();
+      await open({ version: 1, folders: [{ ...ruled(item), members: [] }, PAYMENTS] }, () => undefined, many);
+      expect(list(shown)).toHaveLength(256);
+      expect(says('and 44 more')).toBe(true);
+    }
   });
 
   it('turns its rules read-only with the rest of the sheet when what is stored turns unreadable while it is open', async () => {
-    const disk = await open({ version: 1, folders: [{ ...ONE, rules: [EKS, { field: 'region', op: 'contains', value: 'eu' }] }, PAYMENTS] }, () => undefined, LABELLED);
+    const disk = await open({ version: 1, folders: [ruled(EKS, { field: 'region', op: 'contains', value: 'eu' }), PAYMENTS] }, () => undefined, LABELLED);
     await act(async () => {
       disk.plant({ version: 2, folders: [] });
       await Promise.resolve();

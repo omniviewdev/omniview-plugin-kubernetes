@@ -5,11 +5,11 @@ import { useMemo } from 'react';
 import { isObject } from '../../kinds/object';
 
 import { cleaned, isColor, type Color } from './identities';
-import { keyOf, ruleOf } from './rules';
+import { itemsOf, keyOf, ruleOf } from './rules';
 import { readDocument, writable } from './schema';
 import { changeIn, useStored, type Admission, type Kind } from './store';
 
-// The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon?, rules?: [{ field, op, value }] }] }`, by the rule of `schema.ts`. A name is free text: no contributor is given it and nothing logs it.
+// The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon?, rules?: { mode: 'all', items: [{ field, op, value }] } }] }`, by the rule of `schema.ts` (`rules.ts` says what is unavailable: carried as written, never evaluated, never written over). A name is free text: no contributor is given it and nothing logs it.
 
 export const FOLDERS_KEY = 'folders.v1';
 const VERSION = 1;
@@ -31,7 +31,7 @@ export type Folder = {
   readonly icon?: Icon | undefined;
   readonly stored: Readonly<Record<string, unknown>>;
   readonly held: readonly unknown[];
-  /** The items of `rules` as stored (none: it holds none), or `undefined` when it holds what is no list: that is carried, never read and never written over. */
+  /** The `items` of `rules` as stored (none: no rules), or `undefined` when `rules` is not `{ mode: 'all', items }`: it is unavailable as a whole, carried as written, never evaluated (not known) and never written over. */
   readonly rules: readonly unknown[] | undefined;
 };
 
@@ -51,7 +51,7 @@ function make(carried: Readonly<Record<string, unknown>>, stored: readonly unkno
 
     const { id, name, members } = item;
     if (typeof id === 'string' && id !== '' && !folders.has(id) && typeof name === 'string' && cleaned(name) !== '' && Array.isArray(members)) {
-      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, stored: item, held: members, rules: item.rules === undefined ? [] : Array.isArray(item.rules) ? item.rules : undefined });
+      folders.set(id, { id, name: cleaned(name), members: new Set(members.filter((key) => typeof key === 'string' && key !== '')), color: isColor(item.color) ? item.color : undefined, icon: isIcon(item.icon) ? item.icon : undefined, stored: item, held: members, rules: itemsOf(item.rules) });
     }
   }
 
@@ -129,12 +129,6 @@ export const setMember =
 /** What the person changed of a folder: only the fields named are written (`null`: the default), and the members and the rules are the ones put in and the ones taken out, never the whole set, so that two windows that change different ones both keep theirs. */
 export type Patch = { readonly name?: string; readonly color?: Color | null; readonly icon?: Icon | null; readonly add?: readonly string[]; readonly remove?: readonly string[]; readonly rules?: { readonly add?: readonly unknown[]; readonly remove?: readonly unknown[] } };
 
-/** Whether a writer may not write an item as a rule: it is not one this build reads, or its value has no text or is too long. */
-const unwritable = (item: unknown): boolean => {
-  const rule = ruleOf(item);
-  return rule === undefined || rule.value === '' || rule.value.length > FOLDER_LIMITS.value;
-};
-
 /** Writes the fields `patch` names of a folder as it is NOW, and leaves every other member as stored. A folder another window took out is refused and never brought back. Nothing to change: `current` itself. */
 export const editFolder =
   (id: string, patch: Patch): Operation =>
@@ -152,15 +146,16 @@ export const editFolder =
     }
 
     const { add: more = [], remove: less = [] } = patch.rules ?? {};
-    if (patch.rules !== undefined && (folder.rules === undefined || more.some(unwritable))) {
+    if (patch.rules !== undefined && (folder.rules === undefined || more.some((item) => (ruleOf(item)?.value.length ?? Infinity) > FOLDER_LIMITS.value))) {
       return folder.rules === undefined ? REFUSED.locked : REFUSED.rule;
     }
 
     const gone = new Set<unknown>(remove);
     const kept = (folder.rules ?? []).filter((item) => !less.some((other) => keyOf(other) === keyOf(item)));
-    const rules = patch.rules === undefined ? undefined : [...new Map([...kept, ...more].map((item): [string, unknown] => [keyOf(item), item])).values()];
+    const items = patch.rules === undefined ? undefined : [...new Map([...kept, ...more].map((item): [string, unknown] => [keyOf(item), item])).values()];
+    const rules = items === undefined ? undefined : items.length === 0 && folder.stored.rules === undefined ? null : { ...(isObject(folder.stored.rules) ? folder.stored.rules : {}), mode: 'all', items };
     const next: Record<string, unknown> = { ...folder.stored, members: [...folder.held.filter((item) => !gone.has(item)), ...new Set(add.filter((key) => !folder.members.has(key)))] };
-    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon, rules: rules?.length === 0 ? null : rules })) {
+    for (const [member, value] of Object.entries({ name, color: patch.color, icon: patch.icon, rules })) {
       if (value === null) {
         delete next[member];
       } else if (value !== undefined) {
