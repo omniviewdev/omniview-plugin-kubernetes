@@ -236,6 +236,18 @@ describe('the rules', () => {
     expect(disk.stored()).toEqual({ version: 1, folders: [ruled({ field: 'region', op: 'not-equals', value: 'europe-west1' }), PAYMENTS] });
   });
 
+  it('draws no empty group in the preview: only what is not known has its group, and with nothing in either the one label says so', async () => {
+    const none = { ...ONE, members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'Mars' }] } };
+    await open({ version: 1, folders: [none] }, () => undefined, LABELLED);
+    expect(within(sheet()).queryByRole('button', { name: /^Matches/ })).toBeNull();
+    expect(list('Connections not known')).toEqual(['charlie']);
+    expect(says('No matches')).toBe(false);
+    cleanup();
+    await open({ version: 1, folders: [none] }, () => undefined, LABELLED.slice(0, 2));
+    expect(within(sheet()).queryByRole('button', { name: /^(Matches|Not known)/ })).toBeNull();
+    expect(says('No matches')).toBe(true);
+  });
+
   it('shows the value a rule has though no connection states it', async () => {
     await open({ version: 1, folders: [ruled({ ...EKS, value: 'Rancher' }), PAYMENTS] }, () => undefined, LABELLED);
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('Rancher');

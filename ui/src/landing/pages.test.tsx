@@ -1864,7 +1864,7 @@ describe('the person\'s folders', () => {
         await other.refresh();
         await other.swap(other.getSnapshot().revision, fixed);
       });
-      fireEvent.click(within(dialog('Reset folders')).getByRole('button', { name: 'Reset' }));
+      fireEvent.click(within(dialog('Reset folders')).getByRole('button', { name: 'Reset folders' }));
       await settle();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
@@ -1875,7 +1875,8 @@ describe('the person\'s folders', () => {
       await settle();
       expect(overflow('Kubernetes').map((entry) => entry.textContent)).toEqual(['Create folder…', 'Reset pins and the Connections card\'s collapse…', 'Reset folders…']);
       fireEvent.click(screen.getByRole('menuitem', { name: 'Reset folders…' }));
-      const reset = within(dialog('Reset folders')).getByRole('button', { name: 'Reset' });
+      expect(dialog('Reset folders')).toHaveTextContent('Removes all saved folders on this computer.');
+      const reset = within(dialog('Reset folders')).getByRole('button', { name: 'Reset folders' });
       fireEvent.click(reset);
       fireEvent.click(reset);
       await settle();
@@ -2056,7 +2057,7 @@ describe('the person\'s saved views', () => {
     expect(screen.getByText(VIEWS_UNREADABLE.newer)).toBeInTheDocument();
     expect(overflow()).toEqual([['Create folder…', null], ['Save view…', 'true'], ['Reset saved views…', null]]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset saved views…' }));
-    fireEvent.click(within(dialog('Reset saved views')).getByRole('button', { name: 'Reset' }));
+    fireEvent.click(within(dialog('Reset saved views')).getByRole('button', { name: 'Reset saved views' }));
     await settle();
     expect(disk.stored()).toEqual({ version: 1, views: [] });
     expect(world.folders).toBeDefined();
@@ -2654,7 +2655,7 @@ describe('the columns of the table of all the connections', () => {
     expect(picker()).toHaveAttribute('aria-disabled', 'true');
     expect(overflow()).toEqual([['Create folder…', null], ['Reset table layout…', null]]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset table layout…' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset table layout' })).getByRole('button', { name: 'Reset' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset table layout' })).getByRole('button', { name: 'Reset table layout' }));
     await settle();
     expect(disk.stored()).toEqual({ version: 1, columns: [] });
     expect(headers()).toEqual(DEFAULT);
@@ -2708,8 +2709,8 @@ describe('the import from the previous version', () => {
     fireEvent.click(within(dialog('Import from the previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     overflow();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));
-    expect(dialog('Reset import record')).toHaveTextContent('Cannot be read');
-    fireEvent.click(within(dialog('Reset import record')).getByRole('button', { name: 'Reset' }));
+    expect(dialog('Reset import record')).toHaveTextContent('Removes the import record on this computer.');
+    fireEvent.click(within(dialog('Reset import record')).getByRole('button', { name: 'Reset import record' }));
     await settle();
     expect([record.stored(), review() !== null]).toEqual([{ version: 1, imported: {} }, true]);
   });

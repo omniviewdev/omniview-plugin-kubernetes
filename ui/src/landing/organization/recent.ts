@@ -92,9 +92,9 @@ export function admit(value: unknown): Admission<RecentV1> {
 
 /** What a change says of a document it cannot read, that the host refused as too large or that a limit refuses: nobody is told (an open is recorded without a click), so these are for a test and for the console of whoever looks. */
 export const SENTENCES = {
-  newer: 'Your recent connections were written by a newer version of this plugin, so they are left as they are.',
-  malformed: 'Your recent connections could not be read, so they are left as they are.',
-  tooLarge: 'Your recent connections are too large to add to.',
+  newer: 'Recent connections are from a newer version.',
+  malformed: 'Recent connections cannot be read.',
+  tooLarge: 'Recent connections are too large to save.',
   key: 'That connection cannot be recorded.',
 } as const;
 

@@ -38,7 +38,7 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
     <Sheet
       title={target === undefined ? 'Create folder' : `Reset ${target.name}`}
       icon={target === undefined ? 'folder-plus' : 'trash'}
-      meta={target === undefined ? undefined : 'Cannot be read'}
+      meta={target?.removes}
       size="narrow"
       onClose={() => { onClose(); }}
       footer={
@@ -47,7 +47,7 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
           lead={copied === undefined ? undefined : copied ? 'Copied.' : 'Could not copy.'}
           cancel={{ label: 'Cancel', onSelect: () => { onClose(); } }}
           secondary={target === undefined ? undefined : [{ label: 'Copy saved data', onSelect: () => void copyText(JSON.stringify(target.shown.value, null, 2)).then(setCopied) }]}
-          primary={{ label: target === undefined ? 'Create' : 'Reset', busy, disabledReason: empty ? 'Enter a name.' : undefined, onSelect: () => void submit() }}
+          primary={{ label: target === undefined ? 'Create' : target.action, busy, disabledReason: empty ? 'Enter a name.' : undefined, onSelect: () => void submit() }}
         />
       }
     >

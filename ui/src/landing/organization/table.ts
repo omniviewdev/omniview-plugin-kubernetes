@@ -40,8 +40,8 @@ export function admit(value: unknown): Admission<TableV1> {
 }
 
 export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Your saved table layout was written by a newer version of this plugin, so it is not shown and cannot be changed here.',
-  malformed: 'Your saved table layout could not be read, so it is not shown and cannot be changed.',
+  newer: 'Table layout is from a newer version.',
+  malformed: 'Table layout cannot be read. Reset to continue.',
 };
 
 export const documentOf = ({ stored, carried }: TableV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, columns: stored });
@@ -67,7 +67,7 @@ export const forget =
   (current) =>
     ids.some((id) => current.hidden.has(id)) ? make(current.carried, current.stored.filter((item) => !(isChoice(item) && ids.includes(item.id)))) : current;
 
-const kind: Kind<TableV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: UNREADABLE, tooLarge: 'Your saved table layout is too large to change. Reset it to start again.' };
+const kind: Kind<TableV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: UNREADABLE, tooLarge: 'Table layout is too large to save. Reset to continue.' };
 
 /**
  * What the person's choices make of a catalog of columns, in its own order. A column that has a `choice` is the person's to show or hide (`choice` is whether it starts shown) and one that has none is always there, and so is the one the table is `sorted` by

@@ -106,8 +106,8 @@ export function admit(value: unknown): Admitted {
 
 /** What the page says when it cannot change what is stored: one sentence for each reason it could not be read. */
 export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Your saved organization was written by a newer version of this plugin, so it is shown empty and cannot be changed here.',
-  malformed: 'Your saved organization could not be read, so it is shown empty and cannot be changed.',
+  newer: 'Saved pins are from a newer version.',
+  malformed: 'Saved pins cannot be read. Reset to continue.',
 };
 
 /** The JSON that the store holds for an organization: its version and pins as they were read (and changed), and the members of a later slice as they were read. */
@@ -143,7 +143,7 @@ export function movedPast(stored: readonly unknown[], items: readonly { readonly
 export const REFUSED = {
   key: 'That connection cannot be pinned.',
   pins: `You can pin at most ${LIMITS.pins.toLocaleString('en-US')} connections.`,
-  bytes: 'Your saved organization is too large to add to.',
+  bytes: 'Pins are too large to save.',
 } as const;
 
 /** What an operation answers: the organization it makes (`current` itself when there is nothing to change), or the sentence of why it cannot be done. */

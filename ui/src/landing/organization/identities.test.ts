@@ -374,7 +374,7 @@ describe('over the host\'s saved data', () => {
       swap: () => Promise.resolve({ kind: 'refused', reason: 'too-large' }),
     };
     expect(await change(refusing, edit('north', { note: 'n' }))).toBe(REFUSED.full);
-    expect(REFUSED.full).toMatch(/Remove a note or some tags/);
+    expect(REFUSED.full).toMatch(/Remove a note or tags/);
   });
 });
 

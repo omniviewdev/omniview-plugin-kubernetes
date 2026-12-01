@@ -182,7 +182,8 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
           </Disclosure>
           <Disclosure title="Matching preview" defaultOpen>
             <Stack gap={8}>
-              <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />
+              {matching.length === 0 && unknown.length === 0 ? <Text tone="muted">No matches</Text> : null}
+              {matching.length === 0 ? null : <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
               {unknown.length === 0 ? null : <Group title="Not known" label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name }))} />}
             </Stack>
           </Disclosure>

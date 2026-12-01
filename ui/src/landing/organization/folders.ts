@@ -68,8 +68,8 @@ export function admit(value: unknown): Admission<FoldersV1> {
 }
 
 export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Your saved folders were written by a newer version of this plugin, so they are not shown and cannot be changed here.',
-  malformed: 'Your saved folders could not be read, so they are not shown and cannot be changed.',
+  newer: 'Saved folders are from a newer version.',
+  malformed: 'Saved folders cannot be read. Reset to continue.',
 };
 
 export const REFUSED = {
@@ -80,10 +80,10 @@ export const REFUSED = {
   duplicate: 'A folder with that name already exists.',
   folders: `You can have at most ${FOLDER_LIMITS.folders} folders. Remove one to make room.`,
   members: `Your folders hold ${FOLDER_LIMITS.members.toLocaleString('en-US')} connections in all, which is the most. Take a connection out of a folder to make room.`,
-  full: 'Your saved folders are full. Remove a folder, or take connections out of one, to make room.',
+  full: 'Folders are too large to save. Remove a folder or connections.',
   rule: `A rule needs a field and an operator from the lists, and a value of 1 to ${FOLDER_LIMITS.value} characters.`,
   rules: `A folder can have at most ${FOLDER_LIMITS.rules} rules. Remove one to make room.`,
-  locked: 'The saved rules of this folder could not be read, so they cannot be changed here.',
+  locked: 'The rules of this folder cannot be read.',
 } as const;
 
 export const documentOf = ({ stored, carried }: FoldersV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, folders: stored });

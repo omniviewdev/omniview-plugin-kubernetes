@@ -10,10 +10,10 @@ import { admit, documentOf, EMPTY, ORGANIZATION_KEY, refusal, REFUSED, UNREADABL
 
 /** What a change says when it did not come to be, besides what the document's own rules say (`schema.ts`). */
 export const SENTENCES = {
-  unread: 'Your saved organization could not be read just now.',
-  reading: 'Your saved organization is still being read. Try again in a moment.',
-  unsaved: 'The change could not be saved. Try again.',
-  busy: 'Your saved organization changed in another window while this was being saved. Try again.',
+  unread: 'Saved data cannot be read. Try again.',
+  reading: 'Saved data is being read. Try again.',
+  unsaved: 'Not saved. Try again.',
+  busy: 'Changed in another window. Try again.',
 } as const;
 
 /** How many times a write that lost a race to another window is made again, on the document that won it: the first try, and four more. */
@@ -120,7 +120,7 @@ export function changeIn<Doc extends object>(store: PluginData, kind: Kind<Doc>,
 /** A change of the organization (`changeIn`). */
 export const change = (store: PluginData, operation: Operation): Promise<string | undefined> => changeIn(store, organization, operation);
 
-export const CHANGED = 'The saved data changed in another window, so nothing was reset. Open Reset again to see it as it is now.';
+export const CHANGED = 'Changed in another window. Open Reset again.';
 
 /** Swaps `empty` over the revision the person was shown, and only over it: what another window saved since is never lost. */
 export async function reset(store: PluginData, revision: string, empty: unknown): Promise<string | undefined> {

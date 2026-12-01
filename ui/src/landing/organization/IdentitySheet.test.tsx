@@ -377,7 +377,7 @@ describe('the sheet', () => {
     vi.spyOn(window, 'swap').mockResolvedValueOnce({ kind: 'refused', reason: 'too-large' });
     fireEvent.click(save());
     await vi.waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(`The name was saved, but not the tags and note. ${REFUSED.full}`);
+      expect(screen.getByRole('alert')).toHaveTextContent(`Name saved. Tags and note not saved. ${REFUSED.full}`);
     });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(save());
