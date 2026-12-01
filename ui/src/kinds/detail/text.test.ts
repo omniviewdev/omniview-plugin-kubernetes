@@ -24,6 +24,8 @@ describe('utcStamp: the instant to the minute, in UTC', () => {
     expect(utcStamp(undefined)).toBeUndefined();
     expect(utcStamp('')).toBeUndefined();
     expect(utcStamp('yesterday')).toBeUndefined();
+    expect(utcStamp(1e300)).toBeUndefined();
+    expect(utcStamp(Infinity)).toBeUndefined();
   });
 });
 

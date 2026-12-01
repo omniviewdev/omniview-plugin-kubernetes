@@ -14,6 +14,7 @@ import type { IdentitySheetProps } from './organization/IdentitySheet';
 import { useResettable } from './organization/reset';
 import { pin, unpin } from './organization/schema';
 import type { Organization } from './organization/store';
+import { useQuickView } from './quick';
 
 // What both pages of the landing do the same way: read the host's again, and give each connection the actions the host offers the plugin (`context.connections`): opening it, the verbs on it, and the menu that offers them.
 
@@ -108,10 +109,10 @@ function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, 
 }
 
 /**
- * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
+ * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): its quick view first (where the host has a place to draw it: `quick.ts`), what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
  * person's organization: the items are left out where it does not), the verbs on its connection, its name, and removing it. An item the host would refuse says why.
  */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly organize: Organize; readonly identify: Identify | undefined }): readonly MenuItem[] {
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & { readonly run: (verb: Verb, row: ConnectionRow) => void; readonly windows: boolean; readonly quick: (() => void) | undefined; readonly organize: Organize; readonly identify: Identify | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   const { organize, identify } = actions;
   const { pins, folders } = organize;
@@ -121,6 +122,7 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
     ...(identify === undefined ? [] : [{ kind: 'action', id: 'tags', label: identify.label, icon: 'pencil', disabled: identify.unavailable(row), onSelect: () => { void identify.edit(row); } } satisfies MenuItem]),
   ];
   return [
+    ...(actions.quick === undefined ? [] : [{ kind: 'action', id: 'quick', label: 'Quick view', icon: 'panel-right-open', onSelect: actions.quick } satisfies MenuItem]),
     { kind: 'action', id: 'open', label: row.state === 'connected' ? 'Open' : 'Connect and open', icon: 'boxes', disabled: allowed.open, onSelect: () => { actions.open(row); } },
     { kind: 'action', id: 'open-new', label: 'Open in new tab', icon: 'copy', disabled: allowed.open, onSelect: () => { actions.open(row, { newTab: true }); } },
     ...(actions.windows ? [{ kind: 'action', id: 'open-window', label: 'Open in new window', icon: 'external-link', disabled: allowed.open, onSelect: () => { actions.open(row, { newWindow: true }); } } satisfies MenuItem] : []),
@@ -145,12 +147,14 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open'> & 
  * asked INSIDE the menu's opening, with the key of the connection, the facts of the host's connection (`extensions/connection.ts`; none of the organization is one) and the connection's name as its card says it, which is what a
  * command chosen in the menu says it was chosen for.
  */
-export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'openPage' | 'plugin'>, rows: readonly ConnectionRow[], organization: Organization | undefined, identities: Identities | undefined, folders: Folders | undefined): ConnectionActions {
+export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'inspector' | 'openPage' | 'plugin'>, rows: readonly ConnectionRow[], organization: Organization | undefined, identities: Identities | undefined, folders: Folders | undefined): ConnectionActions {
   const { connections, extensions, openPage } = context;
   const { rename } = connections;
   // `newWindow` has no member of its own to test for: a host that takes it has `openPage` too, and one that predates both would open the connection in a tab and say nothing, so the item is offered only where `openPage` is.
   const windows = openPage !== undefined;
   const [dialog, setDialog] = useState<Dialog>();
+  // The connection whose quick view the person asked for: the host draws it where it has `inspector` (`quick.ts`).
+  const [peeked, peek] = useState<string>();
   const resettable = useResettable(context.plugin);
   const overflow: PageHeaderCommands['menu'] = [
     ...(folders === undefined ? [] : [{ id: 'folder-create', label: 'Create folder…', icon: 'folder-plus' as const, disabled: folders.sentence, onSelect: () => { setDialog({ kind: 'create' }); } }]),
@@ -228,6 +232,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       open,
       run,
       windows,
+      quick: context.inspector === undefined ? undefined : () => { peek(row.key); },
       organize: { save, unavailable: (candidate, locked) => locked ?? (saving.has(candidate.key) ? SAVING : undefined), pins: organization, folders, create: (candidate) => { setDialog({ kind: 'create', key: candidate.key }); } },
       identify: identities === undefined && rename === undefined ? undefined : { label: rename === undefined ? 'Edit tags…' : 'Edit name and tags…', edit, unavailable: (candidate) => (rename === undefined ? identities?.unavailable(candidate.key) : undefined) },
     });
@@ -235,5 +240,6 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));
   });
+  useQuickView(context, { key: peeked, set: peek, rows, folders: folders?.folders, menu, open });
   return { menu, open, answer, dismiss, tell: setAnswer, editing, stopEditing, overflow, dialog, stopDialog: (told?: string) => { setDialog(undefined); setAnswer(told === undefined ? undefined : { tone: 'error', title: 'Nothing was reset.', text: told }); } };
 }
