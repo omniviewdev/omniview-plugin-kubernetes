@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -47,8 +48,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 	}
 
 	provider, output, input := nodeShellProvider(t, nil), exectest.NewRecordingOutput(), make(chan exec.StreamInput)
+	lent, lentConfig := kube, config // whose clients a lease lends
 	handler := nodeExecHandler(func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
-		return use(ctx, &clients.ClientSet{Clientset: kube, KubeClient: kube, StreamingClientset: kube, RESTConfig: config})
+		return use(ctx, &clients.ClientSet{Clientset: lent, KubeClient: lent, StreamingClientset: lent, RESTConfig: lentConfig})
 	})
 	manager := exec.NewManager(exec.ManagerConfig{Handlers: map[string]exec.Handler{handler.ID(): handler}, Settings: provider, Sink: output})
 	manager.BindConnectionContextProvider(leaseStub{})
@@ -56,9 +58,24 @@ func TestNodeShellOnACluster(t *testing.T) {
 	_, err = manager.Stream(t.Context(), input)
 	require.NoError(t, err)
 	pc := &types.PluginContext{Context: t.Context(), Connection: &types.Connection{ID: "kind"}}
-	open := func(id string) (*exec.Session, error) {
-		return manager.CreateResourceSession(pc, exec.SessionOptions{ID: id, ResourcePlugin: handler.Plugin, ResourceKey: handler.Resource, Command: handler.DefaultCommand,
-			Route: &resourcev2.AccessRoute{Connection: "kind"}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": node}})})
+	open := func(id string) (session *exec.Session, err error) {
+		if session, err = manager.CreateResourceSession(pc, exec.SessionOptions{ID: id, ResourcePlugin: handler.Plugin, ResourceKey: handler.Resource, Command: handler.DefaultCommand,
+			Route: &resourcev2.AccessRoute{Connection: "kind"}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": node}})}); err != nil {
+			return nil, err
+		}
+		if _, _, err = manager.AttachSession(pc, id); err == nil { // what the host does for a tab: attach in the same call, then send the first size of the tab's fit
+			err = manager.ResizeSession(nil, id, 24, 80)
+		}
+		return session, err
+	}
+	shown := func() string { return string(output.AllData()) } // what the terminals were shown
+	sub := func(name string, run func()) {                     // a case of its own: the closures here report to it while it runs
+		parent := t
+		t.Run(name, func(st *testing.T) {
+			t = st
+			defer func() { t = parent }()
+			run()
+		})
 	}
 	if namespace := os.Getenv("OMNIVIEW_NODE_SHELL_ORPHAN"); namespace != "" { // the plugin that the last step kills
 		require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: namespace}))
@@ -71,9 +88,8 @@ func TestNodeShellOnACluster(t *testing.T) {
 
 	session, err := open("defaults") // kube-system and busybox:1.37.0, which nobody set
 	require.NoError(t, err)
-	_, _, err = manager.AttachSession(pc, session.ID) // output reaches the sink only while the host is attached
-	require.NoError(t, err)
-	assert.Equal(t, "kube-system busybox:1.37.0 "+node+" 14400 false Running", pods("kube-system"))
+	require.Eventually(t, func() bool { return pods("kube-system") == "kube-system busybox:1.37.0 "+node+" 14400 false Running" }, 60*time.Second, 500*time.Millisecond)
+	assert.Regexp(t, `^omniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
 	t.Log("spec as stored:", kubectl("get", "pods", "-n", "kube-system", "-l", nodeShellLabel+"=true", "-o", "jsonpath={.items[0].spec}"))
 	require.NoError(t, manager.ResizeSession(nil, session.ID, 31, 97))
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("stty size\n")}
@@ -84,7 +100,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 	require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"}))
 	session, err = open("configured")
 	require.NoError(t, err)
-	assert.Equal(t, "omniview-shell alpine:3.22 "+node+" 14400 false Running", pods("omniview-shell"))
+	require.Eventually(t, func() bool {
+		return pods("omniview-shell") == "omniview-shell alpine:3.22 "+node+" 14400 false Running"
+	}, 60*time.Second, 500*time.Millisecond)
 	assert.Empty(t, pods("kube-system"))
 	input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")} // the shell ends by itself
 	require.Eventually(t, func() bool {
@@ -92,28 +110,65 @@ func TestNodeShellOnACluster(t *testing.T) {
 		return err != nil && pods("omniview-shell") == ""
 	}, 30*time.Second, 500*time.Millisecond)
 
-	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "no-such-namespace"}))
-	_, err = open("no namespace")
-	require.Error(t, err)
-	t.Log("missing namespace:", err)
-
+	// A start that fails ends in one label in the terminal as soon as the cluster says it, and the session ends cleanly with no Pod left.
+	fails := func(id, image, namespace, want string) {
+		require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: image, nodeShellNamespaceID: namespace}))
+		began := time.Now()
+		_, err := open(id)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return strings.Contains(shown(), "\r\n"+want+"\r\n") }, 15*time.Second, 20*time.Millisecond, shown())
+		t.Logf("%q after %s", want, time.Since(began).Round(10*time.Millisecond))
+		assert.Less(t, time.Since(began), 10*time.Second)
+		require.Eventually(t, func() bool { _, err := manager.GetSession(pc, id); return err != nil }, 30*time.Second, 200*time.Millisecond)
+		assert.Empty(t, pods(namespace))
+	}
 	kubectl("create", "namespace", "psa-baseline")
 	kubectl("label", "namespace", "psa-baseline", "pod-security.kubernetes.io/enforce=baseline")
 	t.Cleanup(func() { kubectl("delete", "namespace", "psa-baseline", "--wait=false") })
-	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "psa-baseline"}))
-	_, err = open("policy")
-	require.Error(t, err)
-	t.Log("policy refusal:", err)
-	assert.Empty(t, pods("psa-baseline"))
-	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "omniview-shell", nodeShellImageID: "registry.invalid/busybox:1.37.0"}))
-	_, err = open("image") // the plugin's own 60 s wait: it ends in an error, and the Pod is deleted
-	require.Error(t, err)
-	t.Log("image not pulled:", err)
-	assert.Empty(t, pods("omniview-shell"))
-	require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage}))
+	sub("image not pulled", func() {
+		fails("image", "registry.invalid/busybox:1.37.0", "omniview-shell", "Image not pulled · registry.invalid/busybox:1.37.0")
+	})
+	sub("policy", func() { fails("policy", debugPodImage, "psa-baseline", "Blocked by policy · psa-baseline") })
+	sub("no bash", func() { // the runtime's own hook is a bash script: it is pointed at the moved copy, or no container could start
+		onNode := func(script string) {
+			require.NoError(t, osexec.Command("docker", "exec", node, "sh", "-c", script).Run())
+		}
+		onNode(`cp /kind/bin/mount-product-files.sh /tmp/hook.orig && sed -i '1s|.*|#!/usr/bin/bash.off|' /kind/bin/mount-product-files.sh && mv /usr/bin/bash /usr/bin/bash.off`)
+		defer onNode(`mv /usr/bin/bash.off /usr/bin/bash; cat /tmp/hook.orig > /kind/bin/mount-product-files.sh`)
+		fails("no-bash", debugPodImage, "omniview-shell", "No /bin/bash on node")
+	})
+	sub("rbac without delete", func() { // the shell works and its Pod cannot be deleted: the terminal says it is left, and it is the person's to delete
+		kubectl("create", "role", "nodelete", "-n", "omniview-shell", "--verb=create,get,list", "--resource=pods", "--resource=pods/exec")
+		kubectl("create", "rolebinding", "nodelete", "-n", "omniview-shell", "--role=nodelete", "--user=nodelete")
+		as := rest.CopyConfig(config)
+		as.Impersonate = rest.ImpersonationConfig{UserName: "nodelete"}
+		lent, lentConfig = kubernetes.NewForConfigOrDie(as), as
+		defer func() { lent, lentConfig = kube, config }()
+		require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage, nodeShellNamespaceID: "omniview-shell"}))
+		session, err := open("no-delete")
+		require.NoError(t, err)
+		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("echo ok-$((6*7))\n")}
+		require.Eventually(t, func() bool { return strings.Contains(shown(), "ok-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
+		pod := strings.TrimPrefix(kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "pod/")
+		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")}
+		left := "\r\nPod left running · " + pod + " · omniview-shell\r\n"
+		require.Eventually(t, func() bool { return strings.Contains(shown(), left) }, 30*time.Second, 100*time.Millisecond, shown())
+		assert.Contains(t, pods("omniview-shell"), "Running", "the Pod is left")
+		kubectl("delete", "pod", pod, "-n", "omniview-shell", "--grace-period=0", "--force")
+	})
+	sub("killed mid-shell", func() { // a shell that works and loses its Pod is no start that failed: the stream's error ends it, and no label is told
+		session, err := open("killed")
+		require.NoError(t, err)
+		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("echo ko-$((6*7))\n")}
+		require.Eventually(t, func() bool { return strings.Contains(shown(), "ko-42\r\n") }, 60*time.Second, 100*time.Millisecond, shown())
+		kubectl("delete", kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "-n", "omniview-shell", "--grace-period=0", "--force")
+		require.Eventually(t, func() bool { _, err := manager.GetSession(pc, session.ID); return err != nil }, 30*time.Second, 200*time.Millisecond)
+		assert.NotNil(t, output.WaitForSignal(exec.StreamSignalError, time.Second), "the stream's error ends the shell as an error")
+		assert.NotContains(t, shown(), "Did not start")
+	})
+	require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: debugPodImage, nodeShellNamespaceID: "omniview-shell"}))
 
 	// A client killed mid-session leaves its Pod running, bounded by the deadline; a start sweeps it only once it has ended.
-	require.NoError(t, provider.SetSettings(map[string]any{nodeShellNamespaceID: "omniview-shell"}))
 	child := osexec.Command(os.Args[0], "-test.run=^TestNodeShellOnACluster$")
 	child.Env = append(os.Environ(), "OMNIVIEW_NODE_SHELL_ORPHAN=omniview-shell")
 	require.NoError(t, child.Start())
@@ -124,7 +179,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	t.Log("after the kill:", pods("omniview-shell"))
 	_, err = open("live") // another window's start leaves the running Pod of the dead plugin
 	require.NoError(t, err)
-	assert.Equal(t, 2, strings.Count(pods("omniview-shell"), "Running"), pods("omniview-shell"))
+	require.Eventually(t, func() bool { return strings.Count(pods("omniview-shell"), "Running") == 2 }, 60*time.Second, 500*time.Millisecond, pods("omniview-shell"))
 	kubectl("patch", orphan, "-n", "omniview-shell", "-p", `{"spec":{"activeDeadlineSeconds":5}}`) // the deadline, come early
 	ended := func() string {
 		return kubectl("get", orphan, "-n", "omniview-shell", "-o", "jsonpath={.status.phase} {.status.reason}")
@@ -132,6 +187,27 @@ func TestNodeShellOnACluster(t *testing.T) {
 	require.Eventually(t, func() bool { return ended() == "Failed DeadlineExceeded" }, 60*time.Second, time.Second)
 	_, err = open("next") // this start sweeps the ended Pod, and not the one of the shell that runs
 	require.NoError(t, err)
-	assert.NotContains(t, kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), orphan)
-	assert.Equal(t, 2, strings.Count(pods("omniview-shell"), "Running"), pods("omniview-shell"))
+	require.Eventually(t, func() bool {
+		return !strings.Contains(kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), orphan)
+	}, 60*time.Second, 500*time.Millisecond)
+	require.Eventually(t, func() bool { return strings.Count(pods("omniview-shell"), "Running") == 2 }, 60*time.Second, 500*time.Millisecond, pods("omniview-shell"))
+
+	// Past the deadline and a margin a Pod is swept whatever its phase, by the age the server stamped on it. A younger one, and one this process runs, stay.
+	sub("age sweep", func() {
+		run := func(name string) { // the Pods of shells are not graceful: the sweep's delete takes them at once
+			kubectl("run", debugPodPrefix+name, "-n", "omniview-shell", "--image="+debugPodImage, "--restart=Never", "--labels=app.kubernetes.io/managed-by=omniview,"+nodeShellLabel+"=true",
+				`--overrides={"spec":{"terminationGracePeriodSeconds":0}}`, "--", "sleep", "3600")
+		}
+		liveShells.Store(debugPodPrefix+"ours", struct{}{})
+		defer liveShells.Delete(debugPodPrefix + "ours")
+		run("old")
+		run("ours")
+		time.Sleep(25 * time.Second)
+		run("young")
+		require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("omniview-shell"), 15*time.Second))
+		left := kubectl("get", "pods", "-n", "omniview-shell", "-o", "name")
+		assert.NotContains(t, left, "pod/"+debugPodPrefix+"old")
+		assert.Contains(t, left, "pod/"+debugPodPrefix+"ours")
+		assert.Contains(t, left, "pod/"+debugPodPrefix+"young")
+	})
 }

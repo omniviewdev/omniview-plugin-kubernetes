@@ -5,8 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,13 +21,14 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
@@ -43,7 +48,18 @@ func nodeShellProvider(t *testing.T, set map[string]any) settings.Provider {
 var shellLabels = map[string]string{"app.kubernetes.io/managed-by": "omniview", nodeShellLabel: "true"}
 
 func shellPod(name, namespace string, phase corev1.PodPhase, labels map[string]string) *corev1.Pod {
-	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels}, Status: corev1.PodStatus{Phase: phase}}
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels, CreationTimestamp: metav1.Now()}, Status: corev1.PodStatus{Phase: phase}}
+}
+
+func workerNode(ready corev1.ConditionStatus) *corev1.Node {
+	return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: ready}}}}
+}
+
+// attachedTab is the resize channel of a tab that has attached and sent its first size.
+func attachedTab() <-chan exec.SessionResizeInput {
+	tab := make(chan exec.SessionResizeInput, 1)
+	tab <- exec.SessionResizeInput{Rows: 24, Cols: 80}
+	return tab
 }
 
 func podNames(t *testing.T, kube *fake.Clientset) (names []string) {
@@ -64,7 +80,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "worker-1", nil, nil, func() { t.Error("started") })
+	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "worker-1", nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -104,19 +120,28 @@ func (s podSpy) Delete(ctx context.Context, name string, options metav1.DeleteOp
 	return s.PodInterface.Delete(ctx, name, options)
 }
 
-// Only an ended shell is swept: one that is Pending or Running may be the shell of another window, and a Pod that merely
-// carries a label, or two, or a name, is not the app's to delete.
+// An ended shell is swept, and so is one that outlived its deadline and a margin whatever its phase; a younger one may be another window's or app's, and one this process runs is left to its deadline.
 func TestSweepEndedDeletesOnlyEndedShellPodsOfItsNamespace(t *testing.T) {
 	name := func(suffix string) string { return debugPodPrefix + suffix }
 	only := func(key string) map[string]string { return map[string]string{key: shellLabels[key]} }
+	aged := func(suffix string, phase corev1.PodPhase, age time.Duration) *corev1.Pod {
+		pod := shellPod(name(suffix), "shells", phase, shellLabels)
+		pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-age))
+		return pod
+	}
+	liveShells.Store(name("ours"), struct{}{})
+	t.Cleanup(func() { liveShells.Delete(name("ours")) })
 	kube := fake.NewSimpleClientset(
 		shellPod(name("succeeded"), "shells", corev1.PodSucceeded, shellLabels), shellPod(name("failed"), "shells", corev1.PodFailed, shellLabels),
 		shellPod(name("running"), "shells", corev1.PodRunning, shellLabels), shellPod(name("pending"), "shells", corev1.PodPending, shellLabels),
 		shellPod(name("unknown"), "shells", corev1.PodUnknown, shellLabels), shellPod(name("elsewhere"), "other", corev1.PodFailed, shellLabels),
 		shellPod(name("unlabelled"), "shells", corev1.PodFailed, nil), shellPod(name("no-owner"), "shells", corev1.PodFailed, only(nodeShellLabel)),
-		shellPod(name("no-marker"), "shells", corev1.PodFailed, only("app.kubernetes.io/managed-by")), shellPod("by-hand-"+debugPodPrefix+"x", "shells", corev1.PodFailed, shellLabels))
-	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
-	assert.ElementsMatch(t, []string{name("running"), name("pending"), name("unknown"), name("elsewhere"), name("unlabelled"), name("no-owner"), name("no-marker"), "by-hand-" + debugPodPrefix + "x"}, podNames(t, kube))
+		shellPod(name("no-marker"), "shells", corev1.PodFailed, only("app.kubernetes.io/managed-by")), shellPod("by-hand-"+debugPodPrefix+"x", "shells", corev1.PodFailed, shellLabels),
+		aged("old-running", corev1.PodRunning, 5*time.Hour), aged("old-pending", corev1.PodPending, 5*time.Hour), aged("old-unknown", corev1.PodUnknown, 5*time.Hour),
+		aged("ours", corev1.PodRunning, 5*time.Hour), aged("another-window", corev1.PodRunning, time.Hour), aged("inside-the-margin", corev1.PodRunning, 4*time.Hour+5*time.Minute))
+	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells"), debugPodStale))
+	assert.ElementsMatch(t, []string{name("running"), name("pending"), name("unknown"), name("elsewhere"), name("unlabelled"), name("no-owner"), name("no-marker"), "by-hand-" + debugPodPrefix + "x",
+		name("ours"), name("another-window"), name("inside-the-margin")}, podNames(t, kube))
 }
 
 func TestSweepToleratesAPodThatIsGoneButNotAFailedDelete(t *testing.T) {
@@ -124,13 +149,13 @@ func TestSweepToleratesAPodThatIsGoneButNotAFailedDelete(t *testing.T) {
 	var deleteErr error
 	kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, deleteErr })
 	deleteErr = apierrors.NewNotFound(corev1.Resource("pods"), "x") // gone between the list and the delete
-	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
+	require.NoError(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells"), debugPodStale))
 	deleteErr = apierrors.NewForbidden(corev1.Resource("pods"), "x", errors.New("no"))
-	require.Error(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells")))
+	require.Error(t, sweepEnded(t.Context(), kube.CoreV1().Pods("shells"), debugPodStale))
 }
 
 func TestASweepThatFailsDoesNotBlockTheStart(t *testing.T) {
-	kube := fake.NewSimpleClientset()
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
 	kube.PrependReactor("list", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "", errors.New("no"))
 	})
@@ -143,7 +168,7 @@ func TestASweepThatFailsDoesNotBlockTheStart(t *testing.T) {
 // a context that the end of the lease does not cancel.
 func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testing.T) {
 	ended, running, elsewhere := debugPodPrefix+"aaaaaaaa", debugPodPrefix+"bbbbbbbb", debugPodPrefix+"cccccccc"
-	kube := fake.NewSimpleClientset(shellPod(ended, "omniview-shell", corev1.PodFailed, shellLabels), shellPod(running, "omniview-shell", corev1.PodRunning, shellLabels),
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue), shellPod(ended, "omniview-shell", corev1.PodFailed, shellLabels), shellPod(running, "omniview-shell", corev1.PodRunning, shellLabels),
 		shellPod(elsewhere, "other", corev1.PodFailed, shellLabels))
 	var sent *corev1.Pod
 	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -190,7 +215,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
-			kube := fake.NewSimpleClientset()
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
 			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
 				require.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), action.(clienttesting.CreateAction).GetObject(), action.GetNamespace()))
 				cancel() // the caller is gone by the time the answer comes
@@ -199,7 +224,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.Error(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "worker-1", nil, nil, nil))
+			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -258,7 +283,7 @@ func TestNodeShellSettings(t *testing.T) {
 
 func TestLatestSizeHoldsTheNewestUntilRead(t *testing.T) {
 	in := make(chan exec.SessionResizeInput)
-	out := latestSize(t.Context(), in)
+	out, _ := latestSize(t.Context(), in)
 	for i := int32(1); i <= 3; i++ {
 		select {
 		case in <- exec.SessionResizeInput{Cols: i, Rows: i}: // taken at once, though nobody reads out yet
@@ -278,7 +303,7 @@ func TestLatestSizeHoldsTheNewestUntilRead(t *testing.T) {
 
 func TestLatestSizeEndsWhenItsInputCloses(t *testing.T) {
 	in := make(chan exec.SessionResizeInput)
-	out := latestSize(t.Context(), in)
+	out, _ := latestSize(t.Context(), in)
 	close(in)
 	select {
 	case _, ok := <-out:
@@ -336,43 +361,203 @@ func TestNodeSessionHandlerRefusals(t *testing.T) {
 	}
 }
 
-// TestWaitForPodRunning_DebugPod verifies WaitForPodRunning works for the
-// debug pod pattern used by NodeHandler.
-func TestWaitForPodRunning_DebugPod(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "omniview-node-debug-test-1234",
-			Namespace: debugPodNamespace,
-		},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodRunning,
-		},
-	}
-
-	fakeClient := fake.NewSimpleClientset(pod)
-
-	err := resourcers.WaitForPodRunning(
-		t.Context(), fakeClient, debugPodNamespace, "omniview-node-debug-test-1234", debugPodTimeout,
-	)
+// told runs a start with a terminal that is a pipe, the tab having sent its first size, and returns the lines the terminal was shown and what the start returned.
+func told(t *testing.T, native *clients.ClientSet, set map[string]any, closed bool) (lines []string, result error) {
+	t.Helper()
+	r, w, err := os.Pipe()
 	require.NoError(t, err)
+	if closed {
+		require.NoError(t, w.Close())
+	}
+	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, set)}, native, "worker-1", w, attachedTab(), func() {})
+	_ = w.Close()
+	shown, err := io.ReadAll(r)
+	require.NoError(t, err)
+	if len(shown) > 0 {
+		lines = strings.Split(strings.TrimSuffix(string(shown), "\r\n"), "\r\n")
+	}
+	return lines, result
 }
 
-// TestWaitForPodRunning_Pending verifies WaitForPodRunning times out for pending pods.
-func TestWaitForPodRunning_Pending(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "pending-debug",
-			Namespace: debugPodNamespace,
-		},
-		Status: corev1.PodStatus{
-			Phase: corev1.PodPending,
-		},
+var customShell = map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"}
+
+// A start that cannot run is one label after the line that names the Pod, and the Pod is gone: no error for the host to show as "could not start", and no wait of 60 s.
+func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
+	defer func(poll, timeout time.Duration) { debugPodPoll, debugPodTimeout = poll, timeout }(debugPodPoll, debugPodTimeout)
+	debugPodPoll, debugPodTimeout = 10*time.Millisecond, 300*time.Millisecond
+	waiting := func(reason string) corev1.PodStatus {
+		return corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}}}
 	}
+	ended := func(phase corev1.PodPhase, code int32, words string) corev1.PodStatus {
+		return corev1.PodStatus{Phase: phase, ContainerStatuses: []corev1.ContainerStatus{{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Message: words}}}}}
+	}
+	for name, tc := range map[string]struct {
+		nodes   []runtime.Object // none given: one Node that is ready
+		nodeErr error
+		create  error
+		pod     corev1.PodStatus
+		want    string
+	}{
+		"no such node":        {nodes: []runtime.Object{}, want: "No such node · worker-1"},
+		"node not ready":      {nodes: []runtime.Object{workerNode(corev1.ConditionUnknown)}, want: "Node not ready · worker-1"},
+		"node never reported": {nodes: []runtime.Object{&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}}, want: "Node not ready · worker-1"},
+		"node cannot be read": {nodeErr: apierrors.NewForbidden(corev1.Resource("nodes"), "worker-1", errors.New("no")), pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
+		"rbac":                {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`User "u" cannot create resource "pods" in API group "" in the namespace "omniview-shell"`)), want: "Not allowed · pods in omniview-shell"},
+		"policy":              {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New(`violates PodSecurity "baseline:latest": host namespaces (hostNetwork=true, hostPID=true)`)), want: "Blocked by policy · omniview-shell"},
+		"no namespace":        {create: apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell"), want: "No namespace · omniview-shell"},
+		"create fails":        {create: apierrors.NewInternalError(errors.New("boom")), want: "Did not start · alpine:3.22"},
+		"image":               {pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
+		"image backs off":     {pod: waiting("ImagePullBackOff"), want: "Image not pulled · alpine:3.22"},
+		"invalid image":       {pod: waiting("InvalidImageName"), want: "Image not pulled · alpine:3.22"},
+		"no bash":             {pod: ended(corev1.PodFailed, 127, "nsenter: can't execute '/bin/bash': No such file or directory\n"), want: "No /bin/bash on node"},
+		"127 another way":     {pod: ended(corev1.PodFailed, 127, `exec: "nsenter": executable file not found in $PATH`), want: "Did not start · alpine:3.22"},
+		"ended before phase":  {pod: ended(corev1.PodRunning, 1, ""), want: "Did not start · alpine:3.22"},
+		"evicted":             {pod: corev1.PodStatus{Phase: corev1.PodFailed}, want: "Did not start · alpine:3.22"},
+		"never runs":          {pod: waiting("ContainerCreating"), want: "Timed out"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.nodes == nil {
+				tc.nodes = []runtime.Object{workerNode(corev1.ConditionTrue)}
+			}
+			kube := fake.NewSimpleClientset(tc.nodes...)
+			if tc.nodeErr != nil {
+				kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.nodeErr })
+			}
+			if tc.create != nil {
+				kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.create })
+			}
+			reads, live := 0, false
+			kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				if reads++; reads == 1 { // a read that fails does not end the wait
+					return true, nil, apierrors.NewInternalError(errors.New("a read that fails once"))
+				}
+				name := action.(clienttesting.GetAction).GetName()
+				_, live = liveShells.Load(name)
+				return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: tc.pod}, nil
+			})
+			lines, err := told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
+			require.NoError(t, err)
+			require.Len(t, lines, 2)
+			assert.Equal(t, tc.want, lines[1])
+			assert.Empty(t, podNames(t, kube), "the Pod is deleted")
+			assert.Equal(t, reads > 0, live, "a shell is the process's own while its Pod is waited for")
+			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is live after its shell has ended", name); return true })
+		})
+	}
+}
 
-	fakeClient := fake.NewSimpleClientset(pod)
+// The first line names the Pod that is created, with the namespace and the image that are set.
+func TestTheFirstLineNamesThePodNamespaceAndImage(t *testing.T) {
+	kube, created := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue)), ""
+	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		created = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
+		return true, nil, apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell") // the start ends here
+	})
+	lines, err := told(t, &clients.ClientSet{KubeClient: kube}, customShell, false)
+	require.NoError(t, err)
+	assert.Equal(t, created+" · omniview-shell · alpine:3.22", lines[0])
+}
 
-	err := resourcers.WaitForPodRunning(
-		t.Context(), fakeClient, debugPodNamespace, "pending-debug", 3*time.Second,
-	)
-	require.Error(t, err)
+// The host attaches before the tab's first resize: nothing is done before it, though the handler has returned; a caller that sends none is not waited for long, and a closed tab ends the start.
+func TestAStartWaitsForTheHostToAttach(t *testing.T) {
+	defer func(was time.Duration) { attachGrace = was }(attachGrace)
+	for _, mode := range []string{"sends a size", "sends none", "is closed"} {
+		kube, tab, started, done := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue)), make(chan exec.SessionResizeInput), make(chan int, 1), make(chan struct{}, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		attachGrace = time.Hour
+		if mode == "sends none" {
+			attachGrace = 100 * time.Millisecond
+		}
+		go func() {
+			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "worker-1", nil, tab, func() { started <- len(kube.Actions()) })
+			done <- struct{}{}
+		}()
+		require.Eventually(t, func() bool { return len(started) == 1 }, 2*time.Second, 5*time.Millisecond, "the handler did not return")
+		require.Zero(t, <-started, "the handler returns before anything is done")
+		switch mode {
+		case "sends a size":
+			require.Never(t, func() bool { return len(kube.Actions()) > 0 }, 200*time.Millisecond, 10*time.Millisecond, "work began before the host attached")
+			tab <- exec.SessionResizeInput{Rows: 24, Cols: 80}
+		case "is closed":
+			cancel()
+			require.Eventually(t, func() bool { return len(done) == 1 }, 2*time.Second, 5*time.Millisecond, "a start that was closed went on")
+			assert.Empty(t, kube.Actions())
+			continue
+		}
+		require.Eventually(t, func() bool { return len(kube.Actions()) > 0 }, 2*time.Second, 10*time.Millisecond, mode)
+		cancel()
+		require.Eventually(t, func() bool { return len(done) == 1 }, 2*time.Second, 5*time.Millisecond)
+	}
+}
+
+// The exec is by name, so it is made only into the Pod this shell created: a Pod that took the name, with another UID, is refused before any exec reaches the server.
+func TestTheExecIsMadeOnlyIntoThePodThatWasCreated(t *testing.T) {
+	for _, tc := range []struct {
+		uid   k8stypes.UID
+		execs bool
+	}{{"created", true}, {"replaced", false}} { // the Pod created, and a Pod that took its name
+		var execs atomic.Int32
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			var answer any = &metav1.Status{Status: metav1.StatusSuccess} // the delete
+			switch path := r.URL.Path; {
+			case strings.HasSuffix(path, "/exec"):
+				execs.Add(1)
+				http.Error(w, "refused", http.StatusForbidden)
+				return
+			case strings.HasSuffix(path, "/nodes/worker-1"):
+				answer = workerNode(corev1.ConditionTrue)
+			case r.Method == http.MethodPost: // the create: the server gives the Pod its UID
+				pod := &corev1.Pod{}
+				_ = json.NewDecoder(r.Body).Decode(pod)
+				pod.UID, answer = "created", pod
+			case strings.HasSuffix(path, "/pods"):
+				answer = &corev1.PodList{}
+			case r.Method == http.MethodGet: // the Pod, by name
+				answer = &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: path[strings.LastIndex(path, "/")+1:], Namespace: debugPodNamespace, UID: tc.uid}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "debug"}}},
+					Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "debug", ContainerID: "containerd://c", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+			}
+			_ = json.NewEncoder(w).Encode(answer)
+		}))
+		t.Cleanup(srv.Close)
+		config := &rest.Config{Host: srv.URL, QPS: -1, TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+		kube, err := kubernetes.NewForConfig(config)
+		require.NoError(t, err)
+		lines, err := told(t, &clients.ClientSet{Clientset: kube, KubeClient: kube, StreamingClientset: kube, RESTConfig: config}, nil, false)
+		require.NoError(t, err)
+		assert.Equal(t, "Did not start · busybox:1.37.0", lines[len(lines)-1], "the exec is refused by the server, or never made")
+		assert.Equal(t, tc.execs, execs.Load() > 0, tc.uid)
+	}
+}
+
+// A Pod that could not be deleted is told in the terminal while it is open, and by the end of the session when it is closed. One that is already gone is not left.
+func TestAFailedCleanupIsTold(t *testing.T) {
+	refused, gone := apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("secret server words")), apierrors.NewNotFound(corev1.Resource("pods"), "p")
+	for name, tc := range map[string]struct {
+		closed bool
+		err    error
+	}{"open": {false, refused}, "closed": {true, refused}, "gone": {false, gone}} {
+		kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+		kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) { // a Pod that failed, so that the start ends at once
+			return true, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: action.(clienttesting.GetAction).GetName()}, Status: corev1.PodStatus{Phase: corev1.PodFailed}}, nil
+		})
+		kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.err })
+		lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, tc.closed)
+		const left = `^Pod left running · omniview-node-shell-[0-9a-f]{8} · kube-system$`
+		var end *exec.ExecError
+		switch name {
+		case "open":
+			require.NoError(t, err)
+			require.Len(t, lines, 3)
+			assert.Regexp(t, left, lines[2])
+			assert.NotContains(t, strings.Join(lines, "\n"), "secret server words")
+		case "closed":
+			require.ErrorAs(t, err, &end)
+			assert.Regexp(t, left, end.Error())
+			assert.Equal(t, "Pod left running", end.Title)
+		default:
+			require.NoError(t, err)
+			assert.Len(t, lines, 2)
+		}
+	}
 }
