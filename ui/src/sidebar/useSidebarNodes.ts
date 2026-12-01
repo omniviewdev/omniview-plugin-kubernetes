@@ -13,6 +13,7 @@ import { useOrganization } from '../landing/organization/store';
 import { useViews } from '../landing/organization/views';
 
 import { ALL_NAMESPACES } from './scope';
+import { useNamespaceScope } from './useNamespaceScope';
 import { useSidebarCounts } from './useSidebarCounts';
 
 /**
@@ -21,17 +22,18 @@ import { useSidebarCounts } from './useSidebarCounts';
  *
  * On a page of a connection it answers the skeleton's nodes with the count of each entry, and nothing (so that the skeleton stays) while it does not know which connection it is for (the plugin's connections are on
  * their way, or it has none). The connection is the one the pages read: the route's when the plugin knows it, else the plugin's first. The answer is the same array until a count changes, which the host does not run
- * again for a render of its own, and none of the connections' own changes (their states, what the host is doing to them) is one. There is no namespace menu yet, so the sidebar counts every namespace, as the lists read
- * every namespace.
+ * again for a render of its own, and none of the connections' own changes (their states, what the host is doing to them) is one. The counts are of the namespaces the person chose (`ContextV1.scope`, the same in every tab of the
+ * connection, as the lists read them): a host that predates the choice says nothing, which is every namespace.
  *
  * On a page of the landing, which is read in no connection, the sidebar is the navigator (`landing/navigator.ts`): the plugin's home, the state filters of the page of all the connections and the connections themselves,
  * drawn from the connections, what the person pinned, opened lately and gave a color (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
  */
-export function useSidebarNodes({ plugin, route, open, connections }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
+export function useSidebarNodes({ plugin, route, open, connections, scope: selection }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
   const landing = isLandingPage(route.page);
   const { chosen } = useChosenConnection(plugin, route.connection);
   const connection = landing ? undefined : chosen?.id;
-  const counts = useSidebarCounts({ plugin, connection, open, scope: ALL_NAMESPACES });
+  const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
+  const counts = useSidebarCounts({ plugin, connection, open, scope });
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
