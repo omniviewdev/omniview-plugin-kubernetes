@@ -14,6 +14,7 @@ export type PodRow = KindRow & {
   readonly node: string | undefined;
   readonly ip: string | undefined;
   readonly controlledBy?: string;
+  readonly controller?: PodObject['controller'];
   readonly qos?: string;
   readonly containers?: { readonly text: string; readonly tip: string };
 };
@@ -71,7 +72,8 @@ export const {
       node: podNode(pod),
       ip: podIP(pod),
       containers: podContainers(pod),
-      controlledBy: pod.controlledBy,
+      controlledBy: pod.controller && `${pod.controller.kind}/${pod.controller.name}`,
+      controller: pod.controller,
       qos: pod.status?.qosClass,
     };
   },

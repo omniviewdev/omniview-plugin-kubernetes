@@ -1,6 +1,7 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell } from '../display';
 
+import { replicaSetCommands, replicaSetOverview } from './detail';
 import { replicaSetRow, replicaSetRows, replicaSetSearchText, type ReplicaSetRow } from './row';
 
 // The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The mock has no
@@ -67,4 +68,11 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
         ageCell(createdAt, now, 'The ReplicaSet has no creation time.'),
     },
   ],
+  // The page of one ReplicaSet (`./detail.ts`), drawn by the generic detail page.
+  detail: {
+    page: 'replicaset',
+    identity: ['namespace', 'name'],
+    overview: replicaSetOverview,
+    commands: replicaSetCommands,
+  },
 };

@@ -5,7 +5,7 @@ import type { MenuOutlet } from '../contract/page';
 import type { DetailView } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 
-import type { KindOverview } from './detail/overview';
+import type { KindOverview, ObjectRef } from './detail/overview';
 import type { StateRole } from './status';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
@@ -39,6 +39,8 @@ export type Cell =
     }
   /** The time since a start, still running: `text` is the span at the moment of reading and the page's age clock keeps it current (a Job that has not finished). */
   | { readonly kind: 'elapsed'; readonly since: number; readonly text: string }
+  /** A reference to another object: a link to its page when the plugin has one for its kind, plain text when it has none. `tip` is the whole text when it is cut. */
+  | { readonly kind: 'ref'; readonly ref: ObjectRef; readonly text: string; readonly tip?: string }
   | { readonly kind: 'none'; readonly reason: string };
 
 /** What every row of every kind holds: the identity the list shows and keys rows by. */

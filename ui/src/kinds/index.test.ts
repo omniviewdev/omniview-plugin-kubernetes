@@ -209,7 +209,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     }
   });
 
-  it("has a page of one object for the nine kinds of the first batch, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
+  it("has a page of one object for the nine kinds of the first batch and the ReplicaSet, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
     expect(
       KINDS.filter((kind) => kind.detail?.overview !== undefined).map((kind) => kind.kind),
     ).toEqual([
@@ -218,6 +218,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'Deployment',
       'StatefulSet',
       'DaemonSet',
+      'ReplicaSet',
       'Job',
       'CronJob',
       'ConfigMap',
@@ -263,6 +264,12 @@ describe('detailTarget: where a reference to another object goes', () => {
       page: 'pod',
       params: { namespace: 'checkout', name: 'cart-api-0' },
     });
+    expect(
+      detailTarget({ kind: 'ReplicaSet', name: 'cart-api-86bf766589', namespace: 'checkout' }),
+    ).toEqual({
+      page: 'replicaset',
+      params: { namespace: 'checkout', name: 'cart-api-86bf766589' },
+    });
   });
 
   it('names a kind that lives in no namespace by its name alone', () => {
@@ -272,12 +279,16 @@ describe('detailTarget: where a reference to another object goes', () => {
     });
   });
 
+  it('names a kind that lives in no namespace by its name alone, whatever namespace the reference carries: a Pod on a Node is in a namespace and the Node is in none', () => {
+    expect(detailTarget({ kind: 'Node', name: 'n1', namespace: 'kube-system' })).toEqual({
+      page: 'node',
+      params: { name: 'n1' },
+    });
+  });
+
   it('is nothing for a kind the plugin has no page for, so a reference to one is plain text and no link goes nowhere', () => {
     expect(
       detailTarget({ kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }),
-    ).toBeUndefined();
-    expect(
-      detailTarget({ kind: 'ReplicaSet', name: 'cart-api-86bf766589', namespace: 'checkout' }),
     ).toBeUndefined();
     expect(detailTarget({ kind: 'Unheard', name: 'x', namespace: 'y' })).toBeUndefined();
   });
@@ -446,7 +457,7 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
     });
 
     it('uses one line per row and puts Namespace beside Name only for namespaced kinds', () => {
-      const list = listDefinition(kind);
+      const list = listDefinition(kind, detailTarget);
       expect(kind.namespaced).toBe(!clustered);
       expect(list.lines).toBe(1);
       expect(list.columns[0]?.id).toBe('name');

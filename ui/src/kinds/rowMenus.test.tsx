@@ -23,7 +23,7 @@ import { podDefinition } from './pods/definition';
 import { serviceDefinition } from './services/definition';
 import { hostRecord } from './testing';
 
-import { KINDS, kindPages } from './index';
+import { KINDS, detailTarget, kindPages } from './index';
 
 // What the lists add to a ROW's context menu and to the page a row's menu opens: the menu of a Pod, Deployment or Service row (`rowOutlet`, the kind's own point with that object's facts), what the row is called to the person a command chosen
 // in it asks (`rowLabel`) and, for every kind whose page places tabs, where the row's own page is and the key it names its object by (`rowDetail`, with the page's `tabPoints`). The host asks for them when a row's menu opens, with the row in memory and nothing else.
@@ -64,7 +64,7 @@ const podOf = (connection = 'west', incarnation: string | null = 'uid-pod') =>
   record(pod, podDefinition.type, connection, incarnation);
 
 describe('the row menu of the Pods list', () => {
-  const { rowOutlet } = listDefinition(podDefinition);
+  const { rowOutlet } = listDefinition(podDefinition, detailTarget);
 
   it('is the Pod\'s point with the facts of the Pod the row holds: the row\'s own, and nothing the row does not say', () => {
     const row = podDefinition.model.row(podOf());
@@ -155,8 +155,8 @@ describe('the row menus of the Deployments and Services lists', () => {
 
     const facts = { createdAt: created, clusterCapabilities: ['argo', 'metrics'] };
     const opened = [
-      listDefinition(deploymentDefinition).rowOutlet?.(rowOf(deploymentDefinition, deployment as never)),
-      listDefinition(serviceDefinition).rowOutlet?.(rowOf(serviceDefinition, service)),
+      listDefinition(deploymentDefinition, detailTarget).rowOutlet?.(rowOf(deploymentDefinition, deployment as never)),
+      listDefinition(serviceDefinition, detailTarget).rowOutlet?.(rowOf(serviceDefinition, service)),
     ];
     expect(opened).toEqual([
       {
@@ -182,7 +182,7 @@ describe('the row menus of the Deployments and Services lists', () => {
 
   it('have no menu to add for a row that is not what its record says: made by hand, or replaced', () => {
     for (const [kind, object] of [[deploymentDefinition, deployment], [serviceDefinition, service]] as const) {
-      const { rowOutlet } = listDefinition(kind);
+      const { rowOutlet } = listDefinition(kind, detailTarget);
       const made = rowOf(kind, object as never);
       expect(rowOutlet?.(made), kind.kind).toBeDefined();
       expect(rowOutlet?.({ ...made }), kind.kind).toBeUndefined();
@@ -196,15 +196,15 @@ describe('what a command chosen in a menu is said to be for', () => {
     kind.model.row(record({ apiVersion: 'v1', kind: kind.kind, metadata: { name: 'one', namespace: 'shop', uid: 'uid-x' } }, kind.type, 'west', 'uid-x'));
 
   it('is the object qualified by its namespace, on every list that has a row menu and on none that has not, and never the row\'s key or the object\'s uid', () => {
-    expect(KINDS.filter((kind) => listDefinition(kind).rowOutlet !== undefined).map((kind) => kind.kind)).toEqual(['Pod', 'Deployment', 'Service']);
+    expect(KINDS.filter((kind) => listDefinition(kind, detailTarget).rowOutlet !== undefined).map((kind) => kind.kind)).toEqual(['Pod', 'Deployment', 'Service']);
     for (const kind of KINDS) {
-      const { rowOutlet, rowLabel: label } = listDefinition(kind);
+      const { rowOutlet, rowLabel: label } = listDefinition(kind, detailTarget);
       expect(label !== undefined, kind.kind).toBe(rowOutlet !== undefined);
     }
 
     for (const kind of [podDefinition, deploymentDefinition, serviceDefinition]) {
       const row = named(kind);
-      const label = listDefinition(kind).rowLabel?.(row);
+      const label = listDefinition(kind, detailTarget).rowLabel?.(row);
       expect(label, kind.kind).toBe('shop/one');
       expect(row.key, kind.kind).not.toBe('');
       expect(label, kind.kind).not.toContain(row.key);
@@ -251,7 +251,7 @@ describe('where a row\'s own page is, for a menu that opens one of its tabs', ()
       [serviceDefinition, 'Service', 'service'],
     ] as const;
     for (const [kind, noun, page] of cases) {
-      const { rowDetail } = listDefinition(kind);
+      const { rowDetail } = listDefinition(kind, detailTarget);
       const row = rowOf(kind)(object(noun, 'one'));
       expect(rowDetail?.(row), noun).toEqual({
         page,
@@ -263,7 +263,7 @@ describe('where a row\'s own page is, for a menu that opens one of its tabs', ()
 
   it('has no target for a row whose record names no incarnation or one that no page could name its object by', () => {
     for (const kind of [podDefinition, deploymentDefinition, serviceDefinition]) {
-      const { rowDetail } = listDefinition(kind);
+      const { rowDetail } = listDefinition(kind, detailTarget);
       const row = rowOf(kind);
       expect(rowDetail?.(row(object('X', 'one'), 'west', null)), kind.kind).toBeUndefined();
       expect(rowDetail?.(row(object('X', 'one'), 'west', '')), kind.kind).toBeUndefined();
@@ -284,6 +284,6 @@ describe('where a row\'s own page is, for a menu that opens one of its tabs', ()
     expect(podDefinition.detail.tabPoints).toEqual([podTabs.id]);
     expect(configMapDefinition.detail?.tabPoints).toBeUndefined();
     expect(tabPoints('configmap')).toBeUndefined();
-    expect(listDefinition(configMapDefinition).rowDetail).toBeUndefined();
+    expect(listDefinition(configMapDefinition, detailTarget).rowDetail).toBeUndefined();
   });
 });

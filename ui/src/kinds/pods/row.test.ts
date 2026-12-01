@@ -51,6 +51,7 @@ describe('podRow', () => {
       ip: '10.244.0.6',
       containers: { text: 'app, proxy', tip: 'app (app): Running; proxy (app): Running' },
       controlledBy: undefined,
+      controller: undefined,
       qos: undefined,
     });
   });
@@ -76,6 +77,28 @@ describe('podRow', () => {
     expect(row.node).toBeUndefined();
     expect(row.ip).toBeUndefined();
     expect(row.createdAt).toBeUndefined();
+  });
+
+  it('holds the controlling owner as a reference and as the text sort and search read', () => {
+    const owned = podRow(
+      hostRecord(
+        {
+          metadata: {
+            name: 'cart-api-78whc',
+            namespace: 'checkout',
+            ownerReferences: [
+              { kind: 'ConfigMap', name: 'other' },
+              { kind: 'ReplicaSet', name: 'cart-api', controller: true },
+            ],
+          },
+        },
+        'row:o',
+      ),
+    );
+
+    expect(owned.controller).toEqual({ kind: 'ReplicaSet', name: 'cart-api' });
+    expect(owned.controlledBy).toBe('ReplicaSet/cart-api');
+    expect(podSearchText(owned)).toContain('replicaset/cart-api');
   });
 
   it('carries a status word that has no role without one', () => {
