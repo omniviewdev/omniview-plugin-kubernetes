@@ -46,7 +46,9 @@ func newScopeWatchFixture(t *testing.T, names ...string) *scopeWatchFixture {
 	client := &clients.ClientSet{DynamicClient: api.client(), KubeClient: kube}
 	t.Cleanup(client.ShutdownInformers)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
-		Catalog: func(context.Context, resourcev2.CatalogRequest) (resourcev2.Catalog, error) { return resourcev2.Catalog{}, nil },
+		Catalog: func(context.Context, resourcev2.CatalogRequest) (resourcev2.Catalog, error) {
+			return resourcev2.Catalog{}, nil
+		},
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) {
 				return []types.Connection{{ID: scopeWatchRoute.Connection, Name: "Cluster"}}, nil
@@ -123,6 +125,17 @@ func (f *scopeWatchFixture) seeing() (*clients.InformerLease, <-chan string) {
 	defer cancel()
 	require.True(f.t, cache.WaitForCacheSync(ctx.Done(), lease.HasSynced), "the source did not sync")
 	return lease, seen
+}
+
+// watches is the number of native watches of the namespaces the cluster was asked for.
+func (f *scopeWatchFixture) watches() int {
+	n := 0
+	for _, request := range f.api.served() {
+		if request.Watch && request.Resource == "v1/namespaces" {
+			n++
+		}
+	}
+	return n
 }
 
 func awaitSeen(t *testing.T, seen <-chan string) string {
@@ -224,14 +237,14 @@ func TestScopeValuesWatchCancelReturnsTheContextErrorAndReleasesItsWatch(t *test
 	f := newScopeWatchFixture(t, "default")
 	w := f.watch("namespace")
 	w.signal(t)
-	require.Len(t, f.api.lists("namespaces"), 1)
+	require.Equal(t, 1, f.watches(), "the watch opened the one native watch of the namespaces")
 
 	w.cancel()
 	require.ErrorIs(t, w.end(t), context.Canceled)
 
 	// nobody holds the source now: the next to ask opens a native list again
 	f.seeing()
-	assert.Len(t, f.api.lists("namespaces"), 2)
+	assert.Equal(t, 2, f.watches())
 }
 
 func TestScopeValuesWatchEndsWhenTheClientsInformersAreShutDown(t *testing.T) {
@@ -253,7 +266,8 @@ func TestScopeValuesWatchSharesTheSourceOfAListOfNamespaces(t *testing.T) {
 	f.api.add(namespacesKind, namespacesKind.object("", "team-b"))
 	w.signal(t)
 	assert.Len(t, f.api.served(), len(before), "no list and no watch beyond the ones of the source that was open")
-	assert.Len(t, f.api.lists("namespaces"), 1)
+	assert.Equal(t, 1, f.watches())
+	assert.Empty(t, f.api.lists("namespaces"))
 }
 
 func TestScopeValuesWatchOfAClusterThatRefusesTheListEndsWithTheErrorOfScopeValues(t *testing.T) {

@@ -3,6 +3,8 @@ package resource
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -13,7 +15,15 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/tools/cache"
 )
+
+// namespacesGVR is the collection the namespace scope dimension lists. A list of Namespaces holds the same source of it, so the watch shares that one.
+var namespacesGVR = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+
+// scopeWatchSyncTimeout bounds the wait for the first list of the namespaces; the same bound a source gives its informers.
+const scopeWatchSyncTimeout = 30 * time.Second
 
 func (p *kubernetesProvider) ScopeValues(ctx context.Context, route resourcev2.AccessRoute, dimension string) (values []string, err error) {
 	if dimension != "namespace" {
@@ -24,6 +34,66 @@ func (p *kubernetesProvider) ScopeValues(ctx context.Context, route resourcev2.A
 		return err
 	})
 	return values, err
+}
+
+// WatchScopeValues tells the host to read the namespaces again whenever one is created or deleted. An update never changes the set of names, so it is not watched.
+// The source of the namespaces is the one a list of them holds when it is open, and the watch closes only its own interest in it.
+func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourcev2.AccessRoute, dimension string, changed func()) error {
+	if dimension != "namespace" {
+		return resourcev2.NewError("UNSUPPORTED", "Kubernetes does not declare this scope dimension")
+	}
+	return p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
+		parent := ctx
+		lifetime := client.InformerShutdown()
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-lifetime:
+				cancel()
+			}
+		}()
+		// The connection being torn down ends the watch with no error, as a host that is told to open it again finds; only the caller's own cancellation is an error.
+		ended := func() error { return parent.Err() }
+		lease, err := client.AcquireInformer(ctx, "", namespacesGVR, cache.ResourceEventHandlerDetailedFuncs{
+			// The objects the source holds when the handler joins are told of as initial; the one signal after the sync stands for all of them.
+			AddFunc: func(_ any, isInitial bool) {
+				if !isInitial {
+					changed()
+				}
+			},
+			DeleteFunc: func(any) { changed() },
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ended()
+			}
+			return err
+		}
+		defer lease.Close()
+		if !lease.Informer.HasSynced() {
+			// The reflector retries a refused list for ever and says nothing; the list the source makes is asked once more, so that a refusal ends the watch classified as ScopeValues does.
+			// A source that is already synced has proved it can list, and no list is made for it.
+			if _, err := client.DynamicClient.Resource(namespacesGVR).List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
+				if ctx.Err() != nil {
+					return ended()
+				}
+				return fmt.Errorf("failed to list namespaces: %w", err)
+			}
+		}
+		syncCtx, stopSync := context.WithTimeout(ctx, scopeWatchSyncTimeout)
+		defer stopSync()
+		if !cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced) {
+			if ctx.Err() != nil {
+				return ended()
+			}
+			return resourcev2.NewError("UNAVAILABLE", "informer cache sync timed out")
+		}
+		changed()
+		<-ctx.Done()
+		return ended()
+	})
 }
 
 func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<- []types.Connection) error {
@@ -207,6 +277,7 @@ func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSe
 	for _, feature := range []resourcev2.Feature{
 		resourcev2.FeatureConnectionBrowser,
 		resourcev2.FeatureScopeValues,
+		resourcev2.FeatureScopeValuesWatch,
 		resourcev2.FeaturePresentation,
 		resourcev2.FeatureSchemaResolver,
 		resourcev2.FeatureSchemaDocuments,
