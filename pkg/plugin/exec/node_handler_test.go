@@ -1,7 +1,10 @@
 package exec
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,191 +14,158 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
-	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
+	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec/exectest"
+	"github.com/omniviewdev/plugin-sdk/settings"
 )
 
-// TestDebugPodSpec verifies that the debug pod created by NodeHandler has the
-// correct security context, toleration, and scheduling properties.
-func TestDebugPodSpec(t *testing.T) {
-	nodeName := "worker-1"
-	debugPodName := "omniview-node-debug-worker-1-1234"
-
-	privileged := true
-	zero := int64(0)
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      debugPodName,
-			Namespace: debugPodNamespace,
-			Labels: map[string]string{
-				"app.kubernetes.io/managed-by": "omniview",
-				"omniview/debug-target":        nodeName,
-			},
-		},
-		Spec: corev1.PodSpec{
-			NodeName:      nodeName,
-			HostPID:       true,
-			HostNetwork:   true,
-			RestartPolicy: corev1.RestartPolicyNever,
-			Containers: []corev1.Container{
-				{
-					Name:    "debug",
-					Image:   debugPodImage,
-					Command: []string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh"},
-					Stdin:   true,
-					TTY:     true,
-					SecurityContext: &corev1.SecurityContext{
-						Privileged: &privileged,
-					},
-				},
-			},
-			TerminationGracePeriodSeconds: &zero,
-			Tolerations: []corev1.Toleration{
-				{Operator: corev1.TolerationOpExists},
-			},
-		},
-	}
-
-	// Verify scheduling to the correct node.
-	assert.Equal(t, nodeName, pod.Spec.NodeName)
-
-	// Verify host namespace access.
-	assert.True(t, pod.Spec.HostPID)
-	assert.True(t, pod.Spec.HostNetwork)
-
-	// Verify privileged container.
-	require.Len(t, pod.Spec.Containers, 1)
-	container := pod.Spec.Containers[0]
-	assert.Equal(t, "debug", container.Name)
-	assert.Equal(t, debugPodImage, container.Image)
-	require.NotNil(t, container.SecurityContext)
-	require.NotNil(t, container.SecurityContext.Privileged)
-	assert.True(t, *container.SecurityContext.Privileged)
-
-	// Verify nsenter command for host namespace access.
-	assert.Equal(t, []string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh"}, container.Command)
-
-	// Verify TTY is enabled.
-	assert.True(t, container.TTY)
-	assert.True(t, container.Stdin)
-
-	// Verify tolerate-all so debug pod runs on cordoned/tainted nodes.
-	require.Len(t, pod.Spec.Tolerations, 1)
-	assert.Equal(t, corev1.TolerationOpExists, pod.Spec.Tolerations[0].Operator)
-
-	// Verify cleanup-friendly settings.
-	assert.Equal(t, corev1.RestartPolicyNever, pod.Spec.RestartPolicy)
-	require.NotNil(t, pod.Spec.TerminationGracePeriodSeconds)
-	assert.Equal(t, int64(0), *pod.Spec.TerminationGracePeriodSeconds)
-
-	// Verify labels for tracking.
-	assert.Equal(t, "omniview", pod.Labels["app.kubernetes.io/managed-by"])
-	assert.Equal(t, nodeName, pod.Labels["omniview/debug-target"])
-
-	// Verify namespace.
-	assert.Equal(t, "kube-system", pod.Namespace)
+func nodeShellProvider(t *testing.T, set map[string]any) settings.Provider {
+	t.Helper()
+	provider := settings.NewProvider(settings.ProviderOpts{PluginID: "kubernetes", PluginSettings: []settings.Category{{ID: "plugin", Settings: map[string]settings.Setting{
+		nodeShellImageID: NodeShellImageSetting(), nodeShellNamespaceID: NodeShellNamespaceSetting()}}}})
+	require.NoError(t, provider.SetSettings(set))
+	return provider
 }
 
-// TestNodeHandler_MetadataExtraction verifies that the node name is correctly
-// extracted from the session options resource data.
-func TestNodeHandler_MetadataExtraction(t *testing.T) {
-	tests := []struct {
-		name         string
-		resourceData map[string]interface{}
-		wantName     string
-		wantErr      bool
-	}{
-		{
-			name: "valid metadata",
-			resourceData: map[string]interface{}{
-				"metadata": map[string]interface{}{
-					"name": "worker-1",
-				},
-			},
-			wantName: "worker-1",
-		},
-		{
-			name:         "missing metadata",
-			resourceData: map[string]interface{}{},
-			wantErr:      true,
-		},
-		{
-			name: "metadata without name",
-			resourceData: map[string]interface{}{
-				"metadata": map[string]interface{}{},
-			},
-			wantErr: true,
-		},
-		{
-			name: "metadata is wrong type",
-			resourceData: map[string]interface{}{
-				"metadata": "not-a-map",
-			},
-			wantErr: true,
-		},
-	}
+// The Pod is what the API server receives: every field of the spec, in the configured namespace and with the configured
+// image. A shell that does not start deletes it.
+func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	var sent *corev1.Pod
+	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		pod := action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
+		sent = pod.DeepCopy()
+		pod.Name = pod.GenerateName + "x7k2q" // the API server generates the name
+		return false, nil, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	kube.PrependReactor("get", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		cancel() // the Pod never runs: the wait ends
+		return false, nil, nil
+	})
+	pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"})}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			metadata, ok := tt.resourceData["metadata"].(map[string]interface{})
-			if !ok {
-				if tt.wantErr {
-					return // expected
-				}
-				t.Fatal("expected metadata extraction to succeed")
-			}
-			nodeName, ok := metadata["name"].(string)
-			if !ok {
-				if tt.wantErr {
-					return
-				}
-				t.Fatal("expected name extraction to succeed")
-			}
-			if tt.wantErr {
-				t.Fatal("expected error but got none")
-			}
-			assert.Equal(t, tt.wantName, nodeName)
+	err := runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: kube}, "worker-1", nil, nil, func() { t.Error("started") })
+
+	require.Error(t, err)
+	body, merr := json.Marshal(sent)
+	require.NoError(t, merr)
+	assert.JSONEq(t, `{"metadata": {"generateName": "omniview-node-shell-",
+		"labels": {"app.kubernetes.io/managed-by": "omniview", "omniview/node-shell": "true"}},
+		"spec": {"nodeName": "worker-1", "hostPID": true, "hostNetwork": true, "restartPolicy": "Never",
+			"automountServiceAccountToken": false, "enableServiceLinks": false, "activeDeadlineSeconds": 14400,
+			"terminationGracePeriodSeconds": 0, "tolerations": [{"operator": "Exists"}],
+			"containers": [{"name": "debug", "image": "alpine:3.22", "imagePullPolicy": "IfNotPresent", "stdin": true, "tty": true,
+				"command": ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash"],
+				"securityContext": {"privileged": true}, "resources": {}}]},
+		"status": {}}`, string(body))
+	var verbs []string
+	for _, action := range kube.Actions() {
+		if action.GetVerb() == "create" || action.GetVerb() == "delete" {
+			verbs = append(verbs, action.GetVerb()+" "+action.GetNamespace())
+		}
+	}
+	assert.Equal(t, []string{"create omniview-shell", "delete omniview-shell"}, verbs)
+}
+
+func TestNodeShellSettings(t *testing.T) {
+	provider := nodeShellProvider(t, nil)
+	pc := &types.PluginContext{PluginConfig: provider}
+	image, namespace := nodeShellConfig(pc)
+	assert.Equal(t, "busybox:1.37.0", image)
+	assert.Equal(t, "kube-system", namespace)
+	require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"}))
+	image, namespace = nodeShellConfig(pc)
+	assert.Equal(t, "alpine:3.22", image)
+	assert.Equal(t, "omniview-shell", namespace)
+
+	digest := "@sha256:" + strings.Repeat("a", 64)
+	imageSetting, namespaceSetting := NodeShellImageSetting(), NodeShellNamespaceSetting()
+	for in, want := range map[string]string{"busybox:1.37.0": "", "registry.local:5000/team/img:1.2": "", "alpine:3.22" + digest: "", "": "Required",
+		"http://x/y": "Invalid image", "img@sha256:abc": "Invalid image", "user:pw@host/img": "Invalid image", "-img": "Invalid image", strings.Repeat("a", 256): "Invalid image"} {
+		assert.Equal(t, want, imageSetting.Validation(in).Message, in)
+	}
+	for in, want := range map[string]string{"omniview-shell": "", "": "Required", "Kube": "Invalid namespace", "a_b": "Invalid namespace", strings.Repeat("a", 64): "Invalid namespace"} {
+		assert.Equal(t, want, namespaceSetting.Validation(in).Message, in)
+	}
+}
+
+func TestLatestSizeHoldsTheNewestUntilRead(t *testing.T) {
+	in := make(chan exec.SessionResizeInput)
+	out := latestSize(t.Context(), in)
+	go func() {
+		for i := int32(1); i <= 3; i++ {
+			in <- exec.SessionResizeInput{Cols: i, Rows: i} // taken at once, though nobody reads out yet: the SDK would drop it after 500 ms
+		}
+	}()
+	require.Eventually(t, func() bool {
+		select {
+		case size := <-out:
+			return size.Cols == 3
+		default:
+			return false
+		}
+	}, time.Second, time.Millisecond)
+}
+
+// A handler that declares it handles resize is fed the size; one that does not has only its own terminal resized.
+func TestNodeShellIsFedTheResize(t *testing.T) {
+	got := make(chan exec.SessionResizeInput, 1)
+	handler := nodeExecHandler(nil)
+	handler.TTYHandler = func(_ *types.PluginContext, _ exec.SessionOptions, _ *os.File, _ chan error, resize <-chan exec.SessionResizeInput) error {
+		go func() { got <- <-resize }()
+		return nil
+	}
+	harness := exectest.Mount(t, exectest.WithHandler(handler))
+	_, err := harness.Manager.Stream(t.Context(), make(chan exec.StreamInput))
+	require.NoError(t, err)
+	session, err := harness.CreateSession(exec.SessionOptions{ID: "node-1", ResourcePlugin: handler.Plugin, ResourceKey: handler.Resource})
+	require.NoError(t, err)
+	require.NoError(t, harness.Manager.ResizeSession(nil, session.ID, 31, 97))
+	select {
+	case size := <-got:
+		assert.Equal(t, exec.SessionResizeInput{Rows: 31, Cols: 97}, size)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the resize did not reach the handler")
+	}
+}
+
+func TestNodeSessionHandlerRefusals(t *testing.T) {
+	named := map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}}
+	route := &resourcev2.AccessRoute{Connection: "test"}
+	borrow := func(context.Context, resourcev2.AccessRoute, func(context.Context, *clients.ClientSet) error) error {
+		return errors.New("lease refused")
+	}
+	for name, tc := range map[string]struct {
+		opts exec.SessionOptions
+		want string
+	}{
+		"no metadata":   {exec.SessionOptions{ResourceData: execResourceData(t, map[string]interface{}{})}, "metadata is required"},
+		"no node name":  {exec.SessionOptions{ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{}})}, "node name is required"},
+		"no route":      {exec.SessionOptions{ResourceData: execResourceData(t, named)}, "The admitted Node connection is unavailable"},
+		"lease refused": {exec.SessionOptions{ResourceData: execResourceData(t, named), Route: route}, "lease refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second) // an error nobody delivers is a failed assertion, not a hang
+			defer cancel()
+			pc := testPluginContext()
+			pc.Context = ctx
+			err := nodeSessionHandler(borrow)(pc, tc.opts, nil, make(chan error, 1), nil)
+			assert.ErrorContains(t, err, tc.want)
 		})
 	}
 }
 
-// TestDebugPodCleanup verifies that debug pod cleanup (delete) works correctly
-// using a fake clientset.
-func TestDebugPodCleanup(t *testing.T) {
-	debugPodName := "omniview-node-debug-worker-1-1234"
-
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      debugPodName,
-			Namespace: debugPodNamespace,
-		},
-	}
-
-	fakeClient := fake.NewSimpleClientset(pod)
-
-	// Verify pod exists.
-	_, err := fakeClient.CoreV1().Pods(debugPodNamespace).Get(t.Context(), debugPodName, metav1.GetOptions{})
-	require.NoError(t, err)
-
-	// Simulate cleanup.
-	zero := int64(0)
-	err = fakeClient.CoreV1().Pods(debugPodNamespace).Delete(
-		t.Context(), debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero},
-	)
-	require.NoError(t, err)
-
-	// Verify pod is gone.
-	_, err = fakeClient.CoreV1().Pods(debugPodNamespace).Get(t.Context(), debugPodName, metav1.GetOptions{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not found")
-}
-
 // TestWaitForPodRunning_DebugPod verifies WaitForPodRunning works for the
-// debug pod pattern used by NodeHandler.
+// debug pod pattern used by the Node shell.
 func TestWaitForPodRunning_DebugPod(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -233,71 +203,4 @@ func TestWaitForPodRunning_Pending(t *testing.T) {
 		t.Context(), fakeClient, debugPodNamespace, "pending-debug", 3*time.Second,
 	)
 	require.Error(t, err)
-}
-
-// ---------------------------------------------------------------------------
-// nodeHandlerWithProvider error path tests
-// ---------------------------------------------------------------------------
-
-func TestNodeHandler_ProviderError(t *testing.T) {
-	opts := exec.SessionOptions{}
-	err := nodeHandlerWithProvider(
-		func(_ *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
-			return nil, errors.New("open /secret/home/user/.kube/config: no such file or directory")
-		},
-		testPluginContext(), opts, nil, nil, nil,
-	)
-	require.Error(t, err)
-	assert.Equal(t, "load kubernetes client failed", err.Error())
-	assert.NotContains(t, err.Error(), "/secret/home/user")
-}
-
-func TestNodeHandler_MissingMetadata(t *testing.T) {
-	provider := func(_ *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
-		return &kubeauth.KubeClientBundle{}, nil
-	}
-
-	opts := exec.SessionOptions{
-		ResourceData: execResourceData(t, map[string]interface{}{}),
-	}
-	err := nodeHandlerWithProvider(provider, testPluginContext(), opts, nil, nil, nil)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "metadata is required")
-}
-
-func TestNodeHandler_MissingNodeName(t *testing.T) {
-	provider := func(_ *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
-		return &kubeauth.KubeClientBundle{}, nil
-	}
-
-	opts := exec.SessionOptions{
-		ResourceData: execResourceData(t, map[string]interface{}{
-			"metadata": map[string]interface{}{},
-		}),
-	}
-	err := nodeHandlerWithProvider(provider, testPluginContext(), opts, nil, nil, nil)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "node name is required")
-}
-
-func TestNodeHandler_CustomImage(t *testing.T) {
-	// Verify param extraction: custom image should be used when provided.
-	// We test the param parsing logic directly since the handler requires
-	// a real *kubernetes.Clientset which can't be faked.
-	img := debugPodImage
-	params := map[string]string{"node_shell_image": "alpine:3.19"}
-	if v, ok := params["node_shell_image"]; ok && v != "" {
-		img = v
-	}
-	assert.Equal(t, "alpine:3.19", img)
-}
-
-func TestNodeHandler_CustomCommand(t *testing.T) {
-	// Verify param extraction: custom command should be parsed via strings.Fields.
-	nsenterCommand := []string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash"}
-	params := map[string]string{"node_shell_command": "nsenter -t 1 -m -u -i -n -p -- /bin/sh"}
-	if cmd, ok := params["node_shell_command"]; ok && cmd != "" {
-		nsenterCommand = strings.Fields(cmd)
-	}
-	assert.Equal(t, []string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/sh"}, nsenterCommand)
 }
