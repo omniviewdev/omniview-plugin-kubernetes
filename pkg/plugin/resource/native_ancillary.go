@@ -108,6 +108,12 @@ func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourc
 			return err
 		}
 		defer releaseHealth()
+		// A subscription to a monitor that already found the API server unreachable is not a live watch.
+		select {
+		case <-unhealthy:
+			return resourcev2.NewError("UNAVAILABLE", "Kubernetes API is unreachable")
+		default:
+		}
 		changed()
 		select {
 		case <-ctx.Done():

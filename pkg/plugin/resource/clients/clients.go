@@ -154,8 +154,9 @@ func (l *InformerLease) Close() error {
 func (cs *ClientSet) InformerSynced(namespace string, gvr schema.GroupVersionResource) bool {
 	cs.informersMu.Lock()
 	source := cs.informers[informerKey{namespace: namespace, resource: gvr}]
+	open := source != nil && !source.retiring
 	cs.informersMu.Unlock()
-	return source != nil && !source.retiring && source.informer.HasSynced()
+	return open && source.informer.HasSynced()
 }
 
 // InformerShutdown closes when connection teardown starts. Consumers must still
