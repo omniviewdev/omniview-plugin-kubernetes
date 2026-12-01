@@ -114,6 +114,9 @@ export const documentOf = ({ items, carried }: OrganizationV1): Readonly<Record<
 /** The size of a value as the host's accessor counts it: the bytes of its JSON text. */
 export const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length;
 
+/** The id of a folder or a view: 24 random hex digits made in the window (`randomUUID` needs a secure context, and the host serves a browser over plain http). */
+export const newId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
 /** What a write says when a limit refuses it: one sentence for each. */
 export const REFUSED = {
   key: 'That connection cannot be pinned.',

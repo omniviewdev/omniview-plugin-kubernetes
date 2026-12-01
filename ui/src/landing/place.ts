@@ -1,18 +1,35 @@
+import type { DataTableSort } from '@omniviewdev/kit';
+
 import { SCOPES, type Narrowing, type Scope } from './model';
 
 // The place of the page of all the connections, as its route says it. The window keeps a place for a tab (its page and its parameters) and saves it with the tab, so what is in the route survives a reload, is what the
-// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows (the route's `state`: Connected, Needs attention, Pinned or Recent) and the values of the facets. A change of the parameters alone keeps the page's Body (`context.setParams`, a
-// link, an entry of the sidebar, Back and Forward all give the same Body the new `context.route.params`), so what is not in the route is the Body's own state and stays across them: the search, how the connections are drawn
-// (the table or the cards) and the order of the table.
+// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows (the route's `state`: Connected, Needs attention, Pinned or Recent), the folder, the values of the facets, the search, how the connections
+// are drawn (the table or the cards), the order of the table, and the saved view the page is tied to (`view`, `organization/views.ts`: a view holds the others, under these names). A change of the parameters alone keeps the page's Body (`context.setParams`, a link,
+// an entry of the sidebar, Back and Forward all give the same Body the new `context.route.params`), so the Body keeps only what is not a place: the focus, a picker that is open.
 
-/** Everything the route says of the page of all the connections. */
-export type Place = Narrowing;
+export type Presentation = 'table' | 'cards';
+
+/** The order the connections come in unless the route says another: by name, as the mock's default view and the host's list. */
+export const BY_NAME: DataTableSort = { column: 'name', direction: 'ascending' };
+
+/** Everything the route says of the page of all the connections. What it does not say is the default: no search, the table, by name, no view. */
+export type Place = Narrowing & { readonly query?: string | undefined; readonly presentation?: Presentation | undefined; readonly sort?: DataTableSort | undefined; readonly view?: string | undefined };
 
 /** The names of the route's parameters. */
 const STATE = 'state';
 const FOLDER = 'folder';
+const SEARCH = 'search';
 const PLATFORM = 'platform';
 const REGION = 'region';
+const PRESENTATION = 'presentation';
+const SORT = 'sort';
+const VIEW = 'view';
+
+/** What a saved view holds: every parameter but its own, `view`. */
+export const CAPTURED = [STATE, FOLDER, SEARCH, PLATFORM, REGION, PRESENTATION, SORT] as const;
+
+/** The columns the table sorts by (`collection.tsx`). */
+const SORTABLE: readonly string[] = ['name', 'status'];
 
 const decoded = (value: string): string => {
   try {
@@ -29,18 +46,29 @@ const valuesOf = (text: string | undefined): readonly string[] => (text === unde
 /** The scope a text names: one of the strip's filters, and otherwise none (every connection). */
 export const scopeOf = (text: string | null | undefined): Scope | null => SCOPES.find((scope) => scope === text) ?? null;
 
+/** The sort a text names, `<column>:<direction>`: a column of `SORTABLE` and a direction, and otherwise none (by name). */
+function sortOf(text: string | undefined): DataTableSort | undefined {
+  const [column = '', direction] = (text ?? '').split(':');
+  return SORTABLE.includes(column) && (direction === 'ascending' || direction === 'descending') ? { column, direction } : undefined;
+}
+
 /** The place a route's parameters say. A route with none says every connection; what is not known is left out: a state that is not one. */
 export function placeOf(params: Readonly<Record<string, string>>): Place {
-  return { scope: scopeOf(params[STATE]), folder: params[FOLDER] === '' ? undefined : params[FOLDER], platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]) };
+  const text = (name: string): string | undefined => (params[name] === '' ? undefined : params[name]);
+  return { scope: scopeOf(params[STATE]), folder: text(FOLDER), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]), query: text(SEARCH), presentation: params[PRESENTATION] === 'cards' ? 'cards' : undefined, sort: sortOf(params[SORT]), view: text(VIEW) };
 }
 
 /** The route parameters that say a place: only what is not the default, so that every connection has none. */
-export function paramsOf({ scope, folder, platform, region }: Place): Readonly<Record<string, string>> {
+export function paramsOf({ scope, folder, platform, region, query, presentation, sort, view }: Place): Readonly<Record<string, string>> {
   const encode = (values: readonly string[]): string => values.map(encodeURIComponent).join(',');
   return {
     ...(scope === null ? {} : { [STATE]: scope }),
     ...(folder === undefined ? {} : { [FOLDER]: folder }),
+    ...(query === undefined || query === '' ? {} : { [SEARCH]: query }),
     ...(platform.length === 0 ? {} : { [PLATFORM]: encode(platform) }),
     ...(region.length === 0 ? {} : { [REGION]: encode(region) }),
+    ...(presentation === 'cards' ? { [PRESENTATION]: presentation } : {}),
+    ...(sort === undefined || (sort.column === BY_NAME.column && sort.direction === BY_NAME.direction) ? {} : { [SORT]: `${sort.column}:${sort.direction}` }),
+    ...(view === undefined ? {} : { [VIEW]: view }),
   };
 }

@@ -5,12 +5,10 @@ import { copyText } from '../clipboard';
 
 import { createFolder, deleteFolder, FOLDER_LIMITS, type Folder, type Folders } from './folders';
 import type { Resettable } from './reset';
+import { newId } from './schema';
 import { CHANGED, reset } from './store';
 
 export type Dialog = { readonly kind: 'create'; readonly key?: string | undefined } | { readonly kind: 'reset'; readonly document: Resettable };
-
-/** `randomUUID` needs a secure context, and the host serves a browser over plain http. */
-const newId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /** `onClose` is told why when the person has to know: the document changed since they were shown it, so nothing was reset and the same revision would conflict again. */
 export function FolderDialog({ folders, dialog, onClose }: { readonly folders: Folders; readonly dialog: Dialog; readonly onClose: (told?: string) => void }) {

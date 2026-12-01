@@ -16,6 +16,8 @@ import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { CHANGED, SENTENCES } from './organization/store';
 import { diskOf, settle, type Disk } from './organization/testing';
+import { REFUSED as REFUSED_VIEW, UNREADABLE as VIEWS_UNREADABLE } from './organization/views';
+import { paramsOf, placeOf } from './place';
 import { connectionOf, hostOf, viewOf } from './testing';
 
 // The landing's two pages as the host mounts them: a component given its context, whose `connections` is the window's list of the plugin's connections, with the labels the plugin's backend put on each and what the host is
@@ -36,6 +38,8 @@ const world = vi.hoisted(() => ({
   identities: undefined as runtime.PluginData | undefined,
   /** The store the runtime gives a page for `folders.v1`: none unless a test says the host holds the person's folders. */
   folders: undefined as runtime.PluginData | undefined,
+  /** The store the runtime gives a page for `views.v1`: none unless a test says the host holds the person's saved views. */
+  views: undefined as runtime.PluginData | undefined,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
@@ -43,9 +47,9 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     get pluginData() {
-      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined
+      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined
         ? undefined
-        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : world.data);
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : world.data);
     },
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
       world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
@@ -88,13 +92,15 @@ const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}`, 
 type Params = Readonly<Record<string, string>>;
 
 /**
- * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it. `moveTo` is what the window does once the
- * tab has moved (by that call, an entry of the sidebar, Back or a link): it gives the SAME page the new route, so that what the page keeps in state stays. `members` are what a host that has them gives a page besides: `extensions`
+ * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it, and, as the window does, gives the SAME page the new route at once. `moveTo` is what the window does when the
+ * tab moves by another way (an entry of the sidebar, Back or a link). `members` are what a host that has them gives a page besides: `extensions`
  * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection) and `settings` (the window's Settings on the plugin's page); a host that predates one gives none of it.
  */
 function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'openPage' | 'settings'> = {}) {
   const host = hostOf(view);
-  const setParams = vi.fn<CustomPageContextV1['setParams']>();
+  const setParams = vi.fn<CustomPageContextV1['setParams']>((next) => {
+    moveTo(next);
+  });
   const drawn = (route: Params) => {
     const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'landing', connection: undefined, params: route }, connections: host.connections, setParams, ...members };
     return (
@@ -154,6 +160,7 @@ beforeEach(() => {
   world.recent = undefined;
   world.identities = undefined;
   world.folders = undefined;
+  world.views = undefined;
 });
 
 afterEach(cleanup);
@@ -539,7 +546,7 @@ describe('the page of all the connections', () => {
       connection('south', 'unauthorized', { reason: 'The connection needs you to sign in.' }),
       connection('west', 'disconnected', { description: 'Fixture · west' }),
     );
-    const { setParams, moveTo } = mount(ConnectionsList, view);
+    const { setParams } = mount(ConnectionsList, view);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'true');
@@ -548,11 +555,9 @@ describe('the page of all the connections', () => {
     expect(footer()).toHaveTextContent('3 connections');
     expect(rowsOf()).toHaveLength(3);
 
-    // What the person chooses in the strip is a place of the page, a step of the tab's history (Back returns to the filter it left): nothing narrows until the route says it, and the route is the window's.
+    // What the person chooses in the strip is a place of the page, a step of the tab's history (Back returns to the filter it left): the page asks the window for it, and the route the window gives is what narrows.
     fireEvent.click(screen.getByRole('button', { name: 'Needs attention 1' }));
     expect(setParams.mock.calls).toEqual([[{ state: 'attention' }, { history: 'push' }]]);
-    expect(rowsOf()).toHaveLength(3);
-    moveTo({ state: 'attention' });
     expect(screen.getByRole('button', { name: 'Needs attention 1' })).toHaveAttribute('aria-pressed', 'true');
     expect(rowsOf()).toHaveLength(1);
     expect(within(rowsOf()[0]).getByText('Needs sign-in')).toBeInTheDocument();
@@ -561,7 +566,6 @@ describe('the page of all the connections', () => {
     // All is the place with no state.
     fireEvent.click(screen.getByRole('button', { name: 'All 3' }));
     expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
-    moveTo({});
     expect(rowsOf()).toHaveLength(3);
 
     const search = screen.getByRole('searchbox', { name: 'Search connections' });
@@ -573,9 +577,11 @@ describe('the page of all the connections', () => {
     expect(footer()).toHaveTextContent('0 of 3 connections');
     fireEvent.change(search, { target: { value: '' } });
 
-    // The same connections as cards: the name, the state, the line under them and the buttons, with the border telling the one that needs attention. The search is the page's own, and is no place.
-    expect(setParams).toHaveBeenCalledTimes(2);
+    // The search and the switch are places of the page too, and take its own entry of the history: a choice among them is no step back.
+    expect(setParams.mock.calls.slice(2)).toEqual([[{ search: 'FIXTURE west' }], [{ search: 'nowhere' }], [{}]]);
+    // The same connections as cards: the name, the state, the line under them and the buttons, with the border telling the one that needs attention.
     fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    expect(setParams).toHaveBeenLastCalledWith({ presentation: 'cards' });
     const cards = within(screen.getByRole('list', { name: 'Connections' })).getAllByRole('listitem');
     expect(cards).toHaveLength(3);
     const [north, south] = cards.map((card) => within(card));
@@ -585,6 +591,9 @@ describe('the page of all the connections', () => {
     expect(south.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(cards[1]?.querySelector('[data-ov-part="resource-card"]')).toHaveAttribute('data-ov-tone', 'warning');
     expect(cards[0]?.querySelector('[data-ov-part="resource-card"]')).not.toHaveAttribute('data-ov-tone');
+    // The table is the default, so it is no parameter.
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(setParams).toHaveBeenLastCalledWith({});
   });
 
   it('has a facet of the platform, and one of the region where most connections state one, each listing the values the connections have with how many; narrows by the values the route says; and heads the cards by platform when more than one is present, the connections that state none last', () => {
@@ -635,19 +644,18 @@ describe('the page of all the connections', () => {
     expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([]);
   });
 
-  it('keeps what it keeps in state when its place changes, whoever changes it (the strip, a facet, an entry of the sidebar, Back): the text of the search and its focus, and the choice of the cards stay, because the window gives the same page the new parameters', () => {
+  it('keeps its Body when its place changes, whoever changes it (the strip, a facet, an entry of the sidebar, Back): the search field is the same one with its focus, and the text of the search, the cards and the order are what the place says, so that a place without them is the default', () => {
     const view = ready(
       connection('north', 'connected', { description: 'Fixture · north' }, { 'kubernetes.platform': 'kind' }),
       connection('south', 'unauthorized', { description: 'Fixture · south' }, { 'kubernetes.platform': 'eks' }),
       connection('west', 'disconnected', { description: 'Fixture · west' }),
     );
-    const { moveTo } = mount(ConnectionsList, view);
-    fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    const mine = { search: 'fixture', presentation: 'cards', sort: 'status:descending' };
+    const { moveTo } = mount(ConnectionsList, view, mine);
     const search = screen.getByRole('searchbox', { name: 'Search connections' });
-    fireEvent.change(search, { target: { value: 'fixture' } });
     search.focus();
 
-    const places: readonly Params[] = [{ state: 'attention' }, { state: 'attention', platform: 'EKS' }, { platform: 'kind' }, {}];
+    const places: readonly Params[] = [{ state: 'attention', ...mine }, { state: 'attention', platform: 'EKS', ...mine }, { platform: 'kind', ...mine }, mine];
     for (const place of places) {
       moveTo(place);
       expect(screen.getByRole('searchbox', { name: 'Search connections' })).toBe(search);
@@ -656,10 +664,18 @@ describe('the page of all the connections', () => {
       expect(screen.getByRole('radio', { name: 'Cards' })).toBeChecked();
       expect(screen.getAllByRole('listitem').length).toBeGreaterThan(0);
     }
-    // The text goes on narrowing what the new place leaves.
-    moveTo({ platform: 'kind' });
+    // The text goes on narrowing what the new place leaves, and the order is the place's.
+    moveTo({ platform: 'kind', ...mine });
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
     expect(footer()).toHaveTextContent('1 of 3 connections');
+    moveTo({ ...mine, presentation: 'table' });
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveAttribute('aria-sort', 'descending');
+
+    // What the place does not say is the default: no text, the table, by name.
+    moveTo({});
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('radio', { name: 'Table' })).toBeChecked();
+    expect(screen.getByRole('columnheader', { name: /^Connection/ })).toHaveAttribute('aria-sort', 'ascending');
   });
 });
 
@@ -684,58 +700,67 @@ describe('the filters in force on the page of all the connections', () => {
     fireEvent.click(screen.getByRole('button', { name: `Remove ${what}` }));
   };
 
-  it('says each filter in force as a chip of its own: the folder, the search, then each value of the platform and of the region; a chip takes off only its own, the way the control that set it does (the folder as a step of the history, a value as the facet\'s picker does, the search in the page\'s own state), and the focus stays in the row; with none in force there is no row', async () => {
+  it('says each filter in force as a chip of its own: the folder, the search, then each value of the platform and of the region; a chip takes off only its own, the way the control that set it does (the folder as a step of the history, a value or the search as the facet\'s picker does), and the focus stays in the row; with none in force there is no row', async () => {
     filed();
-    const { setParams, moveTo } = mount(ConnectionsList, four(), { folder: 'f1', platform: 'EKS,kind', region: 'us-east-1' });
+    const { setParams } = mount(ConnectionsList, four(), { folder: 'f1', search: ' alpha ', platform: 'EKS,kind', region: 'us-east-1' });
     await settle();
-    fireEvent.change(search(), { target: { value: ' alpha ' } });
     expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: alpha', 'Remove Platform: EKS', 'Remove Platform: kind', 'Remove Region: us-east-1']);
     expect(names()).toEqual(['alpha']);
 
     remove('Search: alpha');
+    expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'EKS,kind', region: 'us-east-1' });
     expect(search()).toHaveValue('');
     expect(names()).toEqual(['alpha', 'delta']);
-    expect(setParams).not.toHaveBeenCalled();
 
     // The window gives the page the route it asked for, and the row follows it.
     const eks = screen.getByRole('button', { name: 'Remove Platform: EKS' });
     eks.focus();
     fireEvent.click(eks);
     expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'kind', region: 'us-east-1' });
-    moveTo({ folder: 'f1', platform: 'kind', region: 'us-east-1' });
     expect(chips()).toEqual(['Remove Folder: Production', 'Remove Platform: kind', 'Remove Region: us-east-1']);
     expect(names()).toEqual(['delta']);
     expect(screen.getByRole('button', { name: 'Remove Platform: kind' })).toHaveFocus();
 
     remove('Region: us-east-1');
     expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'kind' });
-    moveTo({ folder: 'f1', platform: 'kind' });
     remove('Folder: Production');
     expect(setParams).toHaveBeenLastCalledWith({ platform: 'kind' }, { history: 'push' });
-    moveTo({ platform: 'kind' });
     expect(chips()).toEqual(['Remove Platform: kind']);
 
     remove('Platform: kind');
     expect(setParams).toHaveBeenLastCalledWith({});
-    moveTo({});
     expect(applied()).toBeNull();
     expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta']);
     fireEvent.change(search(), { target: { value: '   ' } });
     expect(applied()).toBeNull();
   });
 
-  it('has Clear filters, which takes the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
+  it('has Clear filters, which takes the saved view, the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
     filed();
-    const { setParams, moveTo } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', platform: 'EKS', region: 'us-east-1' });
+    const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', presentation: 'cards', sort: 'status:descending', view: 'v1' });
     await settle();
-    fireEvent.change(search(), { target: { value: 'alpha' } });
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(setParams.mock.calls).toEqual([[{ state: 'connected' }, { history: 'push' }]]);
+    // How the connections are drawn and in what order are no filters: they stay.
+    expect(setParams.mock.calls).toEqual([[{ state: 'connected', presentation: 'cards', sort: 'status:descending' }, { history: 'push' }]]);
     expect(search()).toHaveValue('');
-    moveTo({ state: 'connected' });
     expect(applied()).toBeNull();
     expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Connected 1' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps what is typed in the search whatever the window does with the route: a call it ignores loses no letter, each call replaces the entry the tab is at (Back never steps back a letter), and the text is read back from the route only when something else moved it', () => {
+    const { setParams, moveTo } = mount(ConnectionsList, four(), { search: 'fixture' });
+    setParams.mockImplementation(() => undefined);
+    fireEvent.change(search(), { target: { value: 'fixture a' } });
+    fireEvent.change(search(), { target: { value: 'fixture al' } });
+    expect(search()).toHaveValue('fixture al');
+    expect(names()).toEqual(['alpha']);
+    expect(setParams.mock.calls).toEqual([[{ search: 'fixture a' }], [{ search: 'fixture al' }]]);
+
+    // Back: the window gives the page the route of the earlier entry, and the page says its text.
+    moveTo({ search: 'fixture b' });
+    expect(search()).toHaveValue('fixture b');
+    expect(names()).toEqual(['bravo']);
   });
 
   it('presses no chip of the strip while a folder is open, since the folder is not one of its filters, and All while only a search or the facets narrow the list; a state the person chose stays pressed inside a folder', async () => {
@@ -1100,25 +1125,21 @@ describe('the connections the person opened lately', () => {
 
   it('narrows to the pinned or the recent as the route says, keeps the page\'s order (by name), says the choice as a step of the tab\'s history, and goes back to every connection with All; the place is in the route, so a reload and Back return to it, and the page that is at it keeps its chip even when nothing is left to hold', async () => {
     hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200]]);
-    const { setParams, moveTo } = mount(ConnectionsList, five());
+    const { setParams } = mount(ConnectionsList, five());
     await settle();
 
     fireEvent.click(screen.getByRole('button', { name: 'Recent 3' }));
     expect(setParams.mock.calls).toEqual([[{ state: 'recent' }, { history: 'push' }]]);
-    expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
-    moveTo({ state: 'recent' });
     expect(screen.getByRole('button', { name: 'Recent 3' })).toHaveAttribute('aria-pressed', 'true');
     expect(names()).toEqual(['bravo', 'delta', 'echo']);
     expect(footer()).toHaveTextContent('3 of 5 connections');
 
     fireEvent.click(screen.getByRole('button', { name: 'Pinned 1' }));
     expect(setParams).toHaveBeenLastCalledWith({ state: 'pinned' }, { history: 'push' });
-    moveTo({ state: 'pinned' });
     expect(names()).toEqual(['delta']);
     // A facet chosen with the scope keeps it.
     fireEvent.click(screen.getByRole('button', { name: 'All 5' }));
     expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
-    moveTo({});
     expect(names()).toHaveLength(5);
 
     // A place whose scope holds nothing (the last pin was taken off, or the route was typed): the chip is there and pressed, so what narrows the list can be seen and taken off; the list says nothing matches.
@@ -1299,13 +1320,17 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('gives nobody else any of it: no tag, note or folder name appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save, a search and a folder\'s page', async () => {
+  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save, a search, a folder\'s page and the saved views', async () => {
     const TAG = 'planted-tag-7f3a91';
     const NOTE = 'planted note c4d210 with words';
     const FOLDER = 'planted-folder-5be2c8';
     const TYPED = 'typed-folder-8d2f61';
     const RENAMED = 'renamed-folder-3a9c7e';
     const RULE = 'typed-rule-6e1b40';
+    const PLANTED_VIEW = 'planted-view-2b7d93';
+    const SEARCHED = 'searched-9c41de';
+    const TYPED_VIEW = 'typed-view-61e0a8';
+    const RENAMED_VIEW = 'renamed-view-d4f07b';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1319,6 +1344,8 @@ describe('the person\'s tags, notes and avatar colors', () => {
       const disk = hostHolds({ version: 1, entries: { north: { tags: [TAG], note: NOTE, color: 'red' } } });
       const filed = diskOf({ version: 1, folders: [{ id: 'f1', name: FOLDER, members: ['north'] }] });
       world.folders = filed.window();
+      const shelf = diskOf({ version: 1, views: [{ id: 'v9', name: PLANTED_VIEW, search: SEARCHED }] });
+      world.views = shelf.window();
       const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
       mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } });
       await settle();
@@ -1360,6 +1387,20 @@ describe('the person\'s tags, notes and avatar colors', () => {
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
       await settle();
       expect(JSON.stringify(filed.stored())).not.toContain(RENAMED);
+      // A saved view is the person's too: the search the page holds when it is saved, the name typed into the dialog and the one it is renamed to are written, and go nowhere else.
+      const viewItem = async (label: string, title: string, button: string, value: string) => {
+        fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
+        fireEvent.click(screen.getByRole('menuitem', { name: label }));
+        fireEvent.change(within(screen.getByRole('dialog', { name: title })).getByRole('textbox', { name: 'Name' }), { target: { value } });
+        fireEvent.click(within(screen.getByRole('dialog', { name: title })).getByRole('button', { name: button }));
+        await settle();
+      };
+      search(SEARCHED);
+      await viewItem('Save view…', 'Save view', 'Save', TYPED_VIEW);
+      await viewItem('Rename view…', 'Rename view', 'Rename', RENAMED_VIEW);
+      expect(JSON.stringify(shelf.stored())).toContain(RENAMED_VIEW);
+      expect(JSON.stringify(shelf.stored())).not.toContain(TYPED_VIEW);
+      expect(JSON.stringify(shelf.stored())).toContain(PLANTED_VIEW);
 
       const FIVE = ['clusterCapabilities', 'kubernetesVersion', 'provider', 'region', 'state'];
       expect(menu.mock.calls.length).toBeGreaterThan(1);
@@ -1369,7 +1410,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE]) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TYPED_VIEW, RENAMED_VIEW]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }
@@ -1499,7 +1540,7 @@ describe('the person\'s folders', () => {
     expect(names()).toEqual([]);
   });
 
-  it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {
+  it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and narrows nothing: the rest of the place applies', async () => {
     hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie', 'away'] }] });
     const { setParams } = mount(ConnectionsList, three(), { folder: 'f1' });
     await settle();
@@ -1512,10 +1553,10 @@ describe('the person\'s folders', () => {
 
     cleanup();
     hostHolds({ version: 1 });
-    mount(ConnectionsList, three(), { folder: 'gone' });
+    mount(ConnectionsList, three(), { folder: 'gone', state: 'connected' });
     await settle();
     expect(screen.getByRole('button', { name: 'Remove Folder: Missing folder' })).toBeInTheDocument();
-    expect(rowsOf()).toHaveLength(0);
+    expect(names()).toEqual(['bravo']);
   });
 
   it('says the folder of the route is on its way, and not missing, until the folders have been read (a reload and a restored tab start so): the chip says only Folder and the page does not say that nothing matches; then both say what they are', async () => {
@@ -1658,5 +1699,188 @@ describe('the person\'s folders', () => {
     } finally {
       Reflect.deleteProperty(navigator, 'clipboard');
     }
+  });
+});
+
+describe('the person\'s saved views', () => {
+  const eks = { 'kubernetes.platform': 'eks' };
+  const four = () =>
+    ready(
+      connection('alpha', 'connected', { description: 'Fixture · alpha' }, { ...eks, 'cloud.region': 'us-east-1' }),
+      connection('bravo', 'unauthorized', { description: 'Fixture · bravo' }, { ...eks, 'cloud.region': 'us-east-2' }),
+      connection('charlie', 'unreachable', { description: 'Fixture · charlie' }, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }),
+      connection('delta', 'disconnected', { description: 'Fixture · delta' }, { 'kubernetes.platform': 'kind', 'cloud.region': 'us-east-1' }),
+    );
+  /** What a view of the page holds, and the view of it (with a member of a later build, which every change keeps). */
+  const mine = { state: 'attention', folder: 'f1', search: 'fixture', platform: 'EKS', region: 'us-east-2', sort: 'status:descending' };
+  const view = { id: 'v1', name: 'EKS attention', ...mine, later: { kept: true } };
+  const hostHolds = (stored: unknown = { version: 1, views: [view] }): Disk => {
+    world.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'bravo', 'delta'] }] }).window();
+    const disk = diskOf(stored);
+    world.views = disk.window();
+    return disk;
+  };
+  const tied = { ...mine, view: 'v1' };
+  const applied = () => screen.queryByRole('group', { name: 'Applied filters' });
+  const chips = () => within(applied() as HTMLElement).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+  const dialog = (name: string) => screen.getByRole('dialog', { name });
+  /** The header's overflow of the page of all the connections: its items with whether each is unavailable. */
+  const overflow = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')]);
+  };
+  const choose = async (label: string) => {
+    overflow();
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+    await settle();
+  };
+  /** Types the name into the open dialog and presses its button. */
+  const named = (to: string, title: string, button: string) => {
+    fireEvent.change(within(dialog(title)).getByRole('textbox', { name: 'Name' }), { target: { value: to } });
+    fireEvent.click(within(dialog(title)).getByRole('button', { name: button }));
+    return settle();
+  };
+
+  it('saves what the page holds under a name from "Save view…" in the overflow, and ties the page to it: only the members the route has a name for are written, as the route says them, and the chip says which view the page is; a name another view has, in any case, is refused in the dialog', async () => {
+    const disk = hostHolds({ version: 1, views: [] });
+    const page = { ...mine, presentation: 'cards', unrelated: 'x' };
+    const { setParams } = mount(ConnectionsList, four(), page);
+    await settle();
+    expect(overflow()).toEqual([['Create folder…', null], ['Edit folder…', null], ['Save view…', null], ['Delete folder…', null]]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save view…' }));
+    expect(within(dialog('Save view')).getByRole('textbox', { name: 'Name' })).toHaveFocus();
+    expect(within(dialog('Save view')).getByRole('textbox', { name: 'Name' })).toHaveAttribute('maxlength', '80');
+    expect(within(dialog('Save view')).getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    await named('  EKS \n attention ', 'Save view', 'Save');
+    const { unrelated: _, ...held } = page;
+    expect(disk.stored()).toEqual({ version: 1, views: [{ id: expect.stringMatching(/^[0-9a-f]{24}$/) as string, name: 'EKS attention', ...held }] });
+    const id = (disk.stored() as { views: Array<{ id: string }> }).views[0]?.id;
+    expect(setParams).toHaveBeenLastCalledWith({ ...held, view: id });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(chips()).toContain('Remove View: EKS attention');
+
+    await choose('Save view…');
+    await named('eks ATTENTION', 'Save view', 'Save');
+    expect(within(dialog('Save view')).getByRole('alert')).toHaveTextContent(REFUSED_VIEW.duplicate);
+    expect(disk.writes()).toBe(1);
+  });
+
+  it('applies what the route says of a view: the folder, the search, the platform, the state and the order are back with the view\'s chip, and the page is not modified; what the person changes by hand (the search, the order) marks it modified and changes nothing that is stored, and changing it back takes the mark off', async () => {
+    const disk = hostHolds();
+    mount(ConnectionsList, four(), tied);
+    expect(chips()).toEqual(['Remove View', 'Remove Folder', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    await settle();
+    expect(chips()).toEqual(['Remove View: EKS attention', 'Remove Folder: Production', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    expect(names()).toEqual(['bravo']);
+    expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveValue('fixture');
+    expect(screen.getByRole('button', { name: 'Needs attention 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveAttribute('aria-sort', 'descending');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'bravo' } });
+    expect(chips()[0]).toBe('Remove View: EKS attention (modified)');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'fixture' } });
+    expect(chips()[0]).toBe('Remove View: EKS attention');
+    fireEvent.click(screen.getByRole('button', { name: 'Connection' }));
+    expect(chips()[0]).toBe('Remove View: EKS attention (modified)');
+    expect(disk.writes()).toBe(0);
+  });
+
+  it('applies the presentation of a view, and applies what it can of a view of a later build or an older route: a folder that is gone is said as the page says it and narrows nothing, and a state, a presentation and an order this build does not know are the default', async () => {
+    hostHolds({ version: 1, views: [{ id: 'v1', name: 'Odd', state: 'bogus', folder: 'gone', presentation: 'debug', sort: 'nope', platform: 'EKS' }, { id: 'v2', name: 'Cards', presentation: 'cards' }] });
+    const { moveTo } = mount(ConnectionsList, four(), { ...paramsOf(placeOf({ state: 'bogus', folder: 'gone', presentation: 'debug', sort: 'nope', platform: 'EKS' })), view: 'v1' });
+    await settle();
+    expect(chips()).toEqual(['Remove View: Odd', 'Remove Folder: Missing folder', 'Remove Platform: EKS']);
+    expect(names()).toEqual(['alpha', 'bravo']);
+    expect(screen.getByRole('radio', { name: 'Table' })).toBeChecked();
+    expect(screen.getByRole('columnheader', { name: /^Connection/ })).toHaveAttribute('aria-sort', 'ascending');
+    moveTo({ view: 'v2', presentation: 'cards' });
+    expect(screen.getByRole('radio', { name: 'Cards' })).toBeChecked();
+    expect(chips()).toEqual(['Remove View: Cards']);
+  });
+
+  it('says a view that is not there (another window deleted it, or a restored tab names one that is gone) as the page says a folder that is not: "Missing view", the strip of what to do is only Save view…, and its chip unties the page and changes nothing it shows', async () => {
+    hostHolds({ version: 1, views: [] });
+    const { setParams } = mount(ConnectionsList, four(), { platform: 'EKS', view: 'gone' });
+    await settle();
+    expect(chips()).toEqual(['Remove View: Missing view', 'Remove Platform: EKS']);
+    expect(overflow().map(([label]) => label)).toEqual(['Create folder…', 'Save view…']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove View: Missing view' }));
+    expect(setParams).toHaveBeenLastCalledWith({ platform: 'EKS' });
+    expect(chips()).toEqual(['Remove Platform: EKS']);
+    expect(names()).toEqual(['alpha', 'bravo']);
+  });
+
+  it('offers Rename view…, Replace with current view… and Delete view… only while the page is tied to a view; Replace writes the page\'s parameters over the view after a question (its name, id and what a later build added stay), Rename keeps the parameters, and Cancel changes nothing', async () => {
+    const disk = hostHolds();
+    mount(ConnectionsList, four(), tied);
+    await settle();
+    expect(overflow().map(([label]) => label)).toEqual(['Create folder…', 'Edit folder…', 'Save view…', 'Rename view…', 'Replace with current view…', 'Delete folder…', 'Delete view…']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Connection' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'bravo' } });
+    expect(chips()[0]).toBe('Remove View: EKS attention (modified)');
+
+    await choose('Replace with current view…');
+    expect(within(dialog('Replace saved view')).getByText('EKS attention')).toBeInTheDocument();
+    fireEvent.click(within(dialog('Replace saved view')).getByRole('button', { name: 'Cancel' }));
+    expect(disk.writes()).toBe(0);
+    await choose('Replace with current view…');
+    fireEvent.click(within(dialog('Replace saved view')).getByRole('button', { name: 'Replace' }));
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, views: [{ id: 'v1', name: 'EKS attention', later: { kept: true }, state: 'attention', folder: 'f1', search: 'bravo', platform: 'EKS', region: 'us-east-2' }] });
+    expect(chips()[0]).toBe('Remove View: EKS attention');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await choose('Rename view…');
+    expect(within(dialog('Rename view')).getByRole('textbox', { name: 'Name' })).toHaveValue('EKS attention');
+    await named('Attention on EKS', 'Rename view', 'Rename');
+    expect(disk.stored()).toMatchObject({ views: [{ id: 'v1', name: 'Attention on EKS', search: 'bravo', later: { kept: true } }] });
+    expect(chips()[0]).toBe('Remove View: Attention on EKS');
+  });
+
+  it('deletes the view behind a question and leaves the page as it is, no longer tied to a view: the page asks for the route without `view` as the question is confirmed, so that it never says it is a view that is gone, and the other views stay', async () => {
+    const disk = hostHolds({ version: 1, views: [view, { id: 'v2', name: 'Other' }] });
+    const { setParams } = mount(ConnectionsList, four(), tied);
+    await settle();
+    await choose('Delete view…');
+    expect(within(dialog('Delete view')).getByText('EKS attention')).toBeInTheDocument();
+    fireEvent.click(within(dialog('Delete view')).getByRole('button', { name: 'Delete' }));
+    await settle();
+    expect(setParams).toHaveBeenLastCalledWith(mine);
+    expect(disk.stored()).toEqual({ version: 1, views: [{ id: 'v2', name: 'Other' }] });
+    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    expect(names()).toEqual(['bravo']);
+    expect(overflow().map(([label]) => label)).toEqual(['Create folder…', 'Edit folder…', 'Save view…', 'Delete folder…']);
+  });
+
+  it('draws none of it where the host has no `pluginData`: no item, no chip, and the page still narrows by what its route says', async () => {
+    mount(ConnectionsList, four(), tied);
+    await settle();
+    expect(screen.queryByRole('button', { name: 'More actions for Connections' })).toBeNull();
+    expect(chips()).toEqual(['Remove Folder: Missing folder', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+  });
+
+  it('says one sentence in a notice when what is saved is of a later version, makes Save view… unavailable with it and offers Reset saved views…, which swaps an empty document and touches no other; an item that cannot be read is said as one unavailable view and kept by every change', async () => {
+    const disk = hostHolds({ version: 2, views: [] });
+    mount(ConnectionsList, four());
+    await settle();
+    expect(screen.getByText(VIEWS_UNREADABLE.newer)).toBeInTheDocument();
+    expect(overflow()).toEqual([['Create folder…', null], ['Save view…', 'true'], ['Reset saved views…', null]]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset saved views…' }));
+    fireEvent.click(within(dialog('Reset saved views')).getByRole('button', { name: 'Reset' }));
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, views: [] });
+    expect(world.folders).toBeDefined();
+
+    cleanup();
+    const kept = hostHolds({ version: 1, views: [{ id: 'v1', name: 'A' }, 'broken'] });
+    mount(ConnectionsList, four(), { view: 'v1' });
+    await settle();
+    expect(overflow()).toEqual([['Create folder…', null], ['Save view…', null], ['Rename view…', null], ['Replace with current view…', null], ['1 unavailable view', 'true'], ['Delete view…', null]]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await choose('Rename view…');
+    await named('B', 'Rename view', 'Rename');
+    expect(kept.stored()).toEqual({ version: 1, views: [{ id: 'v1', name: 'B' }, 'broken'] });
   });
 });

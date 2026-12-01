@@ -7,7 +7,6 @@ import {
   WorkspaceToolbar,
   type CardGridContent,
   type CollectionFooterProps,
-  type DataTableSort,
   type DataViewApplied,
   type DataViewState,
   type PageHeaderMenuItem,
@@ -31,31 +30,27 @@ import { useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
 import { useOrganization } from './organization/store';
+import { ViewDialog, type ViewAsk } from './organization/ViewDialogs';
+import { useViews } from './organization/views';
 import { AnswerNotice, OrganizationNotice } from './parts';
-import { paramsOf, placeOf, scopeOf } from './place';
+import { BY_NAME, paramsOf, placeOf, scopeOf, type Presentation } from './place';
 
 // The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention and, once the person has any, Pinned and Recent),
 // a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the filters in force as removable chips, the connections in either, and the footer that counts them. The connections are the
-// window's (`context.connections`), narrowed here by what the person asks for. The state filter and the facets are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
-// at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet replaces the page's own, so a choice among the
-// values of a facet is not a step back. The window gives this same Body the new parameters, so what the page keeps in state stays with it: the search, the choice of the table or the cards, the order, a picker that is open.
+// window's (`context.connections`), narrowed here by what the person asks for. The state filter, the folder, the facets, the search, the table or the cards and the order are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
+// at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet, the search, the switch and the order replace the page's own, so a choice among the
+// values of a facet is not a step back. A saved view is a name for a place: the page tied to one (`view`) says so, and says it is modified once the place is not the view's, which changes nothing that is stored (`organization/views.ts`). A picker that is open stays across a change of the place.
 //
 // What the mock has and this has not: the Environment facet (which environment a connection is, nothing says: `facts.ts`), the grouping of the cards by environment, the Columns chooser (the kit's table has none), the Debug
-// presentation, the "Last opened" column and the saved views. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
+// presentation and the "Last opened" column. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name.
 // The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there, and are not drawn: the mock's Tags column is a later slice.
 
 const rowKey = (row: ConnectionRow): string => row.key;
-
-/** How the connections are drawn. */
-type Presentation = 'table' | 'cards';
 
 const PRESENTATIONS: ReadonlyArray<SegmentedOption<Presentation>> = [
   { value: 'table', label: 'Table', icon: 'table' },
   { value: 'cards', label: 'Cards', icon: 'layout-grid' },
 ];
-
-/** The order the connections come in: by name, as the mock's default view and the host's list. */
-const BY_NAME: DataTableSort = { column: 'name', direction: 'ascending' };
 
 const countText = (count: number): string => `${count.toLocaleString('en-US')} ${count === 1 ? 'connection' : 'connections'}`;
 
@@ -87,7 +82,17 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const details = identities?.known;
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
-  const place = useMemo(() => placeOf(route.params), [route.params]);
+  const routed = useMemo(() => placeOf(route.params), [route.params]);
+  // The search is typed into a draft of the page's own and written to the route as it goes (it replaces the tab's entry, so Back never steps back a letter). The route is read back only when something else moved it (Back, a view applied, Clear filters): never for a call the window ignored, nor for the echo of what was written.
+  const routedQuery = routed.query ?? '';
+  const [draft, setDraft] = useState(routedQuery);
+  const [seen, setSeen] = useState(routedQuery);
+  if (seen !== routedQuery) {
+    setSeen(routedQuery);
+    setDraft(routedQuery);
+  }
+
+  const place = useMemo(() => ({ ...routed, query: draft }), [routed, draft]);
   const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
   const { refreshing, refresh } = useRefresh(connections);
   // The commands of the folder the route names, once it is read: its sheet and the question before it is deleted. What is asked keeps the folder as it was, so that a change made elsewhere does not close it.
@@ -97,10 +102,26 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     { id: 'folder-edit', label: 'Edit folder…', icon: 'pencil', disabled: view.loaded && (!view.failed || rows.length > 0) ? undefined : 'Wait until the connections are listed.', onSelect: () => { setAsked({ kind: 'edit', folder }); } },
     { id: 'folder-delete', label: 'Delete folder…', icon: 'trash', destructive: true, onSelect: () => { setAsked({ kind: 'delete', folder }); } },
   ];
-  const [query, setQuery] = useState('');
-  const [presentation, setPresentation] = useState<Presentation>('table');
-  const [sort, setSort] = useState<DataTableSort | undefined>(BY_NAME);
-  const shown = useMemo(() => narrowed(rows, place, query), [rows, place, query]);
+  // The saved view the route names, once it is read, and whether the page is still at what it holds. What is asked keeps the view as it was, so that a change made elsewhere does not close it.
+  const saved = useViews(plugin);
+  const tied = saved?.views.find((candidate) => candidate.id === place.view);
+  const held = paramsOf({ ...place, view: undefined });
+  const modified = tied !== undefined && JSON.stringify(paramsOf(placeOf(tied.params))) !== JSON.stringify(held);
+  const [naming, setNaming] = useState<ViewAsk>();
+  const tiedItems: readonly PageHeaderMenuItem[] = tied === undefined ? [] : [
+    { id: 'view-rename', label: 'Rename view…', icon: 'pencil', onSelect: () => { setNaming({ kind: 'rename', view: tied }); } },
+    { id: 'view-replace', label: 'Replace with current view…', icon: 'repeat', onSelect: () => { setNaming({ kind: 'replace', view: tied, params: held }); } },
+    { id: 'view-delete', label: 'Delete view…', icon: 'trash', destructive: true, onSelect: () => { setNaming({ kind: 'delete', view: tied }); } },
+  ];
+  const savedItems: readonly PageHeaderMenuItem[] = saved === undefined ? [] : [
+    { id: 'view-save', label: 'Save view…', icon: 'bookmark', disabled: saved.sentence, onSelect: () => { setNaming({ kind: 'save', params: held }); } },
+    ...tiedItems,
+    ...(saved.unreadable === 0 ? [] : [{ id: 'views-unavailable', label: `${String(saved.unreadable)} unavailable ${saved.unreadable === 1 ? 'view' : 'views'}`, disabled: 'What is saved for it could not be read, so it cannot be changed here.', onSelect: () => undefined }]),
+  ];
+  const { query = '', presentation = 'table', sort = BY_NAME } = place;
+  // A folder that is not among the folders that were read narrows nothing (its chip stays, so that it can be taken off): the rest of the place applies, as the mock falls back to All. Until they are read the page is loading.
+  const missing = place.folder !== undefined && folder === undefined && filing?.loading !== true;
+  const shown = useMemo(() => narrowed(rows, missing ? { ...place, folder: undefined } : place, query), [rows, place, missing, query]);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);
   const counts = scopeCounts(rows);
@@ -144,40 +165,41 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     plural: 'connections',
     status: refreshing ? { text: 'Refreshing…', busy: true } : view.failed && rows.length > 0 ? { text: 'The last refresh failed' } : undefined,
   };
-  // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet are not) or in the page's own state (the search); Clear filters takes them all off and leaves the strip's state.
+  // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet and the search are not); Clear filters takes them all off and leaves the strip's state. The first is the saved view the page is tied to: taking it off unties the page and changes nothing it shows.
   const searched = query.trim();
   const valueChips = (facet: 'platform' | 'region', name: string) =>
     place[facet].map((value) => ({ id: `${facet}:${value}`, label: `${name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, [facet]: place[facet].filter((other) => other !== value) })); } }));
   const applied: DataViewApplied = {
     items: [
+      ...(place.view === undefined || saved === undefined ? [] : [{ id: 'view', label: saved.loading ? 'View' : `View: ${tied?.name ?? 'Missing view'}${modified ? ' (modified)' : ''}`, onRemove: () => { setParams(paramsOf({ ...place, view: undefined })); } }]),
       ...(place.folder === undefined ? [] : [{ id: 'folder', label: filing?.loading === true ? 'Folder' : `Folder: ${folder?.name ?? 'Missing folder'}`, onRemove: () => { setParams(paramsOf({ ...place, folder: undefined }), { history: 'push' }); } }]),
-      ...(searched === '' ? [] : [{ id: 'search', label: `Search: ${searched}`, onRemove: () => { setQuery(''); } }]),
+      ...(searched === '' ? [] : [{ id: 'search', label: `Search: ${searched}`, onRemove: () => { setParams(paramsOf({ ...place, query: '' })); } }]),
       ...valueChips('platform', 'Platform'),
       ...valueChips('region', 'Region'),
     ],
     onClear: () => {
-      setQuery('');
-      setParams(paramsOf({ ...place, folder: undefined, platform: [], region: [] }), { history: 'push' });
+      setParams(paramsOf({ ...place, query: '', folder: undefined, platform: [], region: [], view: undefined }), { history: 'push' });
     },
   };
   const frame = {
     label: 'Connections',
     header: (
       <>
-        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: [...(overflow ?? []), ...own] }} />
+        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: [...(overflow ?? []), ...own, ...savedItems] }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
         {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
         {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
+        {saved?.sentence === undefined ? null : <OrganizationNotice sentence={saved.sentence} />}
       </>
     ),
     quickFilters,
     toolbar: (
       <WorkspaceToolbar
         label="Search, filter and view connections"
-        end={<SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={setPresentation} />}
+        end={<SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />}
       >
-        <SearchField label="Search connections" value={query} onValueChange={setQuery} />
+        <SearchField label="Search connections" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />
         <Facet
           label="Platform"
           all="All platforms"
@@ -215,7 +237,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   return (
     <>
       {presentation === 'table' ? (
-        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns, lines: 2, sort, onSortChange: setSort, rowMenu: menu }} />
+        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
       ) : (
         <DataView<ConnectionRow> {...frame} cards={cards} />
       )}
@@ -225,6 +247,9 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         <FolderSheet folder={asked.folder} folders={filing} rows={rows} onClose={() => { setAsked(undefined); }} />
       ) : (
         <DeleteFolderDialog folders={filing} folder={asked.folder} onClose={() => { setAsked(undefined); }} onLeave={() => { setParams(paramsOf({ ...place, folder: undefined })); }} />
+      )}
+      {naming === undefined || saved === undefined ? null : (
+        <ViewDialog views={saved} ask={naming} onLeave={() => { setParams(paramsOf({ ...place, view: undefined })); }} onClose={(id) => { setNaming(undefined); if (id !== undefined) { setParams(paramsOf({ ...place, view: id })); } }} />
       )}
     </>
   );
