@@ -763,6 +763,46 @@ describe('the filters in force on the page of all the connections', () => {
     expect(applied()).toBeNull();
   });
 
+  it('reads the search as terms: each token is a chip of its own after the one for the free text, the list is narrowed by the folders\' evaluator and the footer says how many connections the search left out because a fact is not known; a chip takes only its own terms out of the text (quotes and spacing kept) and the focus stays in the row; an unknown field is searched as text', async () => {
+    world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['team a', 'prod'] } } }).window();
+    const eks = { 'kubernetes.platform': 'eks' };
+    const { setParams } = mount(ConnectionsList, ready(
+      connection('alpha', 'connected', { description: 'Fixture · alpha' }, { ...eks, 'cloud.region': 'us-east-1' }),
+      connection('bravo', 'unauthorized', { description: 'Fixture · bravo' }, { ...eks, 'cloud.region': 'us-east-2' }),
+      connection('charlie', 'unreachable', { description: 'Fixture · charlie' }, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }),
+      connection('echo', 'disconnected', { description: 'Fixture · echo foo:bar' }),
+    ));
+    await settle();
+    const type = (text: string) => { fireEvent.change(search(), { target: { value: text } }); };
+    const LEFT = 'left out: a fact this search reads is not known.';
+
+    type('platform:eks  -region:us-east-1 fixture');
+    expect(chips()).toEqual(['Remove Search: fixture', 'Remove Platform: eks', 'Remove Not region: us-east-1']);
+    expect(names()).toEqual(['bravo']);
+    expect(footer()?.textContent).toContain(`1 of 4 connections1 connection ${LEFT}`);
+
+    const region = screen.getByRole('button', { name: 'Remove Not region: us-east-1' });
+    region.focus();
+    fireEvent.click(region);
+    expect(setParams).toHaveBeenLastCalledWith({ search: 'platform:eks fixture' });
+    expect(search()).toHaveValue('platform:eks fixture');
+    expect(names()).toEqual(['alpha', 'bravo']);
+    expect(screen.getByRole('button', { name: 'Remove Platform: eks' })).toHaveFocus();
+    expect(footer()?.textContent).toContain(LEFT);
+
+    type('fixture tag:"team a"');
+    expect(chips()).toEqual(['Remove Search: fixture', 'Remove Tag: team a']);
+    expect(names()).toEqual(['alpha']);
+    expect(footer()?.textContent).not.toContain('left out');
+    remove('Tag: team a');
+    expect(setParams).toHaveBeenLastCalledWith({ search: 'fixture' });
+    expect(names()).toHaveLength(4);
+
+    type('foo:bar');
+    expect(chips()).toEqual(['Remove Search: foo:bar']);
+    expect(names()).toEqual(['echo']);
+  });
+
   it('has Clear filters, which takes the saved view, the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
     filed();
     const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', presentation: 'cards', sort: 'status:descending', view: 'v1' });
@@ -1398,6 +1438,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const RULE = 'typed-rule-6e1b40';
     const PLANTED_VIEW = 'planted-view-2b7d93';
     const SEARCHED = 'searched-9c41de';
+    const TOKENED = 'tokened-4be7a2';
     const TYPED_VIEW = 'typed-view-61e0a8';
     const RENAMED_VIEW = 'renamed-view-d4f07b';
     const NAMED = 'planted-name-b83e5d';
@@ -1467,7 +1508,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
         fireEvent.click(within(screen.getByRole('dialog', { name: title })).getByRole('button', { name: button }));
         await settle();
       };
-      search(SEARCHED);
+      search(`${SEARCHED} tag:"${TOKENED} quoted" -region:${TOKENED}`);
       await viewItem('Save view…', 'Save view', 'Save', TYPED_VIEW);
       await viewItem('Rename view…', 'Rename view', 'Rename', RENAMED_VIEW);
       expect(JSON.stringify(shelf.stored())).toContain(RENAMED_VIEW);
@@ -1482,7 +1523,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TYPED_VIEW, RENAMED_VIEW]) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TOKENED, TYPED_VIEW, RENAMED_VIEW]) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }

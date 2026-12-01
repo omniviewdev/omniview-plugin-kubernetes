@@ -7,6 +7,7 @@ import { configFacts } from './facts';
 import type { Folder } from './organization/folders';
 import type { Identity } from './organization/identities';
 import { evaluate, factsOf } from './organization/rules';
+import type { Query } from './query';
 
 // What the landing's pages draw, as plain data: the host's connections (its words and roles for where each stands, what it is doing to each, and the labels the facts come from), counted, narrowed and given the action
 // each one is offered. The name that tells two connections of one name apart is the plugin's (`connectionName`), so that a page, the sidebar and the scope lane of the connection's pages say one name. Framework-free,
@@ -163,13 +164,19 @@ export type Narrowing = {
 /** Whether a fact is one of a facet's values: a facet with no value narrows nothing. */
 const among = (values: readonly string[], fact: string | undefined): boolean => values.length === 0 || (fact !== undefined && values.includes(fact));
 
+/** What a search leaves: the rows, and how many it left out only because a fact a token reads is not known for them. */
+export type Narrowed = { readonly rows: readonly ConnectionRow[]; readonly unknown: number };
+
 /**
- * The rows a filter, the facets and a search leave, in the order they were given. A search is plain text, narrowed by every word of it, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed,
- * why) and what the person wrote of it (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
+ * The rows a filter, the facets and a search leave, in the order they were given, and how many the search left out only because it could not say. A search is its terms (`query.ts`): a token is a rule of a folder's kind, true, false or not known of a connection by the evaluator the folders use (`organization/rules.ts`),
+ * and a fact that is not known proves nothing, a negative token's too, so a row it leaves is counted and never listed; a word of free text is looked for, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed, why) and what the person wrote of it
+ * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
  */
-export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region }: Narrowing, query: string): readonly ConnectionRow[] {
-  const words = query.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  return rows.flatMap((row): readonly ConnectionRow[] => {
+export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region }: Narrowing, { tokens, free }: Query): Narrowed {
+  const words = free.map(({ text }) => text.toLowerCase());
+  const rules = tokens.map(({ rule }) => rule);
+  let unknown = 0;
+  const kept = rows.flatMap((row): readonly ConnectionRow[] => {
     if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region)) {
       return [];
     }
@@ -180,11 +187,18 @@ export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platfo
       return [];
     }
 
+    const held = rules.length === 0 ? true : evaluate(factsOf(row), rules);
+    if (held !== true) {
+      unknown += held === undefined ? 1 : 0;
+      return [];
+    }
+
     // The words that only the person's own text holds: the first tag that has one says why the row is there, else the note.
     const only = words.filter((word) => !said.includes(word));
     const tag = (row.tags ?? []).find((candidate) => only.some((word) => candidate.toLowerCase().includes(word)));
     return only.length === 0 ? [row] : [{ ...row, why: tag === undefined ? 'Note matches' : `Tag: ${tag}` }];
   });
+  return { rows: kept, unknown };
 }
 
 /** What a row's main button says and does: it is for the state the host says the connection is in. */
