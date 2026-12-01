@@ -19,6 +19,7 @@ import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { hostRecord } from '../kinds/testing';
 import { resetOpenCounts } from '../sidebar/openCounts';
+import { MAX_NAMESPACE_READS } from '../sidebar/scope';
 import { fake, hooks, type FakeRead } from '../sidebar/testing';
 
 import type { WorkloadRow } from './model';
@@ -705,5 +706,109 @@ describe('the cost of the page', () => {
     answer();
     expect(fake.reads.filter((read) => read.collection && read.observers > 0)).toHaveLength(9);
     expect(fake.reads.filter((read) => !read.collection && read.observers > 0)).toHaveLength(0);
+  });
+});
+
+// The namespaces the person chose (SC1) reach the page in the context (`ContextV1.scope`). The overview reads seven kinds that live in a namespace (Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and PersistentVolumeClaims) and two that
+// live in none (Nodes and Namespaces): the choice narrows the seven, and not the two. The page that follows the choice says it in its lane, where the host draws the control; a host that predates the choice says nothing and the page is what it was.
+describe('the namespaces the host says are chosen', () => {
+  const chosen = (...values: readonly string[]): ContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
+  const within = (scope: ContextV1['scope']): ContextV1 => ({ ...CONTEXT, scope });
+  const NAMESPACED = [podDefinition, deploymentDefinition, statefulSetDefinition, daemonSetDefinition, jobDefinition, cronJobDefinition, persistentVolumeClaimDefinition].map((kind) => kind.type);
+  const IN_NO_NAMESPACE = [nodeDefinition, namespaceDefinition].map((kind) => kind.type);
+  const readsOf = (types: readonly string[]) => fake.reads.filter((read) => types.includes(read.type));
+
+  it('reads every namespace of every kind and keeps the lane to the connection when the host says nothing: the page as it was', () => {
+    const { result } = mount();
+
+    expect(fake.reads.length).toBeGreaterThan(0);
+    expect(fake.reads.every((read) => read.namespaces === undefined)).toBe(true);
+    expect(result.current.scope?.map((face) => face.label)).toEqual(['Connection']);
+  });
+
+  it('reads the seven kinds that live in a namespace in the namespaces chosen, and Nodes and Namespaces in the cluster, the collections and the first pages alike', () => {
+    mount(within(chosen('b', 'a')));
+
+    expect(readsOf(NAMESPACED)).toHaveLength(14);
+    for (const read of readsOf(NAMESPACED)) {
+      expect(read.namespaces).toEqual(['a', 'b']);
+    }
+    expect(readsOf(IN_NO_NAMESPACE)).toHaveLength(4);
+    for (const read of readsOf(IN_NO_NAMESPACE)) {
+      expect(read.namespaces).toBeUndefined();
+    }
+  });
+
+  it('puts the Namespaces control in the lane after the connection, and says what the choice does not filter while a few namespaces are chosen', () => {
+    fake.set({ connections: [{ id: 'kind-a', name: 'prod' }] });
+
+    const { result } = mount(within(chosen('dev')));
+
+    expect(result.current.scope).toEqual([
+      { label: 'Connection', icon: 'server', text: 'prod', role: 'connection' },
+      { label: 'Namespaces', icon: 'folder-tree', text: 'dev', dimension: 'namespace', cue: 'Does not filter Nodes or Namespaces' },
+    ]);
+  });
+
+  it('puts the control in the lane with no cue when the host says every namespace, or says none are chosen: there is nothing the choice does not filter', () => {
+    for (const scope of [[], [{ dimension: 'namespace', match: 'any' }]] as const) {
+      const { result } = mount(within(scope));
+
+      expect(result.current.scope?.[1]).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'All namespaces', dimension: 'namespace' });
+      cleanup();
+    }
+  });
+
+  it('declares the lane with the choice from the first render, while the connections are on their way: the page never gains or loses the control', () => {
+    fake.set({ connectionsPending: true });
+
+    const { result } = mount(within(chosen('dev')));
+
+    expect(result.current.scope?.map((face) => face.text)).toEqual(['Loading…', 'dev']);
+  });
+
+  it('opens no other source for a new context that says the same choice: a render of the host reads nothing', () => {
+    const { rerender } = mount(within(chosen('a', 'b')));
+    const before = fake.reads.length;
+
+    rerender(within(chosen('b', 'a')));
+    rerender(within(chosen('a', 'b', 'a')));
+
+    expect(fake.reads).toHaveLength(before);
+  });
+
+  it('reads the namespaces now chosen when the choice changes, and holds no source of the old ones', () => {
+    const { rerender } = mount(within(chosen('a')));
+
+    rerender(within(chosen('b')));
+
+    const held = fake.reads.filter((read) => read.observers > 0 && NAMESPACED.includes(read.type));
+    expect(held).toHaveLength(14);
+    expect(held.every((read) => read.namespaces?.length === 1 && read.namespaces[0] === 'b')).toBe(true);
+  });
+
+  describe('above the cap, which is the one source of every namespace', () => {
+    const above = ['shop', ...Array.from({ length: MAX_NAMESPACE_READS }, (_, index) => `ns-${String(index)}`)];
+
+    it('reads every namespace of every kind, through the sources of a page that is narrowed by nothing', () => {
+      mount(within(chosen(...above)));
+
+      expect(fake.reads.length).toBeGreaterThan(0);
+      expect(fake.reads.every((read) => read.namespaces === undefined)).toBe(true);
+    });
+
+    it('keeps the rows of the namespaces chosen: its totals and what needs attention are those of them, and the Nodes and the Namespaces are all of the cluster', () => {
+      const { result } = mount(within(chosen(...above)));
+      facts();
+
+      answer({
+        ...TROUBLE,
+        [podDefinition.type]: [...(TROUBLE[podDefinition.type] ?? []), hostRecord(pod('rogue', crashing, 'elsewhere'), 'row:rogue', podDefinition.type)],
+      });
+
+      expect(workloads(result.current)?.rows.map((row) => (row.total.kind === 'text' ? row.total.text : '-'))).toEqual(['4', '2', '0', '0', '1', '0']);
+      expect(titles(result.current)?.[0]).toBe('1 Pod in CrashLoopBackOff');
+      expect(clusterRow(result.current, 'namespaces')).toBe('12');
+    });
   });
 });
