@@ -87,6 +87,6 @@ export function useKindPage<TRow extends KindRow>(
     return { frame, source: pending ? WAITING : NO_CONNECTIONS };
   }
 
-  // The words of a refusal name the namespaces the list reads.
-  return { frame, source: kindListSource(view, kind.nouns.other, scope) };
+  // The words of a refusal name what the data layer says it read (`KindView.read`).
+  return { frame, source: kindListSource(view, kind.nouns.other) };
 }

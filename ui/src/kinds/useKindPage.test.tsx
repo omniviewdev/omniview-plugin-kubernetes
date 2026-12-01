@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContextV1 } from '../contract/v1';
 import { KINDS } from '../kinds';
 import { getOpenCounts, openKey, resetOpenCounts } from '../sidebar/openCounts';
-import { MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
+import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindDefinition, KindRow } from './definition';
 import { deploymentDefinition } from './deployments/definition';
@@ -49,6 +49,7 @@ function view(over: Partial<PodsView> = {}): PodsView {
     live: true,
     refreshing: false,
     namespaced: true,
+    read: ALL_NAMESPACES,
     connect,
     retry: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
@@ -971,20 +972,13 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   describe('a list the user may not read', () => {
     const denied = { kind: 'denied', message: 'The operation could not be completed.' } as const;
 
-    it('names the namespaces chosen of a kind that lives in them', () => {
-      usePods.mockReturnValue(view({ state: denied, namespaced: true }));
-
-      expect(mountIn(chosen('b', 'a')).result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces a and b.' });
+    it('names what the data layer says it read, and not what was chosen: the page has no words of its own for the namespaces', () => {
+      usePods.mockReturnValue(view({ state: denied, namespaced: true, read: oneOf('b', 'a') }));
+      expect(mountIn(chosen('dev')).result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces a and b.' });
       cleanup();
-      expect(mountIn(chosen('dev')).result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespace dev.' });
-    });
 
-    it('names every namespace above the cap, where the page reads them all to keep the rows of the ones chosen: that is the list it was refused', () => {
-      usePods.mockReturnValue(view({ state: denied, namespaced: true }));
-
-      const { result } = mountIn(chosen(...named(MAX_NAMESPACE_READS + 1)));
-
-      expect(result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
+      usePods.mockReturnValue(view({ state: denied, namespaced: true, read: ALL_NAMESPACES }));
+      expect(mountIn(chosen('dev')).result.current.source.state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
     });
 
     it('names the cluster for a kind that lives in no namespace, whatever is chosen', () => {

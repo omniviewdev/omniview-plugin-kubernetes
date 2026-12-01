@@ -29,7 +29,8 @@ export const NAMESPACE_SCOPE: ScopeDimensionV1 = {
  * are 40 informers and 40 probes). The sidebar's count of a choice of several is the sum of one read for each namespace (the backend has no count for several: it answers unknown), at most four of them at a time (`store.ts`).
  *
  * Above the cap a list reads every namespace through its one source, as a list of every namespace does, and keeps the rows of the namespaces chosen: its count, its facets and its footer are those of the rows it keeps. The sidebar reads
- * no count for a choice above the cap (an open list of that choice says its own). A person who may list in the namespaces they chose and not in the cluster is refused above the cap, and says so (`readPlan.read`).
+ * no count for a choice above the cap (an open list of that choice says its own). A person who may list in the namespaces they chose and not in the cluster is refused that read, and the page then reads the namespaces chosen on their own, for that
+ * choice in that connection (`narrowPlan`, `useKindRows`): one source more than a choice within the cap, opened only after the refusal, so that nine namespaces are not refused what eight are given.
  */
 export const MAX_NAMESPACE_READS = 8;
 
@@ -95,6 +96,14 @@ export function readPlan(scope: NamespaceScope, namespaced: boolean): ReadPlan {
   }
 
   return namespaces.length > MAX_NAMESPACE_READS ? { constraint: undefined, keep: new Set(namespaces), read: ALL_NAMESPACES } : { constraint: scopeConstraint(scope), keep: undefined, read: scope };
+}
+
+/**
+ * A choice above the cap, read as the namespaces chosen: what a page falls back to when the read of every namespace was refused to the person (who may list in some namespaces and not in the cluster; `useKindRows`). The backend reads each of them on its
+ * own and every row it answers is kept. It is one source more than a choice within the cap, opened only after that refusal and for that choice.
+ */
+export function narrowPlan(scope: NamespaceScope): ReadPlan {
+  return { constraint: scopeConstraint(scope), keep: undefined, read: scope };
 }
 
 /** The scope in a sentence: "all namespaces", "the namespace dev", "the namespaces a and b", "the namespaces a, b and c". */
