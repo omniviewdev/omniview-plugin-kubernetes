@@ -1,7 +1,7 @@
 import { evaluate, FIELDS, isField, ruleOf, type Facts, type Rule, type RuleField } from './organization/rules';
 
 // The search of the page of all the connections is plain text, which the route and a saved view keep as it was typed, read here as TERMS divided by spaces (a double quote keeps spaces in a term, and a quote never closed runs to the end). A term `field:value`, or `-field:value` to leave out, over a fact
-// that a folder's rules read (`organization/rules.ts`: platform, region, name, status and tag, in any case) is a TOKEN: the rule "contains" the value ("equals", for a closed choice) or its negation, judged by the evaluator of the folders, so a fact that is not known proves nothing either way. Every other term
+// that a folder's rules read (`organization/rules.ts`: platform, region, name, status, tag and environment, which is also `env`, in any case) is a TOKEN: the rule "contains" the value ("equals", for a closed choice) or its negation, judged by the evaluator of the folders, so a fact that is not known proves nothing either way. Every other term
 // is FREE TEXT, matched as it was typed: an unknown field (`foo:bar`), an empty value or a value no rule could hold is text and never an error; the page says which fields it did not know. Every term must hold, but the positive tokens of one field are alternatives
 // (`platform:eks platform:gke` is either, as the mock's repeated field is), and a negative one is a term of its own (`-tag:a -tag:b` is neither). Pure, and total: no text throws.
 
@@ -28,7 +28,7 @@ export function queryOf(text: string): Query {
   const groups: Rule[][] = [];
   for (const { 0: source, index: start } of text.matchAll(TERM)) {
     const [, minus = '', name = '', value = ''] = KEYED.exec(source) ?? [];
-    const field = name.toLowerCase();
+    const field = name.toLowerCase() === 'env' ? 'environment' : name.toLowerCase();
     const rule = isField(field) ? ruleFor(minus, field, value) : undefined;
     if (rule !== undefined) {
       tokens.push({ start, end: start + source.length, rule });

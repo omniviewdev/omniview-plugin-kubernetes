@@ -4,6 +4,7 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ENVIRONMENTS, type Environment } from './environments';
 import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
@@ -65,7 +66,7 @@ async function twoWindows(disk: Disk) {
 }
 
 describe('admission of what the store holds', () => {
-  it('reads nothing stored as an empty document that may be written, and a document of this version as it says: each connection\'s tags in their order, its note and its color; what it does not know is carried at every depth, and so is an item that is no tag', () => {
+  it('reads nothing stored as an empty document that may be written, and a document of this version as it says: each connection\'s tags in their order, its note, its color and its environment; what it does not know is carried at every depth, and so is an item that is no tag', () => {
     expect(admit(undefined)).toEqual({ kind: 'ready', document: EMPTY });
     expect(ready({ version: 1 })).toEqual(EMPTY);
 
@@ -77,17 +78,20 @@ describe('admission of what the store holds', () => {
       entries: {
         north: { tags: ['Prod', ...odd, 'team-payments'], note: 'The payments cluster', color: 'purple', environment: 'production', later: { deep: [1, { x: null }] } },
         south: { note: '' },
+        west: { environment: 'preproduction' },
       },
     };
     const read = ready(stored);
-    expect(read.identities.get('north')).toEqual({ tags: ['Prod', 'team-payments'], note: 'The payments cluster', color: 'purple' });
+    expect(read.identities.get('north')).toEqual({ tags: ['Prod', 'team-payments'], note: 'The payments cluster', color: 'purple', environment: 'production' });
     expect(read.identities.get('south')).toEqual({ tags: [], note: undefined, color: undefined });
+    // An id this build does not know (a later build's) is read as it was stored: the pages say it is unavailable.
+    expect(read.identities.get('west')?.environment).toBe('preproduction');
     expect(read.carried).toEqual({ folders: [{ id: 'f' }] });
     expect(written(read)).toStrictEqual(stored);
   });
 
-  it('carries an entry this build cannot read as it was and reads it as nothing: not an object, tags that are no list, a note or a color that is no text; a color it does not know is no color and is kept', () => {
-    const bad = { a: 'text', b: 7, c: null, d: ['prod'], e: { tags: 'prod' }, f: { tags: null }, g: { tags: {} }, h: { note: 7 }, i: { note: null }, j: { color: 3 }, k: { color: null }, l: { tags: ['ok'], note: ['x'] } };
+  it('carries an entry this build cannot read as it was and reads it as nothing: not an object, tags that are no list, a note, a color or an environment that is no text; a color it does not know is no color and is kept', () => {
+    const bad = { a: 'text', b: 7, c: null, d: ['prod'], e: { tags: 'prod' }, f: { tags: null }, g: { tags: {} }, h: { note: 7 }, i: { note: null }, j: { color: 3 }, k: { color: null }, l: { tags: ['ok'], note: ['x'] }, m: { environment: 7 }, n: { environment: ['production'] } };
     const read = ready({ version: 1, entries: { ...bad, fine: { tags: ['prod'] } } });
     expect([...read.identities.keys()]).toEqual(['fine']);
     expect(documentOf(read).entries).toStrictEqual({ ...bad, fine: { tags: ['prod'] } });
@@ -134,10 +138,10 @@ describe('edit', () => {
     expect(written(made(edit('north', { tags: [] }), full))).toStrictEqual({ version: 1, entries: { north: { note: 'The payments cluster', color: 'purple' } } });
     expect(written(made(edit('north', { color: null }), full))).toStrictEqual({ version: 1, entries: { north: { tags: ['Prod', 'team-payments'], note: 'The payments cluster' } } });
 
-    // An entry with nothing left is taken out and the others stay; one with a member this build does not know (the environment, to come) keeps it.
+    // An entry with nothing left is taken out and the others stay; one with a member this build does not know (a later build's) keeps it.
     const two = made(edit('south', { note: 'x' }), full);
     expect(written(made(edit('north', { tags: [], note: '', color: null }), two))).toStrictEqual({ version: 1, entries: { south: { note: 'x' } } });
-    expect(written(made(edit('north', { tags: [] }), ready({ version: 1, entries: { north: { tags: ['a'], environment: 'production' } } })))).toStrictEqual({ version: 1, entries: { north: { environment: 'production' } } });
+    expect(written(made(edit('north', { tags: [] }), ready({ version: 1, entries: { north: { tags: ['a'], later: 'x' } } })))).toStrictEqual({ version: 1, entries: { north: { later: 'x' } } });
   });
 
   it('returns every member it does not know unchanged, at the depth it was found, and every item that is no tag where it was, through every operation there is', () => {
@@ -160,6 +164,8 @@ describe('edit', () => {
         [edit('north', { note: 'new' }), documentWith(entry({ note: 'new' }))],
         [edit('north', { note: '' }), documentWith(Object.fromEntries(Object.entries(entry()).filter(([member]) => member !== 'note')))],
         [edit('north', { color: 'green' }), documentWith(entry({ color: 'green' }))],
+        [edit('north', { environment: 'staging' }), documentWith(entry({ environment: 'staging' }))],
+        [edit('north', { environment: null }), documentWith(Object.fromEntries(Object.entries(entry()).filter(([member]) => member !== 'environment')))],
         [edit('south', { tags: ['n'], note: 'n', color: null }), documentWith(entry(), { ...around, south: { tags: ['n'], note: 'n' } })],
         [edit('south', { color: null }), documentWith(entry(), { away: around.away, 'ünï€': around['ünï€'] })],
         [edit('fresh', { tags: ['n'], color: 'cyan' }), documentWith(entry(), { ...around, fresh: { tags: ['n'], color: 'cyan' } })],
@@ -242,6 +248,32 @@ describe('the avatar colors', () => {
     for (const color of COLORS) {
       expect(made(edit('a', { color }), none).identities.get('a')?.color).toBe(color);
     }
+  });
+});
+
+describe('the environment', () => {
+  it('is written and taken away on its own, from the closed choices, and an id this build does not know (a later build\'s) is kept by every other change and replaced only by a choice or by none', () => {
+    const set = made(edit('a', { environment: 'staging', tags: ['x'] }), none);
+    expect(written(set)).toStrictEqual({ version: 1, entries: { a: { tags: ['x'], environment: 'staging' } } });
+    expect(edit('a', { environment: 'staging' })(set)).toBe(set);
+    expect(edit('a', { environment: null })(none)).toBe(none);
+    expect(written(made(edit('a', { environment: null }), set))).toStrictEqual({ version: 1, entries: { a: { tags: ['x'] } } });
+    expect(written(made(edit('a', { environment: null }), made(edit('a', { environment: 'testing' }), none)))).toStrictEqual({ version: 1, entries: {} });
+
+    const later = ready({ version: 1, entries: { a: { environment: 'preproduction', tags: ['x'] } } });
+    expect(written(made(edit('a', { tags: ['y'], note: 'n' }), later))).toStrictEqual({ version: 1, entries: { a: { environment: 'preproduction', tags: ['y'], note: 'n' } } });
+    expect(written(made(edit('a', { environment: 'testing' }), later))).toStrictEqual({ version: 1, entries: { a: { environment: 'testing', tags: ['x'] } } });
+    expect(written(made(edit('a', { environment: null }), later))).toStrictEqual({ version: 1, entries: { a: { tags: ['x'] } } });
+  });
+
+  it('adds at most 28 bytes to an entry: 1,024 connections that say nothing else, under keys of 96 bytes, are 129 KiB, far under the 512 KiB that the host refuses over', () => {
+    const longest = ENVIRONMENTS.reduce<Environment>((most, { id }) => (id.length > most.length ? id : most), 'production');
+    const worst = Array.from({ length: IDENTITY_LIMITS.entries }).reduce<IdentitiesV1>((current, _, index) => made(edit(`${'k'.repeat(LIMITS.key - 6)}${String(index).padStart(6, '0')}`, { environment: longest }), current), none);
+    expect(Object.keys(worst.stored)).toHaveLength(IDENTITY_LIMITS.entries);
+    const derived = IDENTITY_LIMITS.entries * (LIMITS.key + 2 + 1 + bytesOf({ environment: longest }) + 1) + bytesOf({ version: 1, entries: {} });
+    expect(bytesOf(documentOf(worst))).toBeLessThanOrEqual(derived);
+    expect([bytesOf({ environment: longest }) - bytesOf({}) + 1, derived]).toEqual([28, 132_122]);
+    expect(derived).toBeLessThan(512 * 1_024);
   });
 });
 

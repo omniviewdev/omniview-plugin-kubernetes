@@ -221,10 +221,11 @@ describe('the settings of one connection', () => {
     expect(disk.stored()).toMatchObject({ folders: [{ id: 'f1', members: [] }, { id: 'f2', members: [] }] });
   });
 
-  it('edits the name and tags in the menu\'s own sheet, and what it saves is what the page shows: the tag in its row, and the name sent to the host\'s `rename`', async () => {
+  it('edits the name, tags and environment in the menu\'s own sheet, and what it saves is what the page shows: the tag and the environment in their rows, and the name sent to the host\'s `rename`', async () => {
     const { 'identities.v1': disk } = holds();
     const host = mount(viewOf(north()), { id: 'north' }, {}, true);
     await settle();
+    expect(facts().Environment).toBe('—');
     fireEvent.click(button('Edit…'));
     await settle();
     const sheet = screen.getByRole('dialog', { name: 'Name and tags' });
@@ -232,10 +233,12 @@ describe('the settings of one connection', () => {
     fireEvent.change(tags, { target: { value: 'prod' } });
     fireEvent.keyDown(tags, { key: 'Enter' });
     fireEvent.change(within(sheet).getByRole('textbox', { name: 'Display name' }), { target: { value: 'North prod' } });
+    fireEvent.change(within(sheet).getByRole('combobox', { name: 'Environment' }), { target: { value: 'production' } });
     fireEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
     await settle();
     expect(host.rename).toHaveBeenCalledExactlyOnceWith('north', 'North prod');
-    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'] } } });
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'], environment: 'production' } } });
+    expect(facts().Environment).toBe('Production');
     expect(screen.getByText('prod')).toBeInTheDocument();
   });
 

@@ -31,6 +31,14 @@ describe('one rule', () => {
     expect([holds(rule('equals', 'connected', 'status'), EKS), holds(rule('equals', 'not connected', 'status'), factsOf({ ...ROW, state: 'connecting' }))]).toEqual([true, true]);
     expect([FIELDS.status.ops, FIELDS.status.values]).toEqual([['equals', 'not-equals'], ['connected', 'not connected']]);
   });
+
+  it('reads the environment as a closed choice the person made: true or false of one of the ids, and NOT KNOWN of none set, of an id of a later build and of a key not read, for both operators; a rule that names an id this build does not know is unavailable', () => {
+    const at = (environment?: string) => factsOf({ ...ROW, environment });
+    const rules = [rule('equals', 'production', 'environment'), rule('not-equals', 'production', 'environment')];
+    expect([at('production'), at('staging'), at(), at('preproduction')].map((facts) => rules.map((one) => holds(one, facts)))).toEqual([[true, false], [false, true], [undefined, undefined], [undefined, undefined]]);
+    expect([FIELDS.environment.ops, FIELDS.environment.values]).toEqual([['equals', 'not-equals'], ['production', 'staging', 'development', 'testing']]);
+    expect([rule('equals', 'preproduction', 'environment'), rule('contains', 'prod', 'environment')].map((one) => ruleOf(one))).toEqual([undefined, undefined]);
+  });
 });
 
 describe('all the rules of a folder', () => {

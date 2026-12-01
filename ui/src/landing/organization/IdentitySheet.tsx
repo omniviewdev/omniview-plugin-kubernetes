@@ -1,16 +1,20 @@
-import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Sheet, Stack, SwatchPicker, TextInput } from '@omniviewdev/kit';
+import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Select, Sheet, Stack, SwatchPicker, TextInput, type SelectOption } from '@omniviewdev/kit';
 import { useState, type KeyboardEvent } from 'react';
 
 import type { ConnectionVerbResultV1 } from '../../contract/v1';
 import styles from '../landing.module.css';
 
+import { ENVIRONMENTS, isEnvironment, UNAVAILABLE } from './environments';
 import { edit, IDENTITY_LIMITS, sheetTitle, SWATCHES, withTag, type Color, type Identities, type Patch } from './identities';
 
-// The editor of what the person says of one connection, in the kit's `Sheet`: tags, a note and the color of its avatar. It edits a draft that starts from what is stored when it opens and writes only the fields the person changed, in ONE change (`edit`), so that
+// The editor of what the person says of one connection, in the kit's `Sheet`: tags, a note, the color of its avatar and the environment it is. It edits a draft that starts from what is stored when it opens and writes only the fields the person changed, in ONE change (`edit`), so that
 // a field they did not touch, changed in another window meanwhile, survives their save. Enter adds a tag (text left in the field at Save is added too), Backspace in the empty field takes the last out, a chip's × any. Closing asks first when a change is not saved.
 // Where the host can rename the connection it also edits its name, which is the host's and no part of what is saved here: a name that was changed goes to the host's `rename` first, and to nothing else, and Save sends it alone where the tags cannot be edited (the host
 // keeps no saved data, what it keeps cannot be read, or this connection's entry cannot). The host's sentence, when it refuses the name, is shown once, on the field, and said once to assistive technology (the kit's lane is not a live region), and the focus goes back to the
 // field with what was typed kept. An empty name gives the original name back: the button empties the field.
+
+/** What the environment's select offers: none, which clears it, and the closed choices. */
+const ENVIRONMENT_OPTIONS: readonly SelectOption[] = [{ value: '', label: 'None' }, ...ENVIRONMENTS.map(({ id, label }) => ({ value: id, label }))];
 
 /** How the sheet renames the connection where the host can (`ConnectionsHostV1.rename`): the name the host says of it now, and the call that gives it another (an empty name gives its original back). The answer is the host's own sentence when it refuses. */
 export type Renaming = { readonly was: string; readonly apply: (name: string) => Promise<ConnectionVerbResultV1> };
@@ -28,11 +32,12 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   const { key, name, rename } = target;
   const [was] = useState(() => {
     const identity = identities?.entries.get(key);
-    return { tags: identity?.tags ?? [], note: identity?.note ?? '', color: identity?.color };
+    return { tags: identity?.tags ?? [], note: identity?.note ?? '', color: identity?.color, environment: identity?.environment };
   });
   const [tags, setDraftTags] = useState<readonly string[]>(was.tags);
   const [note, setDraftNote] = useState(was.note);
   const [color, setDraftColor] = useState<Color | undefined>(was.color);
+  const [environment, setDraftEnvironment] = useState(was.environment);
   const [typed, setTyped] = useState('');
   // What a tag typed cannot be, and why the last save did not come to be.
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -51,10 +56,14 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   const locked = identities === undefined || why !== undefined;
   const saves = !locked || rename !== undefined;
   const reason = locked ? 'The saved tags and notes cannot be changed.' : undefined;
+  // An environment that this version does not know (a later one wrote it) is listed, unavailable, so that the select says what is stored: it stays unless the person chooses another or none.
+  const known = was.environment === undefined || isEnvironment(was.environment);
+  const environments = known ? ENVIRONMENT_OPTIONS : [...ENVIRONMENT_OPTIONS, { value: was.environment ?? '', label: UNAVAILABLE, disabled: true }];
   const patchOf = (draft: readonly string[]): Patch => ({
     ...(draft.length === was.tags.length && draft.every((tag, at) => tag === was.tags[at]) ? {} : { tags: draft }),
     ...(note === was.note ? {} : { note }),
     ...(color === was.color ? {} : { color: color ?? null }),
+    ...(environment === was.environment ? {} : { environment: isEnvironment(environment) ? environment : null }),
   });
   const renaming = rename !== undefined && named !== current ? rename : undefined;
   const dirty = typed !== '' || renaming !== undefined || Object.keys(patchOf(tags)).length > 0;
@@ -237,6 +246,16 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
                 </RovingGroup>
               )}
             </Stack>
+          </Field>
+          <Field label="Environment" layout="stacked" help={known ? 'Chosen by you, never read from the kubeconfig. Folder rules and search (env:) use it.' : 'A newer version of this plugin saved an environment this version does not know. It stays until you choose another.'} disabledReason={reason}>
+            <Select
+              value={environment ?? ''}
+              options={environments}
+              onValueChange={(next) => {
+                edited();
+                setDraftEnvironment(next === '' ? undefined : next);
+              }}
+            />
           </Field>
           <Field label="Note" layout="stacked" aside="optional" help="Saved as plain text on this computer. Do not put passwords or tokens here." disabledReason={reason}>
             <TextInput

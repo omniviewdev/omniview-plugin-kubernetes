@@ -6,6 +6,7 @@ import { utcStamp } from '../kinds/detail/text';
 
 import { statedOf, versionOf, type Shown } from './facts';
 import { allowedOf, primaryOf, standingOf, toneOf, type ConnectionRow } from './model';
+import { environmentWord } from './organization/environments';
 import type { Folder } from './organization/folders';
 
 // The quick view of a connection (the mock's drawer, `inspectRecord` in k8s-connections.js): a record the page gives the host (`context.inspector`, LH4c), which draws it in the window's right region. It says what the landing knows of the connection, from the row's own
@@ -26,6 +27,7 @@ function recordOf(row: ConnectionRow, facts: Facts, folders: readonly Folder[], 
   const primary = primaryOf(row);
   const reason = row.reason?.trim();
   const opened = row.opened === undefined ? undefined : utcStamp(row.opened);
+  const environment = environmentWord(row.environment);
   const filed = folders.filter(({ id }) => row.folders.includes(id)).map(({ id, name }) => (row.automatic.includes(id) ? `${name} (by rule)` : name));
   return {
     title: row.name,
@@ -36,6 +38,7 @@ function recordOf(row: ConnectionRow, facts: Facts, folders: readonly Folder[], 
       { label: 'Platform', value: facts.platform },
       { label: 'Kubernetes', value: facts.version },
       { label: 'Region', value: facts.region },
+      ...(environment === undefined ? [] : [{ label: 'Environment', value: environment }]),
       ...(opened === undefined ? [] : [{ label: 'Last opened', value: opened }]),
       ...(row.pinned ? [{ label: 'Pinned', value: 'Yes' }] : []),
       ...(filed.length === 0 ? [] : [{ label: 'Folders', value: filed.join(', ') }]),

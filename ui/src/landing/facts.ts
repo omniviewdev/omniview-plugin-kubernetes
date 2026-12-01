@@ -10,8 +10,8 @@ import { KEYS, platformWords, readFact, type Fact, type MetadataRead } from '../
 //   - THE VERSION is what the backend publishes through `useConnectionMetadata`, which reads and never connects. It is read for each row that draws it, because the host keeps the last known value of a fact for a connection
 //     that is not connected: a fact is current while the connection is connected and last known after, and a last known value is drawn muted, as what it was and not as what it is, in place of a dash.
 //
-// What the plugin does not have for a connection, and so does not say: how many Nodes it has (a count of the Nodes is a read of the cluster for each connection, not a fact the backend publishes), and which
-// environment it is (production, staging: nothing in the configuration or the cluster says it).
+// What the plugin does not have for a connection, and so does not say: how many Nodes it has (a count of the Nodes is a read of the cluster for each connection, not a fact the backend publishes). Which environment it is (production, staging) is no fact either: nothing in the
+// configuration or the cluster says it, and the plugin never guesses it; the person chooses it (`organization/environments.ts`).
 
 /** The key of the region of the cloud a cluster is in, as a label and as a fact: the backend gives a fact that a label can state the label's own key (`connection_metadata.go`), and `KEYS` of the overview holds the other facts'. */
 const REGION_KEY = 'cloud.region';

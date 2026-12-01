@@ -4,6 +4,7 @@ import { connectionName } from '../connection';
 import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '../contract/v1';
 
 import { configFacts } from './facts';
+import { environmentWord } from './organization/environments';
 import type { Folder } from './organization/folders';
 import type { Identity } from './organization/identities';
 import { evaluate, factsOf } from './organization/rules';
@@ -40,6 +41,8 @@ export type ConnectionRow = {
   readonly note: string | undefined;
   /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
   readonly color: DataColor | undefined;
+  /** The environment the person chose for it (`organization/environments.ts`), as its id is stored, whether this build knows the id or not: its second line says it (the mock's `platform · environment`), and the column, the quick view, the rules and the search read it. None when it is not set, and until the key is read: no rule or search then says it is one or is not. */
+  readonly environment?: string | undefined;
   /** The folders it is in, by id: the ones that hold it by hand and the ones whose rules all hold of it (`organization/rules.ts`), the union, computed here and never stored. */
   readonly folders: readonly string[];
   /** Of those, the ones it is in because their rules hold of it (it may be in by hand too): the menu cannot take it out of them. */
@@ -53,7 +56,7 @@ const NEVER: ReadonlyMap<string, number> = new Map();
 
 /**
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
- * last opened it (`opened`: by key) and the tags and the color they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * last opened it (`opened`: by key) and the tags, the color and the environment they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
 export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities?: ReadonlyMap<string, Identity>, folders: readonly Folder[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
@@ -62,7 +65,8 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
     const identity = identities?.get(connection.key);
     const name = connectionName(connection, connections);
     const tags = identities === undefined ? undefined : (identity?.tags ?? []);
-    const facts = factsOf({ platform, region, name, state: connection.state, tags });
+    const environment = identity?.environment;
+    const facts = factsOf({ platform, region, name, state: connection.state, tags, environment });
     const ruled = folders.filter((folder) => evaluate(facts, folder.rules) === true);
     return {
       key: connection.key,
@@ -80,6 +84,7 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       tags,
       note: identity?.note,
       color: identity?.color,
+      environment,
       folders: folders.filter((folder) => folder.members.has(connection.key) || ruled.includes(folder)).map((folder) => folder.id),
       automatic: ruled.map((folder) => folder.id),
     };
@@ -99,8 +104,9 @@ export function homeOrder(rows: readonly ConnectionRow[], pins: readonly string[
   return [...pinned, ...recent.map(({ row }) => row), ...others.filter((row) => row.opened === undefined)];
 }
 
-/** The line under a connection's name: why a search leaves it when its name and text do not say, else why its last start failed, when it did, else what the plugin says of it. */
-export const lineOf = (row: Pick<ConnectionRow, 'why' | 'reason' | 'description'>): string | undefined => row.why ?? row.reason ?? row.description;
+/** The line under a connection's name: the environment the person chose, then why a search leaves it when its name and text do not say, else why its last start failed, when it did, else what the plugin says of it (the mock's `platform · environment`). */
+export const lineOf = (row: Pick<ConnectionRow, 'environment' | 'why' | 'reason' | 'description'>): string | undefined =>
+  [environmentWord(row.environment), row.why ?? row.reason ?? row.description].filter((part) => part !== undefined).join(' · ') || undefined;
 
 const grouped = (count: number): string => count.toLocaleString('en-US');
 
@@ -159,6 +165,7 @@ export type Narrowing = {
   readonly folder?: string | undefined;
   readonly platform: readonly string[];
   readonly region: readonly string[];
+  readonly environment: readonly string[];
 };
 
 /** Whether a fact is one of a facet's values: a facet with no value narrows nothing. */
@@ -172,11 +179,11 @@ export type Narrowed = { readonly rows: readonly ConnectionRow[]; readonly unkno
  * and a fact that is not known proves nothing, a negative token's too, so a row it leaves is counted and never listed; a word of free text is looked for, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed, why) and what the person wrote of it
  * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
  */
-export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region }: Narrowing, { groups, free }: Query): Narrowed {
+export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region, environment }: Narrowing, { groups, free }: Query): Narrowed {
   const words = free.map(({ text }) => text.toLowerCase());
   let unknown = 0;
   const kept = rows.flatMap((row): readonly ConnectionRow[] => {
-    if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region)) {
+    if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region) || !among(environment, row.environment)) {
       return [];
     }
 

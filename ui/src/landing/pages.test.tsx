@@ -761,7 +761,7 @@ describe('the filters in force on the page of all the connections', () => {
   });
 
   it('reads the search as terms: each token is a chip of its own after the one for the free text, the list is narrowed by the folders\' evaluator and the footer says how many connections the search left out because a fact is not known; a chip takes only its own terms out of the text (quotes and spacing kept) and the focus stays in the row; an unknown field is searched as text', async () => {
-    world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['team a', 'prod'] } } }).window();
+    world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['team a', 'prod'], environment: 'production' }, bravo: { environment: 'staging' } } }).window();
     const eks = { 'kubernetes.platform': 'eks' };
     const { setParams } = mount(ConnectionsList, ready(
       connection('alpha', 'connected', { description: 'Fixture · alpha' }, { ...eks, 'cloud.region': 'us-east-1' }),
@@ -798,10 +798,16 @@ describe('the filters in force on the page of all the connections', () => {
     expect(chips()).toEqual(['Remove Platform: eks', 'Remove Platform: gke']);
     expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
 
+    // `env:` is `environment:`: a connection with none set is left out of the negative token as of the positive one, and counted.
+    type('-ENV:production');
+    expect(chips()).toEqual(['Remove Not environment: production']);
+    expect(names()).toEqual(['bravo']);
+    expect(footer()?.textContent).toContain('3 connections left out: a fact this search reads is not known.');
+
     type('foo:bar');
     expect(chips()).toEqual(['Remove Search: foo:bar']);
     expect(names()).toEqual(['echo']);
-    expect(footer()?.textContent).toContain('Not a search field: foo (searched as text). Fields: platform, region, name, status, tag.');
+    expect(footer()?.textContent).toContain('Not a search field: foo (searched as text). Fields: platform, region, name, status, tag, environment.');
   });
 
   it('has Clear filters, which takes the saved view, the folder, the search and the values of both facets off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
@@ -1453,7 +1459,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     try {
       const said = (value: string) => ({ state: 'current' as const, value, observedAt: '2026-11-25T11:56:00Z' });
       world.facts.north = { 'kubernetes.server.version': said('v1.35.0'), 'kubernetes.capabilities': said('argo') };
-      const disk = hostHolds({ version: 1, entries: { north: { tags: [TAG], note: NOTE, color: 'red' } } });
+      const disk = hostHolds({ version: 1, entries: { north: { tags: [TAG], note: NOTE, color: 'red', environment: 'staging' } } });
       const filed = diskOf({ version: 1, folders: [{ id: 'f1', name: FOLDER, members: ['north'] }] });
       world.folders = filed.window();
       const shelf = diskOf({ version: 1, views: [{ id: 'v9', name: PLANTED_VIEW, search: SEARCHED }] });
@@ -1467,6 +1473,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
       expect(within(sheet()).getByRole('textbox', { name: /^Note/ })).toHaveValue(NOTE);
       fireEvent.change(within(sheet()).getByRole('textbox', { name: /^Note/ }), { target: { value: `${NOTE} again` } });
       fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: NAMED } });
+      fireEvent.change(within(sheet()).getByRole('combobox', { name: 'Environment' }), { target: { value: 'testing' } });
       fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
       await settle();
       openMenu('north');
@@ -1509,7 +1516,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
         fireEvent.click(within(screen.getByRole('dialog', { name: title })).getByRole('button', { name: button }));
         await settle();
       };
-      search(`${SEARCHED} tag:"${TOKENED} quoted" -region:${TOKENED}`);
+      search(`${SEARCHED} tag:"${TOKENED} quoted" -region:${TOKENED} -env:testing`);
       await viewItem('Save view…', 'Save view', 'Save', TYPED_VIEW);
       await viewItem('Rename view…', 'Rename view', 'Rename', RENAMED_VIEW);
       expect(JSON.stringify(shelf.stored())).toContain(RENAMED_VIEW);
@@ -1524,7 +1531,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
 
       // Whatever the page handed the contributor (the point, its facts, the page's own items by their names, the name of the card), and whatever it wrote to the console, holds none of what the person wrote.
       const handed = JSON.stringify(menu.mock.calls.map(([asked, key, own, label]) => [asked, key, own.map((entry) => ('label' in entry ? entry.label : entry.id)), label]));
-      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TOKENED, TYPED_VIEW, RENAMED_VIEW]) {
+      for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TOKENED, TYPED_VIEW, RENAMED_VIEW, 'staging', 'testing']) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
       }
@@ -1537,11 +1544,50 @@ describe('the person\'s tags, notes and avatar colors', () => {
       // The look at what is logged does see an object: a document logged whole would have been caught.
       console.error(disk.stored());
       expect(logged.join('\n')).toContain(TAG);
+      expect(logged.join('\n')).toContain('testing');
     } finally {
       for (const spy of spies) {
         spy.mockRestore();
       }
     }
+  });
+});
+
+describe('the environment the person chose', () => {
+  const four = () => ready(connection('alpha', 'connected', { description: 'EKS · us-east-1' }), connection('bravo', 'unreachable', { reason: 'The server did not answer.' }), connection('charlie', 'disconnected', { description: 'kind' }), connection('delta', 'disconnected'));
+  const LINES = ['Production · EKS · us-east-1', 'Staging · The server did not answer.', 'Unavailable environment · kind'];
+  const said = () => rowsOf().map((row) => LINES.find((text) => within(row).queryByText(text) !== null));
+
+  it('is said as the mock says it, in front of the second line of a row of the home page, of a row of the page of all the connections and of a card, and nowhere for a connection with none (a tag that says production is no environment); an id that a later build wrote is said as unavailable', async () => {
+    world.identities = diskOf({ version: 1, entries: { alpha: { environment: 'production' }, bravo: { environment: 'staging' }, charlie: { environment: 'preproduction' }, delta: { tags: ['production'] } } }).window();
+    mount(Home, four());
+    await settle();
+    expect(said()).toEqual([...LINES, undefined]);
+
+    cleanup();
+    mount(ConnectionsList, four());
+    await settle();
+    expect(said()).toEqual([...LINES, undefined]);
+    fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    const cards = within(screen.getByRole('list', { name: 'Connections' }));
+    expect(LINES.map((text) => cards.getByText(text))).toHaveLength(3);
+    expect(cards.queryAllByText(/Production|Staging|Unavailable/)).toHaveLength(3);
+  });
+
+  it('has a facet of the environment that lists the choices some connection has, in the order of the choices and with how many (an id of a later build is no choice), narrows by the values the route says and says them as a chip', async () => {
+    world.identities = diskOf({ version: 1, entries: { alpha: { environment: 'staging' }, bravo: { environment: 'production' }, charlie: { environment: 'preproduction' } } }).window();
+    const { setParams, moveTo } = mount(ConnectionsList, four());
+    await settle();
+    const facet = () => screen.getByRole('combobox', { name: 'Environment' });
+    expect(facet()).toHaveTextContent('All environments');
+    fireEvent.click(facet());
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['All environments', 'Production1 connection', 'Staging1 connection']);
+    fireEvent.click(screen.getByRole('option', { name: /^Staging/ }));
+    expect(setParams.mock.lastCall).toEqual([{ environment: 'staging' }]);
+    moveTo({ environment: 'staging' });
+    expect(names()).toEqual(['alpha']);
+    expect(screen.getByRole('button', { name: 'Remove Environment: staging' })).toBeInTheDocument();
+    expect(footer()).toHaveTextContent('1 of 4 connections');
   });
 });
 
@@ -2321,7 +2367,7 @@ describe('the quick view of a connection', () => {
 
   it('says what the landing knows of the connection in the mock\'s order, as its row says it: state and sentence, facts, what the person wrote, its ID and the first action of its row', async () => {
     holds('data', { version: 1, pins: ['north'] });
-    holds('identities', { version: 1, entries: { north: { tags: ['prod', 'payments'], note: 'Owned by the platform team.' } } });
+    holds('identities', { version: 1, entries: { north: { tags: ['prod', 'payments'], note: 'Owned by the platform team.', environment: 'staging' } } });
     holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }, { id: 'f2', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] });
     holds('recent', { version: 1, entries: [{ key: 'north', at: Date.UTC(2026, 10, 17, 2, 8, 30) }] });
     world.facts.north = { 'kubernetes.server.version': said('v1.35.0') };
@@ -2333,7 +2379,7 @@ describe('the quick view of a connection', () => {
       icon: 'server',
       meta: 'EKS · us-east-1',
       status: { label: 'Connected', role: 'healthy' },
-      rows: [{ label: 'Platform', value: 'EKS' }, { label: 'Kubernetes', value: 'v1.35.0' }, { label: 'Region', value: 'us-east-1' }, { label: 'Last opened', value: '2026-11-17 02:08 UTC' }, { label: 'Pinned', value: 'Yes' }, { label: 'Folders', value: 'Fleet, EKS (by rule)' }, { label: 'Tags', value: ['prod', 'payments'] }, { label: 'Note', value: 'Owned by the platform team.' }, { label: 'Connection ID', value: 'north', mono: true, copy: true }],
+      rows: [{ label: 'Platform', value: 'EKS' }, { label: 'Kubernetes', value: 'v1.35.0' }, { label: 'Region', value: 'us-east-1' }, { label: 'Environment', value: 'Staging' }, { label: 'Last opened', value: '2026-11-17 02:08 UTC' }, { label: 'Pinned', value: 'Yes' }, { label: 'Folders', value: 'Fleet, EKS (by rule)' }, { label: 'Tags', value: ['prod', 'payments'] }, { label: 'Note', value: 'Owned by the platform team.' }, { label: 'Connection ID', value: 'north', mono: true, copy: true }],
       primary: { label: 'Open', onSelect: expect.any(Function), busy: false },
       menu: { id: expect.any(String), key: 'north' },
       onClose: expect.any(Function),
@@ -2465,7 +2511,7 @@ describe('the columns of the table of all the connections', () => {
     expect(headers()).toEqual(DEFAULT);
     expect(picker()).toHaveTextContent('3 selected');
     fireEvent.click(picker());
-    expect(options()).toEqual([['Status', 'true'], ['Kubernetes', 'true'], ['Region', 'true'], ['Platform', 'false'], ['Pinned', 'false'], ['Tags', 'false'], ['Folders', 'false'], ['Last opened', 'false']]);
+    expect(options()).toEqual([['Status', 'true'], ['Kubernetes', 'true'], ['Region', 'true'], ['Platform', 'false'], ['Environment', 'false'], ['Pinned', 'false'], ['Tags', 'false'], ['Folders', 'false'], ['Last opened', 'false']]);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
 
     await toggle('Last opened', 'Platform', 'Region');
@@ -2481,17 +2527,18 @@ describe('the columns of the table of all the connections', () => {
     expect(headers()).toEqual(['Connection', 'Actions']);
   });
 
-  it('draws each column from what the row knows: the platform as the facts say it, the pin, the first tag and the count of the others (all of them in the tip and read by a screen reader), the folders the same way (by hand and by a rule) and when it was opened; what is none is the kit\'s dash, named for it', async () => {
+  it('draws each column from what the row knows: the platform as the facts say it, the environment the person chose (one that a later build wrote is unavailable), the pin, the first tag and the count of the others (all of them in the tip and read by a screen reader), the folders the same way (by hand and by a rule) and when it was opened; what is none is the kit\'s dash, named for it', async () => {
     world.data = diskOf({ version: 1, pins: ['alpha'] }).window();
-    world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['prod', 'payments', 'eu'] } } }).window();
+    world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['prod', 'payments', 'eu'], environment: 'production' }, bravo: { environment: 'preproduction' } } }).window();
     world.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['alpha'] }, { id: 'f2', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] }).window();
     world.recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: Date.now() - 3 * 86_400_000 - 1_000 }] }).window();
-    world.table = diskOf({ version: 1, columns: ['platform', 'pinned', 'tags', 'folders', 'opened'].map((id) => ({ id, hidden: false })) }).window();
+    world.table = diskOf({ version: 1, columns: ['platform', 'environment', 'pinned', 'tags', 'folders', 'opened'].map((id) => ({ id, hidden: false })) }).window();
     mount(ConnectionsList, three());
     await settle();
 
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Pinned', 'Tags', 'Folders', 'Last opened', 'Actions']);
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Environment', 'Pinned', 'Tags', 'Folders', 'Last opened', 'Actions']);
     expect(column('Platform').map((cell) => cell.textContent)).toEqual(['EKS', 'GKE', '—']);
+    expect(column('Environment').map((cell) => cell.textContent)).toEqual(['Production', 'Unavailable environment', '—']);
     expect(column('Pinned')[0]).toHaveTextContent('Pinned');
     expect(within(column('Pinned')[1]).getByRole('img', { name: 'Not pinned' })).toBeInTheDocument();
     const [tags, folders] = [column('Tags')[0], column('Folders')[0]];

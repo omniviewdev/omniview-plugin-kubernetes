@@ -49,11 +49,11 @@ describe('what the store holds', () => {
     expect(forget(['platform'])(next)).toBe(next);
   });
 
-  it('writes at most one entry for each column this build has, under 300 bytes when every one says `hidden: false`, the longest', () => {
+  it('writes at most one entry for each column this build has, under 320 bytes when every one says `hidden: false`, the longest', () => {
     const everyone = layoutOf(catalog, new Map(), 'name').offered.map((column) => column.id);
     const worst = everyone.reduce((current, id) => made(setHidden(id, false), current), EMPTY);
     expect(worst.stored).toHaveLength(everyone.length);
-    expect(bytesOf(documentOf(worst))).toBeLessThan(300);
+    expect(bytesOf(documentOf(worst))).toBeLessThan(320);
   });
 });
 

@@ -51,6 +51,7 @@ const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and
 const named = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
 const field = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Tags' });
 const note = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: /^Note/ });
+const environment = () => within(sheet()).getByRole<HTMLSelectElement>('combobox', { name: 'Environment' });
 const save = () => within(sheet()).getByRole('button', { name: 'Save' });
 const chips = () => within(sheet()).queryAllByRole('button', { name: /^Remove / }).map((button) => button.getAttribute('aria-label')?.replace('Remove ', ''));
 const type = (text: string) => {
@@ -80,6 +81,7 @@ describe('the sheet', () => {
     expect(note()).toHaveAccessibleDescription('Saved as plain text on this computer. Do not put passwords or tokens here.');
     expect(within(sheet()).getByRole('radio', { name: 'Red' })).toBeChecked();
     expect(within(sheet()).getAllByRole('radio')).toHaveLength(7);
+    expect([environment().value, Array.from(environment().options, (option) => option.textContent)]).toEqual(['', ['None', 'Production', 'Staging', 'Development', 'Testing']]);
     expect(save()).toHaveAttribute('aria-disabled', 'true');
     expect(save()).toHaveAccessibleDescription('Change a value before saving.');
     // The tags of another connection are not drawn.
@@ -142,12 +144,13 @@ describe('the sheet', () => {
     expect(save()).not.toHaveAttribute('aria-disabled');
     fireEvent.click(within(sheet()).getByRole('radio', { name: 'Cyan' }));
     type('typed-last');
+    fireEvent.change(environment(), { target: { value: 'staging' } });
     fireEvent.click(save());
     await vi.waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
     expect(disk.writes()).toBe(1);
-    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'typed-last'], note: 'A new note', color: 'cyan' }, south: { tags: ['eu'] } } });
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'typed-last'], note: 'A new note', color: 'cyan', environment: 'staging' }, south: { tags: ['eu'] } } });
   });
 
   it('writes only the field the person changed: when only the note changed, the tags and the color another window set meanwhile are kept, and the later save of a field wins that field', async () => {
@@ -173,6 +176,30 @@ describe('the sheet', () => {
       expect(onClose).toHaveBeenCalled();
     });
     expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments'], note: 'The payments cluster' }, south: { tags: ['eu'] } } });
+  });
+
+  it('lists an environment that a later build wrote as unavailable and says so, keeps it while anything else is saved, and None takes it away', async () => {
+    const later = { version: 1, entries: { north: { tags: ['prod'], environment: 'preproduction' } } };
+    const onClose = vi.fn<() => void>();
+    const { disk } = await open(later, onClose);
+    expect(environment()).toHaveValue('preproduction');
+    expect(within(sheet()).getByRole('option', { name: 'Unavailable environment' })).toBeDisabled();
+    expect(environment()).toHaveAccessibleDescription(/does not know/);
+    fireEvent.change(note(), { target: { value: 'a note' } });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'], environment: 'preproduction', note: 'a note' } } });
+
+    cleanup();
+    const { disk: second } = await open(later, onClose);
+    fireEvent.change(environment(), { target: { value: '' } });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(2);
+    });
+    expect(second.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'] } } });
   });
 
   it('says why a save did not come to be in an alert that stays, keeps the draft, goes when the person edits again, and saves on the next try; while it saves it is busy and does not close', async () => {
