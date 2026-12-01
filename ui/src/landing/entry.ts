@@ -9,8 +9,13 @@ export const LANDING_PAGE = 'landing';
 /** The id of the page of all the connections: the home page links to it, and the sidebar's navigator opens it with the state filter and the facets it is given (`place.ts`). */
 export const CONNECTIONS_PAGE = 'connections';
 
-/** Whether a page is one of the landing's: both are read in no connection, which is what says the sidebar for them is the navigator and not the tree of the resources of a connection. */
-export const isLandingPage = (page: string): boolean => page === LANDING_PAGE || page === CONNECTIONS_PAGE;
+/** The id of the page of one connection's settings, the route parameter that holds the connection's key (the word `connection` is the host's own, for the connection a page is read in, and a page read in none is never given it) and what the tab says: one title, as the host takes one for a page, so the page's own header names the connection. */
+export const CONNECTION_PAGE = 'connection-settings';
+export const CONNECTION_PARAM = 'id';
+export const CONNECTION_TITLE = 'Connection settings';
+
+/** Whether a page is one of the landing's: all three are read in no connection, which is what says the sidebar for them is the navigator and not the tree of the resources of a connection. */
+export const isLandingPage = (page: string): boolean => page === LANDING_PAGE || page === CONNECTIONS_PAGE || page === CONNECTION_PAGE;
 
 /** What the plugin is called on its home page and on the tab of it. */
 export const PLUGIN_TITLE = 'Kubernetes';

@@ -30,11 +30,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('the pages of a connection', () => {
-  it('each record that the connection was opened, when its page is on screen and the connection is connected; the two pages of the landing, which are read in no connection, have no data hook to record it', async () => {
+  it('each record that the connection was opened, when its page is on screen and the connection is connected; the three pages of the landing, which are read in no connection, have no data hook to record it', async () => {
     const pages = Object.entries(contributionV1.pages);
     const connectionPages = pages.filter(([, page]) => page.kind !== 'custom');
-    // The Overview, the list of each kind, the page of one object of each kind that has one and the Pod's: every page but the landing's two.
-    expect(connectionPages.length).toBe(pages.length - 2);
+    // The Overview, the list of each kind, the page of one object of each kind that has one and the Pod's: every page but the landing's three.
+    expect(connectionPages.length).toBe(pages.length - 3);
 
     for (const [id, page] of connectionPages) {
       const disk = diskOf();

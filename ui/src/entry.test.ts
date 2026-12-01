@@ -118,7 +118,7 @@ describe('the contribution', () => {
   });
 
   it('has the Overview page, the list page of each kind, the page of one Pod and the page of one object of each kind that has one: none of the last has a sidebar entry, because it needs an object, so the list\'s links reach it', () => {
-    expect(Object.keys(contributionV1.pages)).toEqual(['overview', ...LISTS, ...DETAILS, 'pod', 'landing', 'connections']);
+    expect(Object.keys(contributionV1.pages)).toEqual(['overview', ...LISTS, ...DETAILS, 'pod', 'landing', 'connections', 'connection-settings']);
     expect(contributionV1.pages.overview.kind).toBe('overview');
     for (const id of LISTS) {
       expect(contributionV1.pages[id as keyof typeof contributionV1.pages].kind, id).toBe('list');
@@ -131,19 +131,21 @@ describe('the contribution', () => {
 
   // What the host's admission asks of a landing (`admit.ts` in omniviewdev/omniview): it names a custom page of scope `plugin`, a page that is read in no connection. Such a page has no sidebar entry (the window draws no
   // sidebar for it), and the page a chosen connection opens is `home`, which stays the Overview.
-  it('declares its landing, the plugin\'s home page, and the page of all the connections beside it: both are custom pages read in no connection, with no sidebar entry, and a chosen connection still opens the Overview', () => {
+  it('declares its landing, the plugin\'s home page, and the page of all the connections and the settings of one beside it: all are custom pages read in no connection, with no sidebar entry, and a chosen connection still opens the Overview', () => {
     const { landing, home, pages } = contributionV1;
 
     expect(landing).toBe('landing');
     expect(pages.landing).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Kubernetes', icon: 'ship' });
     expect(pages.connections).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Connections', icon: 'server', layout: 'pane' });
-    for (const page of [pages.landing, pages.connections]) {
+    expect(pages['connection-settings']).toMatchObject({ kind: 'custom', scope: 'plugin', title: 'Connection settings', icon: 'sliders-horizontal' });
+    for (const page of [pages.landing, pages.connections, pages['connection-settings']]) {
       expect(isIconName(page.icon)).toBe(true);
       expect(typeof page.Body).toBe('function');
     }
     const entries = leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id);
     expect(entries).not.toContain('landing');
     expect(entries).not.toContain('connections');
+    expect(entries).not.toContain('connection-settings');
     expect(home).toBe('overview');
   });
 

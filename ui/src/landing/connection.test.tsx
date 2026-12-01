@@ -1,0 +1,229 @@
+import { LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
+import type * as runtime from '@omniviewdev/runtime/ui/v1';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../contract/v1';
+
+import { ConnectionSettings } from './connection';
+import { diskOf, settle, type Disk } from './organization/testing';
+import { connectionOf, hostOf, viewOf } from './testing';
+
+// The page of one connection's settings as the host mounts it: a component given its context, whose `connections` is the window's list and whose route names the connection by `id`. The host's saved data is a stand-in for each of the plugin's documents (`organization/testing.ts`),
+// and what the runtime reads of a cluster is a fake of one version.
+
+const world = vi.hoisted(() => ({ stores: {} as Record<string, runtime.PluginData | undefined> }));
+
+vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+  const actual = await importActual<typeof runtime>();
+  return {
+    ...actual,
+    get pluginData() {
+      return Object.keys(world.stores).length === 0 ? undefined : ({ key }: { key: string }) => world.stores[key];
+    },
+    useConnectionMetadata: ({ connectionID }: { connectionID?: string }) => ({
+      supported: true,
+      transportAvailable: true,
+      isLoading: false,
+      error: undefined,
+      snapshot: { connectionID, generation: 'g1', revision: '1', active: true, refreshing: false, entries: { 'kubernetes.server.version': { state: 'current', value: 'v1.31.4', observedAt: '2026-11-25T11:56:00Z' } } },
+      refresh: () => Promise.resolve(),
+    }),
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  world.stores = {};
+});
+
+const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}`, onOpen: vi.fn() };
+const LABELS = { 'kubeconfig.cluster': 'north-cluster', 'kubernetes.server': 'https://10.0.0.1:6443', 'kubeconfig.path': '/home/me/.kube/config', 'kubernetes.platform': 'eks' };
+const north = (state: Parameters<typeof connectionOf>[1] = 'connected', over: Partial<ConnectionV1> = {}) => connectionOf('north', state, { labels: LABELS, ...over });
+
+/** The page for the connection the route names, over a host that has `rename` when `renames` and gives the page the members it is told to. */
+function mount(view: ConnectionsViewV1, params: Record<string, string> = { id: 'north' }, members: Partial<CustomPageContextV1> = {}, renames = false) {
+  const host = hostOf(view, renames);
+  const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'connection-settings', connection: undefined, params }, connections: host.connections, setParams: vi.fn(), ...members };
+  render(
+    <LinkProvider handler={links}>
+      <MenuHost>
+        <ConnectionSettings context={context} />
+      </MenuHost>
+    </LinkProvider>,
+  );
+  return host;
+}
+
+/** The host holds the plugin's documents (`stored`, by key) for this window. */
+function holds(stored: Record<string, unknown> = {}): Record<string, Disk> {
+  const disks = Object.fromEntries(['organization.v1', 'folders.v1', 'identities.v1'].map((key) => [key, diskOf(stored[key])]));
+  world.stores = Object.fromEntries(Object.entries(disks).map(([key, disk]) => [key, disk.window()]));
+  return disks;
+}
+
+/** The facts of the page, by their labels. */
+const facts = () => Object.fromEntries([...document.querySelectorAll('dt')].map((term) => [term.textContent, term.nextElementSibling?.textContent]));
+const button = (name: string) => screen.getByRole('button', { name });
+const title = () => screen.getByRole('heading', { level: 1 });
+const GONE = 'This connection is no longer available';
+
+describe('the settings of one connection', () => {
+  it('is drawn for the connection its route names, with the host\'s name and word for it, what the kubeconfig states of it (what it does not state is left out) and what the cluster says; follows a name the host gives it, and logs nothing of any of it', () => {
+    const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
+    const host = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage: vi.fn() });
+    expect(title()).toHaveTextContent('Connection settings north');
+    expect(screen.getAllByText('Connected').length).toBeGreaterThan(0);
+    expect(facts()).toMatchObject({ 'Display name': 'north', Cluster: 'north-cluster', 'API server': 'https://10.0.0.1:6443', Kubeconfig: '/home/me/.kube/config', Kubernetes: 'v1.31.4' });
+    expect(facts()).not.toHaveProperty('User');
+    // The crumbs name the connection, and the first leads to the plugin's home.
+    expect(button('Kubernetes')).toBeInTheDocument();
+    expect(screen.getAllByText('north').length).toBeGreaterThan(1);
+
+    act(() => {
+      host.set(viewOf(north('connected', { name: 'North prod' }), connectionOf('south', 'disconnected')));
+    });
+    expect(title()).toHaveTextContent('Connection settings North prod');
+    expect(facts()['Display name']).toBe('North prod');
+    expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
+  });
+
+  it('says the connection is no longer available, with the way back to Connections and to the plugin\'s Settings, for a key the host does not list and for a route that names none: never a crash', () => {
+    const settings = { open: vi.fn() };
+    for (const params of [{ id: 'gone' }, {}]) {
+      mount(viewOf(north()), params, { settings });
+      expect(screen.getByText(GONE)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Back to Connections' })).toHaveAttribute('href', '#/kubernetes/connections');
+      fireEvent.click(button('Open Kubernetes settings'));
+      expect(facts()).toEqual({});
+      cleanup();
+    }
+    expect(settings.open).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes to that state when the connection leaves the host\'s list while the page is open, and is not told for a list that is not read yet or could not be read, which cannot say', () => {
+    const host = mount(viewOf(north()));
+    expect(facts()).toHaveProperty('Display name');
+    act(() => {
+      host.set(viewOf());
+    });
+    expect(screen.getByText(GONE)).toBeInTheDocument();
+
+    act(() => {
+      host.set({ loaded: false, failed: false, connections: [] });
+    });
+    expect(screen.getByText('Reading connections…')).toBeInTheDocument();
+    act(() => {
+      host.set({ loaded: true, failed: true, connections: [] });
+    });
+    fireEvent.click(button('Retry'));
+    expect(host.refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(GONE)).toBeNull();
+  });
+
+  it('starts a connection that is not connected from the header (Connect, Sign in, Retry, as the table says), and for one that is connected opens the cluster, checks it, disconnects it and removes it: the host\'s verb for THIS key each time', () => {
+    for (const [state, label] of [['disconnected', 'Connect'], ['unauthorized', 'Sign in'], ['unreachable', 'Retry']] as const) {
+      const { connect } = mount(viewOf(north(state)));
+      expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+      fireEvent.click(button(label));
+      expect(connect).toHaveBeenCalledWith('north');
+      cleanup();
+    }
+
+    const { open, check, disconnect, remove } = mount(viewOf(north()));
+    fireEvent.click(button('Open cluster'));
+    fireEvent.click(button('Check connection'));
+    fireEvent.click(button('Disconnect'));
+    fireEvent.click(button('More actions for Connection settings'), { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove connection…' }));
+    for (const verb of [open, check, disconnect, remove]) {
+      expect(verb).toHaveBeenCalledTimes(1);
+      expect(verb.mock.calls[0]?.[0]).toBe('north');
+    }
+  });
+
+  it('offers the plugin\'s Settings beside the verbs for a certificate that is not trusted, where the mock sends the person, and for no other state', () => {
+    const settings = { open: vi.fn() };
+    mount(viewOf(north('unreachable')), { id: 'north' }, { settings });
+    expect(screen.queryByRole('button', { name: 'Kubernetes settings' })).toBeNull();
+    cleanup();
+    mount(viewOf(north('certificate')), { id: 'north' }, { settings });
+    fireEvent.click(button('Kubernetes settings'));
+    expect(settings.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('pins and unpins through the switch with the change the menu makes, which the host keeps; and where what is saved cannot be read the switch says so and changes nothing', async () => {
+    const { 'organization.v1': disk } = holds();
+    mount(viewOf(north()));
+    await settle();
+    const pinned = () => screen.getByRole('switch', { name: 'Pinned' });
+    fireEvent.click(pinned());
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, pins: ['north'] });
+    expect(pinned()).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(pinned());
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, pins: [] });
+
+    cleanup();
+    const later = holds({ 'organization.v1': { version: 2, pins: [] } })['organization.v1'];
+    mount(viewOf(north()));
+    await settle();
+    fireEvent.click(pinned());
+    await settle();
+    expect(pinned()).toHaveAttribute('aria-disabled', 'true');
+    expect(later.writes()).toBe(0);
+  });
+
+  it('puts the connection in a folder by hand and takes it out, as the menu\'s Folders do; a folder whose rule puts it in is checked and read-only, with the rule that does', async () => {
+    const rule = { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] };
+    const { 'folders.v1': disk } = holds({ 'folders.v1': { version: 1, folders: [{ id: 'f1', name: 'Platform team', members: [] }, { id: 'f2', name: 'EKS clusters', members: [], rules: rule }] } });
+    mount(viewOf(north()));
+    await settle();
+    expect(screen.getByRole('button', { name: /^Folders/ })).toHaveTextContent('1 of 2');
+    const ruled = screen.getByRole('checkbox', { name: 'EKS clusters' });
+    expect(ruled).toBeChecked();
+    expect(ruled).toHaveAttribute('aria-disabled', 'true');
+    expect(ruled).toHaveAccessibleDescription(/Added by a rule: Platform equals EKS\./);
+    fireEvent.click(ruled);
+    await settle();
+    expect(disk.writes()).toBe(0);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Platform team' }));
+    await settle();
+    expect(disk.stored()).toMatchObject({ folders: [{ id: 'f1', members: ['north'] }, { id: 'f2', members: [] }] });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Platform team' }));
+    await settle();
+    expect(disk.stored()).toMatchObject({ folders: [{ id: 'f1', members: [] }, { id: 'f2', members: [] }] });
+  });
+
+  it('edits the name and tags in the menu\'s own sheet, and what it saves is what the page shows: the tag in its row, and the name sent to the host\'s `rename`', async () => {
+    const { 'identities.v1': disk } = holds();
+    const host = mount(viewOf(north()), { id: 'north' }, {}, true);
+    await settle();
+    fireEvent.click(button('Edit…'));
+    await settle();
+    const sheet = screen.getByRole('dialog', { name: 'Name and tags' });
+    const tags = within(sheet).getByRole('textbox', { name: 'Tags' });
+    fireEvent.change(tags, { target: { value: 'prod' } });
+    fireEvent.keyDown(tags, { key: 'Enter' });
+    fireEvent.change(within(sheet).getByRole('textbox', { name: 'Display name' }), { target: { value: 'North prod' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
+    await settle();
+    expect(host.rename).toHaveBeenCalledExactlyOnceWith('north', 'North prod');
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'] } } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('prod')).toBeInTheDocument();
+  });
+
+  it('draws only the controls the host can back: no Organization card where it keeps no saved data and cannot rename, and the name and tags alone where it can only rename', () => {
+    mount(viewOf(north()));
+    expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
+    cleanup();
+    mount(viewOf(north()), { id: 'north' }, {}, true);
+    expect(screen.getByRole('heading', { name: 'Organization' })).toBeInTheDocument();
+    expect(button('Edit…')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Folders/ })).toBeNull();
+  });
+});

@@ -392,7 +392,7 @@ describe('the menu of a connection', () => {
     const north = menuOf('north');
     // The group of what opens the connection ends with it, and what other plugins add is last, behind a separator.
     const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
-    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
+    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', 'Connection settings', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
     open.mockResolvedValueOnce({ ok: false, reason: sentence });
     fireEvent.click(north.byName('Open in new window'));
     await act(async () => {
@@ -410,6 +410,18 @@ describe('the menu of a connection', () => {
     cleanup();
     mount(Home, view, {}, { settings: { open: vi.fn() }, extensions: { menu } });
     expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+  });
+
+  it('opens the connection\'s settings with its key, as a link would and not in a new tab, from Connection settings on the home page and on the page of all the connections alike, where the host gives the page `openPage`; the item is there for a connection the host is busy with', () => {
+    const openPage = vi.fn();
+    for (const Body of [Home, ConnectionsList]) {
+      mount(Body, ready(connection('north', 'connected'), connection('busy', 'connected', { busy: 'checking' })), {}, { openPage });
+      expect(menuOf('busy').byName('Connection settings')).not.toHaveAttribute('aria-disabled');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      fireEvent.click(menuOf('north').byName('Connection settings'));
+      cleanup();
+    }
+    expect(openPage.mock.calls).toEqual(Array.from({ length: 2 }, () => [{ page: 'connection-settings', params: { id: 'north' } }]));
   });
 });
 

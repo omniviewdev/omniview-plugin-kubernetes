@@ -63,6 +63,10 @@ export const itemsOf = (rules: unknown): readonly unknown[] | undefined => (rule
 /** An item as the one rule it is: two items of the same JSON are one rule, which is what a change adds or takes out. */
 export const keyOf = (item: unknown): string => JSON.stringify(item);
 
+/** The rules of a folder as one sentence of why a connection is in it, in the sheet's words (`Platform equals EKS and Name contains prod`: every item holds): the items this build cannot read are left out. */
+export const said = (items: readonly unknown[] | undefined): string =>
+  (items ?? []).flatMap((item) => { const rule = ruleOf(item); return rule === undefined ? [] : [`${FIELDS[rule.field].label} ${OPS[rule.op].label.toLowerCase()} ${rule.value}`]; }).join(' and ');
+
 const fold = (text: string): string => text.normalize('NFC').toLowerCase();
 
 /** Whether an item holds of a connection, case and the spelling of an accent aside. A positive operator wants one of its values to say it (its tags are many), a negative one wants none to. Not known (`undefined`) when the fact is not, for every operator: "does not equal" and "does not contain" prove nothing of a connection whose fact is missing. */
