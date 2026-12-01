@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -149,19 +150,6 @@ func awaitSeen(t *testing.T, seen <-chan string) string {
 	}
 }
 
-func (f *scopeWatchFixture) relabel(name string) {
-	f.api.mu.Lock()
-	defer f.api.mu.Unlock()
-	for _, object := range f.api.collection(namespacesKind).objects {
-		if object.GetName() == name {
-			object.SetLabels(map[string]string{"team": "a"})
-			f.api.broadcast(namespacesKind, "MODIFIED", object)
-			return
-		}
-	}
-	f.t.Fatalf("no namespace %s", name)
-}
-
 func TestScopeValuesWatchIsAdvertised(t *testing.T) {
 	f := newScopeWatchFixture(t)
 	features, err := f.provider.Features(context.Background())
@@ -211,25 +199,28 @@ func TestScopeValuesWatchDoesNotSignalForEachNamespaceItStartsWith(t *testing.T)
 	}
 }
 
-// The set of names does not change when a namespace does: its labels are not what the picker lists.
-func TestScopeValuesWatchDoesNotSignalForANamespaceThatChanges(t *testing.T) {
-	f := newScopeWatchFixture(t, "default", "team-a")
-	_, seen := f.seeing()
-	for range 2 {
-		awaitSeen(t, seen)
-	}
-	w := f.watch("namespace")
-	w.signal(t)
-
-	f.relabel("team-a")
-	f.api.add(namespacesKind, namespacesKind.object("", "team-b")) // events reach a handler in order: after this one, the update has been told of if it ever is
-	w.signal(t)
-	for awaitSeen(t, seen) != "team-b" {
-	}
-	select {
-	case <-w.signals:
-		t.Fatal("the update of a namespace was signalled")
-	default:
+// Only a namespace that appears or goes changes the set of names; the ones the source holds when the handler joins are told of as initial, and the signal after the sync stands for them.
+// An update never changes the set (the labels of a namespace are not what the picker lists). The mapping is tested on the handler itself, so that no event is waited for.
+func TestScopeValuesWatchHandlerSignalsOnlyForANamespaceThatAppearsOrGoes(t *testing.T) {
+	namespace := namespacesKind.object("", "team-a")
+	for _, tc := range []struct {
+		name  string
+		event func(cache.ResourceEventHandler)
+		want  int
+	}{
+		{"initial add", func(h cache.ResourceEventHandler) { h.OnAdd(namespace, true) }, 0},
+		{"add", func(h cache.ResourceEventHandler) { h.OnAdd(namespace, false) }, 1},
+		{"update", func(h cache.ResourceEventHandler) { h.OnUpdate(namespace, namespace) }, 0},
+		{"delete", func(h cache.ResourceEventHandler) { h.OnDelete(namespace) }, 1},
+		{"delete the watch missed", func(h cache.ResourceEventHandler) {
+			h.OnDelete(cache.DeletedFinalStateUnknown{Key: "team-a", Obj: namespace})
+		}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signals := 0
+			tc.event(scopeValuesHandler(func() { signals++ }))
+			assert.Equal(t, tc.want, signals)
+		})
 	}
 }
 
@@ -245,6 +236,16 @@ func TestScopeValuesWatchCancelReturnsTheContextErrorAndReleasesItsWatch(t *test
 	// nobody holds the source now: the next to ask opens a native list again
 	f.seeing()
 	assert.Equal(t, 2, f.watches())
+}
+
+// A stop of the connection cancels the lease of the watch before it shuts the informers down: the watch ends cancelled, and releases its source.
+func TestScopeValuesWatchEndsCancelledWhenTheConnectionStops(t *testing.T) {
+	f := newScopeWatchFixture(t, "default")
+	w := f.watch("namespace")
+	w.signal(t)
+	_, err := f.provider.Controller.StopConnection(context.Background(), scopeWatchRoute.Connection)
+	require.NoError(t, err)
+	require.ErrorIs(t, w.end(t), context.Canceled)
 }
 
 func TestScopeValuesWatchEndsWhenTheClientsInformersAreShutDown(t *testing.T) {
@@ -290,4 +291,51 @@ func TestScopeValuesWatchOfAClusterThatRefusesTheListEndsWithTheErrorOfScopeValu
 		t.Fatal("a watch that could not list signalled")
 	default:
 	}
+	assert.Len(t, f.api.lists("namespaces"), 1, "the one list is the probe")
+	assert.Zero(t, f.watches(), "a cluster that refuses the list is not given an informer to retry it")
 }
+
+// The cluster that cannot be reached by the health probe ends the watch, so that the informer it shares is released and a reset can stop it; the host opens the watch again.
+func TestScopeValuesWatchEndsWhenTheConnectionIsUnhealthy(t *testing.T) {
+	f := newScopeWatchFixture(t, "default")
+	unhealthy := make(chan struct{})
+	subscribed := make(chan cache.SharedIndexInformer, 1)
+	released := make(chan struct{})
+	acquireScopeHealth = func(_ context.Context, client *clients.ClientSet, informer interface{ LastSyncResourceVersion() string }) (<-chan struct{}, func(), error) {
+		require.Same(t, f.client, client)
+		subscribed <- informer.(cache.SharedIndexInformer)
+		return unhealthy, func() { close(released) }, nil
+	}
+	t.Cleanup(func() { acquireScopeHealth = resourcers.AcquireInformerHealth })
+
+	w := f.watch("namespace")
+	w.signal(t)
+	informer := <-subscribed
+	require.True(t, informer.HasSynced(), "the watch observes the informer it holds")
+	close(unhealthy)
+	err := w.end(t)
+	require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(err))
+	select {
+	case <-released:
+	default:
+		t.Fatal("the watch ended without releasing its subscription to the health monitor")
+	}
+	f.seeing()
+	assert.Equal(t, 2, f.watches(), "the watch released its source")
+}
+
+func TestScopeValuesWatchEndsWhenTheCacheDoesNotSync(t *testing.T) {
+	f := newScopeWatchFixture(t, "default")
+	f.api.withholdSync = true
+	scopeWatchSyncTimeout = time.Millisecond
+	t.Cleanup(func() { scopeWatchSyncTimeout = 30 * time.Second })
+	w := f.watch("namespace")
+	require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(w.end(t)))
+	select {
+	case <-w.signals:
+		t.Fatal("a watch that did not sync signalled")
+	default:
+	}
+}
+
+var _ resourcev2.ScopeValuesWatcher = (*kubernetesProvider)(nil)

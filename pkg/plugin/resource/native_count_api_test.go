@@ -130,6 +130,8 @@ type countAPI struct {
 	remainingUnderSelector int64
 	// forbidden holds the resources (by `group/version/resource`) every List of which is refused with 403, as RBAC does for a user who may not list them.
 	forbidden map[string]bool
+	// withholdSync answers a WATCH with its headers and nothing more: no initial events and no bookmark that ends them, so an informer on it never syncs.
+	withholdSync bool
 	// gate is called with a List before it is answered, outside the lock; it may block, and returns when the client has gone.
 	gate func(context.Context, countRequest)
 
@@ -260,6 +262,16 @@ func (api *countAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	request := countRequest{Method: r.Method, Path: r.URL.Path, Query: query, Accept: r.Header.Get("Accept"), Resource: groupVersion + "/" + resource, Namespace: namespace, Watch: query.Get("watch") == "true"}
 	if request.Watch {
+		api.mu.Lock()
+		forbidden := api.forbidden[request.Resource]
+		api.mu.Unlock()
+		if forbidden {
+			api.mu.Lock()
+			api.requests = append(api.requests, request)
+			api.mu.Unlock()
+			api.refuse(w, resource)
+			return
+		}
 		api.watch(w, r, request)
 		return
 	}
@@ -288,12 +300,7 @@ func (api *countAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if forbidden {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		_ = json.NewEncoder(w).Encode(metav1.Status{
-			TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusFailure, Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden,
-			Message: fmt.Sprintf("%s is forbidden: User \"limited\" cannot list resource \"%s\" in API group \"\" at the cluster scope", resource, resource),
-		})
+		api.refuse(w, resource)
 		return
 	}
 	api.mu.Lock()
@@ -308,6 +315,16 @@ func (api *countAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	assert.NoError(api.t, json.NewEncoder(w).Encode(list))
+}
+
+// refuse answers a request as RBAC does for a user who may not list the resource.
+func (api *countAPI) refuse(w http.ResponseWriter, resource string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(metav1.Status{
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusFailure, Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden,
+		Message: fmt.Sprintf("%s is forbidden: User \"limited\" cannot list resource \"%s\" in API group \"\" at the cluster scope", resource, resource),
+	})
 }
 
 func countKey(object *unstructured.Unstructured) string {
@@ -393,7 +410,8 @@ func (api *countAPI) watch(w http.ResponseWriter, r *http.Request, request count
 	watcher := &countWatcher{resource: request.Resource, events: make(chan countEvent, 64)}
 	api.watchers[watcher] = struct{}{}
 	var initial []*unstructured.Unstructured
-	if request.Query.Get("sendInitialEvents") == "true" {
+	sendInitial := request.Query.Get("sendInitialEvents") == "true" && !api.withholdSync
+	if sendInitial {
 		for _, object := range collection.objects {
 			if request.Namespace == "" || object.GetNamespace() == request.Namespace {
 				initial = append(initial, object.DeepCopy())
@@ -416,7 +434,7 @@ func (api *countAPI) watch(w http.ResponseWriter, r *http.Request, request count
 			return
 		}
 	}
-	if request.Query.Get("sendInitialEvents") == "true" {
+	if sendInitial {
 		end := &unstructured.Unstructured{Object: map[string]any{"apiVersion": collection.kind.apiVersion(), "kind": collection.kind.kind, "metadata": map[string]any{
 			"resourceVersion": revision, "annotations": map[string]any{"k8s.io/initial-events-end": "true"},
 		}}}
