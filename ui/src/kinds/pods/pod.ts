@@ -40,7 +40,7 @@ export type ContainerStatus = {
 
 export type PodObject = {
   readonly metadata?: ObjectMeta;
-  readonly controlledBy?: string;
+  readonly controller?: { readonly kind: string; readonly name: string };
   readonly spec?: {
     readonly nodeName?: string;
     readonly containers?: ReadonlyArray<{ readonly name?: string }>;
@@ -96,13 +96,13 @@ function containerStatus(source: Json): ContainerStatus {
   };
 }
 
-function podController(metadata: unknown): string | undefined {
+function podController(metadata: unknown): PodObject['controller'] {
   const owner = isObject(metadata)
     ? objects(metadata.ownerReferences)?.find(({ controller }) => controller === true)
     : undefined;
   const kind = text(owner?.kind);
   const name = text(owner?.name);
-  return kind && name ? `${kind}/${name}` : undefined;
+  return kind && name ? { kind, name } : undefined;
 }
 
 /** What the list reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
@@ -114,7 +114,7 @@ function toPod(value: unknown): PodObject {
   const { metadata, spec, status } = value;
   return {
     metadata: metadataOf(metadata),
-    controlledBy: podController(metadata),
+    controller: podController(metadata),
     spec: isObject(spec)
       ? {
           nodeName: text(spec.nodeName),

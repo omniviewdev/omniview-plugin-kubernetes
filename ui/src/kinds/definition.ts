@@ -1,11 +1,12 @@
-import type { ChipTone, IconName, KindTileTone } from '@omniviewdev/kit';
+import type { ChipTone, IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { ReactNode } from 'react';
 
 import type { MenuOutlet } from '../contract/page';
-import type { DetailView } from '../contract/v1';
+import type { DetailView, PanelHostV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 
-import type { KindOverview } from './detail/overview';
+import type { KindOverview, ObjectRef } from './detail/overview';
 import type { StateRole } from './status';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
@@ -39,6 +40,8 @@ export type Cell =
     }
   /** The time since a start, still running: `text` is the span at the moment of reading and the page's age clock keeps it current (a Job that has not finished). */
   | { readonly kind: 'elapsed'; readonly since: number; readonly text: string }
+  /** A reference to another object: a link to its page when the plugin has one for its kind, plain text when it has none. `tip` is the whole text when it is cut. */
+  | { readonly kind: 'ref'; readonly ref: ObjectRef; readonly text: string; readonly tip?: string }
   | { readonly kind: 'none'; readonly reason: string };
 
 /** What every row of every kind holds: the identity the list shows and keys rows by. */
@@ -172,8 +175,7 @@ export type KindCommand = { readonly id: string; readonly label: string };
 
 /**
  * The commands of an object's header in the one order the design allows and the mock's order for the kind (MOCK k8s-resource.js `LAYOUT`; K59): the primary one, at most two secondaries, the danger one,
- * then the items of the overflow menu. A kind's page offers them all as the kit's pattern for a command that cannot be used yet (a reason, no action): none has a backend behind it from the new UI, and
- * the status file of the step says what each needs.
+ * then the items of the overflow menu. A kind's page offers them as the kit's pattern for a command that cannot be used yet (a reason, no action), except those the kind has `KindActions` for.
  */
 export type KindCommands = {
   readonly primary?: KindCommand;
@@ -181,6 +183,15 @@ export type KindCommands = {
   readonly danger?: KindCommand;
   readonly menu?: readonly KindCommand[];
 };
+
+/** What the commands that have a backend do, by command id: what runs, or why it cannot. */
+export type KindActions = Readonly<Record<string, { readonly onSelect: () => void; readonly disabledReason?: string | undefined }>>;
+
+/** What a kind's hook of real commands answers: the actions, the dialog they ask in (drawn inside the Details card: the page has no place of its own for one) and the operation a failed one leaves. */
+export type KindPageActions = { readonly actions: KindActions; readonly dialog?: ReactNode; readonly operation?: PageOperation };
+
+/** What the page tells that hook: the page's id, the object's name, the window's panel, and the object's record only while it is the verified, current one of this page. */
+export type KindActionsInput = { readonly page: string; readonly name: string; readonly panel: PanelHostV1 | undefined; readonly record: HostRecord | undefined };
 
 /**
  * What a kind says of its page of one object, as data (the mock's `overview(record)` and `LAYOUT`): the page's id, the route parameters that name an object, and the overview of the record of one.
@@ -194,6 +205,8 @@ export type KindDetail = {
   readonly overview?: (record: HostRecord) => KindOverview;
   /** The commands of the header, as the mock lays them out for the kind. A function of the record, because some labels follow the object's state: Pause rollout or Resume rollout, Cordon or Uncordon. */
   readonly commands?: (record: HostRecord) => KindCommands;
+  /** The hook of the commands that do something, which the page calls on every render: the same hook for the life of the page. */
+  readonly useActions?: (input: KindActionsInput) => KindPageActions;
   /**
    * Optional owner outlets on the detail page, built only after verifying the current namespaced object: its place on the object (the scope key), the strip of its tabs and the menu of its header. `capabilities` is what the object's cluster serves when that is
    * known (`extensions/capabilities.ts`: undefined is not known, and the facts leave it out).

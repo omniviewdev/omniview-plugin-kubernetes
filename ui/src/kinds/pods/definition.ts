@@ -4,7 +4,7 @@ import { useRowCapabilities } from '../../extensions/capabilities';
 import { podMenu } from '../../extensions/pod';
 import { rowMenu } from '../../extensions/row';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
-import { ageCell, countCell, none, ratioCell, statusCell, textCell } from '../display';
+import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 
@@ -116,7 +116,12 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     {
       id: 'controlledBy',
       sortValue: (row) => row.controlledBy,
-      display: ({ controlledBy }) => textCell(controlledBy, 'The Pod has no controlling owner.'),
+      display: ({ controller, controlledBy, namespace }) =>
+        refCell(
+          controller && { ...controller, namespace },
+          controlledBy,
+          'The Pod has no controlling owner.',
+        ),
     },
     {
       id: 'qos',

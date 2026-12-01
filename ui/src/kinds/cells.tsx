@@ -6,6 +6,7 @@ import {
   Status,
   compactAge,
   useAge,
+  type LinkTarget,
 } from '@omniviewdev/kit';
 import { useState } from 'react';
 
@@ -17,9 +18,10 @@ import {
   type KindField,
   type KindRow,
 } from './definition';
+import type { ObjectRef } from './detail/overview';
 import { spanSince } from './fields';
 
-// What a row draws in its cells, from the closed vocabulary of cells a kind's definition answers (`text`, `status`, `age`, `elapsed`, `none`) and kit atoms. The definition decides what a
+// What a row draws in its cells, from the closed vocabulary of cells a kind's definition answers (`text`, `status`, `age`, `elapsed`, `ref`, `none`) and kit atoms. The definition decides what a
 // field says; this file decides how it is drawn, for every kind alike. It imports the kit and the definition's types only.
 
 /**
@@ -52,7 +54,13 @@ export function IdentityCell<TRow extends KindRow>({
 }
 
 /** A cell that does not read the clock. A cell that keeps time and comes here is drawn as the definition words it, still. */
-function Plain({ cell }: { readonly cell: Cell }) {
+function Plain({
+  cell,
+  resolve,
+}: {
+  readonly cell: Cell;
+  readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
+}) {
   switch (cell.kind) {
     case 'text':
       return (
@@ -63,6 +71,16 @@ function Plain({ cell }: { readonly cell: Cell }) {
           {cell.text}
         </span>
       );
+    case 'ref': {
+      // `data-ov-clip` is what makes the kit's link shrink to the text and stop at the cell's edge (the link's own rule), so the link is the text and not the whole cell.
+      const text = (
+        <span className={styles.text} data-ov-clip="" data-ov-tip={cell.tip ?? cell.text}>
+          {cell.text}
+        </span>
+      );
+      const target = resolve(cell.ref);
+      return target === undefined ? text : <Link to={target}>{text}</Link>;
+    }
     case 'status':
       // Work that waits to start is drawn with the clock, work under way with the loader (design 13 SR1; plan E8).
       return cell.role === 'progress' ? (
@@ -113,9 +131,11 @@ function ElapsedCell({ since }: { readonly since: number }) {
 export function FieldCell<TRow extends KindRow>({
   field,
   row,
+  resolve,
 }: {
   readonly field: KindField<TRow>;
   readonly row: TRow;
+  readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
 }) {
   const cell = field.display(row, 0);
   switch (cell.kind) {
@@ -124,6 +144,6 @@ export function FieldCell<TRow extends KindRow>({
     case 'elapsed':
       return <ElapsedCell since={cell.since} />;
     default:
-      return <Plain cell={cell} />;
+      return <Plain cell={cell} resolve={resolve} />;
   }
 }

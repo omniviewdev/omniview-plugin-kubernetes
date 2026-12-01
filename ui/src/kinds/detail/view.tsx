@@ -1,7 +1,7 @@
 import type { DataTableColumn, KeyValueRow, LinkTarget, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
 
 import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
-import type { KindCommands } from '../definition';
+import type { KindCommands, KindPageActions } from '../definition';
 import type { KindStatus } from '../status';
 
 import { DetailValueView, Run, Since, StateCell } from './cells';
@@ -52,28 +52,26 @@ function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
   return models.map((model) => ({ key: model.key, value: model.protected ? MASK : model.value }));
 }
 
-export type DetailViewInputs = {
+export type DetailViewInputs = Partial<KindPageActions> & {
   /** The Kind as the API spells it (`Deployment`): the first fact of the identity line. */
   readonly kind: string;
   /** The object's namespace, from its route; undefined for a kind that lives in no namespace. */
   readonly namespace: string | undefined;
   /** The object's age, as the clock keeps it (`6d`): the page's hook reads it, so the header stays current. Empty when the object has no creation time. */
   readonly age: string;
-  /** The header's commands, as the kind lays them out; every one of them is unavailable. */
+  /** The header's commands, as the kind lays them out; each one without an action (`actions`) is unavailable. */
   readonly commands: KindCommands | undefined;
   /** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
 };
 
 /** The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card first, the kind's tables, the Conditions; the aside after). */
-function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']): readonly DetailSection[] {
-  const rows: readonly KeyValueRow[] = overview.details.map((fact) => ({
-    id: fact.id,
-    label: fact.label,
-    value: <DetailValueView value={fact.value} label={fact.label} resolve={resolve} />,
-    mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined,
-    wide: fact.wide,
-  }));
+function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve'], dialog: DetailViewInputs['dialog']): readonly DetailSection[] {
+  const rows: readonly KeyValueRow[] = overview.details.map((fact, index) => {
+    const value = <DetailValueView value={fact.value} label={fact.label} resolve={resolve} />;
+    // The page has no place of its own for a dialog: the first row of the Details card holds it, and in the top layer it takes no room.
+    return { id: fact.id, label: fact.label, value: index === 0 && dialog !== undefined ? <>{value}{dialog}</> : value, mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined, wide: fact.wide };
+  });
   const sections: ReadonlyArray<DetailSection | undefined> = [
     rows.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows },
     overview.conditions.length === 0
@@ -89,12 +87,13 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
   return sections.filter((section): section is DetailSection => section !== undefined);
 }
 
-/** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it and of the commands the kind lays out. */
-export function detailView(overview: KindOverview, { kind, namespace, age, commands, resolve }: DetailViewInputs): DetailView {
+/** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them. */
+export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, dialog, operation, resolve }: DetailViewInputs): DetailView {
   return {
     state: stateOf(overview.state),
     facts: factsOf(kind, namespace, age),
-    commands: unavailableCommands(commands),
-    tabs: { overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview, resolve) } },
+    commands: unavailableCommands(commands, actions),
+    operation,
+    tabs: { overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview, resolve, dialog) } },
   };
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../contract/v1';
 import { podFacts } from '../extensions/pod';
+import { detailTarget } from '../kinds';
 import { listDefinition } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
@@ -531,7 +532,7 @@ describe('usePodPage: the three Pod points', () => {
     });
     // The Overview card is given the very facts of the tab and of the header menu: the same Pod, said the same.
     expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: facts }] });
-    expect(listDefinition(podDefinition).rowDetail?.(podDefinition.model.row(record))?.key).toBe(shown?.extensionScopeKey);
+    expect(listDefinition(podDefinition, detailTarget).rowDetail?.(podDefinition.model.row(record))?.key).toBe(shown?.extensionScopeKey);
   });
 
   it('tells the contributors what the connection serves once that is known, and nothing before', () => {

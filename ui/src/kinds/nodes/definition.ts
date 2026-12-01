@@ -4,6 +4,7 @@ import { versionText } from '../fields';
 
 import { nodeCommands, nodeOverview } from './detail';
 import { nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
+import { useNodeShell } from './shell';
 
 // Nodes are cluster-scoped. The list includes the kubelet version and the internal IP reported by each Node.
 
@@ -94,6 +95,6 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Node has no creation time.'),
     },
   ],
-  // The page of one Node (`./detail.ts`), drawn by the generic detail page. It lives in no namespace: its route is its name.
-  detail: { page: 'node', identity: ['name'], overview: nodeOverview, commands: nodeCommands },
+  // The page of one Node (`./detail.ts`), drawn by the generic detail page. It lives in no namespace: its route is its name. Its Node shell is the one command with an action (`./shell.tsx`).
+  detail: { page: 'node', identity: ['name'], overview: nodeOverview, commands: nodeCommands, useActions: useNodeShell },
 };

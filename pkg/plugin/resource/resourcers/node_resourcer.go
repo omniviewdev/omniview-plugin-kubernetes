@@ -20,7 +20,6 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
-	"k8s.io/client-go/kubernetes"
 )
 
 // NodeResourcer wraps KubernetesResourcerBase for CRUD and adds node-specific
@@ -701,18 +700,6 @@ func (n *NodeResourcer) executeGetConditions(
 		"data": map[string]interface{}{
 			"conditions": conditions,
 		},
-	})
-}
-
-// WaitForPodRunning polls until the pod is in Running phase or timeout.
-// Used by the node shell handler for debug pod readiness.
-func WaitForPodRunning(ctx context.Context, client kubernetes.Interface, namespace, name string, timeout time.Duration) error {
-	return wait.PollUntilContextTimeout(ctx, 2*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		pod, err := client.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, nil
-		}
-		return pod.Status.Phase == corev1.PodRunning, nil
 	})
 }
 
