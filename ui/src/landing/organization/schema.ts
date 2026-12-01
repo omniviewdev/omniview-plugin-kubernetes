@@ -163,6 +163,14 @@ export const pin =
     return writable(key) ? make(current.carried, [...current.items, key]) : REFUSED.key;
   };
 
+/** Pins these connections after the ones pinned, in this order and in one write; one pinned already stays where it is. All of them pinned: nothing to change. A key a writer may not write is a sentence. */
+export const pinAll =
+  (keys: readonly string[]): Operation =>
+  (current) => {
+    const fresh = [...new Set(keys)].filter((key) => !current.pins.includes(key));
+    return fresh.length === 0 ? current : fresh.every(writable) ? make(current.carried, [...current.items, ...fresh]) : REFUSED.key;
+  };
+
 /** Unpins a connection: every copy of its key, and nothing else. Not pinned: nothing to change. */
 export const unpin =
   (key: string): Operation =>
@@ -178,7 +186,7 @@ export const collapseConnections =
   };
 
 /** Every operation, by name. `schema.test.ts` makes each one over a document that has members and items this build does not know and holds it to returning them as they were: an operation added later is added here, and so to that test. */
-export const operations = { pin, unpin, collapseConnections } as const;
+export const operations = { pin, pinAll, unpin, collapseConnections } as const;
 
 /**
  * Whether a write may be made: the limits bind the WRITER. A write that makes a count or the size pass its limit, and makes it larger than it was, is refused with its sentence. One that leaves each no larger than it was is always
