@@ -462,9 +462,6 @@ describe('useSidebarNodes: on a page of the landing', () => {
   it('makes the rows once for the connections and what the person did, not at each state of the page', async () => {
     const host = hostOf(viewOf(...MIX));
     const { rerender } = mount(context([], undefined, 'kubernetes', 'connections', {}, host.connections));
-    await act(async () => {
-      await Promise.resolve();
-    });
     vi.mocked(model.rowsOf).mockClear();
     rerender(context([], undefined, 'kubernetes', 'connections', { state: 'connected' }, host.connections));
     expect(model.rowsOf).not.toHaveBeenCalled();

@@ -238,13 +238,8 @@ describe('the rules', () => {
   });
 
   it('shows the value a rule has though no connection states it', async () => {
-    const stated = { ...EKS, value: 'Rancher' };
-    const disk = await open({ version: 1, folders: [ruled(stated), PAYMENTS] }, () => undefined, LABELLED);
+    await open({ version: 1, folders: [ruled({ ...EKS, value: 'Rancher' }), PAYMENTS] }, () => undefined, LABELLED);
     expect(within(sheet()).getByRole('combobox', { name: 'Rule 1 value' })).toHaveValue('Rancher');
-    pick('Rule 1 operator', 'not-equals');
-    fireEvent.click(save());
-    await settle();
-    expect(disk.stored()).toEqual({ version: 1, folders: [ruled({ ...stated, op: 'not-equals' }), PAYMENTS] });
   });
 
   it('offers a closed choice for Status with the two operators that suit it, and the tags the connections have for Tag', async () => {

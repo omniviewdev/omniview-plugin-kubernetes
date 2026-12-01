@@ -158,7 +158,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
                         {rule.op === 'equals' || rule.op === 'not-equals' ? (
                           <Select label={`${label} value`} width="fill" placeholder="Choose a value" value={rule.value} options={choices(rule.field, rule.value)} disabledReason={reason} onValueChange={(value) => { change(at, { value }); }} />
                         ) : (
-                          <TextInput label={`${label} value`} width="fill" placeholder="Text to look for" maxLength={FOLDER_LIMITS.value} value={rule.value} disabledReason={reason} onValueChange={(value) => { change(at, { value }); }} />
+                          <TextInput label={`${label} value`} width="normal" placeholder="Text to look for" maxLength={FOLDER_LIMITS.value} value={rule.value} disabledReason={reason} onValueChange={(value) => { change(at, { value }); }} />
                         )}
                       </>
                     )}

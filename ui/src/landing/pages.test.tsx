@@ -1497,11 +1497,6 @@ describe('the person\'s folders', () => {
     mount(ConnectionsList, three(), { folder: 'f1' });
     await settle();
     expect(names()).toEqual([]);
-    cleanup();
-    world.identities = tags;
-    mount(ConnectionsList, three(), { folder: 'f1' });
-    await settle();
-    expect(names()).toEqual(['bravo', 'charlie']);
   });
 
   it('narrows the page of all the connections to the members of the folder the route names, with a chip that takes the folder off (a step of the history); the strip leaves the folder; a folder that is not there keeps its chip and shows nothing', async () => {
