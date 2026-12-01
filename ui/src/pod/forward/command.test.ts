@@ -43,11 +43,13 @@ const session = (): PortForwardSessionV1 => ({ sessionId: 'session-1', localPort
 /** What the host's `PortForwardError` looks like to a page, which cannot import its class: an `Error` named for it, with the host's code and words. */
 const refusal = (code: string, message: string): Error => Object.assign(new Error(message), { name: 'PortForwardError', code });
 
+/** What can be pressed in the overflow menu to forward a port: an entry that runs, or an action of a submenu entry's items. */
+type Action = { readonly id: string; readonly label: string; readonly disabled?: boolean | string | undefined; readonly onSelect: () => void };
+
 /** What the overflow menu could run to forward a port, in the order it draws them: the entries that run, and the actions in the groups of a submenu entry. */
-function actionsOf(entries: readonly PageHeaderMenuItem[]) {
-  const inside = (items: readonly MenuItem[]): Array<Extract<MenuItem, { kind: 'action' }>> =>
-    items.flatMap((item) => (item.kind === 'group' ? inside(item.items) : item.kind === 'action' ? [item] : []));
-  return entries.flatMap((entry) => (entry.items === undefined ? [entry] : inside(entry.items)));
+function actionsOf(entries: readonly PageHeaderMenuItem[]): readonly Action[] {
+  const inside = (items: readonly MenuItem[]): Action[] => items.flatMap((item) => (item.kind === 'group' ? inside(item.items) : item.kind === 'action' ? [item] : []));
+  return entries.flatMap((entry): Action[] => (entry.items === undefined ? [entry] : inside(entry.items)));
 }
 
 /** The hook on a Pod and on a panel handle whose `forward` is the recorder; `press` presses the action at an index in a user action of its own, as the kit's menu does. */
