@@ -10,7 +10,7 @@ import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../co
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
-import { REFUSED as REFUSED_FOLDER } from './organization/folders';
+import { REFUSED as REFUSED_FOLDER, UNREADABLE as FOLDERS_UNREADABLE } from './organization/folders';
 import { REFUSED as REFUSED_IDENTITY, UNREADABLE as IDENTITIES_UNREADABLE } from './organization/identities';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
@@ -86,8 +86,8 @@ const connection = (key: string, state: Parameters<typeof connectionOf>[1], over
 
 const ready = viewOf;
 
-/** The kit's `Link` asks its provider for an address: a page of the plugin is `#/kubernetes/<page>`. */
-const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}`, onOpen: vi.fn() };
+/** The kit's `Link` asks its provider for an address: a page of the plugin is `#/kubernetes/<page>`, with its parameters as a query. */
+const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}${target.params === undefined ? '' : `?${new URLSearchParams(target.params).toString()}`}`, onOpen: vi.fn() };
 
 type Params = Readonly<Record<string, string>>;
 
@@ -1527,11 +1527,11 @@ describe('the person\'s folders', () => {
     expect(names()).toEqual(['alpha']);
   });
 
-  it('puts nothing in a folder by a tag rule, a negative one too, while the tags are not read: neither page holds a connection in it by tags it has not read', async () => {
+  it('puts nothing in a folder by a tag rule, a negative one too, while the tags are not read: neither the submenu nor the page narrowed to the folder holds a connection in it by tags they have not read', async () => {
     hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Quiet', members: [], rules: { mode: 'all', items: [{ field: 'tag', op: 'not-contains', value: 'prod' }] } }] });
     const tags = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
     world.identities = { ...tags, subscribe: () => () => undefined };
-    mount(Home, three());
+    mount(ConnectionsList, three());
     await settle();
     expect(checks('bravo')).toEqual([['Quiet', 'false']]);
     cleanup();
@@ -1882,5 +1882,113 @@ describe('the person\'s saved views', () => {
     await choose('Rename view…');
     await named('B', 'Rename view', 'Rename');
     expect(kept.stored()).toEqual({ version: 1, views: [{ id: 'v1', name: 'B' }, 'broken'] });
+  });
+});
+
+describe('the cards of the home page', () => {
+  const eks = { 'kubernetes.platform': 'eks' };
+  const twelve = () => ready(...['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo', 'lima'].map((key) => connection(key, 'disconnected', {}, ['hotel', 'india', 'juliet', 'kilo'].includes(key) ? eks : {})));
+  /** What the host holds: the person's pins and recent opens, their folders (one by hand, one by a rule and by hand, one empty) and six saved views; `over` replaces a document. */
+  const documents = {
+    organization: { version: 1, pins: ['kilo', 'bravo'] },
+    recent: { version: 1, entries: [{ key: 'golf', at: 300 }, { key: 'lima', at: 200 }] },
+    identities: { version: 1, entries: {} },
+    folders: { version: 1, folders: [
+      { id: 'f1', name: 'Fleet', members: ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'away'] },
+      { id: 'f2', name: 'EKS', members: ['lima'], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } },
+      { id: 'f3', name: 'Empty', members: [] },
+    ] },
+    views: { version: 1, views: [{ state: 'attention', platform: 'EKS' }, { presentation: 'cards' }, { search: 'prod' }, { region: 'eu-west-1' }, { sort: 'status:descending' }, {}].map((held, index) => ({ id: `v${String(index + 1)}`, name: ['EKS attention', 'Cards', 'Prod', 'Europe', 'Sorted', 'Sixth'][index], ...held })) },
+  };
+  const hostHolds = (over: Partial<Record<keyof typeof documents, unknown>> = {}) => {
+    const held = { ...documents, ...over };
+    [world.data, world.recent, world.identities, world.folders, world.views] = [held.organization, held.recent, held.identities, held.folders, held.views].map((value) => diskOf(value).window());
+  };
+  const headings = () => screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+  const card = (title: string) => screen.getByRole('heading', { level: 2, name: title }).closest<HTMLElement>('[data-ov-part="section-card"]') as HTMLElement;
+  const count = (title: string) => card(title).querySelector('[data-ov-part="meta"]')?.textContent;
+  const listed = (title: string) => within(within(card(title)).getByRole('region', { name: title })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('button')[0]?.textContent);
+
+  it('draws the mock\'s cards in its order, each with how many connections it holds and the first of them: all of them (pinned first, then the recent, then by name; eight), a folder each (five; by hand and by its rules, not what is kept for a connection that is not listed) and the saved views (five); a folder with none says why', async () => {
+    hostHolds();
+    mount(Home, twelve());
+    await settle();
+
+    expect(headings()).toEqual(['Connections', 'Fleet', 'EKS', 'Empty', 'Saved views']);
+    expect([count('Connections'), count('Fleet'), count('EKS'), count('Empty'), count('Saved views')]).toEqual(['12', '6', '5', '0', '6']);
+    expect(listed('Connections')).toEqual(['kilo', 'bravo', 'golf', 'lima', 'alpha', 'charlie', 'delta', 'echo']);
+    expect(listed('Fleet')).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
+    expect(listed('EKS')).toEqual(['hotel', 'india', 'juliet', 'kilo', 'lima']);
+    expect(within(card('Empty')).queryByRole('region')).toBeNull();
+    expect(within(card('Empty')).getByText('No connections in Empty')).toBeInTheDocument();
+    expect(within(card('Empty')).getByText('Add members or an automatic rule.')).toBeInTheDocument();
+    expect(within(card('Saved views')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['EKS attention', 'Cards', 'Prod', 'Europe', 'Sorted']);
+    expect(within(card('Saved views')).getByRole('list', { name: 'Saved views' })).toBeInTheDocument();
+    fireEvent.click(within(card('Fleet')).getByRole('button', { name: 'Collapse Fleet' }));
+    expect([within(card('Fleet')).queryByRole('region'), count('Fleet')]).toEqual([null, '6']);
+  });
+
+  it('links each card to the page of all the connections as the mock does, only when it holds more than it lists: the card of every connection above eight, a folder above five (and then narrowed to that folder), and each saved view by name, opening the page as the view says with its id', async () => {
+    hostHolds();
+    mount(Home, twelve());
+    await settle();
+
+    const to = (title: string) => within(card(title)).queryAllByRole('link').map((link) => link.getAttribute('href'));
+    expect(to('Connections')).toEqual(['#/kubernetes/connections']);
+    expect(within(card('Connections')).getByRole('link', { name: 'View all 12' })).toBeInTheDocument();
+    expect(to('Fleet')).toEqual(['#/kubernetes/connections?folder=f1']);
+    expect(within(card('Fleet')).getByRole('link', { name: 'View all 6' })).toBeInTheDocument();
+    expect([to('EKS'), to('Empty')]).toEqual([[], []]);
+    expect(to('Saved views')).toEqual(['state=attention&platform=EKS&view=v1', 'presentation=cards&view=v2', 'search=prod&view=v3', 'region=eu-west-1&view=v4', 'sort=status%3Adescending&view=v5'].map((query) => `#/kubernetes/connections?${query}`));
+    expect(within(card('Saved views')).getByRole('link', { name: 'Europe' })).toBeInTheDocument();
+  });
+
+  it('draws no card but the connections\' where the host keeps no saved data, with no way to all of them while it lists them all (eight), and none at all while there is no connection (the empty state alone), whatever is saved', async () => {
+    mount(Home, ready(...['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel'].map((key) => connection(key, 'disconnected'))));
+    expect(headings()).toEqual(['Connections']);
+    expect(names()).toHaveLength(8);
+    expect(screen.queryByRole('link', { name: /View all/ })).toBeNull();
+
+    cleanup();
+    hostHolds();
+    mount(Home, ready());
+    await settle();
+    expect(headings()).toEqual([]);
+    expect(screen.getByText('No connections found')).toBeInTheDocument();
+  });
+
+  it('draws the cards only once the host has answered the keys the rows are drawn from (the pins, the connections opened lately, the tags), so that none shows a wrong order or color first: none before the first read, and a folders or views key that has not answered leaves out its own cards (the views also wait for the folders, which are above them) and no others', async () => {
+    hostHolds();
+    mount(Home, twelve());
+    expect(headings()).toEqual([]);
+    await settle();
+    expect(headings()).toHaveLength(5);
+
+    for (const [key, drawn] of [['views', ['Connections', 'Fleet', 'EKS', 'Empty']], ['folders', ['Connections']], ['data', []], ['recent', []], ['identities', []]] as const) {
+      cleanup();
+      hostHolds();
+      world[key] = { ...(world[key] as runtime.PluginData), subscribe: () => () => undefined };
+      mount(Home, twelve());
+      await settle();
+      expect(headings()).toEqual(drawn);
+    }
+  });
+
+  it('leaves out only the cards of a key that cannot be read (a later version, or not the shape of this one), and says why in a sentence: the folders when their key or the tags their rules read are, the saved views when theirs are; the connections stay, in the host\'s order when their pins and recent opens are not read', async () => {
+    const later = { version: 2 };
+    for (const [over, drawn, sentence] of [
+      [{ folders: later }, ['Connections', 'Saved views'], FOLDERS_UNREADABLE.newer],
+      [{ identities: later }, ['Connections', 'Saved views'], IDENTITIES_UNREADABLE.newer],
+      [{ views: { version: 1, views: 'broken' } }, ['Connections', 'Fleet', 'EKS', 'Empty'], VIEWS_UNREADABLE.malformed],
+      [{ organization: later, recent: { version: 1, entries: 'broken' } }, ['Connections', 'Fleet', 'EKS', 'Empty', 'Saved views'], UNREADABLE.newer],
+    ] as const) {
+      hostHolds(over);
+      mount(Home, twelve());
+      await settle();
+      expect(headings()).toEqual(drawn);
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(names().slice(0, 3)).toEqual('organization' in over ? ['alpha', 'bravo', 'charlie'] : ['kilo', 'bravo', 'golf']);
+      cleanup();
+    }
   });
 });

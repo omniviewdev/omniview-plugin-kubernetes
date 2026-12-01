@@ -5,7 +5,7 @@ import { hueOf } from './hue';
 import { scopeCounts, type ConnectionRow, type Scope } from './model';
 import type { Folder } from './organization/folders';
 import type { View } from './organization/views';
-import { paramsOf, placeOf } from './place';
+import { paramsOf, placeOf, viewParams } from './place';
 
 // What the plugin's sidebar is while one of the landing's two pages is on screen (the mock's `sidebar`, k8s-connections.js): the way back to the plugin's home, the state filters of the page of all the connections with
 // how many connections each holds (the mock's order: All connections, Recent, Pinned, Connected, Needs attention), and the connections themselves, each a leaf that opens that connection. The window draws no sidebar for a page that is read in no connection but the one the plugin's hook answers
@@ -53,7 +53,7 @@ export function navigatorOf(view: ConnectionsViewV1, params: Readonly<Record<str
   const personal = (scope: 'recent' | 'pinned', node: Pick<SidebarNodeV1, 'id' | 'label' | 'icon'>): readonly SidebarNodeV1[] =>
     counts[scope] > 0 || here.scope === scope ? [{ ...node, count: count(counts[scope]), ...opening(scope) }] : [];
   const filed = folders.map((folder): SidebarNodeV1 => ({ id: `connections-folder-${folder.id}`, label: folder.name, icon: folder.icon ?? 'folder', tone: folder.color, count: count(rows.filter((row) => row.folders.includes(folder.id)).length), page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope: null, folder: folder.id }) }));
-  const saved = views.map((entry): SidebarNodeV1 => ({ id: `connections-view-${entry.id}`, label: entry.name, icon: 'bookmark', page: CONNECTIONS_PAGE, params: paramsOf({ ...placeOf(entry.params), view: entry.id }) }));
+  const saved = views.map((entry): SidebarNodeV1 => ({ id: `connections-view-${entry.id}`, label: entry.name, icon: 'bookmark', page: CONNECTIONS_PAGE, params: viewParams(entry) }));
 
   return [
     { id: LANDING_PAGE, label: PLUGIN_TITLE, icon: 'boxes' },

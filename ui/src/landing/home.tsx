@@ -1,29 +1,33 @@
-import { Button, DataTable, EmptyState, Icon, Link, Notice, PageHeader, SectionCard, Stack, Text } from '@omniviewdev/kit';
+import { Button, EmptyState, Notice, PageHeader, Stack, Text } from '@omniviewdev/kit';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
 
 import { connectionColumns } from './collection';
-import { CONNECTIONS_PAGE, FAILED_WORDS, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
+import { CONNECTIONS_PAGE, FAILED_WORDS, FOLDER_LIMIT, HOME_LIMIT, LANDING_TILE, NONE_HINT, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
-import { homeOrder, rowsOf, summaryOf, type ConnectionRow } from './model';
+import { homeOrder, rowsOf, summaryOf } from './model';
 import { FolderDialog } from './organization/FolderDialogs';
 import { useFolders } from './organization/folders';
-import { useIdentities } from './organization/identities';
+import { IDENTITIES_KEY, useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
-import { useRecent } from './organization/recent';
-import { useOrganization } from './organization/store';
+import { RECENT_KEY, useRecent } from './organization/recent';
+import { ORGANIZATION_KEY } from './organization/schema';
+import { useAnswered, useOrganization } from './organization/store';
+import { useViews } from './organization/views';
 import { AnswerNotice, OrganizationNotice } from './parts';
+import { folderParams } from './place';
+import { ConnectionsSection, ViewsSection } from './sections';
 
 // The plugin's home page, the page the window opens when the plugin is opened and no connection is chosen (the mock's `renderHome`, k8s-connections.js): the plugin's header, with how the connections stand in its facts
-// line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and a section of the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them. The connections are
-// the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the mock's (`homeOrder`): the person's pins first, in the order they were pinned (`organization/`, where the host
-// keeps their organization), then the connections they opened lately, the most recent first (`organization/recent.ts`), then the host's: by name.
+// line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and its cards (`sections.tsx`, the mock's `homeCards`): the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them when there are more;
+// a card for each folder, with the first five of its connections (put there by hand or by its rules) and the way to all of them when there are more; and the saved views. The connections are the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the mock's (`homeOrder`): the
+// person's pins first, in the order they were pinned (`organization/`, where the host keeps their organization), then the connections they opened lately, the most recent first (`organization/recent.ts`), then the host's: by name.
+// The cards draw the connections, so they wait until the host has answered the keys the rows are drawn from (earlier they would show a list in the wrong order, or a tile of the wrong color), and a key that cannot be read leaves out its own card alone
+// (the folders, or the tags their rules read; the views). A host that keeps no saved data draws the card of the connections only.
 
-const rowKey = (row: ConnectionRow): string => row.key;
-
-/** The height at which the table starts to scroll: the header and the eight rows of two lines the home page lists, with room to spare, so that it never scrolls at the size the page lists. */
-const TABLE_MAX_HEIGHT = 420;
+/** The keys the rows of every card are drawn from: the pins, the connections opened lately (the order) and the tags and colors. */
+const ROWS = [ORGANIZATION_KEY, RECENT_KEY, IDENTITIES_KEY];
 
 export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const { connections, plugin, settings } = context;
@@ -35,7 +39,12 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const details = identities?.known;
   const filing = useFolders(plugin);
   const rows = useMemo(() => rowsOf(view.connections, pins, opened, details, filing?.folders), [view.connections, pins, opened, details, filing?.folders]);
-  const listed = useMemo(() => homeOrder(rows, pins ?? []).slice(0, HOME_LIMIT), [rows, pins]);
+  const listed = useMemo(() => homeOrder(rows, pins ?? []), [rows, pins]);
+  const saved = useViews(plugin);
+  const answered = useAnswered(plugin, ROWS);
+  // What cannot be read is left out: a folder's card needs the tags its rules read (the folders and the views that cannot be read are none). The views wait for the folders, so that no card is drawn above one that is not yet.
+  const folders = details === undefined ? [] : (filing?.folders ?? []);
+  const views = filing?.loading === true ? [] : (saved?.views ?? []);
   const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
   const columns = useMemo(() => connectionColumns({ plugin, menu, open }), [plugin, menu, open]);
   const { refreshing, refresh } = useRefresh(connections);
@@ -55,6 +64,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
       {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
       {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
+      {saved?.sentence === undefined ? null : <OrganizationNotice sentence={saved.sentence} />}
       {view.failed ? (
         <Notice
           tone="error"
@@ -74,15 +84,14 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         </Text>
       )}
       {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint={NONE_HINT} action={settingsAction(settings)} /> : null}
-      {rows.length === 0 ? null : (
-        <SectionCard title="Connections" meta={String(rows.length)} collapse={{ defaultOpen: true }}>
-          <DataTable<ConnectionRow> label="Connections" rows={listed} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />
-          <Stack pad={8}>
-            <Link to={{ page: CONNECTIONS_PAGE }}>
-              <Icon name="arrow-right" /> View all {String(rows.length)}
-            </Link>
-          </Stack>
-        </SectionCard>
+      {rows.length === 0 || !answered ? null : (
+        <>
+          <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} />
+          {folders.map((folder) => (
+            <ConnectionsSection key={folder.id} title={folder.name} rows={rows.filter((row) => row.folders.includes(folder.id))} limit={FOLDER_LIMIT} to={{ page: CONNECTIONS_PAGE, params: folderParams(folder.id) }} columns={columns} menu={menu} />
+          ))}
+          {views.length === 0 ? null : <ViewsSection views={views} />}
+        </>
       )}
       {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
