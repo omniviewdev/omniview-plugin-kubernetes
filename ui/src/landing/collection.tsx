@@ -24,8 +24,8 @@ export type CollectionInput = {
 /** A column of the table. `choice` is the person's to show or hide, and says whether it starts shown; the connection and the buttons have none, and are always there. */
 export type ChoosableColumn = DataTableColumn<ConnectionRow> & { readonly choice?: boolean };
 
-/** What `Many` draws of its items, as text: for the width the table gives their column. */
-const manyText = (items: readonly string[]): string => (items.length > 1 ? `${items[0]} +${String(items.length - 1)}` : (items[0] ?? ''));
+/** What the count of a cell of several items takes after the first (`+12` and its gap), so that the column keeps room for it whatever it clips. */
+const COUNT = 28;
 
 /**
  * Every column of the table, in the mock's order: the connection, its state, its Kubernetes version and its region, which start shown, the columns the mock hides at first that the row knows (platform, pinned, tags, folders, last opened), and its buttons. The fixed ones keep their width whatever a row says, so that a row
@@ -61,8 +61,8 @@ export function allColumns({ plugin, menu, open, folders = [] }: CollectionInput
     { id: 'region', header: 'Region', fit: 'fixed', width: 120, choice: true, cell: (row) => <FactValue plugin={plugin} row={row} fact="region" /> },
     { id: 'platform', header: 'Platform', fit: 'fixed', width: 140, choice: false, cell: (row) => <FactValue plugin={plugin} row={row} fact="platform" /> },
     { id: 'pinned', header: 'Pinned', fit: 'fixed', width: 90, choice: false, cell: (row) => (row.pinned ? 'Pinned' : <MissingValue name="Not pinned" />) },
-    { id: 'tags', header: 'Tags', fit: 'flex', choice: false, text: (row) => manyText(row.tags ?? []), cell: (row) => (row.tags === undefined ? null : <Many items={row.tags} none="No tags" />) },
-    { id: 'folders', header: 'Folders', fit: 'flex', choice: false, text: (row) => manyText(foldersOf(row)), cell: (row) => <Many items={foldersOf(row)} none="No folders" /> },
+    { id: 'tags', header: 'Tags', fit: 'flex', trail: COUNT, choice: false, text: (row) => row.tags?.[0] ?? '', cell: (row) => (row.tags === undefined ? null : <Many items={row.tags} none="No tags" />) },
+    { id: 'folders', header: 'Folders', fit: 'flex', trail: COUNT, choice: false, text: (row) => foldersOf(row)[0] ?? '', cell: (row) => <Many items={foldersOf(row)} none="No folders" /> },
     { id: 'opened', header: 'Last opened', fit: 'fixed', width: 110, choice: false, cell: (row) => (row.opened === undefined ? <MissingValue name="Never opened" /> : <Since at={row.opened} />) },
     { id: 'actions', header: 'Actions', hideHeader: true, fit: 'fixed', width: 184, align: 'end', cell: (row) => <RowActions plugin={plugin} row={row} open={open} menu={menu} /> },
   ];

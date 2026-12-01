@@ -52,12 +52,12 @@ export type Operation = (current: TableV1) => TableV1 | string;
 export const setHidden =
   (id: string, hidden: boolean): Operation =>
   (current) => {
-    const at = current.stored.findIndex((item) => isChoice(item) && item.id === id);
-    const was = current.stored[at];
     if (current.hidden.get(id) === hidden) {
       return current;
     }
 
+    const at = current.stored.findIndex((item) => isChoice(item) && item.id === id);
+    const was = current.stored[at];
     return make(current.carried, isChoice(was) ? current.stored.map((item, index) => (index === at ? { ...was, hidden } : item)) : [...current.stored, { id, hidden }]);
   };
 
@@ -67,18 +67,15 @@ export const forget =
   (current) =>
     ids.some((id) => current.hidden.has(id)) ? make(current.carried, current.stored.filter((item) => !(isChoice(item) && ids.includes(item.id)))) : current;
 
-/** Every operation: `table.test.ts` makes each over a document full of what the build does not know. */
-export const operations = { setHidden, forget } as const;
-
 const kind: Kind<TableV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: UNREADABLE, tooLarge: 'Your saved table layout is too large to change. Reset it to start again.' };
 
 /**
- * What the person's choices make of a catalog of columns, in its own order. A column that has a `choice` is the person's to show or hide (`choice` is whether it starts shown) and one that has none is always there:
- * the ones offered, which of those are shown, the columns to draw, and whether the layout is not the default.
+ * What the person's choices make of a catalog of columns, in its own order. A column that has a `choice` is the person's to show or hide (`choice` is whether it starts shown) and one that has none is always there, and so is the one the table is `sorted` by
+ * (the kit's table sorts by a column it draws: one that is hidden would leave the order stale, then drop it): the ones offered, which of those are shown, the columns to draw, and whether the layout is not the default.
  */
-export function layoutOf<Column extends { readonly id: string; readonly choice?: boolean }>(catalog: readonly Column[], hidden: ReadonlyMap<string, boolean>) {
+export function layoutOf<Column extends { readonly id: string; readonly choice?: boolean }>(catalog: readonly Column[], hidden: ReadonlyMap<string, boolean>, sorted: string) {
   const offered = catalog.filter((column) => column.choice !== undefined);
-  const shown = offered.filter((column) => !(hidden.get(column.id) ?? !column.choice));
+  const shown = offered.filter((column) => column.id === sorted || !(hidden.get(column.id) ?? !column.choice));
   return { offered, shown: shown.map((column) => column.id), columns: catalog.filter((column) => column.choice === undefined || shown.includes(column)), custom: offered.some((column) => shown.includes(column) !== column.choice) };
 }
 

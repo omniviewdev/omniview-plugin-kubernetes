@@ -129,8 +129,8 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const { rows: shown, unknown } = useMemo(() => narrowed(rows, missing ? { ...place, folder: undefined } : place, terms), [rows, place, missing, terms]);
   // What the person chose of the columns: the table draws what they show, and the picker offers every one they may choose. A change they could not save is told as a verb that did not work is.
   const catalog = useMemo(() => allColumns({ plugin, menu, open, folders: filing?.folders }), [plugin, menu, open, filing?.folders]);
-  const { offered, shown: chosen, columns, custom } = useMemo(() => layoutOf(catalog, layout.hidden), [catalog, layout.hidden]);
-  const columnOptions = useMemo(() => offered.map(({ id, header }) => ({ value: id, label: header })), [offered]);
+  const { offered, shown: chosen, columns, custom } = useMemo(() => layoutOf(catalog, layout.hidden, sort.column), [catalog, layout.hidden, sort.column]);
+  const columnOptions = useMemo(() => offered.map(({ id, header }) => ({ value: id, label: header, disabledReason: id === sort.column ? 'The table is sorted by it.' : undefined })), [offered, sort.column]);
   const told = (sentence: string | undefined): void => {
     if (sentence !== undefined) {
       tell({ tone: 'error', title: "Couldn't change the columns.", text: sentence });
@@ -228,6 +228,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
             {presentation === 'table' ? (
               <ValuePicker
                 label="Columns"
+                data-ov-tip="Columns"
                 options={columnOptions}
                 value={chosen}
                 disabledReason={layout.sentence}

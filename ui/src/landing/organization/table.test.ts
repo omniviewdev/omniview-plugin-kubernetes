@@ -24,7 +24,7 @@ const made = (operation: Operation, current: TableV1): TableV1 => {
   return next;
 };
 const catalog = allColumns({ plugin: 'kubernetes', menu: 'menu', open: () => undefined });
-const shown = (choices: ReadonlyArray<readonly [string, boolean]> = []) => layoutOf(catalog, new Map(choices)).columns.map((column) => column.id);
+const shown = (choices: ReadonlyArray<readonly [string, boolean]> = [], sorted = 'name') => layoutOf(catalog, new Map(choices), sorted).columns.map((column) => column.id);
 const DEFAULT = ['name', 'status', 'version', 'region', 'actions'];
 
 describe('what the store holds', () => {
@@ -50,7 +50,7 @@ describe('what the store holds', () => {
   });
 
   it('writes at most one entry for each column this build has, under 300 bytes when every one says `hidden: false`, the longest', () => {
-    const everyone = layoutOf(catalog, new Map()).offered.map((column) => column.id);
+    const everyone = layoutOf(catalog, new Map(), 'name').offered.map((column) => column.id);
     const worst = everyone.reduce((current, id) => made(setHidden(id, false), current), EMPTY);
     expect(worst.stored).toHaveLength(everyone.length);
     expect(bytesOf(documentOf(worst))).toBeLessThan(300);
@@ -63,9 +63,10 @@ describe('what the choices make of the table\'s columns', () => {
     expect(shown([['opened', false], ['tags', false], ['region', true]])).toEqual(['name', 'status', 'version', 'tags', 'opened', 'actions']);
     expect(shown([['status', true], ['version', true], ['region', true]])).toEqual(['name', 'actions']);
     expect(shown([['name', true], ['actions', true], ['later', false], ['platform', true], ['region', false]])).toEqual(DEFAULT);
-    expect(layoutOf(catalog, new Map()).custom).toBe(false);
-    expect(layoutOf(catalog, new Map([['region', false], ['tags', true]])).custom).toBe(false);
-    expect(layoutOf(catalog, new Map([['region', true]])).custom).toBe(true);
-    expect(layoutOf(catalog, new Map([['tags', false]])).custom).toBe(true);
+    expect(shown([['status', true], ['version', true]], 'status')).toEqual(['name', 'status', 'region', 'actions']);
+    expect(layoutOf(catalog, new Map(), 'name').custom).toBe(false);
+    expect(layoutOf(catalog, new Map([['region', false], ['tags', true]]), 'name').custom).toBe(false);
+    expect(layoutOf(catalog, new Map([['region', true]]), 'name').custom).toBe(true);
+    expect(layoutOf(catalog, new Map([['tags', false]]), 'name').custom).toBe(true);
   });
 });

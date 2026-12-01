@@ -2507,6 +2507,7 @@ describe('the columns of the table of all the connections', () => {
     const disk = diskOf({ version: 1, columns: [{ id: 'later', hidden: false, width: 90 }, { id: 'tags', hidden: false }, 'junk'], kept: true });
     world.table = disk.window();
     mount(ConnectionsList, three());
+    expect(screen.queryAllByRole('columnheader')).toEqual([]);
     await settle();
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
 
@@ -2536,6 +2537,18 @@ describe('the columns of the table of all the connections', () => {
     await toggle('Tags');
     expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't change the columns. ${SENTENCES.unsaved}`);
     expect(headers()).toEqual(DEFAULT);
+  });
+
+  it('draws the column the table is sorted by whatever was chosen of it, and says why its option cannot be changed: the order never has a column that is not drawn', async () => {
+    world.table = diskOf({ version: 1, columns: [{ id: 'status', hidden: true }] }).window();
+    const { moveTo } = mount(ConnectionsList, three(), { sort: 'status:ascending' });
+    await settle();
+    expect(headers()).toEqual(DEFAULT);
+    fireEvent.click(picker());
+    expect(screen.getByRole('option', { name: /^Status/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('option', { name: /^Status/ })).toHaveTextContent('The table is sorted by it.');
+    moveTo({});
+    expect(headers()).toEqual(['Connection', 'Kubernetes', 'Region', 'Actions']);
   });
 
   it('offers "Reset table layout" in the overflow only while the layout is not the default, which goes back to the defaults and keeps what a later build wrote; of a document that cannot be read it says one sentence, makes the picker unavailable and offers "Reset table layout…", which swaps an empty document', async () => {
