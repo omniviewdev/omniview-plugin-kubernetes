@@ -200,3 +200,12 @@ describe('the value of a row of the Details card', () => {
     expect(screen.getByTestId('value')).toHaveTextContent('6 min 12 s');
   });
 });
+
+describe('the dialog a command of the kind asks in', () => {
+  it('is held by the first row of the Details card, once, and by no other', () => {
+    const details = overviewTab(detailView(OVERVIEW, inputs({ dialog: <aside data-testid="asking">Asks</aside> }))).sections.find((section): section is DetailKvSection => section.id === 'details');
+    const { container } = render(linked(<>{details?.rows.map((row) => <div key={row.id}>{row.value}</div>)}</>));
+    expect(screen.getAllByTestId('asking')).toHaveLength(1);
+    expect(container.children[0]).toContainElement(screen.getByTestId('asking'));
+  });
+});

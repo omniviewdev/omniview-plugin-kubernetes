@@ -10,6 +10,7 @@ import { hostRecord, idOf, type Capture, type CapturedObject } from '../testing'
 import { nodeDefinition } from './definition';
 import { nodeCommands, nodeOverview } from './detail';
 import { nodeRow } from './row';
+import { useNodeShell } from './shell';
 
 // The page of a Node, held to the objects of a real cluster: the Node of the fixture (`kubectl get nodes -o json` on kind v1.35.0, made to state a zone and an instance type: k2c1-kinds.sh;
 // hack/kinds-capture/capture-detail.mjs), what `kubectl describe` prints of it, and, from the list's fixture, the same Node cordoned and with its kubelet stopped. The oracle of the Details card is the object,
@@ -273,7 +274,8 @@ describe('what the definition says of its page', () => {
     expect(nodeDefinition.detail?.overview).toBe(nodeOverview);
   });
 
-  it('lays out the commands the mock lays out for a Node (K59), every one of them offered unavailable', () => {
+  it('lays out the commands the mock lays out for a Node (K59), every one of them offered unavailable but Node shell, which has the hook that does it', () => {
+    expect(nodeDefinition.detail?.useActions).toBe(useNodeShell);
     expect(nodeDefinition.detail?.commands).toBe(nodeCommands);
     expect(nodeCommands(record(object))).toEqual({
       primary: { id: 'cordon', label: 'Cordon' },

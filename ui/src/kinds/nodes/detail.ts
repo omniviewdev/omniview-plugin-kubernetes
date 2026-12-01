@@ -85,8 +85,8 @@ export const nodeOverview = overviewModel((host): KindOverview => {
 });
 
 /**
- * The commands of a Node's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Node`; K59): Cordon, Drain and Node shell, Delete, and the menu. Every one of them is offered
- * unavailable (`../detail/commands.ts`). The primary says what it would do: Cordon, or Uncordon while the Node is cordoned (`spec.unschedulable`).
+ * The commands of a Node's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Node`; K59): Cordon, Drain and Node shell, Delete, and the menu. Every one of them but Node shell, which has an
+ * action (`./shell.tsx`), is offered unavailable (`../detail/commands.ts`). The primary says what it would do: Cordon, or Uncordon while the Node is cordoned (`spec.unschedulable`).
  */
 export function nodeCommands(host: HostRecord): KindCommands {
   const cordoned = nodeDetail(host).unschedulable === true;
