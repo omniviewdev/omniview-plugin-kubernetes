@@ -63,7 +63,7 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
             />
           </Field>
         ) : (
-          <Text>{`What is saved for your ${target.name} cannot be read by this version, so it is shown empty and cannot be changed. Resetting replaces it with an empty one: your ${target.name} are lost. Copy it first to keep it.`}</Text>
+          <Text>{`What is saved for your ${target.name} cannot be read by this version, so it is shown empty and cannot be changed. Resetting replaces it with an empty one: what it held is lost. Copy it first to keep it.`}</Text>
         )}
         {failure === undefined ? null : <Notice tone="error" live="alert">{failure}</Notice>}
       </Stack>

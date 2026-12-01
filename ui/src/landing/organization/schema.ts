@@ -12,8 +12,8 @@ import { isObject } from '../../kinds/object';
 //   or churn gets its own key.
 //
 // WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour; the environment will join them) in their OWN key, `identities.v1` (`identities.ts`, built: it keeps this rule): with 1,024 connections and modest tags and notes they measure 286 to
-// 514 KiB, which the cap of this document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns will be in `table.v1`, the import's
-// marker in `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
+// 514 KiB, which the cap of this document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the table's columns in `table.v1` (`table.ts`, built: the same), the import's
+// marker will be in `migration.v1` (the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
 //
 // READING is SHAPE, and WRITING is LIMITS. A value that comes out of the store is data of an unknown hand, so its shape is checked before anything draws it: a document of a later version, or one that is not the shape of this version,
 // is never interpreted and never written over (the pages show an empty organization, read-only, with one sentence). Nothing else is refused when it is read: not a count, a length or a size, so that a document that a later build, an

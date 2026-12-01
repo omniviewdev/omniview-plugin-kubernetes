@@ -16,6 +16,7 @@ import { REFUSED as REFUSED_IDENTITY, UNREADABLE as IDENTITIES_UNREADABLE } from
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { CHANGED, SENTENCES } from './organization/store';
+import { UNREADABLE as TABLE_UNREADABLE } from './organization/table';
 import { diskOf, settle, type Disk } from './organization/testing';
 import { REFUSED as REFUSED_VIEW, UNREADABLE as VIEWS_UNREADABLE } from './organization/views';
 import { paramsOf, placeOf } from './place';
@@ -41,6 +42,8 @@ const world = vi.hoisted(() => ({
   folders: undefined as runtime.PluginData | undefined,
   /** The store the runtime gives a page for `views.v1`: none unless a test says the host holds the person's saved views. */
   views: undefined as runtime.PluginData | undefined,
+  /** The store the runtime gives a page for `table.v1`: none unless a test says the host holds the person's choice of columns. */
+  table: undefined as runtime.PluginData | undefined,
 }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
@@ -48,9 +51,9 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     get pluginData() {
-      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined
+      return world.data === undefined && world.recent === undefined && world.identities === undefined && world.folders === undefined && world.views === undefined && world.table === undefined
         ? undefined
-        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : world.data);
+        : ({ key }: { key: string }) => (key === 'recent.v1' ? world.recent : key === 'identities.v1' ? world.identities : key === 'folders.v1' ? world.folders : key === 'views.v1' ? world.views : key === 'table.v1' ? world.table : world.data);
     },
     useConnectionMetadata: ({ connectionID, enabled, pluginID }: { connectionID: string | undefined; enabled?: boolean; pluginID?: string }) => {
       world.asked.push({ connection: connectionID, plugin: pluginID, enabled });
@@ -176,6 +179,7 @@ beforeEach(() => {
   world.identities = undefined;
   world.folders = undefined;
   world.views = undefined;
+  world.table = undefined;
 });
 
 afterEach(cleanup);
@@ -2429,5 +2433,141 @@ describe('the quick view of a connection', () => {
         spy.mockRestore();
       }
     }
+  });
+});
+
+describe('the columns of the table of all the connections', () => {
+  const three = () =>
+    ready(connection('alpha', 'connected', {}, { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), connection('bravo', 'disconnected', {}, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }), connection('charlie', 'disconnected'));
+  const DEFAULT = ['Connection', 'Status', 'Kubernetes', 'Region', 'Actions'];
+  const headers = () => screen.getAllByRole('columnheader').map((head) => head.textContent);
+  /** The cells of one column, a row each. */
+  const column = (label: string) => rowsOf().map((row) => within(row).getAllByRole('cell')[headers().indexOf(label)] as HTMLElement);
+  const picker = () => screen.getByRole('combobox', { name: 'Columns' });
+  const options = () => screen.getAllByRole('option').map((option) => [option.textContent, option.getAttribute('aria-selected')]);
+  /** Opens the picker, presses each option and lets the host answer, and closes it again. */
+  const toggle = async (...labels: readonly string[]) => {
+    fireEvent.click(picker());
+    for (const label of labels) {
+      fireEvent.click(screen.getByRole('option', { name: label }));
+      await settle();
+    }
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+  };
+  const overflow = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')]);
+  };
+
+  it('starts with the mock\'s columns and offers the others in a picker at the end of the toolbar, never the connection or its buttons: what is chosen is drawn in the table\'s own order, and without saved data the choice lasts as long as the page', async () => {
+    mount(ConnectionsList, three());
+    expect(headers()).toEqual(DEFAULT);
+    expect(picker()).toHaveTextContent('3 selected');
+    fireEvent.click(picker());
+    expect(options()).toEqual([['Status', 'true'], ['Kubernetes', 'true'], ['Region', 'true'], ['Platform', 'false'], ['Pinned', 'false'], ['Tags', 'false'], ['Folders', 'false'], ['Last opened', 'false']]);
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+
+    await toggle('Last opened', 'Platform', 'Region');
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Platform', 'Last opened', 'Actions']);
+    await toggle('Status', 'Kubernetes', 'Platform', 'Last opened');
+    expect(headers()).toEqual(['Connection', 'Actions']);
+    expect(picker()).toHaveTextContent('None selected');
+
+    // The cards have no columns; the choice is there when the table comes back.
+    fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    expect(screen.queryByRole('combobox', { name: 'Columns' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(headers()).toEqual(['Connection', 'Actions']);
+  });
+
+  it('draws each column from what the row knows: the platform as the facts say it, the pin, the first tag and the count of the others (all of them in the tip and read by a screen reader), the folders the same way (by hand and by a rule) and when it was opened; what is none is the kit\'s dash, named for it', async () => {
+    world.data = diskOf({ version: 1, pins: ['alpha'] }).window();
+    world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['prod', 'payments', 'eu'] } } }).window();
+    world.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['alpha'] }, { id: 'f2', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] }).window();
+    world.recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: Date.now() - 3 * 86_400_000 - 1_000 }] }).window();
+    world.table = diskOf({ version: 1, columns: ['platform', 'pinned', 'tags', 'folders', 'opened'].map((id) => ({ id, hidden: false })) }).window();
+    mount(ConnectionsList, three());
+    await settle();
+
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Pinned', 'Tags', 'Folders', 'Last opened', 'Actions']);
+    expect(column('Platform').map((cell) => cell.textContent)).toEqual(['EKS', 'GKE', '—']);
+    expect(column('Pinned')[0]).toHaveTextContent('Pinned');
+    expect(within(column('Pinned')[1]).getByRole('img', { name: 'Not pinned' })).toBeInTheDocument();
+    const [tags, folders] = [column('Tags')[0], column('Folders')[0]];
+    expect([tags.textContent, tags.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip'), within(tags).getByText('+2')]).toEqual(['prod, payments, eu+2', 'prod, payments, eu', expect.anything()]);
+    expect([folders.textContent, folders.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip')]).toEqual(['Fleet, EKS+1', 'Fleet, EKS']);
+    expect(within(column('Last opened')[0]).getByText('3d')).toHaveAttribute('data-ov-tip', expect.stringMatching(/ UTC$/));
+    for (const [label, none] of [['Tags', 'No tags'], ['Folders', 'No folders'], ['Last opened', 'Never opened']] as const) {
+      expect(column(label).slice(1).map((cell) => within(cell).getByRole('img', { name: none }))).toHaveLength(2);
+    }
+  });
+
+  it('keeps the choice in table.v1 as the entries of the columns that were chosen, shows it again after a restart and in a second window with no reload, carries what a later build wrote (entries of columns this build lacks, and members it does not know) and leaves the columns the document does not list at their defaults', async () => {
+    const disk = diskOf({ version: 1, columns: [{ id: 'later', hidden: false, width: 90 }, { id: 'tags', hidden: false }, 'junk'], kept: true });
+    world.table = disk.window();
+    mount(ConnectionsList, three());
+    await settle();
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
+
+    await toggle('Region');
+    const stored = { version: 1, columns: [{ id: 'later', hidden: false, width: 90 }, { id: 'tags', hidden: false }, 'junk', { id: 'region', hidden: true }], kept: true };
+    expect(disk.stored()).toEqual(stored);
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions']);
+
+    // Another window saves a layout: this one shows it, and what it wrote stays.
+    disk.plant({ ...stored, columns: [...stored.columns, { id: 'folders', hidden: false }] });
+    await settle();
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Folders', 'Actions']);
+
+    cleanup();
+    world.table = disk.window();
+    mount(ConnectionsList, three());
+    await settle();
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Folders', 'Actions']);
+  });
+
+  it('says when a change of the columns could not be saved and changes nothing', async () => {
+    const mine = diskOf().window();
+    vi.spyOn(mine, 'swap').mockResolvedValue({ kind: 'failed' });
+    world.table = mine;
+    mount(ConnectionsList, three());
+    await settle();
+    await toggle('Tags');
+    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't change the columns. ${SENTENCES.unsaved}`);
+    expect(headers()).toEqual(DEFAULT);
+  });
+
+  it('offers "Reset table layout" in the overflow only while the layout is not the default, which goes back to the defaults and keeps what a later build wrote; of a document that cannot be read it says one sentence, makes the picker unavailable and offers "Reset table layout…", which swaps an empty document', async () => {
+    const disk = diskOf({ version: 1, columns: [{ id: 'region', hidden: true }, { id: 'tags', hidden: false }, { id: 'later', hidden: true }] });
+    world.table = disk.window();
+    world.folders = diskOf().window();
+    mount(ConnectionsList, three());
+    await settle();
+    expect(overflow()).toEqual([['Create folder…', null], ['Reset table layout', null]]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset table layout' }));
+    await settle();
+    expect(headers()).toEqual(DEFAULT);
+    expect(disk.stored()).toEqual({ version: 1, columns: [{ id: 'later', hidden: true }] });
+    expect(overflow()).toEqual([['Create folder…', null]]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    disk.plant({ version: 2, columns: [] });
+    await settle();
+    expect(document.querySelector('[data-ov-part="notice"]')).toHaveTextContent(TABLE_UNREADABLE.newer);
+    expect(picker()).toHaveAttribute('aria-disabled', 'true');
+    expect(overflow()).toEqual([['Create folder…', null], ['Reset table layout…', null]]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset table layout…' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset table layout' })).getByRole('button', { name: 'Reset' }));
+    await settle();
+    expect(disk.stored()).toEqual({ version: 1, columns: [] });
+    expect(headers()).toEqual(DEFAULT);
+  });
+
+  it('leaves the home page\'s tables as the mock draws them, whatever is chosen: they have no choice of columns', async () => {
+    world.table = diskOf({ version: 1, columns: [{ id: 'tags', hidden: false }, { id: 'region', hidden: true }] }).window();
+    mount(Home, three());
+    await settle();
+    expect(headers()).toEqual(DEFAULT);
   });
 });

@@ -133,3 +133,25 @@ function Version({ plugin, row }: { readonly plugin: string; readonly row: Conne
 export function FactValue({ plugin, row, fact }: { readonly plugin: string; readonly row: ConnectionRow; readonly fact: 'version' | 'platform' | 'region' }) {
   return fact === 'version' ? <Version plugin={plugin} row={row} /> : <Told shown={statedOf(row, fact)} />;
 }
+
+/** The mock's cell of several items (`H.more`): the first, clipped on its own so that the count of the others stays in view, then that count, muted; every item is in the tip and read by a screen reader. None is the kit's dash. */
+export function Many({ items, none }: { readonly items: readonly string[]; readonly none: string }) {
+  const [first, ...rest] = items;
+  if (first === undefined) {
+    return <MissingValue name={none} />;
+  }
+
+  return (
+    <span className={styles.many} data-ov-tip={items.join(', ')}>
+      <span>{first}</span>
+      {rest.length === 0 ? null : (
+        <>
+          <span className={styles.said}>{`, ${rest.join(', ')}`}</span>
+          <span className={styles.rest} aria-hidden="true">
+            +{rest.length}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
