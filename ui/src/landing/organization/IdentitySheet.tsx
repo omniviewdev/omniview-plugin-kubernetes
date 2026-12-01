@@ -46,7 +46,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   const [refused, setRefused] = useState<string | undefined>(undefined);
   const [refusals, setRefusals] = useState(0);
 
-  // Where the tags cannot be edited (no saved data, or it cannot be read now or for this connection) the name still can. Where what is stored turns unreadable while the sheet is open the draft stays, and only the name can be saved.
+  // Where the tags cannot be edited (no saved data, or it cannot be read now or for this connection) the name still can: Save sends it alone, and a draft of the tags that was kept while what is stored turned unreadable is told as not saved.
   const why = identities?.unavailable(key) ?? target.unread;
   const locked = identities === undefined || why !== undefined;
   const saves = !locked || rename !== undefined;
@@ -57,7 +57,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
     ...(color === was.color ? {} : { color: color ?? null }),
   });
   const renaming = rename !== undefined && named !== current ? rename : undefined;
-  const dirty = renaming !== undefined || (!locked && (typed !== '' || Object.keys(patchOf(tags)).length > 0));
+  const dirty = typed !== '' || renaming !== undefined || Object.keys(patchOf(tags)).length > 0;
 
   const edited = (): void => {
     setProblem(undefined);
@@ -79,7 +79,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
       return;
     }
 
-    const added = locked || typed === '' ? tags : withTag(tags, typed);
+    const added = typed === '' ? tags : withTag(tags, typed);
     if (typeof added === 'string') {
       setProblem(added);
       return;
@@ -101,8 +101,8 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
       setCurrent(named);
     }
 
-    const patch: Patch = locked ? {} : patchOf(added);
-    const sentence = identities === undefined || Object.keys(patch).length === 0 ? undefined : await identities.change(edit(key, patch));
+    const patch = patchOf(added);
+    const sentence = Object.keys(patch).length === 0 ? undefined : await identities?.change(edit(key, patch));
     setBusy(false);
     if (sentence === undefined) {
       onClose();

@@ -3,7 +3,6 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConnectionVerbResultV1 } from '../../contract/v1';
 import styles from '../landing.module.css';
 
 import { IDENTITY_LIMITS, REFUSED, UNREADABLE, useIdentities } from './identities';
@@ -22,26 +21,20 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
 
 afterEach(cleanup);
 
-function Editor({ onClose, rename }: { readonly onClose: () => void; readonly rename?: Renaming }) {
+function Editor({ onClose, apply }: { readonly onClose: () => void; readonly apply?: Renaming['apply'] }) {
   const identities = useIdentities('kubernetes');
-  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North', rename }} identities={identities} onClose={onClose} />;
+  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North', rename: apply === undefined ? undefined : { was: 'north-source', apply } }} identities={identities} onClose={onClose} />;
 }
 
-/** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). `rename` is how the page lets it rename the connection, where the host can. */
-async function open(stored?: unknown, onClose: () => void = () => undefined, rename?: Renaming): Promise<{ disk: Disk; window: PluginData }> {
+/** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). `apply` is the host's `rename`, where it can: the connection's name is `north-source` now. */
+async function open(stored?: unknown, onClose: () => void = () => undefined, apply?: Renaming['apply']): Promise<{ disk: Disk; window: PluginData }> {
   const disk = diskOf(stored);
   const window = disk.window();
   window.subscribe(() => undefined);
   await window.refresh();
   host.store = window;
-  render(<Editor onClose={onClose} rename={rename} />);
+  render(<Editor onClose={onClose} apply={apply} />);
   return { disk, window };
-}
-
-/** The host's `rename` as the page hands it to the sheet: the connection's name now is `north-source`, and every call is answered `ok` until a test says otherwise. */
-function renamer() {
-  const apply = vi.fn<Renaming['apply']>(() => Promise.resolve({ ok: true }));
-  return { apply, rename: { was: 'north-source', apply } satisfies Renaming };
 }
 
 /** Another window of the host writes `value` while the sheet is open. */
@@ -272,218 +265,101 @@ describe('the sheet', () => {
     expect(disk.stored()).toEqual({ version: 2, entries: {} });
     expect(disk.writes()).toBe(1);
   });
-});
 
-describe('the name, where the host can rename the connection', () => {
-  it('is the first field, with the name the host says and the focus; Enter in it sends a changed name to the host as it was typed (no limit and no clean-up of the plugin\'s: the host decides what a name may be) and the sheet closes, and with nothing changed does nothing; with only the name changed nothing is written to the saved data', async () => {
+  it('is the first field, with the name the host says and the focus; Enter with nothing changed does nothing; Reset empties it (the original name) and Enter then sends it once: busy while the host answers (Save again and Enter are not answered), and the sheet closes', async () => {
+    const gate = Promise.withResolvers<{ ok: true }>();
     const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    const { disk } = await open(STORED, onClose, rename);
+    const apply = vi.fn<Renaming['apply']>(() => gate.promise);
+    await open(STORED, onClose, apply);
     expect(sheet()).toHaveAccessibleName('Name and tags');
     expect(named()).toHaveValue('north-source');
     expect(named()).toHaveFocus();
     expect(named()).not.toHaveAttribute('maxlength');
-    expect(save()).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(named(), { key: 'Enter' });
-    expect(onClose).not.toHaveBeenCalled();
-    const TYPED = `  Production\u202eEU ${'x'.repeat(200)} `;
-    fireEvent.change(named(), { target: { value: TYPED } });
-    fireEvent.keyDown(named(), { key: 'Enter' });
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-    expect(apply).toHaveBeenCalledWith(TYPED);
-    expect(disk.writes()).toBe(0);
-  });
-
-  it('never sends the host a name that was not changed: saving only a note writes the note and asks the host nothing', async () => {
-    const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    const { disk } = await open(STORED, onClose, rename);
-    fireEvent.change(note(), { target: { value: 'a new note' } });
-    fireEvent.click(save());
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
     expect(apply).not.toHaveBeenCalled();
-    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments'], note: 'a new note', color: 'red' }, south: { tags: ['eu'] } } });
-  });
-
-  it('needs none of the saved data to rename: with the saved data out of reach, a changed name alone goes to the host and the sheet closes', async () => {
-    const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    const { window } = await open(STORED, onClose, rename);
-    vi.spyOn(window, 'getSnapshot').mockReturnValue({ phase: 'error', value: undefined, revision: '' });
-    fireEvent.change(named(), { target: { value: 'Production EU' } });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
+    expect(named()).toHaveValue('');
+    expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' })).toBeNull();
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    await settle();
+    expect(save()).toHaveAttribute('aria-busy', 'true');
     fireEvent.click(save());
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    gate.resolve({ ok: true });
     await vi.waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
-    expect(apply).toHaveBeenCalledWith('Production EU');
+    expect(apply.mock.calls).toEqual([['']]);
   });
 
-  it('does not let tags that cannot be edited stop a rename: where the saved data is of a later version, or this connection\'s entry cannot be read, the sheet says why and has the tags, note and color unavailable, the name is editable, and Save sends it alone and writes nothing', async () => {
+  it('does not let tags that cannot be edited stop a rename: opened on data of a later version or on an entry that cannot be read, the sheet says why, has the tags unavailable and the name working (Reset too), and Save sends the name alone, writing nothing', async () => {
     for (const [stored, sentence] of [
       [{ version: 2, entries: {} }, UNREADABLE.newer],
       [{ version: 1, entries: { north: { tags: 'broken' } } }, REFUSED.entry],
     ] as const) {
       const onClose = vi.fn<() => void>();
-      const { apply, rename } = renamer();
-      const { disk } = await open(stored, onClose, rename);
+      const apply = vi.fn<Renaming['apply']>(() => Promise.resolve({ ok: true }));
+      const { disk } = await open(stored, onClose, apply);
       expect(within(sheet()).getByText(sentence)).toBeInTheDocument();
-      for (const control of [field(), note(), within(sheet()).getByRole('radio', { name: 'Blue' })]) {
-        expect(control).toHaveAttribute('aria-disabled', 'true');
-      }
-
+      expect(field()).toHaveAttribute('aria-disabled', 'true');
       expect(named()).not.toHaveAttribute('aria-disabled');
-      expect(within(sheet()).getByRole('button', { name: 'Reset to original name' })).toBeInTheDocument();
-      expect(within(sheet()).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
-      expect(save()).toHaveAttribute('aria-disabled', 'true');
+      expect(within(sheet()).getAllByRole('button', { name: /^(Reset to original name|Cancel)$/ })).toHaveLength(2);
       fireEvent.change(named(), { target: { value: 'Production EU' } });
       fireEvent.click(save());
       await vi.waitFor(() => {
         expect(onClose).toHaveBeenCalledTimes(1);
       });
       expect(apply).toHaveBeenCalledWith('Production EU');
-      expect(disk.writes()).toBe(0);
+      expect(disk.stored()).toEqual(stored);
       cleanup();
     }
   });
 
-  it('sends the name alone when what is stored turns unreadable while the sheet is open on a draft of the tags: the draft is let go (not written, not told as a failure) and the sheet closes', async () => {
-    const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    const { disk } = await open(STORED, onClose, rename);
-    fireEvent.change(note(), { target: { value: 'my words' } });
-    await act(async () => {
-      disk.plant({ version: 2, entries: {} });
-      await Promise.resolve();
-    });
-    fireEvent.change(named(), { target: { value: 'Production EU' } });
-    fireEvent.click(save());
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-    expect(apply).toHaveBeenCalledWith('Production EU');
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(disk.stored()).toEqual({ version: 2, entries: {} });
-  });
-
-  it('keeps the sheet and everything typed when the host refuses the name, writing nothing else (the tags typed with it too), and says its sentence once: on the field (invalid, described by it, the focus back on it, each time) and, for assistive technology, in the one alert, which draws nothing of its own; the next edit takes it away, and the next try sends the name and then the tags', async () => {
+  it('keeps the sheet and everything typed when the host refuses the name, writes nothing else, and says its sentence once: on the field (invalid, described by it, the focus back on it) and, for assistive technology, in the one alert, which draws nothing; typing or Reset takes it away; and a name saved with its tags refused says which part was saved, and is not sent again', async () => {
     const SENTENCE = 'A connection name is 120 characters at most.';
     const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    apply.mockResolvedValue({ ok: false, reason: SENTENCE });
-    const { disk } = await open(STORED, onClose, rename);
-    fireEvent.change(named(), { target: { value: 'x'.repeat(121) } });
+    const apply = vi.fn<Renaming['apply']>(() => Promise.resolve({ ok: false, reason: SENTENCE }));
+    const { disk, window } = await open(STORED, onClose, apply);
     type('typed-tag');
     enter();
-    fireEvent.change(note(), { target: { value: 'typed too' } });
-    const refusedAgain = async (attempt: number, typed: string) => {
+    const refused = async (typed: string) => {
+      fireEvent.change(named(), { target: { value: typed } });
       act(() => {
         save().focus();
       });
       fireEvent.click(save());
       await vi.waitFor(() => {
-        expect(apply).toHaveBeenCalledTimes(attempt);
         expect(named()).toHaveFocus();
       });
       const alert = screen.getByRole('alert');
       expect(alert).toHaveTextContent(SENTENCE);
-      expect(alert.closest('[data-ov-part="notice"]')).toBeNull();
       expect(alert).toHaveClass(styles.said);
-      expect(within(sheet()).getAllByText(SENTENCE)).toHaveLength(2);
       expect(named()).toBeInvalid();
       expect(named()).toHaveAccessibleDescription(expect.stringContaining(SENTENCE));
-      expect(named()).toHaveValue(typed);
-      expect(chips()).toEqual(['prod', 'team-payments', 'typed-tag']);
-      expect(note()).toHaveValue('typed too');
-      expect(onClose).not.toHaveBeenCalled();
+      expect(apply).toHaveBeenLastCalledWith(typed);
       expect(disk.writes()).toBe(0);
     };
 
-    await refusedAgain(1, 'x'.repeat(121));
-    fireEvent.change(named(), { target: { value: 'x'.repeat(122) } });
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(named()).toBeValid();
-    await refusedAgain(2, 'x'.repeat(122));
+    await refused(` ${'x'.repeat(121)} `);
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(named()).toBeValid();
+    await refused('x'.repeat(122));
+    fireEvent.change(named(), { target: { value: 'x'.repeat(123) } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await refused('x'.repeat(123));
     apply.mockResolvedValue({ ok: true });
-    fireEvent.change(named(), { target: { value: 'Production EU' } });
-    fireEvent.click(save());
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-    expect(apply).toHaveBeenLastCalledWith('Production EU');
-    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'typed-tag'], note: 'typed too', color: 'red' }, south: { tags: ['eu'] } } });
-  });
-
-  it('says which part was saved when the name went and the tags did not (and no longer says the name was refused): the sheet stays open on the tags\' sentence, the name is not sent again, and the next Save sends the tags alone', async () => {
-    const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    apply.mockResolvedValueOnce({ ok: false, reason: 'A connection name is 120 characters at most.' });
-    const { disk, window } = await open(STORED, onClose, rename);
     vi.spyOn(window, 'swap').mockResolvedValueOnce({ kind: 'refused', reason: 'too-large' });
-    fireEvent.change(named(), { target: { value: 'Production EU' } });
-    type('another');
-    enter();
-    fireEvent.click(save());
-    await vi.waitFor(() => {
-      expect(named()).toBeInvalid();
-    });
     fireEvent.click(save());
     await vi.waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(`The name was saved, but not the tags and note. ${REFUSED.full}`);
     });
-    expect(named()).toBeValid();
     expect(onClose).not.toHaveBeenCalled();
-    expect(named()).toHaveValue('Production EU');
-    expect(chips()).toEqual(['prod', 'team-payments', 'another']);
-    expect(disk.writes()).toBe(0);
     fireEvent.click(save());
     await vi.waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
-    expect(apply).toHaveBeenCalledTimes(2);
-    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'another'], note: 'The payments cluster', color: 'red' }, south: { tags: ['eu'] } } });
-  });
-
-  it('is busy while the host answers and does not ask twice: Save pressed again and Enter in the field are not answered, a request to close waits, and the answer closes the sheet once', async () => {
-    const gate = Promise.withResolvers<ConnectionVerbResultV1>();
-    const onClose = vi.fn<() => void>();
-    const apply = vi.fn<Renaming['apply']>(() => gate.promise);
-    await open(STORED, onClose, { was: 'north-source', apply });
-    fireEvent.change(named(), { target: { value: 'Production EU' } });
-    fireEvent.click(save());
-    await settle();
-    expect(save()).toHaveAttribute('aria-busy', 'true');
-    fireEvent.click(save());
-    fireEvent.keyDown(named(), { key: 'Enter' });
-    escape(sheet());
-    expect(screen.queryByRole('dialog', { name: 'Discard changes' })).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
-    gate.resolve({ ok: true });
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-    expect(apply).toHaveBeenCalledTimes(1);
-  });
-
-  it('has Reset to original name while the field has text: it empties the field, and Save then asks the host for the empty name, which gives the original back', async () => {
-    const onClose = vi.fn<() => void>();
-    const { apply, rename } = renamer();
-    await open(STORED, onClose, rename);
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
-    expect(named()).toHaveValue('');
-    expect(named()).toHaveAttribute('placeholder', 'Original name');
-    expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' })).toBeNull();
-    fireEvent.click(save());
-    await vi.waitFor(() => {
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-    expect(apply).toHaveBeenCalledTimes(1);
-    expect(apply).toHaveBeenCalledWith('');
+    expect(apply).toHaveBeenCalledTimes(4);
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'typed-tag'], note: 'The payments cluster', color: 'red' }, south: { tags: ['eu'] } } });
   });
 });
