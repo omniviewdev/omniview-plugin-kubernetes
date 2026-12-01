@@ -113,6 +113,7 @@ describe('the offer', () => {
       ['not JSON', { broken: LEGACY }, 'none'],
       ['a record that could not be read', { legacy: OLD, broken: RECORD }, 'none'],
       ['pins not answered yet', { legacy: OLD, loading: ORGANIZATION }, 'none'],
+      ['pins not answered yet, after a decision', { legacy: OLD, record: DISMISSED, loading: ORGANIZATION }, 'none'],
       ['the record not answered yet', { legacy: OLD, loading: RECORD }, 'none'],
       ['the previous key not answered yet', { legacy: OLD, loading: LEGACY }, 'none'],
     ];
@@ -173,7 +174,7 @@ describe('the offer', () => {
       await mount({ legacy: OLD, record });
       expect([world.read.has(LEGACY), item() !== null, review()]).toEqual([false, true, null]);
       await press('Open');
-      expect([world.read.has(LEGACY), list('Will be added')]).toEqual([true, ['prod-use1', 'prod-apse2', 'kind-dev']]);
+      expect([world.read.has(LEGACY), list('Will be added'), review()]).toEqual([true, ['prod-use1', 'prod-apse2', 'kind-dev'], null]);
       cleanup();
       world.read.clear();
     }
