@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
 
-import { connectionFace, namespacesFace, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
+import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
 import type { ContextV1, FrameV1, ListPageViewV1 } from '../contract/v1';
 import { sidebarCount } from '../sidebar/count';
 import { openKey, publishOpenCount } from '../sidebar/openCounts';
-import { ALL_NAMESPACES } from '../sidebar/scope';
+import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
+import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import type { KindDefinition, KindRow } from './definition';
 import { kindListSource, type KindListSource } from './source';
@@ -27,14 +28,16 @@ export const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFact
  * How the page sits in the frame: the tab, the status bar's path and the scope lane, as plain data. The lane is declared from the first render (`connectionFace`): the
  * connection the page reads, once the plugin's connections have answered, or the one the route names while they are on their way. A value the page learns from its data
  * (the count of objects) reaches the frame when the page that owns the data is wired to it (slice 1a.7).
+ *
+ * The Namespaces face is the control of the namespace dimension (`namespacesControl`): it says the namespaces the page is read in. On the page of a kind that lives in no namespace it says, while a few are chosen, that the choice does not filter the kind.
  */
-export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'nouns' | 'tile'>, connection: Pick<PageConnection, 'named' | 'pending'>): FrameV1 {
+export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'nouns' | 'tile'>, connection: Pick<PageConnection, 'named' | 'pending'>, scope: NamespaceScope = ALL_NAMESPACES): FrameV1 {
   const { named } = connection;
   const title = kind.nouns.other;
   return {
     tab: { title, icon: kind.tile.icon },
     path: named === undefined ? ['Kubernetes', title] : ['Kubernetes', named, title],
-    scope: [connectionFace(connection), namespacesFace('All namespaces')],
+    scope: [connectionFace(connection), namespacesControl(scope, kind.namespaced ? [] : [title])],
   };
 }
 
@@ -43,15 +46,20 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'nouns' | 'tile'>,
 // 1a.7 removes in favour of an explicit Connect (plan D4).
 //
 // A page that is open says how many objects its kind has to the sidebar (`sidebar/openCounts.ts`), which draws that number for the kind and reads no page of one for it (Q2): the count is the list's own, live,
-// from the very source it lists. It is the number of the rows once the whole set is here, and until then the count the first page says it holds (exact, an estimate, or none). The page takes it back when it goes.
+// from the very source it lists. It is the number of the rows once the whole set is here, and until then the count the first page says it holds (exact, an estimate, or none). It says it for the namespaces the page reads, so that it answers the sidebar's
+// count of those and of no others; a kind that lives in no namespace reads the same in any choice. The page takes it back when it goes.
+//
+// The namespaces are what the person chose (`ContextV1.scope`, the same in every tab of the connection): none, for a host that predates the choice, is every namespace.
 export function useKindPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
-  { plugin, route }: ContextV1,
+  { plugin, route, scope: selection }: ContextV1,
   useRowFacts: NonNullable<KindDefinition<TRow>['list']['useRowFacts']> = noRowFacts,
 ): ListPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
-  const view = useKindRows(kind, { pluginID: plugin, connectionID: chosen?.id });
+  const narrowed = useNamespaceScope(selection);
+  const scope = narrowed ?? ALL_NAMESPACES;
+  const view = useKindRows(kind, { pluginID: plugin, connectionID: chosen?.id, scope: narrowed });
   const { state, connect } = view;
   useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' });
   useEffect(() => {
@@ -65,19 +73,20 @@ export function useKindPage<TRow extends KindRow>(
   const refused = view.state.kind === 'denied' || view.failure?.kind === 'denied';
   const countKind = refused ? undefined : view.complete ? 'exact' : view.firstCount?.kind;
   const countValue = refused ? undefined : view.complete ? String(view.rows.length) : view.firstCount?.value;
+  const listed = connectionId === undefined ? undefined : openKey(plugin, connectionId, kind.type, kind.namespaced ? scope : ALL_NAMESPACES);
   useEffect(() => {
-    if (connectionId === undefined) {
+    if (listed === undefined) {
       return undefined;
     }
 
-    return publishOpenCount(openKey(plugin, connectionId, kind.type), sidebarCount(countKind === undefined ? undefined : { kind: countKind, value: countValue }));
-  }, [plugin, connectionId, kind.type, countKind, countValue]);
+    return publishOpenCount(listed, sidebarCount(countKind === undefined ? undefined : { kind: countKind, value: countValue }));
+  }, [listed, countKind, countValue]);
 
-  const frame = kindFrame(kind, connection);
+  const frame = kindFrame(kind, connection, scope);
   if (chosen === undefined) {
     return { frame, source: pending ? WAITING : NO_CONNECTIONS };
   }
 
-  // A list reads every namespace, as the lane says; there is no namespace menu yet.
-  return { frame, source: kindListSource(view, kind.nouns.other, ALL_NAMESPACES) };
+  // The words of a refusal name the namespaces the list reads.
+  return { frame, source: kindListSource(view, kind.nouns.other, scope) };
 }

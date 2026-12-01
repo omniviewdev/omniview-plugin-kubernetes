@@ -9,7 +9,7 @@ import type { KindView } from './useKindRows';
 
 type PodsView = KindView<PodRow>;
 
-/** The mapping for the Pods list: the words of a failure name the kind in the plural. A list reads every namespace (there is no namespace menu yet). */
+/** The mapping for the Pods list: the words of a failure name the kind in the plural. The list reads every namespace here; the tests that name the namespaces chosen say them. */
 const podsListSource = (pods: PodsView) => kindListSource(pods, 'Pods', ALL_NAMESPACES);
 
 // A view as `useKindRows` hands it over; only what the mapping reads is real.
