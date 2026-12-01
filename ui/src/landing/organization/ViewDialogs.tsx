@@ -10,8 +10,8 @@ export type ViewAsk = { readonly kind: 'save'; readonly params: Params } | { rea
 const WORDS = {
   save: { title: 'Save view', verb: 'Save' },
   rename: { title: 'Rename view', verb: 'Rename' },
-  replace: { title: 'Replace saved view', verb: 'Replace', message: 'The saved view is replaced with what this page shows now. Its name stays.' },
-  delete: { title: 'Delete view', verb: 'Delete', message: 'The view is deleted. The page stays as it is.' },
+  replace: { title: 'Replace saved view', verb: 'Replace' },
+  delete: { title: 'Delete view', verb: 'Delete' },
 } as const;
 
 /** `onLeave` is called as a delete is confirmed, so that the page never says it is the view it has just deleted; `onClose` is told the id of a view just saved, which the page is then tied to. */
@@ -45,8 +45,8 @@ export function ViewDialog({ views, ask, onLeave, onClose }: { readonly views: V
   };
 
   if (ask.kind === 'replace' || ask.kind === 'delete') {
-    const { title, verb, message } = WORDS[ask.kind];
-    return <ConfirmDialog title={title} icon={ask.kind === 'delete' ? 'trash' : 'repeat'} subject={{ name: ask.view.name, kind: 'View' }} message={message} confirmLabel={verb} tone="danger" busy={busy} error={failure} onConfirm={() => void submit()} onCancel={close} />;
+    const { title, verb } = WORDS[ask.kind];
+    return <ConfirmDialog title={title} icon={ask.kind === 'delete' ? 'trash' : 'repeat'} subject={{ name: ask.view.name, kind: 'View' }} message="" confirmLabel={verb} tone="danger" busy={busy} error={failure} onConfirm={() => void submit()} onCancel={close} />;
   }
 
   return (

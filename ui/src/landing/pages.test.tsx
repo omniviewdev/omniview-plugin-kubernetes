@@ -235,8 +235,8 @@ describe('the home page', () => {
     // connected or not: the host keeps what a connection that is not connected said last.
     expect(within(kind).getByText('v1.35.0')).toBeInTheDocument();
     expect(within(orders).getByText('us-east-1')).toBeInTheDocument();
-    expect(within(orders).getByRole('img', { name: 'Kubernetes version: Connect to see the version.' })).toBeInTheDocument();
-    expect(within(kind).getByRole('img', { name: 'Region: The kubeconfig does not state a region for this connection.' })).toBeInTheDocument();
+    expect(within(orders).getByRole('img', { name: 'Kubernetes version: Not connected' })).toBeInTheDocument();
+    expect(within(kind).getByRole('img', { name: 'Region: Not stated' })).toBeInTheDocument();
     // A call with no connection (the quick view's, while none is shown) reads nothing.
     expect([...new Set(world.asked.flatMap((read) => read.connection ?? []))].sort()).toEqual(['c5', 'c6', 'c7', 'c8', 'down', 'kind-a', 'orders', 'sign']);
     expect(world.asked.filter((read) => read.enabled === false)).toEqual([]);
@@ -355,7 +355,7 @@ describe('the menu of a connection', () => {
     // A check that passes is told, since nothing else on the row says it; the host is asked for the connection by its key.
     await pick('north', 'Check connection');
     expect(check).toHaveBeenCalledWith('north');
-    expect(screen.getByRole('status')).toHaveTextContent('Check passed. north is healthy.');
+    expect(screen.getByRole('status')).toHaveTextContent('Check passed. north');
 
     // A verb the host answers with a line is told in the host's words; a person who said no to the host's question is told nothing, and what was told before goes.
     disconnect.mockResolvedValueOnce({ ok: false, reason: 'The connection did not stop.' });
@@ -383,12 +383,13 @@ describe('the menu of a connection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();
 
-    // What the host is doing is drawn over the state's word, the first button is busy and does nothing, and the menu offers nothing that the host would refuse in a sentence of its own.
+    // What the host is doing is drawn over the state's word, the first button is busy and does nothing and says the same word as its reason, and the menu offers nothing that the host would refuse in a sentence of its own.
     const rows = rowsOf();
-    expect(within(rows[2]).getByText('Checking…')).toBeInTheDocument();
+    expect(within(rows[2]).getAllByText('Checking…')).toHaveLength(2);
     const primary = within(rows[2]).getByRole('button', { name: 'Open' });
     expect(primary).toHaveAttribute('aria-busy', 'true');
     expect(primary).toHaveAttribute('aria-disabled', 'true');
+    expect(primary).toHaveAccessibleDescription('Checking…');
     open.mockClear();
     fireEvent.click(primary);
     expect(open).not.toHaveBeenCalled();
@@ -557,7 +558,7 @@ describe('the facts of a connection', () => {
     expect(within(live).queryByText('eu-west-1')).toBeNull();
     expect(within(live).getByText('v1.31.4')).toHaveAttribute('data-ov-tip', 'v1.31.4-eks-aeac579');
     expect(within(gone).getByText('v1.30.2')).toHaveAttribute('data-last-known');
-    const noRegion = 'Region: The kubeconfig does not state a region for this connection.';
+    const noRegion = 'Region: Not stated';
     expect(within(gone).getByRole('img', { name: noRegion })).toBeInTheDocument();
     expect(within(blank).getByRole('img', { name: noRegion })).toBeInTheDocument();
 
@@ -574,7 +575,7 @@ describe('the facts of a connection', () => {
     expect(within(liveCard).getByText('EKS')).not.toHaveAttribute('data-last-known');
     expect(within(liveCard).queryByText('kind')).toBeNull();
     expect(within(goneCard).getByText('EKS')).not.toHaveAttribute('data-last-known');
-    expect(within(blankCard).getByRole('img', { name: 'Platform: The kubeconfig does not state a platform for this connection.' })).toBeInTheDocument();
+    expect(within(blankCard).getByRole('img', { name: 'Platform: Not stated' })).toBeInTheDocument();
   });
 });
 
@@ -791,7 +792,7 @@ describe('the filters in force on the page of all the connections', () => {
     type('platform:eks  -region:us-east-1 fixture');
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Platform: eks', 'Remove Not region: us-east-1']);
     expect(names()).toEqual(['bravo']);
-    expect(footer()?.textContent).toContain('1 of 5 connections2 connections left out: a fact this search reads is not known.');
+    expect(footer()?.textContent).toContain('1 of 5 connections2 not known');
 
     const region = screen.getByRole('button', { name: 'Remove Not region: us-east-1' });
     region.focus();
@@ -815,7 +816,7 @@ describe('the filters in force on the page of all the connections', () => {
     type('foo:bar');
     expect(chips()).toEqual(['Remove Search: foo:bar']);
     expect(names()).toEqual(['echo']);
-    expect(footer()?.textContent).toContain('Not a search field: foo (searched as text). Fields: platform, region, name, status, tag, environment.');
+    expect(footer()?.textContent).toContain('foo: searched as text');
   });
 
   it('has Clear filters, which takes the saved view, the folder, the search and the values of every facet off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
@@ -1784,7 +1785,7 @@ describe('the person\'s folders', () => {
     expect(screen.queryByRole('button', { name: 'More actions for Connections' })).toBeNull();
   });
 
-  it('edits the open folder in a sheet that shows in its chip once saved, and deletes it behind a question that says its connections are kept: Cancel changes nothing, the page asks for the route without the folder (All) as Delete is pressed, so that it never says Missing folder of it, a failure stays in the question, and the connections stay', async () => {
+  it('edits the open folder in a sheet that shows in its chip once saved, and deletes it behind a question: Cancel changes nothing, the page asks for the route without the folder (All) as Delete is pressed, so that it never says Missing folder of it, a failure stays in the question, and the connections stay', async () => {
     const disk = hostHolds({ version: 1, folders: [{ id: 'f1', name: 'Production', members: ['alpha', 'charlie'] }, { id: 'f2', name: 'Payments', members: ['bravo'] }] });
     const swap = vi.spyOn(world.folders as runtime.PluginData, 'swap');
     const { setParams, remove, moveTo } = mount(ConnectionsList, three(), { folder: 'f1' });
@@ -1808,7 +1809,6 @@ describe('the person\'s folders', () => {
       return dialog('Delete folder');
     };
     expect(ask()).toHaveTextContent('Prod EU');
-    expect(dialog('Delete folder')).toHaveTextContent('The connections in it are kept.');
     expect(within(dialog('Delete folder')).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     fireEvent.click(within(dialog('Delete folder')).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -2110,8 +2110,7 @@ describe('the cards of the home page', () => {
     expect(listed('Fleet')).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
     expect(listed('EKS')).toEqual(['hotel', 'india', 'juliet', 'kilo', 'lima']);
     expect(within(card('Empty')).queryByRole('region')).toBeNull();
-    expect(within(card('Empty')).getByText('No connections in Empty')).toBeInTheDocument();
-    expect(within(card('Empty')).getByText('Add members or an automatic rule.')).toBeInTheDocument();
+    expect(within(card('Empty')).getByText('No connections')).toBeInTheDocument();
     expect(within(card('Saved views')).getAllByRole('listitem').map((row) => row.textContent)).toEqual(['EKS attention', 'Cards', 'Prod', 'Europe', 'Sorted']);
     expect(within(card('Saved views')).getByRole('list', { name: 'Saved views' })).toBeInTheDocument();
     fireEvent.click(within(card('Fleet')).getByRole('button', { name: 'Collapse Fleet' }));
@@ -2279,7 +2278,7 @@ describe('the cards of the home page', () => {
     expect([screen.queryByRole('alert'), said(), disks.folders.writes()]).toEqual([null, '', 2]);
   });
 
-  it('opens the editors that exist from the menus, each for its own folder or view: Edit folder… the sheet, Delete folder… the question that says its connections are kept, Rename… and Delete… of a view their dialogs; each changes that folder or view and no other', async () => {
+  it('opens the editors that exist from the menus, each for its own folder or view: Edit folder… the sheet, Delete folder… the question, Rename… and Delete… of a view their dialogs; each changes that folder or view and no other', async () => {
     const disks = hostHolds();
     mount(Home, twelve());
     await settle();
@@ -2288,7 +2287,6 @@ describe('the cards of the home page', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit folder' })).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     await pickAt('Actions for folder Empty', 'Delete folder…');
-    expect(screen.getByRole('dialog', { name: 'Delete folder' })).toHaveTextContent('The connections in it are kept.');
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete folder' })).getByRole('button', { name: 'Delete' }));
     await settle();
     expect([headings(), ids(disks.folders, 'folders')]).toEqual([['Connections', 'Fleet', 'EKS', 'Saved views'], ['f1', 'f2']]);
@@ -2410,7 +2408,7 @@ describe('the quick view of a connection', () => {
     act(() => { last()?.primary?.onSelect(); });
     expect(open).toHaveBeenCalledWith('north', undefined);
     await choice('south');
-    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: 'The kubeconfig does not state a platform for this connection.' }, { label: 'Kubernetes', value: 'Connect to see the version.' }, { label: 'Region', value: 'The kubeconfig does not state a region for this connection.' }, { label: 'Connection ID', value: 'south' }] });
+    expect(last()).toMatchObject({ status: { label: 'Not responding', role: 'error' }, notice: { tone: 'error', message: 'The server did not answer.' }, primary: { label: 'Retry' }, rows: [{ label: 'Platform', value: 'Not stated' }, { label: 'Kubernetes', value: 'Not connected' }, { label: 'Region', value: 'Not stated' }, { label: 'Connection ID', value: 'south' }] });
   });
 
   it('never gives the host a record it refuses for what a person wrote or a kubeconfig said: forty tags and folders, a note of 5,000 characters, a name of 400, a reason that says nothing, a time no calendar has', async () => {
@@ -2439,7 +2437,7 @@ describe('the quick view of a connection', () => {
     expect(last()).toMatchObject({ title: 'north-prod', status: { role: 'attention' }, notice: { message: 'Sign in.' }, primary: { label: 'Sign in' }, menu: { key: 'north' } });
     expect(last()?.rows).toContainEqual({ label: 'Connection ID', value: 'north', mono: true, copy: true });
     act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', busy: 'checking' }), connection('south', 'disconnected'))); });
-    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'A check is under way. Try again when it has finished.' } });
+    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'Checking…' } });
     act(() => { tags.plant({ version: 1, entries: { north: { tags: ['edge'] } } }); filed.plant({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }] }); });
     await settle();
     expect(last()?.rows).toEqual(expect.arrayContaining([{ label: 'Tags', value: ['edge'] }, { label: 'Folders', value: 'Fleet' }]));
@@ -2481,7 +2479,7 @@ describe('the quick view of a connection', () => {
       await settle();
       const entry = item('north', 'Quick view');
       expect(entry.getAttribute('aria-disabled')).toBe(room ? null : 'true');
-      expect(entry.getAttribute('data-ov-tip')).toBe(room ? null : 'The window is too narrow to show the quick view.');
+      expect(entry.getAttribute('data-ov-tip')).toBe(room ? null : 'Window too narrow');
       fireEvent.click(entry);
       await settle();
       expect(show.mock.lastCall?.[0] != null).toBe(room);
@@ -2631,7 +2629,7 @@ describe('the columns of the table of all the connections', () => {
     expect(headers()).toEqual(DEFAULT);
     fireEvent.click(picker());
     expect(screen.getByRole('option', { name: /^Status/ })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('option', { name: /^Status/ })).toHaveTextContent('The table is sorted by it.');
+    expect(screen.getByRole('option', { name: /^Status/ })).toHaveTextContent('Sorted');
     moveTo({});
     expect(headers()).toEqual(['Connection', 'Kubernetes', 'Region', 'Actions']);
   });
@@ -2697,7 +2695,7 @@ describe('the import from the previous version', () => {
     expect(JSON.stringify(menu.mock.calls.map(([asked, key, items, label]) => [asked, key, items.map((entry) => ('label' in entry ? entry.label : entry.id)), label]))).not.toContain('planted-context-5e0b');
   });
 
-  it('offers "Reset import record…" for a record that cannot be read, makes no offer over it, says in the dialog that the offer will return, and Reset brings it back', async () => {
+  it('offers "Reset import record…" for a record that cannot be read, makes no offer over it, opens its Reset dialog, and Reset brings the offer back', async () => {
     const record = diskOf({ version: 2 });
     [world.data, world.folders, world.migration, world.legacy, world.identities, world.recent, world.overrides, world.opened, world.groups, world.sections] = [diskOf({ version: 1, pins: [] }).window(), diskOf({ version: 1, folders: [] }).window(), record.window(), diskOf(['prod-alpha']).window(), diskOf().window(), diskOf().window(), diskOf().window(), diskOf().window(), diskOf().window(), diskOf().window()];
     world.listed = [own('alpha-aa', 'alpha', 'prod-alpha')];
@@ -2710,7 +2708,7 @@ describe('the import from the previous version', () => {
     fireEvent.click(within(dialog('Import from the previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     overflow();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));
-    expect(dialog('Reset import record')).toHaveTextContent('The offer to import from the previous version will return.');
+    expect(dialog('Reset import record')).toHaveTextContent('Cannot be read');
     fireEvent.click(within(dialog('Reset import record')).getByRole('button', { name: 'Reset' }));
     await settle();
     expect([record.stored(), review() !== null]).toEqual([{ version: 1, imported: {} }, true]);

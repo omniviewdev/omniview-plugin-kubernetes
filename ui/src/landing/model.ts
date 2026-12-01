@@ -248,14 +248,6 @@ export function standingOf({ word, role, busy }: Pick<ConnectionRow, 'word' | 'r
   return busy === undefined ? { word, role } : { word: BUSY_WORDS[busy], role: 'progress' };
 }
 
-/** What is under way, as the reason a verb is refused: the host refuses a second verb on a connection, and its own stop waits behind a start that does not end. */
-const UNDER_WAY: Readonly<Record<ConnectionBusyV1, string>> = {
-  connecting: 'A start is under way.',
-  checking: 'A check is under way.',
-  disconnecting: 'A disconnect is under way.',
-  removing: 'A removal is under way.',
-};
-
 /** What the menu of a connection allows: for each verb, why it is not (the reason the menu says in its tip), or undefined when it is. */
 export type Allowed = {
   readonly open: string | undefined;
@@ -271,12 +263,12 @@ export type Allowed = {
  */
 export function allowedOf({ state, busy }: Pick<ConnectionRow, 'state' | 'busy'>): Allowed {
   const working = busy ?? (state === 'connecting' ? 'connecting' : undefined);
-  const refused = working === undefined ? undefined : `${UNDER_WAY[working]} Try again when it has finished.`;
+  const refused = working === undefined ? undefined : BUSY_WORDS[working];
   const connected = state === 'connected';
   return {
     open: refused,
     connect: refused ?? (connected ? 'Already connected.' : undefined),
-    check: refused ?? (connected ? undefined : 'Connect first to check it.'),
+    check: refused ?? (connected ? undefined : 'Not connected.'),
     disconnect: refused ?? (connected ? undefined : state === 'disconnected' ? 'Already disconnected.' : 'Not connected.'),
     remove: refused,
   };

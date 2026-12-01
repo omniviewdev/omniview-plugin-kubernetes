@@ -1,5 +1,5 @@
 import { Button, ConfirmDialog, Disclosure, Field, FormActions, IconButton, ListRows, Notice, SegmentedControl, Select, Sheet, Stack, SwatchPicker, Text, TextInput, ValuePicker, type SegmentedOption, type SelectOption, type ValuePickerOption } from '@omniviewdev/kit';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 
 import { isObject } from '../../kinds/object';
 import type { ConnectionRow } from '../model';
@@ -17,6 +17,22 @@ const FIELD_OPTIONS: readonly SelectOption[] = Object.entries(FIELDS).map(([valu
 const opOptions = (field: RuleField): readonly SelectOption[] => FIELDS[field].ops.map((op) => ({ value: op, label: OPS[op].label }));
 /** How many connections a list of the preview draws: the mock's preview covers its first 256. */
 const SHOWN = 256;
+/** Why a locked sheet cannot be changed: the sentence of the store is in the notice at the top, once. */
+const LOCKED = 'Cannot be changed';
+
+type Listed = { readonly id: string; readonly title: string; readonly meta?: string };
+
+/** A group of the preview: its name with the count of everything in it, and the first of its rows. */
+function Group({ title, label, rows }: { readonly title: string; readonly label: string; readonly rows: readonly Listed[] }) {
+  return (
+    <Disclosure title={title} meta={String(rows.length)} level={4} defaultOpen>
+      <Stack gap={8}>
+        <ListRows label={label} rows={rows.slice(0, SHOWN)} />
+        {rows.length > SHOWN ? <Text as="p" tone="muted">{`+${String(rows.length - SHOWN)}`}</Text> : null}
+      </Stack>
+    </Disclosure>
+  );
+}
 
 export type FolderSheetProps = {
   /** The folder as it was when the sheet opened: what the draft starts from and what it is compared with. */
@@ -48,8 +64,6 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
   const seen = rows.map((row) => ({ row, by: members.has(row.key), rule: evaluate(factsOf(row), items) }));
   const matching = seen.filter(({ by, rule }) => by || rule === true);
   const unknown = seen.filter(({ by, rule }) => !by && rule === undefined);
-  // The ones taken out by hand here that a rule still includes.
-  const still = seen.filter(({ row, by, rule }) => !by && rule === true && folder.members.has(row.key)).length;
   const patch: Patch = {
     ...(name === folder.name ? {} : { name }),
     ...(color === folder.color ? {} : { color: color ?? null }),
@@ -60,8 +74,8 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
   };
   const dirty = Object.keys(patch).length > 0;
   // Where what is stored turned unreadable while the sheet is open the draft stays, and nothing can be changed or saved.
-  const reason = folders.sentence === undefined ? undefined : 'The saved folders cannot be changed.';
-  const blocked = reason ?? (cleaned(name) === '' ? 'Enter a name.' : rules.some((item) => ruleOf(item, true)?.value === '') ? 'Give every rule a value.' : dirty ? undefined : 'Change a value before saving.');
+  const reason = folders.sentence === undefined ? undefined : LOCKED;
+  const blocked = reason ?? (cleaned(name) === '' ? 'Enter a name.' : rules.some((item) => ruleOf(item, true)?.value === '') ? 'Give every rule a value.' : dirty ? undefined : 'No changes');
   const options = rows.map((row): ValuePickerOption => ({ value: row.key, label: row.name, description: row.description }));
   const edit = (next: readonly unknown[]): void => { setFailure(undefined); setRules(next); };
   const change = (at: number, next: Readonly<Record<string, string>>): void => { edit(rules.map((item, other) => (other === at && isObject(item) ? { ...item, ...next } : item))); };
@@ -71,7 +85,6 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
     return (value === '' || known.includes(value) ? known : [value, ...known]).map((text) => ({ value: text, label: text }));
   };
   const first = (field: RuleField): string => choices(field, '')[0]?.value ?? '';
-  const more = (count: number): ReactNode => (count > SHOWN ? <Text as="p" tone="muted">{`and ${String(count - SHOWN)} more`}</Text> : null);
 
   const save = async (): Promise<void> => {
     if (busy) {
@@ -122,10 +135,9 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
               onCommit={() => { if (blocked === undefined) { void save(); } }}
             />
           </Field>
-          <Field label="Connections" layout="stacked" help="Connections put in by hand stay in the folder whatever the rules say." disabledReason={reason}>
+          <Field label="Connections" layout="stacked" disabledReason={reason}>
             <ValuePicker label="Connections in the folder" searchable options={options} value={[...members].filter((key) => listed.has(key))} onValueChange={(keys) => { setFailure(undefined); setMembers(new Set([...gone, ...keys])); }} />
           </Field>
-          {still === 0 ? null : <Notice tone="info" live="status">{`Automatic rules still include ${still === 1 ? 'this connection' : 'these connections'}.`}</Notice>}
           {gone.length === 0 ? null : (
             <Disclosure title="Unavailable connections" meta={String(gone.length)} defaultOpen>
               <ListRows
@@ -141,7 +153,6 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
           )}
           <Disclosure title="Automatic rules" meta={rules.length === 0 ? 'None' : String(rules.length)} defaultOpen>
             <Stack gap={8}>
-              <Text as="p" tone="muted">A connection joins the folder when every rule is true. A fact that is not known never makes a rule true or false.</Text>
               {folder.rules === undefined ? <Notice tone="warning">{REFUSED.locked}</Notice> : null}
               {rules.map((item, at) => {
                 const rule = ruleOf(item, true);
@@ -150,7 +161,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
                   // eslint-disable-next-line @eslint-react/no-array-index-key -- a rule has no id and its row keeps no state of its own: its place is its key
                   <Stack key={at} direction="row" gap={8} align="center">
                     {rule === undefined ? (
-                      <Text tone="muted">Unavailable: another version wrote it. It adds no connection and stays.</Text>
+                      <Text tone="muted">Unavailable</Text>
                     ) : (
                       <>
                         <Select label={`${label} field`} width="fill" value={rule.field} options={FIELD_OPTIONS} disabledReason={reason} onValueChange={(field) => { if (isField(field)) { change(at, { field, op: 'equals', value: first(field) }); } }} />
@@ -158,7 +169,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
                         {rule.op === 'equals' || rule.op === 'not-equals' ? (
                           <Select label={`${label} value`} width="fill" placeholder="Choose a value" value={rule.value} options={choices(rule.field, rule.value)} disabledReason={reason} onValueChange={(value) => { change(at, { value }); }} />
                         ) : (
-                          <TextInput label={`${label} value`} width="normal" placeholder="Text to look for" maxLength={FOLDER_LIMITS.value} value={rule.value} disabledReason={reason} onValueChange={(value) => { change(at, { value }); }} />
+                          <TextInput label={`${label} value`} width="normal" maxLength={FOLDER_LIMITS.value} value={rule.value} disabledReason={reason} onValueChange={(value) => { change(at, { value }); }} />
                         )}
                       </>
                     )}
@@ -166,20 +177,13 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
                   </Stack>
                 );
               })}
-              <Stack direction="row"><Button size="compact" variant="ghost" icon="plus" disabledReason={reason ?? (folder.rules === undefined ? REFUSED.locked : rules.length >= FOLDER_LIMITS.rules ? `Use at most ${String(FOLDER_LIMITS.rules)} rules.` : undefined)} onClick={() => { edit([...rules, { field: 'platform', op: 'equals', value: first('platform') }]); }}>Add rule</Button></Stack>
+              <Stack direction="row"><Button size="compact" variant="ghost" icon="plus" disabledReason={reason ?? (folder.rules === undefined ? LOCKED : rules.length >= FOLDER_LIMITS.rules ? `Use at most ${String(FOLDER_LIMITS.rules)} rules.` : undefined)} onClick={() => { edit([...rules, { field: 'platform', op: 'equals', value: first('platform') }]); }}>Add rule</Button></Stack>
             </Stack>
           </Disclosure>
-          <Disclosure title="Matching preview" meta={`${String(matching.length)} ${matching.length === 1 ? 'match' : 'matches'}${unknown.length === 0 ? '' : ` · ${String(unknown.length)} not known`}`} defaultOpen>
+          <Disclosure title="Matching preview" defaultOpen>
             <Stack gap={8}>
-              {matching.length === 0 ? <Text as="p" tone="muted">No connection is in the folder.</Text> : <ListRows label="Matching connections" rows={matching.slice(0, SHOWN).map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
-              {more(matching.length)}
-              {unknown.length === 0 ? null : (
-                <>
-                  <Text as="p" tone="muted">Not known: for these connections a fact a rule reads is missing, or a rule is unavailable, so the rules prove none of them in or out.</Text>
-                  <ListRows label="Connections not known" rows={unknown.slice(0, SHOWN).map(({ row }) => ({ id: row.key, title: row.name, meta: 'Not known' }))} />
-                  {more(unknown.length)}
-                </>
-              )}
+              <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />
+              {unknown.length === 0 ? null : <Group title="Not known" label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name }))} />}
             </Stack>
           </Disclosure>
           <Field label="Color" layout="stacked" disabledReason={reason}>
@@ -193,7 +197,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
           </Field>
         </Stack>
       </Sheet>
-      {asking ? <ConfirmDialog title="Discard changes" message={`Your changes to ${folder.name} are lost, and it goes back to how it was saved.`} confirmLabel="Discard" tone="danger" onConfirm={onClose} onCancel={() => { setAsking(false); }} /> : null}
+      {asking ? <ConfirmDialog title="Discard changes" message="" confirmLabel="Discard" tone="danger" onConfirm={onClose} onCancel={() => { setAsking(false); }} /> : null}
     </>
   );
 }

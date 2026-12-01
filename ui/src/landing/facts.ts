@@ -56,10 +56,10 @@ export type FactsOf = {
 
 const missing = (name: string, reason: string): Shown => ({ kind: 'missing', name, reason });
 
-const LAST_KNOWN = 'Last known value. It may be out of date.';
+const LAST_KNOWN = 'Last known';
 
 /** A value that is the last one known: the tip says so, after what the tip said. */
-const lastKnown = (shown: string, tip: string | undefined): Shown => ({ kind: 'text', text: shown, tip: tip === undefined ? LAST_KNOWN : `${tip}. ${LAST_KNOWN}`, last: true });
+const lastKnown = (shown: string, tip: string | undefined): Shown => ({ kind: 'text', text: shown, tip: tip === undefined ? LAST_KNOWN : `${tip} · ${LAST_KNOWN}`, last: true });
 
 /** The text of a fact that has a value to say: the current one or the last known one. Anything else says no text. */
 const valueOf = (fact: Fact): string | undefined => (fact.state === 'current' || fact.state === 'stale' ? text(fact.value) : undefined);
@@ -75,7 +75,7 @@ export function versionOf(row: FactsOf, read: MetadataRead): Shown {
   const version = valueOf(fact);
   if (version === undefined) {
     // Nothing known: a connection that is connected is asked, one that is not is asked to connect.
-    return missing(name, row.state !== 'connected' ? 'Connect to see the version.' : fact.state === 'unreadable' ? 'The version could not be read.' : 'The server did not report its version.');
+    return missing(name, row.state !== 'connected' ? 'Not connected' : fact.state === 'unreadable' ? 'Could not be read' : 'Not reported');
   }
 
   const { text: short, tip } = versionText(version);
@@ -92,5 +92,5 @@ export function versionOf(row: FactsOf, read: MetadataRead): Shown {
  */
 export function statedOf(row: FactsOf, fact: 'platform' | 'region'): Shown {
   const value = row[fact];
-  return value === undefined ? missing(fact === 'platform' ? 'Platform' : 'Region', `The kubeconfig does not state a ${fact} for this connection.`) : { kind: 'text', text: value };
+  return value === undefined ? missing(fact === 'platform' ? 'Platform' : 'Region', 'Not stated') : { kind: 'text', text: value };
 }

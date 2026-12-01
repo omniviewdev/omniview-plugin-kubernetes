@@ -1,4 +1,4 @@
-import { ConfirmDialog, Field, FormActions, Notice, Sheet, Stack, Text, TextInput } from '@omniviewdev/kit';
+import { ConfirmDialog, Field, FormActions, Notice, Sheet, Stack, TextInput } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import { copyText } from '../clipboard';
@@ -38,6 +38,7 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
     <Sheet
       title={target === undefined ? 'Create folder' : `Reset ${target.name}`}
       icon={target === undefined ? 'folder-plus' : 'trash'}
+      meta={target === undefined ? undefined : 'Cannot be read'}
       size="narrow"
       onClose={() => { onClose(); }}
       footer={
@@ -62,16 +63,14 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
               onCommit={() => void submit()}
             />
           </Field>
-        ) : (
-          <Text>{`What is saved for your ${target.name} cannot be read by this version, so it is shown empty and cannot be changed. Resetting replaces it with an empty one: what it held is lost. Copy it first to keep it.${target.after === undefined ? '' : ` ${target.after}`}`}</Text>
-        )}
+        ) : null}
         {failure === undefined ? null : <Notice tone="error" live="alert">{failure}</Notice>}
       </Stack>
     </Sheet>
   );
 }
 
-/** The question before a folder is deleted, which says its connections are kept. The page leaves the folder (`onLeave`) as the person confirms, so that it never says "Missing folder" of what it has just deleted; `onClose` when the person leaves without, and once it is gone. */
+/** The question before a folder is deleted. The page leaves the folder (`onLeave`) as the person confirms, so that it never says "Missing folder" of what it has just deleted; `onClose` when the person leaves without, and once it is gone. */
 export function DeleteFolderDialog({ folders, folder, onLeave, onClose }: { readonly folders: Folders; readonly folder: Folder; readonly onLeave: () => void; readonly onClose: () => void }) {
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -87,5 +86,5 @@ export function DeleteFolderDialog({ folders, folder, onLeave, onClose }: { read
     }
   };
 
-  return <ConfirmDialog title="Delete folder" icon="trash" subject={{ name: folder.name, kind: 'Folder' }} message="The folder is deleted. The connections in it are kept." confirmLabel="Delete" tone="danger" busy={busy} error={failure} onConfirm={() => void confirm()} onCancel={onClose} />;
+  return <ConfirmDialog title="Delete folder" icon="trash" subject={{ name: folder.name, kind: 'Folder' }} message="" confirmLabel="Delete" tone="danger" busy={busy} error={failure} onConfirm={() => void confirm()} onCancel={onClose} />;
 }
