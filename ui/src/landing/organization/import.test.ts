@@ -64,10 +64,10 @@ describe('the previous version\'s keys', () => {
     });
   });
 
-  it('are total: a value that is not the shape of its key, a row that is no object, a member of another type, an empty id, and a time that is no time (not a number, not after the epoch, in the future) say nothing, and an id that is an object\'s own name is an id like another', () => {
+  it('are total: a value that is not the shape of its key, a row that is no object, an override with every member cleared (`{}`, what the edit page leaves), a member of another type, an empty id, and a time that is no time (not a number, not after the epoch, in the future) say nothing, and an id that is an object\'s own name is an id like another', () => {
     const nothing = legacy(undefined, undefined, undefined, NOW);
     expect([null, 7, 'x', true, [], [{}]].map((value) => legacy(value, value, value, NOW))).toEqual(Array.from({ length: 6 }, () => nothing));
-    const rows = { '': { tags: ['x'] }, a: null, b: [], c: 'x', d: 7, e: { tags: 'prod', description: 7, avatarColor: {} }, f: { tags: [7, null, {}], description: '', avatarColor: '' } };
+    const rows = { '': { tags: ['x'] }, a: null, b: [], c: 'x', d: 7, e: { tags: 'prod', description: 7, avatarColor: {} }, f: { tags: [7, null, {}], description: '', avatarColor: '' }, g: {} };
     expect(legacy([], rows, rows, NOW)).toEqual(nothing);
     const times = Object.fromEntries([['str', '5'], ['nan', Number.NaN], ['inf', Infinity], ['neg', -1], ['zero', 0], ['future', NOW + 1], ['obj', {}], ['now', NOW]].map(([id, lastAccessed]) => [id, { lastAccessed }]));
     expect(legacy([], undefined, times, NOW).recent).toEqual([['now', NOW]]);

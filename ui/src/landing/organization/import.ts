@@ -199,7 +199,7 @@ export async function run({ organization, identities, recent, record }: Targets,
 }
 
 export type Importing = {
-  /** What an import would do now: not known while the previous key or the list of connections has not been read. */
+  /** What an import would do now: not known while a previous key or the list of connections has not been read. */
   readonly plan: Plan | undefined;
   readonly record: MigrationV1;
   readonly dismiss: () => Promise<string | undefined>;
