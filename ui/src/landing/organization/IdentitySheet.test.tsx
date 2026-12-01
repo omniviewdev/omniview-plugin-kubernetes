@@ -3,8 +3,10 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import styles from '../landing.module.css';
+
 import { IDENTITY_LIMITS, REFUSED, UNREADABLE, useIdentities } from './identities';
-import { IdentitySheet } from './IdentitySheet';
+import { IdentitySheet, type Renaming } from './IdentitySheet';
 import { SENTENCES } from './store';
 import { diskOf, settle, type Disk } from './testing';
 
@@ -19,19 +21,19 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
 
 afterEach(cleanup);
 
-function Editor({ onClose }: { readonly onClose: () => void }) {
+function Editor({ onClose, apply }: { readonly onClose: () => void; readonly apply?: Renaming['apply'] }) {
   const identities = useIdentities('kubernetes');
-  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North' }} identities={identities} onClose={onClose} />;
+  return identities === undefined ? null : <IdentitySheet target={{ key: 'north', name: 'North', rename: apply === undefined ? undefined : { was: 'north-source', apply } }} identities={identities} onClose={onClose} />;
 }
 
-/** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). */
-async function open(stored?: unknown, onClose: () => void = () => undefined): Promise<{ disk: Disk; window: PluginData }> {
+/** The sheet for `north` over a host that holds `stored`, once the host has answered its first read (the page opens the editor only then). `apply` is the host's `rename`, where it can: the connection's name is `north-source` now. */
+async function open(stored?: unknown, onClose: () => void = () => undefined, apply?: Renaming['apply']): Promise<{ disk: Disk; window: PluginData }> {
   const disk = diskOf(stored);
   const window = disk.window();
   window.subscribe(() => undefined);
   await window.refresh();
   host.store = window;
-  render(<Editor onClose={onClose} />);
+  render(<Editor onClose={onClose} apply={apply} />);
   return { disk, window };
 }
 
@@ -45,7 +47,8 @@ async function elsewhere(disk: Disk, value: unknown): Promise<void> {
   });
 }
 
-const sheet = () => screen.getByRole('dialog', { name: 'Tags and note' });
+const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and tags)$/ });
+const named = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Display name' });
 const field = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: 'Tags' });
 const note = () => within(sheet()).getByRole<HTMLInputElement>('textbox', { name: /^Note/ });
 const save = () => within(sheet()).getByRole('button', { name: 'Save' });
@@ -261,5 +264,102 @@ describe('the sheet', () => {
     expect(within(sheet()).getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     expect(disk.stored()).toEqual({ version: 2, entries: {} });
     expect(disk.writes()).toBe(1);
+  });
+
+  it('is the first field, with the name the host says and the focus; Enter with nothing changed does nothing; Reset empties it (the original name) and Enter then sends it once: busy while the host answers (Save again and Enter are not answered), and the sheet closes', async () => {
+    const gate = Promise.withResolvers<{ ok: true }>();
+    const onClose = vi.fn<() => void>();
+    const apply = vi.fn<Renaming['apply']>(() => gate.promise);
+    await open(STORED, onClose, apply);
+    expect(sheet()).toHaveAccessibleName('Name and tags');
+    expect(named()).toHaveValue('north-source');
+    expect(named()).toHaveFocus();
+    expect(named()).not.toHaveAttribute('maxlength');
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    expect(apply).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
+    expect(named()).toHaveValue('');
+    expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' })).toBeNull();
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    await settle();
+    expect(save()).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(save());
+    fireEvent.keyDown(named(), { key: 'Enter' });
+    gate.resolve({ ok: true });
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply.mock.calls).toEqual([['']]);
+  });
+
+  it('does not let tags that cannot be edited stop a rename: opened on data of a later version or on an entry that cannot be read, the sheet says why, has the tags unavailable and the name working (Reset too), and Save sends the name alone, writing nothing', async () => {
+    for (const [stored, sentence] of [
+      [{ version: 2, entries: {} }, UNREADABLE.newer],
+      [{ version: 1, entries: { north: { tags: 'broken' } } }, REFUSED.entry],
+    ] as const) {
+      const onClose = vi.fn<() => void>();
+      const apply = vi.fn<Renaming['apply']>(() => Promise.resolve({ ok: true }));
+      const { disk } = await open(stored, onClose, apply);
+      expect(within(sheet()).getByText(sentence)).toBeInTheDocument();
+      expect(field()).toHaveAttribute('aria-disabled', 'true');
+      expect(named()).not.toHaveAttribute('aria-disabled');
+      expect(within(sheet()).getAllByRole('button', { name: /^(Reset to original name|Cancel)$/ })).toHaveLength(2);
+      fireEvent.change(named(), { target: { value: 'Production EU' } });
+      fireEvent.click(save());
+      await vi.waitFor(() => {
+        expect(onClose).toHaveBeenCalledTimes(1);
+      });
+      expect(apply).toHaveBeenCalledWith('Production EU');
+      expect(disk.stored()).toEqual(stored);
+      cleanup();
+    }
+  });
+
+  it('keeps the sheet and everything typed when the host refuses the name, writes nothing else, and says its sentence once: on the field (invalid, described by it, the focus back on it) and, for assistive technology, in the one alert, which draws nothing; typing or Reset takes it away; and a name saved with its tags refused says which part was saved, and is not sent again', async () => {
+    const SENTENCE = 'A connection name is 120 characters at most.';
+    const onClose = vi.fn<() => void>();
+    const apply = vi.fn<Renaming['apply']>(() => Promise.resolve({ ok: false, reason: SENTENCE }));
+    const { disk, window } = await open(STORED, onClose, apply);
+    type('typed-tag');
+    enter();
+    const refused = async (typed: string) => {
+      fireEvent.change(named(), { target: { value: typed } });
+      act(() => {
+        save().focus();
+      });
+      fireEvent.click(save());
+      await vi.waitFor(() => {
+        expect(named()).toHaveFocus();
+      });
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent(SENTENCE);
+      expect(alert).toHaveClass(styles.said);
+      expect(named()).toBeInvalid();
+      expect(named()).toHaveAccessibleDescription(expect.stringContaining(SENTENCE));
+      expect(apply).toHaveBeenLastCalledWith(typed);
+      expect(disk.writes()).toBe(0);
+    };
+
+    await refused(` ${'x'.repeat(121)} `);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Reset to original name' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await refused('x'.repeat(122));
+    fireEvent.change(named(), { target: { value: 'x'.repeat(123) } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    await refused('x'.repeat(123));
+    apply.mockResolvedValue({ ok: true });
+    vi.spyOn(window, 'swap').mockResolvedValueOnce({ kind: 'refused', reason: 'too-large' });
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(`The name was saved, but not the tags and note. ${REFUSED.full}`);
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(save());
+    await vi.waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(apply).toHaveBeenCalledTimes(4);
+    expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod', 'team-payments', 'typed-tag'], note: 'The payments cluster', color: 'red' }, south: { tags: ['eu'] } } });
   });
 });

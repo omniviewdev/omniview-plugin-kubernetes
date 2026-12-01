@@ -83,7 +83,7 @@
   color: var(--ov-fg-muted);
 }
 
-/* The live region that says where a moved folder or view came to be: read by a screen reader and drawn nowhere (out of the flow, so the page's gap does not count it). */
+/* What a screen reader is told and nobody sees (out of the flow, so the page's gap does not count it): the live region that says where a moved folder or view came to be, and the host's sentence for a name it refused, which is drawn once, on the field. */
 .said {
   position: absolute;
   width: 1px;
