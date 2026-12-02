@@ -36,7 +36,7 @@ func TestPodSessionHandlerKeepsEveryOtherLauncherOnItsOwnPath(t *testing.T) {
 				Provider: pluginid.ResourceProvider, Type: "k8s:/pods", ID: "app", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "space"}},
 			}, Incarnation: &uid},
 			Route:          &resourcev2.AccessRoute{Connection: "bound"},
-			ResourcePlugin: pluginid.ResourceProvider, ResourceKey: "k8s:/pods", TTY: true, Command: []string{podDefaultShell},
+			ResourcePlugin: pluginid.ResourceProvider, ResourceKey: "k8s:/pods", TTY: true, Command: podShellCommand(),
 			Params: map[string]string{"container": "app", "containerID": "runtime://original", "containerRestart": "1"},
 		}
 	}
@@ -59,6 +59,7 @@ func TestPodSessionHandlerKeepsEveryOtherLauncherOnItsOwnPath(t *testing.T) {
 		{"the restart count alone", func(o *sdkexec.SessionOptions) { delete(o.Params, "containerID") }, "refused"},
 		{"both markers and a mode", func(o *sdkexec.SessionOptions) { o.Params["mode"] = "attach" }, "refused"},
 		{"both markers and another shell", func(o *sdkexec.SessionOptions) { o.Command = []string{"/bin/sh"} }, "refused"},
+		{"both markers and the shell of the command alone", func(o *sdkexec.SessionOptions) { o.Command = o.Command[:1] }, "refused"},
 		{"both markers without a terminal", func(o *sdkexec.SessionOptions) { o.TTY = false }, "refused"},
 		{"both markers without the Pod's incarnation", func(o *sdkexec.SessionOptions) { o.Reference.Incarnation = nil }, "refused"},
 		{"both markers without a container", func(o *sdkexec.SessionOptions) { o.Params["container"] = "" }, "refused"},

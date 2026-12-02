@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,7 +16,14 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const podDefaultShell = "/bin/bash"
+// A Pod shell starts one command that chooses its shell inside the container: bash when the PATH of the container has one, sh when it does not (busybox, Alpine, distroless
+// debug images). It is the form that k9s uses. exec replaces the wrapper with the shell, so the shell is the process of the exec session and keeps its signals, its exit status,
+// and the TERM and the environment that the runtime gave the session. A container with no sh at all (pause, distroless) cannot start the command: the runtime refuses it, and
+// classifyExecError says that no shell was found.
+const podShellScript = `command -v bash >/dev/null 2>&1 && exec bash || exec sh`
+
+// podShellCommand is the one command of a Pod shell. The plugin registers it as the default command, which is the command the host sends, and the attested shell accepts no other.
+func podShellCommand() []string { return []string{"sh", "-c", podShellScript} }
 
 func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 	return func(pc *types.PluginContext, opts sdkexec.SessionOptions, tty *os.File, stop chan error, resize <-chan sdkexec.SessionResizeInput) error {
@@ -27,7 +35,7 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 		}
 		if pc == nil || pc.Context == nil || tty == nil || opts.Reference == nil || opts.Reference.Incarnation == nil || opts.Route == nil || opts.ResourceData != nil ||
 			opts.ResourcePlugin != pluginid.ResourceProvider || opts.ResourceKey != "k8s:/pods" ||
-			!opts.TTY || len(opts.Command) != 1 || opts.Command[0] != podDefaultShell || len(opts.Params) != 3 || !hasID || !hasRestart || opts.Params["container"] == "" {
+			!opts.TTY || !slices.Equal(opts.Command, podShellCommand()) || len(opts.Params) != 3 || !hasID || !hasRestart || opts.Params["container"] == "" {
 			return resourcev2.NewError("INVALID_REQUEST", "Invalid resource-bound Pod shell target")
 		}
 		pod, namespace, err := nativeExecTarget(pc, opts, "k8s:/pods", true)
@@ -95,7 +103,7 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 	stream, cancel := context.WithCancel(ctx)
 	defer cancel()
 	gate := &podShellIO{ctx: stream, tty: tty, opened: make(chan struct{}), admitted: make(chan struct{})}
-	run, err := preparePodStream(stream, native.StreamingClientset, config, t.namespace, t.name, t.container, []string{podDefaultShell}, false, gate, resize)
+	run, err := preparePodStream(stream, native.StreamingClientset, config, t.namespace, t.name, t.container, podShellCommand(), false, gate, resize)
 	if err != nil {
 		return err
 	}

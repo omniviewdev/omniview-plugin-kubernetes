@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +52,7 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 		TTYHandler:           podSessionHandler(borrow),
 		NativeCommandHandler: podNativeCommand,
 		HandlesResize:        true,
-		DefaultCommand:       []string{podDefaultShell},
+		DefaultCommand:       podShellCommand(),
 		TargetBuilder: exec.ActionTargetBuilder{
 			Paths: []string{"$.status.containerStatuses[*]"},
 			Selectors: map[string]string{
@@ -317,6 +318,12 @@ func classifyExecError(err error, command []string) error {
 	msg := err.Error()
 	lower := strings.ToLower(msg)
 
+	// What a person is told is missing is the program that the runtime could not start. The command of a Pod shell is a script of the plugin's, and the program that runs it is the shell.
+	named := strings.Join(command, " ")
+	if slices.Equal(command, podShellCommand()) {
+		named = command[0]
+	}
+
 	type classification struct {
 		pattern       string
 		title         string
@@ -329,14 +336,14 @@ func classifyExecError(err error, command []string) error {
 		{
 			pattern:       "no such file or directory",
 			title:         "Shell not found",
-			suggestion:    fmt.Sprintf("The shell %q was not found in this container. It may be a distroless or minimal image.", strings.Join(command, " ")),
+			suggestion:    fmt.Sprintf("The shell %q was not found in this container. It may be a distroless or minimal image.", named),
 			retryable:     true,
 			retryCommands: []string{"sh", "/bin/sh", "ash"},
 		},
 		{
 			pattern:       "executable file not found",
 			title:         "Shell not found",
-			suggestion:    fmt.Sprintf("The executable %q is not available in this container's PATH.", strings.Join(command, " ")),
+			suggestion:    fmt.Sprintf("The executable %q is not available in this container's PATH.", named),
 			retryable:     true,
 			retryCommands: []string{"sh", "/bin/sh", "ash"},
 		},

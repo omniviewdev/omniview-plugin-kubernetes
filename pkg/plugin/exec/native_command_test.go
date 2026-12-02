@@ -134,7 +134,8 @@ func TestPodNativeCommandWithoutTTYAndDefaultCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, plan.Args, "--tty")
 	assert.Contains(t, plan.Args, "--stdin")
-	assert.Equal(t, []string{"--", "/bin/bash"}, plan.Args[len(plan.Args)-2:])
+	command := podExecHandler(nil).DefaultCommand
+	assert.Equal(t, append([]string{"--"}, command...), plan.Args[len(plan.Args)-len(command)-1:])
 	handler := podExecHandler(nil)
 	assert.NotNil(t, handler.NativeCommandHandler)
 	assert.True(t, handler.ToProto().SupportsNativeCommand)
