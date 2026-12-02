@@ -2,6 +2,7 @@ package logs
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 
@@ -149,14 +150,19 @@ func statusOf(statuses []corev1.ContainerStatus, name string) *corev1.ContainerS
 	return nil
 }
 
-// podRank orders the sources that compete for a slot: lower streams first. The pods that run and
-// are ready come first, the latest ready first, then the ones that restarted the most, then the
-// oldest. All the containers of a pod rank alike, so that the containers of a pod stream together.
+// podRank orders the sources that compete for a slot: lower streams first. It is the order in which
+// kubectl picks the pod that "kubectl logs deployment/x" reads, as far as the plugin has the facts:
+// the pods that run and are ready come first, the one that has been ready longest first, then the ones
+// that restarted the most, then the oldest. A ready pod that says no time comes after the ones that
+// do. All the containers of a pod rank alike, so that the containers of a pod stream together.
 func podRank(pod *corev1.Pod) []int64 {
 	class := phaseClass(pod)
 	var readySince, restarts, created int64
-	if ready := readyCondition(pod); class == 0 && !ready.LastTransitionTime.IsZero() {
-		readySince = ready.LastTransitionTime.Unix()
+	if class == 0 {
+		readySince = math.MaxInt64
+		if ready := readyCondition(pod); !ready.LastTransitionTime.IsZero() {
+			readySince = ready.LastTransitionTime.Unix()
+		}
 	}
 	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses} {
 		for _, status := range statuses {
@@ -166,23 +172,26 @@ func podRank(pod *corev1.Pod) []int64 {
 	if !pod.CreationTimestamp.IsZero() {
 		created = pod.CreationTimestamp.Unix()
 	}
-	return []int64{class, -readySince, -restarts, created}
+	return []int64{class, readySince, -restarts, created}
 }
 
 // phaseClass is how much a pod is worth streaming: 0 for one that runs and is ready, 1 for one that
-// runs, 2 for one that is pending and 3 for one that has succeeded, failed or is being deleted.
+// runs, 2 for one whose phase is unknown, 3 for one that is pending, 4 for one that has succeeded or
+// failed and 5 for one that is being deleted.
 func phaseClass(pod *corev1.Pod) int64 {
 	switch {
 	case pod.DeletionTimestamp != nil:
-		return 3
+		return 5
 	case pod.Status.Phase == corev1.PodRunning && readyCondition(pod) != nil:
 		return 0
 	case pod.Status.Phase == corev1.PodRunning:
 		return 1
-	case pod.Status.Phase == corev1.PodPending, pod.Status.Phase == "":
+	case pod.Status.Phase == corev1.PodUnknown:
 		return 2
+	case pod.Status.Phase == corev1.PodPending, pod.Status.Phase == "":
+		return 3
 	}
-	return 3
+	return 4
 }
 
 // readyCondition is the condition that says the pod is ready, and nil when it does not say so.
