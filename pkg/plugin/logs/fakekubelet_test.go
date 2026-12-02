@@ -366,7 +366,10 @@ func serveLog(w http.ResponseWriter, r *http.Request, log *fakeLog, query url.Va
 		select {
 		case <-r.Context().Done():
 			return
-		case batch := <-updates:
+		case batch, open := <-updates:
+			if !open {
+				return
+			}
 			for _, line := range batch {
 				if emit(render(line)) {
 					return
@@ -414,6 +417,17 @@ func (l *fakeLog) writePartial(text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.partial = text
+}
+
+// end ends the response of every follow stream that is open on the file, as the kubelet does when
+// the container the file belongs to exits.
+func (l *fakeLog) end() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for f := range l.followers {
+		close(f.out)
+		delete(l.followers, f)
+	}
 }
 
 // open returns the file as it is now (its complete lines and its incomplete record) and, for a

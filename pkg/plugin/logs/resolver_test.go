@@ -49,7 +49,10 @@ func (l *testLender) lend(ctx context.Context, route resourcev2.AccessRoute, use
 	l.mu.Unlock()
 	defer func() {
 		l.held.Add(-1)
-		l.released <- struct{}{}
+		select { // nobody may be waiting for the signal: it never blocks the lease
+		case l.released <- struct{}{}:
+		default:
+		}
 	}()
 	return use(ctx, l.client)
 }

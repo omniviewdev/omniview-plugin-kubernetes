@@ -5,15 +5,24 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
+	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/logs"
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
 // Register registers the log capability with the Kubernetes plugin.
-func Register(plugin *sdk.Plugin, borrow ClientBorrower) {
-	logs.RegisterPlugin(plugin, logs.PluginOpts{
+func Register(plugin *sdk.Plugin, borrow ClientBorrower) error {
+	return logs.RegisterPlugin(plugin, logs.PluginOpts{
 		Handlers:        handlers(borrow),
 		SourceResolvers: resolvers(borrow),
 	})
+}
+
+// registration is everything the plugin registers for logs: the resources, and the one kind of source
+// that serves them. It reads the cluster through lend, and counts the replay of a container on clock,
+// within bound.
+func registration(lend lender, clock timeutil.Clock, bound time.Duration) logsv2.PluginOpts {
+	return logsv2.PluginOpts{}
 }
 
 // handlers are the log handlers of the plugin. A Pod's handler also serves the Pods that the

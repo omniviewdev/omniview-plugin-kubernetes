@@ -1,0 +1,390 @@
+package logs
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+	"github.com/omniviewdev/plugin-sdk/pkg/v2/logs/logtest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/rest"
+
+	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
+)
+
+// These tests run the plugin's registration under the SDK's real manager, on the harness of its
+// logtest package: the cluster is a fake clientset (the workloads, the pods, their lists and watches)
+// and a fake kubelet (the logs of the containers), and the clock of the SDK is a fake the test moves.
+
+// splitClient is a client of a cluster that is two fakes: the objects of the API are one, and the
+// logs of the pods are the other.
+type splitClient struct {
+	kubernetes.Interface
+	logs kubernetes.Interface
+}
+
+func (c splitClient) CoreV1() corev1client.CoreV1Interface {
+	return splitCore{CoreV1Interface: c.Interface.CoreV1(), logs: c.logs.CoreV1()}
+}
+
+type splitCore struct {
+	corev1client.CoreV1Interface
+	logs corev1client.CoreV1Interface
+}
+
+func (c splitCore) Pods(namespace string) corev1client.PodInterface {
+	return splitPods{PodInterface: c.CoreV1Interface.Pods(namespace), logs: c.logs.Pods(namespace)}
+}
+
+type splitPods struct {
+	corev1client.PodInterface
+	logs corev1client.PodInterface
+}
+
+func (p splitPods) GetLogs(name string, opts *corev1.PodLogOptions) *rest.Request {
+	return p.logs.GetLogs(name, opts)
+}
+
+var webLabels = map[string]string{"app": "web"}
+
+// webPod is a pod of the ReplicaSet "web-a" of the Deployment "web". Each mod changes it.
+func webPod(name string, mods ...func(*corev1.Pod)) *corev1.Pod {
+	return testPod(name, append([]func(*corev1.Pod){labeled(webLabels), ownedBy("ReplicaSet", "web-a")}, mods...)...)
+}
+
+// workloadRig is the plugin's registration under the SDK's manager, over a cluster of fakes.
+type workloadRig struct {
+	t       *testing.T
+	api     *fakeAPI
+	kubelet *fakeKubelet
+	clock   *timeutil.FakeClock // the plugin's: the bound of a replay count, and the backoff of a watch
+	h       *logtest.Harness
+}
+
+// newWorkloadRig makes a cluster of the Deployment "web" with its one ReplicaSet "web-a", these pods, and a log
+// of no line for each of their containers.
+func newWorkloadRig(t *testing.T, pods ...*corev1.Pod) *workloadRig {
+	t.Helper()
+	api := newFakeAPI(t, testDeployment("web", webLabels))
+	api.setReplicaSets(testReplicaSet("web-a", controlledBy("Deployment", "web"), labeledSet(webLabels)))
+	api.setPods(pods...)
+	kubelet := newFakeKubelet(t)
+	r := &workloadRig{t: t, api: api, kubelet: kubelet, clock: timeutil.NewFakeClock()}
+	r.logs(pods...)
+	lease := newTestLender(splitClient{Interface: api.kube, logs: kubelet.client()})
+	registered := registration(lease.lend, r.clock, replayCountBound)
+	opts := []logtest.Option{logtest.WithKind(kindContainer, registered.Kinds[kindContainer])}
+	for key, resource := range registered.Resources {
+		opts = append(opts, logtest.WithResource(key, resource))
+	}
+	r.h = logtest.New(t, opts...)
+	return r
+}
+
+// logs gives every container of the pods a log, with no line in it.
+func (r *workloadRig) logs(pods ...*corev1.Pod) {
+	for _, pod := range pods {
+		for _, c := range pod.Spec.InitContainers {
+			r.kubelet.container(pod.Namespace, pod.Name, c.Name)
+		}
+		for _, c := range pod.Spec.Containers {
+			r.kubelet.container(pod.Namespace, pod.Name, c.Name)
+		}
+		for _, c := range pod.Spec.EphemeralContainers {
+			r.kubelet.container(pod.Namespace, pod.Name, c.Name)
+		}
+	}
+}
+
+// start opens a session on a resource of the namespace "ns".
+func (r *workloadRig) start(resource, name string, opts ...logtest.SessionOption) *logsv2.Session {
+	r.t.Helper()
+	on := func(o *logsv2.CreateSessionOptions) { o.Origins = []logsv2.SourceOrigin{origin(resource, name)} }
+	return r.h.Start(append([]logtest.SessionOption{on}, opts...)...)
+}
+
+// reads is the requests the kubelet got for the logs of the pod.
+func (r *workloadRig) reads(pod string) []fakeRequest {
+	var out []fakeRequest
+	for _, read := range r.kubelet.Requests() {
+		if read.Pod == pod {
+			out = append(out, read)
+		}
+	}
+	return out
+}
+
+func idOf(pod, container string) string { return sourceID("ns", pod, container) }
+
+func TestASessionOverItsLimitStartsTheBestSourcesAndTheRestWaitForASlot(t *testing.T) {
+	// The pods became ready a minute, two and three after they were made: the ones that became ready
+	// last come first, so web-3 and web-2 stream and web-1 waits.
+	r := newWorkloadRig(t,
+		webPod("web-1", readySince(t0.Add(time.Minute))), webPod("web-2", readySince(t0.Add(2*time.Minute))), webPod("web-3", readySince(t0.Add(3*time.Minute))))
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-3", "app"), "web-3", 1, 2)
+
+	r.start(resourceDeployments, "web", logtest.WithLimit(2))
+	pods := r.api.watcher("pods")
+
+	r.h.WaitState(idOf("web-3", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-2", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateWaiting)
+	summary := r.h.Summary()
+	assert.Equal(t, 2, summary.Streaming)
+	require.NotNil(t, summary.Waiting)
+	assert.Equal(t, 1, *summary.Waiting, "one source matches the default rule and has no slot: the limit is two")
+	assert.Equal(t, logsv2.WaitingLimit, r.h.Source(idOf("web-1", "app")).WaitingReason)
+	assert.Empty(t, r.reads("web-1"), "the third source is not opened while it waits")
+	assert.Len(t, r.h.FlushLines(idOf("web-3", "app"), 2), 2, "and the others stream")
+
+	// A pod is deleted: its source goes, and the waiting one starts by itself.
+	pods.Delete(webPod("web-3", readySince(t0.Add(3*time.Minute))))
+
+	r.h.WaitState(idOf("web-3", "app"), logsv2.StateRemoved)
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
+	assert.NotEmpty(t, r.reads("web-1"), "it is opened now")
+	summary = r.h.Summary()
+	assert.Equal(t, 2, summary.Streaming)
+	assert.Equal(t, 0, *summary.Waiting)
+}
+
+func TestASessionFollowsARolloutOfItsDeployment(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-a-1"), webPod("web-a-2"))
+	r.start(resourceDeployments, "web")
+	pods, sets := r.api.watcher("pods"), r.api.watcher("replicasets")
+	r.h.WaitState(idOf("web-a-1", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-a-2", "app"), logsv2.StateStreaming)
+
+	// The Deployment makes a new ReplicaSet, and its pods come up as the old ones go.
+	r.logs(webPod("web-b-1"))
+	sets.Add(testReplicaSet("web-b", controlledBy("Deployment", "web"), labeledSet(webLabels)))
+	pods.Add(webPod("web-b-1", ownedBy("ReplicaSet", "web-b")))
+	r.h.WaitState(idOf("web-b-1", "app"), logsv2.StateStreaming)
+	pods.Delete(webPod("web-a-1"))
+	r.h.WaitState(idOf("web-a-1", "app"), logsv2.StateRemoved)
+
+	// A pod of another Deployment with the same labels is not a source.
+	r.logs(webPod("other-1"))
+	sets.Add(testReplicaSet("other-a", controlledBy("Deployment", "other"), labeledSet(webLabels)))
+	pods.Add(webPod("other-1", ownedBy("ReplicaSet", "other-a")))
+	pods.Add(webPod("web-b-2", ownedBy("ReplicaSet", "web-b")))
+	r.h.WaitState(idOf("web-b-2", "app"), logsv2.StateStreaming)
+	page := r.h.Sources(logsv2.ListSourcesRequest{Limit: logsv2.MaxPageSize})
+	var ids []string
+	for _, source := range page.Sources {
+		ids = append(ids, source.Ref.ID)
+	}
+	assert.Equal(t, []string{idOf("web-a-2", "app"), idOf("web-b-1", "app"), idOf("web-b-2", "app")}, ids)
+}
+
+func TestAPendingContainerStartsWhenItsPodRuns(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1", pending))
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-1", "app"), "app", 1, 2)
+
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+
+	assert.Equal(t, logsv2.StatePending, r.h.State(idOf("web-1", "app")), "there is nothing to open yet: pending, no slot, no failure")
+	assert.Empty(t, r.reads("web-1"))
+	assert.Zero(t, r.h.Summary().Streaming)
+
+	pods.Modify(webPod("web-1"))
+
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
+	assert.Len(t, r.h.FlushLines(idOf("web-1", "app"), 2), 2)
+}
+
+func TestAContainerThatRestartsIsFollowedWithAMarkerThatSaysWhy(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "first", 1, 2)
+	id := idOf("web-1", "app")
+
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	require.Len(t, r.h.FlushLines(id, 2), 2)
+
+	// The container dies and the kubelet starts another: a new log, a new container ID in the status,
+	// and the end of the stream that was open.
+	first := c.current
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137)))
+	first.end()
+
+	texts := r.h.FlushLines(id, 5)
+	require.Len(t, texts, 5)
+	assert.Contains(t, texts[2], "restarted: OOMKilled (exit code 137)", "the marker says why, in the words of the status")
+	assert.Contains(t, texts[3], "second 000001")
+	assert.Contains(t, texts[4], "second 000002")
+	opens := r.reads("web-1")
+	require.Len(t, opens, 2)
+	assert.False(t, opens[1].Query.Has("tailLines") || opens[1].Query.Has("sinceTime"), "the new container is read from its start")
+}
+
+func TestAFailureOfAContainerIsPermanentOrTransientByItsClass(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-ok"), webPod("web-denied"), webPod("web-gone"), webPod("web-down"))
+	r.kubelet.container("ns", "web-denied", "app").status = http.StatusForbidden
+	r.kubelet.container("ns", "web-gone", "app").status = http.StatusNotFound
+	r.kubelet.container("ns", "web-down", "app").status = http.StatusServiceUnavailable
+
+	r.start(resourceDeployments, "web")
+
+	r.h.WaitState(idOf("web-ok", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-denied", "app"), logsv2.StateFailed)
+	r.h.WaitState(idOf("web-gone", "app"), logsv2.StateFailed)
+	r.h.WaitState(idOf("web-down", "app"), logsv2.StateReconnecting)
+	denied, gone := r.h.Source(idOf("web-denied", "app")), r.h.Source(idOf("web-gone", "app"))
+	assert.Equal(t, "FORBIDDEN", denied.FailureCode, "permanent: failed at once, not tried again")
+	assert.Equal(t, "NOT_FOUND", gone.FailureCode)
+	for _, source := range []logsv2.SourceInfo{denied, gone} {
+		assert.NotContains(t, source.FailureMessage, "fake kubelet", "no text of the cluster")
+	}
+	assert.Len(t, r.reads("web-denied"), 1, "a permanent failure is not retried")
+	assert.Equal(t, logsv2.StateReconnecting, r.h.State(idOf("web-down", "app")), "transient: it keeps its slot and tries again after a backoff")
+}
+
+func TestAPodsPreviousContainerIsTheEndOfTheSourceWhenThereIsNone(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-restarted"), webPod("web-fresh"))
+	c := r.kubelet.container("ns", "web-restarted", "app")
+	c.previous = newFakeLog()
+	for i := range 2 {
+		c.previous.append(fakeLine{at: r.kubelet.stamp(), text: "before the restart " + string(rune('0'+i))})
+	}
+
+	r.start(resourceDeployments, "web", logtest.WithFollow(false), logtest.WithPrevious())
+
+	r.h.WaitState(idOf("web-restarted", "app"), logsv2.StateEnded)
+	r.h.WaitState(idOf("web-fresh", "app"), logsv2.StateEnded)
+	fresh := r.h.Source(idOf("web-fresh", "app"))
+	assert.Equal(t, "No previous instance", fresh.EndedMessage, "ended, not failed")
+	assert.Empty(t, fresh.FailureCode)
+	assert.Equal(t, []string{"ended: No previous instance"}, r.h.FlushLines(idOf("web-fresh", "app"), 1), "the line that says why it ended is the only one")
+	assert.Len(t, r.h.FlushLines(idOf("web-restarted", "app"), 2), 2, "the two lines of the previous container, and then its end")
+	assert.Zero(t, *r.h.Summary().Failed)
+}
+
+func lineSources(lines []logtest.Line) map[string][]logtest.Line {
+	out := map[string][]logtest.Line{}
+	for _, line := range lines {
+		out[line.Source.ID] = append(out[line.Source.ID], line)
+	}
+	return out
+}
+
+func replayFlagged(lines []logtest.Line) int {
+	n := 0
+	for _, line := range lines {
+		if line.Replay && line.Origin != logsv2.LogLineOriginSystem {
+			n++
+		}
+	}
+	return n
+}
+
+func TestASessionOnTheWorkloadThatAsksForMarkersIsToldWhereEachReplayEnds(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-a"), webPod("web-b"))
+	a, b := r.kubelet.container("ns", "web-a", "app"), r.kubelet.container("ns", "web-b", "app")
+	r.kubelet.writeNumbered(a, "a", 1, 300)
+	r.kubelet.writeNumbered(b, "b", 1, 5)
+
+	session := r.start(resourceDeployments, "web", logtest.WithReplayMarkers(), logtest.WithTail(200))
+
+	require.True(t, session.ReplayMarkers, "the plugin accepts the request: its kind declares the count")
+	// 200 lines for the view, shared by the two sources that stream: 100 each.
+	r.h.FlushLines(idOf("web-a", "app"), 100)
+	r.h.FlushLines(idOf("web-b", "app"), 5)
+	r.h.WaitEvent(logsv2.EventSourceCaughtUp, 2)
+	by := lineSources(r.h.Lines())
+	assert.Equal(t, 100, replayFlagged(by[idOf("web-a", "app")]), "the tail its stream delivers")
+	assert.Equal(t, 5, replayFlagged(by[idOf("web-b", "app")]), "all it has")
+	for _, pod := range []string{"web-a", "web-b"} {
+		reads := r.reads(pod)
+		require.Len(t, reads, 2, "%s: one read to count and one to stream", pod)
+		assert.Empty(t, reads[0].Query.Get("follow"))
+		assert.Equal(t, "true", reads[1].Query.Get("follow"))
+		assert.Equal(t, queryWithout(reads[1].Query, "follow"), queryWithout(reads[0].Query, "follow"))
+	}
+
+	// What is written after the replay is live: it is not flagged.
+	r.kubelet.write(a, "a live")
+	r.h.FlushLines(idOf("web-a", "app"), 101)
+	live := lineSources(r.h.Lines())[idOf("web-a", "app")]
+	assert.False(t, live[len(live)-1].Replay)
+	assert.Len(t, r.h.Events(logsv2.EventSourceCaughtUp), 2, "and no event comes for it")
+}
+
+func TestASessionOnTheWorkloadThatDoesNotAskGetsTheStreamAndNoCount(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-a"))
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-a", "app"), "a", 1, 40)
+
+	session := r.start(resourceDeployments, "web", logtest.WithTail(25))
+
+	assert.False(t, session.ReplayMarkers)
+	r.h.FlushLines(idOf("web-a", "app"), 25)
+	assert.Zero(t, replayFlagged(r.h.Lines()), "no line is flagged")
+	assert.Empty(t, r.h.Events(logsv2.EventSourceCaughtUp))
+	require.Len(t, r.reads("web-a"), 1, "the read it always cost")
+	assert.Equal(t, "true", r.reads("web-a")[0].Query.Get("follow"))
+}
+
+func TestACountNotHadInTimeLeavesTheSourceUnmarkedAndItsStreamOpen(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-a"))
+	a := r.kubelet.container("ns", "web-a", "app")
+	r.kubelet.writeNumbered(a, "a", 1, 20)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) }) // the held read must end before the fake kubelet's server closes
+	counting := make(chan struct{}, 1)
+	r.kubelet.setOnRequest(func(_ int, q url.Values) {
+		if q.Get("follow") != "true" { // the count's read: the kubelet answers it too late
+			counting <- struct{}{}
+			<-release
+		}
+	})
+
+	r.start(resourceDeployments, "web", logtest.WithReplayMarkers(), logtest.WithTail(100))
+	<-counting
+	r.advancePlugin(replayCountBound)
+
+	r.h.WaitState(idOf("web-a", "app"), logsv2.StateStreaming)
+	r.h.FlushLines(idOf("web-a", "app"), 20)
+	r.kubelet.write(a, "written after the open")
+	r.h.FlushLines(idOf("web-a", "app"), 21)
+	assert.Empty(t, r.h.Events(logsv2.EventSourceCaughtUp), "this opening is never marked caught up")
+	assert.Zero(t, replayFlagged(r.h.Lines()), "no number is guessed and no flag is set")
+	reads := r.reads("web-a")
+	require.Len(t, reads, 2, "the count was tried once and the stream was opened")
+	assert.Equal(t, "true", reads[1].Query.Get("follow"))
+}
+
+// advancePlugin moves the plugin's clock once it waits on it.
+func (r *workloadRig) advancePlugin(d time.Duration) {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), mustHappen)
+	defer cancel()
+	require.NoError(r.t, r.clock.WaitForTimers(ctx, 1), "the plugin waits on nothing")
+	r.clock.Advance(d)
+}
+
+func TestASessionOnAPodStreamsEveryContainerOfIt(t *testing.T) {
+	pod := webPod("web-1", withContainers([]string{"setup"}, []string{"app", "side"}, []string{"debug"}))
+	r := newWorkloadRig(t, pod, webPod("web-2"))
+	for _, name := range []string{"setup", "app", "side", "debug"} {
+		r.kubelet.writeNumbered(r.kubelet.container("ns", "web-1", name), name, 1, 1)
+	}
+
+	r.start(resourcePods, "web-1")
+
+	for _, name := range []string{"setup", "app", "side", "debug"} {
+		r.h.WaitState(idOf("web-1", name), logsv2.StateStreaming)
+	}
+	assert.Empty(t, r.reads("web-2"), "the other pod is not the Pod's")
+	assert.Equal(t, []string{"list pods"}, r.api.calls()[:1], "the Pod is listed, not read")
+}
