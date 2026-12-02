@@ -76,12 +76,21 @@ type listing struct {
 	reset   applyFunc
 }
 
+// fromCache is opts for a list that the API server may answer from its watch cache, at any version no
+// older than the cache holds. A list at no version is a read of etcd (a quorum read, and on a server
+// before 1.31 a scan of every pod of the namespace, whatever the selector); the watch that follows the
+// list starts at the version the list says, so what the cache was behind on arrives on the watch.
+func fromCache(opts metav1.ListOptions) metav1.ListOptions {
+	opts.ResourceVersion = "0"
+	return opts
+}
+
 // podFeed follows the pods that opts select.
 func podFeed(client kubernetes.Interface, namespace string, opts metav1.ListOptions) *feed {
 	return &feed{
 		name: "pods",
 		list: func(ctx context.Context) (listing, error) {
-			pods, err := client.CoreV1().Pods(namespace).List(ctx, opts)
+			pods, err := client.CoreV1().Pods(namespace).List(ctx, fromCache(opts))
 			if err != nil {
 				return listing{}, err
 			}
@@ -111,7 +120,7 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 		name:   "replicasets",
 		denied: func(c *catalog) []logsv2.SourceEvent { return c.replicaSetsDenied() },
 		list: func(ctx context.Context) (listing, error) {
-			sets, err := client.AppsV1().ReplicaSets(namespace).List(ctx, opts)
+			sets, err := client.AppsV1().ReplicaSets(namespace).List(ctx, fromCache(opts))
 			if err != nil {
 				return listing{}, err
 			}
