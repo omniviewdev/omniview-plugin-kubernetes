@@ -211,6 +211,21 @@ func TestAContainerThatRestartsIsUpdatedWithHowItsPreviousInstanceEnded(t *testi
 	assert.Equal(t, []string{"updated ns/p/app: Error (exit code 1)"}, said(c.podChanged(watch.Modified, testPod("p", own, restarted("app", 3, "Error", 1), notReady))))
 }
 
+func TestAPodThatIsBeingDeletedLosesItsInstanceAndItsUpdateIsNoRestart(t *testing.T) {
+	c := workloadCatalog(resourceStatefulSets, "StatefulSet")
+	own := ownedBy("StatefulSet", "w")
+	restartedOnce := restarted("app", 2, "OOMKilled", 137)
+	assert.Equal(t, []string{"added ns/p/app"}, said(c.podChanged(watch.Added, testPod("p", own, restartedOnce))))
+
+	events := c.podChanged(watch.Modified, testPod("p", own, restartedOnce, deleting))
+
+	// The reason of an update is how the container that the new instance replaces ended. The container of
+	// this pod ends with the pod, and nothing replaces it: the update has no reason.
+	assert.Equal(t, []string{"updated ns/p/app"}, said(events))
+	require.Len(t, events, 1)
+	assert.Empty(t, events[0].Source.Instance, "the SDK does not open it afresh, and lets a reader that is open go on")
+}
+
 func TestAPendingContainerBecomesOpenableWhenItsContainerStarts(t *testing.T) {
 	c := workloadCatalog(resourceStatefulSets, "StatefulSet")
 	own := ownedBy("StatefulSet", "w")

@@ -71,6 +71,37 @@ func TestAContainerHasNoInstanceUntilItHasAContainer(t *testing.T) {
 	assert.Equal(t, map[string]string{"app": containerID("web-1", "app", 1), "side": ""}, instances)
 }
 
+func TestAContainerOfAPodThatIsBeingDeletedHasNoInstanceInTheSessionOfAWorkload(t *testing.T) {
+	// A source with no instance is not opened and holds no slot, and the SDK lets a reader that is open go
+	// on until its stream ends: a workload does not open afresh a pod that is being deleted, and still reads
+	// the last lines of the ones it reads already. The session of a Pod is the pod's own, asked for by its
+	// name, and reads it whatever it is doing.
+	for _, tc := range []struct {
+		resource string
+		opens    bool
+	}{
+		{resourcePods, true},
+		{resourceDeployments, false}, {resourceStatefulSets, false}, {resourceDaemonSets, false},
+		{resourceReplicaSets, false}, {resourceJobs, false},
+	} {
+		t.Run(tc.resource, func(t *testing.T) {
+			all := withContainers([]string{"setup"}, []string{"app", "side"}, []string{"debug"})
+			for _, source := range containerSources(tc.resource, testPod("web-1", all, deleting)) {
+				want := containerID("web-1", source.Labels[dimContainer], 1)
+				if tc.opens {
+					assert.Equal(t, want, source.Instance, source.ID)
+				} else {
+					assert.Empty(t, source.Instance, "%s: not opened afresh", source.ID)
+				}
+				assert.Equal(t, want, source.fate.instance, "%s: what the end of its stream means is told by the container it reads", source.ID)
+			}
+			for _, source := range containerSources(tc.resource, testPod("web-1", all)) {
+				assert.NotEmpty(t, source.Instance, "%s: a pod that is not being deleted is opened", source.ID)
+			}
+		})
+	}
+}
+
 func TestWhichContainersAreInTheDefaultRule(t *testing.T) {
 	all := withContainers([]string{"setup"}, []string{"app"}, []string{"debug"})
 	for _, tc := range []struct {

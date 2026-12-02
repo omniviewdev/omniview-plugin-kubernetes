@@ -496,6 +496,101 @@ func TestAPodThatTerminatesIsStillReadWhenItsPhaseSaysItEnded(t *testing.T) {
 	assert.Equal(t, []string{"line 000001", "SIGTERM received, draining"}, r.deliver(id, 2))
 }
 
+// terminating is the pod the API server shows once it is being deleted, on node.
+func terminating(name, node string, mods ...func(*corev1.Pod)) *corev1.Pod {
+	return webPod(name, append([]func(*corev1.Pod){deleting, scheduled(node)}, mods...)...)
+}
+
+func TestThePodsOfAScaledDownDeploymentAreReadToTheEndAndNotOpenedAfresh(t *testing.T) {
+	// The Deployment is scaled down: every pod is deleted and spends its grace period terminating. The limit
+	// is two and the third pod waits. The two that stream are read to the end, their last lines included. The
+	// third is not opened when their slots free: its container is on its way out too, and what the kubelet
+	// answers for a container that has gone is a sentence, and no log.
+	ready := func(minutes time.Duration) func(*corev1.Pod) { return readySince(t0.Add(minutes * time.Minute)) }
+	r := newWorkloadRig(t, webPod("web-1", ready(1)), webPod("web-2", ready(2)), webPod("web-3", ready(3)))
+	one, two := r.kubelet.container("ns", "web-1", "app"), r.kubelet.container("ns", "web-2", "app")
+	r.kubelet.writeNumbered(one, "web-1", 1, 2)
+	r.kubelet.writeNumbered(two, "web-2", 1, 2)
+	r.start(resourceDeployments, "web", logtest.WithLimit(2))
+	pods := r.api.watcher("pods")
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-2", "app"), logsv2.StateStreaming)
+	require.Equal(t, logsv2.StateWaiting, r.h.State(idOf("web-3", "app")))
+
+	for _, name := range []string{"web-1", "web-2", "web-3"} {
+		pods.Modify(terminating(name, "node-2"))
+	}
+	for _, name := range []string{"web-1", "web-2", "web-3"} {
+		r.shows(idOf(name, "app"), "node-2")
+	}
+	assert.Equal(t, logsv2.StateStreaming, r.h.State(idOf("web-1", "app")), "a reader that is open is not stopped")
+	assert.Equal(t, logsv2.StateStreaming, r.h.State(idOf("web-2", "app")))
+	r.kubelet.write(one, "web-1 draining")
+	r.kubelet.write(two, "web-2 draining")
+	assert.Equal(t, []string{"web-1 000001", "web-1 000002", "web-1 draining"}, r.deliver(idOf("web-1", "app"), 3), "its last lines are read")
+	assert.Equal(t, []string{"web-2 000001", "web-2 000002", "web-2 draining"}, r.deliver(idOf("web-2", "app"), 3))
+
+	// The containers are killed: the pods say so, and the follows of their logs end.
+	pods.Modify(terminating("web-1", "node-3", exited("app", 0)))
+	pods.Modify(terminating("web-2", "node-3", exited("app", 0)))
+	r.shows(idOf("web-1", "app"), "node-3")
+	r.shows(idOf("web-2", "app"), "node-3")
+	one.current.exit()
+	two.current.exit()
+
+	r.settles(idOf("web-1", "app"), logsv2.StatePending, logsv2.StateEnded)
+	r.settles(idOf("web-2", "app"), logsv2.StatePending, logsv2.StateEnded)
+	assert.Equal(t, logsv2.StatePending, r.h.State(idOf("web-3", "app")), "the third source is not given a slot")
+	assert.Empty(t, r.reads("web-3"), "and its container is never asked for")
+	summary := r.h.Summary()
+	assert.Zero(t, summary.Streaming)
+	require.NotNil(t, summary.Waiting)
+	assert.Zero(t, *summary.Waiting, "nothing waits for a slot: the pods that wait are deleted too")
+}
+
+func TestTheSlotsThatDyingPodsFreeGoToThePodsThatLive(t *testing.T) {
+	// Scaled down from four pods to one: the two that stream are deleted, and so is the first of the two that
+	// wait. The slots they free go to the pod that stays, and the one that goes is not opened.
+	ready := func(minutes time.Duration) func(*corev1.Pod) { return readySince(t0.Add(minutes * time.Minute)) }
+	r := newWorkloadRig(t, webPod("web-1", ready(1)), webPod("web-2", ready(2)), webPod("web-3", ready(3)), webPod("web-4", ready(4)))
+	one, two := r.kubelet.container("ns", "web-1", "app"), r.kubelet.container("ns", "web-2", "app")
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-4", "app"), "web-4", 1, 2)
+	r.start(resourceDeployments, "web", logtest.WithLimit(2))
+	pods := r.api.watcher("pods")
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-2", "app"), logsv2.StateStreaming)
+	require.Equal(t, logsv2.StateWaiting, r.h.State(idOf("web-3", "app")))
+	require.Equal(t, logsv2.StateWaiting, r.h.State(idOf("web-4", "app")))
+
+	for _, name := range []string{"web-1", "web-2", "web-3"} {
+		pods.Modify(terminating(name, "node-2", exited("app", 0)))
+	}
+	for _, name := range []string{"web-1", "web-2", "web-3"} {
+		r.shows(idOf(name, "app"), "node-2")
+	}
+	one.current.exit()
+	two.current.exit()
+
+	r.h.WaitState(idOf("web-4", "app"), logsv2.StateStreaming)
+	assert.Equal(t, []string{"web-4 000001", "web-4 000002"}, r.deliver(idOf("web-4", "app"), 2))
+	r.settles(idOf("web-1", "app"), logsv2.StatePending, logsv2.StateEnded)
+	r.settles(idOf("web-2", "app"), logsv2.StatePending, logsv2.StateEnded)
+	assert.Equal(t, logsv2.StatePending, r.h.State(idOf("web-3", "app")), "the pod that goes is not given a slot")
+	assert.Empty(t, r.reads("web-3"), "and its container is never asked for")
+}
+
+func TestAPodThatIsBeingDeletedIsReadWhenItsOwnSessionAsksForIt(t *testing.T) {
+	// The logs of a Pod are those of the pod that was asked for: a pod that is stuck terminating is where
+	// one looks to see why, so it is opened, as any other.
+	r := newWorkloadRig(t, webPod("web-1", deleting))
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-1", "app"), "web-1", 1, 2)
+
+	r.start(resourcePods, "web-1")
+
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
+	assert.Equal(t, []string{"web-1 000001", "web-1 000002"}, r.deliver(idOf("web-1", "app"), 2))
+}
+
 func TestASessionOnADeploymentNeedsOnlyItsPodsAndTheirLogs(t *testing.T) {
 	r := newWorkloadRig(t, webPod("web-a-1", templateHash("a")))
 	// A role that lists and watches pods and reads their logs, and nothing else: it may not read the
