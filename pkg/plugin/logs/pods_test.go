@@ -17,6 +17,11 @@ func containerID(pod, container string, n int) string {
 	return "containerd://" + pod + "-" + container + "-" + string(rune('0'+n))
 }
 
+// runningState is the state of a container that runs.
+func runningState() corev1.ContainerState {
+	return corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(t0)}}
+}
+
 // testPod is a Pod of the namespace "ns": scheduled to node-1, running and ready since a minute
 // after t0, with the one container "app" whose first container has started. Each mod changes it.
 func testPod(name string, mods ...func(*corev1.Pod)) *corev1.Pod {
@@ -31,7 +36,7 @@ func testPod(name string, mods ...func(*corev1.Pod)) *corev1.Pod {
 			Conditions: []corev1.PodCondition{{
 				Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(t0.Add(time.Minute)),
 			}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: containerID(name, "app", 1)}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ContainerID: containerID(name, "app", 1), State: runningState()}},
 		},
 	}
 	for _, mod := range mods {
@@ -47,7 +52,7 @@ func withContainers(initNames, regular, ephemeral []string) func(*corev1.Pod) {
 		pod.Spec.InitContainers, pod.Spec.Containers, pod.Spec.EphemeralContainers = nil, nil, nil
 		pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses = nil, nil, nil
 		status := func(name string) corev1.ContainerStatus {
-			return corev1.ContainerStatus{Name: name, ContainerID: containerID(pod.Name, name, 1)}
+			return corev1.ContainerStatus{Name: name, ContainerID: containerID(pod.Name, name, 1), State: runningState()}
 		}
 		for _, name := range initNames {
 			pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{Name: name})

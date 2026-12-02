@@ -32,6 +32,8 @@ type engine struct {
 type following struct {
 	// sources is the catalog at the time of the list.
 	sources []logsv2.LogSource
+	// catalog is the catalog that run keeps up to date.
+	catalog *catalog
 	// run follows the cluster, and sends what changes to out, until ctx ends. It closes out.
 	run func(ctx context.Context, out chan<- logsv2.SourceEvent)
 }
@@ -79,6 +81,7 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	}
 	return &following{
 		sources: cat.sources(),
+		catalog: cat,
 		run: func(ctx context.Context, out chan<- logsv2.SourceEvent) {
 			e.follow(ctx, cat, feeds, versions, s.namespace, out)
 		},

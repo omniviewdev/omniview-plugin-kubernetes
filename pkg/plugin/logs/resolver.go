@@ -27,6 +27,8 @@ func lend(borrow ClientBorrower) lender {
 type sourceResolvers struct {
 	lend  lender
 	clock timeutil.Clock
+	// catalogs is where the catalog of each session that follows is kept, for the kind to ask.
+	catalogs *liveCatalogs
 }
 
 // resolver is the SourceResolver of the logs of resource.
@@ -51,6 +53,7 @@ func (r sourceResolvers) resolver(resource string) logsv2.SourceResolver {
 			err    error
 		}
 		ready := make(chan resolved, 1)
+		key := originKey{connection: logRoute(ctx, req.Origin.Route).Connection, resource: resource, namespace: namespace, name: name}
 		go func() {
 			sent := false
 			err := r.lend(ctx.Context, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
@@ -67,6 +70,8 @@ func (r sourceResolvers) resolver(resource string) logsv2.SourceResolver {
 				}
 				events := make(chan logsv2.SourceEvent, 16)
 				result.Events = events
+				// The catalog is known to the kind before the first source is opened, and until the events are over.
+				defer r.catalogs.add(key, listed.catalog)()
 				ready <- resolved{result: result}
 				sent = true
 				// Keep the lease until the events are over: they end with the context.

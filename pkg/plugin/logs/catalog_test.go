@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -323,4 +324,102 @@ func TestThePodResourceReadsItsOnePod(t *testing.T) {
 	assert.Equal(t, []string{"removed ns/web-1/app", "removed ns/web-1/debug", "removed ns/web-1/setup"}, said(c.podChanged(watch.Deleted, testPod("web-1", all))))
 
 	assert.Equal(t, []string{"added ns/web-1/app"}, said(newCatalog(resourcePods, "web-1", "").podsListed([]corev1.Pod{*testPod("web-1"), *testPod("web-2")})))
+}
+
+func TestTheFateOfAContainerIsThatOfThePodAsTheCatalogLastSawIt(t *testing.T) {
+	c := workloadCatalog(resourceStatefulSets, "StatefulSet")
+	own := ownedBy("StatefulSet", "w")
+	_, known := c.fate("p", "app")
+	assert.False(t, known, "a pod the catalog has not seen")
+
+	c.podChanged(watch.Added, testPod("p", own))
+	fate, known := c.fate("p", "app")
+	require.True(t, known)
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), running: true}, fate)
+	_, known = c.fate("p", "side")
+	assert.False(t, known, "a container the pod does not have")
+
+	c.podChanged(watch.Modified, testPod("p", own, crashLooping("app", "Error", 1)))
+	fate, _ = c.fate("p", "app")
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1), restarts: true}, fate, "it waits to be started again")
+
+	c.podChanged(watch.Modified, testPod("p", own, withRestartPolicy(corev1.RestartPolicyNever), exited("app", 1)))
+	fate, _ = c.fate("p", "app")
+	assert.Equal(t, containerFate{instance: containerID("p", "app", 1)}, fate, "it is over")
+
+	c.podChanged(watch.Deleted, testPod("p", own))
+	_, known = c.fate("p", "app")
+	assert.False(t, known, "a pod that is gone")
+}
+
+func TestTheFateOfAContainerCanBeAskedWhileTheCatalogChanges(t *testing.T) {
+	// The kind asks from the goroutine of a stream and the feeds change the catalog from theirs: the
+	// race detector is what fails this test when the pods are not guarded.
+	c := workloadCatalog(resourceStatefulSets, "StatefulSet")
+	own := ownedBy("StatefulSet", "w")
+	c.podChanged(watch.Added, testPod("p", own))
+	stop := make(chan struct{})
+	var asking sync.WaitGroup
+	asking.Add(1)
+	go func() {
+		defer asking.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				c.fate("p", "app")
+			}
+		}
+	}()
+	for range 300 {
+		c.podChanged(watch.Modified, testPod("p", own, exited("app", 1)))
+		c.podChanged(watch.Deleted, testPod("p", own))
+		c.podChanged(watch.Added, testPod("p", own))
+		c.podsListed([]corev1.Pod{*testPod("p", own)})
+	}
+	close(stop)
+	asking.Wait()
+
+	_, known := c.fate("p", "app")
+	assert.True(t, known)
+}
+
+func TestTheSessionsThatFollowAreAskedByTheResourceTheyFollow(t *testing.T) {
+	own := ownedBy("StatefulSet", "w")
+	following := workloadCatalog(resourceStatefulSets, "StatefulSet")
+	following.podChanged(watch.Added, testPod("p", own, exited("app", 1)))
+	key := originKey{connection: "c", resource: resourceStatefulSets, namespace: "ns", name: "w"}
+	var live liveCatalogs
+
+	_, known := live.fate(key, "p", "app")
+	assert.False(t, known, "no session")
+	remove := live.add(key, following)
+	fate, known := live.fate(key, "p", "app")
+	require.True(t, known)
+	assert.True(t, fate.restarts)
+	for name, other := range map[string]originKey{
+		"another connection": {connection: "d", resource: resourceStatefulSets, namespace: "ns", name: "w"},
+		"another namespace":  {connection: "c", resource: resourceStatefulSets, namespace: "other", name: "w"},
+		"another resource":   {connection: "c", resource: resourceStatefulSets, namespace: "ns", name: "v"},
+		"another kind":       {connection: "c", resource: resourceDaemonSets, namespace: "ns", name: "w"},
+	} {
+		_, known = live.fate(other, "p", "app")
+		assert.False(t, known, name)
+	}
+
+	// A second session on the same resource that has not seen the pod does not hide what the first has.
+	second := workloadCatalog(resourceStatefulSets, "StatefulSet")
+	removeSecond := live.add(key, second)
+	_, known = live.fate(key, "p", "app")
+	assert.True(t, known)
+	removeSecond()
+	remove()
+	_, known = live.fate(key, "p", "app")
+	assert.False(t, known, "a session that ended is not asked")
+
+	var nowhere *liveCatalogs
+	_, known = nowhere.fate(key, "p", "app")
+	assert.False(t, known)
+	nowhere.add(key, following)()
 }

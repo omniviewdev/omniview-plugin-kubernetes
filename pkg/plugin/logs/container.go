@@ -40,6 +40,9 @@ type podSource struct {
 	// ("OOMKilled (exit code 137)"), and is empty when the status says nothing. It is the text of
 	// the event that gives the source a new instance.
 	restart string
+	// fate is what the end of the container's stream means, as the pod said it. It is the plugin's own
+	// and does not travel: the SDK is told what the source is, and the kind is asked what its end means.
+	fate containerFate
 }
 
 // containerClass is what a container of a Pod is for.
@@ -57,38 +60,62 @@ func sourceID(namespace, pod, container string) string {
 	return namespace + "/" + pod + "/" + container
 }
 
+// podContainer is a container of a pod, the same whichever list of the pod it is in.
+type podContainer struct {
+	name  string
+	class containerClass
+	// policy and rules are the restart policy and the restart rules of the container's own, and are
+	// nil when it has none.
+	policy *corev1.ContainerRestartPolicy
+	rules  []corev1.ContainerRestartRule
+	// status is the status of the container, nil while the pod has none.
+	status *corev1.ContainerStatus
+}
+
+// containersOf lists the containers of pod in its order: the init containers, the regular ones and
+// the ephemeral ones.
+func containersOf(pod *corev1.Pod) []podContainer {
+	out := make([]podContainer, 0, len(pod.Spec.InitContainers)+len(pod.Spec.Containers)+len(pod.Spec.EphemeralContainers))
+	for i := range pod.Spec.InitContainers {
+		c := &pod.Spec.InitContainers[i]
+		out = append(out, podContainer{c.Name, initContainer, c.RestartPolicy, c.RestartPolicyRules, statusOf(pod.Status.InitContainerStatuses, c.Name)})
+	}
+	for i := range pod.Spec.Containers {
+		c := &pod.Spec.Containers[i]
+		out = append(out, podContainer{c.Name, regularContainer, c.RestartPolicy, c.RestartPolicyRules, statusOf(pod.Status.ContainerStatuses, c.Name)})
+	}
+	for i := range pod.Spec.EphemeralContainers {
+		c := &pod.Spec.EphemeralContainers[i]
+		out = append(out, podContainer{c.Name, ephemeralContainer, nil, nil, statusOf(pod.Status.EphemeralContainerStatuses, c.Name)})
+	}
+	return out
+}
+
 // containerSources describes the containers of pod as the log sources of a session on resource,
 // in the order of the pod: the init containers, the regular ones and the ephemeral ones.
 func containerSources(resource string, pod *corev1.Pod) []podSource {
 	rank := podRank(pod)
 	completed := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
-	out := make([]podSource, 0, len(pod.Spec.InitContainers)+len(pod.Spec.Containers)+len(pod.Spec.EphemeralContainers))
-	add := func(name string, class containerClass, statuses []corev1.ContainerStatus) {
+	containers := containersOf(pod)
+	out := make([]podSource, 0, len(containers))
+	for _, c := range containers {
 		source := podSource{LogSource: logsv2.LogSource{
-			ID:      sourceID(pod.Namespace, pod.Name, name),
+			ID:      sourceID(pod.Namespace, pod.Name, c.name),
 			Kind:    kindContainer,
-			Label:   pod.Name + "/" + name,
-			Labels:  map[string]string{dimPod: pod.Name, dimContainer: name},
+			Label:   pod.Name + "/" + c.name,
+			Labels:  map[string]string{dimPod: pod.Name, dimContainer: c.name},
 			Rank:    append([]int64(nil), rank...),
-			Default: inDefaultRule(resource, class, completed),
+			Default: inDefaultRule(resource, c.class, completed),
 		}}
 		if pod.Spec.NodeName != "" {
 			source.Labels[dimNode] = pod.Spec.NodeName
 		}
-		if status := statusOf(statuses, name); status != nil {
-			source.Instance = status.ContainerID
-			source.restart = restartReason(status)
+		if c.status != nil {
+			source.Instance = c.status.ContainerID
+			source.restart = restartReason(c.status)
+			source.fate = c.fate(pod)
 		}
 		out = append(out, source)
-	}
-	for _, c := range pod.Spec.InitContainers {
-		add(c.Name, initContainer, pod.Status.InitContainerStatuses)
-	}
-	for _, c := range pod.Spec.Containers {
-		add(c.Name, regularContainer, pod.Status.ContainerStatuses)
-	}
-	for _, c := range pod.Spec.EphemeralContainers {
-		add(c.Name, ephemeralContainer, pod.Status.EphemeralContainerStatuses)
 	}
 	return out
 }

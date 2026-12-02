@@ -32,6 +32,9 @@ type logKind struct {
 	clock timeutil.Clock
 	// bound is the longest a replay count may take.
 	bound time.Duration
+	// catalogs is where the sessions that follow keep their pods, which tell what the end of the stream of
+	// a container means. The kind reads the pod itself when no session has it.
+	catalogs *liveCatalogs
 }
 
 // sourceKind is the kind as the SDK registers it.
@@ -49,9 +52,10 @@ const noPreviousMessage = "previous terminated container"
 
 var notStartedMessages = []string{"is waiting to start", "does not have a host assigned", "is not available"}
 
-// logTarget is the container of a pod that a source reads.
+// logTarget is the container of a pod that a source reads, and the resource of the session it is read for.
 type logTarget struct {
 	pod, namespace, container string
+	origin                    originKey
 }
 
 // logResources are the resources a source of the kind may belong to.
@@ -74,7 +78,10 @@ func resolveLogTarget(ctx *types.PluginContext, req logsv2.OpenRequest) (logTarg
 	if err != nil {
 		return logTarget{}, err
 	}
-	target := logTarget{pod: req.Source.Labels[dimPod], namespace: namespace, container: req.Source.Labels[dimContainer]}
+	target := logTarget{
+		pod: req.Source.Labels[dimPod], namespace: namespace, container: req.Source.Labels[dimContainer],
+		origin: originKey{connection: logRoute(ctx, origin.Route).Connection, resource: origin.ResourceKey, namespace: namespace, name: name},
+	}
 	if target.pod == "" || target.container == "" {
 		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source names no pod or no container")
 	}
@@ -141,6 +148,10 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 				return err
 			}
 			r := &borrowedReader{reader: body, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
+			if req.Follow && !req.Previous {
+				// The end of the stream of the current container is not always the end of its source.
+				r.goesOn = func() bool { return k.goesOn(nativeCtx, log, client, target, req.Source.Instance) }
+			}
 			ready <- opened{reader: r}
 			sent = true
 			select {
@@ -168,6 +179,30 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 	class := diag.EndSpan(span, result.err, false)
 	log.Debugw(base, "native log stream open failed", class.LogFields()...)
 	return nil, failure
+}
+
+// goesOn says whether the end of the follow stream of the container of a source is not the end of the
+// source (see containerFate): from the pod as the sessions of the plugin last saw it or, when none has
+// it, as one read of it says. A pod that cannot be read, or is gone, is the end of the source: it was
+// before there was a question, and the question is only worth a retry that something can answer.
+func (k *logKind) goesOn(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget, instance string) bool {
+	fate, known := k.catalogs.fate(target.origin, target.pod, target.container)
+	if !known {
+		fate, known = k.readFate(ctx, log, client, target)
+	}
+	return known && fate.goesOn(instance)
+}
+
+// readFate reads the pod of the container, for the fate of the container in it.
+func (k *logKind) readFate(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget) (containerFate, bool) {
+	pod, err := client.CoreV1().Pods(target.namespace).Get(ctx, target.pod, metav1.GetOptions{ResourceVersion: "0"})
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			log.Debugw(ctx, "native log pod could not be read", append([]any{"operation", "read_pod"}, diag.ClassifyError(err, false).LogFields()...)...)
+		}
+		return containerFate{}, false
+	}
+	return fateInPod(pod, target.container)
 }
 
 // failure is what the SDK is told of a container whose log could not be read. A container that is not

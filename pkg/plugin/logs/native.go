@@ -75,15 +75,25 @@ type borrowedReader struct {
 	err    error
 	ctx    context.Context
 	log    logging.Logger
+	// goesOn, when set, says whether the clean end of the stream is not the end of its source. The end
+	// is then a failure of the class UNAVAILABLE, which the SDK answers by opening the source again
+	// while it keeps the slot of the source. It is asked while the client is still lent.
+	goesOn func() bool
 }
 
 func (r *borrowedReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
-	if err != nil {
-		_ = r.Close()
-		if err != io.EOF {
-			err = safeLogError(r.ctx, r.log, "read", err)
-		}
+	if err == nil {
+		return n, nil
+	}
+	goesOn := err == io.EOF && r.goesOn != nil && r.goesOn()
+	_ = r.Close()
+	switch {
+	case goesOn:
+		r.log.Debugw(r.ctx, "native log stream ended while its container goes on")
+		err = resourcev2.NewError("UNAVAILABLE", "")
+	case err != io.EOF:
+		err = safeLogError(r.ctx, r.log, "read", err)
 	}
 	return n, err
 }

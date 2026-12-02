@@ -24,7 +24,8 @@ func Register(plugin *sdk.Plugin, borrow ClientBorrower) error {
 // the pod, the container and the node, in the order the viewer groups and filters by; it supports
 // since, previous and tail; its limit ceiling is the SDK's.
 func registration(lend lender, clock timeutil.Clock, bound time.Duration) logsv2.PluginOpts {
-	perResource := sourceResolvers{lend: lend, clock: clock}
+	catalogs := &liveCatalogs{}
+	perResource := sourceResolvers{lend: lend, clock: clock, catalogs: catalogs}
 	dimensions := []logsv2.SourceDimension{
 		{Key: dimPod, Label: "Pod"}, {Key: dimContainer, Label: "Container"}, {Key: dimNode, Label: "Node"},
 	}
@@ -39,6 +40,6 @@ func registration(lend lender, clock timeutil.Clock, bound time.Duration) logsv2
 			Options:    slices.Clone(options),
 		}
 	}
-	kind := &logKind{lend: lend, clock: clock, bound: bound}
+	kind := &logKind{lend: lend, clock: clock, bound: bound, catalogs: catalogs}
 	return logsv2.PluginOpts{Resources: resources, Kinds: map[string]logsv2.SourceKind{kindContainer: kind.sourceKind()}}
 }

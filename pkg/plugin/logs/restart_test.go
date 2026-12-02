@@ -56,9 +56,11 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137), scheduled("node-3")))
 	r.shows(id, "node-3")
 
+	// The retry that came before the new container opened the log of the dead one, and gave no line the
+	// session did not have: the SDK says "resumed" when a stream opens where one stopped.
 	assert.Equal(t, []string{
-		"first 000001", "first 000002", "restarted: OOMKilled (exit code 137)", "second 000001", "second 000002",
-	}, r.deliver(id, 5), "the new container opens as a restart of the same source, with its marker")
+		"first 000001", "first 000002", "resumed", "restarted: OOMKilled (exit code 137)", "second 000001", "second 000002",
+	}, r.deliver(id, 6), "the new container opens as a restart of the same source, with its marker")
 	assert.Equal(t, logsv2.StateStreaming, r.h.State(id))
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "the waiting pod never took the slot")
 	assert.Empty(t, r.reads("web-2"), "and was never opened")

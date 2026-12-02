@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	appsv1 "k8s.io/api/apps/v1"
@@ -14,8 +15,9 @@ import (
 )
 
 // catalog is the sources of one session as the plugin has told them to the SDK, and what the plugin
-// has seen of the cluster that decides which sources it tells. It is not safe for concurrent use:
-// one goroutine feeds it and sends the events it returns.
+// has seen of the cluster that decides which sources it tells. One goroutine feeds it and sends the
+// events it returns. Only that goroutine uses it, except that a kind may ask it, from any goroutine,
+// what the end of the stream of a container means (fate): the pods it has seen are guarded for that.
 //
 // A pod is a source of the session while the workload controls it: its controller owner reference
 // is the workload (a StatefulSet, a DaemonSet, a ReplicaSet or a Job), or a ReplicaSet that the
@@ -31,7 +33,9 @@ type catalog struct {
 	owned map[types.UID]struct{}
 	// pods is every pod seen, whoever controls it, by name: the workload's selector and its
 	// ReplicaSets' arrive on two watches that nothing orders, so a pod is kept until its owner is known.
+	// A seen pod is never changed, only replaced; mu guards the map against fate.
 	pods map[string]*seenPod
+	mu   sync.RWMutex
 	// told is what the SDK was told, by pod name and then source ID.
 	told map[string]map[string]logsv2.LogSource
 }
@@ -58,13 +62,18 @@ func newCatalog(resource, name string, uid types.UID) *catalog {
 func (c *catalog) podChanged(typ watch.EventType, pod *corev1.Pod) []logsv2.SourceEvent {
 	switch typ {
 	case watch.Added, watch.Modified:
-		c.pods[pod.Name] = c.observe(pod)
+		seen := c.observe(pod)
+		c.mu.Lock()
+		c.pods[pod.Name] = seen
+		c.mu.Unlock()
 	case watch.Deleted:
 		// The deletion of a pod that has been replaced under its name is not the new pod's.
 		if seen := c.pods[pod.Name]; seen == nil || seen.uid != pod.UID {
 			return nil
 		}
+		c.mu.Lock()
 		delete(c.pods, pod.Name)
+		c.mu.Unlock()
 	default:
 		return nil
 	}
@@ -79,8 +88,28 @@ func (c *catalog) podsListed(pods []corev1.Pod) []logsv2.SourceEvent {
 	}
 	names := slices.Collect(maps.Keys(c.pods))
 	names = append(names, slices.Collect(maps.Keys(next))...)
+	c.mu.Lock()
 	c.pods = next
+	c.mu.Unlock()
 	return c.reconcile(names...)
+}
+
+// fate is what the end of the follow stream of the container of a pod means, as the catalog last saw
+// the pod, and whether the catalog has seen the pod and the container. It is the one method of a
+// catalog that any goroutine may call.
+func (c *catalog) fate(pod, container string) (containerFate, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	seen := c.pods[pod]
+	if seen == nil {
+		return containerFate{}, false
+	}
+	for i := range seen.sources {
+		if seen.sources[i].Labels[dimContainer] == container {
+			return seen.sources[i].fate, true
+		}
+	}
+	return containerFate{}, false
 }
 
 // replicaSetChanged takes in what the cluster says about one ReplicaSet of a Deployment.
