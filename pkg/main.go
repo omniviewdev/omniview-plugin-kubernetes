@@ -150,7 +150,11 @@ func main() {
 	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics)
 	exec.Register(plugin, borrowConnection)
 	networker.Register(plugin)
-	pluginlogs.Register(plugin, borrowLogClient)
+	// Logs are contract v2 only (the capability log.v2). The SDK refuses a registration that cannot
+	// work; like the resource provider, that is a defect of the plugin, found at its start.
+	if err := pluginlogs.Register(plugin, borrowLogClient); err != nil {
+		panic(fmt.Sprintf("failed to register logs: %v", err))
+	}
 
 	// Serve the plugin
 	plugin.Serve()

@@ -260,7 +260,7 @@ func (k *logKind) count(ctx context.Context, client kubernetes.Interface, target
 	var found lineCount
 	body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, opts).Stream(counting)
 	if err == nil {
-		found, err = countLines(body, 0)
+		found, err = countLines(body)
 		_ = body.Close()
 	}
 	if err != nil {
@@ -297,4 +297,13 @@ func (k *logKind) bounded(ctx context.Context) (context.Context, func()) {
 		close(stopped)
 		cancel(nil)
 	}
+}
+
+// ptrIfPositive is a pointer to v when v is above zero, and nil otherwise: a tail of zero is no tail
+// parameter.
+func ptrIfPositive(v int64) *int64 {
+	if v > 0 {
+		return &v
+	}
+	return nil
 }
