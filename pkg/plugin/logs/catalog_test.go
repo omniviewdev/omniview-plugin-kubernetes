@@ -113,7 +113,7 @@ func TestAPodSeenBeforeItsReplicaSetJoinsWhenTheReplicaSetDoes(t *testing.T) {
 		said(c.replicaSetChanged(watch.Added, testReplicaSet("w-new", controlledBy("Deployment", "w")))))
 }
 
-func TestAReplicaSetThatLeavesTakesItsPodsWithIt(t *testing.T) {
+func TestAReplicaSetThatIsDeletedKeepsItsPodsUntilTheyAreGone(t *testing.T) {
 	setup := func() *catalog {
 		c := workloadCatalog(resourceDeployments, "Deployment")
 		c.replicaSetsListed([]appsv1.ReplicaSet{
@@ -123,17 +123,31 @@ func TestAReplicaSetThatLeavesTakesItsPodsWithIt(t *testing.T) {
 		return c
 	}
 
+	// The garbage collector deletes the ReplicaSets of a Deployment that is deleted before their pods, which
+	// spend their grace period terminating: what they write then is what says why.
 	deleted := setup()
-	assert.Equal(t, []string{"removed ns/a-1/app"}, said(deleted.replicaSetChanged(watch.Deleted, testReplicaSet("w-a", controlledBy("Deployment", "w")))))
+	assert.Empty(t, deleted.replicaSetChanged(watch.Deleted, testReplicaSet("w-a", controlledBy("Deployment", "w"))), "its pods stay")
+	assert.Equal(t, []string{"ns/a-1/app", "ns/b-1/app"}, idsOf(deleted.sources()))
+	assert.Equal(t, []string{"updated ns/a-1/app"}, said(deleted.podChanged(watch.Modified, testPod("a-1", ownedBy("ReplicaSet", "w-a"), deleting))), "and are followed")
+	assert.Equal(t, []string{"removed ns/a-1/app"}, said(deleted.podChanged(watch.Deleted, testPod("a-1", ownedBy("ReplicaSet", "w-a")))))
+	// The ReplicaSet is forgotten with its last pod: a pod that points to it now is nobody's.
+	assert.Empty(t, deleted.podChanged(watch.Added, testPod("a-2", ownedBy("ReplicaSet", "w-a"))))
 	assert.Equal(t, []string{"ns/b-1/app"}, idsOf(deleted.sources()))
 
-	// A ReplicaSet that its Deployment lets go of (its owner reference is taken off) is not one of its.
+	// A ReplicaSet that its Deployment lets go of (its owner reference is taken off) is not one of its: its
+	// pods are not the Deployment's any more, and go at once.
 	released := setup()
 	assert.Equal(t, []string{"removed ns/a-1/app"}, said(released.replicaSetChanged(watch.Modified, testReplicaSet("w-a"))))
 
-	// A list that does not have it says the same.
+	// A list that does not have a ReplicaSet says it was deleted. One that has it, with no owner, says it was released.
 	listed := setup()
-	assert.Equal(t, []string{"removed ns/b-1/app"}, said(listed.replicaSetsListed([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w"))})))
+	assert.Empty(t, listed.replicaSetsListed([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w"))}), "w-b was deleted: its pods stay")
+	assert.Equal(t, []string{"ns/a-1/app", "ns/b-1/app"}, idsOf(listed.sources()))
+	assert.Equal(t, []string{"removed ns/b-1/app"}, said(listed.podsListed([]corev1.Pod{*testPod("a-1", ownedBy("ReplicaSet", "w-a"))})), "a list without the pod says it is gone")
+	assert.Empty(t, listed.podChanged(watch.Added, testPod("b-2", ownedBy("ReplicaSet", "w-b"))), "the ReplicaSet is forgotten with its last pod")
+	relisted := setup()
+	assert.Equal(t, []string{"removed ns/b-1/app"},
+		said(relisted.replicaSetsListed([]appsv1.ReplicaSet{*testReplicaSet("w-a", controlledBy("Deployment", "w")), *testReplicaSet("w-b")})))
 }
 
 func TestAnAdoptedPodJoinsAndAReleasedPodLeaves(t *testing.T) {

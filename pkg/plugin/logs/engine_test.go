@@ -93,8 +93,14 @@ func TestADeploymentIsListedAndWatchedThroughItsReplicaSets(t *testing.T) {
 	assert.Equal(t, "added ns/web-b-1/app", run.nextSaid(t))
 	wp.Delete(testPod("web-a-1", ownedBy("ReplicaSet", "web-a"), labeled(web)))
 	assert.Equal(t, "removed ns/web-a-1/app", run.nextSaid(t))
+	// A ReplicaSet that is deleted leaves its pods where they are until they are gone: nothing is removed
+	// before the pod of the next ReplicaSet is added (the ReplicaSets are one watch, and keep their order).
 	wr.Delete(testReplicaSet("web-b", controlledBy("Deployment", "web")))
-	assert.Equal(t, "removed ns/web-b-1/app", run.nextSaid(t), "a ReplicaSet that goes takes its pods with it")
+	wr.Add(testReplicaSet("web-c", controlledBy("Deployment", "web")))
+	wp.Add(testPod("web-c-1", ownedBy("ReplicaSet", "web-c"), labeled(web)))
+	assert.Equal(t, "added ns/web-c-1/app", run.nextSaid(t), "the pods of the deleted ReplicaSet were not removed with it")
+	wp.Delete(testPod("web-b-1", ownedBy("ReplicaSet", "web-b"), labeled(web)))
+	assert.Equal(t, "removed ns/web-b-1/app", run.nextSaid(t), "they go when they are gone")
 }
 
 func TestAPodIsListedAndWatchedByItsName(t *testing.T) {

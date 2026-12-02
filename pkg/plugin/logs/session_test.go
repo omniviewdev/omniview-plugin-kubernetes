@@ -441,3 +441,31 @@ func TestASessionOnAPodStreamsEveryContainerOfIt(t *testing.T) {
 	assert.Empty(t, r.reads("web-2"), "the other pod is not the Pod's")
 	assert.Equal(t, []string{"list pods"}, r.api.calls()[:1], "the Pod is listed, not read")
 }
+
+func TestThePodsOfADeletedReplicaSetAreReadUntilTheyAreGone(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "line", 1, 1)
+	id := idOf("web-1", "app")
+	r.start(resourceDeployments, "web")
+	pods, sets := r.api.watcher("pods"), r.api.watcher("replicasets")
+	require.Len(t, r.deliver(id, 1), 1)
+
+	// `kubectl delete deployment`: the garbage collector deletes the ReplicaSet, then the pod, which spends
+	// its grace period terminating and writes why. The pod of another ReplicaSet that is seen afterwards
+	// shows that the deletion of the first has been taken in.
+	sets.Delete(testReplicaSet("web-a", controlledBy("Deployment", "web"), labeledSet(webLabels)))
+	r.logs(webPod("web-b-1"))
+	sets.Add(testReplicaSet("web-b", controlledBy("Deployment", "web"), labeledSet(webLabels)))
+	pods.Add(webPod("web-b-1", ownedBy("ReplicaSet", "web-b")))
+	r.h.WaitState(idOf("web-b-1", "app"), logsv2.StateStreaming)
+	require.Equal(t, "streaming", logtest.StateName(r.h.State(id)), "the pod is still there: only the ReplicaSet that made it is not")
+
+	pods.Modify(webPod("web-1", deleting))
+	r.kubelet.write(c, "SIGTERM received, draining")
+	assert.Equal(t, []string{"line 000001", "SIGTERM received, draining"}, r.deliver(id, 2), "its last lines are read")
+
+	pods.Delete(webPod("web-1"))
+	r.h.WaitState(id, logsv2.StateRemoved)
+	assert.Equal(t, []string{"line 000001", "SIGTERM received, draining", "removed"}, r.deliver(id, 3))
+}
