@@ -316,7 +316,9 @@ func TestThePodResourceReadsItsOnePod(t *testing.T) {
 	for _, event := range added {
 		assert.True(t, event.Source.Default, "%s: a Pod's logs show every container", event.Source.ID)
 	}
-	assert.Equal(t, []string{"updated ns/web-1/app: OOMKilled (exit code 137)"},
+	// The restart count is in the rank of every container of the pod, so each is updated, and the
+	// one that restarted carries why.
+	assert.Equal(t, []string{"updated ns/web-1/setup", "updated ns/web-1/app: OOMKilled (exit code 137)", "updated ns/web-1/debug"},
 		said(c.podChanged(watch.Modified, testPod("web-1", all, restarted("app", 2, "OOMKilled", 137)))), "it follows the container across a restart")
 	assert.Equal(t, []string{"removed ns/web-1/app", "removed ns/web-1/debug", "removed ns/web-1/setup"}, said(c.podChanged(watch.Deleted, testPod("web-1", all))))
 
