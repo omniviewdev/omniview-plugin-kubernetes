@@ -139,7 +139,7 @@ func TestSafeLogErrorKeepsTheClassOfTheFailure(t *testing.T) {
 			assert.Equal(t, tc.code, resourcev2.ErrorCode(returned))
 			var detail *resourcev2.ResourceOperationError
 			require.ErrorAs(t, returned, &detail)
-			assert.Equal(t, "native log operation failed", detail.Message)
+			assert.Empty(t, detail.Message, "the SDK says the sentence of the class: a text of the plugin's own would hide it")
 			assert.Empty(t, detail.Title)
 			assert.Empty(t, detail.Suggestions)
 			assert.Nil(t, detail.Err, "the native cause must not travel with the returned error")

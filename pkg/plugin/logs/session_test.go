@@ -283,8 +283,9 @@ func TestAContainerThatRestartsIsFollowedWithAMarkerThatSaysWhy(t *testing.T) {
 }
 
 func TestAFailureOfAContainerIsPermanentOrTransientByItsClass(t *testing.T) {
-	r := newWorkloadRig(t, webPod("web-ok"), webPod("web-denied"), webPod("web-gone"), webPod("web-down"))
+	r := newWorkloadRig(t, webPod("web-ok"), webPod("web-denied"), webPod("web-expired"), webPod("web-gone"), webPod("web-down"))
 	r.kubelet.container("ns", "web-denied", "app").status = http.StatusForbidden
+	r.kubelet.container("ns", "web-expired", "app").status = http.StatusUnauthorized
 	r.kubelet.container("ns", "web-gone", "app").status = http.StatusNotFound
 	r.kubelet.container("ns", "web-down", "app").status = http.StatusServiceUnavailable
 
@@ -292,14 +293,20 @@ func TestAFailureOfAContainerIsPermanentOrTransientByItsClass(t *testing.T) {
 
 	r.h.WaitState(idOf("web-ok", "app"), logsv2.StateStreaming)
 	r.h.WaitState(idOf("web-denied", "app"), logsv2.StateFailed)
+	r.h.WaitState(idOf("web-expired", "app"), logsv2.StateFailed)
 	r.h.WaitState(idOf("web-gone", "app"), logsv2.StateFailed)
 	r.h.WaitState(idOf("web-down", "app"), logsv2.StateReconnecting)
-	denied, gone := r.h.Source(idOf("web-denied", "app")), r.h.Source(idOf("web-gone", "app"))
+	denied, unauthorized, gone := r.h.Source(idOf("web-denied", "app")), r.h.Source(idOf("web-expired", "app")), r.h.Source(idOf("web-gone", "app"))
 	assert.Equal(t, "FORBIDDEN", denied.FailureCode, "permanent: failed at once, not tried again")
+	assert.Equal(t, "UNAUTHORIZED", unauthorized.FailureCode)
 	assert.Equal(t, "NOT_FOUND", gone.FailureCode)
-	for _, source := range []logsv2.SourceInfo{denied, gone} {
-		assert.NotContains(t, source.FailureMessage, "fake kubelet", "no text of the cluster")
-	}
+	// What the user reads is the SDK's sentence for the class, which the plugin's error leaves to it: a
+	// text of the plugin's own would hide it, and a text of the cluster must never be there.
+	assert.Equal(t, "Access to the logs of the source was denied.", denied.FailureMessage)
+	assert.Equal(t, "Access to the logs of the source was denied.", unauthorized.FailureMessage)
+	assert.Equal(t, "The source was not found.", gone.FailureMessage)
+	assert.Equal(t, []string{"failed: FORBIDDEN: Access to the logs of the source was denied."}, r.deliver(idOf("web-denied", "app"), 1), "and the line the viewer shows says the same")
+	assert.Equal(t, []string{"failed: NOT_FOUND: The source was not found."}, r.deliver(idOf("web-gone", "app"), 1))
 	assert.Len(t, r.reads("web-denied"), 1, "a permanent failure is not retried")
 	assert.Equal(t, logsv2.StateReconnecting, r.h.State(idOf("web-down", "app")), "transient: it keeps its slot and tries again after a backoff")
 }
