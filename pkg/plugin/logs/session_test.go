@@ -469,3 +469,22 @@ func TestThePodsOfADeletedReplicaSetAreReadUntilTheyAreGone(t *testing.T) {
 	r.h.WaitState(id, logsv2.StateRemoved)
 	assert.Equal(t, []string{"line 000001", "SIGTERM received, draining", "removed"}, r.deliver(id, 3))
 }
+
+func TestAPodThatTerminatesIsStillReadWhenItsPhaseSaysItEnded(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	r.kubelet.writeNumbered(c, "line", 1, 1)
+	id := idOf("web-1", "app")
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	require.Len(t, r.deliver(id, 1), 1)
+
+	// The kubelet moves a pod that is deleted to a terminal phase before it removes it, while its container
+	// is still writing what it does at the end. A pod that ended is not in the default selection, but one
+	// that is being deleted is: it stays selected, and its last line is read.
+	pods.Modify(webPod("web-1", deleting, inPhase(corev1.PodSucceeded), scheduled("node-2")))
+	r.shows(id, "node-2")
+	require.Equal(t, "streaming", logtest.StateName(r.h.State(id)), "the pod is not deselected")
+	r.kubelet.write(c, "SIGTERM received, draining")
+	assert.Equal(t, []string{"line 000001", "SIGTERM received, draining"}, r.deliver(id, 2))
+}

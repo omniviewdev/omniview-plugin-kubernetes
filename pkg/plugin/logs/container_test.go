@@ -74,23 +74,31 @@ func TestWhichContainersAreInTheDefaultRule(t *testing.T) {
 		name     string
 		resource string
 		phase    corev1.PodPhase
+		deleting bool
 		want     map[string]bool
 	}{
-		{"a Pod: every container, as before", resourcePods, corev1.PodRunning, map[string]bool{"setup": true, "app": true, "debug": true}},
-		{"a Pod that has completed", resourcePods, corev1.PodSucceeded, map[string]bool{"setup": true, "app": true, "debug": true}},
-		{"a Deployment: the regular containers", resourceDeployments, corev1.PodRunning, map[string]bool{"setup": false, "app": true, "debug": false}},
-		{"a StatefulSet", resourceStatefulSets, corev1.PodPending, map[string]bool{"setup": false, "app": true, "debug": false}},
-		{"a DaemonSet", resourceDaemonSets, corev1.PodRunning, map[string]bool{"setup": false, "app": true, "debug": false}},
-		{"a ReplicaSet", resourceReplicaSets, corev1.PodRunning, map[string]bool{"setup": false, "app": true, "debug": false}},
-		{"a Deployment's pod that succeeded is listed, not defaulted", resourceDeployments, corev1.PodSucceeded, map[string]bool{"setup": false, "app": false, "debug": false}},
-		{"a Deployment's pod that failed, an evicted one say, is listed, not defaulted", resourceReplicaSets, corev1.PodFailed, map[string]bool{"setup": false, "app": false, "debug": false}},
-		{"a Job's completed pod is in the default selection like any other", resourceJobs, corev1.PodSucceeded, map[string]bool{"setup": false, "app": true, "debug": false}},
-		{"a Job's failed pod too", resourceJobs, corev1.PodFailed, map[string]bool{"setup": false, "app": true, "debug": false}},
-		{"a Job's running pod", resourceJobs, corev1.PodRunning, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a Pod: every container, as before", resourcePods, corev1.PodRunning, false, map[string]bool{"setup": true, "app": true, "debug": true}},
+		{"a Pod that has completed", resourcePods, corev1.PodSucceeded, false, map[string]bool{"setup": true, "app": true, "debug": true}},
+		{"a Deployment: the regular containers", resourceDeployments, corev1.PodRunning, false, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a StatefulSet", resourceStatefulSets, corev1.PodPending, false, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a DaemonSet", resourceDaemonSets, corev1.PodRunning, false, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a ReplicaSet", resourceReplicaSets, corev1.PodRunning, false, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a Deployment's pod that succeeded is listed, not defaulted", resourceDeployments, corev1.PodSucceeded, false, map[string]bool{"setup": false, "app": false, "debug": false}},
+		{"a Deployment's pod that failed, an evicted one say, is listed, not defaulted", resourceReplicaSets, corev1.PodFailed, false, map[string]bool{"setup": false, "app": false, "debug": false}},
+		{"a Deployment's pod that is being deleted stays in the rule, whatever its phase: its last lines are the ones that say why", resourceDeployments, corev1.PodRunning, true, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"since about 1.27 the kubelet moves a pod that is deleted to a terminal phase before it removes it", resourceDeployments, corev1.PodSucceeded, true, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a failed one too", resourceStatefulSets, corev1.PodFailed, true, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a Job's completed pod is in the default selection like any other", resourceJobs, corev1.PodSucceeded, false, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a Job's failed pod too", resourceJobs, corev1.PodFailed, false, map[string]bool{"setup": false, "app": true, "debug": false}},
+		{"a Job's running pod", resourceJobs, corev1.PodRunning, false, map[string]bool{"setup": false, "app": true, "debug": false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := map[string]bool{}
-			for _, source := range sourcesOf(containerSources(tc.resource, testPod("p", all, inPhase(tc.phase)))) {
+			mods := []func(*corev1.Pod){all, inPhase(tc.phase)}
+			if tc.deleting {
+				mods = append(mods, deleting)
+			}
+			for _, source := range sourcesOf(containerSources(tc.resource, testPod("p", mods...))) {
 				got[source.Labels["container"]] = source.Default
 			}
 			assert.Equal(t, tc.want, got)
