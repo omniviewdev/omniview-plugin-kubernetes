@@ -577,7 +577,7 @@ func shellOf(t *testing.T, config settings.Provider, connection string) (namespa
 	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: connection}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}
 	stop := make(chan error, 1)
 	if err = nodeSessionHandler(borrow)(pc, opts, nil, stop, attachedTab()); err == nil {
-		<-stop
+		assert.ErrorIs(t, <-stop, context.Canceled, "the Pod never runs: the lease ends the wait")
 	}
 	for _, action := range kube.Actions() {
 		if create, ok := action.(clienttesting.CreateAction); ok {
