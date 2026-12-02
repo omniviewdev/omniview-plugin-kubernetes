@@ -22,7 +22,7 @@ export type WorkloadLogsInputs = {
   readonly kind: WorkloadKind;
   /** The workload's record as the host holds it: the verified, current one of this page. Absent while the page reads it again or has lost it, and then there is nothing to open a session from. */
   readonly record: HostRecord | undefined;
-  /** The counts of the kind's status that are its pods (`status.replicas` of a Deployment; `active`, `succeeded` and `failed` of a Job): it has pods when any of them is above zero. */
+  /** The counts of the kind's status that are its pods (`status.replicas` of a Deployment; `active`, `succeeded`, `failed` and `terminating` of a Job): it has pods when any of them is above zero. */
   readonly podCounts: readonly string[];
   /** The workload's identity: the namespace and the name its page was asked for. */
   readonly namespace: string;
