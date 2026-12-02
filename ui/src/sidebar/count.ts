@@ -32,3 +32,35 @@ export function sidebarCount(count: Count | undefined): ShellCount | null {
 
   return count.kind === 'exact' ? number : { value: number, approximate: true };
 }
+
+/**
+ * The count of an entry that is the sum of several reads: a choice of several namespaces is counted by one read for each (`useSidebarCounts`), because the backend has no count for several. `undefined` is a part that was not read yet and `null` one
+ * that was and has no number to say (unknown, failed, refused): the sum is `null` while any part is either, for a partial sum is a wrong count and a zero for a part that was not read is a wrong zero. It is approximate when a part is, and `null` when
+ * it is beyond what a number holds exactly, as a count is (`sidebarCount`). A sum of no part is no count.
+ */
+export function sumCounts(parts: ReadonlyArray<ShellCount | null | undefined>): ShellCount | null {
+  if (parts.length === 0) {
+    return null;
+  }
+
+  let total = 0;
+  let approximate = false;
+  for (const part of parts) {
+    if (part === null || part === undefined) {
+      return null;
+    }
+
+    if (typeof part === 'number') {
+      total += part;
+    } else {
+      total += part.value;
+      approximate = true;
+    }
+  }
+
+  if (!Number.isSafeInteger(total)) {
+    return null;
+  }
+
+  return approximate ? { value: total, approximate: true } : total;
+}

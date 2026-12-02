@@ -15,6 +15,7 @@ import { change as changeViews, moveView } from '../landing/organization/views';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
+import { MAX_NAMESPACE_READS } from './scope';
 import { fake, hooks, isCount, type FakeRead } from './testing';
 import { useSidebarNodes } from './useSidebarNodes';
 
@@ -257,6 +258,75 @@ describe('useSidebarNodes: a kind whose list is open', () => {
   });
 });
 
+// What the person chose of the namespaces (SC1) reaches the sidebar in the context every hook of the plugin is given (`ContextV1.scope`): the counts are of the namespaces chosen. A host that predates it says nothing, which is every namespace.
+describe('useSidebarNodes: the namespaces the host says are chosen', () => {
+  const chosen = (...values: readonly string[]): ContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
+  const within = (scope: ContextV1['scope'], open: readonly string[] = ['workloads']): SidebarContextV1 => ({ ...context(open), scope });
+  const podReads = () => fake.counts().filter((read) => read.type === PODS?.type);
+
+  it('counts every namespace when the host says nothing, or says any: no read has a namespace', () => {
+    mount(within(undefined));
+    fake.drain();
+    cleanup();
+    fake.reset(KINDS);
+    mount(within([{ dimension: 'namespace', match: 'any' }]));
+    fake.drain();
+
+    expect(fake.counts().length).toBeGreaterThan(0);
+    expect(fake.counts().every((read) => read.namespaces === undefined)).toBe(true);
+  });
+
+  it('reads the one namespace the host says, and draws the count of the kind in it', () => {
+    fake.script(PODS?.type ?? '', { count: { kind: 'exact', value: '4' } });
+    const { result } = mount(within(chosen('dev')));
+
+    fake.drain();
+
+    expect(podReads().map((read) => read.namespaces)).toEqual([['dev']]);
+    expect(countOf(result.current, 'pods')).toBe(4);
+  });
+
+  it('reads each of several namespaces and draws their sum, and nothing for the kind until every one is read', () => {
+    const { result } = mount(within(chosen('b', 'a')));
+    expect(podReads().map((read) => read.namespaces)).toEqual([['a'], ['b']]);
+
+    act(() => {
+      fake.answer(podReads()[0] as FakeRead, { count: { kind: 'exact', value: '3' } });
+    });
+    expect(countOf(result.current, 'pods')).toBeNull();
+
+    act(() => {
+      fake.answer(podReads()[1] as FakeRead, { count: { kind: 'exact', value: '4' } });
+    });
+    expect(countOf(result.current, 'pods')).toBe(7);
+  });
+
+  it('does not read again for a new context that says the same choice: a render of the host reads nothing', () => {
+    const { rerender } = mount(within(chosen('a', 'b')));
+    fake.drain();
+    const before = fake.counts().length;
+
+    rerender(within(chosen('b', 'a')));
+    rerender(within(chosen('a', 'b', 'a')));
+
+    expect(fake.counts()).toHaveLength(before);
+    expect(fake.pending()).toEqual([]);
+  });
+
+  it('follows the choice when it changes: the entry draws nothing until the namespaces now chosen are read', () => {
+    const { result, rerender } = mount(within(chosen('a')));
+    fake.drain();
+    expect(countOf(result.current, 'pods')).toBe(1);
+
+    rerender(within(chosen('b')));
+    expect(countOf(result.current, 'pods')).toBeNull();
+    fake.drain();
+
+    expect(countOf(result.current, 'pods')).toBe(1);
+    expect(podReads().map((read) => read.namespaces)).toEqual([['a'], ['b']]);
+  });
+});
+
 // The page of a kind and the sidebar are two components of the host that share the module's registry and nothing else: here both run, on one fake runtime, with the page the plugin contributes.
 describe('the sidebar and the list of a kind, together', () => {
   const pods = listPage(podDefinition, detailTarget);
@@ -307,6 +377,64 @@ describe('the sidebar and the list of a kind, together', () => {
     fake.drain();
     expect(fake.counts().filter((read) => read.type === PODS?.type)).toHaveLength(1);
     expect(countOf(result.current, 'pods')).toBeNull();
+  });
+
+  // The list and the sidebar of one connection read one choice (the host hands both the same `scope`), and the open list's count is of the namespaces it reads.
+  describe('with a choice of namespaces', () => {
+    const chosen = (...values: readonly string[]): ContextV1['scope'] => [{ dimension: 'namespace', match: 'oneOf', values }];
+    const podIn = (name: string, namespace: string) => hostRecord({ metadata: { name, namespace }, status: { phase: 'Running' } }, `row:${namespace}/${name}`);
+    const names = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
+
+    it('draws the open list\'s count of the namespaces it reads, from its own reads, and reads no count of that kind', () => {
+      renderHook((props: ContextV1) => pods.usePage(props), { initialProps: { ...page, scope: chosen('a', 'b') } });
+      const { result } = mount({ ...context(['workloads']), scope: chosen('a', 'b') });
+      const collection = listReads().find((read) => read.collection);
+      expect(collection?.namespaces).toEqual(['a', 'b']);
+
+      act(() => {
+        fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '3' }, records: [podIn('x', 'a'), podIn('y', 'b'), podIn('z', 'a')] });
+      });
+
+      expect(countOf(result.current, 'pods')).toBe(3);
+      fake.drain();
+      expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
+    });
+
+    it('does not take the count of a list of other namespaces for its own: it reads what it is told to', () => {
+      renderHook((props: ContextV1) => pods.usePage(props), { initialProps: { ...page, scope: chosen('a', 'b') } });
+      const { result } = mount({ ...context(['workloads']), scope: chosen('c') });
+      const collection = listReads().find((read) => read.collection);
+
+      act(() => {
+        fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '3' }, records: [podIn('x', 'a'), podIn('y', 'b'), podIn('z', 'a')] });
+      });
+      fake.drain();
+
+      expect(countOf(result.current, 'pods')).toBe(1);
+      expect(fake.counts().filter((read) => read.type === PODS?.type).map((read) => read.namespaces)).toEqual([['c']]);
+    });
+
+    it('draws the count of the rows the list keeps above the cap, where its one source reads every namespace, and never the first page\'s count, which is of all of them', () => {
+      const above = names(MAX_NAMESPACE_READS + 1);
+      renderHook((props: ContextV1) => pods.usePage(props), { initialProps: { ...page, scope: chosen(...above) } });
+      const { result } = mount({ ...context(['workloads']), scope: chosen(...above) });
+      const collection = listReads().find((read) => read.collection);
+      const first = listReads().find((read) => !read.collection);
+      expect(collection?.namespaces).toBeUndefined();
+
+      act(() => {
+        fake.answer(first as NonNullable<typeof first>, { count: { kind: 'estimate', value: '5025' }, records: [podIn('x', above[0] ?? ''), podIn('y', 'elsewhere')] });
+      });
+      expect(countOf(result.current, 'pods')).toBeNull();
+
+      act(() => {
+        fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '4' }, records: [podIn('x', above[0] ?? ''), podIn('y', 'elsewhere'), podIn('z', above[5] ?? ''), podIn('w', 'elsewhere')] });
+      });
+
+      expect(countOf(result.current, 'pods')).toBe(2);
+      fake.drain();
+      expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
+    });
   });
 });
 

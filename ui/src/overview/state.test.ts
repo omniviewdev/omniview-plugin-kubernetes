@@ -59,6 +59,7 @@ describe('pageState: says what the Pods list says for each state of the connecti
     live: false,
     refreshing: false,
     namespaced: true,
+    read: ALL_NAMESPACES,
     connect: vi.fn(async () => undefined),
     retry: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
@@ -75,7 +76,7 @@ describe('pageState: says what the Pods list says for each state of the connecti
     ['not-found', undefined],
     ['not-found', 'No such connection.'],
   ])('is what it says for the phase %s with the words %j', (phase, message) => {
-    const list = kindListSource(podsView(phase, message), 'Pods', ALL_NAMESPACES).state;
+    const list = kindListSource(podsView(phase, message), 'Pods').state;
     const page = pageState(phase, message, retry);
 
     expect(page).toMatchObject({ kind: list.kind });

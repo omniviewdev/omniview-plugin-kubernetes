@@ -3,6 +3,8 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
+
 import type { KindSort } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { DeploymentRow } from './deployments/row';
@@ -525,5 +527,219 @@ describe('must not regress: the data layer (optimisations.md MNR-D1, D3, D5, D6)
     for (const refetch of [refetchCollection, refetchCatalog, refetchTarget, retry, connect]) {
       expect(refetch).not.toHaveBeenCalled();
     }
+  });
+});
+
+// The namespaces a list is read in (SC1). A list reads the namespaces the person chose: a kind that lives in a namespace is read with them as the scope of its target, up to the cap; a kind that lives in none is never given a namespace, which the backend
+// refuses; above the cap one source reads every namespace and the page keeps the rows of the namespaces chosen, so that what it counts is what it shows.
+describe('the namespaces the list is read in', () => {
+  const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
+  const named = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
+  const renderIn = (scope: NamespaceScope | undefined) =>
+    renderHook((props: { readonly scope: NamespaceScope | undefined }) => useKindRows(podDefinition, { connectionID: 'kind-a', ...props }), { initialProps: { scope } });
+  const asked = () => resolvedTarget.mock.calls.map(([options]) => options).filter((options) => options.enabled === true);
+  const namespacesAsked = () => asked().map((options) => JSON.stringify(options.scope));
+  const constraint = (...values: readonly string[]) => JSON.stringify([{ dimension: 'namespace', match: 'oneOf', values }]);
+
+  it('reads every namespace when it is given no scope, as it did: the target is asked for with no constraint', () => {
+    answer();
+
+    renderIn(undefined);
+
+    expect(asked().length).toBeGreaterThan(0);
+    expect(asked().every((options) => options.scope === undefined)).toBe(true);
+  });
+
+  it('reads every namespace when every namespace is chosen', () => {
+    answer();
+
+    renderIn(ALL_NAMESPACES);
+
+    expect(asked().length).toBeGreaterThan(0);
+    expect(asked().every((options) => options.scope === undefined)).toBe(true);
+  });
+
+  it('puts the namespaces chosen, sorted and each once, on the target of a kind that lives in a namespace', () => {
+    answer();
+
+    renderIn(oneOf('b', 'a', 'b'));
+
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(namespacesAsked())).toEqual(new Set([constraint('a', 'b')]));
+  });
+
+  it('puts nothing on the target of a kind that lives in no namespace, whatever is chosen: the backend refuses a namespace for it', () => {
+    answer({ types: [{ type: nodeDefinition.type, operations: ['enumerate'], namespaced: false }] });
+
+    for (const scope of [oneOf('a'), oneOf('a', 'b'), oneOf(...named(MAX_NAMESPACE_READS + 1))]) {
+      resolvedTarget.mockClear();
+      renderHook(() => useKindRows(nodeDefinition, { connectionID: 'kind-a', scope }));
+
+      expect(asked().length).toBeGreaterThan(0);
+      expect(asked().every((options) => options.type === nodeDefinition.type && options.scope === undefined)).toBe(true);
+      cleanup();
+    }
+  });
+
+  it('holds one scope array for one choice: a render, and a new object that says the same choice, ask the runtime for the same array', () => {
+    answer();
+    const { rerender } = renderIn(oneOf('b', 'a'));
+
+    rerender({ scope: oneOf('b', 'a') });
+    rerender({ scope: oneOf('a', 'b', 'a') });
+
+    const scopes = asked().map((options) => options.scope);
+    expect(scopes.length).toBeGreaterThanOrEqual(3);
+    expect(scopes[0]).toBeDefined();
+    for (const scope of scopes) {
+      expect(scope).toBe(scopes[0]);
+    }
+  });
+
+  it('asks for the new constraint when the choice changes, and for none when it goes back to every namespace', () => {
+    answer();
+    const { rerender } = renderIn(oneOf('a'));
+
+    rerender({ scope: oneOf('a', 'b') });
+    expect(namespacesAsked().at(-1)).toBe(constraint('a', 'b'));
+
+    rerender({ scope: ALL_NAMESPACES });
+    expect(asked().at(-1)?.scope).toBeUndefined();
+  });
+
+  describe('above the cap, which is the one source of every namespace', () => {
+    const above = named(MAX_NAMESPACE_READS + 1);
+    const chosenPod = (name: string) => pod(name, above[3] ?? '');
+    const elsewhere = (name: string) => pod(name, 'elsewhere');
+
+    it('reads every namespace through its one source: the target is asked for with no constraint', () => {
+      answer({ collection: [chosenPod('a')] });
+
+      renderIn(oneOf(...above));
+
+      expect(asked().length).toBeGreaterThan(0);
+      expect(asked().every((options) => options.scope === undefined)).toBe(true);
+    });
+
+    it('keeps the rows of the namespaces chosen of the complete set, and no others', () => {
+      answer({ collection: [pod('a', above[0] ?? ''), elsewhere('x'), pod('b', above[MAX_NAMESPACE_READS] ?? ''), chosenPod('c'), elsewhere('y')] });
+
+      const { result } = renderIn(oneOf(...above));
+
+      expect(names(result.current.rows)).toEqual(['a', 'b', 'c']);
+    });
+
+    it('keeps the rows of the namespaces chosen of the first page too, before the collection is here', () => {
+      answer({ page: [chosenPod('a'), elsewhere('x'), chosenPod('b')] });
+
+      const { result } = renderIn(oneOf(...above));
+
+      expect(names(result.current.rows)).toEqual(['a', 'b']);
+    });
+
+    it('counts what it keeps: how many are loaded, and the exact count of a complete set', () => {
+      answer({ collection: [chosenPod('a'), elsewhere('x'), chosenPod('b'), elsewhere('y'), elsewhere('z')] });
+
+      const { result } = renderIn(oneOf(...above));
+
+      expect(result.current).toMatchObject({ loaded: 2, complete: true, count: { kind: 'exact', value: '2' } });
+    });
+
+    it('says no count of the first page: it is the count of every namespace, which is not the count of the rows it keeps', () => {
+      answer({ page: [chosenPod('a'), elsewhere('x'), elsewhere('y')], pageCount: { kind: 'exact', value: '3' } });
+
+      const { result } = renderIn(oneOf(...above));
+
+      expect(result.current.firstCount).toBeUndefined();
+      expect(result.current).toMatchObject({ loaded: 1, complete: false, count: { kind: 'unknown', loaded: '1' } });
+    });
+
+    it('keeps no row of a set that has none of the namespaces chosen, and says the set is complete and empty', () => {
+      answer({ collection: [elsewhere('x'), elsewhere('y')] });
+
+      const { result } = renderIn(oneOf(...above));
+
+      expect(result.current).toMatchObject({ rows: [], loaded: 0, complete: true, count: { kind: 'exact', value: '0' }, state: { kind: 'empty' } });
+    });
+
+    it('keeps the same rows while nothing it depends on changes, however often it renders, and keeps the rows of the new choice when the choice changes', () => {
+      const wide = named(MAX_NAMESPACE_READS + 3);
+      answer({ collection: [pod('a', 'ns-3'), elsewhere('x'), pod('b', 'ns-7')] });
+      const { result, rerender } = renderIn(oneOf(...wide));
+      const rows = result.current.rows;
+
+      rerender({ scope: oneOf(...wide) });
+      expect(result.current.rows).toBe(rows);
+
+      rerender({ scope: oneOf(...wide.filter((namespace) => namespace !== 'ns-3')) });
+      expect(names(result.current.rows)).toEqual(['b']);
+    });
+
+    it('keeps every row of a kind that lives in no namespace: a Node has none to be kept by', () => {
+      answer({ types: [{ type: nodeDefinition.type, operations: ['enumerate'], namespaced: false }], collection: [hostRecord({ metadata: { name: 'n1' } }, 'row:n1', nodeDefinition.type), hostRecord({ metadata: { name: 'n2' } }, 'row:n2', nodeDefinition.type)] });
+
+      const { result } = renderHook(() => useKindRows(nodeDefinition, { connectionID: 'kind-a', scope: oneOf(...above) }));
+
+      expect(result.current.rows.map((row) => row.name)).toEqual(['n1', 'n2']);
+      expect(result.current.count).toEqual({ kind: 'exact', value: '2' });
+    });
+  });
+
+  it('hands the choice to the backend at the cap itself, and keeps every row it is given: the backend did the choosing', () => {
+    const atTheCap = named(MAX_NAMESPACE_READS);
+    answer({ collection: [pod('a', atTheCap[0] ?? ''), pod('x', 'elsewhere')], page: [pod('a', atTheCap[0] ?? '')], pageCount: { kind: 'exact', value: '1' } });
+
+    const { result } = renderIn(oneOf(...atTheCap));
+
+    expect(new Set(namespacesAsked())).toEqual(new Set([constraint(...atTheCap)]));
+    expect(names(result.current.rows)).toEqual(['a', 'x']);
+  });
+
+  it('says the first page\'s count when it reads the namespaces chosen: that page is of them', () => {
+    answer({ page: [pod('a', 'ns-1')], pageCount: { kind: 'exact', value: '1' } });
+
+    const { result } = renderIn(oneOf('ns-1', 'ns-2'));
+
+    expect(result.current.firstCount).toEqual({ kind: 'exact', value: '1' });
+  });
+
+  // optimisations.md MNR-D1 / T-22: a page reads through the old table's arguments with ONE collection observer, and a choice of namespaces does not add a source to it: a few namespaces are one source that follows them, and above the cap one source of every namespace.
+  it.each<[string, NamespaceScope]>([
+    ['every namespace', ALL_NAMESPACES],
+    ['a few namespaces', oneOf('ns-1', 'ns-2')],
+    ['more namespaces than the cap', oneOf(...named(MAX_NAMESPACE_READS + 1))],
+  ])('keeps one collection observer and one first page for the page, with the old table\'s arguments, when %s are chosen', (_name, scope) => {
+    answer({ page: [pod('a', 'ns-1')] });
+
+    renderIn(scope);
+
+    const collections = resources.mock.calls.map(([options]) => options).filter((options) => options.collection === true);
+    const pages = resources.mock.calls.map(([options]) => options).filter((options) => options.collection === false);
+    expect(collections).toHaveLength(1);
+    expect(pages).toHaveLength(1);
+    expect(collections[0]).toEqual({ pluginID: 'kubernetes', request, collection: true, live: true });
+    expect(pages[0]).toEqual({ pluginID: 'kubernetes', request, collection: false });
+    expect(request.request.pageSize).toBe(256);
+  });
+
+  // What the page says it read (`KindView.read`) is what the words of a refusal name: the namespaces chosen up to the cap, and every namespace when none is chosen, when the page reads them all to keep the rows of a few, and for a kind that lives in none.
+  it.each<[string, NamespaceScope | undefined, NamespaceScope]>([
+    ['none is chosen', undefined, ALL_NAMESPACES],
+    ['every namespace is chosen', ALL_NAMESPACES, ALL_NAMESPACES],
+    ['a few are chosen: sorted and each once', oneOf('b', 'a', 'b'), oneOf('a', 'b')],
+    ['the cap is chosen', oneOf(...named(MAX_NAMESPACE_READS)), oneOf(...named(MAX_NAMESPACE_READS))],
+    ['more than the cap are chosen: every namespace is read, to keep the rows of a few', oneOf(...named(MAX_NAMESPACE_READS + 1)), ALL_NAMESPACES],
+  ])('says it read what the plan reads when %s', (_name, scope, read) => {
+    answer();
+
+    expect(renderIn(scope).result.current.read).toEqual(read);
+  });
+
+  it('says it read every namespace for a kind that lives in none, whatever is chosen', () => {
+    answer({ types: [{ type: nodeDefinition.type, operations: ['enumerate'], namespaced: false }] });
+
+    const { result } = renderHook(() => useKindRows(nodeDefinition, { connectionID: 'kind-a', scope: oneOf('a', 'b') }));
+
+    expect(result.current.read).toEqual(ALL_NAMESPACES);
   });
 });

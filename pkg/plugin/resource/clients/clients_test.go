@@ -372,3 +372,22 @@ func TestLastLeaseCloseEmitsRetireSpan(t *testing.T) {
 	}
 	require.True(t, found, "last lease close must emit kubernetes.informer.retire")
 }
+
+// A reader of whether a source is open runs beside the leases that open and retire it: what it reads of the source is read under the lock that retiring writes it under.
+func TestInformerSyncedReadsASourceThatIsRetiringWithoutARace(t *testing.T) {
+	client, _ := nativeLeaseClient(t)
+	const rounds = 200
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range rounds {
+			client.InformerSynced("team-a", podsGVR)
+		}
+	}()
+	for range rounds {
+		lease, err := client.AcquireInformer(context.Background(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{})
+		require.NoError(t, err)
+		require.NoError(t, lease.Close())
+	}
+	<-done
+}

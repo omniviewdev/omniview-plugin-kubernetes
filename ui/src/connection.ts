@@ -1,6 +1,7 @@
 import { useConnections, type Connection } from '@omniviewdev/runtime/ui/v1';
 
 import type { ShellScopeFace } from './contract/v1';
+import { namespacesOf, NAMESPACE_SCOPE, scopeFaceText, type NamespaceScope } from './sidebar/scope';
 
 // The connection a page of this plugin reads, and how its scope lane names it. Every page of the plugin shares this one answer, so the Pods list and the page of one Pod
 // read the same connection for the same route and say the same thing in the lane.
@@ -123,7 +124,26 @@ export function connectionFace({ named, pending }: Pick<PageConnection, 'named' 
   return { label: 'Connection', icon: 'server', text: named ?? (pending ? WAITING_TEXT : NO_CONNECTION_TEXT), role: 'connection' };
 }
 
-/** The scope lane's Namespaces face: the namespaces the page is read in. */
+/** The most characters of a face's cue (`ShellScopeFace.cue`): the host draws no more, and a longer one is left out rather than cut. */
+const CUE_LIMIT = 40;
+
+/** A list of words as a person says it: "Nodes", "Nodes or Namespaces", "Nodes, Roles or Namespaces". */
+function orList(words: readonly string[]): string {
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+}
+
+/**
+ * The scope lane's Namespaces face of a page that lists kinds: the control of the namespace dimension (SC1). It names the dimension (`ContributionV1.scopes`), so that the host draws the picker, keeps the choice and writes the face's text; its own text
+ * is what a host that predates it draws. `notFiltered` is what the page lists that the choice does not narrow (the plural of a kind that lives in no namespace): while a few namespaces are chosen the face says so in its cue ("Does not filter Nodes"), and
+ * says nothing when every namespace is chosen, where there is nothing to say, or when the words would not fit.
+ */
+export function namespacesControl(scope: NamespaceScope, notFiltered: readonly string[]): ShellScopeFace {
+  const face: ShellScopeFace = { label: NAMESPACE_SCOPE.label, icon: NAMESPACE_SCOPE.icon, text: scopeFaceText(scope), dimension: NAMESPACE_SCOPE.dimension };
+  const cue = notFiltered.length > 0 && namespacesOf(scope).length > 0 ? `Does not filter ${orList(notFiltered)}` : undefined;
+  return cue === undefined || cue.length > CUE_LIMIT ? face : { ...face, cue };
+}
+
+/** The scope lane's Namespaces face of the page of one object: the namespace it sits in, as plain text. There is nothing to choose, so the face names no dimension and the host draws it as it is. */
 export function namespacesFace(text: string): ShellScopeFace {
-  return { label: 'Namespaces', icon: 'folder-tree', text };
+  return { label: NAMESPACE_SCOPE.label, icon: NAMESPACE_SCOPE.icon, text };
 }

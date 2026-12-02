@@ -10,6 +10,7 @@ import { overviewPage } from './overview/page';
 import { podPage } from './pod';
 import { podLogsCard } from './pod/logs/card';
 import { usePodTerminalMenu } from './pod/terminal/menu';
+import { NAMESPACE_SCOPE } from './sidebar/scope';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
@@ -22,7 +23,8 @@ import { useSidebarNodes } from './sidebar/useSidebarNodes';
 // fills the counts in (`sidebar/`) once it knows the connection, for the kinds that are on screen only. Each kind's page carries its own definition and its one data hook, and so does the page of one Pod, which has
 // no sidebar entry (it needs an object): the Pods list's name cell links to it. Every page of a connection records that the connection was opened while it is on screen and connected (`recorded`: it runs `useRecordOpen` first, `landing/organization/recent.ts`), which is what the
 // landing's Recent filter and Home's order read. The plugin brings no tool to the bottom panel: the Pod's Logs command opens a session in the host's Logs tool (`pod/logs`), and the
-// plugin says how the card of that session reads (where the Pod is).
+// plugin says how the card of that session reads (where the Pod is). It declares ONE dimension a person narrows a connection by, the namespace (`scopes`, SC1): the host draws the control in the scope lane where a page places a face of that
+// dimension (the lists, and the overview), keeps the choice for the connection, reads the namespaces from the plugin's backend and hands every hook the choice (`ContextV1.scope`); the plugin draws no picker and keeps no choice.
 export const contributionV1 = {
   plugin: { name: 'Kubernetes', accent: 'blue' },
   rail: true,
@@ -41,4 +43,5 @@ export const contributionV1 = {
   panel: {
     sessions: { logs: { card: podLogsCard }, terminal: { useMenuOutlet: usePodTerminalMenu } },
   },
+  scopes: [NAMESPACE_SCOPE],
 } satisfies ContributionV1;

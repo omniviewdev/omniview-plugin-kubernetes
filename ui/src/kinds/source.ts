@@ -1,4 +1,4 @@
-import { scopeText, type NamespaceScope } from '../sidebar/scope';
+import { scopeText } from '../sidebar/scope';
 
 import type { KindRow } from './definition';
 import type { KindFailureKind } from './state';
@@ -94,11 +94,11 @@ function stateOf<TRow extends KindRow>(view: KindView<TRow>, words: Words): Kind
 }
 
 /**
- * A kind's view as the list page's source. `plural` is what the user calls the kind ("Pods"), for the words of a failure; `scope` is the namespaces the list reads (there is no namespace menu yet, so the page
- * says all of them), which the words of a refusal name for a kind that lives in a namespace, and "this cluster" for one that does not (and when the catalog has not said which it is: true of either).
+ * A kind's view as the list page's source. `plural` is what the user calls the kind ("Pods"), for the words of a failure. The words of a refusal name what the view says it read (`KindView.read`: the namespaces chosen, the ones a page fell back to when it
+ * was refused every namespace, or every namespace while the page reads them all to keep the rows of a few) for a kind that lives in a namespace, and "this cluster" for one that does not (and when the catalog has not said which it is: true of either).
  */
-export function kindListSource<TRow extends KindRow>(view: KindView<TRow>, plural: string, scope: NamespaceScope): KindListSource<TRow> {
-  const where = view.namespaced === true ? scopeText(scope) : 'this cluster';
+export function kindListSource<TRow extends KindRow>(view: KindView<TRow>, plural: string): KindListSource<TRow> {
+  const where = view.namespaced === true ? scopeText(view.read) : 'this cluster';
   const words = { plural, refusal: `You do not have permission to list ${plural} in ${where}.` };
   return { state: stateOf(view, words), rows: view.rows, complete: view.complete, refreshing: view.refreshing, refresh: view.refresh };
 }

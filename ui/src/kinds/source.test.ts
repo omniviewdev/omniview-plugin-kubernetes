@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
+import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { PodRow } from './pods/row';
 import { connectionSentence, kindListSource } from './source';
@@ -9,8 +9,8 @@ import type { KindView } from './useKindRows';
 
 type PodsView = KindView<PodRow>;
 
-/** The mapping for the Pods list: the words of a failure name the kind in the plural. A list reads every namespace (there is no namespace menu yet). */
-const podsListSource = (pods: PodsView) => kindListSource(pods, 'Pods', ALL_NAMESPACES);
+/** The mapping for the Pods list: the words of a failure name the kind in the plural. The view read every namespace here; the tests that name the namespaces say what the view read. */
+const podsListSource = (pods: PodsView) => kindListSource(pods, 'Pods');
 
 // A view as `useKindRows` hands it over; only what the mapping reads is real.
 function view(over: Partial<PodsView> & { readonly state: PodsState }): PodsView {
@@ -23,6 +23,7 @@ function view(over: Partial<PodsView> & { readonly state: PodsState }): PodsView
     live: false,
     refreshing: false,
     namespaced: true,
+    read: ALL_NAMESPACES,
     connect: vi.fn(async () => undefined),
     retry: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
@@ -88,7 +89,7 @@ describe('kindListSource: the state of the connection and the read, as the page 
 
 describe('kindListSource: the words of a failure name the kind the page lists', () => {
   it('says the plural it is given, where the words name the kind and nowhere else', () => {
-    const deployments = (state: PodsState) => kindListSource(view({ state }), 'Deployments', ALL_NAMESPACES).state;
+    const deployments = (state: PodsState) => kindListSource(view({ state }), 'Deployments').state;
 
     expect(deployments({ kind: 'denied' })).toMatchObject({ message: 'You do not have permission to list Deployments in all namespaces.' });
     expect(deployments({ kind: 'failed' })).toMatchObject({ message: 'Deployments could not be read.' });
@@ -100,8 +101,8 @@ describe('kindListSource: the words of a failure name the kind the page lists', 
 // A list the user may not read (the host answered FORBIDDEN, which is a 403). Asking again cannot change that, so the page offers no Retry (the contract draws a Retry only when the source gives one), and the
 // words are the plugin's own: the runtime's text for a refusal is a fixed one ("The operation could not be completed.") that says nothing, and the page does not put what came over the wire on the screen.
 describe('kindListSource: a list the user may not read', () => {
-  const refused = (over: Partial<PodsView> = {}, plural = 'Pods', scope: NamespaceScope = ALL_NAMESPACES) =>
-    kindListSource(view({ state: { kind: 'denied', message: 'The operation could not be completed.' }, ...over }), plural, scope).state;
+  const refused = (over: Partial<PodsView> = {}, plural = 'Pods') =>
+    kindListSource(view({ state: { kind: 'denied', message: 'The operation could not be completed.' }, ...over }), plural).state;
 
   it('says that the user may not list the kind, in every namespace, and offers no Retry', () => {
     const state = refused();
@@ -130,18 +131,13 @@ describe('kindListSource: a list the user may not read', () => {
     expect(refused({ namespaced: undefined })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in this cluster.' });
   });
 
-  it('names the namespace of a namespaced kind that is read in one: the scope the list reads', () => {
-    expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['checkout'] })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespace checkout.' });
+  it('names the namespace of a namespaced kind that the view read in one', () => {
+    expect(refused({ read: { kind: 'oneOf', namespaces: ['checkout'] } })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespace checkout.' });
   });
 
   it('names two namespaces with "and", and more with commas and a last "and", sorted', () => {
-    expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['dev', 'checkout'] }).kind).toBe('failed');
-    expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['dev', 'checkout'] })).toMatchObject({ message: 'You do not have permission to list Pods in the namespaces checkout and dev.' });
-    expect(refused({}, 'Pods', { kind: 'oneOf', namespaces: ['c', 'a', 'b'] })).toMatchObject({ message: 'You do not have permission to list Pods in the namespaces a, b and c.' });
-  });
-
-  it('says this cluster for a cluster-scoped kind whatever the scope: a scope of namespaces does not narrow it', () => {
-    expect(refused({ namespaced: false }, 'Nodes', { kind: 'oneOf', namespaces: ['checkout'] })).toMatchObject({ message: 'You do not have permission to list Nodes in this cluster.' });
+    expect(refused({ read: { kind: 'oneOf', namespaces: ['dev', 'checkout'] } })).toMatchObject({ message: 'You do not have permission to list Pods in the namespaces checkout and dev.' });
+    expect(refused({ read: { kind: 'oneOf', namespaces: ['c', 'a', 'b'] } })).toMatchObject({ message: 'You do not have permission to list Pods in the namespaces a, b and c.' });
   });
 
   it('is the same when the refusal came after rows were shown: the failure kept beside them has no Retry and the same words', () => {
@@ -150,6 +146,26 @@ describe('kindListSource: a list the user may not read', () => {
 
     expect(state).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
     expect(state).not.toHaveProperty('retry');
+  });
+
+  // What the words of a refusal name is what the view says it read (`KindView.read`): the namespaces chosen, the namespaces a page fell back to when it was refused every namespace, or every namespace while the page reads them all to keep the rows of a few.
+  // The page that read them knows; the words do not work it out again from what was chosen.
+  describe('the namespaces the view says it read', () => {
+    const refusedReading = (read: NamespaceScope, over: Partial<PodsView> = {}) => kindListSource(view({ state: { kind: 'denied' }, read, ...over }), 'Pods').state;
+
+    it('names all nine of the namespaces a page fell back to, and not every namespace: that is the read that was refused now', () => {
+      const nine = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => String.fromCharCode(97 + index));
+
+      expect(refusedReading({ kind: 'oneOf', namespaces: nine })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in the namespaces a, b, c, d, e, f, g, h and i.' });
+    });
+
+    it('says every namespace when that is what the view read', () => {
+      expect(refusedReading(ALL_NAMESPACES)).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in all namespaces.' });
+    });
+
+    it('says this cluster for a kind that lives in no namespace, whatever the view says it read', () => {
+      expect(refusedReading({ kind: 'oneOf', namespaces: ['dev'] }, { namespaced: false })).toEqual({ kind: 'failed', message: 'You do not have permission to list Pods in this cluster.' });
+    });
   });
 
   it('does not take Retry from the other failures: a cluster that did not answer is still asked again', () => {

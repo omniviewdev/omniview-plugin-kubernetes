@@ -9,7 +9,6 @@ import type { PodRow } from '../kinds/pods/row';
 import { kindListSource } from '../kinds/source';
 import type { KindStatus } from '../kinds/status';
 import type { KindView } from '../kinds/useKindRows';
-import { ALL_NAMESPACES } from '../sidebar/scope';
 
 // What the cluster overview counts as failing, kind by kind, and what it says of one kind's read. The rules are the mock's `assess` (k8s-cluster.js:191-253), written over the rows the kinds make of the objects a
 // cluster serves, so that no state word is made again here: a Pod, a Job, a Node, a claim or a workload is failing when the word its own row says is an error or needs attention (`kinds/status.ts`, `kinds/workload.ts`,
@@ -158,12 +157,12 @@ export function failingOf<TRow extends KindRow>(rows: readonly TRow[], rule: Rul
 /**
  * One kind's read, as the overview says it: whether the kind is served, how many objects are here and whether they are all of them, what failed to be read and why, and which of the objects fail by the kind's
  * `rule` at the instant `now`. The words of a failure are the lists' (`kindListSource`), so that the overview and the list of the same kind say one thing; a refusal is the overview's own sentence, which names no
- * namespace because the overview reads them all. `failing` is `failingOf(view.rows, rule, now)`, which a caller that has it already gives.
+ * namespace, whatever the person chose. `failing` is `failingOf(view.rows, rule, now)`, which a caller that has it already gives.
  */
 export function observe<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, failing: readonly Failing[] = failingOf(view.rows, rule, now)): Observation {
   const served = view.state.kind !== 'unsupported';
   const plural = kind.nouns.other;
-  const listed = kindListSource(view, plural, ALL_NAMESPACES).state;
+  const listed = kindListSource(view, plural).state;
   const refused = view.state.kind === 'denied' || view.failure?.kind === 'denied';
   let problem: Problem | undefined;
   if (served && listed.kind === 'failed') {

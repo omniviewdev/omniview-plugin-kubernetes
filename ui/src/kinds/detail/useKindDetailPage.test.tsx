@@ -139,6 +139,15 @@ describe('useKindDetailPage: the scope lane is there from the first render', () 
     expect(lane(mount({ params: { name: 'kind-control-plane' } }, NODE).result.current.scope)).toEqual(['Connection: kind-a']);
   });
 
+  it('says the namespace of the object as plain text whatever the person chose of the namespaces: it names no dimension to pick from, and the choice moves the page to no other object (SC1)', () => {
+    const { result } = renderHook((props: ContextV1) => useKindDetailPage(DEPLOYMENT, props, resolve), {
+      initialProps: { ...context(), scope: [{ dimension: 'namespace', match: 'oneOf', values: ['elsewhere'] }] },
+    });
+
+    expect(result.current.scope?.[1]).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'checkout' });
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ namespace: 'checkout', name: 'cart-api' }));
+  });
+
   it('has a word for the connection while the connections are on their way, and when there are none, and never the id', () => {
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
     const { result } = mount({ connection: idOf('kind-a') });

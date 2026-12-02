@@ -39,6 +39,8 @@ export type FakeRead = {
   readonly collection: boolean;
   /** The connection the read was asked in. */
   readonly connection: string;
+  /** The namespaces the read's target was resolved for: the values of a oneOf constraint on the namespace dimension, none for every namespace. */
+  readonly namespaces: readonly string[] | undefined;
   /** How many components observe the read. It is dropped when the last one leaves. */
   observers: number;
   /** `cancelled`: it was dropped while it was in flight. */
@@ -49,6 +51,9 @@ export type FakeRead = {
 
 const NAME = { name: 'name', allowEmpty: false };
 const NAMESPACE = { name: 'namespace', allowEmpty: false };
+
+/** What the backend answers a read that asks a namespace of a type that lives in none, in the runtime's own error shape (`pkg/plugin/resource/native_read.go`, `nativeQuerySelection`). */
+const NAMESPACE_REFUSED = { code: 'INVALID_REQUEST', title: '', message: 'Cluster-scoped Kubernetes queries must not have a namespace dimension' };
 
 type CatalogKind = { readonly type: string; readonly kind: string; readonly namespaced: boolean };
 
@@ -151,11 +156,17 @@ type ReadKey = {
     readonly targetId: string;
     readonly request: {
       readonly pageSize: number;
-      readonly target: { readonly type: string; readonly route: { readonly connection: string } };
+      readonly target: { readonly type: string; readonly route: { readonly connection: string }; readonly scope: QueryScope };
     };
   };
   readonly collection: boolean;
 };
+
+/** The namespaces a target was resolved for: the values of a oneOf constraint on the namespace dimension, none for any. */
+function namespacesOf(scope: QueryScope): readonly string[] | undefined {
+  const entry = scope.find((constraint) => constraint.dimension === 'namespace');
+  return entry?.match === 'oneOf' ? entry.values : undefined;
+}
 
 function start(key: string): FakeRead {
   // The key is made by `useFakeResources` below from a request; parsing it back is how a read knows what it was asked.
@@ -169,6 +180,7 @@ function start(key: string): FakeRead {
     pageSize: request.request.pageSize,
     collection,
     connection: request.request.target.route.connection,
+    namespaces: namespacesOf(request.request.target.scope),
     observers: 0,
     state: 'pending',
     page: undefined,
@@ -261,14 +273,13 @@ function useFakeTarget({
 }) {
   useWorld();
   const failure = enabled ? targetErrors.get(type) : undefined;
-  const error = failure?.error ?? null;
+  // The backend refuses a namespace for a type that lives in none (INVALID_REQUEST): a hook that asks for one gets an error and no target.
+  const known = enabled ? (world.types ?? []).find((candidate) => candidate.type === type) : undefined;
+  const refused = known !== undefined && (scope?.some(({ dimension }) => dimension === 'namespace') ?? false) && !known.queryDimensions.some(({ name }) => name === 'namespace');
+  const error = failure?.error ?? (refused ? NAMESPACE_REFUSED : null);
   // A target that failed stays in the runtime's cache with its error while it is resolved again: `isFetching` is how the hook says the answer is on its way.
   const isFetching = failure?.fetching ?? false;
-  const served =
-    enabled &&
-    failure === undefined &&
-    world.phase === 'connected' &&
-    (world.types ?? []).some((candidate) => candidate.type === type);
+  const served = enabled && failure === undefined && !refused && world.phase === 'connected' && known !== undefined;
   if (!served) {
     return { data: undefined, error, isFetching, refetch };
   }
