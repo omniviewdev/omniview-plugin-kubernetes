@@ -49,7 +49,7 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 		go func() {
 			started := false
 			err := borrow(ctx.Context, route, func(leased context.Context, native *clients.ClientSet) error {
-				return runNodeShell(leased, ctx, native, nodeName, tty, resize, func() { started = true; ready <- nil })
+				return runNodeShell(leased, ctx, native, route.Connection, nodeName, tty, resize, func() { started = true; ready <- nil })
 			})
 			if !started {
 				ready <- err
@@ -68,8 +68,8 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 // runNodeShell creates a privileged debug pod on the target node, execs into it, and deletes it when the shell ends or fails to start.
 // It calls started once its input is checked, so the handler has returned before anything else can fail: a start that fails after that
 // is one label in the terminal and a clean end of the session, and not an error that the host shows as "could not start".
-func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clients.ClientSet, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
-	image, namespace := nodeShellConfig(ctx)
+func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clients.ClientSet, connection, nodeName string, tty *os.File, resize <-chan exec.SessionResizeInput, started func()) (result error) {
+	image, namespace := nodeShellConfig(ctx, connection)
 	switch { // what the settings' validators or the DNS rules refuse never reaches the API
 	case !validNode(nodeName):
 		return resourcev2.NewError("INVALID_REQUEST", "Invalid node name")

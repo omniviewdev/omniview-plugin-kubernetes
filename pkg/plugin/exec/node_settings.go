@@ -20,12 +20,12 @@ func validNamespace(s string) bool { return len(validation.IsDNS1123Label(s)) ==
 func validNode(s string) bool      { return len(validation.IsDNS1123Subdomain(s)) == 0 }
 
 func NodeShellImageSetting() settings.Setting {
-	return settings.Setting{ID: nodeShellImageID, Label: "Node shell image", Type: settings.Text, Default: debugPodImage,
+	return settings.Setting{ID: nodeShellImageID, Label: "Node shell image", Type: settings.Text, Default: debugPodImage, ConnectionOverridable: true,
 		Validator: textValidator("Invalid image", validImage)}
 }
 
 func NodeShellNamespaceSetting() settings.Setting {
-	return settings.Setting{ID: nodeShellNamespaceID, Label: "Node shell namespace", Type: settings.Text, Default: debugPodNamespace,
+	return settings.Setting{ID: nodeShellNamespaceID, Label: "Node shell namespace", Type: settings.Text, Default: debugPodNamespace, ConnectionOverridable: true,
 		Validator: textValidator("Invalid namespace", validNamespace)}
 }
 
@@ -42,9 +42,10 @@ func textValidator(invalid string, ok func(string) bool) func(any) settings.Vali
 	}
 }
 
-// nodeShellConfig reads the plugin's settings at each start; a value that cannot be read is empty, and the start refuses it.
-func nodeShellConfig(ctx *types.PluginContext) (image, namespace string) {
-	image, _ = ctx.PluginConfig.GetString(nodeShellImageID)
-	namespace, _ = ctx.PluginConfig.GetString(nodeShellNamespaceID)
+// nodeShellConfig reads the settings as the connection sees them, at each start; a value that cannot be read is empty, and the start refuses it.
+func nodeShellConfig(ctx *types.PluginContext, connection string) (image, namespace string) {
+	config := settings.ForConnection(ctx.PluginConfig, connection) // one reader per start: both values come from the same table
+	image, _ = config.GetString(nodeShellImageID)
+	namespace, _ = config.GetString(nodeShellNamespaceID)
 	return image, namespace
 }
