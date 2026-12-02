@@ -27,9 +27,6 @@ type containerFate struct {
 	restarts bool
 }
 
-// runs says whether the container with this ID runs.
-func (f containerFate) runs(instance string) bool { return f.running && f.instance == instance }
-
 // goesOn says whether the end of the stream of the container with this ID is not the end of its source:
 // the container still runs, or another container has replaced it, or it will be started again.
 func (f containerFate) goesOn(instance string) bool {
