@@ -10,6 +10,9 @@ import type { LogOpenOptionsV1, LogSourceSelectionV1 } from '../contract/v1';
 /** The lines wanted for the whole view, which the backend shares out between the sources at their first opening (each gets at least 50): the tail of 1,000 lines the old actions asked of a Pod. */
 const TAIL_BUDGET = 1000;
 
+/** No tail limit. The runtime reads an absent budget as its default of 1,000 lines, so a reading that wants no limit says 0. */
+const NO_TAIL = 0;
+
 /** What is read: the resource a session is opened on, as the plugin knows it, and the plugin that serves it. */
 export type LogsRequest = {
   /** The id the plugin is installed under, which the host tells a page. */
@@ -28,6 +31,8 @@ export type LogsRequest = {
  * Opens the session of one resource and hands the runtime's store over as it is: it is a kit `LogFeed` and the contract's `LogFeedV1`, so the host reads it with nothing in between. It follows the lines as they are written.
  * `options` are what the host reopens a target with when the reader changes Since or Previous: the selection and the limit the session had, and the options of the resource; a first opening has none. The host says Since as
  * `since`, a time; the runtime reads it as `sinceTime`, so it is said here under that name (a request that carried `since` would lose the reader's Since without a word).
+ * A Since reads the whole range, with no tail: the budget is said as 0, as the runtime would otherwise apply its 1,000 lines to the range too. The view's buffer bounds what is kept, and its count of dropped lines says
+ * what was not. Without a Since the reading keeps the tail budget.
  */
 export function openLogs({ plugin, key, name, record, selection }: LogsRequest, options?: LogOpenOptionsV1): LogSession {
   return openLogSession({
@@ -35,7 +40,7 @@ export function openLogs({ plugin, key, name, record, selection }: LogsRequest, 
     connection: record.route.connection,
     origins: [{ resourceKey: key, resourceId: name, resourceData: record.record.body, reference: record.record.reference, route: record.route }],
     follow: true,
-    tailBudget: TAIL_BUDGET,
+    tailBudget: options?.since === undefined ? TAIL_BUDGET : NO_TAIL,
     selection: options?.selection ?? selection,
     limit: options?.limit,
     sinceTime: options?.since,
