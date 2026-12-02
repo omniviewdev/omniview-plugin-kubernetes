@@ -472,6 +472,7 @@ describe('the Shell command of the actual Pod detail page', () => {
       record,
       route: { page: 'pod', params: { namespace, name, ...target } },
       params: target,
+      title: 'cart-api/app',
     });
     for (const props of [
       { panel },
@@ -569,7 +570,7 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
     if (shellApp?.kind !== 'action') throw new Error('Shell has no app');
     act(() => shellApp.onSelect());
     const target = { container: 'app', containerID: 'containerd://a', containerRestart: '0' };
-    expect(terminalOpen).toHaveBeenCalledWith({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...target } }, params: target });
+    expect(terminalOpen).toHaveBeenCalledWith({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...target } }, params: target, title: 'cart-api/app' });
   });
 
   it('is drawn by the kit\'s header as two menu buttons that open the containers, with the reason a container cannot be chosen, and one submenu of the ports in the overflow menu', () => {
