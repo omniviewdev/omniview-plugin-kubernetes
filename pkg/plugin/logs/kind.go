@@ -266,8 +266,16 @@ var errCountBound = errors.New("replay count bound")
 // stream's own lines once more, with follow off, and counts them as they arrive. A count that is not
 // had within its bound is unknown (logsv2.ErrReplayUnknown): the stream opens as it would, with no
 // marker, and the next opening of the source counts again.
+//
+// A reading of a range (a since time and no tail) is not counted: the count would read the whole range
+// once more, and the range is not bounded by a tail, so a large one would be read twice. Its replay is
+// unknown, and the session gets no caught-up mark for the source.
 func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) (int64, error) {
 	log, base := logsLogger(ctx), logsBaseContext(ctx)
+	if req.SinceTime != nil && req.TailLines == 0 {
+		log.Debugw(base, "native log replay not counted: the range is read whole", "since", req.SinceTime.UTC().Format(time.RFC3339))
+		return 0, logsv2.ErrReplayUnknown
+	}
 	target, err := resolveLogTarget(ctx, req)
 	if err != nil {
 		return 0, safeLogError(base, log, "replay_count", err)

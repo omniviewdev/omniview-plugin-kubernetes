@@ -36,7 +36,8 @@ func TestTheKubeletsSentenceForALogItCannotReadIsTheEndOfTheSourceAndNotALine(t 
 			{"finite", []func(*logsv2.OpenRequest){finite}},
 			{"previous", []func(*logsv2.OpenRequest){previous}},
 			{"a resume", []func(*logsv2.OpenRequest){func(req *logsv2.OpenRequest) {
-				req.SinceTime, req.Resume = &at, &logsv2.Resume{After: at}
+				// the SDK's resume request: the point, and its own tail
+				req.SinceTime, req.TailLines, req.Resume = &at, logsv2.ResumeMaxLines, &logsv2.Resume{After: at}
 			}}},
 		} {
 			t.Run(sentence.name+", "+mode.name, func(t *testing.T) {

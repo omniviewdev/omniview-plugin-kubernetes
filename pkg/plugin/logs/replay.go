@@ -34,6 +34,9 @@ import (
 // one chunk (replayCountChunk) per count at a time, whatever the tail or the length of a line: the body
 // is counted as it arrives and dropped.
 //
+// A reading of a range (a since time and no tail) is not counted at all: the count would read the whole
+// range once more. Its replay is unknown (logsv2.ErrReplayUnknown).
+//
 // What bounds it: replayCountBound, for the whole read, from the request to the last byte. A count that
 // is not had by then is not a failed open (the stream would have opened): the kind returns
 // logsv2.ErrReplayUnknown, which leaves the opening without markers and no caught-up event, and the
