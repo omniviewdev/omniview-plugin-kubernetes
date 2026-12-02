@@ -1,6 +1,10 @@
 package logs
 
 import (
+	"fmt"
+	"strings"
+	"unicode"
+
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -25,6 +29,10 @@ const (
 	dimNode      = "node"
 )
 
+// maxReasonBytes bounds the part of a termination reason that is passed on: the kubelet's reason
+// is a word or two, and what is longer is not one.
+const maxReasonBytes = 64
+
 // podSource is a container of a Pod, described as the log source it is.
 type podSource struct {
 	logsv2.LogSource
@@ -34,7 +42,154 @@ type podSource struct {
 	restart string
 }
 
-// containerSources describes the containers of pod as the log sources of a session on resource.
+// containerClass is what a container of a Pod is for.
+type containerClass int
+
+const (
+	regularContainer containerClass = iota
+	initContainer
+	ephemeralContainer
+)
+
+// sourceID is the ID of the source of a container: unique in the session, since a session reads the
+// pods of one namespace, and the three names it is made of hold no slash.
+func sourceID(namespace, pod, container string) string {
+	return namespace + "/" + pod + "/" + container
+}
+
+// containerSources describes the containers of pod as the log sources of a session on resource,
+// in the order of the pod: the init containers, the regular ones and the ephemeral ones.
 func containerSources(resource string, pod *corev1.Pod) []podSource {
+	rank := podRank(pod)
+	completed := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	out := make([]podSource, 0, len(pod.Spec.InitContainers)+len(pod.Spec.Containers)+len(pod.Spec.EphemeralContainers))
+	add := func(name string, class containerClass, statuses []corev1.ContainerStatus) {
+		source := podSource{LogSource: logsv2.LogSource{
+			ID:      sourceID(pod.Namespace, pod.Name, name),
+			Kind:    kindContainer,
+			Label:   pod.Name + "/" + name,
+			Labels:  map[string]string{dimPod: pod.Name, dimContainer: name},
+			Rank:    append([]int64(nil), rank...),
+			Default: inDefaultRule(resource, class, completed),
+		}}
+		if pod.Spec.NodeName != "" {
+			source.Labels[dimNode] = pod.Spec.NodeName
+		}
+		if status := statusOf(statuses, name); status != nil {
+			source.Instance = status.ContainerID
+			source.restart = restartReason(status)
+		}
+		out = append(out, source)
+	}
+	for _, c := range pod.Spec.InitContainers {
+		add(c.Name, initContainer, pod.Status.InitContainerStatuses)
+	}
+	for _, c := range pod.Spec.Containers {
+		add(c.Name, regularContainer, pod.Status.ContainerStatuses)
+	}
+	for _, c := range pod.Spec.EphemeralContainers {
+		add(c.Name, ephemeralContainer, pod.Status.EphemeralContainerStatuses)
+	}
+	return out
+}
+
+// inDefaultRule says whether a container is among the sources a session selects when its
+// selection is the default one. A Pod's logs show every container, as they always did. A
+// workload's show the regular containers: the init and the ephemeral ones are in the picker, off.
+// A pod of a workload that has completed or failed is listed and left out of the rule, unless the
+// workload is a Job: a Job's pods complete, and the lines they wrote are what the Job is read for.
+func inDefaultRule(resource string, class containerClass, completed bool) bool {
+	switch {
+	case resource == resourcePods:
+		return true
+	case class != regularContainer:
+		return false
+	case resource == resourceJobs:
+		return true
+	}
+	return !completed
+}
+
+func statusOf(statuses []corev1.ContainerStatus, name string) *corev1.ContainerStatus {
+	for i := range statuses {
+		if statuses[i].Name == name {
+			return &statuses[i]
+		}
+	}
 	return nil
+}
+
+// podRank orders the sources that compete for a slot: lower streams first. The pods that run and
+// are ready come first, the latest ready first, then the ones that restarted the most, then the
+// oldest. All the containers of a pod rank alike, so that the containers of a pod stream together.
+func podRank(pod *corev1.Pod) []int64 {
+	class := phaseClass(pod)
+	var readySince, restarts, created int64
+	if ready := readyCondition(pod); class == 0 && !ready.LastTransitionTime.IsZero() {
+		readySince = ready.LastTransitionTime.Unix()
+	}
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses} {
+		for _, status := range statuses {
+			restarts = max(restarts, int64(status.RestartCount))
+		}
+	}
+	if !pod.CreationTimestamp.IsZero() {
+		created = pod.CreationTimestamp.Unix()
+	}
+	return []int64{class, -readySince, -restarts, created}
+}
+
+// phaseClass is how much a pod is worth streaming: 0 for one that runs and is ready, 1 for one that
+// runs, 2 for one that is pending and 3 for one that has succeeded, failed or is being deleted.
+func phaseClass(pod *corev1.Pod) int64 {
+	switch {
+	case pod.DeletionTimestamp != nil:
+		return 3
+	case pod.Status.Phase == corev1.PodRunning && readyCondition(pod) != nil:
+		return 0
+	case pod.Status.Phase == corev1.PodRunning:
+		return 1
+	case pod.Status.Phase == corev1.PodPending, pod.Status.Phase == "":
+		return 2
+	}
+	return 3
+}
+
+// readyCondition is the condition that says the pod is ready, and nil when it does not say so.
+func readyCondition(pod *corev1.Pod) *corev1.PodCondition {
+	for i := range pod.Status.Conditions {
+		if condition := &pod.Status.Conditions[i]; condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
+			return condition
+		}
+	}
+	return nil
+}
+
+// restartReason says how the container that ran before the current one of a status ended, in the
+// words of the status: its reason and its exit code. It is empty when the status has no such container.
+func restartReason(status *corev1.ContainerStatus) string {
+	ended := status.LastTerminationState.Terminated
+	if ended == nil {
+		return ""
+	}
+	code := fmt.Sprintf("exit code %d", ended.ExitCode)
+	if reason := plainText(ended.Reason, maxReasonBytes); reason != "" {
+		return reason + " (" + code + ")"
+	}
+	return code
+}
+
+// plainText is s without what is not printable, cut to at most limit bytes where a character ends.
+func plainText(s string, limit int) string {
+	var b strings.Builder
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if b.Len()+len(string(r)) > limit {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
