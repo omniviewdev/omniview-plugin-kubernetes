@@ -488,3 +488,28 @@ func TestAPodThatTerminatesIsStillReadWhenItsPhaseSaysItEnded(t *testing.T) {
 	r.kubelet.write(c, "SIGTERM received, draining")
 	assert.Equal(t, []string{"line 000001", "SIGTERM received, draining"}, r.deliver(id, 2))
 }
+
+func TestASessionOnADeploymentNeedsOnlyItsPodsAndTheirLogs(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-a-1", templateHash("a")))
+	// A role that lists and watches pods and reads their logs, and nothing else: it may not read the
+	// Deployment, nor list or watch its ReplicaSets.
+	r.api.failGet("deployments", forbidden())
+	r.api.failList("replicasets", forbidden())
+	r.api.failWatch("replicasets", forbidden())
+	web := map[string]any{"matchLabels": map[string]any{"app": "web"}}
+	on := func(o *logsv2.CreateSessionOptions) {
+		o.Origins = []logsv2.SourceOrigin{{ResourceKey: resourceDeployments, ResourceID: "web", ResourceData: workloadData("web", "uid-Deployment-web", web)}}
+	}
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-a-1", "app"), "line", 1, 2)
+
+	r.h.Start(on)
+	pods := r.api.watcher("pods")
+
+	r.h.WaitState(idOf("web-a-1", "app"), logsv2.StateStreaming)
+	require.Len(t, r.deliver(idOf("web-a-1", "app"), 2), 2)
+	// A rollout: the pod of the new ReplicaSet joins, by the name of its ReplicaSet.
+	r.logs(webPod("web-b-1"))
+	pods.Add(webPod("web-b-1", ownedBy("ReplicaSet", "web-b"), templateHash("b")))
+	r.h.WaitState(idOf("web-b-1", "app"), logsv2.StateStreaming)
+	assert.NotContains(t, r.api.calls(), "watch replicasets", "the ReplicaSets were never watched")
+}

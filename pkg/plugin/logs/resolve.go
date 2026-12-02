@@ -21,6 +21,9 @@ type subject struct {
 	resource  string
 	name      string
 	namespace string
+	// data is what the session was opened with of the resource, as the host holds it: when the workload
+	// cannot be read, its UID and its selector are taken from it.
+	data *resourcev2.Value
 }
 
 // engine lists, and follows, the sources of a subject.

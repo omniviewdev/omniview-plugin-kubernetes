@@ -1,6 +1,7 @@
 package logs
 
 import (
+	"maps"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -185,6 +186,18 @@ func labeled(labels map[string]string) func(*corev1.Pod) {
 // labeledSet gives the ReplicaSet these labels, which a selector selects it by.
 func labeledSet(labels map[string]string) func(*appsv1.ReplicaSet) {
 	return func(rs *appsv1.ReplicaSet) { rs.Labels = labels }
+}
+
+// templateHash gives the pod the label that the Deployment controller puts on a ReplicaSet's pods, which the
+// ReplicaSet's name ends with. The labels the pod had are kept (they may be shared with other pods).
+func templateHash(hash string) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) {
+		pod.Labels = maps.Clone(pod.Labels)
+		if pod.Labels == nil {
+			pod.Labels = map[string]string{}
+		}
+		pod.Labels["pod-template-hash"] = hash
+	}
 }
 
 // withRestartPolicy sets the restart policy of the pod.

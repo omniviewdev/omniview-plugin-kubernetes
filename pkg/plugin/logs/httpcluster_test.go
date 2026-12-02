@@ -122,7 +122,7 @@ func (c *httpCluster) queries(path string, watch bool) []url.Values {
 func TestTheWatchesAskForBookmarks(t *testing.T) {
 	c := newHTTPCluster(t)
 
-	c.start(subject{resourceDeployments, "web", "ns"}, 2)
+	c.start(subject{resourceDeployments, "web", "ns", nil}, 2)
 
 	for _, path := range []string{httpReplicaSets, httpPods} {
 		watches := c.queries(path, true)

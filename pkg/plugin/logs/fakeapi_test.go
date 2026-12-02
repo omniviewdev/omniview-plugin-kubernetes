@@ -15,6 +15,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
@@ -49,6 +50,7 @@ type fakeAPI struct {
 	sets     []appsv1.ReplicaSet
 	versions map[string]int
 	blank    map[string]int // the lists to come that say no version
+	getErr   map[string]error
 	listErr  map[string]error
 	watchErr map[string]error
 	lists    []request
@@ -62,7 +64,7 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 	t.Helper()
 	api := &fakeAPI{
 		t: t, kube: fake.NewSimpleClientset(objects...), clock: timeutil.NewFakeClock(),
-		versions: map[string]int{}, blank: map[string]int{}, listErr: map[string]error{}, watchErr: map[string]error{},
+		versions: map[string]int{}, blank: map[string]int{}, getErr: map[string]error{}, listErr: map[string]error{}, watchErr: map[string]error{},
 		watchers: map[string]chan *watch.RaceFreeFakeWatcher{
 			"pods": make(chan *watch.RaceFreeFakeWatcher, 64), "replicasets": make(chan *watch.RaceFreeFakeWatcher, 64),
 		},
@@ -104,6 +106,13 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 			return true, w, nil
 		})
 	}
+	for _, resource := range []string{"deployments", "statefulsets", "daemonsets", "replicasets", "jobs"} {
+		api.kube.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			return api.getErr[resource] != nil, nil, api.getErr[resource]
+		})
+	}
 	return api
 }
 
@@ -123,6 +132,20 @@ func (a *fakeAPI) setReplicaSets(sets ...*appsv1.ReplicaSet) {
 	for _, rs := range sets {
 		a.sets = append(a.sets, *rs)
 	}
+}
+
+// failGet makes the reads of a workload of the resource fail with err until it is nil.
+func (a *fakeAPI) failGet(resource string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.getErr[resource] = err
+}
+
+// forbidden is what an API server answers a request that the user's role does not allow.
+func forbidden() error {
+	return &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status: metav1.StatusFailure, Code: 403, Reason: metav1.StatusReasonForbidden, Message: "secret-forbidden-text",
+	}}
 }
 
 // failList makes the lists of a resource fail with err until it is nil.
