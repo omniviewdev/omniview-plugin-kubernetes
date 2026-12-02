@@ -1,13 +1,29 @@
 package logs
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net/http"
+	"slices"
+	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	logging "github.com/omniviewdev/plugin-sdk/log"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+
+	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils"
 )
 
 // logKind opens the logs of a container source: the one kind of source of the plugin.
@@ -23,12 +39,262 @@ func (k *logKind) sourceKind() logsv2.SourceKind {
 	return logsv2.SourceKind{Open: k.open, ReplayCount: k.replayCount}
 }
 
-// open opens the stream of the container of a source.
-func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.ReadCloser, error) {
-	return nil, errors.New("not implemented")
+// reasonNoPrevious is what a source that has no previous container ends with: the viewer shows it.
+const reasonNoPrevious = "No previous instance"
+
+// What the kubelet says, in a Bad Request, of a container whose log it cannot give. The text never
+// leaves the plugin: it is only read here, to tell a container that is not running yet, or has no
+// previous container, from a request that is wrong.
+const noPreviousMessage = "previous terminated container"
+
+var notStartedMessages = []string{"is waiting to start", "does not have a host assigned", "is not available"}
+
+// logTarget is the container of a pod that a source reads.
+type logTarget struct {
+	pod, namespace, container string
 }
 
-// replayCount counts the lines at the head of the stream that open opens for req.
+// logResources are the resources a source of the kind may belong to.
+var logResources = []string{resourcePods, resourceDeployments, resourceStatefulSets, resourceDaemonSets, resourceReplicaSets, resourceJobs}
+
+// resolveLogTarget names the container that req reads and checks it against the origin of the
+// session and its route. The stream and the replay count both resolve through it, so they can never
+// read two different containers.
+//
+// The namespace is the resource's, which the origin is checked for (its route is the connection of the
+// call, a reference has its route, the reference and the data name the same resource); the pod and the
+// container are the source's own, and its ID must say the same. A Pod's logs are those of its own
+// containers.
+func resolveLogTarget(ctx *types.PluginContext, req logsv2.OpenRequest) (logTarget, error) {
+	origin := req.Origin
+	if !slices.Contains(logResources, origin.ResourceKey) {
+		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "unsupported native log resource type")
+	}
+	name, namespace, err := utils.NativeResourceTarget(ctx, origin.ResourceData, origin.Reference, origin.Route, origin.ResourceKey, true)
+	if err != nil {
+		return logTarget{}, err
+	}
+	target := logTarget{pod: req.Source.Labels[dimPod], namespace: namespace, container: req.Source.Labels[dimContainer]}
+	if target.pod == "" || target.container == "" {
+		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source names no pod or no container")
+	}
+	if req.Source.ID != sourceID(namespace, target.pod, target.container) {
+		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source does not match the resource")
+	}
+	if origin.ResourceKey == resourcePods && target.pod != name {
+		return logTarget{}, resourcev2.NewError("INVALID_REQUEST", "log source pod does not match the resource")
+	}
+	return target, nil
+}
+
+// logOptions is the read a request asks of the container's log, with no bound of the plugin's own on
+// it. The stream opens it as it is, and the replay count turns follow off and nothing else, so that
+// it counts the lines of the very stream the request opens. A tail of zero is no tail parameter: all
+// of the log. A resume asks for the lines since the second its point falls in, the point's own
+// included, which the SDK then skips as far as it delivered them.
+func logOptions(req logsv2.OpenRequest, container string) *corev1.PodLogOptions {
+	opts := &corev1.PodLogOptions{
+		Container:  container,
+		Follow:     req.Follow,
+		Previous:   req.Previous,
+		Timestamps: true, // always: the SDK reads the time of a line from it
+		TailLines:  ptrIfPositive(req.TailLines),
+	}
+	since := req.SinceTime
+	if req.Resume != nil {
+		since = &req.Resume.After
+	}
+	if since != nil {
+		at := metav1.NewTime(*since)
+		opts.SinceTime = &at
+	}
+	return opts
+}
+
+// open opens the stream of the container of a source. The client is borrowed for as long as the
+// stream is open: it is given back when the reader is closed or its context ends.
+func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.ReadCloser, error) {
+	log, base := logsLogger(ctx), logsBaseContext(ctx)
+	target, err := resolveLogTarget(ctx, req)
+	if err != nil {
+		return nil, safeLogError(base, log, "open", err)
+	}
+	_, span := diag.Tracer().Start(base, "kubernetes.logs.stream.open", trace.WithAttributes(
+		attribute.Bool("follow", req.Follow),
+		attribute.Bool("include_previous", req.Previous),
+		attribute.Int64("tail_lines", req.TailLines),
+		attribute.String("resource.namespace", target.namespace),
+		attribute.String("resource.id", target.pod),
+	))
+	type opened struct {
+		reader io.ReadCloser
+		err    error
+	}
+	ready := make(chan opened, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sent := false
+		err := k.lend(ctx.Context, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
+			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req, target.container)).Stream(nativeCtx)
+			if err != nil {
+				return err
+			}
+			r := &borrowedReader{reader: body, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
+			ready <- opened{reader: r}
+			sent = true
+			select {
+			case <-r.stop:
+			case <-nativeCtx.Done():
+				r.once.Do(func() { r.err = body.Close(); close(r.stop) })
+			}
+			return nil
+		})
+		if !sent {
+			ready <- opened{err: err}
+		}
+	}()
+	result := <-ready
+	if result.err == nil {
+		diag.EndSpan(span, nil, false)
+		log.Debugw(base, "native log stream opened", "follow", req.Follow, "include_previous", req.Previous)
+		return result.reader, nil
+	}
+	failure, expected := k.failure(base, log, "open", req, result.err)
+	if expected {
+		diag.EndSpan(span, nil, false)
+		return nil, failure
+	}
+	class := diag.EndSpan(span, result.err, false)
+	log.Debugw(base, "native log stream open failed", class.LogFields()...)
+	return nil, failure
+}
+
+// failure is what the SDK is told of a container whose log could not be read. A container that is not
+// running yet is not ready, and the previous container of one that never restarted is the end of the
+// source: neither is a failure, and expected says so. Any other failure is classified, and never
+// carries what the cluster said (safeLogError).
+func (k *logKind) failure(ctx context.Context, log logging.Logger, operation string, req logsv2.OpenRequest, err error) (failure error, expected bool) {
+	if message, refused := badRequest(err); refused {
+		switch {
+		case req.Previous && strings.Contains(message, noPreviousMessage):
+			log.Debugw(ctx, "native log source has no previous instance", "operation", operation)
+			return logsv2.EndedError{Reason: reasonNoPrevious}, true
+		case slices.ContainsFunc(notStartedMessages, func(phrase string) bool { return strings.Contains(message, phrase) }):
+			log.Debugw(ctx, "native log source is not ready", "operation", operation)
+			return logsv2.ErrSourceNotReady, true
+		}
+	}
+	return safeLogError(ctx, log, operation, err), false
+}
+
+// badRequest is what the cluster said of a request it refused as a Bad Request.
+func badRequest(err error) (message string, ok bool) {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) || status.Status().Code != http.StatusBadRequest {
+		return "", false
+	}
+	return status.Status().Message, true
+}
+
+// errCountBound is why a count that took too long was stopped.
+var errCountBound = errors.New("replay count bound")
+
+// replayCount counts the lines at the head of the stream that open opens for req: it reads the
+// stream's own lines once more, with follow off, and counts them as they arrive. A count that is not
+// had within its bound is unknown (logsv2.ErrReplayUnknown): the stream opens as it would, with no
+// marker, and the next opening of the source counts again.
 func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) (int64, error) {
-	return 0, errors.New("not implemented")
+	log, base := logsLogger(ctx), logsBaseContext(ctx)
+	target, err := resolveLogTarget(ctx, req)
+	if err != nil {
+		return 0, safeLogError(base, log, "replay_count", err)
+	}
+	_, span := diag.Tracer().Start(base, "kubernetes.logs.replay.count", trace.WithAttributes(
+		attribute.Bool("include_previous", req.Previous),
+		attribute.Int64("tail_lines", req.TailLines),
+		attribute.String("resource.namespace", target.namespace),
+		attribute.String("resource.id", target.pod),
+	))
+	started := k.clock.Now()
+	var result replayResult
+	err = k.lend(base, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
+		var err error
+		result, err = k.count(nativeCtx, client, target, req)
+		return err
+	})
+	span.SetAttributes(
+		attribute.Int64("replay.lines", result.lines),
+		attribute.Int64("replay.bytes", result.bytes),
+		attribute.Bool("replay.unknown", result.unknown),
+	)
+	took := k.clock.Now().Sub(started)
+	if err != nil {
+		failure, expected := k.failure(base, log, "replay_count", req, err)
+		if expected {
+			diag.EndSpan(span, nil, false)
+		} else {
+			diag.EndSpan(span, err, false)
+		}
+		return 0, failure
+	}
+	diag.EndSpan(span, nil, false)
+	if result.unknown {
+		log.Warnw(base, "native log replay not counted within its bound; this opening is never marked caught up",
+			"bound_ms", k.bound.Milliseconds(), "duration_ms", took.Milliseconds())
+		return 0, logsv2.ErrReplayUnknown
+	}
+	log.Debugw(base, "native log replay counted", "lines", result.lines, "bytes", result.bytes, "duration_ms", took.Milliseconds())
+	return result.lines, nil
+}
+
+// count reads the log of the target as its stream would be read, with follow off, and counts the
+// lines. The last record of a log that has no line feed is a line when the stream ends where the log
+// does, which is the stream of a previous container; a running container's log holds that record back
+// from a follow, so it is not one.
+func (k *logKind) count(ctx context.Context, client kubernetes.Interface, target logTarget, req logsv2.OpenRequest) (replayResult, error) {
+	opts := logOptions(req, target.container)
+	opts.Follow = false
+	counting, stop := k.bounded(ctx)
+	defer stop()
+	var found lineCount
+	body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, opts).Stream(counting)
+	if err == nil {
+		found, err = countLines(body, 0)
+		_ = body.Close()
+	}
+	if err != nil {
+		// The bound is this count's own: a caller that gave up (a source that was removed) is still an
+		// error, and so is a refusal the server gave, whatever the clock says by the time it is read.
+		var refused apierrors.APIStatus
+		if !errors.As(err, &refused) && ctx.Err() == nil && errors.Is(context.Cause(counting), errCountBound) {
+			return replayResult{unknown: true}, nil
+		}
+		return replayResult{}, err
+	}
+	lines := found.lines
+	if found.endsOpen && req.Previous {
+		lines++
+	}
+	return replayResult{lines: lines, bytes: found.bytes}, nil
+}
+
+// bounded is ctx, ended by the bound of a count when it takes longer than that: the cause of the end
+// is errCountBound. The returned function releases what the bound holds.
+func (k *logKind) bounded(ctx context.Context) (context.Context, func()) {
+	counting, cancel := context.WithCancelCause(ctx)
+	expired := k.clock.After(k.bound)
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-expired:
+			cancel(errCountBound)
+		case <-stopped:
+		case <-counting.Done():
+		}
+	}()
+	return counting, func() {
+		close(stopped)
+		cancel(nil)
+	}
 }

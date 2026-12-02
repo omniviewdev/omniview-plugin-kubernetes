@@ -318,9 +318,6 @@ func TestCountDoesNotCountTheRecordTheStreamHoldsBack(t *testing.T) {
 }
 
 func TestCountOfAHugeLineAllocatesNothingOfItsSize(t *testing.T) {
-	if testing.Short() {
-		t.Skip("streams a body of 192 MiB")
-	}
 	const size = 192 << 20 // one line of 192 MiB, then two small ones
 	r := newKindRig(t)
 	r.kubelet.container("ns", "web-1", "app").serve = func(w http.ResponseWriter, _ *http.Request) {
