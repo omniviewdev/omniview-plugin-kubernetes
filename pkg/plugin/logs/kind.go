@@ -180,15 +180,27 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 }
 
 // goesOn says whether the end of the follow stream of the container of a source is not the end of the
-// source (see containerFate): from the pod as the sessions of the plugin last saw it or, when none has
-// it, as one read of it says. A pod that cannot be read, or is gone, is the end of the source: it was
+// source (see containerFate). A pod that cannot be read, or is gone, is the end of the source: it was
 // before there was a question, and the question is only worth a retry that something can answer.
 func (k *logKind) goesOn(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget, instance string) bool {
-	fate, known := k.catalogs.fate(target.origin, target.pod, target.container)
-	if !known {
-		fate, known = k.readFate(ctx, log, client, target)
-	}
+	fate, known := k.fateOf(ctx, log, client, target)
 	return known && fate.goesOn(instance)
+}
+
+// notRunning says whether the container of a source is known not to run: it has exited, or waits to be
+// started again.
+func (k *logKind) notRunning(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget) bool {
+	fate, known := k.fateOf(ctx, log, client, target)
+	return known && !fate.running
+}
+
+// fateOf is the fate of the container of a source, from the pod as the sessions of the plugin last saw it
+// or, when none has it, as one read of it says; and whether it is known.
+func (k *logKind) fateOf(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget) (containerFate, bool) {
+	if fate, known := k.catalogs.fate(target.origin, target.pod, target.container); known {
+		return fate, true
+	}
+	return k.readFate(ctx, log, client, target)
 }
 
 // readFate reads the pod of the container, for the fate of the container in it.
@@ -266,7 +278,7 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 	var result replayResult
 	err = k.lend(base, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
 		var err error
-		result, err = k.count(nativeCtx, client, target, req)
+		result, err = k.count(nativeCtx, log, client, target, req)
 		return err
 	})
 	span.SetAttributes(
@@ -296,9 +308,11 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 
 // count reads the log of the target as its stream would be read, with follow off, and counts the
 // lines. The last record of a log that has no line feed is a line when the stream ends where the log
-// does, which is the stream of a previous container; a running container's log holds that record back
-// from a follow, so it is not one.
-func (k *logKind) count(ctx context.Context, client kubernetes.Interface, target logTarget, req logsv2.OpenRequest) (replayResult, error) {
+// does: the stream of a previous container, and the follow of a container that is not running, whose
+// kubelet ends the response with it. A running container's log holds that record back from a follow
+// until it is complete, so it is not one. Whether the container runs is asked, of the pod, only when
+// the log ends in such a record.
+func (k *logKind) count(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget, req logsv2.OpenRequest) (replayResult, error) {
 	opts := logOptions(req, target.container)
 	opts.Follow = false
 	counting, stop := k.bounded(ctx)
@@ -319,7 +333,7 @@ func (k *logKind) count(ctx context.Context, client kubernetes.Interface, target
 		return replayResult{}, err
 	}
 	lines := found.lines
-	if found.endsOpen && req.Previous {
+	if found.endsOpen && (req.Previous || req.Follow && k.notRunning(ctx, log, client, target)) {
 		lines++
 	}
 	return replayResult{lines: lines, bytes: found.bytes}, nil
