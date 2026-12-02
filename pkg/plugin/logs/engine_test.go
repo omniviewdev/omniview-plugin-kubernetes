@@ -519,7 +519,7 @@ func TestAListThatFailsIsTracedAndLoggedByItsClassAndNeverByItsText(t *testing.T
 	api.failList("pods", &apierrors.StatusError{ErrStatus: metav1.Status{
 		Status: metav1.StatusFailure, Code: 403, Reason: metav1.StatusReasonForbidden, Message: "secret-list-denied",
 	}})
-	api.watcher("pods").Stop()
+	api.watcher("pods").Error(expired())
 
 	api.waitBackoff(500 * time.Millisecond)
 	api.waitTimer() // the engine waits again: the list has failed

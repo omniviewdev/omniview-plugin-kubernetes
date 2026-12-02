@@ -3,6 +3,7 @@ package logs
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -27,8 +28,24 @@ const (
 	maxBackoff = 30 * time.Second
 )
 
-// defaultJitter is the spread of a backoff when the engine has no source of its own.
-func defaultJitter(d time.Duration) time.Duration { return d }
+// defaultJitter spreads a delay by up to a fifth either way, at random, as the SDK spreads the backoff
+// of a source that reconnects. The sessions that an API server restart cuts off would otherwise list
+// again in the same instant, and again at each doubling.
+func defaultJitter(d time.Duration) time.Duration {
+	spread := int64(d / 5)
+	if spread <= 0 {
+		return d
+	}
+	return d - time.Duration(spread) + time.Duration(rand.Int64N(2*spread+1))
+}
+
+// spread is the delay d as the engine's jitter spreads it.
+func (e *engine) spread(d time.Duration) time.Duration {
+	if e.jitter == nil {
+		return defaultJitter(d)
+	}
+	return e.jitter(d)
+}
 
 // applyFunc puts what a feed has seen in the catalog, and returns the events that tell the SDK what
 // the catalog has become.
@@ -72,6 +89,7 @@ func podFeed(client kubernetes.Interface, namespace string, opts metav1.ListOpti
 		watch: func(ctx context.Context, version string) (watch.Interface, error) {
 			watching := opts
 			watching.ResourceVersion = version
+			watching.AllowWatchBookmarks = true
 			return client.CoreV1().Pods(namespace).Watch(ctx, watching)
 		},
 		decode: func(event watch.Event) (applyFunc, string, bool) {
@@ -100,6 +118,7 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 		watch: func(ctx context.Context, version string) (watch.Interface, error) {
 			watching := opts
 			watching.ResourceVersion = version
+			watching.AllowWatchBookmarks = true
 			return client.AppsV1().ReplicaSets(namespace).Watch(ctx, watching)
 		},
 		decode: func(event watch.Event) (applyFunc, string, bool) {
@@ -145,10 +164,18 @@ func (e *engine) follow(ctx context.Context, cat *catalog, feeds []*feed, versio
 }
 
 // keep follows one feed until ctx ends: it watches from version and hands what the watch says to
-// changes. A watch that cannot be started, one that ends with nothing and one that ends with an error
-// are replaced after a backoff and a new list, which also tells what changed while it was away; a
-// watch that ends after events goes on from the last version it saw. The backoff starts at half a
-// second, doubles at each failure up to half a minute, and starts over once a watch has worked.
+// changes.
+//
+// A watch that ends on its own, with events or with none (the API server ends a quiet one after half an
+// hour or so, and a proxy may end it sooner), is no failure: it is started again at once from the last
+// version it saw, or from the one it started from. A server that ends the watches it is asked for at once,
+// again and again, is not asked in a tight loop: from the second such watch the engine waits the backoff.
+//
+// A watch that cannot be started, or that ends with an error event (the version it started from is
+// probably gone: 410), is replaced after a new list, which also tells what changed while it was away; so
+// is one that has no version to start from. The wait before the list starts at half a second, doubles at
+// each failure up to half a minute, is spread by the jitter, and starts over once a watch has started
+// and has not failed. An error event after events is taken in at once: the watch worked until then.
 func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, changes chan<- applyFunc) {
 	attempts := 0
 	e.log.Debugw(ctx, "log source watch started", "feed", f.name, "resource_namespace", namespace)
@@ -160,14 +187,15 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 	// backOff waits out the backoff, which then doubles; it reports false when ctx ended first.
 	backOff := func() bool {
 		select {
-		case <-e.clock.After(backoff):
+		case <-e.clock.After(e.spread(backoff)):
 			backoff = min(2*backoff, maxBackoff)
 			return true
 		case <-ctx.Done():
 			return false
 		}
 	}
-	relist := false
+	relist := version == ""
+	quick := 0 // how many watches in a row ended with nothing, soon after they started
 	for ctx.Err() == nil {
 		if relist {
 			l, err := e.relist(ctx, f, namespace)
@@ -181,9 +209,18 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 				return
 			}
 			version, relist = l.version, false
+			if version == "" {
+				// The list gave no version to watch from: there is nothing to start from but a list.
+				if !backOff() {
+					return
+				}
+				relist = true
+				continue
+			}
 		}
 
 		attempts++
+		started := e.clock.Now()
 		w, err := e.watch(ctx, f, namespace, version, attempts)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -204,12 +241,14 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 		if ctx.Err() != nil {
 			return
 		}
-		if last != "" {
+		if last != "" || !failed {
+			// The watch was there and did not fail: what failed before it is behind.
 			backoff = minBackoff
 		}
 		switch {
 		case failed:
 			// The watch gave an error event: the version it started from is probably gone.
+			quick = 0
 			if last == "" && !backOff() {
 				return
 			}
@@ -217,14 +256,19 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 		case last != "":
 			diag.LogsWatchRestart("watch_closed")
 			e.log.Debugw(ctx, "log source watch closed; watching again", "feed", f.name, "resource_namespace", namespace)
+			quick = 0
 			version = last
 		default:
 			diag.LogsWatchRestart("watch_closed_empty")
-			e.log.Debugw(ctx, "log source watch closed without events; listing again", "feed", f.name, "resource_namespace", namespace)
-			if !backOff() {
+			e.log.Debugw(ctx, "log source watch closed without events; watching again", "feed", f.name, "resource_namespace", namespace)
+			if e.clock.Now().Sub(started) >= minBackoff {
+				quick = 0
+			} else {
+				quick++
+			}
+			if quick > 1 && !backOff() {
 				return
 			}
-			relist = true
 		}
 	}
 }
@@ -288,7 +332,7 @@ func (e *engine) consume(ctx context.Context, f *feed, w watch.Interface, change
 				e.log.Debugw(ctx, "log source watch event ignored", "feed", f.name, "event_type", string(event.Type), "object_type", fmt.Sprintf("%T", event.Object))
 				continue
 			}
-			if !send(ctx, changes, change) {
+			if event.Type != watch.Bookmark && !send(ctx, changes, change) {
 				return last, false
 			}
 			if version != "" {
