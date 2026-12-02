@@ -135,7 +135,8 @@ func TestASessionOverItsLimitStartsTheBestSourcesAndTheRestWaitForASlot(t *testi
 
 	r.h.WaitState(idOf("web-3", "app"), logsv2.StateStreaming)
 	r.h.WaitState(idOf("web-2", "app"), logsv2.StateStreaming)
-	r.h.WaitState(idOf("web-1", "app"), logsv2.StateWaiting)
+	// The waiting source was waiting when the session began: that is in the snapshot, not an event.
+	assert.Equal(t, logsv2.StateWaiting, r.h.State(idOf("web-1", "app")))
 	summary := r.h.Summary()
 	assert.Equal(t, 2, summary.Streaming)
 	require.NotNil(t, summary.Waiting)
@@ -171,7 +172,7 @@ func TestASessionFollowsARolloutOfItsDeployment(t *testing.T) {
 	r.h.WaitState(idOf("web-a-1", "app"), logsv2.StateRemoved)
 
 	// A pod of another Deployment with the same labels is not a source.
-	r.logs(webPod("other-1"))
+	r.logs(webPod("other-1"), webPod("web-b-2"))
 	sets.Add(testReplicaSet("other-a", controlledBy("Deployment", "other"), labeledSet(webLabels)))
 	pods.Add(webPod("other-1", ownedBy("ReplicaSet", "other-a")))
 	pods.Add(webPod("web-b-2", ownedBy("ReplicaSet", "web-b")))
