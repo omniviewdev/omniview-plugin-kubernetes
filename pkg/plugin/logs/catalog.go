@@ -29,8 +29,11 @@ type catalog struct {
 	name     string
 	uid      types.UID
 
-	// owned is the UIDs of the ReplicaSets that a Deployment controls.
-	owned map[types.UID]struct{}
+	// owned is the ReplicaSets that a Deployment controls, by UID, and whether each was deleted. A
+	// ReplicaSet that was deleted is kept, as a tombstone, for as long as a pod seen points to it: the
+	// garbage collector deletes the ReplicaSets of a Deployment that is deleted before their pods, which
+	// spend their grace period terminating, and what they write then is what says why.
+	owned map[types.UID]bool
 	// pods is every pod seen, whoever controls it, by name: the workload's selector and its
 	// ReplicaSets' arrive on two watches that nothing orders, so a pod is kept until its owner is known.
 	// A seen pod is never changed, only replaced; mu guards the map against fate.
@@ -53,7 +56,7 @@ type seenPod struct {
 func newCatalog(resource, name string, uid types.UID) *catalog {
 	return &catalog{
 		resource: resource, name: name, uid: uid,
-		owned: map[types.UID]struct{}{}, pods: map[string]*seenPod{}, told: map[string]map[string]logsv2.LogSource{},
+		owned: map[types.UID]bool{}, pods: map[string]*seenPod{}, told: map[string]map[string]logsv2.LogSource{},
 	}
 }
 
@@ -77,7 +80,9 @@ func (c *catalog) podChanged(typ watch.EventType, pod *corev1.Pod) []logsv2.Sour
 	default:
 		return nil
 	}
-	return c.reconcile(pod.Name)
+	events := c.reconcile(pod.Name)
+	c.forgetBuried()
+	return events
 }
 
 // podsListed takes in the pods of a list, which replace every pod seen before.
@@ -91,7 +96,9 @@ func (c *catalog) podsListed(pods []corev1.Pod) []logsv2.SourceEvent {
 	c.mu.Lock()
 	c.pods = next
 	c.mu.Unlock()
-	return c.reconcile(names...)
+	events := c.reconcile(names...)
+	c.forgetBuried()
+	return events
 }
 
 // fate is what the end of the follow stream of the container of a pod means, as the catalog last saw
@@ -112,12 +119,17 @@ func (c *catalog) fate(pod, container string) (containerFate, bool) {
 	return containerFate{}, false
 }
 
-// replicaSetChanged takes in what the cluster says about one ReplicaSet of a Deployment.
+// replicaSetChanged takes in what the cluster says about one ReplicaSet of a Deployment. A ReplicaSet
+// that is deleted leaves its pods in the catalog, which go when they do; one that the Deployment lets go
+// of (its owner reference is taken off) takes them with it.
 func (c *catalog) replicaSetChanged(typ watch.EventType, rs *appsv1.ReplicaSet) []logsv2.SourceEvent {
 	_, was := c.owned[rs.UID]
-	if controls := c.controls(rs); typ != watch.Deleted && controls {
-		c.owned[rs.UID] = struct{}{}
-	} else {
+	switch controls := c.controls(rs); {
+	case controls && typ == watch.Deleted:
+		c.bury(rs.UID)
+	case controls:
+		c.owned[rs.UID] = false
+	default:
 		delete(c.owned, rs.UID)
 	}
 	if _, now := c.owned[rs.UID]; now == was {
@@ -126,18 +138,59 @@ func (c *catalog) replicaSetChanged(typ watch.EventType, rs *appsv1.ReplicaSet) 
 	return c.reconcile(c.podsOf(rs.UID)...)
 }
 
-// replicaSetsListed takes in the ReplicaSets of a list, which replace every one seen before.
+// bury turns the ReplicaSet with this UID, if the catalog holds it, into a tombstone, or forgets it when no
+// pod seen points to it.
+func (c *catalog) bury(uid types.UID) {
+	if _, held := c.owned[uid]; !held {
+		return
+	}
+	if len(c.podsOf(uid)) == 0 {
+		delete(c.owned, uid)
+		return
+	}
+	c.owned[uid] = true
+}
+
+// forgetBuried forgets the tombstones that no pod seen points to any more.
+func (c *catalog) forgetBuried() {
+	var inUse map[types.UID]struct{}
+	for uid, gone := range c.owned {
+		if !gone {
+			continue
+		}
+		if inUse == nil {
+			inUse = make(map[types.UID]struct{}, len(c.pods))
+			for _, pod := range c.pods {
+				inUse[pod.controller] = struct{}{}
+			}
+		}
+		if _, used := inUse[uid]; !used {
+			delete(c.owned, uid)
+		}
+	}
+}
+
+// replicaSetsListed takes in the ReplicaSets of a list, which replace every one seen before. A
+// ReplicaSet that the list does not have was deleted; one that it has, and that the Deployment does not
+// control, was let go of.
 func (c *catalog) replicaSetsListed(sets []appsv1.ReplicaSet) []logsv2.SourceEvent {
-	next := map[types.UID]struct{}{}
+	listed := make(map[types.UID]struct{}, len(sets))
+	next := map[types.UID]bool{}
 	for i := range sets {
+		listed[sets[i].UID] = struct{}{}
 		if c.controls(&sets[i]) {
-			next[sets[i].UID] = struct{}{}
+			next[sets[i].UID] = false
 		}
 	}
 	var names []string
 	for uid := range c.owned {
-		if _, kept := next[uid]; !kept {
+		if _, kept := next[uid]; kept {
+			continue
+		}
+		if _, letGo := listed[uid]; letGo {
 			names = append(names, c.podsOf(uid)...)
+		} else if len(c.podsOf(uid)) > 0 {
+			next[uid] = true // deleted, with pods that are still there
 		}
 	}
 	for uid := range next {
