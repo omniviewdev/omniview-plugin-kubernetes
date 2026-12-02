@@ -37,6 +37,26 @@ describe('the contribution', () => {
     expect(contributionV1.rail).toBe(true);
   });
 
+  // The host refuses a bundle whose dimension it cannot draw, and a bundle that is refused is not drawn at all: a word that grows past a limit takes the plugin with it (SC1: the words are the face's text and the picker's title, field and empty
+  // state, which have a fixed room). At most two dimensions; the name 64 characters, `label`, `search` and `empty` 40, `all` 24 (it is the face's text) and `other` 20.
+  it('declares dimensions the host admits: at most two, each with a glyph the kit has and words within the limits of the host', () => {
+    const limits = { dimension: 64, label: 40, all: 24, other: 20, search: 40, empty: 40 } as const;
+
+    expect(contributionV1.scopes.length).toBeGreaterThan(0);
+    expect(contributionV1.scopes.length).toBeLessThanOrEqual(2);
+    for (const { dimension, label, icon, words } of contributionV1.scopes) {
+      expect(isIconName(icon)).toBe(true);
+      expect(dimension.length).toBeGreaterThan(0);
+      expect(dimension.length).toBeLessThanOrEqual(limits.dimension);
+      expect(label.length).toBeGreaterThan(0);
+      expect(label.length).toBeLessThanOrEqual(limits.label);
+      for (const word of ['all', 'other', 'search', 'empty'] as const) {
+        expect(words[word].length, word).toBeGreaterThan(0);
+        expect(words[word].length, word).toBeLessThanOrEqual(limits[word]);
+      }
+    }
+  });
+
   it('opens the Overview page, and every entry of its sidebar opens a page of the contribution: the Overview first, then the kinds', () => {
     expect(contributionV1.home).toBe('overview');
     expect(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id)).toEqual(['overview', ...LISTS]);
@@ -244,7 +264,7 @@ describe('the contribution', () => {
     const strip = (nodes: readonly SidebarNodeV1[]): unknown => nodes.map(({ keywords: _keywords, children, ...node }) => (children === undefined ? node : { ...node, children: strip(children) }));
 
     expect(older.length).toBe(contributionV1.sidebar.nodes.length);
-    expect(Object.keys(contributionV1)).toEqual(['plugin', 'rail', 'sidebar', 'pages', 'home', 'landing', 'panel']);
+    expect(Object.keys(contributionV1)).toEqual(['plugin', 'rail', 'sidebar', 'pages', 'home', 'landing', 'panel', 'scopes']);
     expect(JSON.stringify(strip(contributionV1.sidebar.nodes))).not.toContain('keywords');
     expect(leaves(strip(contributionV1.sidebar.nodes) as readonly SidebarNodeV1[]).map((leaf) => leaf.id)).toEqual(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id));
   });

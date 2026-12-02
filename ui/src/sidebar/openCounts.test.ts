@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { getOpenCounts, openKey, publishOpenCount, resetOpenCounts, subscribeOpenCounts } from './openCounts';
+import { ALL_NAMESPACES, type NamespaceScope } from './scope';
 
-// The counts of the lists that are open: a list that is mounted knows how many objects its kind has, live and from the very source it lists, and says so here, so that the sidebar draws that number and does not
+// The counts of the lists that are open: a list that is mounted knows how many objects its kind has in the namespaces it reads, live and from the very source it lists, and says so here, so that the sidebar draws that number and does not
 // ask for it a second time. Module-level, because the list and the sidebar are two components of the host that share nothing else (they are not one tree).
 
+const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
 const pods = openKey('kubernetes', 'kind-a', 'k8s:/pods');
 const deployments = openKey('kubernetes', 'kind-a', 'k8s:apps/deployments');
 
@@ -26,6 +28,41 @@ describe('openKey: which list a count is of', () => {
   it('cannot be made to collide by a name that holds what separates the parts', () => {
     expect(openKey('a', 'b:c', 'd')).not.toBe(openKey('a:b', 'c', 'd'));
     expect(openKey('a', 'b', 'c d')).not.toBe(openKey('a', 'b c', 'd'));
+  });
+
+  it('names the namespaces the list reads: a list of a kind that reads other namespaces is another list, and its count says something else', () => {
+    const keys = [
+      openKey('kubernetes', 'kind-a', 'k8s:/pods'),
+      openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a')),
+      openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('b')),
+      openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a', 'b')),
+      openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a,b')),
+    ];
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('is the key of every namespace when it is given no scope: the list that reads them all, as every list did', () => {
+    expect(openKey('kubernetes', 'kind-a', 'k8s:/pods')).toBe(openKey('kubernetes', 'kind-a', 'k8s:/pods', ALL_NAMESPACES));
+    expect(openKey('kubernetes', 'kind-a', 'k8s:/pods')).toBe(openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf()));
+  });
+
+  it('is one key for one choice, however it was made', () => {
+    expect(openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('b', 'a', 'b'))).toBe(openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a', 'b')));
+  });
+
+  it('cannot be made to collide by a namespace that holds what separates the parts', () => {
+    expect(openKey('a', 'b', 'c', oneOf('d', 'e'))).not.toBe(openKey('a', 'b', 'c', oneOf('d,e')));
+    expect(openKey('a', 'b', 'c d', oneOf('e'))).not.toBe(openKey('a', 'b', 'c', oneOf('d e')));
+  });
+});
+
+describe('publishOpenCount: a list of a scope is the list of that scope', () => {
+  it('says its count under the key of the scope it reads, and under no other', () => {
+    publishOpenCount(openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a')), 4);
+
+    expect(getOpenCounts().get(openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('a')))).toBe(4);
+    expect(getOpenCounts().has(openKey('kubernetes', 'kind-a', 'k8s:/pods'))).toBe(false);
+    expect(getOpenCounts().has(openKey('kubernetes', 'kind-a', 'k8s:/pods', oneOf('b')))).toBe(false);
   });
 });
 

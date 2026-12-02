@@ -1,7 +1,7 @@
 import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count } from '@omniviewdev/runtime/ui/v1';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
-import { isNamespaced } from '../sidebar/scope';
+import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKey, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindDefinition, KindRow, KindSort } from './definition';
 import { sortRows } from './sort';
@@ -45,6 +45,11 @@ export type KindView<TRow extends KindRow> = {
   readonly firstCount?: Count | undefined;
   /** Whether the kind lives in a namespace, as the catalog says (the namespace is among the type's query dimensions). Not known until the catalog has answered, or for a cluster that does not serve the type. */
   readonly namespaced: boolean | undefined;
+  /**
+   * The namespaces the read is of: what the person chose (up to `MAX_NAMESPACE_READS`), or every namespace while the page reads them all to keep the rows of a few. What the words of a refusal name (`kindListSource`): they say what was asked of the
+   * cluster, which a page that fell back to the namespaces chosen knows and the words do not work out again.
+   */
+  readonly read: NamespaceScope;
   /** The source follows the cluster. */
   readonly live: boolean;
   /** A refresh or a resynchronisation is running on a set that is shown. */
@@ -64,6 +69,11 @@ export type UseKindRowsOptions = {
   readonly connectionID: string | undefined;
   /** The order the user chose; the kind's default when absent. */
   readonly sort?: KindSort;
+  /**
+   * The namespaces to read, the person's choice (`ContextV1.scope`); every namespace when absent. A kind that lives in a namespace is read in them (as the scope of its target) up to `MAX_NAMESPACE_READS`, and above that in every namespace, with only the rows of the
+   * namespaces chosen kept; a kind that lives in none is never given one (`readPlan`). Held by what it says, not by the object: a new object that says the same choice reads the same.
+   */
+  readonly scope?: NamespaceScope;
 };
 
 const NO_ROWS: readonly never[] = [];
@@ -84,16 +94,35 @@ export async function settled(operation: () => Promise<unknown>): Promise<void> 
  * The collection publishes nothing before its snapshot is complete (`useResources`), which takes 2.5 s at 5,025 Pods. A first explicit
  * page of 256 records is read beside it and shown until the collection completes; both give a record the same key, so the hand-over
  * re-keys nothing. Measured and decided in docs/ui-next/status/1a.2.md.
+ *
+ * The namespaces are the person's choice (`scope`): see `readPlan`. When a choice is above the cap the one source reads every namespace and the rows are those of the namespaces chosen: the footer's count, the facets and the quick filters of the page are
+ * derived from these rows, so they are those of what it shows, and the first page's own count (of every namespace) is not said. If the cluster refuses that read (the person may list in some namespaces and not in the cluster) the page reads the
+ * namespaces chosen on their own instead, for that choice in that connection: one source more, opened after the refusal and not before, and a refusal of those is final for the choice (`narrowPlan`). `read` says which of these the page read.
  */
-export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort }: UseKindRowsOptions): KindView<TRow> {
+export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES }: UseKindRowsOptions): KindView<TRow> {
   const reading = connectionID !== undefined;
   const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
   const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
   const served = resourceTypes.data?.find((type) => type.type === kind.type);
-  const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, enabled: served !== undefined });
-  const request = target.data === undefined ? undefined : { targetId: target.data.targetId, request: { target: target.data.target, pageSize: FIRST_SET } };
+  // What the kind's catalog entry says is read off it before the plan below: the compiler keeps a hand-written `useMemo` only when what it depends on is not used again after it.
   const live = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
+  const namespaced = served === undefined ? undefined : isNamespaced(served);
+  // The scope is held by its key: the host may hand a new object that says the same choice, and a target that is asked for another array reads again.
+  const choice = scopeKey(scope);
+  const plans = useMemo(() => {
+    const chosen = scopeOfKey(choice);
+    return { wide: readPlan(chosen, namespaced === true), narrow: narrowPlan(chosen) };
+  }, [choice, namespaced]);
+  // A choice above the cap is read as every namespace (`readPlan`), which a person who may list in some namespaces and not in the cluster is refused: nine namespaces would be refused what eight are given. The page then reads the namespaces chosen on
+  // their own, one source more, opened only after that refusal. `narrowFor` says for which attempt, a choice in a connection, it does; a refusal of the namespaces read on their own is final for the attempt, and another choice or connection is another one.
+  const attempt = JSON.stringify([route.connection, choice]);
+  const [narrowFor, setNarrowFor] = useState<string | undefined>(undefined);
+  const widened = plans.wide.keep !== undefined;
+  const narrowed = widened && narrowFor === attempt;
+  const plan = narrowed ? plans.narrow : plans.wide;
+  const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, scope: plan.constraint, enabled: served !== undefined });
+  const request = target.data === undefined ? undefined : { targetId: target.data.targetId, request: { target: target.data.target, pageSize: FIRST_SET } };
 
   const collection = useResources({ pluginID, request, collection: true, live });
   const everything = collection.resources.data;
@@ -103,8 +132,10 @@ export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { 
   const records = connected ? (everything ?? firstSet.resources.data)?.records : undefined;
   const complete = connected && everything !== undefined;
   const unordered = records === undefined ? NO_ROWS : kind.model.rows(records);
+  const { keep } = plan;
+  const kept = useMemo(() => (keep === undefined ? unordered : unordered.filter((row) => keep.has(row.namespace))), [unordered, keep]);
   const { id, direction } = sort;
-  const rows = useMemo(() => sortRows(kind.fields, unordered, { id, direction }), [kind, unordered, id, direction]);
+  const rows = useMemo(() => sortRows(kind.fields, kept, { id, direction }), [kind, kept, id, direction]);
 
   const { state, failure } = readKindState({
     phase: readiness.phase,
@@ -115,6 +146,10 @@ export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { 
     rows: rows.length,
     complete,
   });
+  // The cluster refused the read of every namespace (and not the connection to the person: `connected`): read the namespaces chosen on their own for this attempt. The refusal is not shown; React renders again at once with the plan that reads them.
+  if (connected && widened && !narrowed && (state.kind === 'denied' || failure?.kind === 'denied')) {
+    setNarrowFor(attempt);
+  }
 
   const { connect, retry: retryConnection } = readiness;
   const refetchCatalog = resourceTypes.refetch;
@@ -147,9 +182,10 @@ export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { 
     complete,
     // The count of the source view is not kept live (an object added after the snapshot left it one short), so a complete set is counted by its records.
     count: complete ? { kind: 'exact', value: String(rows.length) } : { kind: 'unknown', loaded: String(rows.length) },
-    // What the first page says it holds, while it is the page that is read: nothing is said for a connection that is not connected, or once the collection is here.
-    firstCount: connected && !complete ? firstSet.resources.data?.sourcePage.count : undefined,
-    namespaced: served === undefined ? undefined : isNamespaced(served),
+    // What the first page says it holds, while it is the page that is read: nothing is said for a connection that is not connected, or once the collection is here, or when the page keeps some of the rows it reads (the page's count is of every namespace).
+    firstCount: connected && !complete && keep === undefined ? firstSet.resources.data?.sourcePage.count : undefined,
+    namespaced,
+    read: plan.read,
     live: collection.isLive,
     refreshing: complete && (collection.resources.isFetching || collection.isSyncing),
     connect,

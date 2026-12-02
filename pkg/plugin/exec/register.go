@@ -33,12 +33,7 @@ func Register(plugin *sdk.Plugin, borrow clients.Borrower) {
 	if err := exec.RegisterPlugin(plugin, exec.PluginOpts{
 		Handlers: []exec.Handler{
 			podExecHandler(borrow),
-			{
-				Plugin:         pluginid.ResourceProvider,
-				Resource:       "k8s:/nodes",
-				TTYHandler:     NodeHandler,
-				DefaultCommand: []string{"/bin/bash"},
-			},
+			nodeExecHandler(borrow),
 		},
 	}); err != nil {
 		panic(err)
@@ -63,6 +58,10 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 			LabelSelector: "container",
 		},
 	}
+}
+
+func nodeExecHandler(borrow clients.Borrower) exec.Handler {
+	return exec.Handler{Plugin: pluginid.ResourceProvider, Resource: "k8s:/nodes", TTYHandler: nodeSessionHandler(borrow), HandlesResize: true, DefaultCommand: []string{"/bin/bash"}}
 }
 
 func PodHandler(

@@ -2,8 +2,8 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1, DetailPageViewV1 } from '../../contract/v1';
-import type { KindDetail } from '../definition';
+import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../../contract/v1';
+import type { KindActionsInput, KindDetail, KindPageActions } from '../definition';
 import { hostRecord } from '../testing';
 
 import type { KindOverview } from './overview';
@@ -65,9 +65,9 @@ function view(over: Partial<read.KindObjectView> = {}): read.KindObjectView {
 const resolve = () => undefined;
 
 /** What the host tells the page: the plugin it is installed under and the route: the connection the hash names and the object's identity. */
-const context = (over: { readonly connection?: string; readonly params?: Record<string, string>; readonly plugin?: string } = {}): ContextV1 => ({
+const context = (over: { readonly connection?: string; readonly page?: string; readonly params?: Record<string, string>; readonly plugin?: string } = {}): ContextV1 => ({
   plugin: over.plugin ?? 'kubernetes',
-  route: { page: 'deployment', connection: over.connection, params: over.params ?? { namespace: 'checkout', name: 'cart-api' } },
+  route: { page: over.page ?? 'deployment', connection: over.connection, params: over.params ?? { namespace: 'checkout', name: 'cart-api' } },
 });
 
 const mount = (over: Parameters<typeof context>[0] = {}, kind: DetailedKind = DEPLOYMENT) => renderHook((props: ContextV1) => useKindDetailPage(kind, props, resolve), { initialProps: context(over) });
@@ -137,6 +137,15 @@ describe('useKindDetailPage: the scope lane is there from the first render', () 
 
   it('has the connection alone for an object that lives in no namespace: there is no namespace to say', () => {
     expect(lane(mount({ params: { name: 'kind-control-plane' } }, NODE).result.current.scope)).toEqual(['Connection: kind-a']);
+  });
+
+  it('says the namespace of the object as plain text whatever the person chose of the namespaces: it names no dimension to pick from, and the choice moves the page to no other object (SC1)', () => {
+    const { result } = renderHook((props: ContextV1) => useKindDetailPage(DEPLOYMENT, props, resolve), {
+      initialProps: { ...context(), scope: [{ dimension: 'namespace', match: 'oneOf', values: ['elsewhere'] }] },
+    });
+
+    expect(result.current.scope?.[1]).toEqual({ label: 'Namespaces', icon: 'folder-tree', text: 'checkout' });
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ namespace: 'checkout', name: 'cart-api' }));
   });
 
   it('has a word for the connection while the connections are on their way, and when there are none, and never the id', () => {
@@ -327,5 +336,38 @@ describe('useKindDetailPage: what it hands the host', () => {
     const { source } = mount().result.current;
     await source.refresh();
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useKindDetailPage: the commands that do something', () => {
+  const run = vi.fn();
+  const operation = { title: 'Open shell', state: 'failed', text: 'Could not open shell' } as const;
+  const useActions = vi.fn<(input: KindActionsInput) => KindPageActions>(() => ({ actions: { delete: { onSelect: run } }, operation }));
+  const kind = { ...NODE, detail: { ...NODE.detail, useActions } } as DetailedKind;
+  const panel = { logs: { open: vi.fn() } } as unknown as PanelHostV1;
+  const here = { connection: idOf('kind-a'), page: 'node', params: { name: 'kind-worker' } };
+  const page = (over: Partial<read.KindObjectView> = {}, route: Parameters<typeof context>[0] = here) => {
+    useKindObject.mockReturnValue(view(over));
+    return renderHook(() => useKindDetailPage(kind, { ...context(route), panel }, resolve)).result.current;
+  };
+
+  it('tells the kind\'s hook where it is and which object is current, hands the host what it answers, and contributors nothing', () => {
+    const { source } = page();
+    expect(useActions).toHaveBeenLastCalledWith({ page: 'node', name: 'kind-worker', panel, record: RECORD });
+    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', onSelect: run });
+    expect(source.view?.operation).toBe(operation);
+    expect(Object.keys(source.view ?? {}).filter((key) => /^(extension|tabOutlet|headerMenuOutlet)/.test(key))).toEqual([]);
+  });
+
+  it.each([
+    ['the object is read again', { refreshing: true }, here],
+    ['a failure follows the object', { failure: { kind: 'unreachable', message: 'raw' } as const }, here],
+    ['the route names no connection', {}, { ...here, connection: undefined }],
+    ['the route names a connection the page does not read', {}, { ...here, connection: idOf('kind-b') }],
+    ['a parameter of the route is called connection', {}, { ...here, params: { name: 'kind-worker', connection: 'kind-a' } }],
+    ['the route is another page\'s', {}, { ...here, page: 'nodes' }],
+  ])('gives it no record while %s: the page acts on nothing that is not current', (_, over, route) => {
+    page(over, route);
+    expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ record: undefined }));
   });
 });

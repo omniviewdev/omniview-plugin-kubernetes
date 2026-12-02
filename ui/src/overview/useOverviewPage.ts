@@ -1,7 +1,7 @@
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo } from 'react';
 
-import { connectionFace, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
+import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../contract/v1';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
@@ -16,6 +16,8 @@ import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
+import { ALL_NAMESPACES } from '../sidebar/scope';
+import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import { claimRule, daemonSetRule, failingOf, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule, type KindWords, type Observation, type Rule } from './assess';
 import { readFacts } from './facts';
@@ -32,6 +34,9 @@ import { overviewView } from './view';
 // reads are nine calls written out, as the sidebar's four slots are (`sidebar/useSidebarCounts.ts`). What that costs is nine collections, and a first page for each until it has answered: the reads of nine lists open
 // at once, none of them a read or a watch a list does not already make. A page that is not on screen holds none of them: the host mounts this hook with the page, and the runtime drops a read when its last observer goes.
 // The facts are `useConnectionMetadata`, which reads the connection's own facts, never connects it and never acquires one.
+//
+// The kinds that live in a namespace (Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs and PersistentVolumeClaims) are read in the namespaces the person chose (`ContextV1.scope`, the same in every tab of the connection, as the lists read them),
+// and the ones that live in none (Nodes and Namespaces) are the cluster's, whatever is chosen. So the page's totals and what needs attention are those of the namespaces chosen, and its Cluster section is the cluster's: the lane's face says so in its cue.
 //
 // A connection is never started by a read, so this page starts the one it finds stopped, once, as the lists do: a development shortcut that 1a.7 removes in favour of an explicit Connect (plan D4).
 
@@ -51,7 +56,7 @@ function useObservation<TRow extends KindRow>(kind: KindWords, view: KindView<TR
   return observe(kind, view, rule, now, failing);
 }
 
-export function useOverviewPage({ plugin, route }: ContextV1): DetailPageViewV1 {
+export function useOverviewPage({ plugin, route, scope: selection }: ContextV1): DetailPageViewV1 {
   const connection = useChosenConnection(plugin, route.connection);
   const connectionID = connection.chosen?.id;
   const readiness = useConnectionReadiness({ pluginID: plugin, connectionID: connectionID ?? '', enabled: connectionID !== undefined });
@@ -64,7 +69,8 @@ export function useOverviewPage({ plugin, route }: ContextV1): DetailPageViewV1 
     }
   }, [connectionID, phase, connect]);
 
-  const options = { pluginID: plugin, connectionID };
+  const narrowed = useNamespaceScope(selection);
+  const options = { pluginID: plugin, connectionID, scope: narrowed };
   const pods = useKindRows(podDefinition, options);
   const deployments = useKindRows(deploymentDefinition, options);
   const statefulSets = useKindRows(statefulSetDefinition, options);
@@ -127,6 +133,8 @@ export function useOverviewPage({ plugin, route }: ContextV1): DetailPageViewV1 
     refreshing,
     refresh,
   };
-  // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the connection the page reads. The overview reads every namespace and has no namespace of its own to say.
-  return { scope: [connectionFace(connection)], source };
+  // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the connection the page reads. A host that gives the page the choice of namespaces (`ContextV1.scope`) is one that draws the control of the dimension, so the page
+  // places it after the connection, with what the choice does not filter here; a host that predates it says nothing, and the lane is the connection's alone, as it was.
+  const namespacesFace = selection === undefined ? [] : [namespacesControl(narrowed ?? ALL_NAMESPACES, [nodeDefinition.nouns.other, namespaceDefinition.nouns.other])];
+  return { scope: [connectionFace(connection), ...namespacesFace], source };
 }

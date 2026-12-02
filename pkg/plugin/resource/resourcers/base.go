@@ -389,6 +389,12 @@ var sourceHealthMonitors = struct {
 	clients map[*clients.ClientSet]*sourceHealthMonitor
 }{clients: make(map[*clients.ClientSet]*sourceHealthMonitor)}
 
+// AcquireInformerHealth subscribes a holder of one informer, which is not a Source, to the probe of its connection: the channel closes when the sources of the connection are reset
+// for an unreachable API server, and the holder must then release the informer so that the reset can stop it. release ends the subscription.
+func AcquireInformerHealth(ctx context.Context, client *clients.ClientSet, informer interface{ LastSyncResourceVersion() string }) (<-chan struct{}, func(), error) {
+	return acquireSourceHealth(ctx, client, []watchProgress{informer})
+}
+
 // acquireSourceHealth shares a cancellable probe across all following sessions.
 // watched lists the informers backing the session; their watch progress is
 // evidence that the API server is reachable even when a probe fails.

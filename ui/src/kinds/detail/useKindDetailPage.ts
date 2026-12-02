@@ -5,7 +5,7 @@ import { connectionFace, namespacesFace, useChosenConnection } from '../../conne
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
-import type { KindCommands, KindDefinition, KindDetail, KindRow } from '../definition';
+import type { KindCommands, KindDefinition, KindDetail, KindPageActions, KindRow } from '../definition';
 import type { KindFailureKind } from '../state';
 
 import type { KindOverview, ObjectRef } from './overview';
@@ -22,6 +22,11 @@ export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> 
 
 /** Whether the kind has a page of one object that the generic page draws. */
 export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
+
+const NO_ACTIONS: KindPageActions = { actions: {} };
+
+/** The hook of a kind with no command that does anything: the same function for every page that has none, so the hooks a page runs never change. */
+const noActions = (): KindPageActions => NO_ACTIONS;
 
 /** What the page says an object is: its kind and its plural, its name, and where it lives (`namespace` is undefined for a kind that lives in no namespace). */
 export type ObjectWords = {
@@ -104,7 +109,7 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
  */
 export function useKindDetailPage(
   kind: DetailedKind,
-  { plugin, route }: ContextV1,
+  { plugin, route, panel }: ContextV1,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
 ): DetailPageViewV1 {
   'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
@@ -136,14 +141,11 @@ export function useKindDetailPage(
   const selected = connection.chosen?.id;
   // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own; not known (or not yet) is no fact, so a contributor's condition on it never matches.
   const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
-  const eligible =
-    placeExtensions &&
-    status.kind === 'ready' &&
-    !view.refreshing &&
-    plugin === 'kubernetes' &&
-    route.page === page &&
-    route.connection === selected &&
-    !Object.hasOwn(route.params, 'connection');
+  // The object the page's own commands may act on: the verified, current one of this page in the chosen connection, and none while it is read again.
+  const current = status.kind === 'ready' && !view.refreshing && route.page === page && route.connection === selected && !Object.hasOwn(route.params, 'connection');
+  const eligible = placeExtensions && plugin === 'kubernetes' && current;
+  const useActions = kind.detail.useActions ?? noActions;
+  const own = useActions({ page, name, panel, record: current ? currentRecord : undefined });
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
@@ -151,7 +153,7 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
-      ? detailView(overview, { kind: kind.kind, namespace, age, commands, resolve })
+      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, resolve })
       : undefined;
   const source: DetailSource = {
     state: status,

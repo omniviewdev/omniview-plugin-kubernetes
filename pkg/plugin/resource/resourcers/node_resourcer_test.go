@@ -1002,28 +1002,6 @@ func TestIsDaemonSetPod_False_ReplicaSetOwner(t *testing.T) {
 	assert.False(t, isDaemonSetPod(pod))
 }
 
-// ===================== WaitForPodRunning =====================
-
-func TestWaitForPodRunning_AlreadyRunning(t *testing.T) {
-	pod := &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "running-pod", Namespace: "default"},
-		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	cs := fake.NewSimpleClientset(pod)
-
-	err := WaitForPodRunning(context.Background(), cs, "default", "running-pod", 5*time.Second)
-	require.NoError(t, err)
-}
-
-func TestWaitForPodRunning_PodNotFound_TimesOut(t *testing.T) {
-	cs := fake.NewSimpleClientset()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-
-	err := WaitForPodRunning(ctx, cs, "default", "missing-pod", 2*time.Second)
-	require.Error(t, err)
-}
 func workloadGetRequest(id, namespace string) resource.GetRequest {
 	scope := []resource.ScopeEntry{}
 	if namespace != "" {

@@ -12,6 +12,7 @@ import { statefulSetRow } from '../kinds/statefulsets/row';
 import { statusOf } from '../kinds/status';
 import { hostRecord } from '../kinds/testing';
 import type { KindView } from '../kinds/useKindRows';
+import { ALL_NAMESPACES } from '../sidebar/scope';
 
 import { STUCK_AFTER_MS, claimRule, daemonSetRule, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule } from './assess';
 
@@ -251,6 +252,7 @@ function view(rows: readonly PodRow[], over: Partial<PodsView> = {}): PodsView {
     live: true,
     refreshing: false,
     namespaced: true,
+    read: ALL_NAMESPACES,
     connect: vi.fn(async () => undefined),
     retry: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),

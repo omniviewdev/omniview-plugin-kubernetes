@@ -7,9 +7,9 @@ import { ACCESS, CLUSTER, CONFIG, KINDS, NETWORK, SIDEBAR_GROUPS, STORAGE, WORKL
 
 import type { SidebarCounts } from './count';
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
-import { ALL_NAMESPACES, type NamespaceScope } from './scope';
+import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from './scope';
 import { REFRESH_MS } from './store';
-import { fake, hooks, isCount, type FakeRead } from './testing';
+import { fake, hooks, isCount, type FakeRead, type Outcome } from './testing';
 import { useSidebarCounts, type SidebarCountsInput } from './useSidebarCounts';
 
 // The sidebar's counts are read through the runtime's own hooks, a pool of four slots at a time, for what is on screen. The runtime is a fake that keeps count of the reads it is asked for (`./testing.ts`): a read
@@ -352,12 +352,12 @@ describe('the scope: counts follow the namespaces chosen', () => {
     }
   });
 
-  it('puts the namespaces chosen, sorted and each once, on the target of a namespaced kind, and nothing on a kind that lives in no namespace', () => {
-    mount({ open: ['workloads'], scope: oneOf('b', 'a', 'b') });
+  it('puts the namespace chosen on the target of a namespaced kind, and nothing on a kind that lives in no namespace', () => {
+    mount({ open: ['workloads'], scope: oneOf('dev') });
     fake.drain();
 
     for (const type of typesOf(WORKLOADS)) {
-      expect(resolvedFor(type).every((options) => JSON.stringify(options.scope) === JSON.stringify([{ dimension: 'namespace', match: 'oneOf', values: ['a', 'b'] }]))).toBe(true);
+      expect(resolvedFor(type).every((options) => JSON.stringify(options.scope) === JSON.stringify([{ dimension: 'namespace', match: 'oneOf', values: ['dev'] }]))).toBe(true);
       expect(resolvedFor(type).length).toBeGreaterThan(0);
     }
     for (const type of typesOf(CLUSTER)) {
@@ -419,13 +419,247 @@ describe('the scope: counts follow the namespaces chosen', () => {
     expect(fake.pending()).toEqual([]);
   });
 
-  it('draws nothing for a scope of several namespaces, which the backend cannot count: it answers unknown', () => {
+  it('draws nothing for a choice of several namespaces when a part says unknown: the backend has no count of several, and a part it cannot count leaves the sum unknown', () => {
     fake.script(PODS?.type ?? '', { count: { kind: 'unknown' } });
     const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
 
     fake.drain();
 
     expect(shown(result.current, 'pods')).toBeNull();
+  });
+});
+
+/** Answers every count read that is in flight with what `outcome` says of it, then those the answers set going, until none is left. */
+function drainWith(outcome: (read: FakeRead) => Outcome): void {
+  for (let rounds = 0; rounds < 200; rounds += 1) {
+    const batch = fake.pending(isCount);
+    if (batch.length === 0) {
+      return;
+    }
+
+    act(() => {
+      for (const read of batch) {
+        fake.answer(read, outcome(read));
+      }
+    });
+  }
+
+  throw new Error('The count reads never ran out');
+}
+
+const exact = (value: number): Outcome => ({ count: { kind: 'exact', value: String(value) } });
+/** What a namespace holds, by its name: the exact count of the part read in it. */
+const holding = (counts: Readonly<Record<string, number>>) => (read: FakeRead): Outcome => exact(counts[read.namespaces?.[0] ?? ''] ?? 1);
+
+// A choice of several namespaces is counted by one read for each, summed (SC1): the backend has no count for several (`unknown`), so the plugin reads each namespace on its own, within the four slots and the cache it always counts by, and the
+// entry draws the sum only when every part is known. The number of namespaces it does so for is capped (`MAX_NAMESPACE_READS`).
+describe('the scope: several namespaces, counted by one read for each and summed', () => {
+  const ofType = (type: string) => fake.counts().filter((read) => read.type === type);
+
+  it('reads each namespace chosen on its own, sorted and each once: a count of the kind in each, and none of the namespaces together', () => {
+    mount({ open: ['workloads'], scope: oneOf('b', 'a', 'b') });
+    fake.drain();
+
+    for (const type of typesOf(WORKLOADS)) {
+      expect(ofType(type).map((read) => read.namespaces)).toEqual([['a'], ['b']]);
+    }
+  });
+
+  it('reads a kind that lives in no namespace once, with no constraint, however many namespaces are chosen: it counts the same in all of them', () => {
+    mount({ open: [], scope: oneOf('a', 'b', 'c') });
+    fake.drain();
+
+    expect(types(fake.counts())).toEqual(typesOf(CLUSTER));
+    expect(fake.counts().every((read) => read.namespaces === undefined)).toBe(true);
+  });
+
+  it('draws the sum of the parts once every part is known', () => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b', 'c') });
+
+    drainWith(holding({ a: 1, b: 20, c: 300 }));
+
+    expect(shown(result.current, 'pods')).toBe(321);
+    expect(shown(result.current, 'deployments')).toBe(321);
+  });
+
+  it('draws nothing until every part is known, and never a partial sum: not the first part, nor all but the last', () => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b', 'c') });
+    const parts = () => ofType(PODS?.type ?? '');
+    // The four slots hold Nodes, Namespaces and the first two parts of Pods: the third waits until one of them answers.
+    expect(parts()).toHaveLength(2);
+
+    act(() => {
+      fake.answer(parts()[0] as FakeRead, exact(1));
+    });
+    expect(shown(result.current, 'pods')).toBeNull();
+
+    act(() => {
+      fake.answer(parts()[1] as FakeRead, exact(20));
+    });
+    expect(parts()).toHaveLength(3);
+    expect(shown(result.current, 'pods')).toBeNull();
+
+    act(() => {
+      fake.answer(parts()[2] as FakeRead, exact(300));
+    });
+    expect(shown(result.current, 'pods')).toBe(321);
+  });
+
+  it('draws a zero when every part is zero: that is a count, and not the nothing of a part that was not read', () => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+
+    drainWith(() => exact(0));
+
+    expect(shown(result.current, 'pods')).toBe(0);
+  });
+
+  it.each<[string, Outcome]>([
+    ['says unknown', { count: { kind: 'unknown' } }],
+    ['carries no count', {}],
+    ['failed', { error: new Error('The cluster did not answer.') }],
+    ['was refused', { error: FORBIDDEN }],
+  ])('draws nothing for a kind when one of its parts %s, and draws the kinds that are known', (_name, bad) => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+
+    drainWith((read) => (read.type === PODS?.type && read.namespaces?.[0] === 'b' ? bad : exact(5)));
+
+    expect(shown(result.current, 'pods')).toBeNull();
+    expect(shown(result.current, 'deployments')).toBe(10);
+  });
+
+  it('draws an approximate sum when a part is an estimate: the sum is no better than its worst part', () => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+
+    drainWith((read) => (read.namespaces?.[0] === 'a' ? { count: { kind: 'estimate', value: '1000' } } : exact(5)));
+
+    expect(shown(result.current, 'pods')).toEqual({ value: 1005, approximate: true });
+  });
+
+  it('never has more than four reads in flight, the parts of every kind on screen included, and reads one for each part: 7 kinds in no namespace, 22 in one', () => {
+    mount({ open: GROUPS, scope: oneOf('a', 'b', 'c') });
+    expect(fake.pending(isCount)).toHaveLength(4);
+
+    drainWith(() => exact(1));
+
+    expect(fake.peak).toBe(4);
+    expect(fake.counts()).toHaveLength(7 + 22 * 3);
+    expect(fake.cancelled()).toEqual([]);
+  });
+
+  it('reads only the namespace that is new when the choice grows: the answers of the others are kept for the interval', () => {
+    const { rerender } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+    drainWith(holding({ a: 1, b: 20, c: 300 }));
+    const before = fake.counts().length;
+
+    rerender(input({ open: ['workloads'], scope: oneOf('a', 'b', 'c') }));
+    drainWith(holding({ a: 1, b: 20, c: 300 }));
+
+    const added = fake.counts().slice(before);
+    expect(types(added)).toEqual(typesOf(WORKLOADS));
+    expect(added.every((read) => read.namespaces?.length === 1 && read.namespaces[0] === 'c')).toBe(true);
+  });
+
+  it('draws the sum of the parts it has, with no read, when the choice shrinks: they are the answers of the namespaces that stay', () => {
+    const { result, rerender } = mount({ open: ['workloads'], scope: oneOf('a', 'b', 'c') });
+    drainWith(holding({ a: 1, b: 20, c: 300 }));
+    expect(shown(result.current, 'pods')).toBe(321);
+    const before = fake.counts().length;
+
+    rerender(input({ open: ['workloads'], scope: oneOf('a', 'b') }));
+
+    expect(shown(result.current, 'pods')).toBe(21);
+    expect(fake.counts()).toHaveLength(before);
+  });
+
+  it('draws nothing for the new choice until its parts are read: the sum of another choice is not its sum', () => {
+    const { result, rerender } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+    drainWith(holding({ a: 1, b: 20, c: 300 }));
+    expect(shown(result.current, 'pods')).toBe(21);
+
+    rerender(input({ open: ['workloads'], scope: oneOf('c', 'd') }));
+
+    expect(shown(result.current, 'pods')).toBeNull();
+  });
+
+  it('reads the parts again at the interval, keeps the sum it has meanwhile and draws the new one when the parts arrive', () => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+    drainWith(holding({ a: 1, b: 2 }));
+    expect(shown(result.current, 'pods')).toBe(3);
+
+    act(() => {
+      vi.advanceTimersByTime(REFRESH_MS);
+    });
+    expect(fake.pending(isCount).length).toBeGreaterThan(0);
+    expect(shown(result.current, 'pods')).toBe(3);
+
+    drainWith(holding({ a: 1, b: 5 }));
+    expect(shown(result.current, 'pods')).toBe(6);
+  });
+
+  it('reads a part it was refused on once, and not again on a timer, while the other parts of the kind are read each minute: a refusal is final until something asks again', () => {
+    const refuseB = (read: FakeRead): Outcome => (read.type === SECRETS?.type && read.namespaces?.[0] === 'b' ? { error: FORBIDDEN } : exact(1));
+    const { result } = mount({ open: ['config'], scope: oneOf('a', 'b') });
+    drainWith(refuseB);
+    const secretsIn = (namespace: string) => ofType(SECRETS?.type ?? '').filter((read) => read.namespaces?.[0] === namespace);
+    expect(secretsIn('b')).toHaveLength(1);
+
+    for (let minute = 1; minute <= 5; minute += 1) {
+      act(() => {
+        vi.advanceTimersByTime(REFRESH_MS);
+      });
+      drainWith(refuseB);
+      expect(secretsIn('a')).toHaveLength(minute + 1);
+    }
+
+    expect(secretsIn('b')).toHaveLength(1);
+    expect(shown(result.current, 'secrets')).toBeNull();
+  });
+
+  describe('more namespaces than the cap', () => {
+    const names = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index).padStart(2, '0')}`);
+
+    it('reads one count of each kind in each namespace at the cap itself, and no more', () => {
+      mount({ open: ['workloads'], scope: oneOf(...names(MAX_NAMESPACE_READS)) });
+      fake.drain();
+
+      for (const type of typesOf(WORKLOADS)) {
+        expect(ofType(type)).toHaveLength(MAX_NAMESPACE_READS);
+      }
+    });
+
+    it('reads no count of a namespaced kind above the cap, and draws none: that many reads for every kind on screen are the cost the cap is there to avoid', () => {
+      const { result } = mount({ open: ['workloads'], scope: oneOf(...names(MAX_NAMESPACE_READS + 1)) });
+
+      fake.drain();
+
+      for (const type of typesOf(WORKLOADS)) {
+        expect(ofType(type)).toEqual([]);
+      }
+      for (const kind of WORKLOADS) {
+        expect(shown(result.current, kind.page)).toBeNull();
+      }
+    });
+
+    it('still counts the kinds that live in no namespace, with no constraint: a choice of any number of namespaces does not narrow them', () => {
+      const { result } = mount({ open: ['workloads'], scope: oneOf(...names(MAX_NAMESPACE_READS + 1)) });
+
+      drainWith(() => exact(7));
+
+      expect(types(fake.counts())).toEqual(typesOf(CLUSTER));
+      expect(fake.counts().every((read) => read.namespaces === undefined)).toBe(true);
+      expect(shown(result.current, 'nodes')).toBe(7);
+      expect(shown(result.current, 'namespaces')).toBe(7);
+    });
+
+    it('reads again when the choice comes back within the cap', () => {
+      const { result, rerender } = mount({ open: ['workloads'], scope: oneOf(...names(MAX_NAMESPACE_READS + 1)) });
+      fake.drain();
+
+      rerender(input({ open: ['workloads'], scope: oneOf('a') }));
+      fake.drain();
+
+      expect(shown(result.current, 'pods')).toBe(1);
+    });
   });
 });
 
@@ -848,7 +1082,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBe(1);
   });
 
-  it('is the list\'s only for the scope the list reads, which is every namespace: another scope asks for its own count of a namespaced kind', () => {
+  it('is the list\'s only for the scope the list reads: a list of every namespace does not answer for a choice of one, which asks for its own count', () => {
     publishOpenCount(pods, 12);
     const { result } = mount({ open: ['workloads'], scope: oneOf('dev') });
 
@@ -856,6 +1090,85 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
 
     expect(types(fake.counts())).toContain(PODS?.type);
     expect(shown(result.current, 'pods')).toBe(1);
+  });
+
+  describe('the scope the list reads is the scope of the count it says', () => {
+    const podsIn = (...namespaces: readonly string[]) => openKey('kubernetes', 'kind-a', PODS?.type ?? '', oneOf(...namespaces));
+    const names = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index).padStart(2, '0')}`);
+
+    it('answers the sidebar of the same choice, whatever it is, and none of that kind is read', () => {
+      publishOpenCount(podsIn('a', 'b'), 12);
+      const { result } = mount({ open: ['workloads'], scope: oneOf('b', 'a') });
+
+      fake.drain();
+
+      expect(types(fake.counts())).not.toContain(PODS?.type);
+      expect(shown(result.current, 'pods')).toBe(12);
+    });
+
+    it('answers the sidebar of one namespace, which is the scoped count it always was', () => {
+      publishOpenCount(podsIn('dev'), 7);
+      const { result } = mount({ open: ['workloads'], scope: oneOf('dev') });
+
+      fake.drain();
+
+      expect(types(fake.counts())).not.toContain(PODS?.type);
+      expect(shown(result.current, 'pods')).toBe(7);
+    });
+
+    it.each<[string, NamespaceScope, number]>([
+      ['every namespace', ALL_NAMESPACES, 1],
+      ['another namespace', oneOf('b'), 1],
+      ['the namespace and another', oneOf('a', 'b'), 2],
+    ])('does not answer the sidebar of %s: a list of the namespace "a" says the count of "a" and of no other scope, which is read, one count for each namespace', (_name, scope, sum) => {
+      publishOpenCount(podsIn('a'), 12);
+      const { result } = mount({ open: ['workloads'], scope });
+
+      fake.drain();
+
+      expect(types(fake.counts())).toContain(PODS?.type);
+      expect(shown(result.current, 'pods')).toBe(sum);
+    });
+
+    it('stops answering the moment the scope moves away from what the list reads: the number it said is not the new scope\'s', () => {
+      publishOpenCount(podsIn('a'), 12);
+      const { result, rerender } = mount({ open: ['workloads'], scope: oneOf('a') });
+      expect(shown(result.current, 'pods')).toBe(12);
+
+      rerender(input({ open: ['workloads'], scope: oneOf('b') }));
+
+      expect(shown(result.current, 'pods')).toBeNull();
+      expect(types(fake.pending(isCount))).toContain(PODS?.type);
+      fake.drain();
+      expect(shown(result.current, 'pods')).toBe(1);
+    });
+
+    it('answers for a choice above the cap, which the sidebar reads no count of: it says what the open list says, and nothing for the kinds whose lists are not open', () => {
+      const above = names(MAX_NAMESPACE_READS + 1);
+      publishOpenCount(openKey('kubernetes', 'kind-a', PODS?.type ?? '', oneOf(...above)), 5);
+      const { result } = mount({ open: ['workloads'], scope: oneOf(...above) });
+
+      fake.drain();
+
+      expect(shown(result.current, 'pods')).toBe(5);
+      expect(shown(result.current, 'deployments')).toBeNull();
+      expect(types(fake.counts())).not.toContain(PODS?.type);
+    });
+
+    it('falls back to the sum of the parts when the list of the choice goes: one read for each namespace', () => {
+      const withdraw = publishOpenCount(podsIn('a', 'b'), 12);
+      const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+      fake.drain();
+      expect(shown(result.current, 'pods')).toBe(12);
+
+      act(() => {
+        withdraw();
+      });
+      expect(types(fake.pending(isCount))).toEqual([PODS?.type, PODS?.type]);
+      fake.drain();
+
+      expect(shown(result.current, 'pods')).toBe(2);
+    });
   });
 
   it('is the list\'s for a kind that lives in no namespace, whatever the scope: a Node counts the same in every namespace', () => {

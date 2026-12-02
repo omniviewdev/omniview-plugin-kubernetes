@@ -5,9 +5,9 @@ import type { ShellCount } from '../contract/shell';
 import { KINDS, kindsOnScreen } from '../kinds';
 import { kindFailure } from '../kinds/state';
 
-import { sidebarCount, type SidebarCounts } from './count';
+import { sidebarCount, sumCounts, type SidebarCounts } from './count';
 import { getOpenCounts, openKey, subscribeOpenCounts, type OpenCounts } from './openCounts';
-import { isNamespaced, scopeConstraint, type NamespaceScope } from './scope';
+import { ALL_NAMESPACES, isNamespaced, MAX_NAMESPACE_READS, namespacesOf, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 import { createCountStore, type CountStore } from './store';
 
 // The counts of the sidebar's entries, read through the runtime's own hooks: a count is a page of one of the kind (`useResources` with `pageSize: 1`, no collection), which the plugin's backend answers with
@@ -18,11 +18,13 @@ import { createCountStore, type CountStore } from './store';
 // What costs a read is held to what is on screen:
 //   - only the kinds of the top level (Nodes, Namespaces), which are always on screen, and of the groups the host says are open (`open`);
 //   - only while the connection is connected (a read never connects, plan D4), and only for the kinds the catalog serves;
-//   - never for a kind whose list is open (`openCounts.ts`): the list knows the count, live, from its own source, and the sidebar draws that;
+//   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list knows the count of the namespaces it reads, live, from its own source, and the sidebar draws that;
 //   - a count is read again after REFRESH_MS, and not before, however often the sidebar renders; a group that is collapsed stops its reads (what is in flight is cancelled) and one that is opened again reads
 //     only what is not already known;
 //   - a kind the user may not list (the read was refused: a 403) is NOT read again on a timer, however long the sidebar stays: only when something asks again, which is its group being opened again, the connection
-//     or the namespaces counted changing, or its list having been open (`store.ts`). A 403 asked every minute is noise in the audit log of a cluster, for exactly the users who get one.
+//     or the namespaces counted changing, or its list having been open (`store.ts`). A 403 asked every minute is noise in the audit log of a cluster, for exactly the users who get one;
+//   - a count of a choice of several namespaces is the sum of one read for each of them (the backend has no count for several), through the same four slots and the same cache, drawn only when every part is known and never
+//     read above MAX_NAMESPACE_READS namespaces (`scope.ts`).
 
 export type SidebarCountsInput = {
   /** The id the plugin is installed under, which the host tells a contribution. */
@@ -31,60 +33,66 @@ export type SidebarCountsInput = {
   readonly connection: string | undefined;
   /** The ids of the groups that are open on screen (`SidebarContextV1.open`). */
   readonly open: readonly string[];
-  /** The namespaces counted. There is no namespace menu yet, so the sidebar counts every namespace; a change of scope reads again what depends on it. */
+  /** The namespaces counted: what the person chose (`ContextV1.scope`). A change of scope reads again what depends on it, and only that. */
   readonly scope: NamespaceScope;
 };
 
 /** What one slot reads: a kind, in a connection and a scope. The key says which read it is; the rest is what the slot's hook asks for. */
 type CountJob = {
   readonly key: string;
-  /** The id of the entry the count is drawn on: the page of the kind. */
-  readonly page: string;
-  /** Where the kind's open list says how many (`openCounts`); undefined when that list's count would be of another scope than this one. */
-  readonly live: string | undefined;
   readonly route: AccessRoute;
   readonly type: string;
   readonly scope: QueryScope | undefined;
 };
 
-const NO_JOBS: readonly CountJob[] = [];
+/** What one entry of the sidebar draws the count of: the kind, the open list that can say it, and the reads it is made of. */
+type CountEntry = {
+  /** The id of the entry the count is drawn on: the page of the kind. */
+  readonly page: string;
+  /** Where an open list of the kind says how many (`openCounts`): the key of a list that reads the scope this count is of, and no other. */
+  readonly live: string;
+  /** The reads the count is the sum of: one for every namespace chosen, up to the cap; one for a choice of every namespace and for a kind that lives in none; none above the cap. */
+  readonly jobs: readonly CountJob[];
+};
+
+const NO_ENTRIES: readonly CountEntry[] = [];
 const NO_COUNTS: SidebarCounts = new Map();
 /** The route of a slot that reads nothing. */
 const IDLE: AccessRoute = { connection: '' };
 
 /**
- * One job for each kind the catalog serves, in the order of the sidebar. A namespaced kind is read in the scope's namespaces and a kind that lives in no namespace in none (it counts the same in any
- * scope, so a change of scope does not read it again). A list reads every namespace, so its count answers a count of every namespace, and the count of a kind that has no namespace in any scope.
+ * One entry for each kind the catalog serves, in the order of the sidebar. A kind that lives in no namespace is read in none, whatever is chosen (it counts the same in any scope, so a change of scope does not read it again). A namespaced kind is read in
+ * the namespaces chosen: one read for every namespace, the same read whether it is counted alone or as a part of a sum, so a part that is known is known for every choice that has it. The backend has no count for several namespaces (it answers unknown), so a choice
+ * of several is the sum of its parts, and above the cap it is not counted at all.
+ *
+ * An open list says how many its kind has in the scope it reads, and that answers this count only when this count is of that scope: a list of every namespace is not the count of a few, nor a list of a few the count of every namespace or of other ones.
  */
-function jobsOf(plugin: string, route: AccessRoute, catalog: readonly ResourceType[], scope: NamespaceScope): readonly CountJob[] {
+function entriesOf(plugin: string, route: AccessRoute, catalog: readonly ResourceType[], scope: NamespaceScope): readonly CountEntry[] {
   return KINDS.flatMap((kind) => {
     const served = catalog.find((candidate) => candidate.type === kind.type);
     if (served === undefined) {
       return [];
     }
 
-    const constraint = isNamespaced(served) ? scopeConstraint(scope) : undefined;
+    const namespaced = isNamespaced(served);
+    const namespaces = namespaced ? namespacesOf(scope) : [];
+    const constraints: ReadonlyArray<QueryScope | undefined> =
+      namespaces.length === 0 ? [undefined] : namespaces.length > MAX_NAMESPACE_READS ? [] : namespaces.map((namespace) => scopeConstraint({ kind: 'oneOf', namespaces: [namespace] }));
     return [{
-      key: JSON.stringify([plugin, route.connection, kind.type, constraint ?? null]),
       page: kind.page,
-      live: constraint === undefined ? openKey(plugin, route.connection, kind.type) : undefined,
-      route,
-      type: kind.type,
-      scope: constraint,
+      live: openKey(plugin, route.connection, kind.type, namespaced ? scope : ALL_NAMESPACES),
+      jobs: constraints.map((constraint) => ({ key: JSON.stringify([plugin, route.connection, kind.type, constraint ?? null]), route, type: kind.type, scope: constraint })),
     }];
   });
 }
 
-/** What each entry draws: its open list's count when the list has one, else what was read, else none. A list that is open and has no number yet leaves what was read before it opened on screen. */
-function countsOf(jobs: readonly CountJob[], lists: OpenCounts, answers: ReadonlyMap<string, ShellCount | null>): SidebarCounts {
-  if (jobs.length === 0) {
+/** What each entry draws: its open list's count when the list has one, else the sum of what was read, else none. A list that is open and has no number yet leaves what was read before it opened on screen. */
+function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: ReadonlyMap<string, ShellCount | null>): SidebarCounts {
+  if (entries.length === 0) {
     return NO_COUNTS;
   }
 
-  return new Map(jobs.map((job) => {
-    const listed = job.live === undefined ? null : (lists.get(job.live) ?? null);
-    return [job.page, listed ?? answers.get(job.key) ?? null];
-  }));
+  return new Map(entries.map((entry) => [entry.page, lists.get(entry.live) ?? sumCounts(entry.jobs.map((job) => answers.get(job.key)))]));
 }
 
 /**
@@ -132,11 +140,13 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
   const catalog = connected ? resourceTypes.data : undefined;
   const lists = useSyncExternalStore(subscribeOpenCounts, getOpenCounts);
 
-  const jobs = useMemo(() => (catalog === undefined ? NO_JOBS : jobsOf(plugin, route, catalog, scope)), [plugin, route, catalog, scope]);
+  // The scope is held by its key: a new object that says the same choice reads nothing again.
+  const choice = scopeKey(scope);
+  const entries = useMemo(() => (catalog === undefined ? NO_ENTRIES : entriesOf(plugin, route, catalog, scopeOfKey(choice))), [plugin, route, catalog, choice]);
   const wanted = useMemo(() => {
     const onScreen = kindsOnScreen(open).map((kind) => kind.page);
-    return jobs.filter((job) => onScreen.includes(job.page) && !(job.live !== undefined && lists.has(job.live)));
-  }, [jobs, open, lists]);
+    return entries.filter((entry) => onScreen.includes(entry.page) && !lists.has(entry.live)).flatMap((entry) => entry.jobs);
+  }, [entries, open, lists]);
 
   const [store] = useState(() => createCountStore<CountJob>(Date.now));
   useEffect(() => {
@@ -156,5 +166,5 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
   useCountSlot(store, 3, plugin);
 
   const answers = useSyncExternalStore(store.subscribe, () => store.getSnapshot().answers);
-  return useMemo(() => countsOf(jobs, lists, answers), [jobs, lists, answers]);
+  return useMemo(() => countsOf(entries, lists, answers), [entries, lists, answers]);
 }
