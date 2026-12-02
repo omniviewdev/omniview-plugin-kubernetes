@@ -305,6 +305,13 @@ func preparePodStream(ctx context.Context, client kubernetes.Interface, config *
 		}
 		if streamErr != nil && !attach {
 			streamErr = classifyExecError(streamErr, command)
+			// The one line of the log, at the level a plugin runs at by default, that says how a failed exec was classified: the title of the plugin's own table, which is fixed text. The debug line above classifies the
+			// error as the transport does (a refusal of the runtime is "other"), before this table has seen it, and the runtime's text is in none of them.
+			var classified *exec.ExecError
+			if errors.As(streamErr, &classified) {
+				log.Infow(ctx, "exec stream failed", "operation", subresource, "resource_namespace", namespace, "resource_id", pod,
+					"duration_ms", time.Since(started).Milliseconds(), "error_title", classified.Title)
+			}
 		} else if streamErr != nil {
 			streamErr = remoteerr.Sanitize("exec attach", streamErr)
 		}
