@@ -358,6 +358,7 @@ describe('native Pod shell launch', () => {
       record,
       route: { page: 'pod', params: { ...locator, ...app } },
       params: app,
+      title: 'api/app',
     });
   });
 
@@ -373,7 +374,44 @@ describe('native Pod shell launch', () => {
       record,
       route: { page: 'pod', params: { ...locator, ...app } },
       params: app,
+      title: 'api/app',
     });
+  });
+
+  it('asks for a tab named <pod>/<container>, the form a log session of one container has, for the container the shell opens in: a Pod of one container too', () => {
+    const record = pod();
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    act(() => result.current.button.onSelect());
+    expect(open.mock.calls.map(([request]) => request.title)).toEqual(['api/app']);
+  });
+
+  it('names each container of a Pod of several as its own tab, so the shells of one Pod are not twins: the container the menu chooses is the one named', () => {
+    const record = pod({ containers: [app, agent] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    act(chooser(result.current, 'agent'));
+    act(chooser(result.current, 'app'));
+    expect(open.mock.calls.map(([request]) => [request.params?.container, request.title])).toEqual([
+      ['agent', 'api/agent'],
+      ['app', 'api/app'],
+    ]);
+  });
+
+  it('keeps the name out of what the session\'s menu is verified against: the route handed to the host is accepted, field for field, by the Pod menu of both surfaces', () => {
+    const record = pod({ containers: [app, agent] });
+    observed.add(record);
+    vi.mocked(useKindObject).mockReturnValue(source(record));
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    act(chooser(result.current, 'agent'));
+    const [request] = open.mock.calls[0];
+    expect(request.title).toBe('api/agent');
+    expect(Object.keys(request.route.params).sort()).toEqual(['container', 'containerID', 'containerRestart', 'name', 'namespace']);
+    expect(request.params).toEqual(agent);
+    for (const surface of ['session-tab', 'terminal-body'] as const) {
+      const menu = renderHook(usePodTerminalMenu, { initialProps: { surface, route: request.route, connection: 'west', extensionScopeKey: 'first' } });
+      expect(menu.result.current?.extensionScopeKey, surface).toBe('first');
+    }
   });
 
   it('offers the regular containers from the button of a Pod with several, in the spec\'s order, and none from the overflow menu', () => {
@@ -402,6 +440,7 @@ describe('native Pod shell launch', () => {
       record,
       route: { page: 'pod', params: { ...locator, ...agent } },
       params: agent,
+      title: 'api/agent',
     });
   });
 
