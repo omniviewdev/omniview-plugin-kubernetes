@@ -11,7 +11,7 @@ import { hostRecord } from '../../kinds/testing';
 // The Logs command on the pages of the five kinds of workload, as the host draws it: the generic detail page (`useKindDetailPage`) asks each kind's own hook for its commands that do something, and Logs is
 // one of them for a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job. The read is its own seam (`useKindObject`): here it answers the workload the page shows. What is under test is what the page
 // gives the header: the command is the Logs command, enabled when the workload has pods and pressing it asks the host for a session that reads the workload itself; it is disabled with its reason when the host
-// gave no panel handle or the workload has no pods, and the sentence that lists the commands that cannot be used no longer names it. A CronJob keeps its Logs entry unavailable.
+// gave no panel handle or the workload has no pods, and the label that the commands that cannot be used share is not given to it. A CronJob keeps its Logs entry unavailable.
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
@@ -47,9 +47,13 @@ type Case = {
   /** What the workload's status says when it has pods, and when it has none, as the API words it. */
   readonly pods: ReadonlyArray<readonly [string, object]>;
   readonly none: ReadonlyArray<readonly [string, object]>;
-  /** What the identity line says of the commands that have no action: the commands the layout has, but Logs. Undefined: there are none. */
-  readonly others: string | undefined;
+  /** What the other commands of the header say of why they cannot be used, in the header's order: the ones the layout has with no action say the label of the identity line, and Delete (the detail page's own) says why the host cannot do it. */
+  readonly others: readonly string[];
 };
+
+/** The label of a command the plugin has no action for yet, and the reason of Delete on a host that gave the page no way to delete. */
+const NOT_IN_THIS_VERSION = 'Not in this version';
+const NO_DELETE = 'This version of Omniview cannot delete resources here.';
 
 const CASES: readonly Case[] = [
   {
@@ -62,7 +66,7 @@ const CASES: readonly Case[] = [
       ['scaled to zero (the status leaves a count that is zero out)', { spec: { replicas: 0 }, status: { observedGeneration: 4 } }],
       ['a status that is empty', { spec: { replicas: 1 }, status: {} }],
     ],
-    others: 'Scale, Restart and Delete are not available yet',
+    others: [NOT_IN_THIS_VERSION, NOT_IN_THIS_VERSION, NO_DELETE],
   },
   {
     kind: 'StatefulSet',
@@ -71,7 +75,7 @@ const CASES: readonly Case[] = [
     icon: 'list-ordered',
     pods: [['two replicas', { spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 1 } }]],
     none: [['scaled to zero', { spec: { replicas: 0 }, status: { replicas: 0 } }]],
-    others: 'Scale, Restart and Delete are not available yet',
+    others: [NOT_IN_THIS_VERSION, NOT_IN_THIS_VERSION, NO_DELETE],
   },
   {
     kind: 'DaemonSet',
@@ -83,7 +87,7 @@ const CASES: readonly Case[] = [
       ['a pod on a node it is not supposed to run on', { status: { desiredNumberScheduled: 0, currentNumberScheduled: 0, numberMisscheduled: 1 } }],
     ],
     none: [['no pod placed on any node yet', { status: { desiredNumberScheduled: 3, currentNumberScheduled: 0, numberMisscheduled: 0, numberReady: 0 } }]],
-    others: 'Restart and Delete are not available yet',
+    others: [NOT_IN_THIS_VERSION, NO_DELETE],
   },
   {
     kind: 'ReplicaSet',
@@ -92,7 +96,7 @@ const CASES: readonly Case[] = [
     icon: 'copy',
     pods: [['two replicas', { spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 2 } }]],
     none: [['an old ReplicaSet of a Deployment, scaled to zero', { spec: { replicas: 0 }, status: { replicas: 0 } }]],
-    others: undefined,
+    others: [NO_DELETE],
   },
   {
     kind: 'Job',
@@ -105,7 +109,7 @@ const CASES: readonly Case[] = [
       ['a pod that failed', { spec: { completions: 1 }, status: { failed: 1, startTime: '2026-12-01T11:00:00Z' } }],
     ],
     none: [['a Job that never started (it is suspended)', { spec: { completions: 1, suspend: true }, status: {} }]],
-    others: 'Delete is not available yet',
+    others: [NO_DELETE],
   },
 ];
 
@@ -212,7 +216,7 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
   it('is left out of the sentence the identity line prints for the commands that cannot be used: the ones that are left are named', () => {
     const { labelled } = mount(kind, kind.pods[0]?.[1] ?? {});
     const others = labelled.filter((command) => command !== undefined && command.id !== 'logs');
-    expect(others.map((command) => command?.disabledReason)).toEqual(others.map(() => kind.others));
+    expect(others.map((command) => command?.disabledReason)).toEqual(kind.others);
   });
 });
 
@@ -232,9 +236,9 @@ describe('the CronJob page: Logs stays unavailable, and says why', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('does not touch the others: the entries of the menu have no reason, and the identity line names the commands that are not available yet', () => {
+  it('does not touch the others: the entries of the menu have no reason, and the commands that have no action say the label of the identity line', () => {
     const { commands } = mount(cronjob, body);
     expect(commands?.menu?.filter((item) => item.id !== 'logs').map((item) => item.disabled)).toEqual([true, true]);
-    expect(commands?.primary?.disabledReason).toBe('Run now, Suspend and Delete are not available yet');
+    expect(commands?.primary?.disabledReason).toBe(NOT_IN_THIS_VERSION);
   });
 });
