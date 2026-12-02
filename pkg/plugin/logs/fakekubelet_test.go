@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -37,7 +38,10 @@ const kubeletTimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
 //     has no line feed yet (the kubelet's "Incomplete line"); follow=true holds that record
 //     back until it is complete, then keeps the response open for new lines;
 //   - a container that has not started, a missing previous instance and a missing container
-//     name are 400s, a refusal is a 403, a missing pod a 404, as the real ones read.
+//     name are 400s, a refusal is a 403, a missing pod a 404, as the real ones read;
+//   - a container that has exited (exit) ends every follow of its log at its end, as the kubelet's
+//     follow of a container that is not running does;
+//   - the pod itself is read, when the test says which pod the API server holds (setPod).
 //
 // Everything else of the real endpoint (authentication, the proxy hop, the runtime's log
 // format) is out of scope: the plugin sees HTTP, as it does in production.
@@ -49,6 +53,8 @@ type fakeKubelet struct {
 	containers map[string]*fakeContainer // "namespace/pod/container"
 	order      map[string][]string       // "namespace/pod" -> container names, in the order created
 	requests   []fakeRequest
+	pods       map[string]*corev1.Pod              // "namespace/pod": what a get of the pod answers
+	gets       []string                            // "namespace/pod" of every get of a pod
 	onRequest  func(ordinal int, query url.Values) // runs when a request arrives, before it is served
 	nowFn      func() time.Time                    // the kubelet's clock for sinceSeconds; nil: the last line stamped
 	clock      time.Time
@@ -80,6 +86,7 @@ func newFakeKubelet(t *testing.T) *fakeKubelet {
 		t:          t,
 		containers: make(map[string]*fakeContainer),
 		order:      make(map[string][]string),
+		pods:       make(map[string]*corev1.Pod),
 		clock:      time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC),
 	}
 	k.server = httptest.NewServer(http.HandlerFunc(k.serveHTTP))
@@ -186,8 +193,39 @@ func (k *fakeKubelet) setOnRequest(fn func(ordinal int, query url.Values)) {
 	k.onRequest = fn
 }
 
+// setPod says which pod the API server answers a get with.
+func (k *fakeKubelet) setPod(pod *corev1.Pod) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.pods[pod.Namespace+"/"+pod.Name] = pod
+}
+
+// Gets returns the pods that were read ("namespace/pod"), in order.
+func (k *fakeKubelet) Gets() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]string(nil), k.gets...)
+}
+
+func (k *fakeKubelet) servePod(w http.ResponseWriter, namespace, name string) {
+	k.mu.Lock()
+	k.gets = append(k.gets, namespace+"/"+name)
+	pod := k.pods[namespace+"/"+name]
+	k.mu.Unlock()
+	if pod == nil {
+		fakeStatus(w, http.StatusNotFound, "NotFound", fmt.Sprintf("pods %q not found", name))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(asJSON(k.t, "Pod", "v1", pod))
+}
+
 func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 6 && r.Method == http.MethodGet && parts[0] == "api" && parts[1] == "v1" && parts[2] == "namespaces" && parts[4] == "pods" {
+		k.servePod(w, parts[3], parts[5])
+		return
+	}
 	if len(parts) != 7 || parts[0] != "api" || parts[1] != "v1" || parts[2] != "namespaces" || parts[4] != "pods" || parts[6] != "log" {
 		fakeStatus(w, http.StatusForbidden, "Forbidden", "the fake kubelet serves only pods/log")
 		return
@@ -394,6 +432,7 @@ type fakeLog struct {
 	lines     []fakeLine
 	partial   string // a record with no line feed yet
 	followers map[*fakeFollower]struct{}
+	exited    bool // the container has exited: a follow of its log ends at its end
 }
 
 type fakeFollower struct {
@@ -430,6 +469,14 @@ func (l *fakeLog) end() {
 	}
 }
 
+// exit is end, and the container stays exited: a follow that opens later ends at the end of the file.
+func (l *fakeLog) exit() {
+	l.end()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.exited = true
+}
+
 // open returns the file as it is now (its complete lines and its incomplete record) and, for a
 // follow, the channel of the lines that complete after it. The two
 // are taken together, so no line is in both or in neither.
@@ -441,6 +488,11 @@ func (l *fakeLog) open(follow bool) (lines []fakeLine, partial string, updates <
 	release = func() {}
 	if !follow {
 		return lines, partial, nil, release
+	}
+	if l.exited {
+		over := make(chan []fakeLine)
+		close(over)
+		return lines, "", over, release
 	}
 	f := &fakeFollower{out: make(chan []fakeLine, 1<<16)}
 	l.followers[f] = struct{}{}

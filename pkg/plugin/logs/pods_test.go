@@ -181,3 +181,71 @@ func labeled(labels map[string]string) func(*corev1.Pod) {
 func labeledSet(labels map[string]string) func(*appsv1.ReplicaSet) {
 	return func(rs *appsv1.ReplicaSet) { rs.Labels = labels }
 }
+
+// withRestartPolicy sets the restart policy of the pod.
+func withRestartPolicy(policy corev1.RestartPolicy) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) { pod.Spec.RestartPolicy = policy }
+}
+
+// containerStatusOf is the status of the container of a pod, whichever list it is in.
+func containerStatusOf(pod *corev1.Pod, name string) *corev1.ContainerStatus {
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses, pod.Status.EphemeralContainerStatuses} {
+		if status := statusOf(statuses, name); status != nil {
+			return status
+		}
+	}
+	return nil
+}
+
+// exited makes the container terminated with this exit code, under the ID it had: how the status says
+// it in the moment between the end of the container and what the kubelet does next.
+func exited(container string, code int32) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) {
+		status := containerStatusOf(pod, container)
+		status.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, ContainerID: status.ContainerID}}
+	}
+}
+
+// crashLooping makes the container wait to be started again, as a container in a back-off does: its
+// status keeps the ID of the container that died and says how it ended.
+func crashLooping(container, reason string, code int32) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) {
+		status := containerStatusOf(pod, container)
+		status.State = corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
+		status.LastTerminationState = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+			Reason: reason, ExitCode: code, ContainerID: status.ContainerID,
+		}}
+	}
+}
+
+// sidecar makes the init container one that runs for as long as the pod does: a native sidecar.
+func sidecar(container string) func(*corev1.Pod) {
+	return containerPolicy(container, corev1.ContainerRestartPolicyAlways)
+}
+
+// containerPolicy gives the init or regular container a restart policy of its own.
+func containerPolicy(container string, policy corev1.ContainerRestartPolicy) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) {
+		for _, containers := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
+			for i := range containers {
+				if containers[i].Name == container {
+					containers[i].RestartPolicy = &policy
+				}
+			}
+		}
+	}
+}
+
+// restartOnExit gives the container a rule that restarts it when it exits with this code.
+func restartOnExit(container string, code int32) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) {
+		for i := range pod.Spec.Containers {
+			if pod.Spec.Containers[i].Name == container {
+				pod.Spec.Containers[i].RestartPolicyRules = append(pod.Spec.Containers[i].RestartPolicyRules, corev1.ContainerRestartRule{
+					Action:    corev1.ContainerRestartRuleActionRestart,
+					ExitCodes: &corev1.ContainerRestartRuleOnExitCodes{Operator: corev1.ContainerRestartRuleOnExitCodesOpIn, Values: []int32{code}},
+				})
+			}
+		}
+	}
+}

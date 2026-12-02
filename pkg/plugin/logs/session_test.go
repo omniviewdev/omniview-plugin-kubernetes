@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -74,6 +76,25 @@ func newWorkloadRig(t *testing.T, pods ...*corev1.Pod) *workloadRig {
 	t.Helper()
 	api := newFakeAPI(t, testDeployment("web", webLabels))
 	api.setReplicaSets(testReplicaSet("web-a", controlledBy("Deployment", "web"), labeledSet(webLabels)))
+	return newRig(t, api, pods...)
+}
+
+var batchLabels = map[string]string{"job-name": "batch"}
+
+// jobPod is a pod of the Job "batch". Each mod changes it.
+func jobPod(name string, mods ...func(*corev1.Pod)) *corev1.Pod {
+	return testPod(name, append([]func(*corev1.Pod){labeled(batchLabels), ownedBy("Job", "batch")}, mods...)...)
+}
+
+// newJobRig makes a cluster of the Job "batch" with these pods, and a log of no line for each of their containers.
+func newJobRig(t *testing.T, pods ...*corev1.Pod) *workloadRig {
+	t.Helper()
+	return newRig(t, newFakeAPI(t, testJob("batch", batchLabels)), pods...)
+}
+
+// newRig is the registration under the manager over the cluster api, which holds the workload, with these pods.
+func newRig(t *testing.T, api *fakeAPI, pods ...*corev1.Pod) *workloadRig {
+	t.Helper()
 	api.setPods(pods...)
 	kubelet := newFakeKubelet(t)
 	r := &workloadRig{t: t, api: api, kubelet: kubelet, clock: timeutil.NewFakeClock()}
@@ -119,6 +140,37 @@ func (r *workloadRig) reads(pod string) []fakeRequest {
 		}
 	}
 	return out
+}
+
+// shows waits until the source is on the node: the pod was put there to mark a change of the pod, and
+// the session shows it once the catalog has taken the change in, so a test that has seen it knows what
+// the plugin knows of the pod.
+func (r *workloadRig) shows(id, node string) {
+	r.t.Helper()
+	r.h.WaitUntil("the source "+id+" to be on "+node, func() bool { return r.h.Source(id).Labels["node"] == node })
+}
+
+// settles waits until the source has one of these states, and returns the one it has. A test that
+// wants one state and would otherwise wait for a long time for it names the one it fears too.
+func (r *workloadRig) settles(id string, want ...logsv2.SourceState) logsv2.SourceState {
+	r.t.Helper()
+	r.h.WaitUntil("the source "+id+" to settle", func() bool { return slices.Contains(want, r.h.State(id)) })
+	return r.h.State(id)
+}
+
+// deliver moves the clock of the SDK, a batch at a time, until the source has delivered n lines. The
+// cluster answers in real time, so what bounds the wait is the real time it is given and never the steps.
+func (r *workloadRig) deliver(id string, n int) []string {
+	r.t.Helper()
+	deadline := time.Now().Add(mustHappen)
+	for len(r.h.Texts(id)) < n {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("source %s delivered %d of %d lines: %q", id, len(r.h.Texts(id)), n, r.h.Texts(id))
+		}
+		r.h.Advance(logsv2.BatchDelay)
+		runtime.Gosched()
+	}
+	return r.h.Texts(id)
 }
 
 func idOf(pod, container string) string { return sourceID("ns", pod, container) }
