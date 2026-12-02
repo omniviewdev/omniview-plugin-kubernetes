@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,7 @@ func TestClassifyExecErrorNamesTheShellOfAPodShellThatIsMissing(t *testing.T) {
 // What the person gets from the whole session of a Pod shell in a container with no shell: the runtime's refusal, as it reaches the plugin on the stream of the exec, comes out as Shell not found. The refusal may
 // come before the second observation of the Pod admits the session, and then it is the error of the handler; it may come after, and then it ends the session. Either way it is the same error.
 func TestPodShellInAContainerWithoutAnyShellFailsAsShellNotFound(t *testing.T) {
+	sink := captureExecLogsAtDefaultLevel(t)
 	const path = "/api/v1/namespaces/debug-test/pods/app"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -189,4 +191,19 @@ func TestPodShellInAContainerWithoutAnyShellFailsAsShellNotFound(t *testing.T) {
 		assert.NotContains(t, text, "bash", "bash is optional: a container with no shell at all lacks sh, and the text names no other")
 		assert.NotContains(t, text, "secret-")
 	}
+
+	// What the plugin's own log says, at the level it runs at by default: one line that the exec failed and how the plugin classified it (its title, a fixed text), and no word of the runtime's. At that level the log
+	// said nothing of it: the stream's own end is a debug line, classified by the transport (a refusal of the runtime is "other"), before the plugin classifies it.
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(execRecordText(sink)), "\n") {
+		if strings.Contains(line, "Shell not found") {
+			lines = append(lines, line)
+		}
+	}
+	require.Len(t, lines, 1, "one line says how the failed exec was classified")
+	assert.Contains(t, lines[0], "error_title=Shell not found")
+	assert.Contains(t, lines[0], "resource_id=app")
+	assert.Contains(t, lines[0], "resource_namespace=debug-test")
+	assert.NotContains(t, execRecordText(sink), "secret-exec-id", "the runtime's text stays out of the log")
+	assert.NotContains(t, execRecordText(sink), "executable file not found")
 }

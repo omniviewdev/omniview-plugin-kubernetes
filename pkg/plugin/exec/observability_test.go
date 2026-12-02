@@ -40,6 +40,20 @@ func captureExecDefaultLogs(t *testing.T) *logtest.RecordingSink {
 	return sink
 }
 
+// captureExecLogsAtDefaultLevel is captureExecDefaultLogs at the level a plugin's logger starts at (info; the SDK sets debug only for a plugin started in debug mode, or when the host asks for another level): what it records is what an operator reads by default.
+func captureExecLogsAtDefaultLevel(t *testing.T) *logtest.RecordingSink {
+	t.Helper()
+	sink := &logtest.RecordingSink{}
+	previous := logging.Default()
+	logging.SetDefault(logging.New(logging.Config{
+		Name:    "test",
+		Level:   logging.NewLevelController(logging.LevelInfo),
+		Backend: logging.NewSinkBackend(sink),
+	}))
+	t.Cleanup(func() { logging.SetDefault(previous) })
+	return sink
+}
+
 func captureExecSpans(t *testing.T) *tracetest.InMemoryExporter {
 	t.Helper()
 	previous := otel.GetTracerProvider()
