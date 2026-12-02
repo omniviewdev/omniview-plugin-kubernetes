@@ -1,0 +1,192 @@
+package exec
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	sdkexec "github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/streaming/pkg/httpstream/wsstream"
+)
+
+// runPodShellCommand runs the command of a Pod shell the way a container runtime runs an exec: the command's own program (sh) comes from this machine, and every program that program
+// starts is looked up on the PATH of the container, a directory that holds exactly the programs the test names. Each program says its own name and process ID, and leaves with exitStatus.
+func runPodShellCommand(t *testing.T, programs []string, exitStatus int) (output string, pid int, err error) {
+	t.Helper()
+	container := t.TempDir()
+	for _, name := range programs {
+		script := "#!/bin/sh\necho \"" + name + " $$\"\nexit \"$PROGRAM_EXIT_STATUS\"\n"
+		require.NoError(t, os.WriteFile(filepath.Join(container, name), []byte(script), 0o700))
+	}
+	command := podExecHandler(nil).DefaultCommand
+	shell, err := osexec.LookPath(command[0])
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := osexec.CommandContext(ctx, shell, command[1:]...)
+	cmd.Env = []string{"PATH=" + container, "PROGRAM_EXIT_STATUS=" + strconv.Itoa(exitStatus)}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	require.NoError(t, cmd.Start())
+	pid = cmd.Process.Pid
+	err = cmd.Wait()
+	return out.String(), pid, err
+}
+
+// A Pod shell opens in busybox and Alpine (sh, no bash) as well as in Debian and nginx (bash and sh). Whatever shell opens is the process of the exec session itself, and so keeps its signals; nothing stays
+// behind it to run a second shell when the first one exits, or to change its exit status.
+func TestPodShellCommandStartsTheBestShellOfTheContainer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the programs of the container are POSIX scripts")
+	}
+	for _, container := range []struct {
+		name     string
+		programs []string
+		shell    string
+	}{
+		{"sh and no bash (busybox, Alpine, distroless debug)", []string{"sh"}, "sh"},
+		{"bash and sh (Debian, nginx)", []string{"bash", "sh"}, "bash"},
+	} {
+		for _, exitStatus := range []int{0, 7} {
+			t.Run(container.name+" exits "+strconv.Itoa(exitStatus), func(t *testing.T) {
+				output, pid, err := runPodShellCommand(t, container.programs, exitStatus)
+				assert.Equal(t, container.shell+" "+strconv.Itoa(pid)+"\n", output, "one shell, and it is the process the command started")
+				if exitStatus == 0 {
+					require.NoError(t, err)
+					return
+				}
+				var exit *osexec.ExitError
+				require.ErrorAs(t, err, &exit)
+				assert.Equal(t, exitStatus, exit.ExitCode(), "the exit status of the shell is the exit status of the session")
+			})
+		}
+	}
+}
+
+// The runtime of a container that has no programs at all (pause, distroless) refuses to start the first program of the command, and says which one. Both the runtime of kind (containerd and runc) and CRI-O
+// with crun say so in words that the existing classification knows: a person reads that no shell was found, and which program the plugin looked for, never the script that chooses between shells or a shell
+// that the plugin did not look for.
+func TestClassifyExecErrorNamesTheShellOfAPodShellThatIsMissing(t *testing.T) {
+	command := podExecHandler(nil).DefaultCommand
+	for _, runtimeError := range []struct {
+		name       string
+		message    string
+		suggestion string
+	}{
+		{
+			"containerd and runc: not on the PATH",
+			`Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "secret-exec-id": OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH`,
+			`The executable "sh" is not available in this container's PATH.`,
+		},
+		{
+			"CRI-O and crun: no such file",
+			"OCI runtime exec failed: exec failed: crun: executable file `sh` not found in $PATH: No such file or directory: OCI runtime attempted to invoke a command that was not found /var/lib/secret-runtime/exec",
+			`The shell "sh" was not found in this container. It may be a distroless or minimal image.`,
+		},
+	} {
+		t.Run(runtimeError.name, func(t *testing.T) {
+			result := classifyExecError(errors.New(runtimeError.message), command)
+			var execErr *sdkexec.ExecError
+			require.ErrorAs(t, result, &execErr)
+			assert.Equal(t, "Shell not found", execErr.Title)
+			assert.Equal(t, runtimeError.suggestion, execErr.Suggestion)
+			for _, text := range []string{execErr.Error(), execErr.Message, execErr.Title, execErr.Suggestion} {
+				assert.NotContains(t, text, "secret-")
+			}
+		})
+	}
+}
+
+// What the person gets from the whole session of a Pod shell in a container with no shell: the runtime's refusal, as it reaches the plugin on the stream of the exec, comes out as Shell not found. The refusal may
+// come before the second observation of the Pod admits the session, and then it is the error of the handler; it may come after, and then it ends the session. Either way it is the same error.
+func TestPodShellInAContainerWithoutAnyShellFailsAsShellNotFound(t *testing.T) {
+	const path = "/api/v1/namespaces/debug-test/pods/app"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case path:
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(shellTargetFixture()); err != nil {
+				t.Errorf("write Pod: %v", err)
+			}
+		case path + "/exec":
+			command := r.URL.Query()["command"]
+			if len(command) == 0 {
+				t.Error("the exec carries no command")
+				http.Error(w, "no command", http.StatusBadRequest)
+				return
+			}
+			conn := wsstream.NewConn(map[string]wsstream.ChannelProtocolConfig{"v5.channel.k8s.io": {Binary: true, Channels: []wsstream.ChannelType{
+				wsstream.ReadChannel, wsstream.WriteChannel, wsstream.IgnoreChannel, wsstream.WriteChannel, wsstream.ReadChannel,
+			}}})
+			_, streams, err := conn.Open(w, r)
+			if err != nil {
+				t.Errorf("open remotecommand streams: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }() // The client may already have gone.
+			refusal, err := json.Marshal(metav1.Status{
+				Status: metav1.StatusFailure, Reason: metav1.StatusReasonInternalError, Code: http.StatusInternalServerError,
+				Message: fmt.Sprintf(`Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "secret-exec-id": OCI runtime exec failed: exec failed: unable to start container process: exec: %q: executable file not found in $PATH`, command[0]),
+			})
+			if err != nil {
+				t.Errorf("encode the refusal: %v", err)
+				return
+			}
+			if _, err := streams[3].Write(refusal); err != nil {
+				t.Errorf("write the refusal: %v", err)
+			}
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg := &rest.Config{Host: srv.URL, QPS: -1}
+	kube, err := kubernetes.NewForConfig(cfg)
+	require.NoError(t, err)
+	borrow := func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
+		return use(ctx, &clients.ClientSet{Clientset: kube, StreamingClientset: kube, RESTConfig: cfg})
+	}
+	terminal, err := os.CreateTemp(t.TempDir(), "terminal")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, terminal.Close()) })
+	pc := testPluginContext()
+	pc.Context = t.Context()
+	stop := make(chan error, 1)
+
+	err = podExecHandler(borrow).TTYHandler(pc, podShellOptionsFixture(), terminal, stop, nil)
+	if err == nil {
+		select {
+		case err = <-stop:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the refusal of the runtime did not end the session")
+		}
+	}
+
+	var execErr *sdkexec.ExecError
+	require.ErrorAs(t, err, &execErr)
+	assert.Equal(t, "Shell not found", execErr.Title)
+	assert.Contains(t, execErr.Suggestion, `"sh"`, "the shell that was looked for")
+	for _, text := range []string{execErr.Error(), execErr.Message, execErr.Title, execErr.Suggestion} {
+		assert.NotContains(t, text, "bash", "bash is optional: a container with no shell at all lacks sh, and the text names no other")
+		assert.NotContains(t, text, "secret-")
+	}
+}
