@@ -9,11 +9,13 @@ import (
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 )
 
-// A kubelet that cannot read the log of a container still answers 200: it says so before it asks the
-// container runtime for the log, and writes what went wrong as the body. The client gets a sentence where
-// the log should be, and nothing in the response tells the one from the other. A pod that is being deleted
-// is where this is seen: its containers are removed from the runtime while the pod is still in the
-// cluster, and the pod's status still holds their IDs.
+// A kubelet that cannot read the log of a container still answers 200. The kubelet of Kubernetes 1.35 writes
+// zero bytes before it hands the request to the container runtime, which sends the 200, and writes what went
+// wrong as the body. The client gets a sentence where the log should be, and nothing in the response tells
+// the one from the other. A pod that is being deleted is where this is seen: its containers are removed from
+// the runtime while the pod is still in the cluster, and the pod's status still holds their IDs. (The
+// development branch of the kubelet writes those zero bytes after the runtime has been asked for the
+// container's status, so its first sentence is a Bad Request: failure treats it as UNAVAILABLE, not as this.)
 //
 // The sentences are the kubelet's own words, and no contract:
 //
