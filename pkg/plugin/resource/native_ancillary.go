@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -91,7 +92,11 @@ func (p *kubernetesProvider) WatchScopeValues(ctx context.Context, route resourc
 			}
 			return err
 		}
-		defer lease.Close()
+		defer func() {
+			if err := lease.Close(); err != nil {
+				p.logger.Warnw("failed to retire scope values watch source", diag.ClassifyError(err, false).LogFields()...)
+			}
+		}()
 		syncCtx, stopSync := context.WithTimeout(ctx, scopeWatchSyncTimeout)
 		defer stopSync()
 		if !cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced) {

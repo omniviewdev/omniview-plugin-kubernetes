@@ -12,6 +12,7 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -64,7 +65,7 @@ func newScopeWatchFixture(t *testing.T, names ...string) *scopeWatchFixture {
 	require.NoError(t, err)
 	_, err = controller.StartConnection(context.Background(), scopeWatchRoute.Connection)
 	require.NoError(t, err)
-	return &scopeWatchFixture{t: t, api: api, client: client, kube: kube, provider: &kubernetesProvider{Controller: controller, connections: &kubeConnectionProvider{}}}
+	return &scopeWatchFixture{t: t, api: api, client: client, kube: kube, provider: &kubernetesProvider{Controller: controller, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}}}
 }
 
 // scopeWatch is one open watch: the signals it gave and how it ended.
@@ -243,7 +244,7 @@ func TestScopeValuesWatchEndsCancelledWhenTheConnectionStops(t *testing.T) {
 	f := newScopeWatchFixture(t, "default")
 	w := f.watch("namespace")
 	w.signal(t)
-	_, err := f.provider.Controller.StopConnection(context.Background(), scopeWatchRoute.Connection)
+	_, err := f.provider.StopConnection(context.Background(), scopeWatchRoute.Connection)
 	require.NoError(t, err)
 	require.ErrorIs(t, w.end(t), context.Canceled)
 }
