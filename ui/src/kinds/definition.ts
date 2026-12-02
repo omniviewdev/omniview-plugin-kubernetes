@@ -3,7 +3,7 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
 import type { MenuOutlet } from '../contract/page';
-import type { ConnectionSettingsV1, DetailView, PanelHostV1 } from '../contract/v1';
+import type { ConnectionSettingsV1, DetailView, PanelHostV1, RouteV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 
 import type { KindOverview, ObjectRef } from './detail/overview';
@@ -173,6 +173,9 @@ export type ObjectIdentity = readonly ['namespace', 'name'] | readonly ['name'];
 /** One command of an object's header: the id it is known by, and its verb in sentence case. */
 export type KindCommand = { readonly id: string; readonly label: string };
 
+/** An item of the overflow menu: a command, and, for one that cannot be used for the kind at all, the reason it says so with (the kit's menu item is disabled with a reason, shown as its tip). */
+export type KindMenuItem = KindCommand & { readonly disabledReason?: string | undefined };
+
 /**
  * The commands of an object's header in the one order the design allows and the mock's order for the kind (MOCK k8s-resource.js `LAYOUT`; K59): the primary one, at most two secondaries, the danger one,
  * then the items of the overflow menu. A kind's page offers them as the kit's pattern for a command that cannot be used yet (a reason, no action), except those the kind has `KindActions` for.
@@ -181,7 +184,7 @@ export type KindCommands = {
   readonly primary?: KindCommand;
   readonly secondary?: readonly KindCommand[];
   readonly danger?: KindCommand;
-  readonly menu?: readonly KindCommand[];
+  readonly menu?: readonly KindMenuItem[];
 };
 
 /** What the commands that have a backend do, by command id: what runs, or why it cannot. */
@@ -190,8 +193,23 @@ export type KindActions = Readonly<Record<string, { readonly onSelect: () => voi
 /** What a kind's hook of real commands answers: the actions, the dialog they ask in (drawn inside the Details card: the page has no place of its own for one) and the operation a failed one leaves. */
 export type KindPageActions = { readonly actions: KindActions; readonly dialog?: ReactNode; readonly operation?: PageOperation };
 
-/** What the page tells that hook: the page's id, the object's name, the window's panel, the plugin's per-connection settings where the host has them and the connection the page is read in, and the object's record only while it is the verified, current one of this page. */
-export type KindActionsInput = { readonly page: string; readonly name: string; readonly panel: PanelHostV1 | undefined; readonly settings: ConnectionSettingsV1 | undefined; readonly connection: string | undefined; readonly record: HostRecord | undefined };
+/**
+ * What the page tells that hook: the page's id, the object's name, the window's panel, the plugin's per-connection settings where the host has them and the connection the page is read in, and the object's record only while it is the
+ * verified, current one of this page; and what a command that opens something of the object needs of the page: the id the plugin is installed under, the page's route, the object's namespace (undefined for a kind that lives in none) and what
+ * the frame calls the connection (the qualifier of a tab).
+ */
+export type KindActionsInput = {
+  readonly page: string;
+  readonly name: string;
+  readonly panel: PanelHostV1 | undefined;
+  readonly settings: ConnectionSettingsV1 | undefined;
+  readonly connection: string | undefined;
+  readonly record: HostRecord | undefined;
+  readonly plugin: string;
+  readonly route: RouteV1;
+  readonly namespace: string | undefined;
+  readonly scope: string;
+};
 
 /**
  * What a kind says of its page of one object, as data (the mock's `overview(record)` and `LAYOUT`): the page's id, the route parameters that name an object, and the overview of the record of one.

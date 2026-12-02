@@ -416,12 +416,32 @@ describe('useKindDetailPage: the commands that do something', () => {
 
   it('tells the kind\'s hook where it is, the host\'s per-connection settings, and which object is current, hands the host what it answers, and contributors nothing', () => {
     const { source } = page();
-    expect(useActions).toHaveBeenLastCalledWith({ page: 'node', name: 'kind-worker', panel, settings: accessor, connection: idOf('kind-a'), record: RECORD });
+    expect(useActions).toHaveBeenLastCalledWith({
+      page: 'node',
+      name: 'kind-worker',
+      panel,
+      settings: accessor,
+      connection: idOf('kind-a'),
+      record: RECORD,
+      plugin: 'kubernetes',
+      route: { page: 'node', connection: idOf('kind-a'), params: { name: 'kind-worker' } },
+      namespace: undefined,
+      scope: 'kind-a',
+    });
     renderHook(() => useKindDetailPage(kind, { ...context(here), panel }, resolve));
     expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ settings: undefined, connection: idOf('kind-a') }));
     expect(source.view?.commands?.secondary?.[0]).toMatchObject({ id: 'shell', onSelect: run });
     expect(source.view?.operation).toBe(operation);
     expect(Object.keys(source.view ?? {}).filter((key) => /^(extension|tabOutlet|headerMenuOutlet)/.test(key))).toEqual([]);
+  });
+
+  it('tells it what a command that opens something needs of the page: the plugin the page is installed under, its route, the namespace of the object and what the frame calls the connection', () => {
+    know('kind-a', 'kind-b');
+    useKindObject.mockReturnValue(view());
+    const deployment = { ...DEPLOYMENT, detail: { ...DEPLOYMENT.detail, useActions } } as DetailedKind;
+    const route = { page: 'deployment', connection: idOf('kind-b'), params: { namespace: 'checkout', name: 'cart-api' } };
+    renderHook(() => useKindDetailPage(deployment, { plugin: 'kubernetes-qa', route, panel }, resolve));
+    expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa', route, namespace: 'checkout', scope: 'kind-b', page: 'deployment', name: 'cart-api' }));
   });
 
   it.each([

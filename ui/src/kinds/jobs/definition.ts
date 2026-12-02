@@ -1,8 +1,9 @@
+import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { ageCell, mono, none, statusCell } from '../display';
 import { spanText } from '../fields';
 
-import { jobCommands, jobOverview } from './detail';
+import { jobCommands, jobOverview, jobPodCounts } from './detail';
 import { completionsText, jobRow, jobRows, jobSearchText, type JobRow } from './row';
 
 // The Job definition, as the mock's `PRINTER.Job` has it (MOCK k8s-resource-definitions.js:769-774; ch17 K60.3): after the name, Status, Completions, Duration and Age. The wide set (Images, Owner),
@@ -112,5 +113,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
     identity: ['namespace', 'name'],
     overview: jobOverview,
     commands: jobCommands,
+    // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`).
+    useActions: (input) => workloadLogs(jobDefinition, jobPodCounts, input),
   },
 };

@@ -310,7 +310,7 @@ describe('what the definition says of its page', () => {
     expect(statefulSetDefinition.detail?.overview).toBe(statefulSetOverview);
   });
 
-  it('lays out the commands the mock lays out for a StatefulSet, every one of them offered unavailable', () => {
+  it('lays out the commands the mock lays out for a StatefulSet: Logs is the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
     expect(statefulSetDefinition.detail?.commands).toBe(statefulSetCommands);
     expect(statefulSetCommands(record(found('detail/ordered-db').object))).toEqual({
       primary: { id: 'scale', label: 'Scale' },

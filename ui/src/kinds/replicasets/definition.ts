@@ -1,7 +1,8 @@
+import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell } from '../display';
 
-import { replicaSetCommands, replicaSetOverview } from './detail';
+import { replicaSetCommands, replicaSetOverview, replicaSetPodCounts } from './detail';
 import { replicaSetRow, replicaSetRows, replicaSetSearchText, type ReplicaSetRow } from './row';
 
 // The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The mock has no
@@ -74,5 +75,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
     identity: ['namespace', 'name'],
     overview: replicaSetOverview,
     commands: replicaSetCommands,
+    // Logs reads the pods the ReplicaSet controls, through the host's Logs tool: the page's own command, which a ReplicaSet with no pod cannot press (`../../logs/workload`).
+    useActions: (input) => workloadLogs(replicaSetDefinition, replicaSetPodCounts, input),
   },
 };

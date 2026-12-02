@@ -199,13 +199,13 @@ describe('what the definition says of its page', () => {
     expect(cronJobDefinition.detail?.overview).toBe(cronJobOverview);
   });
 
-  it('lays out the commands the mock lays out for a CronJob (K59): Run now, Suspend, Delete and the menu, every one offered unavailable', () => {
+  it('lays out the commands the mock lays out for a CronJob (K59): Run now, Suspend, Delete and the menu, every one offered unavailable, Logs with the reason that a CronJob has none of its own', () => {
     expect(cronJobDefinition.detail?.commands).toBe(cronJobCommands);
     expect(cronJobCommands(record(found('more/forbid').object))).toEqual({
       primary: { id: 'run-now', label: 'Run now' },
       secondary: [{ id: 'suspend', label: 'Suspend' }],
       danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'logs', label: 'Logs' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
+      menu: [{ id: 'logs', label: 'Logs', disabledReason: 'Logs are not available for a CronJob. Open one of its Jobs.' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
     });
   });
 

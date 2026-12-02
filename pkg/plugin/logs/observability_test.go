@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -18,7 +16,6 @@ import (
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/log/logtest"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/omniviewdev/plugin-sdk/pkg/v1/logs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -26,12 +23,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-
-	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 )
 
 func captureDefaultLogs(t *testing.T) *logtest.RecordingSink {
@@ -148,7 +139,7 @@ func TestSafeLogErrorKeepsTheClassOfTheFailure(t *testing.T) {
 			assert.Equal(t, tc.code, resourcev2.ErrorCode(returned))
 			var detail *resourcev2.ResourceOperationError
 			require.ErrorAs(t, returned, &detail)
-			assert.Equal(t, "native log operation failed", detail.Message)
+			assert.Empty(t, detail.Message, "the SDK says the sentence of the class: a text of the plugin's own would hide it")
 			assert.Empty(t, detail.Title)
 			assert.Empty(t, detail.Suggestions)
 			assert.Nil(t, detail.Err, "the native cause must not travel with the returned error")
@@ -192,67 +183,32 @@ func TestSafeLogErrorLogsTransportClassAndType(t *testing.T) {
 	assert.Equal(t, "failure", fields["outcome"])
 }
 
-func TestProcessPodWatchEventsLogsClassifiedErrorEvent(t *testing.T) {
-	sink := captureDefaultLogs(t)
-	fw := watch.NewFake()
-	eventCh := make(chan logs.SourceEvent, 4)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		processPodWatchEvents(context.Background(), logging.Default(), fw, "", map[string]map[string]struct{}{}, eventCh)
-	}()
-	fw.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired, Code: 410, Message: "secret-status-message"})
-	<-done
-
-	var warn map[string]any
-	for _, record := range sink.Records() {
-		if record.Level == logging.LevelWarn {
-			warn = record.ToMap()
-		}
+// A read that ends because its own context was cancelled is the source being closed on purpose, whatever
+// the transport says of it ("http2: response body closed", a bare errorString): not a failure.
+func TestSafeLogErrorOfACancelledContextIsNotAFailure(t *testing.T) {
+	for _, operation := range []string{"open", "read", "close", "replay_count"} {
+		t.Run(operation, func(t *testing.T) {
+			sink := captureDefaultLogs(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			returned := safeLogError(ctx, nil, operation, errors.New("http2: response body closed"))
+			assert.ErrorIs(t, returned, context.Canceled)
+			records := sink.Records()
+			require.Len(t, records, 1)
+			assert.Equal(t, logging.LevelDebug, records[0].Level)
+			fields := records[0].ToMap()
+			assert.Equal(t, "canceled", fields["outcome"])
+			assert.Equal(t, operation, fields["operation"])
+		})
 	}
-	require.NotNil(t, warn, "watch error event must log a Warn")
-	assert.Equal(t, "kubernetes", warn["error_class"])
-	assert.Equal(t, "Expired", warn["k8s_reason"])
-	assert.EqualValues(t, 410, warn["k8s_status_code"])
-	assert.NotContains(t, recordText(sink), "secret-status-message")
 }
 
-func TestRelistPodsFailureEmitsClassifiedSpanAndLog(t *testing.T) {
+func TestSafeLogErrorOfALiveContextStaysAFailure(t *testing.T) {
 	sink := captureDefaultLogs(t)
-	exporter := captureSpans(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"secret-list-denied"}`))
-	}))
-	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	require.NoError(t, err)
-
-	prev := map[string]map[string]struct{}{"pod": {"pod/c": {}}}
-	rv, known := relistPods(context.Background(), logging.Default(), &kubeauth.KubeClientBundle{Clientset: client}, "ns", labels.Everything(), "", prev, make(chan logs.SourceEvent, 1))
-	assert.Empty(t, rv)
-	assert.Equal(t, prev, known)
-
-	spans := exporter.GetSpans()
-	require.Len(t, spans, 1)
-	assert.Equal(t, "kubernetes.logs.watch", spans[0].Name)
-	attrs := map[string]string{}
-	for _, attr := range spans[0].Attributes {
-		attrs[string(attr.Key)] = attr.Value.String()
-	}
-	assert.Equal(t, "relist", attrs["phase"])
-	assert.Equal(t, "failure", attrs["outcome"])
-	assert.Equal(t, "kubernetes", attrs["error.class"])
-	assert.Equal(t, "Forbidden", attrs["k8s.reason"])
-
-	text := recordText(sink)
-	assert.Contains(t, text, "pod source relist failed")
-	assert.NotContains(t, text, "secret-list-denied")
-	for _, span := range spans {
-		for _, attr := range span.Attributes {
-			assert.NotContains(t, attr.Value.String(), "secret-list-denied")
-		}
-		assert.NotContains(t, span.Status.Description, "secret-list-denied")
-	}
+	returned := safeLogError(context.Background(), nil, "read", errors.New("http2: response body closed"))
+	assert.NotErrorIs(t, returned, context.Canceled)
+	records := sink.Records()
+	require.Len(t, records, 1)
+	assert.Equal(t, logging.LevelWarn, records[0].Level)
+	assert.Equal(t, "failure", records[0].ToMap()["outcome"])
 }

@@ -1,7 +1,8 @@
+import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell } from '../display';
 
-import { daemonSetCommands, daemonSetOverview } from './detail';
+import { daemonSetCommands, daemonSetOverview, daemonSetPodCounts } from './detail';
 import { daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
 
 // The DaemonSet definition, as the mock's `PRINTER.DaemonSet` has it (MOCK k8s-resource-definitions.js:750-753; ch17 K60.3): after the name, Status, Desired, Ready, Up-to-date and Age. The wide set
@@ -99,5 +100,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     identity: ['namespace', 'name'],
     overview: daemonSetOverview,
     commands: daemonSetCommands,
+    // Logs reads the pods the DaemonSet controls, through the host's Logs tool: the page's own command, which a DaemonSet with no pod cannot press (`../../logs/workload`).
+    useActions: (input) => workloadLogs(daemonSetDefinition, daemonSetPodCounts, input),
   },
 };

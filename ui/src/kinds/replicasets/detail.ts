@@ -70,7 +70,7 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a ReplicaSet's header (K59). The detail page supplies the Delete action. */
+/** The commands of a ReplicaSet's header (K59). Logs is the page's to do (`../../logs/workload`); the menu is offered unavailable (`../detail/commands.ts`). The detail page supplies the Delete action. */
 export function replicaSetCommands(): KindCommands {
   return {
     primary: { id: 'logs', label: 'Logs' },
@@ -78,3 +78,6 @@ export function replicaSetCommands(): KindCommands {
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
   };
 }
+
+/** The counts of a ReplicaSet's status that are its pods: `status.replicas`, the pods it targets that are not terminated. An old ReplicaSet of a Deployment, scaled to zero, says none. */
+export const replicaSetPodCounts = ['replicas'] as const;
