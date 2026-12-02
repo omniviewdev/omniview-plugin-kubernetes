@@ -182,3 +182,33 @@ func TestSafeLogErrorLogsTransportClassAndType(t *testing.T) {
 	assert.Equal(t, "*errors.errorString", fields["error_type"])
 	assert.Equal(t, "failure", fields["outcome"])
 }
+
+// A read that ends because its own context was cancelled is the source being closed on purpose, whatever
+// the transport says of it ("http2: response body closed", a bare errorString): not a failure.
+func TestSafeLogErrorOfACancelledContextIsNotAFailure(t *testing.T) {
+	for _, operation := range []string{"open", "read", "close", "replay_count"} {
+		t.Run(operation, func(t *testing.T) {
+			sink := captureDefaultLogs(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			returned := safeLogError(ctx, nil, operation, errors.New("http2: response body closed"))
+			assert.ErrorIs(t, returned, context.Canceled)
+			records := sink.Records()
+			require.Len(t, records, 1)
+			assert.Equal(t, logging.LevelDebug, records[0].Level)
+			fields := records[0].ToMap()
+			assert.Equal(t, "canceled", fields["outcome"])
+			assert.Equal(t, operation, fields["operation"])
+		})
+	}
+}
+
+func TestSafeLogErrorOfALiveContextStaysAFailure(t *testing.T) {
+	sink := captureDefaultLogs(t)
+	returned := safeLogError(context.Background(), nil, "read", errors.New("http2: response body closed"))
+	assert.NotErrorIs(t, returned, context.Canceled)
+	records := sink.Records()
+	require.Len(t, records, 1)
+	assert.Equal(t, logging.LevelWarn, records[0].Level)
+	assert.Equal(t, "failure", records[0].ToMap()["outcome"])
+}
