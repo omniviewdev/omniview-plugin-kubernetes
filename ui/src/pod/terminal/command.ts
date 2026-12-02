@@ -71,6 +71,9 @@ export function usePodShell(
               params: { namespace, name: address.id, ...target },
             },
             params: target,
+            // A shell is always in one container, so its tab is named for it as a log session of one container is (`logs/target.ts`): what tells sessions apart goes last. The name rides in `title`, never in the route (`menu.ts` verifies its exact fields)
+            // or in the selectors (the host sends them to the exec backend).
+            title: `${address.id}/${target.container}`,
           })
           .catch(failedOpen);
       } catch {
