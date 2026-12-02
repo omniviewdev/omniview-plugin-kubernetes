@@ -1,6 +1,6 @@
 // Vendored from omniviewdev/omniview ui-next/plugins/contract/v1.ts (the commit in ui/vendor/HOST_COMMIT): types only. Do not edit; hack/vendor-host.sh writes it.
 import type { ComponentType, ReactNode } from 'react';
-import type { IconName, LogFeed, LogFeedSnapshot, MenuItem, MenuSource, NoticeTone, PageHeaderState, StatusRole } from '@omniviewdev/kit';
+import type { IconName, LogFeed, LogFeedSnapshot, LogFeedSourceReplay, LogFeedSourceState, MenuItem, MenuSource, NoticeTone, PageHeaderState, StatusRole } from '@omniviewdev/kit';
 import type { ExtensionRootV1, HostRecord, ResourceReference, Value } from '@omniviewdev/runtime/ui/v1';
 import type { DetailPageDefinition, DetailSource, DetailTab, ListPageDefinition, ListSource, MenuOutlet } from './page';
 import type { ShellAccent, ShellScopeFace, ShellTreeNode } from './shell';
@@ -235,30 +235,12 @@ export type { ShellAccent, ShellScopeFace } from './shell';
 // (3) Admission refuses a `subject` that is not a non-empty string, by name; a host that predates it draws every tab of the page alike, as the page was. The host says the connection by its NAME (never the key) in the tab (the qualifier of tabs that read alike), the status bar's path and the palette's tab row, from its own live list: a rename changes them with no reload and no call of the page, a saved tab shows its last name until the list has the connection, and a route
 // that names no connection of this plugin says none. The name goes to the window's tabs and to no one else: not another plugin, a contributor, the console or a log.
 //
-// The scope a person chooses (SC1) is minor, on the terms of the connection marker: the contribution gains ONE NEW optional member, `scopes` (the dimensions of the plugin's resources that a person narrows a connection by, in the plugin's words), `ContextV1` ONE that the HOST fills in, `scope` (what is chosen
-// in the connection the page is read in: the one its route names, else the plugin's only connection), and a FACE of the scope lane TWO, `dimension` (the face is the control of that dimension: the host writes its text and gives it a picker) and `cue`. (1) Nothing that exists is removed, renamed or given another meaning: a face with no `dimension` is drawn as the plugin says
-// it. (2) Every bundle written before it is admitted and drawn as before. (3) A host that predates it draws the face's own `text` and fills in no `scope`: a plugin that reads an absent `scope` as every value is what it was. The host holds the choice for a connection, in every tab of the window, and reads the
-// values of a dimension from the plugin's backend itself (the SDK's scope values), so a plugin draws no picker and keeps no choice. The host never tells an empty `oneOf`: nothing chosen is `any`.
-//
-// The target menus of a header command (action-target-menus) are minor, on the terms of the subject of a page: the commands of a page's header (`ListPageDefinition.commands`, `DetailView.commands`, the kit's `PageHeaderCommands`) gain ONE NEW optional member of a command, `menu`, and an entry of their overflow menu a second form, `items`.
-// A command that acts on one of several targets (a feed or a console of one of several workers) gives them as `menu`, the kit Menu's items: groups under a label, a glyph, a state text as `metadata` and, for a target that cannot be used, `disabled` as the reason (its tip, read as its description). Its button is then a menu button, a chevron after its label, and a
-// press opens the targets where it called `onSelect`; the target that is chosen runs its own `onSelect`, which the host guards as it guards a command's (a throw or a rejection is the plugin's failure notice, with a way to ask for the same target again). A command with a `disabledReason` keeps its chevron and opens nothing. An overflow entry with `items` and no `onSelect`
-// opens a submenu of them, and a secondary command beyond the two that are drawn, if it has a `menu`, goes into the overflow menu as such an entry. (1) Nothing that exists is removed, renamed or given another meaning: a command with no `menu`, or an empty one, is the button it was, an entry with an `onSelect` is the entry it was, and `onSelect` stays required of a command
-// (it is what a command with no targets does). (2) Every bundle written before it is admitted and drawn as before: the host reads no header command at admission (a hook answers its commands anew on every render), and the kit's `PageHeader.test.tsx` and `pageFailures.test.ts` keep commands with no target. (3) Rule (3) cannot be kept by the letter for new members, as for `keywords`: admission never refused
-// a member it does not know, so a host that predates them admits a bundle that uses them. It draws a command that has a `menu` as the plain button that calls its `onSelect` (a plugin gives such a command the `onSelect` that is right when no target is chosen, or one that does nothing), and an entry with `items` as an entry that has nothing to run, so that choosing it is an error
-// (the failure notice, where the host guards the page's commands) and never another action. The host that ships them opens a menu of targets through the window's `MenuHost`, as the overflow menu is opened, and dismisses it when what it draws changes (a target's label, glyph, state text or availability, or one more or fewer).
-//
-// The title of a resource shell's tab (action-target-menus) is minor, on the terms of the target menus: `ResourceShellRequestV1` gains ONE NEW optional member, `title`, what the session's tab is called. A resource that a shell opens in one place of several (a worker of one item) is named by its owner for that place, in the form a log
-// session of one place has (`orders-api/app`), where the host's own name for the tab, the resource's id, made two such shells one name told apart only as twins (`orders-api`, `orders-api (2)`). (1) Nothing that exists is removed, renamed or given another meaning: a request with no `title` is named by the resource's id as it was, and the title is no
-// selector, no part of the locator a session's menu is checked against and not told to the producer. (2) Every bundle written before it is admitted and drawn as before: admission reads no shell request (a plugin makes one when a person asks for a shell), and a bundle that never gives a `title` opens the tab it did. (3) Rule (3) turns round here, as
-// for `ctx.panel`: a host that predates the member reads a request of three members and refuses one that has a fourth (`This resource shell is unavailable.`), so a bundle that gives a `title` opens no shell there and never one that is named otherwise than it asked; the handle has no member to test for, so a plugin gives `title` to the host it was built
-// for. The host that ships it gives the text the bounds the panel gives every title (its text gate, 200 characters), takes an empty or blank one as none, refuses one that is not text before anything starts, numbers two sessions of one name as twins as it always did, and keeps the name the person saw in the saved panel, so a restored window shows the same tab.
-//
-// What a plugin's own pages read and write of each connection's settings (LH5) is minor, on the terms of the open verbs (LH1): `ContextV1` gains ONE NEW optional member that the HOST fills in, `settings`, with ONE member, `connection` (`ConnectionSettingsV1`: `read`, `write`, `resetAll` and `subscribe`), and a custom page's `settings` holds it beside `open`. (1) Nothing that exists is removed, renamed or given another meaning. (2) Every bundle written before it is admitted and drawn as before. (3) Rule (3) cannot be kept by the letter, as for `openPage`: a host that predates it leaves `settings.connection` absent, which a page that draws a connection's settings tests for.
-// It is the OWNER's: a detail page and a custom page have it, and a contributor, a list page, an overview and a sidebar never do (decision A29). The host binds it to the plugin whose page it is, so a page names a connection of its own plugin and of no other (a key that is not one of its connections in this window is answered `failed`). A refusal is an answer and never a rejection: `invalid` has the plugin's own words for each setting it refused (at most 16, each cut to 256 characters) and changes nothing; `corrupt` is stored values the host cannot read, which only `resetAll` clears, and it empties EVERY connection's values of the plugin, which a page says where it asks. `write` with `clearAll: true` clears every value ONE connection holds, those the plugin no longer uses too, which `clear` cannot name.
-// A plugin that ran in this session and has stopped answers from the host's store with `running: false`, and one that has not run in it is `notRunning`; a `value` is in effect only while `running` and `inSync`. An integer or a float is its DIGITS, a string (`'9007199254740993'`), because a page's JSON.parse rounds it. `subscribe` takes no key, for the events are the plugin's: it calls its listener in every window after a change of the plugin's settings, of either level, when the plugin starts, stops or falls out of or into step with its stored values, and when the window's connection to the host's events comes back (a change may have gone by while it was down), and tells nothing of what changed; a listener that throws does not stop the others. What it reads is the person's own and goes nowhere else: not to another plugin, a contributor's facts, the console or a log.
-//
-// Confirmed resource deletion adds optional members only. An older host leaves `context.deleteResources` absent and ignores list and detail answers about deletion. The host binds the action to the owner's current page and connection, asks before sending any mutation, and reports each outcome. Acceptance does not mean the resource disappeared.
+// The log feed of a set of sources (LOGS-MS S4b) is minor, on the terms of the panel handle: what a plugin hands over to `ctx.panel.logs.open` says more, and every member it says it with is NEW and optional. `LogFeedSourceV1` gains `label`, `state`, `message`, `replay`, `selected`, `pinned`, `waitingReason` and `code`;
+// `LogFeedSnapshotV1` gains `dimensions`, `summary`, `options`, `stalled` and `endMessage`; `LogFeedV1` gains `sources`, the calls that page the feed's catalog and change which of its sources stream (`list`, `facetValues`, `select`); and `LogTargetV1.open` takes an optional argument, the options the host reopens
+// the target with (`selection`, `limit`, `since`, `previous`). (1) Nothing that exists is removed, renamed or given another meaning: a feed written before them (a `LogStream`, a feed over lines a plugin made itself) is still a `LogFeedV1`, and a target whose `open` takes no parameter is still a `LogTargetV1` (`contract/logFeedSources.test.ts`
+// proves both with the compiler, beside the proof that `openLogSession`'s session is the widened feed as it is). (2) Every bundle written before them is drawn as before: a feed that lists no source and says no summary has no strip, and one that lists several and has no `sources` has the view-only filter, where the reader hides sources in
+// the log and the plugin is asked for nothing. (3) Rule (3) turns round, as for `ctx.panel`: the members are in no artifact, a host that predates them never reads them, and a plugin that uses them has a feed that such a host draws as the feed it always drew (the lines, and the sources it lists). The host reads every word of them as the plugin
+// wrote it and invents none: it has no vocabulary of what a source is.
 //
 // Everything a plugin may use at run time is the shared list (`../loader/specifiers.ts`): React, the kit and, with the curated runtime entry, the
 // data hooks. A contribution is plain data and functions; it never reaches into the shell's DOM and never imports the host.
@@ -299,34 +281,6 @@ export type SidebarNodeV1 = Omit<ShellTreeNode, 'children'> & {
   readonly children?: readonly SidebarNodeV1[];
 };
 
-/** What is chosen of one dimension (SC1): every value, or exactly these (at least one). A value is the plugin backend's own and may no longer exist: a read of it finds nothing. */
-export type ScopeSelectionV1 =
-  | { readonly dimension: string; readonly match: 'any' }
-  | { readonly dimension: string; readonly match: 'oneOf'; readonly values: readonly string[] };
-
-/**
- * A dimension a person narrows a connection by (SC1): a query dimension of the plugin's resource types whose values the plugin's backend lists. The words are the plugin's; the host draws the control and keeps the choice.
- */
-export type ScopeDimensionV1 = {
-  /** The dimension's name, as the plugin's resource types declare it. */
-  readonly dimension: string;
-  /** What the control is, read before its value and the picker's title ("Zones"). */
-  readonly label: string;
-  readonly icon: IconName;
-  readonly words: {
-    /** Every value ("All zones"). */
-    readonly all: string;
-    /** What several are called after their number ("zones": "3 zones"). */
-    readonly other: string;
-    /** What the picker's empty field says ("Search zones"). */
-    readonly search: string;
-    /** What the picker says when there is none ("No zones"). */
-    readonly empty: string;
-  };
-  /** `one`: one value or every value. Absent or `many`: several. */
-  readonly select?: 'many' | 'one' | undefined;
-};
-
 /**
  * Where the host asks a contribution to show itself. `connection` is the scope the user chose; it is absent until one is chosen. `params` are the route's other parameters, strings (`connection` is not repeated in them): empty for a list page's and an overview page's own hooks, the object's identity for a detail
  * page, a custom page's own parameters (`CustomPageContextV1.setParams` changes them), and, for the sidebar's hook (KL7), those of the route it is called for, whatever its page.
@@ -338,28 +292,12 @@ export type RouteV1 = {
   readonly params: Readonly<Record<string, string>>;
 };
 
-/** One observed resource to name in a deletion confirmation. Its label is never used to resolve the mutation target. */
-export type ResourceDeleteTargetV1 = {
-  readonly reference: ResourceReference;
-  readonly name: string;
-  readonly kind: string;
-  /** A human-readable qualifier when the name is not unique within the connection. */
-  readonly scope?: string | undefined;
-  readonly expectedRevision?: string | undefined;
-};
-
 /** What the host tells a contribution's hooks: which plugin it is (the id it is installed under), the route it is shown for and, on a host that has it, what the plugin may ask of the window's bottom panel. */
 export type ContextV1 = {
   readonly plugin: string;
   readonly route: RouteV1;
   /** What the plugin asks of the bottom panel (P1b-3a). Absent on a host that predates it: a plugin that needs it tests for it. A hook and a command's callback both close over the context, so both reach it. */
   readonly panel?: PanelHostV1 | undefined;
-  /** What a detail or custom page asks of the settings of its own plugin (LH5): `connection`, the values each connection holds of the settings the plugin lets them override. Absent on a host that predates it, and on any other page. */
-  readonly settings?: { readonly connection?: ConnectionSettingsV1 | undefined } | undefined;
-  /** What the person chose in the connection the page is read in (SC1): the one its route names, else the plugin's only connection. One entry for each dimension of `ContributionV1.scopes`; the shape is a query scope's, so it is handed to a read as it is. Absent: a host that predates it, or a page that is read in no connection (its route names none and the plugin has not exactly one); read it as every value. */
-  readonly scope?: readonly ScopeSelectionV1[] | undefined;
-  /** From an action on a ready list or detail page only. Opens the host confirmation for exact, observed targets; never supplies a plugin or connection. Absent when the host cannot offer it. */
-  readonly deleteResources?: ((targets: readonly ResourceDeleteTargetV1[]) => void) | undefined;
 };
 
 /**
@@ -383,8 +321,6 @@ export type ListPageViewV1<TRow> = {
    * them alone when the page has no item of its own. The page's scope key is its own page's. Absent: the header's menu is the page's own.
    */
   readonly headerMenuOutlet?: MenuOutlet | undefined;
-  /** Opt in to the host's row and selection Delete actions. Return the row's exact current target, or `undefined` when it cannot be deleted. */
-  readonly deleteTarget?: ((row: TRow) => ResourceDeleteTargetV1 | undefined) | undefined;
 };
 
 /**
@@ -406,8 +342,6 @@ export type DetailPageViewV1 = {
   /** At most two faces (ch16 S10). Absent or empty: no lane. The tab's title, the status bar's path and the tab's glyph are not here: they come from the route and the definition (`ui-next/page/detailIdentity.ts`). */
   readonly scope?: readonly ShellScopeFace[] | undefined;
   readonly source: DetailSource;
-  /** The reference of the displayed record, including while it refreshes. The host uses it to distinguish a pending deletion from a replacement at the same route. */
-  readonly resourceReference?: ResourceReference | undefined;
 };
 
 /**
@@ -548,27 +482,6 @@ export type ConnectionsHostV1 = {
   readonly rename?: ((key: string, name: string) => Promise<ConnectionVerbResultV1>) | undefined;
   /** Asks the plugin's backend to load its connections again (it may find new ones and lose others) and reads the host's list; calls that overlap share one. It used to read only what the host already holds (KL4), so call it from a person's action, not from an effect. It never rejects: a load that failed is `failed: true` in the view. */
   readonly refresh: () => Promise<void>;
-};
-
-/** The value of a setting a connection holds (LH5): text, true or false, or the chosen values of a multiselect, in which a number is a JSON number, exact only to 2^53; an integer or a float setting's value is its DIGITS, a string, so that no page rounds it. */
-export type ConnectionSettingValueV1 = string | boolean | ReadonlyArray<string | number>;
-
-/** A setting of this plugin that each connection may hold its own value of (LH5): `inherited` is what a connection without one uses, `value` its own. `type` is the SDK's (`text`, `integer`, `float`, `toggle`, `select`, `multiselect`, `color`, `datetime`). */
-export type ConnectionSettingV1 = { readonly id: string; readonly label: string; readonly type: string; readonly inherited: ConnectionSettingValueV1; readonly value?: ConnectionSettingValueV1 | undefined };
-
-/** What a read or a write of one connection's settings came to (LH5). `withheld` counts the stored values, of any connection, that the plugin's version does not use: kept until cleared or edited. */
-export type ConnectionSettingsResultV1 =
-  | { readonly ok: true; readonly settings: readonly ConnectionSettingV1[]; readonly running: boolean; readonly inSync: boolean; readonly withheld: number }
-  | { readonly ok: false; readonly reason: 'invalid' | 'notRunning' | 'unsupported' | 'corrupt' | 'failed'; readonly fields?: Readonly<Partial<Record<string, string>>> | undefined };
-
-export type ConnectionSettingsResetV1 = { readonly ok: true } | { readonly ok: false; readonly reason: 'invalid' | 'notRunning' | 'unsupported' | 'corrupt' | 'failed' };
-
-/** The settings of each connection of this plugin (LH5), for a person's action or a read; `key` is `ConnectionV1.key`. `write` sets the values of `set` and clears the settings of `clear`, or with `clearAll` clears everything the connection holds and does nothing else. `resetAll` empties EVERY connection's values of the plugin and never refuses as `invalid`. `subscribe` takes no key: its listener is called after any change of the plugin's connection settings. */
-export type ConnectionSettingsV1 = {
-  readonly read: (key: string) => Promise<ConnectionSettingsResultV1>;
-  readonly write: (key: string, change: { readonly set?: Readonly<Record<string, ConnectionSettingValueV1>> | undefined; readonly clear?: readonly string[] | undefined; readonly clearAll?: boolean | undefined }) => Promise<ConnectionSettingsResultV1>;
-  readonly resetAll: () => Promise<ConnectionSettingsResetV1>;
-  readonly subscribe: (listener: () => void) => () => void;
 };
 
 /**
@@ -879,12 +792,6 @@ export type ResourceShellRequestV1 = {
   readonly route: Pick<RouteV1, 'page' | 'params'>;
   /** Producer-specific selectors (for example, a selected child). Each must agree with the original route parameters. */
   readonly params?: Readonly<Record<string, string>>;
-  /**
-   * What the session's tab is called. Name the place the shell is in, in the form a log session of one place has (`orders-api/app`): the tab cuts a long name with a head that gives way and a tail that stays whole, so what tells sessions apart goes last, and two sessions of one name are told apart as twins (`orders-api/app`, `orders-api/app (2)`).
-   * Text: the host's text gate cleans it (one line, escapes and control and format characters out, white space one space) and cuts it at 200 characters, what the panel keeps of a title, with the gate's ellipsis. Absent, or nothing once cleaned, the tab is named by the resource's id, as it was before the member. Anything that is not text refuses the request.
-   * The name is the tab's and no more: it is no selector, no part of the locator a session's menu is checked against, and it is not told to the producer.
-   */
-  readonly title?: string | undefined;
 };
 
 /** What a plugin brings to the bottom panel. At most two tools of its own (ch16 S114); the sessions it opens in a tool of the host, by the host tool's id. */
@@ -897,25 +804,225 @@ export type PanelV1 = {
   }) | undefined;
 };
 
-/** A source a feed has heard of, as far as the card names it: its id (what a line's `source` says; `orders-api/app`) and the labels the backend gave it. */
+/**
+ * A source a feed lists, as far as the host draws it: its id (what a line's `source` says; `orders-api/app`), the labels the backend gave it (its values of the feed's dimensions), what it is doing and the words behind it, and
+ * whether the selection takes it. Every member but the id is optional: a feed that says no more than the id and the labels (`openLogStream`'s, which lists the sources it has heard of) is still a feed.
+ */
 export type LogFeedSourceV1 = {
   readonly id: string;
+  /** The values of the source for the dimensions of its feed, by the dimension's key. */
   readonly labels?: Readonly<Record<string, string>> | undefined;
+  /** The full name of the source: its tooltip, its copy and its export. The id when the feed gives none. */
+  readonly label?: string | undefined;
+  /** What the source is doing now. Absent: the feed does not say, and the host takes a listed source to be followed. */
+  readonly state?: LogFeedSourceState | undefined;
+  /** The feed's last word about the source: why it waits, the attempt to reconnect, how it failed. */
+  readonly message?: string | undefined;
+  /** Where the source stands in the replay of the lines it already held when its stream opened. */
+  readonly replay?: LogFeedSourceReplay | undefined;
+  /** The selection takes the source: it streams, or waits for a slot. Absent: the feed does not say. */
+  readonly selected?: boolean | undefined;
+  /** The selection names the source: it stays selected whatever the rules say. */
+  readonly pinned?: boolean | undefined;
+  /** Why a waiting source waits (`limit`: the session's limit on the sources that stream at once). A reason the host does not know says nothing. */
+  readonly waitingReason?: string | undefined;
+  /** The class of the failure of a failed source (`FORBIDDEN`, `NOT_FOUND`, ...). */
+  readonly code?: string | undefined;
 };
 
-/** The status of a feed: the kit's, and the sources it lists when it can (`openLogStream`'s snapshot does; a feed that lists none says nothing of them). The same object until something in it changes. */
-export type LogFeedSnapshotV1 = LogFeedSnapshot & {
-  readonly sources?: readonly LogFeedSourceV1[] | undefined;
+/** A key the sources of a feed vary by, in the order that matters: the first that varies gives each value a hue, and the values of the keys that vary are what the log's Source column says. */
+export type LogFeedDimensionV1 = {
+  readonly key: string;
+  /** What a person calls it: a facet of the picker. */
+  readonly label: string;
+};
+
+/** The counts of a session, as the feed says them. A count it does not know is left out, never 0. */
+export type LogFeedSummaryV1 = {
+  /** How many sources the catalog holds. */
+  readonly total?: number | undefined;
+  /** How many of them are selected. */
+  readonly selected?: number | undefined;
+  /** How many hold a slot. */
+  readonly streaming: number;
+  readonly waiting?: number | undefined;
+  readonly pending?: number | undefined;
+  readonly failed?: number | undefined;
+  /** The class of the failure that holds promotions back, or of the latest failed source; empty or absent when there is none. */
+  readonly failureClass?: string | undefined;
+  /** How many sources may stream at once now, and the most the feed allows. */
+  readonly limit: number;
+  readonly ceiling: number;
+  /** Counts the changes of the selection, the limit and the catalog; a change of the state of a source does not count. A page of the catalog and the answer to a selection are told apart from a later one by it. */
+  readonly revision: number;
+  /** The feed has stopped following its catalog: the list is no longer live, and the sources that stream keep streaming. */
+  readonly catalogStopped?: boolean | undefined;
+};
+
+/** Which of the options a session may be opened with the feed's resource supports, each with the word a view shows for it. A view offers an option only when it is here. */
+export type LogFeedOptionsV1 = {
+  readonly since?: { readonly label: string } | undefined;
+  readonly previous?: { readonly label: string } | undefined;
+  readonly tail?: { readonly label: string } | undefined;
+};
+
+/** Why nothing streams while the session stays open: every selected source failed, and none waits for a slot or is not openable yet, so nothing starts by itself. */
+export type LogFeedStalledV1 = {
+  /** The class of the failure that holds promotions back, or else of the first source that failed. */
+  readonly failureClass?: string | undefined;
+  /** How many selected sources failed. */
+  readonly failed: number;
+  /** One sentence to show: the words of the first source that failed. */
+  readonly message: string;
 };
 
 /**
- * What a plugin hands the host to read a log session from: the kit's `LogFeed` and a `close`. `openLogStream(...)` from `@omniviewdev/runtime/ui/v1` returns one as it is (a type test proves it:
- * `logFeed.test.ts`), so for a real plugin there is nothing to adapt. The host reads it with the kit's log view, a frame at a time, and calls `close` when the session's tab closes or its plugin
+ * The status of a feed: the kit's, the sources it lists when it can (`openLogStream`'s snapshot does; a feed that lists none says nothing of them), and, for a feed of a SET of sources, the keys they vary by, the counts
+ * (`summary`), what the resource supports (`options`), why nothing streams (`stalled`) and how the session ended (`endMessage`). The host says them as they are: it has no word of what the sources are. The same object until
+ * something in it changes.
+ */
+export type LogFeedSnapshotV1 = LogFeedSnapshot & {
+  readonly sources?: readonly LogFeedSourceV1[] | undefined;
+  readonly dimensions?: readonly LogFeedDimensionV1[] | undefined;
+  readonly summary?: LogFeedSummaryV1 | undefined;
+  readonly options?: LogFeedOptionsV1 | undefined;
+  readonly stalled?: LogFeedStalledV1 | undefined;
+  /** The words the end of the session carried, whatever its cause. Absent while it runs and when the end carried none. */
+  readonly endMessage?: string | undefined;
+};
+
+/** A narrowing by one dimension: the sources whose value for `key` is one of `values`, or, with `not`, is none of them. A source with no value for the key fails a positive filter and passes a negated one. */
+export type LogSourceFilterV1 = {
+  readonly key: string;
+  readonly values: readonly string[];
+  readonly not?: boolean | undefined;
+};
+
+/** What a search says, kept as a rule: a source matches it when it satisfies every part that is set. */
+export type LogSourceRuleV1 = {
+  /** Only the sources inside the feed's default rule. */
+  readonly defaultsOnly?: boolean | undefined;
+  /** A case-insensitive substring of the source's label, id or one of its values of a dimension. */
+  readonly text?: string | undefined;
+  readonly where?: readonly LogSourceFilterV1[] | undefined;
+};
+
+/**
+ * Which sources of a session stream: the sources any rule matches, and the ones named in `include` (pinned), and never the ones in `exclude`. A selection with no rule is fixed: sources that join the catalog later are not
+ * selected. The default selection is one rule, the default sources: `{ rules: [{ defaultsOnly: true }], include: [], exclude: [] }`, which a feed starts with unless it is opened with another.
+ */
+export type LogSourceSelectionV1 = {
+  readonly rules: readonly LogSourceRuleV1[];
+  readonly include: readonly string[];
+  readonly exclude: readonly string[];
+};
+
+/** What a page of the catalog is asked for: the sources that match the text, every filter and one of the states. */
+export type LogSourceQueryV1 = {
+  readonly text?: string | undefined;
+  readonly where?: readonly LogSourceFilterV1[] | undefined;
+  /** The states a source may be in; none: every state but `removed`. */
+  readonly states?: readonly LogFeedSourceState[] | undefined;
+  /** How many sources a page holds, from 1 to 200. */
+  readonly limit?: number | undefined;
+};
+
+/** A source of the catalog, as a page lists it. */
+export type LogSourceRowV1 = {
+  readonly id: string;
+  readonly label: string;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly state: LogFeedSourceState;
+  readonly message?: string | undefined;
+  readonly code?: string | undefined;
+  readonly waitingReason?: string | undefined;
+  readonly selected: boolean;
+  readonly pinned: boolean;
+  /** What kind of source it is, as the feed names it. */
+  readonly kind: string;
+  /** The source is inside the feed's default rule: a rule that selects the defaults covers it. */
+  readonly default: boolean;
+};
+
+/** A value of a dimension, with how many sources have it when the feed knows. */
+export type LogFacetValueV1 = {
+  readonly value: string;
+  readonly count?: number | undefined;
+};
+
+/** The values of one dimension among the sources that match every filter but its own: at most twenty, the most frequent first. */
+export type LogFacetV1 = {
+  readonly key: string;
+  readonly values: readonly LogFacetValueV1[];
+  /** The dimension has more values than listed: `facetValues` pages through all of them. */
+  readonly more: boolean;
+};
+
+/** A page of the catalog, in label order and then id. */
+export type LogSourcePageV1 = {
+  readonly sources: readonly LogSourceRowV1[];
+  /** The cursor of the next page, to give back with the same query; absent on the last. */
+  readonly next: string | undefined;
+  /** The revision of the catalog the page was read at. */
+  readonly revision: number;
+  /** How many sources the catalog holds, and how many match the query; absent when the feed does not know. They come with the first page. */
+  readonly total?: number | undefined;
+  readonly matching?: number | undefined;
+  /** The values of each dimension, with counts. They come with the first page. */
+  readonly facets?: readonly LogFacetV1[] | undefined;
+};
+
+/** A page of the values of one dimension, in value order. */
+export type LogFacetValuePageV1 = {
+  readonly values: readonly LogFacetValueV1[];
+  /** The cursor of the next page; absent on the last. */
+  readonly next: string | undefined;
+};
+
+/** What a new selection did: the revision it produced (a summary with this revision or a later one reflects it) and the limit after the feed clamped it. */
+export type LogSelectionResultV1 = {
+  readonly revision: number;
+  readonly limit: number;
+};
+
+/**
+ * The calls that page the catalog of a session and change its selection: what the host's picker asks, and what its chips and its Apply tell. `openLogSession(...)`'s `sources` is this as it is. A call that takes a signal is
+ * cancelled when the signal aborts, and rejects with its reason.
+ */
+export type LogFeedSourcesV1 = {
+  /** One page of the catalog: the sources that match the query, from the cursor the previous page gave (undefined for the first). */
+  readonly list: (query: LogSourceQueryV1, cursor: string | undefined, signal?: AbortSignal) => Promise<LogSourcePageV1>;
+  /** One page of the values of a dimension that hold `text`, from a cursor (undefined for the first). */
+  readonly facetValues: (key: string, text: string, cursor: string | undefined, signal?: AbortSignal) => Promise<LogFacetValuePageV1>;
+  /** Replaces the selection, and the limit unless it is left out. It answers the revision it produced and never waits for output; it rejects when the feed refuses, and the host puts the sources back as they were. */
+  readonly select: (selection: LogSourceSelectionV1, limit?: number) => Promise<LogSelectionResultV1>;
+};
+
+/**
+ * What a plugin hands the host to read a log session from: the kit's `LogFeed` and a `close`. `openLogStream(...)` and `openLogSession(...)` from `@omniviewdev/runtime/ui/v1` return one as it is (a type test proves it for each:
+ * `logFeed.test.ts`, `logFeedSession.test.ts`, `logFeedSources.test.ts`), so for a real plugin there is nothing to adapt. The host reads it with the kit's log view, a frame at a time, and calls `close` when the session's tab closes or its plugin
  * unloads: `close` releases every listener and what the feed holds in the backend. A `close` that rejects is logged; the feed is closed either way.
+ *
+ * A feed of a SET of sources lists them with their states (`getSnapshot().sources`), says its counts (`summary`) and has `sources`, the calls that page the catalog and change which sources stream: the host then draws a strip of
+ * sources with a picker over the catalog. A feed with no `sources` and several sources listed has the view-only filter: the reader hides sources in the log, and the feed is asked for nothing.
  */
 export type LogFeedV1 = Pick<LogFeed, 'subscribe' | 'read' | 'stats' | 'pause' | 'resume'> & {
   readonly getSnapshot: () => LogFeedSnapshotV1;
   readonly close: () => Promise<void> | void;
+  readonly sources?: LogFeedSourcesV1 | undefined;
+};
+
+/**
+ * What the host opens a target with when it opens it again (the reader changed Since or Previous): the selection and the limit the session had, which the host keeps, and the options of the resource. A target that is opened for the
+ * first time is opened with none of them, and starts with the default selection.
+ */
+export type LogOpenOptionsV1 = {
+  readonly selection?: LogSourceSelectionV1 | undefined;
+  readonly limit?: number | undefined;
+  /** Start from this time. */
+  readonly since?: Date | undefined;
+  /** Read the previous instance of each source. */
+  readonly previous?: boolean | undefined;
 };
 
 /**
@@ -932,8 +1039,11 @@ export type LogTargetV1 = {
   readonly scope?: string | undefined;
   /** The resource the lines belong to: its whole display text ("Item orders-api"), the word of the card's button ("Item" makes "Open Item") and its page, a link in the card that opens through the tab model. */
   readonly resource?: { readonly label: string; readonly kind?: string | undefined; readonly icon?: IconName | undefined; readonly route?: RouteV1 | undefined } | undefined;
-  /** Starts the stream, once, when the host opens the session. A throw opens no session and is logged. For a real plugin: `() => openLogStream({ ... })`. */
-  readonly open: () => LogFeedV1;
+  /**
+   * Starts the stream, once, when the host opens the session, and again when it reopens the target (with the options it reopens it with). A throw opens no session and is logged. For a real plugin:
+   * `(options) => openLogSession({ ..., selection: options?.selection, limit: options?.limit, sinceTime: options?.since, previous: options?.previous })`; a function that takes no parameter is as good, and opens the same session every time.
+   */
+  readonly open: (options?: LogOpenOptionsV1) => LogFeedV1;
 };
 
 /** A session the host opened for a plugin. */
@@ -1228,6 +1338,4 @@ export type ContributionV1 = {
   readonly panel?: PanelV1 | undefined;
   /** What the plugin brings to the command palette: providers of results and the commands their rows may name. Absent: nothing. */
   readonly palette?: PaletteV1 | undefined;
-  /** The dimensions a person narrows a connection by (SC1), at most two, in the order their faces are offered. Absent: none. */
-  readonly scopes?: readonly ScopeDimensionV1[] | undefined;
 };
