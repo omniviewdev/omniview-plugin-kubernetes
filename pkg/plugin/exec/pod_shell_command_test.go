@@ -81,9 +81,9 @@ func TestPodShellCommandStartsTheBestShellOfTheContainer(t *testing.T) {
 	}
 }
 
-// The runtime of a container that has no programs at all (pause, distroless) refuses to start the first program of the command, and says which one. Both the runtime of kind (containerd and runc) and CRI-O
-// with crun say so in words that the existing classification knows: a person reads that no shell was found, and which program the plugin looked for, never the script that chooses between shells or a shell
-// that the plugin did not look for.
+// The runtime of a container that has no programs at all (pause, distroless) refuses to start the first program of the command, and says which one. The runtime of kind (containerd and runc) says so in
+// words that the existing classification knows, for a program looked up on the PATH as for one named by its path: a person reads that no shell was found, and which program the plugin looked for, never
+// the script that chooses between shells or a shell that the plugin did not look for. Both texts are as kubectl printed them for the runtime of kind, with the ID of the exec replaced.
 func TestClassifyExecErrorNamesTheShellOfAPodShellThatIsMissing(t *testing.T) {
 	command := podExecHandler(nil).DefaultCommand
 	for _, runtimeError := range []struct {
@@ -93,12 +93,12 @@ func TestClassifyExecErrorNamesTheShellOfAPodShellThatIsMissing(t *testing.T) {
 	}{
 		{
 			"containerd and runc: not on the PATH",
-			`Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "secret-exec-id": OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH`,
+			`Internal error occurred: Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "secret-exec-id": OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH`,
 			`The executable "sh" is not available in this container's PATH.`,
 		},
 		{
-			"CRI-O and crun: no such file",
-			"OCI runtime exec failed: exec failed: crun: executable file `sh` not found in $PATH: No such file or directory: OCI runtime attempted to invoke a command that was not found /var/lib/secret-runtime/exec",
+			"containerd and runc: a program named by its path",
+			`Internal error occurred: Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "secret-exec-id": OCI runtime exec failed: exec failed: unable to start container process: exec: "/bin/sh": stat /bin/sh: no such file or directory`,
 			`The shell "sh" was not found in this container. It may be a distroless or minimal image.`,
 		},
 	} {
