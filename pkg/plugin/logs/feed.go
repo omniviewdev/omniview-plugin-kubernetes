@@ -63,6 +63,9 @@ type feed struct {
 	// decode turns an event of the watch into what it does to the catalog and the resource version of
 	// the object, and reports false for an object that is not of the feed's kind.
 	decode func(watch.Event) (apply applyFunc, version string, ok bool)
+	// denied is what the catalog does without the feed when the API server refuses it (403): the feed
+	// is given up, for good, and the catalog is told. A feed with none is needed.
+	denied applyFunc
 }
 
 // listing is what a list of a feed found: the resource version to watch from, how many objects
@@ -105,7 +108,8 @@ func podFeed(client kubernetes.Interface, namespace string, opts metav1.ListOpti
 // replicaSetFeed follows the ReplicaSets that opts select, which are the ones a Deployment may control.
 func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.ListOptions) *feed {
 	return &feed{
-		name: "replicasets",
+		name:   "replicasets",
+		denied: func(c *catalog) []logsv2.SourceEvent { return c.replicaSetsDenied() },
 		list: func(ctx context.Context) (listing, error) {
 			sets, err := client.AppsV1().ReplicaSets(namespace).List(ctx, opts)
 			if err != nil {
@@ -195,11 +199,15 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 		}
 	}
 	relist := version == ""
-	quick := 0 // how many watches in a row ended with nothing, soon after they started
+	quick := 0       // how many watches in a row ended with nothing, soon after they started
+	refused := false // the API server refused a watch, which is said once
 	for ctx.Err() == nil {
 		if relist {
 			l, err := e.relist(ctx, f, namespace)
 			if err != nil {
+				if e.leave(ctx, f, namespace, err, changes) {
+					return
+				}
 				if !backOff() {
 					return
 				}
@@ -227,9 +235,21 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 				return
 			}
 			diag.LogsWatchRestart("watch_create_failed")
-			e.log.Warnw(ctx, "log source watch creation failed",
-				append([]any{"feed", f.name, "resource_namespace", namespace, "backoff_ms", backoff.Milliseconds(), "attempt", attempts},
-					diag.ClassifyError(err, false).LogFields()...)...)
+			if e.leave(ctx, f, namespace, err, changes) {
+				return
+			}
+			fields := []any{"feed", f.name, "resource_namespace", namespace, "backoff_ms", backoff.Milliseconds(), "attempt", attempts}
+			switch {
+			case apierrors.IsForbidden(err) && !refused:
+				// The role may list the pods and not watch them: they are listed again after each backoff.
+				refused = true
+				e.log.Warnw(ctx, "log source watch denied; the catalog is listed again after each backoff",
+					append(fields, diag.ClassifyError(err, false).LogFields()...)...)
+			case apierrors.IsForbidden(err):
+				e.log.Debugw(ctx, "log source watch denied again", fields...)
+			default:
+				e.log.Warnw(ctx, "log source watch creation failed", append(fields, diag.ClassifyError(err, false).LogFields()...)...)
+			}
 			if !backOff() {
 				return
 			}
@@ -299,13 +319,30 @@ func (e *engine) relist(ctx context.Context, f *feed, namespace string) (listing
 	}
 	class := diag.EndSpan(span, err, false)
 	if err != nil {
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && (f.denied == nil || !apierrors.IsForbidden(err)) {
 			e.log.Warnw(ctx, "log source relist failed", append([]any{"feed", f.name, "resource_namespace", namespace}, class.LogFields()...)...)
 		}
 		return listing{}, err
 	}
 	e.log.Debugw(ctx, "log source relist completed", "feed", f.name, "resource_namespace", namespace, "items", l.items)
 	return l, nil
+}
+
+// leave gives a feed up when the API server refuses it and the catalog can do without it: it says so
+// and tells the catalog, and reports whether it did. The feed is not tried again.
+func (e *engine) leave(ctx context.Context, f *feed, namespace string, err error, changes chan<- applyFunc) bool {
+	if f.denied == nil || !apierrors.IsForbidden(err) {
+		return false
+	}
+	e.giveUp(ctx, f, namespace, err)
+	send(ctx, changes, f.denied)
+	return true
+}
+
+// giveUp says that a feed is denied by the API server and done without.
+func (e *engine) giveUp(ctx context.Context, f *feed, namespace string, err error) {
+	e.log.Warnw(ctx, "log source feed denied and given up; the pods of the Deployment are told by the name of their ReplicaSet",
+		append([]any{"feed", f.name, "resource_namespace", namespace}, diag.ClassifyError(err, false).LogFields()...)...)
 }
 
 // consume hands what a watch says to changes until the watch ends or ctx does. It returns the

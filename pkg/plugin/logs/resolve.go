@@ -2,9 +2,11 @@ package logs
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
@@ -14,6 +16,8 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
+
+	"github.com/omniview/kubernetes/pkg/utils"
 )
 
 // subject is what a session reads the logs of: a resource of the cluster.
@@ -50,6 +54,10 @@ type following struct {
 // catalog keeps the ones it controls. A Deployment's pods belong to its ReplicaSets, so those are
 // listed first, by the same selector. A Pod is listed by its name, which is one request and no read of
 // the Pod itself.
+//
+// What the session needs of the user's role is to list and watch pods. A workload that cannot be read
+// is taken from the data the session was opened with, and the ReplicaSets of a Deployment, when they
+// cannot be listed or watched, are done without (a feed that is given up).
 func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subject) (*following, error) {
 	var (
 		uid   types.UID
@@ -61,7 +69,7 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	} else {
 		var selector *metav1.LabelSelector
 		var err error
-		if uid, selector, err = workloadOf(ctx, client, s); err != nil {
+		if uid, selector, err = e.workload(ctx, client, s); err != nil {
 			return nil, err
 		}
 		parsed, err := metav1.LabelSelectorAsSelector(selector)
@@ -76,22 +84,71 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	}
 
 	cat := newCatalog(s.resource, s.name, uid)
-	versions := make([]string, len(feeds))
-	for i, f := range feeds {
+	followed := make([]*feed, 0, len(feeds))
+	versions := make([]string, 0, len(feeds))
+	for _, f := range feeds {
 		l, err := f.list(ctx)
 		if err != nil {
+			if f.denied != nil && apierrors.IsForbidden(err) {
+				e.giveUp(ctx, f, s.namespace, err)
+				f.denied(cat)
+				continue
+			}
 			return nil, fmt.Errorf("failed to list %s: %w", f.name, err)
 		}
 		l.reset(cat)
-		versions[i] = l.version
+		followed = append(followed, f)
+		versions = append(versions, l.version)
 	}
 	return &following{
 		sources: cat.sources(),
 		catalog: cat,
 		run: func(ctx context.Context, out chan<- logsv2.SourceEvent) {
-			e.follow(ctx, cat, feeds, versions, s.namespace, out)
+			e.follow(ctx, cat, followed, versions, s.namespace, out)
 		},
 	}, nil
+}
+
+// workload reads the workload of the subject for its UID and its selector. When the user may not read
+// it (403), they are taken from the data the session was opened with, as far as it has them.
+func (e *engine) workload(ctx context.Context, client kubernetes.Interface, s subject) (types.UID, *metav1.LabelSelector, error) {
+	uid, selector, err := workloadOf(ctx, client, s)
+	if err == nil || !apierrors.IsForbidden(err) {
+		return uid, selector, err
+	}
+	uid, selector, ok := workloadFromData(s.data)
+	if !ok {
+		return "", nil, err
+	}
+	e.log.Infow(ctx, "log source workload cannot be read; its UID and selector are taken from the resource data",
+		"resource_type", s.resource, "resource_namespace", s.namespace)
+	return uid, selector, nil
+}
+
+// workloadFromData is the UID and the selector of a workload as the data of a session holds them, and
+// whether it holds both. A selector that selects everything is not one: it is what a malformed one is read as.
+func workloadFromData(data *resourcev2.Value) (types.UID, *metav1.LabelSelector, bool) {
+	uid, ok := utils.TaggedField(data, "metadata", "uid")
+	if !ok || uid.Kind != "string" || uid.String == "" {
+		return "", nil, false
+	}
+	raw, ok := utils.TaggedField(data, "spec", "selector")
+	if !ok || raw.Kind != "map" {
+		return "", nil, false
+	}
+	native, err := resourcev2.NativeFromValue(raw)
+	if err != nil {
+		return "", nil, false
+	}
+	encoded, err := json.Marshal(native)
+	if err != nil {
+		return "", nil, false
+	}
+	var selector metav1.LabelSelector
+	if err := json.Unmarshal(encoded, &selector); err != nil || len(selector.MatchLabels)+len(selector.MatchExpressions) == 0 {
+		return "", nil, false
+	}
+	return types.UID(uid.String), &selector, true
 }
 
 // workloadOf reads the workload of a subject: its UID and the selector of its pods.

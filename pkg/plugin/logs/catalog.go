@@ -34,6 +34,10 @@ type catalog struct {
 	// garbage collector deletes the ReplicaSets of a Deployment that is deleted before their pods, which
 	// spend their grace period terminating, and what they write then is what says why.
 	owned map[types.UID]bool
+	// byName says that the ReplicaSets of a Deployment cannot be listed or watched (the user's role does
+	// not allow it): a pod is then the Deployment's when its controller is a ReplicaSet named as the
+	// Deployment controller names the ReplicaSets of a Deployment, <deployment>-<pod-template-hash>.
+	byName bool
 	// pods is every pod seen, whoever controls it, by name: the workload's selector and its
 	// ReplicaSets' arrive on two watches that nothing orders, so a pod is kept until its owner is known.
 	// A seen pod is never changed, only replaced; mu guards the map against fate.
@@ -44,10 +48,13 @@ type catalog struct {
 }
 
 // seenPod is what the catalog keeps of a pod: its UID, its controller, and its containers as the
-// sources they would be.
+// sources they would be. replicaSet is the name of the controller when it is a ReplicaSet, and hash is the
+// pod-template-hash label, which the name of a Deployment's ReplicaSet ends with.
 type seenPod struct {
 	uid        types.UID
 	controller types.UID
+	replicaSet string
+	hash       string
 	sources    []podSource
 }
 
@@ -202,6 +209,14 @@ func (c *catalog) replicaSetsListed(sets []appsv1.ReplicaSet) []logsv2.SourceEve
 	return c.reconcile(names...)
 }
 
+// replicaSetsDenied takes in that the ReplicaSets of the Deployment cannot be listed or watched: from
+// now on the pods are told by the name of their ReplicaSet.
+func (c *catalog) replicaSetsDenied() []logsv2.SourceEvent {
+	c.byName = true
+	c.owned = map[types.UID]bool{}
+	return c.reconcile(slices.Collect(maps.Keys(c.pods))...)
+}
+
 // sources is the catalog as the SDK has been told it, in the order of the IDs.
 func (c *catalog) sources() []logsv2.LogSource {
 	var out []logsv2.LogSource
@@ -214,9 +229,12 @@ func (c *catalog) sources() []logsv2.LogSource {
 
 // observe is what the catalog keeps of a pod.
 func (c *catalog) observe(pod *corev1.Pod) *seenPod {
-	seen := &seenPod{uid: pod.UID, sources: containerSources(c.resource, pod)}
+	seen := &seenPod{uid: pod.UID, hash: pod.Labels["pod-template-hash"], sources: containerSources(c.resource, pod)}
 	if ref := metav1.GetControllerOf(pod); ref != nil {
 		seen.controller = ref.UID
+		if ref.Kind == "ReplicaSet" {
+			seen.replicaSet = ref.Name
+		}
 	}
 	return seen
 }
@@ -233,6 +251,9 @@ func (c *catalog) belongs(name string, pod *seenPod) bool {
 	case resourcePods:
 		return name == c.name
 	case resourceDeployments:
+		if c.byName {
+			return pod.hash != "" && pod.replicaSet == c.name+"-"+pod.hash
+		}
 		_, ok := c.owned[pod.controller]
 		return ok
 	}

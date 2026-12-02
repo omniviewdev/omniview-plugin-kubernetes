@@ -58,7 +58,7 @@ func (r sourceResolvers) resolver(resource string) logsv2.SourceResolver {
 			sent := false
 			err := r.lend(ctx.Context, logRoute(ctx, req.Origin.Route), func(nativeCtx context.Context, client kubernetes.Interface) error {
 				eng := &engine{log: log, clock: r.clock}
-				listed, err := eng.open(nativeCtx, client, subject{resource: resource, name: name, namespace: namespace})
+				listed, err := eng.open(nativeCtx, client, subject{resource: resource, name: name, namespace: namespace, data: req.Origin.ResourceData})
 				if err != nil {
 					return err
 				}
