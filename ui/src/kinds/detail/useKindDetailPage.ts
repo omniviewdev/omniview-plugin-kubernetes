@@ -6,6 +6,7 @@ import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
 import type { KindCommands, KindDefinition, KindDetail, KindPageActions, KindRow } from '../definition';
+import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
 
 import type { KindOverview, ObjectRef } from './overview';
@@ -109,7 +110,7 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
  */
 export function useKindDetailPage(
   kind: DetailedKind,
-  { plugin, route, panel, settings }: ContextV1,
+  { plugin, route, panel, settings, deleteResources }: ContextV1,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
 ): DetailPageViewV1 {
   'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
@@ -141,11 +142,17 @@ export function useKindDetailPage(
   const selected = connection.chosen?.id;
   // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own; not known (or not yet) is no fact, so a contributor's condition on it never matches.
   const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
-  // The object the page's own commands may act on: the verified, current one of this page in the chosen connection, and none while it is read again.
-  const current = status.kind === 'ready' && !view.refreshing && route.page === page && route.connection === selected && !Object.hasOwn(route.params, 'connection');
+  const actionable = status.kind === 'ready' && !view.refreshing && route.page === page && !Object.hasOwn(route.params, 'connection');
+  // Kind-specific actions and outlets still require the explicit route.
+  const current = actionable && route.connection === selected;
   const eligible = placeExtensions && plugin === 'kubernetes' && current;
   const useActions = kind.detail.useActions ?? noActions;
   const own = useActions({ page, name, panel, settings: settings?.connection, connection: route.connection, record: current ? currentRecord : undefined });
+  const terminating = deletionInProgress(record);
+  const actions = {
+    ...own.actions,
+    delete: detailDeleteAction(deleteResources, actionable && connection.unambiguous ? view.deleteTarget : undefined, terminating),
+  };
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
@@ -153,7 +160,7 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
-      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, resolve })
+      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, actions, operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve })
       : undefined;
   const source: DetailSource = {
     state: status,
@@ -164,5 +171,9 @@ export function useKindDetailPage(
   };
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
-  return { scope: [connectionFace(connection), ...(namespace === undefined ? [] : [namespacesFace(namespace === '' ? 'Unknown' : namespace)])], source };
+  return {
+    scope: [connectionFace(connection), ...(namespace === undefined ? [] : [namespacesFace(namespace === '' ? 'Unknown' : namespace)])],
+    source,
+    resourceReference: source.view === undefined ? undefined : record?.record.reference,
+  };
 }

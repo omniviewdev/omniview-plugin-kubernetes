@@ -70,10 +70,11 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a ReplicaSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.ReplicaSet`; K59). Every one of them is offered unavailable (`../detail/commands.ts`). */
+/** The commands of a ReplicaSet's header (K59). The detail page supplies the Delete action. */
 export function replicaSetCommands(): KindCommands {
   return {
     primary: { id: 'logs', label: 'Logs' },
+    danger: { id: 'delete', label: 'Delete' },
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
   };
 }

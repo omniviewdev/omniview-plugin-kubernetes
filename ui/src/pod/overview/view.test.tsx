@@ -24,7 +24,8 @@ const pods: { readonly captures: readonly Capture[] } = JSON.parse(readFileSync(
 
 const logs = { onSelect: vi.fn(), disabledReason: undefined };
 const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() } };
-const inputs = { age: '10m', invoke: vi.fn(), logs, shell, forward: { entries: [] } };
+const remove = { onSelect: vi.fn(), disabledReason: 'This Pod is already terminating.' };
+const inputs = { age: '10m', invoke: vi.fn(), logs, shell, remove, forward: { entries: [] } };
 const viewOf = (object: unknown, age = '10m'): DetailView =>
   podView(podOverview(podDetail(hostRecord(object))), { ...inputs, age });
 const fixture = (name: string): unknown => {
@@ -124,7 +125,7 @@ describe('the header', () => {
     expect(commands?.danger).toMatchObject({
       id: 'delete',
       label: 'Delete',
-      disabledReason: 'Delete is not available yet.',
+      disabledReason: remove.disabledReason,
     });
   });
 
@@ -147,6 +148,7 @@ describe('the header', () => {
       age: '1m',
       invoke,
       shell,
+      remove,
       logs: {
         onSelect: vi.fn(),
         disabledReason: 'No container of this Pod has started, so it has no logs yet.',
@@ -156,8 +158,8 @@ describe('the header', () => {
     expect(view.commands?.primary?.disabledReason).toBe(
       'No container of this Pod has started, so it has no logs yet.',
     );
-    view.commands?.danger?.onSelect();
-    expect(invoke).toHaveBeenCalledWith('delete');
+    view.commands?.menu?.find((item) => item.id === 'debug')?.onSelect?.();
+    expect(invoke).toHaveBeenCalledWith('debug');
   });
 
   it('gives the header the Forward port entries the page gave, and the operation the forward is at, and says nothing of an operation when there is none', () => {

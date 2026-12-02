@@ -82,10 +82,11 @@ describe('the conditions, and the commands', () => {
     expect(page.conditions.map((row) => [row.type, row.status, row.reason])).toEqual([['ReplicaFailure', 'True', 'FailedCreate']]);
   });
 
-  it("lays the header out as the mock does for the kind: Logs first, the overflow menu after, and no secondary", () => {
-    const { primary, secondary, menu } = replicaSetCommands();
+  it('offers Delete as the danger action without changing the Logs slot or overflow', () => {
+    const { primary, secondary, danger, menu } = replicaSetCommands();
     expect(primary?.id).toBe('logs');
     expect(secondary).toBeUndefined();
+    expect(danger).toEqual({ id: 'delete', label: 'Delete' });
     expect(menu?.map(({ id }) => id)).toEqual(['forward-port', 'events', 'copy-name']);
   });
 });

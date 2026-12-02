@@ -76,7 +76,7 @@ describe('useChosenConnection: the name the frame gives the connection', () => {
   it('has no connection and no name when the plugin has none', () => {
     know();
     const { result } = mount('kind-a-54c660ecd1');
-    expect(result.current).toEqual({ chosen: undefined, pending: false, named: undefined });
+    expect(result.current).toEqual({ chosen: undefined, pending: false, named: undefined, unambiguous: false });
     expect(connectionFace(result.current)).toEqual({ label: 'Connection', icon: 'server', text: 'None', role: 'connection' });
   });
 

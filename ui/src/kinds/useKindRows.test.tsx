@@ -3,6 +3,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ContextV1 } from '../contract/v1';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindSort } from './definition';
@@ -12,6 +13,7 @@ import { nodeDefinition } from './nodes/definition';
 import { podDefinition } from './pods/definition';
 import type { PodRow } from './pods/row';
 import { hostRecord } from './testing';
+import { useKindPage } from './useKindPage';
 import { useKindRows, type KindView } from './useKindRows';
 
 // `useKindRows` is the seam: it must drive the same fenced read chain the old screens use (catalog -> resolved target -> collection source
@@ -20,7 +22,9 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,
+    extensionRootOf: vi.fn(),
     useConnectionReadiness: vi.fn(),
+    useConnections: vi.fn(),
     useResourceTypes: vi.fn(),
     useResolvedResourceTarget: vi.fn(),
     useResources: vi.fn(),
@@ -31,6 +35,7 @@ const readiness = vi.mocked(runtime.useConnectionReadiness);
 const resourceTypes = vi.mocked(runtime.useResourceTypes);
 const resolvedTarget = vi.mocked(runtime.useResolvedResourceTarget);
 const resources = vi.mocked(runtime.useResources);
+const extensionRoot = vi.mocked(runtime.extensionRootOf);
 
 const target = { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type: 'k8s:/pods', scope: [], representation: 'kubernetes.object.v1/v1' };
 const request = { targetId: 'target-1', request: { target, pageSize: 256 } };
@@ -60,8 +65,12 @@ type Answer = {
   readonly fetching?: boolean;
   readonly live?: boolean;
   readonly syncing?: boolean;
+  readonly synced?: boolean;
+  readonly current?: boolean;
+  readonly deleteScope?: runtime.QueryScope;
   /** The first explicit page. */
   readonly page?: readonly HostRecord[];
+  readonly pageError?: unknown;
   /** What the first explicit page says it holds (`sourcePage.count`): a page that says nothing carries an unknown count, as the plugin's backend sends one. */
   readonly pageCount?: { readonly kind: string; readonly value?: string };
 };
@@ -70,7 +79,7 @@ const podType = { type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] 
 
 const dimension = (name: string) => ({ name, allowEmpty: false });
 
-function answer({ phase = 'connected', message, types = [podType], catalogError = null, target: targetReady = true, targetError = null, collection, collectionError = null, count, source, fetching = false, live = false, syncing = false, page, pageCount = { kind: 'unknown' } }: Answer = {}) {
+function answer({ phase = 'connected', message, types = [podType], catalogError = null, target: targetReady = true, targetError = null, collection, collectionError = null, count, source, fetching = false, live = false, syncing = false, synced = live, current = true, deleteScope = [], page, pageError = null, pageCount = { kind: 'unknown' } }: Answer = {}) {
   readiness.mockReturnValue({ phase, message, connect, retry } as never);
   resourceTypes.mockReturnValue({
     resourceTypes: {
@@ -78,7 +87,7 @@ function answer({ phase = 'connected', message, types = [podType], catalogError 
         ? types.map(({ type, operations = [], namespaced = true }) => ({
           type,
           queryDimensions: namespaced ? [dimension('namespace'), dimension('name')] : [dimension('name')],
-          capabilities: operations.map((operation) => ({ operation, scope: [] })),
+          capabilities: operations.map((operation) => ({ operation, scope: operation === 'delete' ? deleteScope : [] })),
         }))
         : undefined,
       error: catalogError,
@@ -88,17 +97,23 @@ function answer({ phase = 'connected', message, types = [podType], catalogError 
   resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: 'target-1', target } : undefined, error: targetError, refetch: refetchTarget } as never);
   resources.mockImplementation(((options: { collection?: boolean }) => options.collection
     ? {
-      resources: { data: collection ? { records: collection, sourcePage: { count: { kind: 'exact', value: String(collection.length) } } } : undefined, error: collectionError, isFetching: fetching, refetch: refetchCollection },
+      resources: { data: collection ? { records: collection, sourcePage: { count: { kind: 'exact', value: String(collection.length) } } } : undefined, error: collectionError, isFetching: fetching, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
       view: collection && count ? { count } : undefined,
       source,
       isLive: live,
+      isSynced: synced,
+      isAcquiredRequestCurrent: current,
       isSyncing: syncing,
     }
-    : { resources: { data: page ? { records: page, sourcePage: { count: pageCount } } : undefined, error: null } }) as never);
+    : {
+      resources: { data: page ? { records: page, sourcePage: { count: pageCount } } : undefined, error: pageError, isSuccess: page !== undefined && pageError === null },
+      isAcquiredRequestCurrent: current,
+    }) as never);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  extensionRoot.mockReset();
 });
 
 afterEach(() => {
@@ -177,6 +192,130 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
 
     const pageCalls = resources.mock.calls.filter(([options]) => options.collection !== true);
     expect(pageCalls.at(-1)?.[0]).toMatchObject({ collection: false, request: undefined });
+  });
+});
+
+describe('delete targets from the list', () => {
+  const deletable = { ...podType, operations: [...podType.operations, 'delete'] };
+  const observed = (namespace: string, uid: string, revision: string) => {
+    const record = pod('cart-api', namespace);
+    record.route.connection = target.route.connection;
+    record.record.reference.address.authority = target.authority;
+    record.record.reference.incarnation = uid;
+    record.record.sourceRevision = revision;
+    return record;
+  };
+
+  it('resolves each selected row by its sampled v2 identity, even when both names match', () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    const monitoring = observed('monitoring', 'pod:monitoring', 'native:102');
+    const types = [deletable];
+
+    answer({ types, page: [checkout, monitoring] });
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+    const actions = () => Object.fromEntries(result.current.rows.map((row) => [row.namespace, result.current.deleteTarget?.(row)]));
+    const original = result.current.rows.find((row) => row.namespace === 'checkout');
+    if (original === undefined) throw new Error('Missing checkout Pod');
+    expect(actions()).toEqual({
+      checkout: { reference: checkout.record.reference, kind: 'Pod', name: 'cart-api', scope: 'checkout', expectedRevision: 'native:91' },
+      monitoring: { reference: monitoring.record.reference, kind: 'Pod', name: 'cart-api', scope: 'monitoring', expectedRevision: 'native:102' },
+    });
+
+    const replacement = observed('checkout', 'pod:replacement', 'native:103');
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockImplementation((host) => host === replacement || host === monitoring ? root : undefined);
+    answer({ types, collection: [replacement, monitoring], live: true });
+    rerender();
+    expect(result.current.deleteTarget?.(original)).toBeUndefined();
+    const latest = actions();
+    expect(latest.checkout?.reference).toBe(replacement.record.reference);
+    expect(latest.monitoring?.reference).toBe(monitoring.record.reference);
+
+    // A sequence gap can revoke the witnesses before the React source publishes again.
+    extensionRoot.mockReturnValue(undefined);
+    expect(actions()).toStrictEqual({ checkout: undefined, monitoring: undefined });
+  });
+
+  it('retains preview rows but refuses Delete after a first-page refetch is forbidden', () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    const initial = { types: [deletable], page: [checkout] };
+    answer(initial);
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+    const [row] = result.current.rows;
+    expect(result.current.deleteTarget?.(row)?.reference).toBe(checkout.record.reference);
+
+    answer({ ...initial, pageError: { type: 'omniview:resource/forbidden', title: 'Forbidden', status: 403, detail: 'No access' } });
+    rerender();
+    expect(result.current.rows[0]).toBe(row);
+    expect(result.current.deleteTarget?.(row)).toBeUndefined();
+  });
+
+  it('allows list Delete on a connectionless restored tab only for its one verified connection', () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    answer({ types: [deletable], collection: [checkout], synced: true });
+    const connections = vi.mocked(runtime.useConnections);
+    const know = (...ids: string[]) => {
+      connections.mockReturnValue({ connections: { data: ids.map((id) => ({ id, name: id })), isPending: false } } as never);
+    };
+    const restored: ContextV1 = { plugin: 'kubernetes', route: { page: 'pods', params: {} }, deleteResources: vi.fn() };
+    know('kind-a');
+    const { result, rerender } = renderHook((ctx: ContextV1) => useKindPage(podDefinition, ctx), { initialProps: restored });
+    const [row] = result.current.source.rows;
+    expect(result.current.deleteTarget?.(row)?.reference).toBe(checkout.record.reference);
+
+    know('kind-a', 'kind-b');
+    rerender(restored);
+    expect(result.current.source.rows[0]).toBe(row);
+    expect(result.current.deleteTarget).toBeUndefined();
+
+    know('kind-a');
+    rerender({ ...restored, route: { ...restored.route, connection: 'removed' } });
+    expect(result.current.source.rows[0]).toBe(row);
+    expect(result.current.deleteTarget).toBeUndefined();
+  });
+
+  it('refuses rows retained from a failed read or outside the delete capability', () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    const monitoring = observed('monitoring', 'pod:monitoring', 'native:102');
+    const baseline: Answer = {
+      types: [deletable],
+      deleteScope: [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }, { dimension: 'name', match: 'any' }],
+      collection: [checkout, monitoring],
+      synced: true,
+    };
+    answer(baseline);
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+    const hasTarget = (namespace: string) => result.current.rows.some((row) => row.namespace === namespace && result.current.deleteTarget?.(row) !== undefined);
+    expect(hasTarget('checkout')).toBe(true);
+    expect(hasTarget('monitoring')).toBe(false);
+
+    for (const state of [
+      { fetching: true },
+      { current: false },
+      { collectionError: { type: 'omniview:resource/forbidden', title: 'Forbidden', status: 403, detail: 'No access' } },
+    ] satisfies Answer[]) {
+      answer({ ...baseline, ...state });
+      rerender();
+      expect(result.current.rows.map((row) => row.namespace).sort()).toEqual(['checkout', 'monitoring']);
+      expect(result.current.deleteTarget).toBeTypeOf('function');
+      expect(hasTarget('checkout')).toBe(false);
+    }
+  });
+
+  it('cannot delete an unversioned identity, a different cluster, or a Pod already terminating', () => {
+    const unknown = observed('checkout', 'unused', 'native:91');
+    delete unknown.record.reference.incarnation;
+    const foreign = observed('monitoring', 'pod:other', 'native:92');
+    foreign.record.reference.address.authority = 'local:other';
+    const terminating = observed('production', 'pod:pending', 'native:93');
+    terminating.record.body = runtime.jsonToValue({
+      metadata: { name: 'cart-api', namespace: 'production', deletionTimestamp: '2026-11-21T12:00:00Z' },
+    });
+    answer({ types: [deletable], collection: [unknown, foreign, terminating], synced: true });
+    const { result } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+    expect(Object.fromEntries(result.current.rows.map((row) => [row.namespace, result.current.deleteTarget?.(row)]))).toStrictEqual({
+      checkout: undefined, monitoring: undefined, production: undefined,
+    });
   });
 });
 

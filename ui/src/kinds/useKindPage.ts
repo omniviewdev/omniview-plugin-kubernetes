@@ -52,14 +52,15 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 // The namespaces are what the person chose (`ContextV1.scope`, the same in every tab of the connection): none, for a host that predates the choice, is every namespace.
 export function useKindPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
-  { plugin, route, scope: selection }: ContextV1,
+  { plugin, route, scope: selection, deleteResources }: ContextV1,
   useRowFacts: NonNullable<KindDefinition<TRow>['list']['useRowFacts']> = noRowFacts,
 ): ListPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;
-  const view = useKindRows(kind, { pluginID: plugin, connectionID: chosen?.id, scope: narrowed });
+  const allowDelete = deleteResources !== undefined && route.page === kind.page && connection.unambiguous;
+  const view = useKindRows(kind, { pluginID: plugin, connectionID: chosen?.id, scope: narrowed, ...(allowDelete ? { allowDelete } : {}) });
   const { state, connect } = view;
   useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' });
   useEffect(() => {
@@ -88,5 +89,5 @@ export function useKindPage<TRow extends KindRow>(
   }
 
   // The words of a refusal name what the data layer says it read (`KindView.read`).
-  return { frame, source: kindListSource(view, kind.nouns.other) };
+  return { frame, source: kindListSource(view, kind.nouns.other), deleteTarget: view.deleteTarget };
 }

@@ -3,15 +3,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { notAvailableYet, podCommands, type PodAction } from './commands';
 
 // The commands of a Pod's header, in the mock's order for a Pod (MOCK k8s-resource.js `LAYOUT.Pod`): Logs, Shell, Delete; the overflow menu holds Forward port, Debug container, Events and
-// Copy name. Logs, Shell and Forward port come from the live page; other entries remain unavailable. A command that acts on one container offers the containers from its own button (a `menu`);
+// Copy name. Logs, Shell, Delete and Forward port come from the live page; other entries remain unavailable. A command that acts on one container offers the containers from its own button (a `menu`);
 // the overflow menu holds none of them, and holds the ports of Forward port as one submenu.
 
 const logs = { onSelect: vi.fn() };
 const noForward = { entries: [] };
 const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() } };
+const remove = { onSelect: vi.fn() };
 
 describe('podCommands: the one order the design allows', () => {
-  const commands = podCommands(vi.fn(), logs, noForward, shell);
+  const commands = podCommands(vi.fn(), logs, noForward, shell, remove);
 
   it('has Logs as the primary, Shell as the one secondary and Delete as the danger command; Refresh is the page\'s, not here', () => {
     expect(commands.primary?.label).toBe('Logs');
@@ -28,9 +29,9 @@ describe('podCommands: the one order the design allows', () => {
     }
   });
 
-  it('preserves the shell command, whose availability depends on the live Pod; Delete remains unavailable', () => {
+  it('preserves the availability of its Shell and Delete actions', () => {
     expect(commands.secondary?.[0]).toBe(shell.button);
-    expect(commands.danger?.disabledReason).toBe('Delete is not available yet.');
+    expect(commands.danger?.disabledReason).toBeUndefined();
   });
 
   it('has Logs as the command it was given: it is the page\'s, so it says nothing of being unavailable unless the page says so', () => {
@@ -44,6 +45,7 @@ describe('podCommands: the one order the design allows', () => {
       },
       noForward,
       shell,
+      remove,
     );
     expect(refused.primary?.disabledReason).toBe('This version of Omniview cannot show logs here.');
     expect(refused.primary?.onSelect).toBe(logs.onSelect);
@@ -51,7 +53,7 @@ describe('podCommands: the one order the design allows', () => {
 
   it('gives Logs the containers the page offers as the menu of its button, and nothing else of it changes', () => {
     const menu = [{ kind: 'action', id: 'logs:all', label: 'All containers', onSelect: vi.fn() }] as const;
-    const { primary } = podCommands(vi.fn(), { onSelect: logs.onSelect, menu }, noForward, shell);
+    const { primary } = podCommands(vi.fn(), { onSelect: logs.onSelect, menu }, noForward, shell, remove);
     expect(primary).toEqual({ id: 'logs', label: 'Logs', onSelect: logs.onSelect, menu });
     expect(primary?.menu).toBe(menu);
   });
@@ -63,7 +65,7 @@ describe('podCommands: the one order the design allows', () => {
       onSelect: vi.fn(),
       menu: [{ kind: 'group', id: 'shell:containers', label: 'Containers', items: [{ kind: 'action', id: 'shell:app', label: 'app', onSelect: vi.fn() }] }],
     } as const;
-    const { secondary, menu } = podCommands(vi.fn(), logs, noForward, { button });
+    const { secondary, menu } = podCommands(vi.fn(), logs, noForward, { button }, remove);
     expect(secondary).toEqual([button]);
     expect(secondary?.[0]).toBe(button);
     expect(menu?.map((item) => item.label)).toEqual(['Forward port…', 'Debug container…', 'Events', 'Copy name']);
@@ -87,6 +89,7 @@ describe('podCommands: where an invoked command reports', () => {
       { onSelect: open },
       noForward,
       shell,
+      remove,
     );
     for (const command of [commands.primary, ...(commands.secondary ?? []), commands.danger]) {
       command?.onSelect();
@@ -98,11 +101,12 @@ describe('podCommands: where an invoked command reports', () => {
 
     expect(open).toHaveBeenCalledTimes(1);
     expect(shell.button.onSelect).toHaveBeenCalledOnce();
-    expect(invoked).toEqual(['delete', 'forward-port', 'debug', 'events', 'copy-name']);
+    expect(remove.onSelect).toHaveBeenCalledOnce();
+    expect(invoked).toEqual(['forward-port', 'debug', 'events', 'copy-name']);
   });
 
   it('has a stub that does nothing yet and takes every action that is not wired', () => {
-    for (const action of ['delete', 'forward-port', 'debug', 'events', 'copy-name'] as const) {
+    for (const action of ['forward-port', 'debug', 'events', 'copy-name'] as const) {
       expect(notAvailableYet(action)).toBeUndefined();
     }
   });
@@ -113,7 +117,7 @@ describe('podCommands: Forward port', () => {
   const submenu = { id: 'forward-port', label: 'Forward port', items: [action(0, 'Forward port 8080 (http)'), action(1, 'Forward port 9090')] };
 
   it('puts the one submenu entry it was given where Forward port… is, in place of it: its ports act, so it is not unavailable and has no ellipsis', () => {
-    const { menu } = podCommands(vi.fn(), logs, { entries: [submenu] }, shell);
+    const { menu } = podCommands(vi.fn(), logs, { entries: [submenu] }, shell, remove);
     expect(menu?.map((item) => item.label)).toEqual(['Forward port', 'Debug container…', 'Events', 'Copy name']);
     expect(menu?.[0]).toBe(submenu);
     expect(menu?.slice(1).map((item) => item.disabled)).toEqual([true, true, true]);
@@ -121,13 +125,13 @@ describe('podCommands: Forward port', () => {
 
   it('puts the one flat entry it was given in the same place', () => {
     const flat = { id: 'forward-port:0', label: 'Forward port 8080 (http)', onSelect: vi.fn(), disabled: false };
-    const { menu } = podCommands(vi.fn(), logs, { entries: [flat] }, shell);
+    const { menu } = podCommands(vi.fn(), logs, { entries: [flat] }, shell, remove);
     expect(menu?.map((item) => item.label)).toEqual(['Forward port 8080 (http)', 'Debug container…', 'Events', 'Copy name']);
     expect(menu?.[0]).toBe(flat);
   });
 
   it('keeps Forward port… as the unavailable item it was when it was given no entry: a Pod with no TCP port to forward, or a host with no ports member', () => {
-    const { menu } = podCommands(vi.fn(), logs, noForward, shell);
+    const { menu } = podCommands(vi.fn(), logs, noForward, shell, remove);
     expect(menu?.[0]).toMatchObject({ id: 'forward-port', label: 'Forward port…', disabled: true });
   });
 });

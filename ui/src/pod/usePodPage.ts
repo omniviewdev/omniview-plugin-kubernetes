@@ -6,6 +6,7 @@ import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
+import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../kinds/delete';
 import { deletedTitle } from '../kinds/detail/text';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
@@ -84,7 +85,7 @@ export function detailState(view: PodView, namespace: string, name: string): Det
 
 // Only the foreground page starts a stopped connection. Logs and port forwards keep their existing panel commands.
 // The separate native Shell command needs a healthy, attested record at the explicit page location.
-export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV1 {
+export function usePodPage({ plugin, route, panel, deleteResources }: ContextV1): DetailPageViewV1 {
   const namespace = route.params.namespace ?? '';
   const name = route.params.name ?? '';
   const connection = useChosenConnection(plugin, route.connection);
@@ -106,14 +107,14 @@ export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV
     : ({ kind: 'not-found' } satisfies DetailState);
   const selected = connection.chosen?.id;
   const { currentRecord } = view;
+  const actionable = status.kind === 'ready' && !view.refreshing && route.page === podDefinition.detail.page &&
+    !Object.hasOwn(route.params, 'connection');
+  const current = actionable && route.connection === selected;
+  const terminating = deletionInProgress(record);
+  const remove = detailDeleteAction(deleteResources, actionable && connection.unambiguous ? view.deleteTarget : undefined, terminating);
   const shellObject = useMemo(
     () =>
-      status.kind === 'ready' &&
-      !view.refreshing &&
-      plugin === 'kubernetes' &&
-      route.page === podDefinition.detail.page &&
-      route.connection === selected &&
-      !Object.hasOwn(route.params, 'connection')
+      current && plugin === 'kubernetes'
         ? locateObject(
             currentRecord,
             route.connection,
@@ -123,7 +124,7 @@ export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV
             podDefinition.kind,
           )
         : undefined,
-    [status.kind, view.refreshing, plugin, route, selected, currentRecord, namespace, name],
+    [current, plugin, route.connection, currentRecord, namespace, name],
   );
   const shell = usePodShell(panel?.terminal, shellObject);
   // What the Pod's connection serves is read only for a Pod that is on screen and read; not known (or not yet) is no fact, so a contributor's condition on it never matches.
@@ -156,6 +157,8 @@ export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV
             }),
             forward,
             shell,
+            remove,
+            deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
             ...(placement === undefined ? {} : { placement }),
           })
         : undefined,
@@ -164,5 +167,9 @@ export function usePodPage({ plugin, route, panel }: ContextV1): DetailPageViewV
   };
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
-  return { scope: [connectionFace(connection), namespacesFace(namespace === '' ? 'Unknown' : namespace)], source };
+  return {
+    scope: [connectionFace(connection), namespacesFace(namespace === '' ? 'Unknown' : namespace)],
+    source,
+    resourceReference: source.view === undefined ? undefined : record?.record.reference,
+  };
 }

@@ -13,6 +13,8 @@ import { namespacesOf, NAMESPACE_SCOPE, scopeFaceText, type NamespaceScope } fro
 export type PageConnection = {
   /** The connection the page reads. Absent while the plugin's connections are on their way, and when the plugin has none. Its `id` is the key the page reads by; never print it. */
   readonly chosen: Connection | undefined;
+  /** The route names this connection, or names none and this is the only known connection. A read fallback is not enough for a mutation. */
+  readonly unambiguous: boolean;
   /** The plugin's connections are on their way. */
   readonly pending: boolean;
   /**
@@ -104,9 +106,11 @@ export function connectionName(connection: Nameable, list: readonly Nameable[]):
 export function useChosenConnection(plugin: string, route: string | undefined): PageConnection {
   const { connections } = useConnections({ plugin });
   const list = connections.data ?? [];
-  const chosen = list.find((candidate) => candidate.id === route) ?? list[0];
+  const namedConnection = list.find((candidate) => candidate.id === route);
+  const chosen = namedConnection ?? list[0];
   const pending = connections.isPending;
-  return { chosen, pending, named: chosen === undefined ? undefined : connectionName(chosen, list) };
+  const unambiguous = !pending && (namedConnection !== undefined || (route === undefined && list.length === 1));
+  return { chosen, pending, unambiguous, named: chosen === undefined ? undefined : connectionName(chosen, list) };
 }
 
 /** What a page says when the plugin has no connection (or is not installed): there is nothing to read, and nothing to retry. The lists and the cluster overview say it alike. */

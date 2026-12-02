@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accessorOf } from '../../connectionSettings.testing';
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../../contract/v1';
 import type { KindActionsInput, KindDetail, KindPageActions } from '../definition';
+import { jobOverview } from '../jobs/detail';
 import { hostRecord } from '../testing';
 
 import type { KindOverview } from './overview';
@@ -300,7 +301,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(source.state).toEqual({ kind: 'ready' });
     expect(source.view?.state).toEqual({ role: 'healthy', label: 'Available' });
     expect(source.view?.facts).toEqual([{ text: 'Deployment' }, { text: 'checkout' }, { text: '6d' }]);
-    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', disabledReason: 'Not in this version' });
+    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', disabledReason: 'This version of Omniview cannot delete resources here.' });
   });
 
   it('says no namespace in the identity line of an object that lives in none', () => {
@@ -314,6 +315,66 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(source.state.kind).toBe('failed');
     expect(source.view).toBeDefined();
     expect(source.refreshing).toBe(true);
+  });
+
+  it('deletes from the one verified restored connection and shows native deletion progress until the resource disappears', () => {
+    const record = hostRecord({ kind: 'Node', metadata: { name: 'kind-worker' } }, 'row:node', NODE.type);
+    record.route.connection = idOf('kind-a');
+    record.record.reference.address.scope = [];
+    record.record.reference.incarnation = 'node-original';
+    const deleteResources = vi.fn<NonNullable<ContextV1['deleteResources']>>();
+    const target = { reference: record.record.reference, kind: 'Node', name: 'kind-worker' };
+    const active = { ...context({ page: 'node', params: { name: 'kind-worker' } }), deleteResources };
+    useKindObject.mockReturnValue(view({ record, deleteTarget: () => target }));
+    const { result, rerender } = renderHook((props: ContextV1) => useKindDetailPage(NODE, props, resolve), { initialProps: active });
+    const command = () => result.current.source.view?.commands?.danger;
+
+    rerender({ ...active, route: { ...active.route, connection: 'other' } });
+    expect(command()?.disabledReason).toBeDefined();
+    command()?.onSelect();
+    expect(deleteResources).not.toHaveBeenCalled();
+
+    know('kind-a', 'kind-b');
+    rerender(active);
+    expect(command()?.disabledReason).toBeDefined();
+    command()?.onSelect();
+    expect(deleteResources).not.toHaveBeenCalled();
+
+    know('kind-a');
+
+    rerender(active);
+    expect(command()?.disabledReason).toBeUndefined();
+    command()?.onSelect();
+    expect(deleteResources).toHaveBeenCalledExactlyOnceWith([target]);
+
+    const terminating = { ...record, record: { ...record.record, body: runtime.jsonToValue({ metadata: { deletionTimestamp: '2026-11-21T12:00:00Z' } }) } };
+    useKindObject.mockReturnValue(view({ record: terminating }));
+    rerender(active);
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.source.view?.operation).toMatchObject({ state: 'running', progress: 'indeterminate' });
+    expect(result.current.resourceReference).toBe(record.record.reference);
+    expect(command()?.disabledReason).toBeDefined();
+    command()?.onSelect();
+    expect(deleteResources).toHaveBeenCalledTimes(1);
+
+    useKindObject.mockReturnValue(view({ state: { kind: 'empty' }, record: undefined, deleted: true }));
+    rerender(active);
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'kind-worker was deleted', message: 'It no longer exists in this cluster.' });
+    expect(result.current.source.view).toBeUndefined();
+    expect(result.current.resourceReference).toBeUndefined();
+  });
+
+  it.each(['Failed', 'Complete'])('preserves the %s Job result while native deletion is in progress', (outcome) => {
+    const kind = { ...DEPLOYMENT, kind: 'Job', detail: { ...DEPLOYMENT.detail, overview: jobOverview } };
+    const record = hostRecord({
+      metadata: { name: 'cart-api', namespace: 'checkout', deletionTimestamp: '2026-11-21T12:00:00Z' },
+      spec: { completions: 1 },
+      status: { conditions: [{ type: outcome, status: 'True', reason: 'BackoffLimitExceeded' }] },
+    }, 'row:job', 'k8s:batch/jobs');
+    useKindObject.mockReturnValue(view({ record }));
+    const { source } = mount({}, kind).result.current;
+    expect(source.view?.state?.label).toBe(outcome);
+    expect(source.view?.operation).toMatchObject({ state: 'running', progress: 'indeterminate' });
   });
 
   it('draws no object while it has none: loading, not found, refused', () => {
@@ -343,8 +404,8 @@ describe('useKindDetailPage: what it hands the host', () => {
 describe('useKindDetailPage: the commands that do something', () => {
   const run = vi.fn();
   const operation = { title: 'Open shell', state: 'failed', text: 'Could not open shell' } as const;
-  const useActions = vi.fn<(input: KindActionsInput) => KindPageActions>(() => ({ actions: { delete: { onSelect: run } }, operation }));
-  const kind = { ...NODE, detail: { ...NODE.detail, useActions } } as DetailedKind;
+  const useActions = vi.fn<(input: KindActionsInput) => KindPageActions>(() => ({ actions: { shell: { onSelect: run } }, operation }));
+  const kind = { ...NODE, detail: { ...NODE.detail, useActions, commands: () => ({ secondary: [{ id: 'shell', label: 'Shell' }] }) } } as DetailedKind;
   const panel = { logs: { open: vi.fn() } } as unknown as PanelHostV1;
   const { accessor } = accessorOf();
   const here = { connection: idOf('kind-a'), page: 'node', params: { name: 'kind-worker' } };
@@ -358,7 +419,7 @@ describe('useKindDetailPage: the commands that do something', () => {
     expect(useActions).toHaveBeenLastCalledWith({ page: 'node', name: 'kind-worker', panel, settings: accessor, connection: idOf('kind-a'), record: RECORD });
     renderHook(() => useKindDetailPage(kind, { ...context(here), panel }, resolve));
     expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ settings: undefined, connection: idOf('kind-a') }));
-    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', onSelect: run });
+    expect(source.view?.commands?.secondary?.[0]).toMatchObject({ id: 'shell', onSelect: run });
     expect(source.view?.operation).toBe(operation);
     expect(Object.keys(source.view ?? {}).filter((key) => /^(extension|tabOutlet|headerMenuOutlet)/.test(key))).toEqual([]);
   });
