@@ -76,11 +76,11 @@ describe('openLogs: what the host reopens a target with', () => {
   const since = new Date('2026-12-01T10:00:00.000Z');
   const selection = { rules: [{ defaultsOnly: true }], include: ['checkout/cart-api-1/proxy'], exclude: [] };
 
-  it('is the selection and the limit the session had, Previous, and Since as the time the runtime reads', () => {
+  it('is the selection and the limit the session had, Previous, and Since as the time the runtime reads, with no tail', () => {
     openLogSession.mockReturnValue(session);
     openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') }, { selection, limit: 40, since, previous: true });
     const request = openLogSession.mock.calls[0]?.[0];
-    expect(request).toMatchObject({ selection, limit: 40, sinceTime: since, previous: true, follow: true, tailBudget: 1000 });
+    expect(request).toMatchObject({ selection, limit: 40, sinceTime: since, previous: true, follow: true, tailBudget: 0 });
     expect(request?.selection).toBe(selection);
     expect(request?.sinceTime).toBe(since);
   });
@@ -99,6 +99,45 @@ describe('openLogs: what the host reopens a target with', () => {
     expect(request?.limit).toBe(20);
     expect(request?.selection).toBeUndefined();
   });
+});
+
+// A Since reads the whole range: the request carries the time and a tail budget of 0, which is no tail limit. Absent, the runtime would apply its default of 1,000 lines, which cut a range to its last lines. The view's
+// buffer bounds what is kept, and its dropped-lines count says what was not.
+describe('openLogs: Since and the tail', () => {
+  const since = new Date('2026-12-01T10:00:00.000Z');
+  const targets = {
+    'a Pod': { key: 'k8s:core/pods', name: 'cart-api-1', record: () => ({ ...hostRecord({ metadata: { name: 'cart-api-1', namespace: 'checkout', uid: 'u-2' }, spec: {}, status: {} }, undefined, 'k8s:core/pods'), route: { connection: 'kind-a' } }) },
+    'a workload': { key: 'k8s:apps/deployments', name: 'cart-api', record: () => recordIn('kind-a') },
+  } as const;
+
+  for (const [label, target] of Object.entries(targets)) {
+    const open = (options?: Parameters<typeof openLogs>[1]) => {
+      openLogSession.mockReturnValue(session);
+      openLogs({ plugin: 'kubernetes', key: target.key, name: target.name, record: target.record() }, options);
+      return openLogSession.mock.calls[0]?.[0];
+    };
+
+    it(`asks for the range and no tail limit when ${label} is opened with a Since: its time and a tail budget of 0, explicitly`, () => {
+      const request = open({ since });
+      expect(request?.sinceTime).toBe(since);
+      expect(request).toHaveProperty('tailBudget', 0);
+    });
+
+    it(`asks for 1,000 lines when ${label} is opened with no Since`, () => {
+      expect(open()?.tailBudget).toBe(1000);
+      expect(open({ limit: 20, previous: false })?.tailBudget).toBe(1000);
+    });
+
+    it(`asks for the range of the previous instance, and no tail limit, when ${label} is opened with a Since and Previous`, () => {
+      const request = open({ since, previous: true });
+      expect(request).toMatchObject({ sinceTime: since, previous: true, tailBudget: 0 });
+    });
+
+    it(`keeps the tail of 1,000 lines for the previous instance of ${label} when there is no Since`, () => {
+      expect(open({ previous: true })).toMatchObject({ previous: true, tailBudget: 1000 });
+      expect(open({ previous: true })?.sinceTime).toBeUndefined();
+    });
+  }
 });
 
 describe('openLogs: the session', () => {
