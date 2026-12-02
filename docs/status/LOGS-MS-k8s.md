@@ -6,8 +6,8 @@ Branch `wip/logs-v2`, on `feature/ui-next` at 086c111c (#331). The backend comes
 
 - **The plugin serves logs through the SDK's v2 manager and no longer through v1.** `pkg/plugin/logs` registers one kind of source, the container of a Pod (`container`), and a resolver for each of Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet and Job. The v1 log lane is removed. A CronJob is refused. `plugin.yaml` declares `log.v2` in place of `log`.
 - **Catalog.** A source is a container of a Pod that the workload controls (controller owner reference: the workload, or, for a Deployment, one of its ReplicaSets). One list per feed at open, then a watch from the version of the list, a new list when a watch cannot go on (410, an error event, a version that is gone). Defaults: regular containers on; init and ephemeral containers listed and off for a workload; every container of a Pod on. Rank: the pod that has been ready longest first (kubectl's order), then restarts, then age; a pod being deleted last.
-- **Instance and restart.** A source's instance is its container ID. A restart gives the source a new instance, and the SDK writes a marker with how the old container ended (`OOMKilled (exit code 137)`) before the first line of the new one.
-- **Failures.** The errors of the kind carry a class and no text of the cluster, and the SDK says the sentence of the class.
+- **Instance and restart.** A source's instance is its container ID. A restart gives the source a new instance, and the SDK writes a marker with how the old container ended (`OOMKilled (exit code 137)`) before the first line of the new one. A container of a pod that is being deleted has none in a workload's session (see "Pods being deleted, and logs that are gone").
+- **Failures.** The errors of the kind carry a class and no text of the cluster, and the SDK says the sentence of the class. The sentence a kubelet writes in place of a log it cannot read is not a failure and not a line: it ends the source (same section).
 
 This slice (the fixes of the review `s5a-review-k8s`, notes N2, N3, N10, N11, N12, N13, N15):
 
@@ -72,6 +72,37 @@ Otherwise (the pod is gone or cannot be read, or the container ended for good) t
 
 Why the slot matters: a clean end frees the slot, and the next waiting source takes it at once. The new container comes 10 seconds to 5 minutes later, and the source would wait behind sources that rank below it. A failed stream keeps the slot.
 
+## Pods being deleted, and logs that are gone
+
+Both come from the first run on a real cluster (kind, Kubernetes 1.35): a Deployment of 30 pods read at limit 20, then scaled to 3. The 27 pods that go spend their termination grace period (30 s) terminating. When the streams of the dying pods ended, the SDK gave their slots to sources of other dying pods that were waiting, and the containers of those were gone already. The kubelet answers a request for a container whose log is gone with HTTP 200 and a sentence as the body, `unable to retrieve container logs for containerd://<id>`. The viewer showed it as an ordinary log line, and, as the source then had a line with no timestamp to resume from, opened it again with "some lines may be missing".
+
+### A workload's session does not open a pod that is being deleted
+
+In the session of a Deployment, StatefulSet, DaemonSet, ReplicaSet or Job, a container of a pod that has a deletion timestamp has no instance (`Instance` is empty). The SDK treats a source with no instance as not openable (its scheduler, rule 6; its own tests cover a source that streams and one that waits for a retry, and this plugin's session tests one that waits for a slot):
+
+- A source that waits for a slot leaves the queue and is `pending`: it is never promoted. A source that holds a slot and has no reader (it waits for its start, or for a retry) gives the slot back and is `pending`.
+- A reader that is open is not stopped. It reads to the end of its stream, so the last lines of a container that is killed at the end of its grace period, which say why, are delivered. When the stream ends, whatever it ended with, the slot is free and the source is `pending`: the SDK's word for a source with no instance, not `ended`.
+- The pod's sources stay in the default selection (a source the rule left out is stopped, with the lines it had not delivered) and keep their rank, last. The update that takes the instance away has no restart reason: nothing replaces the container.
+- A Pod's own session is not changed. It asks for one pod by name, and a pod that is stuck terminating is where one looks to see why, so it is opened whatever it is doing.
+
+What it costs, by the same rule: a read that does not follow (the headless read) skips the pods being deleted, which it lists as `pending`; a source of such a pod whose stream is cut is not opened again; and one that is switched off and on is not read again.
+
+**In a rollout, terminating pods keep their slots until they are gone.** Their streams stay open for their last lines, and the SDK does not stop a stream because a source that ranks better waits (only a pin, or a lower limit, does). When the Deployment has as many pods as the limit, a new pod's source can wait for a slot for up to the termination grace period (30 s unless the pod says another). In the run, the open `pods/log` streams stayed at the limit, 20, for the 30 s that the old pods of a rollout spent terminating; that new pods waited for them is read from the limit and the rule, and was not looked for.
+
+### A log that is gone ends the source
+
+The kubelet of Kubernetes 1.35 says 200 before it hands the request to the container runtime, so what it writes when it cannot read the log is the body of a 200. The kind reads the first line of every stream (follow, finite, previous and a resume) and of every replay count, and when the whole line is one of these the source ends with the reason `The container's log is gone`: the viewer shows `ended: The container's log is gone`, no line is delivered, it is not a failure and not tried again, and a new container ID opens it again.
+
+| First line of the stream | When the kubelet says it |
+|---|---|
+| `unable to retrieve container logs for <runtime>://<id>` | the runtime has no container with the ID the pod's status holds |
+| `failed to try resolving symlinks in path "<path>": ... no such file or directory` (newer kubelets: `failed to resolve log path "<path>": ...`) | the link of the log file cannot be followed |
+| `failed to open log file "<path>": ... no such file or directory` | the file of the log is not there |
+
+The match is conservative. The plugin asks for timestamps in every read and the kubelet puts one before each line of a log, so a log never starts with one of these, and only the first line of the stream, whole, is looked at. A line of the application that says the same, a sentence that is not the first line, one that has the words and no `<runtime>://<id>`, and a refusal about the log file that is not "no such file or directory" (a permission denied) are all delivered. The start of a stream is held back only while it could still be one of these: the first byte of a log is a digit, so a log is handed on as it arrives, with nothing read ahead, and a follow of a container that has said nothing yet is not waited on for longer than before.
+
+The replay count reads the same first line and ends the source the same way, so when markers are asked for a log that is gone costs the one request of the count, and its stream is not opened.
+
 ## Not verified on a real cluster
 
 All of this ran against fakes: a fake clientset, a fake kubelet over HTTP, and the SDK's `logtest` harness on a fake clock. No kind cluster, no managed cluster, and no RBAC-restricted role was used. Taken from my reading of upstream source and not observed:
@@ -85,10 +116,11 @@ All of this ran against fakes: a fake clientset, a fake kubelet over HTTP, and t
 - What a 401 at the expiry of a token does to a source in the host (it fails for good by the rule above).
 - The numbers of the cost table: they are computed from the code and counted in fakes, not from the API server's metrics.
 - The RBAC fallbacks against a role that denies them.
+- The two rules of "Pods being deleted, and logs that are gone" have not been run on a cluster since the run that found what they answer. Of the sentences of a log that is gone, the run showed `unable to retrieve container logs for`; the two about the path are taken from the kubelet's source (v1.35.0; `failed to resolve log path` is the wording of its development branch), and that a kubelet writes them after a 200, as it does the first, is not observed. The development branch of the kubelet sends the first sentence before the 200, as a Bad Request, which the plugin takes for `UNAVAILABLE` and opens again, as it did before; it is not read as a gone log. That the sources of dying pods end `pending` and not `ended` is seen in tests only.
 
 ## Verification
 
-`GOWORK=off GOTOOLCHAIN=local`: `go build ./...` and `go vet ./pkg/plugin/...` clean; `go test -race -count=1 ./pkg/plugin/logs/...` with and without `-short`, and `-race -count=20`, pass; `gofmt -l pkg/plugin/logs` is empty. Nothing under `ui/` changed in this part of the slice (the UI is the next section). Each change of this slice is a red commit (a failing test) then the fix.
+`GOWORK=off GOTOOLCHAIN=local`: `go build ./...` and `go vet ./pkg/plugin/...` clean; `go test -race -count=1 ./pkg/plugin/logs/...` with and without `-short`, and `-race -count=20`, pass; `gofmt -l pkg/plugin/logs` is empty. Nothing under `ui/` changed in this part of the slice (the UI is the next section). Each change of this slice is a red commit (a failing test) then the fix. The same holds for the two rules of "Pods being deleted, and logs that are gone": each has a red commit and then its fix, and the unit tests of `goneGuard` came with its fix, as the type did not exist before it. The commands above were run after both.
 
 ## UI: the Logs of a Pod and of five kinds of workload
 
