@@ -135,3 +135,32 @@ The plugin's tests hold the request (`api/app`, `api/agent`, `cart-api/app`) and
 2026-12-01: Checks. Go, on `eedaa3cd0c`: `GOWORK=off GOTOOLCHAIN=local go build ./...`, `go vet ./pkg/plugin/exec/...` and `go test ./pkg/plugin/exec/... -count=1` (no `-short`) exit 0. `ui/`, on `d1733edc45`: `pnpm run typecheck`, `pnpm run lint`, `pnpm test` (154 files, 5,422 tests), `pnpm run test:scripts` and `pnpm run build` exit 0; the build left no tracked file changed. Not run: the plugin built into a host (browser or native), the shell tab seen in a window.
 
 2026-12-01: Side findings. A shell the person leaves with a non-zero status keeps its older presentation in this UI (`exec session failed` as output, state `Failed`): the plugin's `Exec failed` / `Command exited with status N.` is in the stream's error and the host does not word it (not changed, ordered). The SDK sends the text of a handler error it did not classify as terminal bytes (host catalog entry 4); this plugin sanitises its own.
+
+## Follow-up: the pull request (base state, the checks CI runs, evidence)
+
+2026-12-01: Base state. `origin/feature/ui-next` moved from `7691afac` (#327) to `086c111c`: four commits, #328 to #331 (the Node shell, K1 to K4). They touch `pkg/plugin/exec/register.go` (this branch changes it too, in other hunks: the registered command of the Pod handler, the missing-shell texts, the log line; theirs: `nodeExecHandler` in place of the inline Node handler), `go.mod` and `go.sum` (plugin-sdk v0.28.0), the Node shell's Go and its UI (`ui/src/kinds/`), `README.md` and four status notes. Nothing under `ui/vendor/` or `ui/src/contract/` changed. A dry-run merge (`git merge-tree --write-tree`) is clean: `register.go` merges by itself and nothing conflicts. The branch is not updated: the repo allows squash and rebase merges only, the branches of #326 to #331 carry no merge of the base, and a rebase would rewrite the red-then-green commits this note names. The checks below also ran on that merge (a scratch worktree, removed, nothing committed).
+
+2026-12-01: What PR CI runs. `.github/workflows/pr.yml` (UI checks: `pnpm install --frozen-lockfile`, `lint`, `test`, `test:scripts`, `build`, which type-checks first) and, for a PR that changes `pkg/**` (this one does), `go-checks.yml`: `go build ./...`, `go vet ./...`, the Windows build of `./pkg`, `go test -race -count=1 ./...` (no `-short` tier) and golangci-lint v2.15.0, pinned by version and sha256, with `--no-config --new=false --new-from-patch=<the PR's patch>`. No workflow and no script checks `ui/vendor/HOST_COMMIT` against the host's origin or main (only `hack/vendor-host.sh` writes it), so CI does not enforce that the host commit is merged; the merge order does (above).
+
+2026-12-01: Checks on `8fbce565` (the commits after it add this note and the evidence images only). One at a time, on a machine whose 1-minute load average was 15 to 32 (other agents were running; `uptime` before the first check: `15.65 15.48 16.70`); `pnpm test` with `--maxWorkers=8` and `go test` with `-p 6` to share it. Node v26.12.0 (CI pins 26.13.0), pnpm 12.14.0, go1.27.4, `GOWORK=off GOFLAGS= GOTOOLCHAIN=local`.
+
+| Check | Result | Time | 1-min load, start / end |
+|---|---|---|---|
+| `pnpm install --frozen-lockfile` | lockfile up to date | 0 s | 15.65 / 15.65 |
+| `pnpm run typecheck` (six projects) | exit 0 | 2 s | 15.65 / 15.65 |
+| `pnpm run lint` | exit 0 | 10 s | 15.65 / 18.86 |
+| `pnpm test` | 154 files, 5,422 tests passed | 14 s | 15.30 / 19.26 |
+| `pnpm run test:scripts` | 44 of 44 | 12 s | 19.26 / 19.45 |
+| `pnpm run build` (typecheck, `vite build`, `check-bundle`) | exit 0 | 5 s | 19.45 / 19.01 |
+| `go build ./...` | exit 0 | 10 s | 19.86 / 20.59 |
+| `go vet ./...` | exit 0 | 1 s | 22.71 / 22.71 |
+| `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /dev/null ./pkg` | exit 0 | 5 s | 22.71 / 21.53 |
+| `go test -race -count=1 -p 6 ./...` | every package ok (`pkg/plugin/resource` 94.9 s, `helm` 19.3 s, `exec` 5.4 s, `logs` 3.8 s) | 105 s | 21.53 / 32.19 |
+| `go test -count=1 ./pkg/plugin/exec/... ./pkg/plugin/logs/...` (no `-short`) | ok | 10 s | 32.19 / 30.94 |
+| golangci-lint v2.15.0 with CI's flags | `0 issues.` | 5 s | 29.67 / 28.81 |
+
+On the merge of this branch into `086c111c` (the exec and logs run without `-race` was not repeated: the race run covers both): all the other checks exit 0; `pnpm test` 155 files, 5,442 tests (the Node shell's 20 more), `go test -race` 110 s, golangci-lint `0 issues.` against the patch of the merge. The builds left no tracked file changed in this worktree.
+
+2026-12-01: Go lint. This supersedes the "not run" of the `b078a8d1e0` note. CI's way needs neither a container nor `go run`: the release binary of the pinned version with `--no-config`. v2.15.0 for darwin-arm64 came from the release (the archive's sha256 checked against the release's checksum file, whose linux-amd64 line is the sha256 the workflow pins) and ran with CI's flags and the patch `git diff 7691afac HEAD`. Without the patch the same binary reports three older findings, two ST1005 in `pod_attach.go` and one errcheck in `pod_attach_test.go`, so it does analyse this module; none is on a line this branch changes. The installed v2.11.2 is not CI's version and was not used.
+
+2026-12-01: Evidence. `docs/pr-evidence/action-target-menus/` holds six of the native screenshots (WebP, 1440 x 900, from the WKWebView runs on macOS against a kind cluster at host `675647293d` and plugin `ce3ad77a0b`; the commits after `ce3ad77a0b`, the log line `eedaa3cd0c` and the third vendoring `d1733edc45`, were not run natively): the Shell menu of a Pod of three containers (`shell-menu.webp`), disabled rows with the reason tip (`shell-menu-disabled-row-tip.webp`), the Logs menu and its groups (`logs-menu-groups.webp`), the Forward port submenu grouped by container (`forward-port-submenu.webp`), a busybox container's shell opened with `sh` in the tab `atm-shell/bb` (`shell-busybox-sh-tab.webp`), and an nginx container's `bash` beside it in the tab `atm-shell/ng` (`shell-nginx-bash-two-tabs.webp`). None shows the failure reason of the shell that did not start: that was not seen in a window.
