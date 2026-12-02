@@ -39,7 +39,7 @@ const KINDS = [
 ] as const;
 
 const OBJECT = { metadata: { name: 'cart-api', namespace: 'checkout', uid: 'u-1' }, spec: { replicas: 2, selector: { matchLabels: { app: 'cart-api' } } }, status: { replicas: 2 } };
-const pageOf = (page: string, connection: string | undefined = 'kind-a'): RouteV1 => ({ page, connection, params: { namespace: 'checkout', name: 'cart-api' } });
+const pageOf = (page: string): RouteV1 => ({ page, connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } });
 
 /** A record of the workload as the host holds it: admitted for a connection (`route`), which is the one the session reads through. */
 const recordIn = (connection: string, object: unknown = OBJECT) => ({ ...hostRecord(object), route: { connection } });
@@ -110,7 +110,7 @@ describe.each(KINDS)('workloadLogTarget of a $kind: what the tab and the card sa
   });
 
   it('links to the page as the page was opened: a page opened with no connection in its route is linked without one, so the link finds the tab that is open', () => {
-    const none = workloadLogTarget(inputs(kind, { route: pageOf(kind.page, undefined) }));
+    const none = workloadLogTarget(inputs(kind, { route: { ...pageOf(kind.page), connection: undefined } }));
     expect(none.resource?.route).toEqual({ page: kind.page, connection: undefined, params: { namespace: 'checkout', name: 'cart-api' } });
   });
 

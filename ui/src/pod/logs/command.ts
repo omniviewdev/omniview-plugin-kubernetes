@@ -2,18 +2,15 @@ import type { MenuItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
+import { logsCommand, type LogsCommand } from '../../logs/command';
 import type { PodDetail } from '../data/object';
 import { CONTAINER_KIND_TITLES, containersOf, containerStateOf, type ContainerKind } from '../overview/model';
 
 import { CONTAINER_NOT_STARTED, hasRun, logsUnavailable } from './availability';
 import { podLogTarget } from './target';
 
-// The Logs command of a Pod's header: what pressing it does, and why it cannot be pressed. It asks the host, through the panel handle the host gave the page (`ctx.panel`), to open a session in
-// ITS Logs tool for this Pod's descriptor (`./target.ts`). A host that predates the handle leaves it absent, and the contract's rule is that a plugin that needs it tests for it: the command
-// then says so, in the kit's pattern for a command that cannot be used (it stays where the design puts it, keeps its focus, does nothing, and the reason is its description).
-
-/** Why Logs cannot be pressed on a host that gave the page no panel handle (a host from before P1b-3a): the sentence the contract's spec for this step gives. */
-export const NO_PANEL = 'This version of Omniview cannot show logs here.';
+// The Logs command of a Pod's header: what pressing it does, and why it cannot be pressed. It asks the host, through the panel handle the host gave the page (`ctx.panel`), to open a session in ITS Logs tool for this
+// Pod's descriptor (`./target.ts`). The press, and the reason of a host that predates the handle, are the shared command's (`../../logs/command.ts`): what is the Pod's is when it has no logs, a Pod no container of which has started.
 
 export type PodLogsInputs = {
   /** The id the plugin is installed under, which the host tells a page. */
@@ -32,11 +29,9 @@ export type PodLogsInputs = {
   readonly route: RouteV1;
 };
 
-/** What the header's command needs: the callback, when it cannot be pressed why, and, for a Pod of several containers whose logs can be read, the containers to choose from. Absent members are absent (never `undefined` as a value). */
-export type PodLogsCommand = {
-  readonly onSelect: () => void;
-  readonly disabledReason?: string | undefined;
-  /** All containers first, then each container in the groups the Pod page has: the button is then a menu button, and its own press (a host that predates the menu) opens every container. Absent for a Pod of one container, and while Logs cannot be pressed. */
+/** What the header's command needs: the shared command's (the callback, and when it cannot be pressed why) and, for a Pod of several containers whose logs can be read, the containers to choose from. The menu is absent (never `undefined` as a value) for a Pod of one container, and while Logs cannot be pressed. */
+export type PodLogsCommand = LogsCommand & {
+  /** All containers first, then each container in the groups the Pod page has: the button is then a menu button, and its own press (a host that predates the menu) opens every container. */
   readonly menu?: readonly MenuItem[] | undefined;
 };
 
@@ -47,7 +42,7 @@ const containerCount = ({ spec }: PodDetail): number => (spec.containers?.length
 
 /**
  * The menu of the Logs button of a Pod of several containers: all of them first (what the press of a Pod with one opens), then a group for each kind of container the Pod has, named as the Pod page names its sections, with a row for each
- * container and the word of its state. A container that never ran has no log to read, so its row is disabled, with the reason. Choosing a container opens a session of that container alone.
+ * container and the word of its state. A container that never ran has no log to read, so its row is disabled, with the reason. Choosing a container opens the Pod's session with a selection that pins that container.
  */
 function logsMenu(pod: PodDetail, open: (container?: string) => void): readonly MenuItem[] {
   const groups = KINDS.flatMap((kind): MenuItem[] => {
@@ -78,26 +73,21 @@ function logsMenu(pod: PodDetail, open: (container?: string) => void): readonly 
 }
 
 /**
- * The Logs command of one Pod. The host's reason comes first: a host that cannot show logs cannot show them when the Pod has started a container either. Pressing it again for the same Pod asks the host again with the same descriptor id; what the
- * host does with a Pod that already has a session is the host's (P1b-3a opens another, as a twin: see the status file of this step). A Pod of one container opens its logs from the press. A Pod of several offers its containers as the menu of the
+ * The Logs command of one Pod. The host's reason comes first: a host that cannot show logs cannot show them when the Pod has started a container either. Pressing it again for the same Pod asks the host again with the same descriptor id;
+ * what the host does with a Pod that already has a session is the host's: it shows that session and does not open another (A22). A Pod of one container opens its logs from the press. A Pod of several offers its containers as the menu of the
  * button, and the press of an older host, which draws the button plain, opens them all.
  */
 export function podLogsCommand({ panel, pod, ...target }: PodLogsInputs): PodLogsCommand {
-  const reason = panel === undefined ? NO_PANEL : logsUnavailable(pod);
-  const open = (container?: string) => {
-    if (panel === undefined || reason !== undefined) {
-      return;
-    }
+  const command = logsCommand(panel, logsUnavailable(pod) ?? (() => podLogTarget(target)));
+  if (panel === undefined || command.disabledReason !== undefined || containerCount(pod) < 2) {
+    return command;
+  }
 
-    // `undefined` is the host saying it could not (the plugin is not live, the stream could not be made): its console has the reason, and there is no surface for a plugin to say more.
-    panel.logs.open(podLogTarget({ ...target, container }));
-  };
-  const menu = reason === undefined && containerCount(pod) > 1 ? logsMenu(pod, open) : undefined;
+  // The menu opens the same descriptor with one container, or none: what the press does.
   return {
-    onSelect: () => {
-      open();
-    },
-    ...(reason === undefined ? {} : { disabledReason: reason }),
-    ...(menu === undefined ? {} : { menu }),
+    ...command,
+    menu: logsMenu(pod, (container) => {
+      panel.logs.open(podLogTarget({ ...target, container }));
+    }),
   };
 }

@@ -15,7 +15,10 @@ export function reasonOf(commands: KindCommands | undefined, actions: KindAction
   return commands !== undefined && hasUnavailable(commands, actions) ? 'Not in this version' : undefined;
 }
 
-/** The header's commands for the layout: each one with an action does it, each other is unavailable with its reason. A kind that lays out none has no commands but the page's own Refresh. */
+/**
+ * The header's commands for the layout: each one with an action does it, each other is unavailable with its reason. A kind that lays out none has no commands but the page's own Refresh. An item of the menu is
+ * disabled, with the reason the layout states for it (a Logs that a CronJob never has), or with none.
+ */
 export function unavailableCommands(layout: KindCommands | undefined, actions: KindActions = {}): Omit<PageHeaderCommands, 'utility'> | undefined {
   const disabledReason = reasonOf(layout, actions);
   if (layout === undefined) {
@@ -29,7 +32,7 @@ export function unavailableCommands(layout: KindCommands | undefined, actions: K
     ...(layout.primary === undefined ? {} : { primary: command(layout.primary) }),
     ...(layout.secondary === undefined || layout.secondary.length === 0 ? {} : { secondary: layout.secondary.map(command) }),
     ...(layout.danger === undefined ? {} : { danger: command(layout.danger) }),
-    ...(layout.menu === undefined || layout.menu.length === 0 ? {} : { menu: layout.menu.map(({ id, label }) => ({ id, label, onSelect: none, disabled: true })) }),
+    ...(layout.menu === undefined || layout.menu.length === 0 ? {} : { menu: layout.menu.map(({ id, label, disabledReason: stated }) => ({ id, label, onSelect: none, disabled: stated ?? true })) }),
   };
   return Object.keys(commands).length === 0 ? undefined : commands;
 }

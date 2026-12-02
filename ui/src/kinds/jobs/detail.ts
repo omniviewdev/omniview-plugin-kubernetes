@@ -100,7 +100,7 @@ export const jobOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a Job's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Job`; K59). Every one of them is offered unavailable (`../detail/commands.ts`). */
+/** The commands of a Job's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Job`; K59). Every one of them but Logs is offered unavailable (`../detail/commands.ts`); Logs is the page's to do (`../../logs/workload`). */
 export function jobCommands(): KindCommands {
   return {
     primary: { id: 'logs', label: 'Logs' },
@@ -108,3 +108,6 @@ export function jobCommands(): KindCommands {
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }, { id: 'suspend', label: 'Suspend…' }],
   };
 }
+
+/** The counts of a Job's status that are its pods: the ones that run (`active`), finished (`succeeded`), failed (`failed`) and are being deleted (`terminating`). The API leaves a count that is zero out, so a Job that never started (a suspended one) says none. */
+export const jobPodCounts = ['active', 'succeeded', 'failed', 'terminating'] as const;

@@ -1,7 +1,8 @@
+import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
 
-import { statefulSetCommands, statefulSetOverview } from './detail';
+import { statefulSetCommands, statefulSetOverview, statefulSetPodCounts } from './detail';
 import { statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
 
 // The StatefulSet definition, as the mock's `PRINTER.StatefulSet` has it (MOCK k8s-resource-definitions.js:759-763; ch17 K60.3): after the name, Status, Ready, Service and Age. The wide set (Images)
@@ -94,5 +95,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     identity: ['namespace', 'name'],
     overview: statefulSetOverview,
     commands: statefulSetCommands,
+    // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`).
+    useActions: (input) => workloadLogs(statefulSetDefinition, statefulSetPodCounts, input),
   },
 };

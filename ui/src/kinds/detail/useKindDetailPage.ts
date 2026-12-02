@@ -147,7 +147,18 @@ export function useKindDetailPage(
   const current = actionable && route.connection === selected;
   const eligible = placeExtensions && plugin === 'kubernetes' && current;
   const useActions = kind.detail.useActions ?? noActions;
-  const own = useActions({ page, name, panel, settings: settings?.connection, connection: route.connection, record: current ? currentRecord : undefined });
+  const own = useActions({
+    page,
+    name,
+    panel,
+    settings: settings?.connection,
+    connection: route.connection,
+    record: current ? currentRecord : undefined,
+    plugin,
+    route,
+    namespace,
+    scope: connection.named ?? '',
+  });
   const terminating = deletionInProgress(record);
   const actions = {
     ...own.actions,

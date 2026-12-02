@@ -103,8 +103,8 @@ export const deploymentOverview = overviewModel((host): KindOverview => {
 });
 
 /**
- * The commands of a Deployment's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Deployment`; K59): Scale, Restart and Logs, Delete, and the menu. Every one of them is offered
- * unavailable (`../detail/commands.ts`). The rollout's toggle says what it would do: Pause rollout, or Resume rollout while the Deployment is paused.
+ * The commands of a Deployment's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Deployment`; K59): Scale, Restart and Logs, Delete, and the menu. Every one of them but Logs is offered
+ * unavailable (`../detail/commands.ts`); Logs is the page's to do (`../../logs/workload`). The rollout's toggle says what it would do: Pause rollout, or Resume rollout while the Deployment is paused.
  */
 export function deploymentCommands(host: HostRecord): KindCommands {
   const paused = deploymentDetail(host).spec.paused === true;
@@ -121,3 +121,6 @@ export function deploymentCommands(host: HostRecord): KindCommands {
     ],
   };
 }
+
+/** The counts of a Deployment's status that are its pods: `status.replicas`, the pods it targets that are not terminated. The API leaves a count that is zero out, so a Deployment scaled to zero says none. */
+export const deploymentPodCounts = ['replicas'] as const;

@@ -89,7 +89,7 @@ export const daemonSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a DaemonSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.DaemonSet`; K59). Every one of them is offered unavailable (`../detail/commands.ts`). */
+/** The commands of a DaemonSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.DaemonSet`; K59). Every one of them but Logs is offered unavailable (`../detail/commands.ts`); Logs is the page's to do (`../../logs/workload`). */
 export function daemonSetCommands(): KindCommands {
   return {
     primary: { id: 'restart', label: 'Restart' },
@@ -98,3 +98,6 @@ export function daemonSetCommands(): KindCommands {
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
   };
 }
+
+/** The counts of a DaemonSet's status that are its pods: the nodes that run one of them and are meant to (`currentNumberScheduled`), and the nodes that run one and are not (`numberMisscheduled`). */
+export const daemonSetPodCounts = ['currentNumberScheduled', 'numberMisscheduled'] as const;

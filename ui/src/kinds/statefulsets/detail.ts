@@ -99,7 +99,7 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a StatefulSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.StatefulSet`; K59). Every one of them is offered unavailable (`../detail/commands.ts`). */
+/** The commands of a StatefulSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.StatefulSet`; K59). Every one of them but Logs is offered unavailable (`../detail/commands.ts`); Logs is the page's to do (`../../logs/workload`). */
 export function statefulSetCommands(): KindCommands {
   return {
     primary: { id: 'scale', label: 'Scale' },
@@ -108,3 +108,6 @@ export function statefulSetCommands(): KindCommands {
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
   };
 }
+
+/** The counts of a StatefulSet's status that are its pods: `status.replicas`, the pods its controller made that are not terminated. */
+export const statefulSetPodCounts = ['replicas'] as const;

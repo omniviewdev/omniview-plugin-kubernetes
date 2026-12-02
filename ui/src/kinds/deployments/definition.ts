@@ -3,10 +3,11 @@ import { deploymentTabs } from '@omniviewdev/kubernetes-extension-points';
 import { useRowCapabilities } from '../../extensions/capabilities';
 import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
+import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 
-import { deploymentCommands, deploymentOverview } from './detail';
+import { deploymentCommands, deploymentOverview, deploymentPodCounts } from './detail';
 import {
   deploymentRecord,
   deploymentRow,
@@ -110,6 +111,8 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     identity: ['namespace', 'name'],
     overview: deploymentOverview,
     commands: deploymentCommands,
+    // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`).
+    useActions: (input) => workloadLogs(deploymentDefinition, deploymentPodCounts, input),
     placeExtensions: deploymentPlacement,
     tabPoints: [deploymentTabs.id],
   },

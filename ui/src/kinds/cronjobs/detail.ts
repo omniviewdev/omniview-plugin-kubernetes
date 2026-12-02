@@ -86,9 +86,13 @@ export const cronJobOverview = overviewModel((host): KindOverview => {
   };
 });
 
+/** Why a CronJob's Logs is unavailable: it runs Jobs and has no pods of its own, so there is nothing for its Logs to read; its Jobs have theirs. */
+const LOGS_UNAVAILABLE = 'Logs are not available for a CronJob. Open one of its Jobs.';
+
 /**
  * The commands of a CronJob's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.CronJob`; K59): Run now, the toggle of its schedule, Delete, and the menu. Every one of them is
- * offered unavailable (`../detail/commands.ts`). The toggle says what it would do: Suspend, or Resume while the CronJob is suspended.
+ * offered unavailable (`../detail/commands.ts`). The toggle says what it would do: Suspend, or Resume while the CronJob is suspended. Logs is in the menu and is unavailable for good, with a reason that says so: a
+ * CronJob has no pods of its own, its Jobs do, and the Logs of a Job is what reads them.
  */
 export function cronJobCommands(host: HostRecord): KindCommands {
   const suspended = cronJobDetail(host).spec.suspend === true;
@@ -96,6 +100,6 @@ export function cronJobCommands(host: HostRecord): KindCommands {
     primary: { id: 'run-now', label: 'Run now' },
     secondary: [suspended ? { id: 'resume', label: 'Resume' } : { id: 'suspend', label: 'Suspend' }],
     danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'logs', label: 'Logs' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
+    menu: [{ id: 'logs', label: 'Logs', disabledReason: LOGS_UNAVAILABLE }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
   };
 }
