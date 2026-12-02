@@ -368,7 +368,10 @@ func TestTheBackoffOfAWatchIsSpreadByTheJitter(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second}, spread, "the jitter spreads the delay the backoff is at")
+	// The third attempt failed too, and the watch may already have asked for the delay after it: the two the
+	// test waited for are the first two.
+	require.GreaterOrEqual(t, len(spread), 2)
+	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second}, spread[:2], "the jitter spreads the delay the backoff is at")
 }
 
 func TestTheJitterOfAnEngineThatHasNoneSpreadsADelayByAFifthEitherWay(t *testing.T) {
