@@ -38,8 +38,8 @@ const maxReasonBytes = 64
 type podSource struct {
 	logsv2.LogSource
 	// restart says how the previous instance of the container ended, as its status tells it
-	// ("OOMKilled (exit code 137)"), and is empty when the status says nothing. It is the text of
-	// the event that gives the source a new instance.
+	// ("OOMKilled (exit code 137)"), and is empty when the status says nothing, and when the source has no
+	// instance (see opensAfresh). It is the text of the event that gives the source a new instance.
 	restart string
 	// fate is what the end of the container's stream means, as the pod said it. It is the plugin's own
 	// and does not travel: the SDK is told what the source is, and the kind is asked what its end means.
@@ -97,6 +97,7 @@ func containersOf(pod *corev1.Pod) []podContainer {
 func containerSources(resource string, pod *corev1.Pod) []podSource {
 	rank := podRank(pod)
 	completed := pod.DeletionTimestamp == nil && terminal(pod)
+	opens := opensAfresh(resource, pod)
 	containers := containersOf(pod)
 	out := make([]podSource, 0, len(containers))
 	for _, c := range containers {
@@ -112,13 +113,31 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 			source.Labels[dimNode] = pod.Spec.NodeName
 		}
 		if c.status != nil {
-			source.Instance = c.status.ContainerID
-			source.restart = restartReason(c.status)
+			if opens {
+				source.Instance = c.status.ContainerID
+				source.restart = restartReason(c.status)
+			}
 			source.fate = c.fate(pod)
 		}
 		out = append(out, source)
 	}
 	return out
+}
+
+// opensAfresh says whether a session on resource may open the containers of pod that it does not read yet.
+//
+// A workload's session does not open those of a pod that is being deleted: they get no instance, which is
+// how the SDK is told that a source is not openable. It holds such a source as pending, gives it no slot, and
+// promotes none of them when a slot frees; a reader that is open is not stopped, and reads to the end of its
+// stream (the last lines of a container that is killed at the end of its grace period are the ones that say
+// why), after which the source is left pending. A scale-down or a rollout deletes many pods at once, and those
+// that wait for a slot would otherwise take, one dying pod after another, the slots that the streams of the
+// dead free, ahead of the pods that stay: the containers of a pod that has been deleted for a while are gone.
+//
+// A Pod's session asks for that pod by name and reads it whatever it is doing: a pod that is stuck
+// terminating is where one looks to see why.
+func opensAfresh(resource string, pod *corev1.Pod) bool {
+	return resource == resourcePods || pod.DeletionTimestamp == nil
 }
 
 // inDefaultRule says whether a container is among the sources a session selects when its
