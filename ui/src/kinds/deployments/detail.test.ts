@@ -302,7 +302,7 @@ describe('what the definition says of its page', () => {
     expect(deploymentDefinition.detail?.overview).toBe(deploymentOverview);
   });
 
-  it('lays out the commands the mock lays out for a Deployment (K59), every one of them offered unavailable', () => {
+  it('lays out the commands the mock lays out for a Deployment (K59): Logs is the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
     expect(deploymentDefinition.detail?.commands).toBe(deploymentCommands);
     expect(deploymentCommands(record(found('checkout/cart-api').object))).toEqual({
       primary: { id: 'scale', label: 'Scale' },

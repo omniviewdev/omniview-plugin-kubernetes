@@ -53,6 +53,11 @@ describe('unavailableCommands', () => {
     expect(commands?.menu?.map((item) => [item.id, item.label, item.disabled])).toEqual([['roll-back', 'Roll back…', true], ['events', 'Events', true], ['copy-name', 'Copy name', true]]);
   });
 
+  it('gives an item of the menu the reason the kind states for it: an entry that cannot be used for the kind at all says so, and the others only that they are disabled', () => {
+    const stated = unavailableCommands({ menu: [{ id: 'logs', label: 'Logs', disabledReason: 'Logs are not available for a CronJob.' }, { id: 'events', label: 'Events' }] });
+    expect(stated?.menu?.map((item) => [item.id, item.disabled])).toEqual([['logs', 'Logs are not available for a CronJob.'], ['events', true]]);
+  });
+
   it('never calls anything when a command is chosen: there is no action behind it', () => {
     expect(() => {
       commands?.primary?.onSelect();

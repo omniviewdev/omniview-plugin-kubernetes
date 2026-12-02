@@ -22,11 +22,21 @@ import { podPage, podPageDefinition } from './index';
 // Pod it reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, the one connection it starts, and the Logs command it gives the header.
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), openLogStream: vi.fn(), extensionRootOf: vi.fn() };
+  return {
+    ...actual,
+    useConnections: vi.fn(),
+    useConnectionMetadata: vi.fn(),
+    openLogSession: vi.fn(),
+    openLogStream: vi.fn(() => {
+      throw new Error('the plugin opens no log stream of the earlier contract');
+    }),
+    extensionRootOf: vi.fn(),
+  };
 });
 vi.mock('./data/usePod', () => ({ usePod: vi.fn() }));
 
 const connections = vi.mocked(runtime.useConnections);
+const openLogSession = vi.mocked(runtime.openLogSession);
 const openLogStream = vi.mocked(runtime.openLogStream);
 const usePod = vi.mocked(read.usePod);
 const connect = vi.fn(async () => undefined);
@@ -369,7 +379,7 @@ describe('usePodPage: the connection it starts (a development shortcut: a read n
 describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
   const started = { ...object, status: { phase: 'Running', containerStatuses: [{ name: 'app', state: { running: { startedAt: new Date(NOW - 60_000).toISOString() } } }] } };
   const startedRecord = { ...hostRecord(started), route: { connection: idOf('kind-a') } };
-  const stream = { id: 'stream-1' } as unknown as runtime.LogStream;
+  const session = { id: 'session-1' } as unknown as runtime.LogSession;
 
   /** A panel handle that records what it is asked, and the one command of the header the page gives for Logs. */
   function pressed(over: Parameters<typeof context>[0] = {}) {
@@ -381,7 +391,7 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
 
   beforeEach(() => {
     usePod.mockReturnValue(view({ pod: podDetail(startedRecord), record: startedRecord }));
-    openLogStream.mockReturnValue(stream);
+    openLogSession.mockReturnValue(session);
   });
 
   it('opens a session in the Logs tool through the host\'s panel handle for the Pod the page shows, named by the connection the page reads and keyed by its id', () => {
@@ -437,15 +447,20 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
     expect(new Set(targets.map((target) => target?.id)).size).toBe(2);
   });
 
-  it('opens the stream of the Pod\'s own record when the host asks for it, through the plugin it is installed under', () => {
+  it('opens the session of the Pod\'s own record when the host asks for it, through the plugin it is installed under, and never the stream of the earlier contract', () => {
     const { open, command } = pressed({ plugin: 'kubernetes-qa' });
     command?.onSelect();
-    expect(openLogStream).not.toHaveBeenCalled();
+    expect(openLogSession).not.toHaveBeenCalled();
     const feed = open.mock.calls[0]?.[0].open();
-    expect(feed).toBe(stream);
-    expect(openLogStream).toHaveBeenCalledWith(
-      expect.objectContaining({ plugin: 'kubernetes-qa', connection: idOf('kind-a'), resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: startedRecord.record.body, reference: startedRecord.record.reference, route: startedRecord.route, target: '' }),
-    );
+    expect(feed).toBe(session);
+    expect(openLogSession).toHaveBeenCalledWith({
+      plugin: 'kubernetes-qa',
+      connection: idOf('kind-a'),
+      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: startedRecord.record.body, reference: startedRecord.record.reference, route: startedRecord.route }],
+      follow: true,
+      tailBudget: 1000,
+    });
+    expect(openLogStream).not.toHaveBeenCalled();
   });
 
   it('says this host cannot show logs when the host gave the page no panel handle', () => {

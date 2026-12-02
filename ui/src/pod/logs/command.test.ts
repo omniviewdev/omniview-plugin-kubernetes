@@ -4,16 +4,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { LogSessionV1, PanelHostV1, RouteV1 } from '../../contract/v1';
 import { hostRecord } from '../../kinds/testing';
+import { NO_PANEL } from '../../logs/command';
 import { podDetail } from '../data/object';
 
 import { NOT_STARTED } from './availability';
-import { NO_PANEL, podLogsCommand, type PodLogsCommand, type PodLogsInputs } from './command';
+import { podLogsCommand, type PodLogsCommand, type PodLogsInputs } from './command';
 
 // The Logs command of a Pod's header: what it does when it is pressed, and why it cannot be pressed. The panel handle is the host's (`ctx.panel`); here it is a recorder that answers a session. A
-// host that predates it leaves `ctx.panel` absent, and the command says so (the contract's rule: a plugin that needs the handle tests for it).
+// host that predates it leaves `ctx.panel` absent, and the command says so (the contract's rule: a plugin that needs the handle tests for it). The press itself is `../../logs/command`'s; what is the Pod's
+// is the reason it has no logs and the target it hands the host.
 vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, openLogStream: vi.fn() };
+  return { ...actual, openLogSession: vi.fn() };
 });
 
 const RUNNING = { metadata: { name: 'cart-api', namespace: 'checkout' }, spec: { containers: [{ name: 'app' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', state: { running: { startedAt: '2026-11-19T10:00:00Z' } } }] } };
@@ -180,12 +182,13 @@ describe('podLogsCommand: a Pod of several containers', () => {
     for (const [target] of open.mock.calls) {
       expect(target).toMatchObject({ id: 'pod/kind-a/checkout/cart-api', title: 'cart-api', scope: 'kind-a' });
     }
-    vi.mocked(runtime.openLogStream).mockReturnValue({} as runtime.LogStream);
+    vi.mocked(runtime.openLogSession).mockReturnValue({} as runtime.LogSession);
     open.mock.calls[0]?.[0].open();
-    expect(runtime.openLogStream).toHaveBeenCalledWith(expect.objectContaining({ resourceId: 'cart-api', target: '' }));
+    expect(runtime.openLogSession).toHaveBeenCalledWith(expect.objectContaining({ origins: [expect.objectContaining({ resourceId: 'cart-api' })] }));
+    expect(vi.mocked(runtime.openLogSession).mock.calls[0]?.[0].selection).toBeUndefined();
   });
 
-  it('opens one container\'s logs in a session of its own: another id, a title that tells it from the others, and a stream of that container only', () => {
+  it('opens one container\'s logs in a session of its own: another id, a title that tells it from the others, and a session whose selection pins that container only', () => {
     const { panel, open } = handle();
     const command = podLogsCommand(podInputs(CART, { panel }));
     entry(command, 'logs:regular:proxy')();
@@ -193,10 +196,13 @@ describe('podLogsCommand: a Pod of several containers', () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(open.mock.calls[0]?.[0]).toMatchObject({ id: 'pod/kind-a/checkout/cart-api/proxy', title: 'cart-api/proxy', scope: 'kind-a', resource: { label: 'Pod cart-api', kind: 'Pod' } });
     expect(open.mock.calls[1]?.[0]).toMatchObject({ id: 'pod/kind-a/checkout/cart-api/migrate', title: 'cart-api/migrate' });
-    vi.mocked(runtime.openLogStream).mockReturnValue({} as runtime.LogStream);
+    vi.mocked(runtime.openLogSession).mockReturnValue({} as runtime.LogSession);
     open.mock.calls[0]?.[0].open();
     open.mock.calls[1]?.[0].open();
-    expect(vi.mocked(runtime.openLogStream).mock.calls.map(([request]) => request.target)).toEqual(['proxy', 'migrate']);
+    expect(vi.mocked(runtime.openLogSession).mock.calls.map(([request]) => request.selection)).toEqual([
+      { rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] },
+      { rules: [{ where: [{ key: 'container', values: ['migrate'] }] }], include: [], exclude: [] },
+    ]);
   });
 
   it('opens a debug container that ran like any other', () => {

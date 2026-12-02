@@ -23,7 +23,19 @@ const nodeOf = (os: string, status: object = { nodeInfo: { kubeletVersion: 'v1.3
 const NODE = nodeOf('linux');
 const [WINDOWS, BARE] = [nodeOf('windows'), nodeOf('linux', {})];
 const vouched = new Set([NODE, WINDOWS, BARE]);
-const input = (over: Partial<KindActionsInput> = {}): KindActionsInput => ({ page: 'node', name: 'kind-worker', panel, settings: undefined, connection: undefined, record: NODE, ...over });
+const input = (over: Partial<KindActionsInput> = {}): KindActionsInput => ({
+  page: 'node',
+  name: 'kind-worker',
+  panel,
+  settings: undefined,
+  connection: undefined,
+  record: NODE,
+  plugin: 'kubernetes',
+  route: { page: 'node', connection: 'kind-test', params: { name: 'kind-worker' } },
+  namespace: undefined,
+  scope: 'kind-test',
+  ...over,
+});
 
 function Page(props: KindActionsInput) {
   const { actions, dialog, operation } = useNodeShell(props);

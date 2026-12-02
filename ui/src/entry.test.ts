@@ -2,7 +2,7 @@ import { isIconName } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
 import type { ShellTreeNode } from './contract/shell';
-import type { SidebarNodeV1 } from './contract/v1';
+import type { PanelSessionV1, SidebarNodeV1 } from './contract/v1';
 import * as entry from './entry';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
@@ -255,6 +255,14 @@ describe('the contribution', () => {
   it('registers no palette provider: its kinds are found through the keywords of its sidebar entries', () => {
     expect(contributionV1).not.toHaveProperty('palette');
     expect(leaves(contributionV1.sidebar.nodes).every((leaf) => (leaf.keywords?.length ?? 0) > 0)).toBe(true);
+  });
+
+  // The card of a Logs session this plugin opened (`panel.sessions.logs.card`): the host draws the session, and the plugin says where the resource is. One card serves the session of a Pod and the session of a workload.
+  it('says on the card of the Logs session it opened where the resource is, and its Kind when the resource is a workload', () => {
+    const session = (page: string): PanelSessionV1 => ({ id: 's-1', tool: 'logs', title: 'cart-api', scope: 'kind-a', state: 'running', since: 0, cause: '', route: { page, connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } } });
+    const { card } = contributionV1.panel.sessions.logs;
+    expect(card(session('pod'))?.facts).toEqual([['Connection', 'kind-a'], ['Namespace', 'checkout']]);
+    expect(card(session('deployment'))?.facts).toEqual([['Connection', 'kind-a'], ['Namespace', 'checkout'], ['Kind', 'Deployment']]);
   });
 
   // A host that predates the keywords (C1e) admits the bundle and ignores the member: its admission has never refused a member it does not know. What it reads of a node is a node of the shell's tree, so the nodes
