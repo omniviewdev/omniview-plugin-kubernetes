@@ -752,13 +752,13 @@ packages:
       react-dom: ^19.3.1
 
   '@omniviewdev/kubernetes-extension-points@file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz':
-    resolution: {integrity: sha512-jdqiOw6G4ipZG/2HNlAMZW8rldAmjNEO8c1TCPyPzNVL4Xcl8D6veflW5WwmLeN/beMJYl80UZq38iMfVZOtjg==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
+    resolution: {integrity: sha512-IvAlciH222K9NFcDGKSFdHHHm+0NfI00FuF1+X8wdPXJcvK8GJ5AV3J6gDRB5QfXi8S2/jYP9ehA07IatopFxg==, tarball: file:vendor/omniviewdev-kubernetes-extension-points-1.1.0.tgz}
     version: 1.1.0
     peerDependencies:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-xmPRYq13JqUQrCz2jvC07YmaBJ53v7OR5KxG+lVToshM9gHLQiWux+HIOWGeJlCyp8S3pUBNEVr3CLpK4Tf77A==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-vvRO0d/vys342SSpUzlQ0L139MMg+QFXtEQvNkDWTnUgL8Zz8vfdEMcxepKKODTWD/NMdtK8CQUWYuc+SzlTWA==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
