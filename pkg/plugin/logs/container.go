@@ -95,7 +95,7 @@ func containersOf(pod *corev1.Pod) []podContainer {
 // in the order of the pod: the init containers, the regular ones and the ephemeral ones.
 func containerSources(resource string, pod *corev1.Pod) []podSource {
 	rank := podRank(pod)
-	completed := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	completed := pod.DeletionTimestamp == nil && terminal(pod)
 	containers := containersOf(pod)
 	out := make([]podSource, 0, len(containers))
 	for _, c := range containers {
@@ -124,7 +124,10 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 // selection is the default one. A Pod's logs show every container, as they always did. A
 // workload's show the regular containers: the init and the ephemeral ones are in the picker, off.
 // A pod of a workload that has completed or failed is listed and left out of the rule, unless the
-// workload is a Job: a Job's pods complete, and the lines they wrote are what the Job is read for.
+// workload is a Job: a Job's pods complete, and the lines they wrote are what the Job is read for. A pod
+// that is being deleted has not completed, whatever its phase says: since about 1.27 the kubelet moves
+// every pod that is deleted to a terminal phase before it removes it, and a source that the rule left out
+// is stopped, with the lines it had not delivered, which are the ones that say why the pod went.
 func inDefaultRule(resource string, class containerClass, completed bool) bool {
 	switch {
 	case resource == resourcePods:
