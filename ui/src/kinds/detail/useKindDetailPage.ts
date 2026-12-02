@@ -109,7 +109,7 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
  */
 export function useKindDetailPage(
   kind: DetailedKind,
-  { plugin, route, panel }: ContextV1,
+  { plugin, route, panel, settings }: ContextV1,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
 ): DetailPageViewV1 {
   'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
@@ -145,7 +145,7 @@ export function useKindDetailPage(
   const current = status.kind === 'ready' && !view.refreshing && route.page === page && route.connection === selected && !Object.hasOwn(route.params, 'connection');
   const eligible = placeExtensions && plugin === 'kubernetes' && current;
   const useActions = kind.detail.useActions ?? noActions;
-  const own = useActions({ page, name, panel, record: current ? currentRecord : undefined });
+  const own = useActions({ page, name, panel, settings: settings?.connection, connection: route.connection, record: current ? currentRecord : undefined });
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;

@@ -3,7 +3,9 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PanelHostV1 } from '../../contract/v1';
+import { accessorOf, held } from '../../connectionSettings.testing';
+import type { ConnectionSettingsResultV1, PanelHostV1 } from '../../contract/v1';
+import { settle } from '../../landing/organization/testing';
 import type { KindActionsInput } from '../definition';
 import { hostRecord } from '../testing';
 
@@ -21,7 +23,7 @@ const nodeOf = (os: string, status: object = { nodeInfo: { kubeletVersion: 'v1.3
 const NODE = nodeOf('linux');
 const [WINDOWS, BARE] = [nodeOf('windows'), nodeOf('linux', {})];
 const vouched = new Set([NODE, WINDOWS, BARE]);
-const input = (over: Partial<KindActionsInput> = {}): KindActionsInput => ({ page: 'node', name: 'kind-worker', panel, record: NODE, ...over });
+const input = (over: Partial<KindActionsInput> = {}): KindActionsInput => ({ page: 'node', name: 'kind-worker', panel, settings: undefined, connection: undefined, record: NODE, ...over });
 
 function Page(props: KindActionsInput) {
   const { actions, dialog, operation } = useNodeShell(props);
@@ -129,5 +131,57 @@ describe('Node shell: the confirmation, every time', () => {
     press('Node shell');
     press('Open shell');
     expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
+describe('Node shell: what the confirmation says the shell will run', () => {
+  const rows = () => Object.fromEntries([...screen.getByRole('dialog').querySelectorAll('dt')].map((term) => [term.textContent, term.nextElementSibling?.textContent]));
+  const dashes = () => within(screen.getByRole('dialog')).queryAllByRole('img', { name: 'Reading' });
+  const ask = (over: Partial<KindActionsInput>) => {
+    mount(over);
+    press('Node shell');
+  };
+
+  it('shows the Image and the Namespace this connection will use (its own value, else the inherited one), read for this connection each time it opens, with dashes while they are on their way and never what an earlier opening read; Open still sends the identity alone, and nothing is logged', async () => {
+    const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
+    const { accessor, read } = accessorOf(held({ node_shell_image: 'busybox:1.35.0' }));
+    ask({ settings: accessor, connection: 'kind-a' });
+    expect(dashes()).toHaveLength(2);
+    expect(await screen.findByText('busybox:1.35.0')).toBeInTheDocument();
+    expect(rows()).toEqual({ Image: 'busybox:1.35.0', Namespace: 'kube-system' });
+    expect(screen.getByRole('dialog').querySelectorAll('[data-ov-wide="true"]')).toHaveLength(2);
+    expect(screen.queryByText('Not applied')).toBeNull();
+    expect(read).toHaveBeenCalledExactlyOnceWith('kind-a');
+    press('Cancel');
+    const later = Promise.withResolvers<ConnectionSettingsResultV1>();
+    read.mockReturnValueOnce(later.promise);
+    press('Node shell');
+    expect(dashes()).toHaveLength(2);
+    expect(screen.queryByText('busybox:1.35.0')).toBeNull();
+    later.resolve(held({ node_shell_namespace: 'ops' }));
+    await screen.findByText('ops');
+    expect(rows()).toEqual({ Image: 'busybox:1.37.0', Namespace: 'ops' });
+    press('Open shell');
+    expect(open.mock.calls[0]?.[0]).toEqual({ record: NODE, route: { page: 'node', params: { name: 'kind-worker' } } });
+    expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
+  });
+
+  it.each([
+    ['the host has no accessor', () => ({ settings: undefined, connection: 'kind-a' }), held()],
+    ['the page is read in no connection', (settings: NonNullable<KindActionsInput['settings']>) => ({ settings, connection: undefined }), held()],
+    ['the read is refused', (settings: NonNullable<KindActionsInput['settings']>) => ({ settings, connection: 'kind-a' }), { ok: false, reason: 'failed' } as const],
+    ['the plugin has no such settings', (settings: NonNullable<KindActionsInput['settings']>) => ({ settings, connection: 'kind-a' }), held({}, { settings: [] })],
+  ])('is the dialog as it was, with no rows and no word, when %s', async (_, over, answer) => {
+    ask(over(accessorOf(answer).accessor));
+    await settle();
+    const dialog = screen.getByRole('dialog');
+    expect([dialog.querySelector('dt'), within(dialog).queryByRole('img')]).toEqual([null, null]);
+    expect(within(dialog).queryByText(/Not applied|Plugin not running|Not available/)).toBeNull();
+  });
+
+  it('says by the rows that a value is not in effect yet', async () => {
+    ask({ settings: accessorOf(held({}, { inSync: false })).accessor, connection: 'kind-a' });
+    expect(await screen.findByText('Not applied')).toBeInTheDocument();
+    expect(rows()).toEqual({ Image: 'busybox:1.37.0', Namespace: 'kube-system' });
   });
 });

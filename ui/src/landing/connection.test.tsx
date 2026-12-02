@@ -3,6 +3,7 @@ import type * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { accessorOf } from '../connectionSettings.testing';
 import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../contract/v1';
 
 import { ConnectionSettings } from './connection';
@@ -42,18 +43,18 @@ const links: LinkHandler = { hrefOf: (target) => `#/kubernetes/${target.page}`, 
 const LABELS = { 'kubeconfig.cluster': 'north-cluster', 'kubernetes.server': 'https://10.0.0.1:6443', 'kubeconfig.path': '/home/me/.kube/config', 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' };
 const north = (state: Parameters<typeof connectionOf>[1] = 'connected', over: Partial<ConnectionV1> = {}) => connectionOf('north', state, { labels: LABELS, ...over });
 
-/** The page for the connection the route names, over a host that has `rename` when `renames` and gives the page the members it is told to. */
+/** The page for the connection the route names, over a host that has `rename` when `renames` and gives the page the members it is told to; `draw` draws it again for another route, as the host does when only the parameters change (it keeps the page). */
 function mount(view: ConnectionsViewV1, params: Record<string, string> = { id: 'north' }, members: Partial<CustomPageContextV1> = {}, renames = false) {
   const host = hostOf(view, renames);
-  const context: CustomPageContextV1 = { plugin: 'kubernetes', route: { page: 'connection-settings', connection: undefined, params }, connections: host.connections, setParams: vi.fn(), ...members };
-  render(
+  const page = (route: Record<string, string>) => (
     <LinkProvider handler={links}>
       <MenuHost>
-        <ConnectionSettings context={context} />
+        <ConnectionSettings context={{ plugin: 'kubernetes', route: { page: 'connection-settings', connection: undefined, params: route }, connections: host.connections, setParams: vi.fn(), ...members }} />
       </MenuHost>
-    </LinkProvider>,
+    </LinkProvider>
   );
-  return host;
+  const { rerender } = render(page(params));
+  return { ...host, draw: (route: Record<string, string>) => { rerender(page(route)); } };
 }
 
 /** The host holds the plugin's documents (`stored`, by key) for this window. */
@@ -256,5 +257,30 @@ describe('the settings of one connection', () => {
     mount(viewOf(north()));
     await settle();
     expect(screen.getByText('Tags and note')).toBeInTheDocument();
+  });
+
+  it('draws the Node shell card for THIS connection where the host has the accessor, and none where it has not, and starts it over for another connection; what a person types goes to the accessor and to no contributor, no other member of the page and no console', async () => {
+    const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
+    const [openPage, open] = [vi.fn(), vi.fn()];
+    const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
+    const { accessor, read, write } = accessorOf();
+    const page = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage, extensions: { menu }, settings: { open, connection: accessor } });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Image' }), { target: { value: 'registry.example/team/shell:1' } });
+    fireEvent.click(button('Save'));
+    await settle();
+    expect(read).toHaveBeenCalledWith('north');
+    expect(write).toHaveBeenCalledExactlyOnceWith('north', { set: { node_shell_image: 'registry.example/team/shell:1' }, clear: [] });
+    fireEvent.click(button('All connections…'));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect([menu, openPage].flatMap((spy) => spy.mock.calls)).toEqual([]);
+    expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Namespace' }), { target: { value: 'typed-for-north' } });
+    page.draw({ id: 'south' });
+    await settle();
+    expect([read.mock.lastCall, (screen.getByRole('textbox', { name: 'Namespace' }) as HTMLInputElement).value]).toEqual([['south'], '']);
+    cleanup();
+    mount(viewOf(north()), { id: 'north' }, { settings: { open } });
+    await settle();
+    expect(screen.queryByRole('heading', { name: 'Node shell' })).toBeNull();
   });
 });
