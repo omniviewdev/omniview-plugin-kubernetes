@@ -163,14 +163,14 @@ func TestCountOfFewerLinesThanTheTailAndOfNone(t *testing.T) {
 	}
 }
 
-func TestCountOfTheLinesSinceATime(t *testing.T) {
+func TestCountOfTheLinesSinceATimeWithinATail(t *testing.T) {
 	r := newKindRig(t)
 	c := r.kubelet.container("ns", "web-1", "app")
 	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	for i, text := range []string{"too old", "still too old", "inside 1", "inside 2"} {
 		c.current.append(fakeLine{at: base.Add(time.Duration(i)*time.Second + 500*time.Millisecond), text: text})
 	}
-	req := r.request("web-1", "app", since(base.Add(2*time.Second)))
+	req := r.request("web-1", "app", since(base.Add(2*time.Second)), withTailLines(10))
 
 	n, err := r.kind.replayCount(r.ctx, req)
 
@@ -632,4 +632,43 @@ func TestCountOfALogThatEndsInARecordWithNoLineFeedCountsItWhenTheContainerIsNot
 		assert.EqualValues(t, 3, n)
 		assert.Empty(t, r.kubelet.Gets())
 	})
+}
+
+// A reading of a range (a since time, no tail) is counted by reading the range once more, which a
+// large range would make twice the cost. The count is not made: the replay's end is not known.
+func TestCountOfARangeIsNotMadeAndItsEndIsUnknown(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		mutate []func(*logsv2.OpenRequest)
+	}{
+		{"a since and no tail", []func(*logsv2.OpenRequest){since(base)}},
+		{"a since and no tail, of the previous container", []func(*logsv2.OpenRequest){since(base), previous}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newKindRig(t)
+			c := r.kubelet.container("ns", "web-1", "app")
+			c.previous = newFakeLog()
+			r.kubelet.writeNumbered(c, "app", 1, 10)
+
+			n, err := r.kind.replayCount(r.ctx, r.request("web-1", "app", tc.mutate...))
+
+			require.ErrorIs(t, err, logsv2.ErrReplayUnknown)
+			assert.Zero(t, n)
+			assert.Empty(t, r.kubelet.Requests(), "the range is not read to be counted")
+		})
+	}
+}
+
+func TestCountOfAReadingWithATailIsMadeWhateverItsSince(t *testing.T) {
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, mutate := range [][]func(*logsv2.OpenRequest){{withTailLines(5)}, {withTailLines(5), since(base)}, {}} {
+		r := newKindRig(t)
+		r.kubelet.writeNumbered(r.kubelet.container("ns", "web-1", "app"), "app", 1, 10)
+
+		_, err := r.kind.replayCount(r.ctx, r.request("web-1", "app", mutate...))
+
+		require.NoError(t, err)
+		assert.Len(t, r.kubelet.Requests(), 1, "counted by one read")
+	}
 }
