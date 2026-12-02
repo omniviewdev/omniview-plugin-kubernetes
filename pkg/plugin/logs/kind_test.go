@@ -2,7 +2,6 @@ package logs
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -303,7 +302,7 @@ func TestOpenErrorsKeepTheirClassAndNeverCarryTheClusterText(t *testing.T) {
 		status int
 		code   string
 	}{
-		{http.StatusBadRequest, "INVALID_REQUEST"},
+		{http.StatusBadRequest, "UNAVAILABLE"}, // of the current container: see the test of the Bad Requests
 		{http.StatusUnauthorized, "UNAUTHORIZED"},
 		{http.StatusForbidden, "FORBIDDEN"},
 		{http.StatusNotFound, "NOT_FOUND"},
@@ -343,11 +342,6 @@ func TestAContainerThatIsNotRunningYetIsNotReady(t *testing.T) {
 		{"waiting to start", func(c *fakeContainer) { c.waiting = "ContainerCreating" }},
 		{"waiting for its init containers", func(c *fakeContainer) { c.waiting = "PodInitializing" }},
 		{"waiting for its image", func(c *fakeContainer) { c.waiting = "trying and failing to pull image" }},
-		{"a pod that no node has", func(c *fakeContainer) {
-			c.serve = func(w http.ResponseWriter, _ *http.Request) {
-				fakeStatus(w, http.StatusBadRequest, "BadRequest", `pod web-1 does not have a host assigned`)
-			}
-		}},
 		{"a container the kubelet has no status for yet", func(c *fakeContainer) {
 			c.serve = func(w http.ResponseWriter, _ *http.Request) {
 				fakeStatus(w, http.StatusBadRequest, "BadRequest", `container "app" in pod "web-1" is not available`)
@@ -374,17 +368,36 @@ func TestAContainerThatIsNotRunningYetIsNotReady(t *testing.T) {
 	}
 }
 
-func TestAnInvalidRequestThatIsNotAContainerWaitingStaysInvalid(t *testing.T) {
-	r := newKindRig(t)
-	r.kubelet.container("ns", "web-1", "app").serve = func(w http.ResponseWriter, _ *http.Request) {
-		fakeStatus(w, http.StatusBadRequest, "BadRequest", `container side is not valid for pod web-1`)
+func TestARefusedRequestForTheCurrentContainerThatIsNotAContainerWaitingIsTransient(t *testing.T) {
+	for _, text := range []string{
+		`pod "web-1" cannot be found - no logs available`, // the kubelet that has just restarted has not got its pods yet
+		`container side is not valid for pod web-1`,
+	} {
+		for _, req := range []struct {
+			name   string
+			mutate func(*logsv2.OpenRequest)
+		}{{"following", isFollowing}, {"finite", finite}} {
+			t.Run(text+", "+req.name, func(t *testing.T) {
+				r := newKindRig(t)
+				r.kubelet.container("ns", "web-1", "app").serve = func(w http.ResponseWriter, _ *http.Request) {
+					fakeStatus(w, http.StatusBadRequest, "BadRequest", text)
+				}
+
+				_, err := r.open(r.request("web-1", "app", req.mutate))
+				_, countErr := r.kind.replayCount(r.ctx, r.request("web-1", "app", req.mutate))
+
+				for _, got := range []error{err, countErr} {
+					require.Error(t, got)
+					assert.NotErrorIs(t, got, logsv2.ErrSourceNotReady)
+					assert.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(got), "transient: the source is opened again, and not failed for good")
+					var coded *resourcev2.ResourceOperationError
+					require.ErrorAs(t, got, &coded)
+					assert.Empty(t, coded.Message, "it carries its class and no text")
+				}
+				assert.Zero(t, r.leases.held.Load())
+			})
+		}
 	}
-
-	_, err := r.open(r.request("web-1", "app"))
-
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, logsv2.ErrSourceNotReady)
-	assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err), "permanent: the source fails and is not tried again")
 }
 
 func TestThePreviousContainerOfAContainerThatNeverRestartedEndsTheSource(t *testing.T) {
@@ -415,18 +428,29 @@ func TestThePreviousContainerOfAContainerThatNeverRestartedEndsTheSource(t *test
 	assert.Contains(t, r.readLog(r.request("web-1", "app", finite)), "now 000003")
 }
 
-func TestAnInvalidRequestForThePreviousContainerThatIsNotItsAbsenceStaysInvalid(t *testing.T) {
-	r := newKindRig(t)
-	r.kubelet.container("ns", "web-1", "app").serve = func(w http.ResponseWriter, _ *http.Request) {
-		fakeStatus(w, http.StatusBadRequest, "BadRequest", `container side is not valid for pod web-1`)
+func TestARefusedRequestForThePreviousContainerEndsTheSourceWhateverTheKubeletSays(t *testing.T) {
+	for _, text := range []string{
+		`previous terminated container "app" in pod "web-1" not found`,
+		`container side is not valid for pod web-1`,
+		`a sentence of a kubelet that words it otherwise`,
+	} {
+		t.Run(text, func(t *testing.T) {
+			r := newKindRig(t)
+			r.kubelet.container("ns", "web-1", "app").serve = func(w http.ResponseWriter, _ *http.Request) {
+				fakeStatus(w, http.StatusBadRequest, "BadRequest", text)
+			}
+
+			_, err := r.open(r.request("web-1", "app", previous))
+			_, countErr := r.kind.replayCount(r.ctx, r.request("web-1", "app", previous))
+
+			for _, got := range []error{err, countErr} {
+				var ended logsv2.EndedError
+				require.ErrorAs(t, got, &ended, "a Bad Request for the previous container is that there is none")
+				assert.Equal(t, "No previous instance", ended.Reason)
+			}
+			assert.Zero(t, r.leases.held.Load())
+		})
 	}
-
-	_, err := r.open(r.request("web-1", "app", previous))
-
-	require.Error(t, err)
-	var ended logsv2.EndedError
-	assert.False(t, errors.As(err, &ended))
-	assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 }
 
 func TestAReadThatFailsKeepsItsClass(t *testing.T) {
