@@ -42,6 +42,8 @@ const kubeletTimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
 //     name are 400s, a refusal is a 403, a missing pod a 404, as the real ones read;
 //   - a container that has exited (exit) ends every follow of its log at its end, as the kubelet's
 //     follow of a container that is not running does;
+//   - a container that has an answer says it as the body of a 200, and no log: what the kubelet writes,
+//     after it has said 200, when it cannot read the log of a container that it still has in a pod's status;
 //   - the pod itself is read, when the test says which pod the API server holds (setPod).
 //
 // Everything else of the real endpoint (authentication, the proxy hop, the runtime's log
@@ -79,6 +81,11 @@ type fakeContainer struct {
 	waiting string
 	// serve, when set, answers every request for the container itself.
 	serve func(w http.ResponseWriter, r *http.Request)
+	// answer, when set, is the body of the 200 that answers every request for the container, and the
+	// container has no log in it: the sentence a kubelet writes when it cannot read the log ("unable to
+	// retrieve container logs for containerd://..."). The kubelet has said 200 by then, so a client gets
+	// the sentence as if it were the log.
+	answer string
 }
 
 func newFakeKubelet(t *testing.T) *fakeKubelet {
@@ -262,10 +269,11 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		current, previous *fakeLog
 		status            int
 		waiting           string
+		answer            string
 		serve             func(http.ResponseWriter, *http.Request)
 	)
 	if c != nil {
-		current, previous, status, waiting, serve = c.current, c.previous, c.status, c.waiting, c.serve
+		current, previous, status, waiting, answer, serve = c.current, c.previous, c.status, c.waiting, c.answer, c.serve
 	}
 	k.mu.Unlock()
 	switch {
@@ -280,6 +288,11 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case waiting != "":
 		fakeStatus(w, http.StatusBadRequest, "BadRequest", fmt.Sprintf("container %q in pod %q is waiting to start: %s", name, pod, waiting))
+		return
+	case answer != "":
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, answer)
 		return
 	}
 	follow := query.Get("follow") == "true"
