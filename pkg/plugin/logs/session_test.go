@@ -176,33 +176,33 @@ func (r *workloadRig) deliver(id string, n int) []string {
 func idOf(pod, container string) string { return sourceID("ns", pod, container) }
 
 func TestASessionOverItsLimitStartsTheBestSourcesAndTheRestWaitForASlot(t *testing.T) {
-	// The pods became ready a minute, two and three after they were made: the ones that became ready
-	// last come first, so web-3 and web-2 stream and web-1 waits.
+	// The pods became ready a minute, two and three after they were made: the one that has been ready
+	// longest comes first, as kubectl picks it, so web-1 and web-2 stream and web-3 waits.
 	r := newWorkloadRig(t,
 		webPod("web-1", readySince(t0.Add(time.Minute))), webPod("web-2", readySince(t0.Add(2*time.Minute))), webPod("web-3", readySince(t0.Add(3*time.Minute))))
-	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-3", "app"), "web-3", 1, 2)
+	r.kubelet.writeNumbered(r.kubelet.container("ns", "web-1", "app"), "web-1", 1, 2)
 
 	r.start(resourceDeployments, "web", logtest.WithLimit(2))
 	pods := r.api.watcher("pods")
 
-	r.h.WaitState(idOf("web-3", "app"), logsv2.StateStreaming)
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
 	r.h.WaitState(idOf("web-2", "app"), logsv2.StateStreaming)
 	// The waiting source was waiting when the session began: that is in the snapshot, not an event.
-	assert.Equal(t, logsv2.StateWaiting, r.h.State(idOf("web-1", "app")))
+	assert.Equal(t, logsv2.StateWaiting, r.h.State(idOf("web-3", "app")))
 	summary := r.h.Summary()
 	assert.Equal(t, 2, summary.Streaming)
 	require.NotNil(t, summary.Waiting)
 	assert.Equal(t, 1, *summary.Waiting, "one source matches the default rule and has no slot: the limit is two")
-	assert.Equal(t, logsv2.WaitingLimit, r.h.Source(idOf("web-1", "app")).WaitingReason)
-	assert.Empty(t, r.reads("web-1"), "the third source is not opened while it waits")
-	assert.Len(t, r.h.FlushLines(idOf("web-3", "app"), 2), 2, "and the others stream")
+	assert.Equal(t, logsv2.WaitingLimit, r.h.Source(idOf("web-3", "app")).WaitingReason)
+	assert.Empty(t, r.reads("web-3"), "the third source is not opened while it waits")
+	assert.Len(t, r.h.FlushLines(idOf("web-1", "app"), 2), 2, "and the others stream")
 
 	// A pod is deleted: its source goes, and the waiting one starts by itself.
-	pods.Delete(webPod("web-3", readySince(t0.Add(3*time.Minute))))
+	pods.Delete(webPod("web-1", readySince(t0.Add(time.Minute))))
 
-	r.h.WaitState(idOf("web-3", "app"), logsv2.StateRemoved)
-	r.h.WaitState(idOf("web-1", "app"), logsv2.StateStreaming)
-	assert.NotEmpty(t, r.reads("web-1"), "it is opened now")
+	r.h.WaitState(idOf("web-1", "app"), logsv2.StateRemoved)
+	r.h.WaitState(idOf("web-3", "app"), logsv2.StateStreaming)
+	assert.NotEmpty(t, r.reads("web-3"), "it is opened now")
 	summary = r.h.Summary()
 	assert.Equal(t, 2, summary.Streaming)
 	assert.Equal(t, 0, *summary.Waiting)

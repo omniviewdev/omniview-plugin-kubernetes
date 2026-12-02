@@ -1,6 +1,8 @@
 package logs
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // sourcesOf is the log sources of a described pod, without the restart texts.
@@ -22,7 +25,7 @@ func sourcesOf(described []podSource) []logsv2.LogSource {
 
 func TestContainerSourcesDescribeEachContainerOfAPod(t *testing.T) {
 	pod := testPod("web-1", withContainers([]string{"setup"}, []string{"app", "side"}, []string{"debug"}))
-	rank := []int64{0, -t0.Add(time.Minute).Unix(), 0, t0.Unix()}
+	rank := []int64{0, t0.Add(time.Minute).Unix(), 0, t0.Unix()}
 
 	got := sourcesOf(containerSources(resourceDeployments, pod))
 
@@ -108,25 +111,29 @@ func TestWhichContainersAreInTheDefaultRule(t *testing.T) {
 
 func TestTheRankOfAPodSaysWhichOfItsSourcesStreamFirst(t *testing.T) {
 	later := t0.Add(2 * time.Hour)
+	readyWithNoTime := func(pod *corev1.Pod) { pod.Status.Conditions[0].LastTransitionTime = metav1.Time{} }
 	for _, tc := range []struct {
 		name string
 		pod  *corev1.Pod
-		want []int64 // [phase class, -ready since, -most restarts, created]
+		want []int64 // [phase class, ready since, -most restarts, created]
 	}{
-		{"running and ready", testPod("p"), []int64{0, -t0.Add(time.Minute).Unix(), 0, t0.Unix()}},
-		{"ready later", testPod("p", readySince(later)), []int64{0, -later.Unix(), 0, t0.Unix()}},
+		{"running and ready", testPod("p"), []int64{0, t0.Add(time.Minute).Unix(), 0, t0.Unix()}},
+		{"ready later", testPod("p", readySince(later)), []int64{0, later.Unix(), 0, t0.Unix()}},
+		{"ready, and no one says since when: after the pods that say", testPod("p", readyWithNoTime), []int64{0, math.MaxInt64, 0, t0.Unix()}},
 		{"the most restarts of any of its containers", testPod("p", withContainers([]string{"setup"}, []string{"app", "side"}, nil), restartCount("app", 2), restartCount("side", 5)),
-			[]int64{0, -t0.Add(time.Minute).Unix(), -5, t0.Unix()}},
+			[]int64{0, t0.Add(time.Minute).Unix(), -5, t0.Unix()}},
 		{"an init container's restarts count too", testPod("p", withContainers([]string{"setup"}, []string{"app"}, nil), func(pod *corev1.Pod) { pod.Status.InitContainerStatuses[0].RestartCount = 7 }),
-			[]int64{0, -t0.Add(time.Minute).Unix(), -7, t0.Unix()}},
-		{"created later", testPod("p", createdAt(later)), []int64{0, -t0.Add(time.Minute).Unix(), 0, later.Unix()}},
+			[]int64{0, t0.Add(time.Minute).Unix(), -7, t0.Unix()}},
+		{"created later", testPod("p", createdAt(later)), []int64{0, t0.Add(time.Minute).Unix(), 0, later.Unix()}},
 		{"running, not ready", testPod("p", notReady), []int64{1, 0, 0, t0.Unix()}},
-		{"pending", testPod("p", pending), []int64{2, 0, 0, t0.Unix()}},
-		{"a phase that is not set yet is pending", testPod("p", inPhase("")), []int64{2, 0, 0, t0.Unix()}},
-		{"succeeded", testPod("p", inPhase(corev1.PodSucceeded)), []int64{3, 0, 0, t0.Unix()}},
-		{"failed", testPod("p", inPhase(corev1.PodFailed)), []int64{3, 0, 0, t0.Unix()}},
-		{"running and ready, but being deleted", testPod("p", deleting), []int64{3, 0, 0, t0.Unix()}},
-		{"a pending pod that is being deleted", testPod("p", pending, deleting), []int64{3, 0, 0, t0.Unix()}},
+		{"a phase that says it does not know", testPod("p", inPhase(corev1.PodUnknown)), []int64{2, 0, 0, t0.Unix()}},
+		{"pending", testPod("p", pending), []int64{3, 0, 0, t0.Unix()}},
+		{"a phase that is not set yet is pending", testPod("p", inPhase("")), []int64{3, 0, 0, t0.Unix()}},
+		{"succeeded", testPod("p", inPhase(corev1.PodSucceeded)), []int64{4, 0, 0, t0.Unix()}},
+		{"failed", testPod("p", inPhase(corev1.PodFailed)), []int64{4, 0, 0, t0.Unix()}},
+		{"running and ready, but being deleted", testPod("p", deleting), []int64{5, 0, 0, t0.Unix()}},
+		{"a pending pod that is being deleted", testPod("p", pending, deleting), []int64{5, 0, 0, t0.Unix()}},
+		{"a pod that ended and is being deleted", testPod("p", inPhase(corev1.PodFailed), deleting), []int64{5, 0, 0, t0.Unix()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := containerSources(resourceDeployments, tc.pod)
@@ -136,6 +143,35 @@ func TestTheRankOfAPodSaysWhichOfItsSourcesStreamFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPodsRankInTheOrderKubectlPicksThemForTheirLogs(t *testing.T) {
+	// What kubectl does when it picks the pod that "kubectl logs deployment/x" reads, as far as the plugin
+	// has the facts: running before unknown before pending, ready before not ready, the pod that has been
+	// ready longest first, then the pod with the more restarts, then the older. A pod that ended or is being
+	// deleted comes last: nothing writes in it any more.
+	inOrder := []*corev1.Pod{
+		testPod("ready-longest-and-restarted", readySince(t0.Add(time.Minute)), restartCount("app", 3)),
+		testPod("ready-longest-and-older", readySince(t0.Add(time.Minute)), createdAt(t0.Add(-time.Hour))),
+		testPod("ready-longest", readySince(t0.Add(time.Minute))),
+		testPod("ready-later", readySince(t0.Add(time.Hour))),
+		testPod("ready-and-no-one-says-since-when", func(pod *corev1.Pod) { pod.Status.Conditions[0].LastTransitionTime = metav1.Time{} }),
+		testPod("running", notReady),
+		testPod("unknown", inPhase(corev1.PodUnknown)),
+		testPod("pending", pending),
+		testPod("succeeded", inPhase(corev1.PodSucceeded)),
+		testPod("deleting", deleting),
+	}
+	byRank := slices.Clone(inOrder)
+	slices.Reverse(byRank)
+	rank := func(pod *corev1.Pod) []int64 { return containerSources(resourceDeployments, pod)[0].Rank }
+	slices.SortStableFunc(byRank, func(a, b *corev1.Pod) int { return slices.Compare(rank(a), rank(b)) })
+
+	var want, got []string
+	for i := range inOrder {
+		want, got = append(want, inOrder[i].Name), append(got, byRank[i].Name)
+	}
+	assert.Equal(t, want, got, "lower streams first: the SDK compares the ranks as they are")
 }
 
 // describedContainer is the source of one container of a pod, or fails the test when the pod has no source for it.
