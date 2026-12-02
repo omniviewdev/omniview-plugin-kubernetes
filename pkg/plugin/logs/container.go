@@ -132,7 +132,8 @@ func containerSources(resource string, pod *corev1.Pod) []podSource {
 // stream (the last lines of a container that is killed at the end of its grace period are the ones that say
 // why), after which the source is left pending. A scale-down or a rollout deletes many pods at once, and those
 // that wait for a slot would otherwise take, one dying pod after another, the slots that the streams of the
-// dead free, ahead of the pods that stay: the containers of a pod that has been deleted for a while are gone.
+// dead free, ahead of the pods that stay: the containers of a pod that has been deleted for a while are gone,
+// and what the kubelet answers a request for one is a sentence and no log (see goneGuard).
 //
 // A Pod's session asks for that pod by name and reads it whatever it is doing: a pod that is stuck
 // terminating is where one looks to see why.

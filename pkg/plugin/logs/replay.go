@@ -27,6 +27,8 @@ import (
 //     record of a stream that ENDS where the body does is one, because the reader gets what is left at
 //     the end: the stream of a previous container, whose follow ends at its end.
 //   - It changes nothing about the stream. It only reads.
+//   - It ends the source, as the stream does, when the log is gone: the kubelet's sentence for a log it
+//     cannot read is no line, so the count of it is the end of the source (goneGuard), and not a count.
 //
 // What it costs: one extra read of the same tail per opened source, and no memory of its own beyond
 // one chunk (replayCountChunk) per count at a time, whatever the tail or the length of a line: the body

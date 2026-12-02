@@ -145,7 +145,7 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 			if err != nil {
 				return err
 			}
-			r := &borrowedReader{reader: body, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
+			r := &borrowedReader{reader: &goneGuard{src: body}, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
 			if req.Follow && !req.Previous {
 				// The end of the stream of the current container is not always the end of its source.
 				r.goesOn = func() bool { return k.goesOn(nativeCtx, log, client, target, req.Source.Instance) }
@@ -216,9 +216,9 @@ func (k *logKind) readFate(ctx context.Context, log logging.Logger, client kuber
 }
 
 // failure is what the SDK is told of a container whose log could not be read. The previous container
-// of one that never restarted is the end of the source, and a container that is not running yet is not
-// ready: neither is a failure, and expected says so. Any other failure is classified, and never carries
-// what the cluster said (safeLogError).
+// of one that never restarted is the end of the source, and so is a log that is gone (see goneGuard), and a
+// container that is not running yet is not ready: none of them is a failure, and expected says so. Any other
+// failure is classified, and never carries what the cluster said (safeLogError).
 //
 // The kubelet refuses a log it cannot give with a Bad Request, and says why in words that are no
 // contract. A Bad Request of a request for the previous container is that there is none, whatever it
@@ -230,6 +230,10 @@ func (k *logKind) readFate(ctx context.Context, log logging.Logger, client kuber
 // A 401 stays permanent (UNAUTHORIZED): the client stack has no hook to refresh the credentials of a
 // connection, so a request that is opened again would be refused again.
 func (k *logKind) failure(ctx context.Context, log logging.Logger, operation string, req logsv2.OpenRequest, err error) (failure error, expected bool) {
+	if errors.Is(err, errLogGone) {
+		log.Debugw(ctx, "native log of the container is gone", "operation", operation)
+		return errLogGone, true
+	}
 	message, refused := badRequest(err)
 	if !refused {
 		return safeLogError(ctx, log, operation, err), false
@@ -311,7 +315,8 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 // does: the stream of a previous container, and the follow of a container that is not running, whose
 // kubelet ends the response with it. A running container's log holds that record back from a follow
 // until it is complete, so it is not one. Whether the container runs is asked, of the pod, only when
-// the log ends in such a record.
+// the log ends in such a record. The start of the body is looked at as the stream's is (see goneGuard):
+// the count of a log that is gone is the end of its source, as the stream's first read would be.
 func (k *logKind) count(ctx context.Context, log logging.Logger, client kubernetes.Interface, target logTarget, req logsv2.OpenRequest) (replayResult, error) {
 	opts := logOptions(req, target.container)
 	opts.Follow = false
@@ -320,7 +325,7 @@ func (k *logKind) count(ctx context.Context, log logging.Logger, client kubernet
 	var found lineCount
 	body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, opts).Stream(counting)
 	if err == nil {
-		found, err = countLines(body)
+		found, err = countLines(&goneGuard{src: body})
 		_ = body.Close()
 	}
 	if err != nil {

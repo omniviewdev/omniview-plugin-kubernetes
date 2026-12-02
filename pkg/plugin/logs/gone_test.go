@@ -2,6 +2,7 @@ package logs
 
 import (
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,6 +135,136 @@ func TestASourceWhoseLogIsGoneEndsWithThatReasonAndDeliversNoLine(t *testing.T) 
 			assert.Len(t, r.reads("web-1"), 1, "one request, and no other: a log found gone by the count is not opened")
 			assert.Empty(t, r.h.Events(logsv2.EventSourceCaughtUp), "and there was no replay to catch up with")
 			assert.Zero(t, *r.h.Summary().Failed)
+		})
+	}
+}
+
+// scripted is a reader that gives its chunks one to a read, then ends with end: io.EOF unless it says otherwise.
+type scripted struct {
+	chunks [][]byte
+	end    error
+	reads  int
+}
+
+func chunked(parts ...string) *scripted {
+	s := &scripted{}
+	for _, part := range parts {
+		s.chunks = append(s.chunks, []byte(part))
+	}
+	return s
+}
+
+func (s *scripted) Read(p []byte) (int, error) {
+	s.reads++
+	if len(s.chunks) == 0 {
+		if s.end != nil {
+			return 0, s.end
+		}
+		return 0, io.EOF
+	}
+	n := copy(p, s.chunks[0])
+	if n < len(s.chunks[0]) {
+		s.chunks[0] = s.chunks[0][n:]
+	} else {
+		s.chunks = s.chunks[1:]
+	}
+	return n, nil
+}
+
+func TestALogIsHandedOnAsItArrivesAndNothingIsReadAheadOfIt(t *testing.T) {
+	// A log starts with a timestamp, which no sentence does: the first read of it is the caller's, as it came,
+	// even when what came is shorter than the longest sentence. A follow that has said one line and then
+	// nothing would otherwise be waited on for the bytes of a sentence it is not.
+	line := "2026-12-01T10:00:00.000000001Z a\n"
+	require.Less(t, len(line), len(goneSentences[0].text))
+	src := chunked(line)
+	guard := &goneGuard{src: src}
+
+	buf := make([]byte, 4096)
+	n, err := guard.Read(buf)
+
+	require.NoError(t, err)
+	assert.Equal(t, line, string(buf[:n]))
+	assert.Equal(t, 1, src.reads, "nothing was read ahead")
+}
+
+func TestASentenceThatArrivesInPiecesIsStillOneAndNoPieceOfItIsHandedOn(t *testing.T) {
+	for _, sentence := range goneSentences {
+		for i := 1; i < len(sentence.text); i++ {
+			body, err := io.ReadAll(&goneGuard{src: chunked(sentence.text[:i], sentence.text[i:])})
+			require.ErrorIs(t, err, errLogGone, "%s, cut at %d", sentence.name, i)
+			require.Empty(t, body, "%s, cut at %d", sentence.name, i)
+		}
+		var bytewise []string
+		for _, b := range []byte(sentence.text) {
+			bytewise = append(bytewise, string(b))
+		}
+		body, err := io.ReadAll(&goneGuard{src: chunked(bytewise...)})
+		require.ErrorIs(t, err, errLogGone, "%s, a byte at a time", sentence.name)
+		require.Empty(t, body)
+	}
+}
+
+func TestAStartThatLooksLikeASentenceAndIsNotIsHandedOnWhole(t *testing.T) {
+	unable := goneSentences[0].text
+	for _, tc := range []struct {
+		name  string
+		parts []string
+		end   error
+	}{
+		{"it stops being one", []string{"unable to ret", "urn to the caller\n2026-12-01T10:00:00.000000001Z a\n"}, nil},
+		{"it is one that is not whole", []string{unable[:20], unable[20:] + " and then some\n"}, nil},
+		{"it is cut off before its line is whole", []string{unable[:30]}, io.ErrUnexpectedEOF},
+		{"it is shorter than a sentence and ends", []string{"unable to"}, nil},
+		{"it is too long to be one", []string{unable + strings.Repeat("x", 2*goneLineMax)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := chunked(tc.parts...)
+			src.end = tc.end
+
+			body, err := io.ReadAll(&goneGuard{src: src})
+
+			assert.Equal(t, strings.Join(tc.parts, ""), string(body))
+			if tc.end == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, tc.end, "what the stream said is said after what it gave")
+			}
+		})
+	}
+}
+
+func TestAGuardIsReadThroughASmallBufferAndGivesTheSameStream(t *testing.T) {
+	log := "2026-12-01T10:00:00.000000001Z first\n2026-12-01T10:00:00.000000002Z second\n"
+	for _, tc := range []struct {
+		name string
+		text string
+		want error
+	}{
+		{"a log", log, nil},
+		{"a sentence", goneSentences[0].text, errLogGone},
+		{"a start that could be a sentence and is not", "unable to retrieve container logs for you\n" + log, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guard := &goneGuard{src: chunked(tc.text)}
+			var got []byte
+			buf := make([]byte, 3)
+			var err error
+			for err == nil {
+				var n int
+				n, err = guard.Read(buf)
+				got = append(got, buf[:n]...)
+			}
+
+			if tc.want == nil {
+				assert.Equal(t, io.EOF, err)
+				assert.Equal(t, tc.text, string(got))
+				return
+			}
+			assert.ErrorIs(t, err, tc.want)
+			assert.Empty(t, got)
+			_, again := guard.Read(buf)
+			assert.ErrorIs(t, again, tc.want, "and it goes on saying so")
 		})
 	}
 }

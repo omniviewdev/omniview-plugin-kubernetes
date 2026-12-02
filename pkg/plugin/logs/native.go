@@ -70,7 +70,11 @@ func logErrorCode(err error, class diag.Classification) string {
 	return "INTERNAL"
 }
 
+// borrowedReader is the stream of a log as the SDK reads it: the body of the response, which the lease of
+// the client lasts as long as, and what the plugin makes of how it ends.
 type borrowedReader struct {
+	// reader is where it reads: the body, through the guard that ends it when the body is the sentence of a
+	// log that is gone (see goneGuard).
 	reader io.Reader
 	body   io.ReadCloser
 	stop   chan struct{}
@@ -96,6 +100,8 @@ func (r *borrowedReader) Read(p []byte) (int, error) {
 	case goesOn:
 		r.log.Debugw(r.ctx, "native log stream ended while its container goes on")
 		err = resourcev2.NewError("UNAVAILABLE", "")
+	case errors.Is(err, errLogGone):
+		r.log.Debugw(r.ctx, "native log of the container is gone")
 	case err != io.EOF:
 		err = safeLogError(r.ctx, r.log, "read", err)
 	}
