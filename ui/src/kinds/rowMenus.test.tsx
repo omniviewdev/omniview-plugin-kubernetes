@@ -25,8 +25,7 @@ import { hostRecord } from './testing';
 
 import { KINDS, detailTarget, kindPages } from './index';
 
-// What the lists add to a ROW's context menu and to the page a row's menu opens: the menu of a Pod, Deployment or Service row (`rowOutlet`, the kind's own point with that object's facts), what the row is called to the person a command chosen
-// in it asks (`rowLabel`) and, for every kind whose page places tabs, where the row's own page is and the key it names its object by (`rowDetail`, with the page's `tabPoints`). The host asks for them when a row's menu opens, with the row in memory and nothing else.
+// What the lists add to a row's context menu, what they call the row in selection and command labels, and the identity of a detail page opened from the row's menu.
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
   ...(await load<typeof runtime>()),
@@ -191,24 +190,18 @@ describe('the row menus of the Deployments and Services lists', () => {
   });
 });
 
-describe('what a command chosen in a menu is said to be for', () => {
-  const named = (kind: typeof podDefinition | typeof deploymentDefinition | typeof serviceDefinition) =>
-    kind.model.row(record({ apiVersion: 'v1', kind: kind.kind, metadata: { name: 'one', namespace: 'shop', uid: 'uid-x' } }, kind.type, 'west', 'uid-x'));
-
-  it('is the object qualified by its namespace, on every list that has a row menu and on none that has not, and never the row\'s key or the object\'s uid', () => {
+describe('what selection and row commands call an object', () => {
+  it('keeps namespace-qualified labels independent of row menus, without exposing a key or UID', () => {
     expect(KINDS.filter((kind) => listDefinition(kind, detailTarget).rowOutlet !== undefined).map((kind) => kind.kind)).toEqual(['Pod', 'Deployment', 'Service']);
     for (const kind of KINDS) {
-      const { rowOutlet, rowLabel: label } = listDefinition(kind, detailTarget);
-      expect(label !== undefined, kind.kind).toBe(rowOutlet !== undefined);
-    }
-
-    for (const kind of [podDefinition, deploymentDefinition, serviceDefinition]) {
-      const row = named(kind);
-      const label = listDefinition(kind, detailTarget).rowLabel?.(row);
-      expect(label, kind.kind).toBe('shop/one');
-      expect(row.key, kind.kind).not.toBe('');
-      expect(label, kind.kind).not.toContain(row.key);
-      expect(label, kind.kind).not.toContain('uid-x');
+      const { rowLabel: label } = listDefinition(kind, detailTarget);
+      for (const namespace of kind.namespaced ? ['shop', 'ops'] : ['']) {
+        const row = kind.model.row(record({ kind: kind.kind, metadata: { name: 'one', namespace, uid: 'uid-x' } }, kind.type, 'west', 'uid-x'));
+        const shown = label?.(row);
+        expect(shown, kind.kind).toBe(namespace === '' ? 'one' : `${namespace}/one`);
+        expect(shown, kind.kind).not.toContain(row.key);
+        expect(shown, kind.kind).not.toContain('uid-x');
+      }
     }
   });
 

@@ -255,8 +255,8 @@ export function rowTarget(
 const MAX_LABEL = 256;
 
 /**
- * What a person calls a row, in the words the host says which row a contributed command was chosen for (the contract's `rowLabel`, asked when a row's menu opens): the object's NAME, qualified by its namespace (`shop/api-7d9c6b5f4-x2x8q`)
- * for a kind that lives in one, because every list of this plugin reads every namespace, so two rows of one list can have one name. A row's key and an object's uid are identities and never names, and are never said. A row that names no object
+ * The object's name for a selection checkbox or row menu command (`ListPageDefinition.rowLabel`), qualified by its namespace (`shop/api-7d9c6b5f4-x2x8q`) when it lives in one.
+ * Two rows of one list can have one name. A row's key and an object's uid are identities and never names, and are never said. A row that names no object
  * has no label, and a person is then told no row. The page of ONE object says its heading, which is the object's name alone (the route's `name`: the host asks nothing of the plugin for it): a list holds many namespaces and a page holds one.
  * The host takes at most 256 characters of a name and says one line of 80 of them, so a name past the bound is cut here and not made the plugin's error.
  */
