@@ -45,12 +45,10 @@ func (k *logKind) sourceKind() logsv2.SourceKind {
 // reasonNoPrevious is what a source that has no previous container ends with: the viewer shows it.
 const reasonNoPrevious = "No previous instance"
 
-// What the kubelet says, in a Bad Request, of a container whose log it cannot give. The text never
-// leaves the plugin: it is only read here, to tell a container that is not running yet, or has no
-// previous container, from a request that is wrong.
-const noPreviousMessage = "previous terminated container"
-
-var notStartedMessages = []string{"is waiting to start", "does not have a host assigned", "is not available"}
+// What the kubelet says, in a Bad Request, of a container that has not started. The text never leaves
+// the plugin: it is only read here, to tell a container that is not running yet from a refusal that
+// passes.
+var notStartedMessages = []string{"is waiting to start", "is not available"}
 
 // logTarget is the container of a pod that a source reads, and the resource of the session it is read for.
 type logTarget struct {
@@ -205,22 +203,35 @@ func (k *logKind) readFate(ctx context.Context, log logging.Logger, client kuber
 	return fateInPod(pod, target.container)
 }
 
-// failure is what the SDK is told of a container whose log could not be read. A container that is not
-// running yet is not ready, and the previous container of one that never restarted is the end of the
-// source: neither is a failure, and expected says so. Any other failure is classified, and never
-// carries what the cluster said (safeLogError).
+// failure is what the SDK is told of a container whose log could not be read. The previous container
+// of one that never restarted is the end of the source, and a container that is not running yet is not
+// ready: neither is a failure, and expected says so. Any other failure is classified, and never carries
+// what the cluster said (safeLogError).
+//
+// The kubelet refuses a log it cannot give with a Bad Request, and says why in words that are no
+// contract. A Bad Request of a request for the previous container is that there is none, whatever it
+// says. A Bad Request of one for the current container is that the container has not started, when it
+// says so, and is otherwise a state that passes (the kubelet that has just restarted does not know its
+// pods yet: "cannot be found - no logs available"): it is UNAVAILABLE, which the SDK opens again, and
+// not INVALID_REQUEST, with which the source would fail for good.
+//
+// A 401 stays permanent (UNAUTHORIZED): the client stack has no hook to refresh the credentials of a
+// connection, so a request that is opened again would be refused again.
 func (k *logKind) failure(ctx context.Context, log logging.Logger, operation string, req logsv2.OpenRequest, err error) (failure error, expected bool) {
-	if message, refused := badRequest(err); refused {
-		switch {
-		case req.Previous && strings.Contains(message, noPreviousMessage):
-			log.Debugw(ctx, "native log source has no previous instance", "operation", operation)
-			return logsv2.EndedError{Reason: reasonNoPrevious}, true
-		case slices.ContainsFunc(notStartedMessages, func(phrase string) bool { return strings.Contains(message, phrase) }):
-			log.Debugw(ctx, "native log source is not ready", "operation", operation)
-			return logsv2.ErrSourceNotReady, true
-		}
+	message, refused := badRequest(err)
+	if !refused {
+		return safeLogError(ctx, log, operation, err), false
 	}
-	return safeLogError(ctx, log, operation, err), false
+	switch {
+	case req.Previous:
+		log.Debugw(ctx, "native log source has no previous instance", "operation", operation)
+		return logsv2.EndedError{Reason: reasonNoPrevious}, true
+	case slices.ContainsFunc(notStartedMessages, func(phrase string) bool { return strings.Contains(message, phrase) }):
+		log.Debugw(ctx, "native log source is not ready", "operation", operation)
+		return logsv2.ErrSourceNotReady, true
+	}
+	_ = safeLogError(ctx, log, operation, err) // for the log: the class it gives is the one of a request that is wrong
+	return resourcev2.NewError("UNAVAILABLE", ""), false
 }
 
 // badRequest is what the cluster said of a request it refused as a Bad Request.
