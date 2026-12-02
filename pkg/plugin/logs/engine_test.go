@@ -1,0 +1,369 @@
+package logs
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	logging "github.com/omniviewdev/plugin-sdk/log"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+var dbLabels = map[string]string{"app": "db"}
+
+func TestTheSourcesAreListedThenWatchedFromTheVersionOfTheList(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(testPod("db-0", own), testPod("db-1", own), testPod("stray"))
+
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+
+	assert.Equal(t, []string{"ns/db-0/app", "ns/db-1/app"}, idsOf(run.sources), "the pods of the StatefulSet that it controls")
+	assert.Equal(t, []request{{resource: "pods", labels: "app=db"}}, api.listed("pods"), "by the selector of the StatefulSet")
+	w := api.watcher("pods")
+	assert.Equal(t, []request{{resource: "pods", labels: "app=db", version: "p1"}}, api.watched("pods"), "from the version the list had")
+
+	// What the watch says reaches the session as events, in order.
+	changed := testPod("db-1", own, restarted("app", 2, "OOMKilled", 137))
+	changed.ResourceVersion = "7"
+	w.Add(testPod("db-2", own, pending))
+	w.Modify(changed)
+	w.Add(&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "not-a-pod"}})
+	w.Delete(testPod("db-0", own))
+	assert.Equal(t, "added ns/db-2/app", run.nextSaid(t))
+	assert.Equal(t, "updated ns/db-1/app: OOMKilled (exit code 137)", run.nextSaid(t))
+	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t), "an object that is not a pod is not an event")
+}
+
+func TestEachKindOfWorkloadIsListedByItsSelector(t *testing.T) {
+	for _, tc := range []struct {
+		resource string
+		kind     string
+		workload runtime.Object
+	}{
+		{resourceDaemonSets, "DaemonSet", testDaemonSet("w", map[string]string{"app": "w"})},
+		{resourceReplicaSets, "ReplicaSet", testReplicaSetOf("w", map[string]string{"app": "w"})},
+		{resourceJobs, "Job", testJob("w", map[string]string{"app": "w"})},
+		{resourceStatefulSets, "StatefulSet", testStatefulSet("w", map[string]string{"app": "w"})},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			api := newFakeAPI(t, tc.workload)
+			api.setPods(testPod("mine", ownedBy(tc.kind, "w")), testPod("theirs", ownedBy(tc.kind, "other")), testPod("orphan"))
+
+			run := api.start(subject{tc.resource, "w", "ns"})
+
+			assert.Equal(t, []string{"ns/mine/app"}, idsOf(run.sources))
+			assert.Equal(t, []request{{resource: "pods", labels: "app=w"}}, api.listed("pods"))
+			assert.Equal(t, []string{"get " + map[string]string{
+				"DaemonSet": "daemonsets", "ReplicaSet": "replicasets", "Job": "jobs", "StatefulSet": "statefulsets",
+			}[tc.kind], "list pods"}, api.calls()[:2])
+		})
+	}
+}
+
+func TestADeploymentIsListedAndWatchedThroughItsReplicaSets(t *testing.T) {
+	api := newFakeAPI(t, testDeployment("web", map[string]string{"app": "web"}))
+	api.setReplicaSets(testReplicaSet("web-a", controlledBy("Deployment", "web")), testReplicaSet("other-a", controlledBy("Deployment", "other")))
+	api.setPods(testPod("web-a-1", ownedBy("ReplicaSet", "web-a")), testPod("other-a-1", ownedBy("ReplicaSet", "other-a")))
+
+	run := api.start(subject{resourceDeployments, "web", "ns"})
+
+	assert.Equal(t, []string{"ns/web-a-1/app"}, idsOf(run.sources))
+	assert.Equal(t, []string{"get deployments", "list replicasets", "list pods"}, api.calls()[:3], "the ReplicaSets are known before the pods are placed")
+	assert.Equal(t, []request{{resource: "replicasets", labels: "app=web"}}, api.listed("replicasets"))
+	wp, wr := api.watcher("pods"), api.watcher("replicasets")
+	assert.Equal(t, []request{{resource: "pods", labels: "app=web", version: "p1"}}, api.watched("pods"))
+	assert.Equal(t, []request{{resource: "replicasets", labels: "app=web", version: "r1"}}, api.watched("replicasets"))
+
+	// A rollout: the new ReplicaSet and its pod are two watches and arrive in either order.
+	wp.Add(testPod("web-b-1", ownedBy("ReplicaSet", "web-b")))
+	wr.Add(testReplicaSet("web-b", controlledBy("Deployment", "web")))
+	assert.Equal(t, "added ns/web-b-1/app", run.nextSaid(t))
+	wp.Delete(testPod("web-a-1", ownedBy("ReplicaSet", "web-a")))
+	assert.Equal(t, "removed ns/web-a-1/app", run.nextSaid(t))
+	wr.Delete(testReplicaSet("web-b", controlledBy("Deployment", "web")))
+	assert.Equal(t, "removed ns/web-b-1/app", run.nextSaid(t), "a ReplicaSet that goes takes its pods with it")
+}
+
+func TestAPodIsListedAndWatchedByItsName(t *testing.T) {
+	api := newFakeAPI(t)
+	api.setPods(testPod("web-1", withContainers([]string{"setup"}, []string{"app"}, nil)), testPod("web-2"))
+
+	run := api.start(subject{resourcePods, "web-1", "ns"})
+
+	assert.Equal(t, []string{"ns/web-1/app", "ns/web-1/setup"}, idsOf(run.sources), "a Pod has no owner to ask of")
+	assert.True(t, run.sources[0].Default && run.sources[1].Default, "every container of a Pod is in the default selection")
+	assert.Equal(t, []request{{resource: "pods", fields: "metadata.name=web-1"}}, api.listed("pods"), "one pod, by its name")
+	assert.Equal(t, []string{"list pods"}, api.calls()[:1], "no read of the Pod to name its containers")
+	assert.NotContains(t, api.calls(), "get pods")
+	w := api.watcher("pods")
+	assert.Equal(t, []request{{resource: "pods", fields: "metadata.name=web-1", version: "p1"}}, api.watched("pods"))
+
+	w.Modify(testPod("web-1", withContainers([]string{"setup"}, []string{"app"}, nil), restarted("app", 2, "Error", 1)))
+	assert.Equal(t, "updated ns/web-1/setup", run.nextSaid(t))
+	assert.Equal(t, "updated ns/web-1/app: Error (exit code 1)", run.nextSaid(t))
+	w.Delete(testPod("web-1", withContainers([]string{"setup"}, []string{"app"}, nil)))
+	assert.Equal(t, "removed ns/web-1/app", run.nextSaid(t))
+	assert.Equal(t, "removed ns/web-1/setup", run.nextSaid(t))
+}
+
+func TestAWatchThatCannotBeStartedIsTriedAgainAfterAListAndABackoff(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(testPod("db-0", own), testPod("db-1", own))
+	api.failWatch("pods", errors.New("secret-watch-failure"))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt(), "the first try")
+
+	// While it waits, the pods change.
+	api.setPods(testPod("db-1", own), testPod("db-2", own))
+	for i, wait := range []time.Duration{
+		500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second,
+	} {
+		api.waitTimer()
+		api.noAttempt()
+		api.elapse(wait)
+		require.Equal(t, "pods", api.attempt(), "try %d, after %v", i+2, wait)
+	}
+	assert.Len(t, api.listed("pods"), 1+8, "a list before each try but the first")
+
+	// The first list after the failure told what had changed.
+	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t))
+	assert.Equal(t, "added ns/db-2/app", run.nextSaid(t))
+
+	// Once it works the watch is started from the version of the last list.
+	api.failWatch("pods", nil)
+	api.waitBackoff(30 * time.Second)
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+	watches := api.watched("pods")
+	assert.Equal(t, "p10", watches[len(watches)-1].version)
+
+	// A watch that worked starts the backoff over: this one failed after events, and waits half a second.
+	changed := testPod("db-1", own, notReady)
+	changed.ResourceVersion = "11"
+	w.Modify(changed)
+	assert.Equal(t, "updated ns/db-1/app", run.nextSaid(t))
+	api.failWatch("pods", errors.New("secret-watch-failure"))
+	w.Stop()
+	require.Equal(t, "pods", api.attempt(), "a watch that ends after events starts again at once, from its last version")
+	assert.Equal(t, "11", api.watched("pods")[len(api.watched("pods"))-1].version)
+	api.waitBackoff(500 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+}
+
+func TestAWatchThatEndsAfterEventsStartsAgainFromTheLastVersionWithoutAList(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(testPod("db-0", own))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+
+	changed := testPod("db-0", own, notReady)
+	changed.ResourceVersion = "9"
+	w.Modify(changed)
+	assert.Equal(t, "updated ns/db-0/app", run.nextSaid(t))
+	w.Stop()
+
+	require.Equal(t, "pods", api.attempt())
+	w2 := api.watcher("pods")
+	watches := api.watched("pods")
+	require.Len(t, watches, 2)
+	assert.Equal(t, "9", watches[1].version, "from the last version it saw")
+	assert.Len(t, api.listed("pods"), 1, "no new list")
+	w2.Delete(testPod("db-0", own))
+	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t), "and it goes on")
+}
+
+func TestAWatchThatEndsWithNothingIsReplacedAfterAList(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(testPod("db-0", own))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	api.watcher("pods").Stop()
+
+	// The pods changed while the watch was away.
+	api.setPods(testPod("db-1", own))
+	api.waitBackoff(500 * time.Millisecond)
+
+	require.Equal(t, "pods", api.attempt())
+	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t))
+	assert.Equal(t, "added ns/db-1/app", run.nextSaid(t))
+	assert.Len(t, api.listed("pods"), 2)
+	api.watcher("pods")
+	watches := api.watched("pods")
+	require.Len(t, watches, 2)
+	assert.Equal(t, "p2", watches[1].version, "from the version of the new list")
+}
+
+func TestAnErrorEventMeansAListIsTakenAgain(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(testPod("db-0", own))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+
+	// The version the watch started from is gone.
+	w.Error(&metav1.Status{Status: metav1.StatusFailure, Code: 410, Reason: metav1.StatusReasonExpired, Message: "secret-expiry"})
+	api.setPods(testPod("db-0", own), testPod("db-1", own))
+	api.waitBackoff(500 * time.Millisecond)
+
+	require.Equal(t, "pods", api.attempt())
+	assert.Equal(t, "added ns/db-1/app", run.nextSaid(t))
+	assert.Len(t, api.listed("pods"), 2)
+	api.watcher("pods")
+	assert.Equal(t, "p2", api.watched("pods")[1].version)
+}
+
+func TestAListThatFailsIsTriedAgainAfterABackoffAndNoWatchIsStartedOnIt(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(testPod("db-0", own))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+	api.failList("pods", errors.New("secret-list-failure"))
+	w.Stop()
+
+	api.waitTimer()
+	api.noAttempt()
+	api.elapse(500 * time.Millisecond) // a list that fails
+	api.waitTimer()
+	api.noAttempt()
+	api.elapse(time.Second) // and another
+	api.waitTimer()         // the engine waits again: that list has failed too
+	api.noAttempt()
+	api.failList("pods", nil)
+	api.setPods()
+	api.elapse(2 * time.Second)
+
+	require.Equal(t, "pods", api.attempt(), "a watch is started on a list that worked")
+	assert.Len(t, api.listed("pods"), 4)
+	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t))
+}
+
+func TestTheFollowingEndsWithItsContext(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(testPod("db-0", ownedBy("StatefulSet", "db")))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+
+	run.stop(t)
+
+	for range run.out {
+	}
+	assert.True(t, w.IsStopped(), "the watch is stopped")
+}
+
+func TestAWatchThatFailsAtTheEndOfAContextIsNotRetried(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(testPod("db-0", ownedBy("StatefulSet", "db")))
+	api.failWatch("pods", errors.New("the watch cannot start"))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	api.waitTimer()
+
+	run.stop(t)
+
+	assert.Len(t, api.listed("pods"), 1, "the backoff ends with the context, and no list follows it")
+}
+
+func TestAListThatFailsAtTheStartIsAnError(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.failList("pods", errors.New("no list"))
+
+	_, err := api.engine().open(t.Context(), api.kube, subject{resourceStatefulSets, "db", "ns"})
+
+	require.ErrorContains(t, err, "no list")
+	assert.Equal(t, []string{"get statefulsets", "list pods"}, api.calls())
+}
+
+func TestTheSourcesOfAWorkloadThatIsNotThereAreAnError(t *testing.T) {
+	api := newFakeAPI(t)
+
+	_, err := api.engine().open(t.Context(), api.kube, subject{resourceDeployments, "missing", "ns"})
+
+	require.Error(t, err)
+	assert.Equal(t, []string{"get deployments"}, api.calls(), "no list is made for a workload that is not there")
+}
+
+func TestASourceIsDescribedAsTheSDKGetsIt(t *testing.T) {
+	// The sources of the list are the ones of the catalog: the SDK gets the same value from a list
+	// as from an event.
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	pod := testPod("db-0", ownedBy("StatefulSet", "db"))
+	api.setPods(pod)
+
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+
+	require.Len(t, run.sources, 1)
+	assert.Equal(t, sourcesOf(containerSources(resourceStatefulSets, pod)), run.sources)
+}
+
+func TestAWatchErrorEventIsLoggedByItsClassAndNeverByItsText(t *testing.T) {
+	sink := captureDefaultLogs(t)
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(testPod("db-0", ownedBy("StatefulSet", "db")))
+	api.startWith(&engine{log: logging.Default(), clock: api.clock}, subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+
+	api.watcher("pods").Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired, Code: 410, Message: "secret-status-message"})
+	api.waitTimer() // the engine has taken in the event and waits to list again
+
+	var warn map[string]any
+	for _, record := range sink.Records() {
+		if record.Level == logging.LevelWarn {
+			warn = record.ToMap()
+		}
+	}
+	require.NotNil(t, warn, "a watch error event is logged as a warning")
+	assert.Equal(t, "kubernetes", warn["error_class"])
+	assert.Equal(t, "Expired", warn["k8s_reason"])
+	assert.EqualValues(t, 410, warn["k8s_status_code"])
+	assert.NotContains(t, recordText(sink), "secret-status-message")
+}
+
+func TestAListThatFailsIsTracedAndLoggedByItsClassAndNeverByItsText(t *testing.T) {
+	sink := captureDefaultLogs(t)
+	exporter := captureSpans(t)
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(testPod("db-0", ownedBy("StatefulSet", "db")))
+	api.startWith(&engine{log: logging.Default(), clock: api.clock}, subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	api.failList("pods", &apierrors.StatusError{ErrStatus: metav1.Status{
+		Status: metav1.StatusFailure, Code: 403, Reason: metav1.StatusReasonForbidden, Message: "secret-list-denied",
+	}})
+	api.watcher("pods").Stop()
+
+	api.waitBackoff(500 * time.Millisecond)
+	api.waitTimer() // the engine waits again: the list has failed
+
+	var relists []map[string]string
+	for _, span := range exporter.GetSpans() {
+		attrs := map[string]string{}
+		for _, attr := range span.Attributes {
+			attrs[string(attr.Key)] = attr.Value.String()
+			assert.NotContains(t, attr.Value.String(), "secret-list-denied")
+		}
+		assert.NotContains(t, span.Status.Description, "secret-list-denied")
+		if span.Name == "kubernetes.logs.watch" && attrs["phase"] == "relist" {
+			relists = append(relists, attrs)
+		}
+	}
+	require.Len(t, relists, 1)
+	assert.Equal(t, "failure", relists[0]["outcome"])
+	assert.Equal(t, "kubernetes", relists[0]["error.class"])
+	assert.Equal(t, "Forbidden", relists[0]["k8s.reason"])
+	text := recordText(sink)
+	assert.Contains(t, text, "log source relist failed")
+	assert.NotContains(t, text, "secret-list-denied")
+}
