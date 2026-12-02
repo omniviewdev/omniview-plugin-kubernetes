@@ -60,6 +60,10 @@ What happens in steady state, per event:
 - **A Deployment's rollout** costs nothing of its own: the ReplicaSet watch and the pod watch carry it.
 - The 300 pods are held in the plugin's memory as a list response until applied (one response, no paging: every item is needed), then as the catalog's sources.
 
+### A Since reading
+
+With a Since the UI's `openLogs` sends the since time and `tailBudget: 0` (explicit: the vendored runtime applies its default of 1,000 lines to an absent budget), so no tail limit is set and the whole range is read; the view's 100,000-line buffer is the bound, and its dropped-lines count is what the reader sees. Without a Since the request keeps the tail budget of 1,000. The backend then asks the API server for `sinceTime` and no `tailLines` at a source's first opening, at a restart of its container, and when a source joins later (promoted from waiting, or a new pod): each reads from the session's one absolute since time, bounded by the range itself, never by a tail. A resume (a reconnect, or a source selected again) keeps the SDK's own bounds: the second of its last line and a tail of 1,000, not the session's since time. The cost on the API server is one `pods/log` stream per streaming source, carrying the range's bytes, and no count read: a request with a since time and no tail returns `ErrReplayUnknown` without reading, so a large range is not read twice. The consequence is that for a Since reading the first screen does not wait for per-source caught-up marks: no source gets a replay count, no line is flagged as replay, and no `SourceCaughtUp` event is sent for it. Counted on the fake kubelet only, not on a cluster.
+
 ## Restart-following rule
 
 The end of the follow stream of the current container is the end of its source only when nothing starts the container again. The kubelet ends a follow when the container exits, and a proxy, or a restart of the kubelet or the API server, ends it with the container still running. From the pod as the catalog last saw it, the end goes on (the stream fails `UNAVAILABLE`, the source keeps its slot, and is opened again) when:
