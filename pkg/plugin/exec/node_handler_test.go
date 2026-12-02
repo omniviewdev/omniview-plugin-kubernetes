@@ -80,7 +80,7 @@ func startNeverRunning(t *testing.T, kube *fake.Clientset, client kubernetes.Int
 		return false, nil, nil
 	})
 	pc := &types.PluginContext{Context: ctx, PluginConfig: config}
-	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "worker-1", nil, attachedTab(), func() {})
+	return runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: client}, "kind", "worker-1", nil, attachedTab(), func() {})
 }
 
 // changes lists what a start created and deleted, by verb and namespace.
@@ -224,7 +224,7 @@ func TestACreateThatEndsAfterTheServerStoredThePodDeletesItUnlessTheServerRefuse
 			var done []error
 			pc := &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}
 
-			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
+			require.NoError(t, runNodeShell(ctx, pc, &clients.ClientSet{KubeClient: deleteSpy{kube, &done}}, "kind", "worker-1", nil, attachedTab(), func() {}), "a start that fails is told, and ends cleanly")
 
 			assert.Len(t, podNames(t, kube), tc.left)
 			assert.Len(t, done, 1-tc.left, "the Pod is deleted unless the server refused it")
@@ -239,7 +239,7 @@ func TestWhatTheValidatorsRefuseNeverReachesTheAPI(t *testing.T) {
 		kube := fake.NewSimpleClientset()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second) // a start that is not refused would wait for a Pod that never runs
 		defer cancel()
-		err := runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, node, nil, nil, nil)
+		err := runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", node, nil, nil, nil)
 		return len(kube.Actions()), err
 	}
 	for _, tc := range []struct{ node, image, namespace, want string }{
@@ -260,11 +260,11 @@ func TestWhatTheValidatorsRefuseNeverReachesTheAPI(t *testing.T) {
 func TestNodeShellSettings(t *testing.T) {
 	provider := nodeShellProvider(t, nil)
 	pc := &types.PluginContext{PluginConfig: provider}
-	image, namespace := nodeShellConfig(pc)
+	image, namespace := nodeShellConfig(pc, "kind")
 	assert.Equal(t, "busybox:1.37.0", image)
 	assert.Equal(t, "kube-system", namespace)
 	require.NoError(t, provider.SetSettings(map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"}))
-	image, namespace = nodeShellConfig(pc)
+	image, namespace = nodeShellConfig(pc, "kind")
 	assert.Equal(t, "alpine:3.22", image)
 	assert.Equal(t, "omniview-shell", namespace)
 
@@ -369,7 +369,7 @@ func told(t *testing.T, native *clients.ClientSet, set map[string]any, closed bo
 	if closed {
 		require.NoError(t, w.Close())
 	}
-	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, set)}, native, "worker-1", w, attachedTab(), func() {})
+	result = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, set)}, native, "kind", "worker-1", w, attachedTab(), func() {})
 	_ = w.Close()
 	shown, err := io.ReadAll(r)
 	require.NoError(t, err)
@@ -469,7 +469,7 @@ func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 			attachGrace = 100 * time.Millisecond
 		}
 		go func() {
-			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "worker-1", nil, tab, func() { started <- len(kube.Actions()) })
+			_ = runNodeShell(ctx, &types.PluginContext{Context: ctx, PluginConfig: nodeShellProvider(t, nil)}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nil, tab, func() { started <- len(kube.Actions()) })
 			done <- struct{}{}
 		}()
 		require.Eventually(t, func() bool { return len(started) == 1 }, 2*time.Second, 5*time.Millisecond, "the handler did not return")
@@ -560,4 +560,69 @@ func TestAFailedCleanupIsTold(t *testing.T) {
 			assert.Len(t, lines, 2)
 		}
 	}
+}
+
+// shellOf starts the Node shell of a connection through the handler, as the host does, on a cluster whose Pod never runs,
+// and returns the namespace and image of the Pod it created, or the error that refused the start before anything was created.
+func shellOf(t *testing.T, config settings.Provider, connection string) (namespace, image string, err error) {
+	t.Helper()
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	kube.PrependReactor("get", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { cancel(); return false, nil, nil })
+	borrow := func(_ context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
+		return use(ctx, &clients.ClientSet{KubeClient: kube})
+	}
+	pc := &types.PluginContext{Context: ctx, PluginConfig: config, Connection: &types.Connection{ID: connection}}
+	opts := exec.SessionOptions{Route: &resourcev2.AccessRoute{Connection: connection}, ResourceData: execResourceData(t, map[string]interface{}{"metadata": map[string]interface{}{"name": "worker-1"}})}
+	stop := make(chan error, 1)
+	if err = nodeSessionHandler(borrow)(pc, opts, nil, stop, attachedTab()); err == nil {
+		<-stop
+	}
+	for _, action := range kube.Actions() {
+		if create, ok := action.(clienttesting.CreateAction); ok {
+			pod := create.GetObject().(*corev1.Pod)
+			return action.GetNamespace(), pod.Spec.Containers[0].Image, err
+		}
+	}
+	return "", "", err
+}
+
+// A connection's Node shell is made from the values of its own overrides, and from the plugin-level values when it has none.
+func TestNodeShellReadsTheValuesOfItsConnection(t *testing.T) {
+	provider := nodeShellProvider(t, map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "plugin-ns"})
+	commit := func(table settings.Overrides) {
+		_, err := provider.(settings.OverridesProvider).CommitOverrides(t.Context(), table, nil)
+		require.NoError(t, err)
+	}
+	expect := func(connection, wantNamespace, wantImage string) {
+		t.Helper()
+		namespace, image, err := shellOf(t, provider, connection)
+		require.NoError(t, err)
+		assert.Equal(t, [2]string{wantNamespace, wantImage}, [2]string{namespace, image}, connection)
+	}
+
+	commit(settings.Overrides{"a-0123456789": {nodeShellImageID: "busybox:1.36", nodeShellNamespaceID: "a-ns"}})
+	expect("a-0123456789", "a-ns", "busybox:1.36")
+	expect("b-9876543210", "plugin-ns", "alpine:3.22")
+
+	commit(settings.Overrides{})
+	expect("a-0123456789", "plugin-ns", "alpine:3.22")
+}
+
+// An override the sink refuses is refused at the start, whatever let it into the table.
+func TestNodeShellRefusesAnOverrideTheSinkRefuses(t *testing.T) {
+	lax := NodeShellImageSetting()
+	lax.Validator = nil // a table that an older plugin accepted
+	provider := settings.NewProvider(settings.ProviderOpts{PluginID: "kubernetes", PluginSettings: []settings.Category{{ID: "plugin", Settings: map[string]settings.Setting{
+		nodeShellImageID: lax, nodeShellNamespaceID: NodeShellNamespaceSetting()}}}})
+	_, err := provider.(settings.OverridesProvider).CommitOverrides(t.Context(), settings.Overrides{"a": {nodeShellImageID: "http://x/y"}}, nil)
+	require.NoError(t, err)
+
+	namespace, image, err := shellOf(t, provider, "a")
+	assert.ErrorContains(t, err, "Invalid image")
+	assert.Empty(t, namespace+image, "nothing ran")
+	_, image, err = shellOf(t, provider, "b")
+	require.NoError(t, err)
+	assert.Equal(t, debugPodImage, image)
 }
