@@ -3,6 +3,7 @@ package logs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 
@@ -41,6 +42,11 @@ func safeLogError(ctx context.Context, log logging.Logger, operation string, err
 	}
 	if log == nil {
 		log = logging.Default()
+	}
+	// A read that ends because its own context was cancelled is the source being closed on purpose,
+	// whatever words the transport has for it: it is not a failure.
+	if ctx != nil && ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) && !errors.Is(err, context.Canceled) {
+		err = fmt.Errorf("%w: %w", context.Canceled, err)
 	}
 	class := diag.ClassifyError(err, false)
 	if class.Outcome == "canceled" {
