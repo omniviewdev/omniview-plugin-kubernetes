@@ -27,7 +27,11 @@ func logRoute(ctx *types.PluginContext, route *resourcev2.AccessRoute) resourcev
 }
 
 // safeLogError logs a classified Warn for err and returns a sanitized error
-// that never carries Kubernetes error text. The raw error text is never logged.
+// that never carries Kubernetes error text, and none of the plugin's own: it
+// carries the class and an empty message, so that the SDK says the sentence it
+// has for the class (what a failed source shows is its message when the plugin
+// gives one, and a fixed text of the plugin's would hide the sentence of every
+// class). The raw error text is never logged.
 // The returned error keeps the reviewed class of the failure (FORBIDDEN,
 // NOT_FOUND, INVALID_REQUEST, UNAVAILABLE, ...) so a caller can tell a
 // permanent failure from a transient one; only an unrecognized failure is INTERNAL.
@@ -50,7 +54,7 @@ func safeLogError(ctx context.Context, log logging.Logger, operation string, err
 	if errors.Is(err, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
-	return resourcev2.NewError(logErrorCode(err, class), "native log operation failed")
+	return resourcev2.NewError(logErrorCode(err, class), "")
 }
 
 // logErrorCode returns the SDK code that reports err: the reviewed code it
