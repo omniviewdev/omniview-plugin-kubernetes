@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 					}
 				case path + "/exec":
 					upgrades.Add(1)
-					if r.URL.Query().Get("command") != podDefaultShell || r.URL.Query().Get("container") != "app" || r.URL.Query().Get("tty") != "true" {
+					if !slices.Equal(r.URL.Query()["command"], podExecHandler(nil).DefaultCommand) || r.URL.Query().Get("container") != "app" || r.URL.Query().Get("tty") != "true" {
 						t.Error("unexpected Pod exec target")
 					}
 					if scenario == "denied upgrade" {

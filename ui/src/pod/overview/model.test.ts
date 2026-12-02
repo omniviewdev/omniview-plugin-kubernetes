@@ -9,7 +9,7 @@ import { podStatusWord } from '../../kinds/pods/status';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail, toPodDetail } from '../data/object';
 
-import { imageTail, podOverview, utcStamp, type ContainerRow, type ConditionRow, type PodOverview, type TagModel, type VolumeRow } from './model';
+import { containerStateOf, containersOf, imageTail, podOverview, utcStamp, type ContainerRow, type ConditionRow, type PodOverview, type TagModel, type VolumeRow } from './model';
 
 // The oracle is the cluster: each Pod below is an object a real API server (kube-apiserver v1.35.0 on kind v0.30.0) served, from the Pods list's fixtures
 // (`../../kinds/pods/fixtures/pods-table.json`: the slice fixture and the extra states, with the cells kubectl printed for each) and from `fixtures/rich.json` (one Pod made to hold every section:
@@ -472,5 +472,46 @@ describe('annotation keys that name a credential', () => {
     for (const key of credentials) {
       expect(everything, key).not.toContain(`value-of-${key}`);
     }
+  });
+});
+
+describe('the containers of a Pod by kind, as the commands that act on one container list them', () => {
+  const pod = podDetail(
+    hostRecord({
+      metadata: { name: 'p', namespace: 'n' },
+      spec: { containers: [{ name: 'b' }, { name: 'a' }], initContainers: [{ name: 'setup' }], ephemeralContainers: [{ name: 'debug' }] },
+      status: {
+        phase: 'Running',
+        containerStatuses: [{ name: 'a', state: { running: {} } }],
+        initContainerStatuses: [{ name: 'setup', state: { terminated: { reason: 'Completed', exitCode: 0 } } }],
+      },
+    }),
+  );
+
+  it('lists each kind in the spec\'s order, each container with the status that names it, and none for one the status does not know', () => {
+    const named = (kind: Parameters<typeof containersOf>[1]) => containersOf(pod, kind).map(({ spec, status }) => [spec.name, status?.name]);
+    expect(named('regular')).toEqual([['b', undefined], ['a', 'a']]);
+    expect(named('init')).toEqual([['setup', 'setup']]);
+    expect(named('ephemeral')).toEqual([['debug', undefined]]);
+  });
+
+  it('lists none of a kind the object has no list of', () => {
+    expect(containersOf(podDetail(hostRecord({ metadata: { name: 'bare', namespace: 'n' } })), 'regular')).toEqual([]);
+  });
+
+  it('says the state of a container in the word of the Containers table, and Pending for a container of a Pod that has not started', () => {
+    expect(containerStateOf({ running: {} }, 'Running')?.word).toBe('Running');
+    expect(containerStateOf({ waiting: { reason: 'ImagePullBackOff' } }, 'Pending')?.word).toBe('ImagePullBackOff');
+    expect(containerStateOf({ waiting: {} }, 'Running')?.word).toBe('Waiting');
+    expect(containerStateOf({ terminated: { reason: 'Completed', exitCode: 0 } }, 'Running')?.word).toBe('Completed');
+    expect(containerStateOf({ terminated: { exitCode: 1 } }, 'Running')?.word).toBe('Terminated');
+    expect(containerStateOf(undefined, 'Pending')?.word).toBe('Pending');
+    expect(containerStateOf(undefined, 'Running')).toBeUndefined();
+  });
+
+  it('is what the Overview\'s own rows say: the word of each container in its table is the word the commands give it', () => {
+    const rows = overviewOf(rich).containers;
+    const pods = podDetail(hostRecord(rich));
+    expect(containersOf(pods, 'regular').map(({ status, spec }) => [spec.name, containerStateOf(status?.state, pods.status.phase)?.word])).toEqual(rows.map((row) => [row.name, row.state?.word]));
   });
 });

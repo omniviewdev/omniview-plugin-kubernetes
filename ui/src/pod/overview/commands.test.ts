@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { notAvailableYet, podCommands, type PodAction } from './commands';
 
 // The commands of a Pod's header, in the mock's order for a Pod (MOCK k8s-resource.js `LAYOUT.Pod`): Logs, Shell, Delete; the overflow menu holds Forward port, Debug container, Events and
-// Copy name. Logs, Shell and per-container forwarding entries come from the live page; other entries remain unavailable.
+// Copy name. Logs, Shell and Forward port come from the live page; other entries remain unavailable. A command that acts on one container offers the containers from its own button (a `menu`);
+// the overflow menu holds none of them, and holds the ports of Forward port as one submenu.
 
 const logs = { onSelect: vi.fn() };
 const noForward = { entries: [] };
-const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() }, entries: [] };
+const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() } };
 
 describe('podCommands: the one order the design allows', () => {
   const commands = podCommands(vi.fn(), logs, noForward, shell);
@@ -48,6 +49,26 @@ describe('podCommands: the one order the design allows', () => {
     expect(refused.primary?.onSelect).toBe(logs.onSelect);
   });
 
+  it('gives Logs the containers the page offers as the menu of its button, and nothing else of it changes', () => {
+    const menu = [{ kind: 'action', id: 'logs:all', label: 'All containers', onSelect: vi.fn() }] as const;
+    const { primary } = podCommands(vi.fn(), { onSelect: logs.onSelect, menu }, noForward, shell);
+    expect(primary).toEqual({ id: 'logs', label: 'Logs', onSelect: logs.onSelect, menu });
+    expect(primary?.menu).toBe(menu);
+  });
+
+  it('gives the Shell button as it is, menu and all, and puts no container of it in the overflow menu', () => {
+    const button = {
+      id: 'shell',
+      label: 'Shell',
+      onSelect: vi.fn(),
+      menu: [{ kind: 'group', id: 'shell:containers', label: 'Containers', items: [{ kind: 'action', id: 'shell:app', label: 'app', onSelect: vi.fn() }] }],
+    } as const;
+    const { secondary, menu } = podCommands(vi.fn(), logs, noForward, { button });
+    expect(secondary).toEqual([button]);
+    expect(secondary?.[0]).toBe(button);
+    expect(menu?.map((item) => item.label)).toEqual(['Forward port…', 'Debug container…', 'Events', 'Copy name']);
+  });
+
   it('keeps every menu item unavailable: it stays in the menu, announced as such, and does nothing', () => {
     for (const item of commands.menu ?? []) {
       expect(item.disabled, item.id).toBe(true);
@@ -72,7 +93,7 @@ describe('podCommands: where an invoked command reports', () => {
     }
 
     for (const item of commands.menu ?? []) {
-      item.onSelect();
+      item.onSelect?.();
     }
 
     expect(open).toHaveBeenCalledTimes(1);
@@ -87,23 +108,22 @@ describe('podCommands: where an invoked command reports', () => {
   });
 });
 
-describe('podCommands: the entries that forward a port', () => {
-  const entries = [
-    { id: 'forward-port:0', label: 'Forward port 8080 (http)', onSelect: vi.fn(), disabled: false },
-    { id: 'forward-port:1', label: 'Forward port 9090', onSelect: vi.fn(), disabled: false },
-  ];
+describe('podCommands: Forward port', () => {
+  const action = (index: number, label: string) => ({ kind: 'action', id: `forward-port:${String(index)}`, label, onSelect: vi.fn(), disabled: false }) as const;
+  const submenu = { id: 'forward-port', label: 'Forward port', items: [action(0, 'Forward port 8080 (http)'), action(1, 'Forward port 9090')] };
 
-  it('puts the entries it was given where Forward port… is, in place of it: they act, so they are not unavailable and have no ellipsis', () => {
-    const { menu } = podCommands(vi.fn(), logs, { entries }, shell);
-    expect(menu?.map((item) => item.label)).toEqual([
-      'Forward port 8080 (http)',
-      'Forward port 9090',
-      'Debug container…',
-      'Events',
-      'Copy name',
-    ]);
-    expect(menu?.slice(0, 2)).toEqual(entries);
-    expect(menu?.slice(2).map((item) => item.disabled)).toEqual([true, true, true]);
+  it('puts the one submenu entry it was given where Forward port… is, in place of it: its ports act, so it is not unavailable and has no ellipsis', () => {
+    const { menu } = podCommands(vi.fn(), logs, { entries: [submenu] }, shell);
+    expect(menu?.map((item) => item.label)).toEqual(['Forward port', 'Debug container…', 'Events', 'Copy name']);
+    expect(menu?.[0]).toBe(submenu);
+    expect(menu?.slice(1).map((item) => item.disabled)).toEqual([true, true, true]);
+  });
+
+  it('puts the one flat entry it was given in the same place', () => {
+    const flat = { id: 'forward-port:0', label: 'Forward port 8080 (http)', onSelect: vi.fn(), disabled: false };
+    const { menu } = podCommands(vi.fn(), logs, { entries: [flat] }, shell);
+    expect(menu?.map((item) => item.label)).toEqual(['Forward port 8080 (http)', 'Debug container…', 'Events', 'Copy name']);
+    expect(menu?.[0]).toBe(flat);
   });
 
   it('keeps Forward port… as the unavailable item it was when it was given no entry: a Pod with no TCP port to forward, or a host with no ports member', () => {

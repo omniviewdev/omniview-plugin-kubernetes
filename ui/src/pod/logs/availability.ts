@@ -8,9 +8,15 @@ import type { ContainerStatusDetail, PodDetail } from '../data/object';
 /** Why a Pod has no logs to show yet. The identity line of the header prints the first reason a labelled command has, so it is one sentence that says what to wait for. */
 export const NOT_STARTED = 'No container of this Pod has started, so it has no logs yet.';
 
-/** A container ran when it runs now, has finished, or is only known by the run before this one (it was restarted and is waiting again, as in a crash loop): a log file exists for each of those. */
-function ran({ state, lastState }: ContainerStatusDetail): boolean {
-  return state?.running !== undefined || state?.terminated !== undefined || lastState?.terminated !== undefined;
+/** Why one container has no logs to show yet. A clause with no full stop: the Menu joins a reason with the container's state by "; ". */
+export const CONTAINER_NOT_STARTED = 'This container has not started, so it has no logs yet';
+
+/**
+ * A container ran when it runs now, has finished, or is only known by the run before this one (it was restarted and is waiting again, as in a crash loop): a log file exists for each of those. A container the spec
+ * lists and the status does not know has not run.
+ */
+export function hasRun(status: ContainerStatusDetail | undefined): boolean {
+  return status?.state?.running !== undefined || status?.state?.terminated !== undefined || status?.lastState?.terminated !== undefined;
 }
 
 /**
@@ -19,5 +25,5 @@ function ran({ state, lastState }: ContainerStatusDetail): boolean {
  */
 export function logsUnavailable({ status }: PodDetail): string | undefined {
   const statuses = [...(status.containerStatuses ?? []), ...(status.initContainerStatuses ?? []), ...(status.ephemeralContainerStatuses ?? [])];
-  return statuses.some(ran) ? undefined : NOT_STARTED;
+  return statuses.some(hasRun) ? undefined : NOT_STARTED;
 }

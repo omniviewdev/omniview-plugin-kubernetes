@@ -1,4 +1,4 @@
-import type { PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
+import type { MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import { useState } from 'react';
 
@@ -9,15 +9,15 @@ import type { PodDetail } from '../data/object';
 // The Forward port entries of a Pod's header (PF3). The mock puts `port-forward` in the menu of a Pod's header (MOCK k8s-resource.js:560, `LAYOUT.Pod`: menu ['port-forward', 'debug', 'events', 'copy'], labelled 'Forward port…'
 // at :528) and opens a dialog from it (k8s-forwards.js:280-295): a Remote port to choose among the Pod's declared ports (`declaredPorts`, :27-36: `spec.containers[].ports[]`, { name, containerPort, protocol }), a Local port to
 // type ("Leave empty for a free port."), "Start forward" and the errors in the dialog. A page of this plugin has no place to mount a dialog from a header command: the header is the host's and is drawn from data
-// (`DetailView.commands`, whose menu entries are `{ id, label, onSelect, disabled }`), and the page is given no surface of its own. So THIS slice takes the dialog's choice into the menu: there is one entry for each declared TCP
-// port of a regular container (the mock lists the TCP ports, :217, of `spec.containers` only, :65 "Forwarding needs a port that a regular container declares.", and the Pod must be running, :52 "<name> isn't running."), and pressing
-// it asks the host to forward that port. Left out, for a later slice that needs a host mount slot: the Remote port Select, the Local port field (the host takes a free local port and its Ports tool says which) and the errors in the
+// (`DetailView.commands`, whose overflow entries run or open a submenu), and the page is given no surface of its own. So THIS slice takes the dialog's choice into the menu: a Pod that declares one TCP port of a regular container (the mock
+// lists the TCP ports, :217, of `spec.containers` only, :65 "Forwarding needs a port that a regular container declares.", and the Pod must be running, :52 "<name> isn't running.") has one entry for it, and a Pod that declares several has ONE
+// entry, Forward port, that opens a submenu of them (in a group for each container, when the Pod has several); pressing a port asks the host to forward it. Left out, for a later slice that needs a host mount slot: the Remote port Select, the Local port field (the host takes a free local port and its Ports tool says which) and the errors in the
 // dialog, which are said in the header's operation slot instead (`DetailView.operation`, the kit's `PageOperation`) in the host's own words: it says it is forwarding while the host works, says what the host refused with and can
 // be dismissed, and is at rest once the host has answered (the host then shows its Ports tool).
 //
 // The call to the host is made IN THE PRESS, before anything is awaited: the host starts a forward only from a user action (a click, a key press) and reads it at the call, and the action that made a press lasts a few seconds.
-// An entry has no reason when it cannot be pressed (the kit's overflow entry is `disabled: boolean`, with no place for a reason, and the identity line prints the reasons of labelled commands only), so a Pod with no TCP port to
-// forward, a Pod that is not running and a host that gave the page no `ctx.panel.ports` have no entry at all, and the menu keeps its unavailable `Forward port…` (`../overview/commands.ts`).
+// An entry that cannot be pressed because the host is starting a forward says why as its `disabled` reason (the Menu's tip). A Pod with no TCP port to forward, a Pod that is not running and a host that gave the page no `ctx.panel.ports`
+// have no entry at all, and the menu keeps its unavailable `Forward port…` (`../overview/commands.ts`).
 
 type Ports = NonNullable<PanelHostV1['ports']>;
 
@@ -65,15 +65,41 @@ export type PodForwardInputs = {
   readonly name: string;
 };
 
-/** What the page gives the header for forwarding a port: the menu's entries (none when no port can be forwarded) and the operation the header's slot shows (none at rest). */
+/** What the page gives the header for forwarding a port: the menu's entries (none when no port can be forwarded, one flat entry for one port, ONE submenu entry for several) and the operation the header's slot shows (none at rest). */
 export type PodForwardCommand = {
   readonly entries: readonly PageHeaderMenuItem[];
   readonly operation?: PageOperation | undefined;
 };
 
-/** The label of one entry: the port, its name when it has one, and the container only when the Pod has several. An entry acts when it is pressed, so it has no ellipsis. */
-function labelOf({ container, port, name }: DeclaredPort, several: boolean): string {
-  return `Forward port ${String(port)}${name === undefined || name === '' ? '' : ` (${name})`}${several ? ` in ${container}` : ''}`;
+/** The label of one port: its number, and its name when it has one. An entry acts when it is pressed, so it has no ellipsis. */
+function labelOf({ port, name }: DeclaredPort): string {
+  return `Forward port ${String(port)}${name === undefined || name === '' ? '' : ` (${name})`}`;
+}
+
+/**
+ * The overflow menu's entries for the ports a Pod declares: none for none; for one port, one flat entry that says its container when the Pod has several; for several, ONE submenu entry, Forward port, with an action for each port, in a
+ * group named for its container when the Pod has several (the labels then do not say it). `disabled` is the reason the ports cannot be pressed now, or `false`.
+ */
+function entriesOf(declared: readonly DeclaredPort[], several: boolean, disabled: string | false, start: (port: DeclaredPort) => void): readonly PageHeaderMenuItem[] {
+  const [only, ...more] = declared;
+  if (only === undefined) {
+    return [];
+  }
+
+  if (more.length === 0) {
+    return [{ id: 'forward-port:0', label: `${labelOf(only)}${several ? ` in ${only.container}` : ''}`, onSelect: () => { start(only); }, disabled }];
+  }
+
+  const actions = declared.map((port, index): MenuItem => ({ kind: 'action', id: `forward-port:${String(index)}`, label: labelOf(port), onSelect: () => { start(port); }, disabled }));
+  const items: readonly MenuItem[] = several
+    ? [...new Set(declared.map(({ container }) => container))].map((container): MenuItem => ({
+      kind: 'group',
+      id: `forward-port:container:${container}`,
+      label: container,
+      items: actions.filter((_, index) => declared[index]?.container === container),
+    }))
+    : actions;
+  return [{ id: 'forward-port', label: 'Forward port', items }];
 }
 
 /**
@@ -100,17 +126,13 @@ export function usePodForward({ panel, record, pod, name }: PodForwardInputs): P
 
   const declared = pod === undefined || pod.status.phase !== 'Running' ? [] : declaredTcpPorts(pod);
   const several = (pod?.spec.containers?.length ?? 0) > 1;
+  const unavailable = forwarding.kind === 'running' ? `Waiting for the host to forward port ${String(forwarding.port)}` : false;
   const entries: readonly PageHeaderMenuItem[] =
     ports === undefined || record === undefined
       ? []
-      : declared.map((port, index) => ({
-        id: `forward-port:${String(index)}`,
-        label: labelOf(port, several),
-        onSelect: () => {
-          void start(ports, record, port);
-        },
-        disabled: forwarding.kind === 'running',
-      }));
+      : entriesOf(declared, several, unavailable, (port) => {
+        void start(ports, record, port);
+      });
 
   if (forwarding.kind === 'idle') {
     return { entries };

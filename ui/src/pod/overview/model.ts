@@ -42,6 +42,9 @@ export type ContainerState = {
 
 export type ContainerKind = 'regular' | 'init' | 'ephemeral';
 
+/** What each kind of container is called where the Pod's containers are listed: the title of its section of the Overview, and of its group in the menu of the Logs button. */
+export const CONTAINER_KIND_TITLES: Readonly<Record<ContainerKind, string>> = { regular: 'Containers', init: 'Init containers', ephemeral: 'Debug containers' };
+
 export type ContainerRow = {
   readonly key: string;
   readonly kind: ContainerKind;
@@ -162,8 +165,8 @@ export function imageTail(image: string | undefined): number {
 const portText = (port: ContainerSpec['ports'][number]): string[] =>
   port.containerPort === undefined ? [] : [`${port.name === undefined || port.name === '' ? '' : `${port.name} `}${port.containerPort}/${port.protocol ?? 'TCP'}`];
 
-/** The state a container is in now, in the words of its reason (`CrashLoopBackOff`, `Completed`, `OOMKilled`), with the message or the exit code as its tip. */
-function stateOf(state: ContainerStateDetail | undefined, phase: string | undefined): ContainerState | undefined {
+/** The state a container is in now, in the words of its reason (`CrashLoopBackOff`, `Completed`, `OOMKilled`), with the message or the exit code as its tip: the word the Containers table says, and the commands that list the containers say it too. */
+export function containerStateOf(state: ContainerStateDetail | undefined, phase: string | undefined): ContainerState | undefined {
   if (state?.running !== undefined) {
     const at = utcStamp(state.running.startedAt);
     return { word: 'Running', role: 'running', tip: at === undefined ? undefined : `Started ${at}` };
@@ -204,9 +207,20 @@ function restartsOf(status: ContainerStatusDetail | undefined): ContainerRow['re
   };
 }
 
-function containerRows(kind: ContainerKind, specs: readonly ContainerSpec[] | undefined, statuses: readonly ContainerStatusDetail[] | undefined, phase: string | undefined): readonly ContainerRow[] {
-  return (specs ?? []).map((spec) => {
-    const status = statuses?.find((candidate) => candidate.name === spec.name);
+const KIND_FIELDS = {
+  regular: ['containers', 'containerStatuses'],
+  init: ['initContainers', 'initContainerStatuses'],
+  ephemeral: ['ephemeralContainers', 'ephemeralContainerStatuses'],
+} as const;
+
+/** The containers of one kind in the spec's order, each with the status of the same name: a container the spec lists and the status does not know has none. */
+export function containersOf(pod: PodDetail, kind: ContainerKind): ReadonlyArray<{ readonly spec: ContainerSpec; readonly status: ContainerStatusDetail | undefined }> {
+  const [specs, statuses] = KIND_FIELDS[kind];
+  return (pod.spec[specs] ?? []).map((spec) => ({ spec, status: pod.status[statuses]?.find((candidate) => candidate.name === spec.name) }));
+}
+
+function containerRows(kind: ContainerKind, pod: PodDetail): readonly ContainerRow[] {
+  return containersOf(pod, kind).map(({ spec, status }) => {
     const ports = spec.ports.flatMap(portText).join(', ');
     return {
       key: `${kind}:${spec.name}`,
@@ -216,7 +230,7 @@ function containerRows(kind: ContainerKind, specs: readonly ContainerSpec[] | un
       imageTail: imageTail(spec.image),
       ports: ports === '' ? undefined : ports,
       resources: resourcesText(spec.requests, spec.limits),
-      state: stateOf(status?.state, phase),
+      state: containerStateOf(status?.state, pod.status.phase),
       ready: kind === 'regular' && status?.ready !== undefined ? status.ready : undefined,
       restarts: restartsOf(status),
     };
@@ -421,7 +435,6 @@ function annotationModels(annotations: Readonly<Record<string, string>>): readon
 
 export function podOverview(pod: PodDetail): PodOverview {
   const word = podStatusWord(pod);
-  const { phase } = pod.status;
   return {
     header: {
       name: pod.metadata.name ?? '',
@@ -432,9 +445,9 @@ export function podOverview(pod: PodDetail): PodOverview {
     },
     summary: summaryOf(pod),
     details: detailsOf(pod),
-    containers: containerRows('regular', pod.spec.containers, pod.status.containerStatuses, phase),
-    initContainers: containerRows('init', pod.spec.initContainers, pod.status.initContainerStatuses, phase),
-    debugContainers: containerRows('ephemeral', pod.spec.ephemeralContainers, pod.status.ephemeralContainerStatuses, phase),
+    containers: containerRows('regular', pod),
+    initContainers: containerRows('init', pod),
+    debugContainers: containerRows('ephemeral', pod),
     volumes: volumeRows(pod),
     conditions: conditionRows(pod.status.conditions),
     labels: labelModels(pod.metadata.labels),

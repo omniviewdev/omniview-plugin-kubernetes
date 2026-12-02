@@ -23,7 +23,7 @@ const rich: unknown = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fi
 const pods: { readonly captures: readonly Capture[] } = JSON.parse(readFileSync(path.join(import.meta.dirname, '../../kinds/pods/fixtures/pods-table.json'), 'utf8'));
 
 const logs = { onSelect: vi.fn(), disabledReason: undefined };
-const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() }, entries: [] };
+const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() } };
 const inputs = { age: '10m', invoke: vi.fn(), logs, shell, forward: { entries: [] } };
 const viewOf = (object: unknown, age = '10m'): DetailView =>
   podView(podOverview(podDetail(hostRecord(object))), { ...inputs, age });
@@ -126,6 +126,19 @@ describe('the header', () => {
       label: 'Delete',
       disabledReason: 'Delete is not available yet.',
     });
+  });
+
+  it('carries the menus the page gave the Logs and Shell buttons, so each offers its containers itself, and the overflow menu holds none of them', () => {
+    const logsMenu = [{ kind: 'action', id: 'logs:all', label: 'All containers', onSelect: vi.fn() }] as const;
+    const shellMenu = [{ kind: 'group', id: 'shell:containers', label: 'Containers', items: [{ kind: 'action', id: 'shell:app', label: 'app', onSelect: vi.fn() }] }] as const;
+    const view = podView(podOverview(podDetail(hostRecord(rich))), {
+      ...inputs,
+      logs: { onSelect: vi.fn(), menu: logsMenu },
+      shell: { button: { ...shell.button, menu: shellMenu } },
+    });
+    expect(view.commands?.primary?.menu).toBe(logsMenu);
+    expect(view.commands?.secondary?.[0]?.menu).toBe(shellMenu);
+    expect(view.commands?.menu?.map((item) => item.label)).toEqual(['Forward port…', 'Debug container…', 'Events', 'Copy name']);
   });
 
   it('carries the reason the page gives for Logs, and reports an invoked command that is not wired to the place it was given', () => {
@@ -241,6 +254,16 @@ describe('the tables', () => {
     expect(containers.rows.map((row: unknown) => containers.getRowKey(row))).toEqual(['regular:app', 'regular:sidecar']);
     const volumes = tableOf(view, 'volumes');
     expect(volumes.rows.map((row: unknown) => volumes.getRowKey(row))).toEqual(['config', 'work', 'cache', 'creds']);
+  });
+
+  it('calls the sections of the three kinds of container what the Logs menu calls their groups', () => {
+    const debugged = {
+      metadata: { name: 'debugged', namespace: 'n' },
+      spec: { containers: [{ name: 'app' }], initContainers: [{ name: 'setup' }], ephemeralContainers: [{ name: 'debugger' }] },
+      status: { phase: 'Running' },
+    };
+    const view = viewOf(debugged);
+    expect(['containers', 'init-containers', 'ephemeral-containers'].map((id) => section(view, id).title)).toEqual(['Containers', 'Init containers', 'Debug containers']);
   });
 });
 

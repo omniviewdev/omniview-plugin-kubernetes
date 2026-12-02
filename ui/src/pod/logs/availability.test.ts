@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
 
-import { logsUnavailable, NOT_STARTED } from './availability';
+import { CONTAINER_NOT_STARTED, hasRun, logsUnavailable, NOT_STARTED } from './availability';
 
 // When a Pod cannot have logs. The oracle is the cluster: each Pod below is an object a real API server (kube-apiserver v1.35.0 on kind v0.30.0) served, from the Pods list's fixtures
 // (`../../kinds/pods/fixtures/pods-table.json`, the slice fixture and the extra states). A container that never ran has no log to read: the API answers a read of it with "waiting to start", so
@@ -80,5 +80,22 @@ describe('logsUnavailable: a Pod one container of which ran has logs', () => {
       }),
     );
     expect(logsUnavailable(pod)).toBeUndefined();
+  });
+});
+
+describe('hasRun: whether one container has a log to read', () => {
+  it.each([
+    ['runs now', { state: { running: {} } }, true],
+    ['has finished', { state: { terminated: { exitCode: 0, reason: 'Completed' } } }, true],
+    ['waits again after a run, as in a crash loop', { state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1 } } }, true],
+    ['waits and never ran', { state: { waiting: { reason: 'ImagePullBackOff' } } }, false],
+    ['is reported with no state', {}, false],
+    ['is one its Pod\'s status does not know', undefined, false],
+  ])('a container that %s', (_, status, ran) => {
+    expect(hasRun(status)).toBe(ran);
+  });
+
+  it('says in one clause that a container has not started, with no full stop: the Menu joins it with the container\'s state by "; "', () => {
+    expect(CONTAINER_NOT_STARTED).toBe('This container has not started, so it has no logs yet');
   });
 });
