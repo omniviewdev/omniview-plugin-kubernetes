@@ -2,6 +2,7 @@ package logs
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
 )
 
 var dbLabels = map[string]string{"app": "db"}
@@ -194,26 +196,188 @@ func TestAWatchThatEndsAfterEventsStartsAgainFromTheLastVersionWithoutAList(t *t
 	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t), "and it goes on")
 }
 
-func TestAWatchThatEndsWithNothingIsReplacedAfterAList(t *testing.T) {
+// expired is the error event of a watch that started from a version the API server no longer has.
+func expired() *metav1.Status {
+	return &metav1.Status{Status: metav1.StatusFailure, Code: 410, Reason: metav1.StatusReasonExpired, Message: "secret-expiry"}
+}
+
+func TestAWatchThatEndsWithNothingIsStartedAgainFromTheSameVersionAtOnce(t *testing.T) {
 	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
 	own := ownedBy("StatefulSet", "db")
 	api.setPods(dbPod("db-0", own))
 	run := api.start(subject{resourceStatefulSets, "db", "ns"})
 	require.Equal(t, "pods", api.attempt())
+	// The API server ends a watch that saw nothing after half an hour or so: that is no failure.
+	api.clock.Advance(40 * time.Minute)
 	api.watcher("pods").Stop()
 
-	// The pods changed while the watch was away.
-	api.setPods(dbPod("db-1", own))
-	api.waitBackoff(500 * time.Millisecond)
-
-	require.Equal(t, "pods", api.attempt())
-	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t))
-	assert.Equal(t, "added ns/db-1/app", run.nextSaid(t))
-	assert.Len(t, api.listed("pods"), 2)
-	api.watcher("pods")
+	require.Equal(t, "pods", api.attempt(), "the watch is started again with no wait")
+	w := api.watcher("pods")
 	watches := api.watched("pods")
 	require.Len(t, watches, 2)
-	assert.Equal(t, "p2", watches[1].version, "from the version of the new list")
+	assert.Equal(t, "p1", watches[1].version, "from the version it started from")
+	assert.Len(t, api.listed("pods"), 1, "and no list is taken")
+	assert.Zero(t, api.clock.PendingTimers(), "and nothing waits")
+	w.Delete(dbPod("db-0", own))
+	assert.Equal(t, "removed ns/db-0/app", run.nextSaid(t), "it goes on")
+}
+
+func TestAWatchThatEndsAtOnceAgainAndAgainIsNotStartedAgainInATightLoop(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
+	api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+
+	// The first watch that ends at once is started again at once, which a server that is not broken
+	// needs. A second one is not: something closes the watches that it is given, and the engine
+	// waits half a second between them, and does not ask a thousand times a second.
+	api.watcher("pods").Stop()
+	require.Equal(t, "pods", api.attempt())
+	api.watcher("pods").Stop()
+	api.waitTimer()
+	api.noAttempt()
+	api.elapse(500 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+
+	// A watch that lived goes back to starting again at once.
+	w := api.watcher("pods")
+	api.clock.Advance(time.Minute)
+	w.Stop()
+	require.Equal(t, "pods", api.attempt())
+	assert.Len(t, api.listed("pods"), 1, "and a list is not taken for any of them")
+}
+
+func TestABookmarkMovesTheVersionAWatchIsStartedAgainFrom(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
+	api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+
+	// A watch that saw nothing is told, now and then, the version it has got to.
+	w.Action(watch.Bookmark, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{ResourceVersion: "9"}})
+	w.Stop()
+
+	require.Equal(t, "pods", api.attempt())
+	watches := api.watched("pods")
+	require.Len(t, watches, 2)
+	assert.Equal(t, "9", watches[1].version, "from the version the bookmark gave")
+	assert.Len(t, api.listed("pods"), 1)
+}
+
+func TestAnErrorEventAfterEventsListsAgainAtOnce(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(dbPod("db-0", own))
+	run := api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+
+	// The watch worked, and then it is told that its version is gone: it is not waiting for a failure that it has not had.
+	changed := dbPod("db-0", own, notReady)
+	changed.ResourceVersion = "5"
+	w.Modify(changed)
+	assert.Equal(t, "updated ns/db-0/app", run.nextSaid(t))
+	api.setPods(dbPod("db-0", own), dbPod("db-1", own))
+	w.Error(expired())
+
+	require.Equal(t, "pods", api.attempt(), "the list is taken and a watch started with no wait")
+	assert.Equal(t, "updated ns/db-0/app", run.nextSaid(t), "the list tells what changed while the watch was away: db-0 is ready again")
+	assert.Equal(t, "added ns/db-1/app", run.nextSaid(t))
+	assert.Len(t, api.listed("pods"), 2)
+	assert.Equal(t, "p2", api.watched("pods")[1].version)
+}
+
+func TestAWatchThatStartedStartsTheBackoffOver(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
+	api.failWatch("pods", errors.New("watch-failure"))
+	api.start(subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+
+	// While the watch cannot be started the backoff grows: half a second, one and two.
+	api.waitBackoff(500 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+	api.waitBackoff(time.Second)
+	require.Equal(t, "pods", api.attempt())
+	api.waitBackoff(2 * time.Second)
+	require.Equal(t, "pods", api.attempt())
+
+	// Then a watch starts, and ends with nothing. What failed before it is behind: the next failure
+	// waits half a second, and not four.
+	api.failWatch("pods", nil)
+	api.waitBackoff(4 * time.Second)
+	require.Equal(t, "pods", api.attempt())
+	w := api.watcher("pods")
+	api.failWatch("pods", errors.New("watch-failure"))
+	w.Stop()
+	require.Equal(t, "pods", api.attempt(), "started again at once, and failed")
+	api.waitBackoff(500 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+}
+
+func TestAListThatSaysNoVersionIsTakenAgainBeforeAnyWatchIsStarted(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	own := ownedBy("StatefulSet", "db")
+	api.setPods(dbPod("db-0", own))
+	api.blankVersions("pods", 1)
+
+	api.start(subject{resourceStatefulSets, "db", "ns"})
+
+	require.Equal(t, "pods", api.attempt())
+	assert.Len(t, api.listed("pods"), 2, "there is no version to watch from: the list is taken again at once")
+	assert.Equal(t, "p2", api.watched("pods")[0].version)
+}
+
+func TestAListThatKeepsSayingNoVersionIsTakenAgainAfterABackoff(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
+	api.blankVersions("pods", 2)
+
+	api.start(subject{resourceStatefulSets, "db", "ns"})
+
+	api.waitBackoff(500 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+	assert.Len(t, api.listed("pods"), 3)
+	assert.Equal(t, "p3", api.watched("pods")[0].version)
+}
+
+func TestTheBackoffOfAWatchIsSpreadByTheJitter(t *testing.T) {
+	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
+	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
+	api.failWatch("pods", errors.New("watch-failure"))
+	var mu sync.Mutex
+	var spread []time.Duration
+	e := api.engine()
+	e.jitter = func(d time.Duration) time.Duration {
+		mu.Lock()
+		defer mu.Unlock()
+		spread = append(spread, d)
+		return d * 6 / 5 // as long as the spread allows
+	}
+	api.startWith(e, subject{resourceStatefulSets, "db", "ns"})
+	require.Equal(t, "pods", api.attempt())
+
+	api.waitBackoff(600 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+	api.waitBackoff(1200 * time.Millisecond)
+	require.Equal(t, "pods", api.attempt())
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second}, spread, "the jitter spreads the delay the backoff is at")
+}
+
+func TestTheJitterOfAnEngineThatHasNoneSpreadsADelayByAFifthEitherWay(t *testing.T) {
+	seen := map[time.Duration]struct{}{}
+	for range 2000 {
+		got := defaultJitter(10 * time.Second)
+		assert.GreaterOrEqual(t, got, 8*time.Second)
+		assert.LessOrEqual(t, got, 12*time.Second)
+		seen[got] = struct{}{}
+	}
+	assert.Greater(t, len(seen), 100, "it spreads")
+	assert.Equal(t, time.Duration(0), defaultJitter(0))
 }
 
 func TestAnErrorEventMeansAListIsTakenAgain(t *testing.T) {
@@ -244,7 +408,7 @@ func TestAListThatFailsIsTriedAgainAfterABackoffAndNoWatchIsStartedOnIt(t *testi
 	require.Equal(t, "pods", api.attempt())
 	w := api.watcher("pods")
 	api.failList("pods", errors.New("secret-list-failure"))
-	w.Stop()
+	w.Error(expired())
 
 	api.waitTimer()
 	api.noAttempt()
@@ -326,7 +490,7 @@ func TestAWatchErrorEventIsLoggedByItsClassAndNeverByItsText(t *testing.T) {
 	sink := captureDefaultLogs(t)
 	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
 	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
-	api.startWith(&engine{log: logging.Default(), clock: api.clock}, subject{resourceStatefulSets, "db", "ns"})
+	api.startWith(&engine{log: logging.Default(), clock: api.clock, jitter: noJitter}, subject{resourceStatefulSets, "db", "ns"})
 	require.Equal(t, "pods", api.attempt())
 
 	api.watcher("pods").Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired, Code: 410, Message: "secret-status-message"})
@@ -350,7 +514,7 @@ func TestAListThatFailsIsTracedAndLoggedByItsClassAndNeverByItsText(t *testing.T
 	exporter := captureSpans(t)
 	api := newFakeAPI(t, testStatefulSet("db", dbLabels))
 	api.setPods(dbPod("db-0", ownedBy("StatefulSet", "db")))
-	api.startWith(&engine{log: logging.Default(), clock: api.clock}, subject{resourceStatefulSets, "db", "ns"})
+	api.startWith(&engine{log: logging.Default(), clock: api.clock, jitter: noJitter}, subject{resourceStatefulSets, "db", "ns"})
 	require.Equal(t, "pods", api.attempt())
 	api.failList("pods", &apierrors.StatusError{ErrStatus: metav1.Status{
 		Status: metav1.StatusFailure, Code: 403, Reason: metav1.StatusReasonForbidden, Message: "secret-list-denied",

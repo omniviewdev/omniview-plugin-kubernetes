@@ -48,6 +48,7 @@ type fakeAPI struct {
 	pods     []corev1.Pod
 	sets     []appsv1.ReplicaSet
 	versions map[string]int
+	blank    map[string]int // the lists to come that say no version
 	listErr  map[string]error
 	watchErr map[string]error
 	lists    []request
@@ -61,7 +62,7 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 	t.Helper()
 	api := &fakeAPI{
 		t: t, kube: fake.NewSimpleClientset(objects...), clock: timeutil.NewFakeClock(),
-		versions: map[string]int{}, listErr: map[string]error{}, watchErr: map[string]error{},
+		versions: map[string]int{}, blank: map[string]int{}, listErr: map[string]error{}, watchErr: map[string]error{},
 		watchers: map[string]chan *watch.RaceFreeFakeWatcher{
 			"pods": make(chan *watch.RaceFreeFakeWatcher, 64), "replicasets": make(chan *watch.RaceFreeFakeWatcher, 64),
 		},
@@ -78,6 +79,10 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 			}
 			api.versions[resource]++
 			meta := metav1.ListMeta{ResourceVersion: fmt.Sprintf("%c%d", resource[0], api.versions[resource])}
+			if api.blank[resource] > 0 {
+				api.blank[resource]--
+				meta = metav1.ListMeta{}
+			}
 			if resource == "pods" {
 				return true, &corev1.PodList{ListMeta: meta, Items: slices.Clone(api.pods)}, nil
 			}
@@ -192,9 +197,19 @@ func (a *fakeAPI) calls() []string {
 }
 
 // engine is the engine of the tests: it reads the fake, and waits out its backoffs on the clock
-// of the test.
+// of the test, with no jitter, so that a test knows how long a backoff is.
 func (a *fakeAPI) engine() *engine {
-	return &engine{log: logging.NewNop(), clock: a.clock}
+	return &engine{log: logging.NewNop(), clock: a.clock, jitter: noJitter}
+}
+
+// noJitter leaves a delay as it is.
+func noJitter(d time.Duration) time.Duration { return d }
+
+// blankVersions makes the next n lists of the resource say no resource version.
+func (a *fakeAPI) blankVersions(resource string, n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.blank[resource] = n
 }
 
 // started is an engine that lists a subject and follows it.

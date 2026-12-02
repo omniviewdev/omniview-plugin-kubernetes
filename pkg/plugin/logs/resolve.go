@@ -3,6 +3,7 @@ package logs
 import (
 	"context"
 	"fmt"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -26,6 +27,8 @@ type subject struct {
 type engine struct {
 	log   logging.Logger
 	clock timeutil.Clock
+	// jitter spreads the delay of a backoff; nil: by up to a fifth either way, at random (defaultJitter).
+	jitter func(time.Duration) time.Duration
 }
 
 // following is the sources of a subject as they are now, and the means to follow them.

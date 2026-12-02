@@ -27,6 +27,9 @@ const (
 	maxBackoff = 30 * time.Second
 )
 
+// defaultJitter is the spread of a backoff when the engine has no source of its own.
+func defaultJitter(d time.Duration) time.Duration { return d }
+
 // applyFunc puts what a feed has seen in the catalog, and returns the events that tell the SDK what
 // the catalog has become.
 type applyFunc func(*catalog) []logsv2.SourceEvent
