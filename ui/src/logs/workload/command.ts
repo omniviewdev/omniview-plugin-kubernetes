@@ -1,8 +1,7 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v1';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import type { KindActionsInput, KindPageActions } from '../../kinds/definition';
-import { bodyOf, count, isObject } from '../../kinds/object';
 import { logsCommand, type LogsCommand } from '../command';
 
 import { workloadLogTarget, type WorkloadKind } from './target';
@@ -12,7 +11,8 @@ import { workloadLogTarget, type WorkloadKind } from './target';
 //
 // What is the workload's is when it has no logs. A workload with no pod has nothing to read, and the backend would open a session that can only wait, so the command says so before it opens one, the way the kit's pattern
 // for a command that cannot be used does. Whether it has pods is read from the status the page already holds, and the page holds it live (K8G-41: no read to decide it): each kind says which counts of its status are pods
-// (`podCounts`), and none of them above zero is no pod. The API leaves a count that is zero out of the object, so a count the status does not carry is zero, and a workload with no status has none.
+// (`podCounts`), and none of them above zero is no pod. The API leaves a count that is zero out of the object, so a count the status does not carry is zero, and a workload with no status has none. The command is made on every
+// render of the page, so the counts are read from the record's own tree of values, with nothing converted or kept: a few property reads.
 
 export type WorkloadLogsInputs = {
   /** The id the plugin is installed under, which the host tells a page. */
@@ -33,11 +33,17 @@ export type WorkloadLogsInputs = {
   readonly route: RouteV1;
 };
 
-/** Whether the status of the record counts any pod: a count that is not a number is not read as one. */
-function hasPods(record: HostRecord, podCounts: readonly string[]): boolean {
-  const body = bodyOf(record);
-  const status = isObject(body) ? body.status : undefined;
-  return isObject(status) && podCounts.some((name) => (count(status[name]) ?? 0) > 0);
+/** Whether the status of the record counts any pod: a count above zero among the ones the kind names. A count is the whole number the API writes it as; a string that reads like a number is not one. */
+function hasPods({ record }: HostRecord, podCounts: readonly string[]): boolean {
+  const status: Value | undefined = record.body.kind === 'map' ? record.body.value.status : undefined;
+  if (status?.kind !== 'map') {
+    return false;
+  }
+
+  return podCounts.some((name) => {
+    const count: Value | undefined = status.value[name];
+    return (count?.kind === 'int64' || count?.kind === 'uint64') && BigInt(count.value) > 0n;
+  });
 }
 
 /**
