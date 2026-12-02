@@ -3,6 +3,7 @@ package logs
 import (
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -154,3 +155,19 @@ func controllerRef(kind, name string) metav1.OwnerReference {
 
 // orphaned takes the owners off a pod, as the controller does when it lets the pod go.
 func orphaned(pod *corev1.Pod) { pod.OwnerReferences = nil }
+
+// testReplicaSet is a ReplicaSet of the namespace "ns". Each mod changes it.
+func testReplicaSet(name string, mods ...func(*appsv1.ReplicaSet)) *appsv1.ReplicaSet {
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
+		Name: name, Namespace: "ns", UID: uidOf("ReplicaSet", name), ResourceVersion: "1",
+	}}
+	for _, mod := range mods {
+		mod(rs)
+	}
+	return rs
+}
+
+// controlledBy makes the workload the controller of the ReplicaSet, as a Deployment is.
+func controlledBy(kind, name string) func(*appsv1.ReplicaSet) {
+	return func(rs *appsv1.ReplicaSet) { rs.OwnerReferences = []metav1.OwnerReference{controllerRef(kind, name)} }
+}
