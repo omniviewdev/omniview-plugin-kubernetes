@@ -148,11 +148,17 @@ func replicaSetFeed(client kubernetes.Interface, namespace string, opts metav1.L
 // the SDK what changed to out, which it closes. The feeds start from the versions their lists had.
 // One goroutine owns the catalog and sends the events, so they come in the order the changes were
 // made; a feed does not wait for the SDK, only for that goroutine.
-func (e *engine) follow(ctx context.Context, cat *catalog, feeds []*feed, versions []string, namespace string, out chan<- logsv2.SourceEvent) {
+//
+// It also ends, before ctx does, when the workload of the catalog is no longer the one it follows
+// (replaced, which is nil for a catalog that has no workload to be replaced): the events close, which
+// is how the SDK is told that the catalog stopped.
+func (e *engine) follow(ctx context.Context, cat *catalog, feeds []*feed, versions []string, namespace string, replaced func(context.Context) bool, out chan<- logsv2.SourceEvent) {
 	defer close(out)
 	changes := make(chan applyFunc)
 	var running sync.WaitGroup
 	defer running.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	for i, f := range feeds {
 		running.Add(1)
 		go func() {
@@ -171,6 +177,11 @@ func (e *engine) follow(ctx context.Context, cat *catalog, feeds []*feed, versio
 				case <-ctx.Done():
 					return
 				}
+			}
+			// The workload is asked about only when its catalog has just become empty, which is what a
+			// workload made again under its name leaves: there is no watch of the workload to say so.
+			if replaced != nil && cat.drained() && replaced(ctx) {
+				return
 			}
 		}
 	}

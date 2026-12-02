@@ -100,13 +100,41 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 		followed = append(followed, f)
 		versions = append(versions, l.version)
 	}
+	var replaced func(context.Context) bool
+	if s.resource != resourcePods {
+		replaced = func(ctx context.Context) bool { return e.replaced(ctx, client, s, uid) }
+	}
 	return &following{
 		sources: cat.sources(),
 		catalog: cat,
 		run: func(ctx context.Context, out chan<- logsv2.SourceEvent) {
-			e.follow(ctx, cat, followed, versions, s.namespace, out)
+			e.follow(ctx, cat, followed, versions, s.namespace, replaced, out)
 		},
 	}, nil
+}
+
+// replaced says whether the workload of the subject is no longer the one with this UID: it was deleted,
+// or deleted and made again under its name, which gives it another UID and leaves nothing that the
+// catalog follows. It is a fresh read of the workload, and a workload that cannot be read (the user may
+// not, or the API server fails) is not known to be replaced: the catalog goes on, and is asked again the
+// next time it becomes empty. A Pod is never asked about: a Pod made again under its name is the same
+// source again.
+func (e *engine) replaced(ctx context.Context, client kubernetes.Interface, s subject, uid types.UID) bool {
+	current, _, err := workloadOf(ctx, client, s)
+	switch {
+	case apierrors.IsNotFound(err):
+		e.log.Infow(ctx, "log source workload is gone; its catalog is over", "resource_type", s.resource, "resource_namespace", s.namespace)
+		return true
+	case err != nil:
+		if ctx.Err() == nil {
+			e.log.Debugw(ctx, "log source workload could not be read to tell if it was made again", "resource_type", s.resource, "resource_namespace", s.namespace)
+		}
+		return false
+	case current != uid:
+		e.log.Infow(ctx, "log source workload was made again under its name; its catalog is over", "resource_type", s.resource, "resource_namespace", s.namespace)
+		return true
+	}
+	return false
 }
 
 // workload reads the workload of the subject for its UID and its selector. When the user may not read

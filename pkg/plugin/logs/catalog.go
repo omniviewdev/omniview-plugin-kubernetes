@@ -45,6 +45,8 @@ type catalog struct {
 	mu   sync.RWMutex
 	// told is what the SDK was told, by pod name and then source ID.
 	told map[string]map[string]logsv2.LogSource
+	// had says that the catalog has had a source since the last time it was found empty (drained).
+	had bool
 }
 
 // seenPod is what the catalog keeps of a pod: its UID, its controller, and its containers as the
@@ -217,6 +219,17 @@ func (c *catalog) replicaSetsDenied() []logsv2.SourceEvent {
 	return c.reconcile(slices.Collect(maps.Keys(c.pods))...)
 }
 
+// drained says that the catalog has no source, and had one since the last time it said so: it becomes
+// empty once each time its sources go. A workload that is deleted and made again under its name leaves
+// the catalog like that, with nothing that points to the workload it follows.
+func (c *catalog) drained() bool {
+	if len(c.told) > 0 || !c.had {
+		return false
+	}
+	c.had = false
+	return true
+}
+
 // sources is the catalog as the SDK has been told it, in the order of the IDs.
 func (c *catalog) sources() []logsv2.LogSource {
 	var out []logsv2.LogSource
@@ -315,6 +328,7 @@ func (c *catalog) reconcilePod(name string) []logsv2.SourceEvent {
 		delete(c.told, name)
 	} else {
 		c.told[name] = next
+		c.had = true
 	}
 	return events
 }
