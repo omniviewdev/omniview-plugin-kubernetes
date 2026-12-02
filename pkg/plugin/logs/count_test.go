@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // The replay count says how many lines at the head of the stream a follow opens are replay. Its
@@ -578,4 +579,57 @@ func TestTheContainerKindDeclaresItsReplayCountBesideItsStream(t *testing.T) {
 
 	require.NotNil(t, kind.Open)
 	require.NotNil(t, kind.ReplayCount, "without a count a session that asks for replay markers gets none for a container")
+}
+
+func TestCountOfALogThatEndsInARecordWithNoLineFeedCountsItWhenTheContainerIsNotRunning(t *testing.T) {
+	// A running container holds the record back from a follow, until it is complete. A follow of a
+	// container that is not running ends where its log does, and its reader gets the record as a line.
+	for _, tc := range []struct {
+		name string
+		pod  *corev1.Pod // what the API server holds; nil: no pod
+		dead bool
+		want int64
+	}{
+		{"it exited", testPod("web-1", exited("app", 1)), true, 4},
+		{"it waits to be started again in a back-off", testPod("web-1", crashLooping("app", "Error", 1)), true, 4},
+		{"it runs", testPod("web-1"), false, 3},
+		{"the pod cannot be read", nil, false, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newKindRig(t)
+			c := r.kubelet.container("ns", "web-1", "app")
+			r.kubelet.writeNumbered(c, "app", 1, 3)
+			c.current.writePartial("app 000004 the last words")
+			if tc.pod != nil {
+				r.kubelet.setPod(tc.pod)
+			}
+			if tc.dead {
+				c.current.exit()
+			}
+
+			n, err := r.kind.replayCount(r.ctx, r.request("web-1", "app", withTailLines(100)))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, n)
+			if tc.dead {
+				stream, err := r.open(r.request("web-1", "app", withTailLines(100)))
+				require.NoError(t, err)
+				body, _ := io.ReadAll(stream) // the end of the stream of a container that goes on is a failure, which is not asked here
+				_ = stream.Close()
+				assert.Equal(t, int(tc.want), strings.Count(strings.TrimRight(string(body), "\n"), "\n")+1, "the stream has the lines the count says")
+			}
+		})
+	}
+
+	t.Run("a log that ends in a line feed asks nothing of the pod", func(t *testing.T) {
+		r := newKindRig(t)
+		c := r.kubelet.container("ns", "web-1", "app")
+		r.kubelet.writeNumbered(c, "app", 1, 3)
+
+		n, err := r.kind.replayCount(r.ctx, r.request("web-1", "app", withTailLines(100)))
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, n)
+		assert.Empty(t, r.kubelet.Gets())
+	})
 }

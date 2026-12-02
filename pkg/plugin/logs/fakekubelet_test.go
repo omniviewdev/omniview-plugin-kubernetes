@@ -36,7 +36,8 @@ const kubeletTimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
 //     prefix counts) and ends the response, mid-line if it must, follow or not;
 //   - follow=false ends the response at the end of the file and writes a last record that
 //     has no line feed yet (the kubelet's "Incomplete line"); follow=true holds that record
-//     back until it is complete, then keeps the response open for new lines;
+//     back until it is complete, then keeps the response open for new lines, unless the
+//     container has exited: its follow ends with that record, as a finite read does;
 //   - a container that has not started, a missing previous instance and a missing container
 //     name are 400s, a refusal is a 403, a missing pod a 404, as the real ones read;
 //   - a container that has exited (exit) ends every follow of its log at its end, as the kubelet's
@@ -387,14 +388,16 @@ func serveLog(w http.ResponseWriter, r *http.Request, log *fakeLog, query url.Va
 			return
 		}
 	}
-	if !follow {
-		if partial != "" {
-			prefix := ""
-			if timestamps {
-				prefix = time.Now().UTC().Format(kubeletTimeFormat) + " "
-			}
-			emit(prefix + partial)
+	if partial != "" {
+		prefix := ""
+		if timestamps {
+			prefix = time.Now().UTC().Format(kubeletTimeFormat) + " "
 		}
+		if emit(prefix + partial) {
+			return
+		}
+	}
+	if !follow {
 		return
 	}
 	if flusher != nil {
@@ -492,7 +495,7 @@ func (l *fakeLog) open(follow bool) (lines []fakeLine, partial string, updates <
 	if l.exited {
 		over := make(chan []fakeLine)
 		close(over)
-		return lines, "", over, release
+		return lines, partial, over, release // the kubelet writes the last record of a log that is over
 	}
 	f := &fakeFollower{out: make(chan []fakeLine, 1<<16)}
 	l.followers[f] = struct{}{}
