@@ -2,6 +2,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { accessorOf } from '../../connectionSettings.testing';
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../../contract/v1';
 import type { KindActionsInput, KindDetail, KindPageActions } from '../definition';
 import { hostRecord } from '../testing';
@@ -299,7 +300,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(source.state).toEqual({ kind: 'ready' });
     expect(source.view?.state).toEqual({ role: 'healthy', label: 'Available' });
     expect(source.view?.facts).toEqual([{ text: 'Deployment' }, { text: 'checkout' }, { text: '6d' }]);
-    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', disabledReason: 'Delete is not available yet' });
+    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', disabledReason: 'Not in this version' });
   });
 
   it('says no namespace in the identity line of an object that lives in none', () => {
@@ -345,15 +346,18 @@ describe('useKindDetailPage: the commands that do something', () => {
   const useActions = vi.fn<(input: KindActionsInput) => KindPageActions>(() => ({ actions: { delete: { onSelect: run } }, operation }));
   const kind = { ...NODE, detail: { ...NODE.detail, useActions } } as DetailedKind;
   const panel = { logs: { open: vi.fn() } } as unknown as PanelHostV1;
+  const { accessor } = accessorOf();
   const here = { connection: idOf('kind-a'), page: 'node', params: { name: 'kind-worker' } };
   const page = (over: Partial<read.KindObjectView> = {}, route: Parameters<typeof context>[0] = here) => {
     useKindObject.mockReturnValue(view(over));
-    return renderHook(() => useKindDetailPage(kind, { ...context(route), panel }, resolve)).result.current;
+    return renderHook(() => useKindDetailPage(kind, { ...context(route), panel, settings: { connection: accessor } }, resolve)).result.current;
   };
 
-  it('tells the kind\'s hook where it is and which object is current, hands the host what it answers, and contributors nothing', () => {
+  it('tells the kind\'s hook where it is, the host\'s per-connection settings, and which object is current, hands the host what it answers, and contributors nothing', () => {
     const { source } = page();
-    expect(useActions).toHaveBeenLastCalledWith({ page: 'node', name: 'kind-worker', panel, record: RECORD });
+    expect(useActions).toHaveBeenLastCalledWith({ page: 'node', name: 'kind-worker', panel, settings: accessor, connection: idOf('kind-a'), record: RECORD });
+    renderHook(() => useKindDetailPage(kind, { ...context(here), panel }, resolve));
+    expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ settings: undefined, connection: idOf('kind-a') }));
     expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', onSelect: run });
     expect(source.view?.operation).toBe(operation);
     expect(Object.keys(source.view ?? {}).filter((key) => /^(extension|tabOutlet|headerMenuOutlet)/.test(key))).toEqual([]);

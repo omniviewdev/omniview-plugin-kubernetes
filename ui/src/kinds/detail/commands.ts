@@ -7,19 +7,12 @@ import type { KindActions, KindCommands } from '../definition';
 // P2, 04 DR1). The kit does not call a command that has a reason. A command with a backend has an action (`KindActions`): the one place a real action replaces a command is here, command by command
 // (the status file of the step says what each other command needs).
 
-/** The labelled commands of the layout that have no action, in the order they are drawn: the primary one, the secondaries, the danger one. */
-const labelled = ({ primary, secondary = [], danger }: KindCommands, actions: KindActions) => [primary, ...secondary, danger].flatMap((command) => (command === undefined || Object.hasOwn(actions, command.id) ? [] : [command.label]));
+/** Whether the layout has a labelled command with no action: the primary one, a secondary, the danger one. */
+const hasUnavailable = ({ primary, secondary = [], danger }: KindCommands, actions: KindActions) => [primary, ...secondary, danger].some((command) => command !== undefined && !Object.hasOwn(actions, command.id));
 
-/** `Scale, Restart, Logs and Delete are not available yet`: the reason of each labelled command that has no action, which the identity line prints once. Nothing for a kind that lays out none. */
+/** `Not in this version`: the reason of each labelled command that has no action, which the identity line prints once, as a label and never a sentence that names them. Nothing for a kind that lays out none. */
 export function reasonOf(commands: KindCommands | undefined, actions: KindActions = {}): string | undefined {
-  const names = commands === undefined ? [] : labelled(commands, actions);
-  if (names.length === 0) {
-    return undefined;
-  }
-
-  const last = names.at(-1);
-  const list = names.length === 1 ? (last ?? '') : `${names.slice(0, -1).join(', ')} and ${last ?? ''}`;
-  return `${list} ${names.length === 1 ? 'is' : 'are'} not available yet`;
+  return commands !== undefined && hasUnavailable(commands, actions) ? 'Not in this version' : undefined;
 }
 
 /** The header's commands for the layout: each one with an action does it, each other is unavailable with its reason. A kind that lays out none has no commands but the page's own Refresh. */

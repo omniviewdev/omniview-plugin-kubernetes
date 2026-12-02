@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { KindActions, KindCommands } from '../definition';
+import { nodeCommands } from '../nodes/detail';
+import { hostRecord } from '../testing';
 
 import { reasonOf, unavailableCommands } from './commands';
 
@@ -14,23 +16,26 @@ const DEPLOYMENT: KindCommands = {
   menu: [{ id: 'roll-back', label: 'Roll back…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
 };
 
-describe('reasonOf: the one sentence the identity line says', () => {
-  it('names every labelled command, in the order they are drawn', () => {
-    expect(reasonOf(DEPLOYMENT)).toBe('Scale, Restart, Logs and Delete are not available yet');
+describe('reasonOf: the short reason the identity line says', () => {
+  it('is a label and not a sentence that names the commands: the same for one labelled command and for all of them', () => {
+    expect(reasonOf(DEPLOYMENT)).toBe('Not in this version');
+    expect(reasonOf({ danger: { id: 'delete', label: 'Delete' } })).toBe('Not in this version');
   });
 
-  it('names two with "and", and one with "is"', () => {
-    expect(reasonOf({ primary: { id: 'logs', label: 'Logs' }, danger: { id: 'delete', label: 'Delete' } })).toBe('Logs and Delete are not available yet');
-    expect(reasonOf({ danger: { id: 'delete', label: 'Delete' } })).toBe('Delete is not available yet');
-  });
-
-  it('does not name an item of the menu: the menu is not a labelled command', () => {
+  it('is nothing while every labelled command has an action, for the menu\'s items alone, for a kind that lays out none, and for none given', () => {
+    const act = { onSelect: vi.fn() };
+    expect(reasonOf(DEPLOYMENT, { scale: act, restart: act, logs: act, delete: act })).toBeUndefined();
     expect(reasonOf({ menu: [{ id: 'events', label: 'Events' }] })).toBeUndefined();
-  });
-
-  it('is nothing for a kind that has no labelled command, and for none given', () => {
     expect(reasonOf({})).toBeUndefined();
     expect(reasonOf(undefined)).toBeUndefined();
+  });
+
+  it('leaves the Node page\'s header with that label and no sentence: Cordon, Drain… and Delete say it, and Node shell says its own reason, or none', () => {
+    const commands = unavailableCommands(nodeCommands(hostRecord({ metadata: { name: 'kind-worker' } })), { 'node-shell': { onSelect: vi.fn() } });
+    expect([commands?.primary, commands?.secondary?.[0], commands?.danger].map((command) => command?.disabledReason)).toEqual(['Not in this version', 'Not in this version', 'Not in this version']);
+    expect(commands?.secondary?.[1]).toMatchObject({ id: 'node-shell', label: 'Node shell' });
+    expect(commands?.secondary?.[1]?.disabledReason).toBeUndefined();
+    expect(JSON.stringify(commands)).not.toMatch(/not available yet|Cordon, Drain/);
   });
 });
 
@@ -38,7 +43,7 @@ describe('unavailableCommands', () => {
   const commands = unavailableCommands(DEPLOYMENT);
 
   it('has each labelled command in the one order the design allows, each with the reason and none with an action to take', () => {
-    const reason = 'Scale, Restart, Logs and Delete are not available yet';
+    const reason = 'Not in this version';
     expect(commands?.primary).toMatchObject({ id: 'scale', label: 'Scale', disabledReason: reason });
     expect(commands?.secondary?.map((command) => [command.id, command.label, command.disabledReason])).toEqual([['restart', 'Restart', reason], ['logs', 'Logs', reason]]);
     expect(commands?.danger).toMatchObject({ id: 'delete', label: 'Delete', disabledReason: reason });
@@ -71,11 +76,11 @@ describe('unavailableCommands', () => {
 });
 
 describe('a command that has an action', () => {
-  it('does what it is given, says the reason it gives (none, or its own), and is left out of the sentence of the others', () => {
+  it('does what it is given and says the reason it gives (none, or its own), while the others keep the short reason', () => {
     const run = vi.fn();
     const actions: KindActions = { restart: { onSelect: run }, logs: { onSelect: run, disabledReason: 'Not connected' } };
     const commands = unavailableCommands(DEPLOYMENT, actions);
-    const others = 'Scale and Delete are not available yet';
+    const others = 'Not in this version';
     expect(reasonOf(DEPLOYMENT, actions)).toBe(others);
     expect([commands?.primary?.disabledReason, commands?.danger?.disabledReason]).toEqual([others, others]);
     expect(commands?.secondary?.map(({ id, disabledReason }) => [id, disabledReason])).toEqual([['restart', undefined], ['logs', 'Not connected']]);

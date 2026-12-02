@@ -10,7 +10,7 @@ import { nodeDetail, nodeOverview } from './detail';
 // and a confirmation comes first, every time.
 
 /** The `node-shell` command of the header: unavailable with its reason, else a confirmation, and on Open the host's shell for this Node, from the verified, current record only. A host's refusal is said in the header. */
-export function useNodeShell({ page, name, panel, record }: KindActionsInput): KindPageActions {
+export function useNodeShell({ page, name, panel, settings, connection, record }: KindActionsInput): KindPageActions {
   'use no memo'; // The host can renew a record's witness without the record changing: read it on every render.
   const terminal = panel?.terminal;
   const witness = terminal && record ? extensionRootOf(record) : undefined;
@@ -46,7 +46,7 @@ export function useNodeShell({ page, name, panel, record }: KindActionsInput): K
   };
   return {
     actions: { 'node-shell': { disabledReason: reason, onSelect: ask } },
-    dialog: asking ? <NodeShellConfirm node={name} reason={reason} onOpen={open} onCancel={cancel} /> : undefined,
+    dialog: asking ? <NodeShellConfirm node={name} reason={reason} settings={settings} connection={connection} onOpen={open} onCancel={cancel} /> : undefined,
     operation: failed ? { state: 'failed', title: 'Open shell', text: 'Could not open shell', onDismiss: () => { setFailed(false); } } : undefined,
   };
 }

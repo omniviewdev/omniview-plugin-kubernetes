@@ -89,7 +89,7 @@ describe('the header', () => {
 
   it('has the commands of the kind\'s layout, unavailable, and none when it has none', () => {
     const view = detailView(OVERVIEW, inputs({ commands: { primary: { id: 'scale', label: 'Scale' }, danger: { id: 'delete', label: 'Delete' }, menu: [{ id: 'events', label: 'Events' }] } }));
-    expect(view.commands?.primary).toMatchObject({ id: 'scale', disabledReason: 'Scale and Delete are not available yet' });
+    expect(view.commands?.primary).toMatchObject({ id: 'scale', disabledReason: 'Not in this version' });
     expect(view.commands?.danger).toMatchObject({ id: 'delete' });
     expect(view.commands?.menu?.[0]).toMatchObject({ id: 'events', disabled: true });
     expect(detailView(OVERVIEW, inputs()).commands).toBeUndefined();

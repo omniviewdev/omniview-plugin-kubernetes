@@ -3,7 +3,7 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
 import type { MenuOutlet } from '../contract/page';
-import type { DetailView, PanelHostV1 } from '../contract/v1';
+import type { ConnectionSettingsV1, DetailView, PanelHostV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 
 import type { KindOverview, ObjectRef } from './detail/overview';
@@ -190,8 +190,8 @@ export type KindActions = Readonly<Record<string, { readonly onSelect: () => voi
 /** What a kind's hook of real commands answers: the actions, the dialog they ask in (drawn inside the Details card: the page has no place of its own for one) and the operation a failed one leaves. */
 export type KindPageActions = { readonly actions: KindActions; readonly dialog?: ReactNode; readonly operation?: PageOperation };
 
-/** What the page tells that hook: the page's id, the object's name, the window's panel, and the object's record only while it is the verified, current one of this page. */
-export type KindActionsInput = { readonly page: string; readonly name: string; readonly panel: PanelHostV1 | undefined; readonly record: HostRecord | undefined };
+/** What the page tells that hook: the page's id, the object's name, the window's panel, the plugin's per-connection settings where the host has them and the connection the page is read in, and the object's record only while it is the verified, current one of this page. */
+export type KindActionsInput = { readonly page: string; readonly name: string; readonly panel: PanelHostV1 | undefined; readonly settings: ConnectionSettingsV1 | undefined; readonly connection: string | undefined; readonly record: HostRecord | undefined };
 
 /**
  * What a kind says of its page of one object, as data (the mock's `overview(record)` and `LAYOUT`): the page's id, the route parameters that name an object, and the overview of the record of one.

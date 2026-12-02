@@ -6,6 +6,7 @@ import type { CustomPageContextV1 } from '../contract/v1';
 import { CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, FAILED_WORDS, LANDING_PAGE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { allowedOf, primaryOf, rowsOf, standingOf, toneOf } from './model';
+import { NodeShellSettings } from './nodeShellSettings';
 import { environmentWord } from './organization/environments';
 import { FolderDialog } from './organization/FolderDialogs';
 import { FOLDERS_KEY, useFolders } from './organization/folders';
@@ -18,7 +19,7 @@ import { AnswerNotice, FactValue, OrganizationNotice } from './parts';
 
 // The settings of one connection (the mock's `renderConnection`, k8s-connections.js): the connection the route's `id` names, as the host lists it, in the mock's cards and words. Connection: what the kubeconfig states of the context, read-only. Organization: the rows of the
 // connection's menu as controls (the name and tags, whose editor is the menu's own sheet and also sets the environment, which is said beside it; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. Cluster: the facts the table shows. The header has the state,
-// the verbs the menu has and the host asks for. What the mock draws here that is a setting OF the connection (namespaces, refresh, the kubeconfig, authentication) needs the host to keep values per connection, which it does not: none of it is drawn.
+// the verbs the menu has and the host asks for. Node shell: the plugin's settings that one connection may override, where the host has the accessor for them (`nodeShellSettings.tsx`). What else the mock draws here that is a setting OF the connection (namespaces, refresh, the kubeconfig, authentication) is not drawn.
 
 /** What the kubeconfig states of the context, in the mock's words and order (the keys are `connection_labels.go`'s): a fact the connection does not state is left out, as the mock leaves it out. */
 const CONTEXT: ReadonlyArray<readonly [label: string, key: string, mono?: true]> = [['Cluster', 'kubeconfig.cluster'], ['API server', 'kubernetes.server', true], ['User', 'kubeconfig.user'], ['Kubeconfig', 'kubeconfig.path', true], ['Default namespace', 'kubernetes.namespace']];
@@ -122,6 +123,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
       <SectionCard title="Cluster" pad>
         <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
       </SectionCard>
+      {settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} name={row.name} openSettings={settings.open} />}
       {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
     </Stack>
