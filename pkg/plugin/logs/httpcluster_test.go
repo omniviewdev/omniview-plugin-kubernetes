@@ -131,3 +131,15 @@ func TestTheWatchesAskForBookmarks(t *testing.T) {
 		assert.Equal(t, "7", watches[0].Get("resourceVersion"), "%s: from the version of the list", path)
 	}
 }
+
+func TestTheListsMayBeAnsweredFromTheCacheOfTheAPIServer(t *testing.T) {
+	c := newHTTPCluster(t)
+
+	c.start(subject{resourceDeployments, "web", "ns", nil}, 2)
+
+	for _, path := range []string{httpReplicaSets, httpPods} {
+		lists := c.queries(path, false)
+		require.Len(t, lists, 1, path)
+		assert.Equal(t, "0", lists[0].Get("resourceVersion"), "%s: a list at no version is a read of etcd, and of every pod of the namespace", path)
+	}
+}
