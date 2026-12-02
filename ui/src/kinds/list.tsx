@@ -121,8 +121,9 @@ export function listDefinition<TRow extends KindRow>(
             filters: kind.list.quickFilters,
           },
         }),
-    // A row that has a menu says what it is called, so that a command chosen in it is asked about and told as being for that row (`rowLabel`, `definition.ts`).
-    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet, rowLabel }),
+    // Selection and menu commands name the displayed row without looking up its record.
+    rowLabel,
+    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
     // A kind that says which tabs its page places is one a row's menu can open a tab of.
     ...(kind.detail?.tabPoints === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),
   };

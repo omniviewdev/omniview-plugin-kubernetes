@@ -15,6 +15,7 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,
+    extensionRootOf: vi.fn(),
     useConnectionReadiness: vi.fn(),
     useResourceTypes: vi.fn(),
     useResolvedResourceTarget: vi.fn(),
@@ -26,9 +27,10 @@ const readiness = vi.mocked(runtime.useConnectionReadiness);
 const resourceTypes = vi.mocked(runtime.useResourceTypes);
 const resolvedTarget = vi.mocked(runtime.useResolvedResourceTarget);
 const resources = vi.mocked(runtime.useResources);
+const extensionRoot = vi.mocked(runtime.extensionRootOf);
 
-const DEPLOYMENTS = { type: 'k8s:apps/deployments', detail: { page: 'deployment', identity: ['namespace', 'name'] } satisfies KindDetail } as const;
-const NODES = { type: 'k8s:/nodes', detail: { page: 'node', identity: ['name'] } satisfies KindDetail } as const;
+const DEPLOYMENTS = { kind: 'Deployment', type: 'k8s:apps/deployments', detail: { page: 'deployment', identity: ['namespace', 'name'] } satisfies KindDetail } as const;
+const NODES = { kind: 'Node', type: 'k8s:/nodes', detail: { page: 'node', identity: ['name'] } satisfies KindDetail } as const;
 
 const namespaced = (namespace: string, name: string) => [
   { dimension: 'namespace', match: 'oneOf', values: [namespace] },
@@ -64,6 +66,7 @@ type Answer = {
   readonly source?: Record<string, unknown>;
   readonly fetching?: boolean;
   readonly live?: boolean;
+  readonly synced?: boolean;
   readonly syncing?: boolean;
   /** Whether this source still occupies the current request, rather than a retained previous acquisition. */
   readonly current?: boolean;
@@ -86,6 +89,7 @@ function answer({
   source,
   fetching = false,
   live = false,
+  synced = live,
   syncing = false,
   current = true,
 }: Answer = {}) {
@@ -99,9 +103,10 @@ function answer({
   } as never);
   resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'target-1', target: target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')) }, error: targetError, refetch: refetchTarget } as never);
   resources.mockReturnValue({
-    resources: { data: collection ? { records: collection } : undefined, error: collectionError, isFetching: fetching, refetch: refetchCollection },
+    resources: { data: collection ? { records: collection } : undefined, error: collectionError, isFetching: fetching, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
     source,
     isLive: live,
+    isSynced: synced,
     isAcquiredRequestCurrent: current,
     isSyncing: syncing,
   } as never);
@@ -109,6 +114,7 @@ function answer({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  extensionRoot.mockReset();
 });
 
 afterEach(() => {
@@ -302,6 +308,52 @@ describe('the original record that may establish a placement or resource operati
       expect(mounted.result.current.record).toBe(other);
       expect(mounted.result.current.currentRecord).toBeUndefined();
     }
+  });
+
+  it('accepts a finished snapshot for Delete without treating it as a live launch witness', () => {
+    const wanted = node('kind-control-plane');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    wanted.record.reference.incarnation = 'node:original';
+    wanted.record.sourceRevision = 'native:9';
+    const baseline: Answer = {
+      types: [{ type: NODES.type, operations: ['enumerate', 'delete'] }],
+      target: { type: NODES.type, scope: clusterScoped('kind-control-plane') },
+      collection: [wanted],
+      synced: true,
+    };
+    const props = { kind: NODES, namespace: undefined, name: 'kind-control-plane' };
+    answer(baseline);
+    const { result, rerender } = render(props);
+    expect(result.current.currentRecord).toBeUndefined();
+    expect(result.current.deleteTarget?.()).toEqual({
+      reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9',
+    });
+
+    for (const change of [{ current: false }, { fetching: true }, { synced: false }, { collectionError: FORBIDDEN }]) {
+      answer({ ...baseline, ...change });
+      rerender(props);
+      expect(result.current.record).toBe(wanted);
+      expect(result.current.deleteTarget).toBeUndefined();
+    }
+  });
+
+  it('rechecks the live member while the source still displays its last following snapshot', () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    wanted.record.reference.incarnation = 'deployment:original';
+    answer({ types: [{ type: DEPLOYMENTS.type, operations: ['enumerate', 'sourceUpdates', 'delete'] }], collection: [wanted], live: true });
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockImplementation((host) => host === wanted ? root : undefined);
+    const { result } = render();
+    const resolve = result.current.deleteTarget;
+    expect(resolve?.()?.reference).toBe(wanted.record.reference);
+
+    extensionRoot.mockReturnValue(undefined);
+    expect(result.current.live).toBe(true);
+    expect(result.current.record).toBe(wanted);
+    expect(resolve?.()).toBeUndefined();
   });
 });
 

@@ -67,10 +67,11 @@ const know = (...names: readonly string[]) => {
 };
 
 /** What the host tells the page: the plugin it is installed under, the route (the connection the hash names, and the Pod's identity) and, on a host that has it, the panel handle. */
-const context = (over: { readonly connection?: string; readonly params?: Record<string, string>; readonly plugin?: string; readonly panel?: PanelHostV1 } = {}): ContextV1 => ({
+const context = (over: { readonly connection?: string; readonly params?: Record<string, string>; readonly plugin?: string; readonly panel?: PanelHostV1; readonly deleteResources?: ContextV1['deleteResources'] } = {}): ContextV1 => ({
   plugin: over.plugin ?? 'kubernetes',
   route: { page: 'pod', connection: over.connection, params: over.params ?? { namespace: 'checkout', name: 'cart-api' } },
   ...(over.panel === undefined ? {} : { panel: over.panel }),
+  deleteResources: over.deleteResources,
 });
 
 const mount = (over: Parameters<typeof context>[0] = {}) => renderHook((props: ContextV1) => usePodPage(props), { initialProps: context(over) });
@@ -279,13 +280,53 @@ describe('usePodPage: the state of the page', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('follows a Pod deleted while the page is open: the view, then the not-found state, with the lane unchanged', () => {
-    const { result, rerender } = mount();
+  it('requests deletion of this exact Pod and keeps the page until its source says it is gone', () => {
+    const record = structuredClone(RECORD);
+    record.record.reference.incarnation = 'pod-original';
+    record.record.sourceRevision = 'revision:927';
+    const target = { reference: record.record.reference, kind: 'Pod', name: 'cart-api', scope: 'checkout', expectedRevision: 'revision:927' };
+    const deleteResources = vi.fn<NonNullable<ContextV1['deleteResources']>>();
+    const active = context({ deleteResources });
+    const deleteTarget = vi.fn<NonNullable<read.PodView['deleteTarget']>>(() => target);
+    usePod.mockReturnValue(view({ record, pod: podDetail(record), deleteTarget }));
+    const { result, rerender } = renderHook((props: ContextV1) => usePodPage(props), { initialProps: active });
+    const command = () => result.current.source.view?.commands?.danger;
+    know('kind-a', 'kind-b');
+    rerender(active);
+    expect(command()?.disabledReason).toBeDefined();
+    act(() => command()?.onSelect());
+    expect(deleteResources).not.toHaveBeenCalled();
+
+    know('kind-a');
+    rerender(active);
+    expect(command()?.disabledReason).toBeUndefined();
+    act(() => command()?.onSelect());
+    expect(deleteResources).toHaveBeenCalledExactlyOnceWith([target]);
     expect(result.current.source.state).toEqual({ kind: 'ready' });
-    usePod.mockReturnValue(view({ state: { kind: 'empty' }, pod: undefined, deleted: true }));
-    rerender(context());
+    expect(result.current.resourceReference).toBe(record.record.reference);
+
+    deleteTarget.mockReturnValue(undefined);
+    act(() => command()?.onSelect());
+    expect(deleteResources).toHaveBeenCalledTimes(1);
+
+    usePod.mockReturnValue(view({ record, pod: podDetail(record), refreshing: true }));
+    rerender(active);
+    expect(result.current.resourceReference).toBe(record.record.reference);
+    act(() => command()?.onSelect());
+    expect(deleteResources).toHaveBeenCalledTimes(1);
+
+    usePod.mockReturnValue(view({ state: { kind: 'empty' }, record: undefined, pod: undefined, deleted: true }));
+    rerender(active);
     expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'cart-api was deleted' });
+    expect(result.current.resourceReference).toBeUndefined();
     expect(result.current.scope?.map((face) => face.text)).toEqual(['kind-a', 'checkout']);
+
+    const replacement = structuredClone(record);
+    replacement.record.reference.incarnation = 'pod-replacement';
+    usePod.mockReturnValue(view({ record: replacement, pod: podDetail(replacement) }));
+    rerender(active);
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.resourceReference?.incarnation).toBe('pod-replacement');
   });
 });
 
@@ -436,7 +477,7 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
     const { commands } = mounted.result.current.source.view ?? {};
     expect([commands?.secondary?.[0]?.disabledReason, commands?.danger?.disabledReason]).toEqual([
       'This version of Omniview cannot open a Pod shell.',
-      'Delete is not available yet.',
+      'This version of Omniview cannot delete resources here.',
     ]);
   });
 });

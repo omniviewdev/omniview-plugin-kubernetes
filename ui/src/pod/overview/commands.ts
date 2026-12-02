@@ -1,12 +1,13 @@
 import type { PageHeaderCommands } from '@omniviewdev/kit';
 
+import type { DeleteAction } from '../../kinds/delete';
 import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
 
-// Logs, Shell and Forward port use the host's respective panel handles. The other commands retain the kit's unavailable presentation. A command that acts on one container offers the containers from its own button (a `menu` of the Logs
+// Logs, Shell and Forward port use the host's respective panel handles. Delete uses the host's confirmation. A command that acts on one container offers the containers from its own button (a `menu` of the Logs
 // and of the Shell button, drawn as a menu button), and the overflow menu holds none of them; Forward port holds its ports as one submenu entry, or one flat entry for one port.
-export type PodAction = 'delete' | 'forward-port' | 'debug' | 'events' | 'copy-name';
+export type PodAction = 'forward-port' | 'debug' | 'events' | 'copy-name';
 
 /** Where a still-unavailable header command reports an invocation; the kit never dispatches a disabled item. */
 export function notAvailableYet(action: PodAction): void {
@@ -18,6 +19,7 @@ export function podCommands(
   logs: PodLogsCommand,
   forward: PodForwardCommand,
   shell: PodShellCommand,
+  remove: DeleteAction,
 ): Omit<PageHeaderCommands, 'utility'> {
   const item = (id: PodAction, label: string) => ({
     id,
@@ -39,8 +41,7 @@ export function podCommands(
     danger: {
       id: 'delete',
       label: 'Delete',
-      onSelect: () => invoke('delete'),
-      disabledReason: 'Delete is not available yet.',
+      ...remove,
     },
     menu: [
       ...(forward.entries.length === 0 ? [item('forward-port', 'Forward port…')] : forward.entries),

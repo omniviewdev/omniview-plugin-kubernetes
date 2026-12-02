@@ -1,9 +1,11 @@
-import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useMemo, useState } from 'react';
 
+import type { ResourceDeleteTargetV1 } from '../contract/v1';
 import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKey, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindDefinition, KindRow, KindSort } from './definition';
+import { resourceDeleteTarget } from './delete';
 import { sortRows } from './sort';
 import { readKindState, type KindFailure, type KindState } from './state';
 
@@ -60,6 +62,8 @@ export type KindView<TRow extends KindRow> = {
   readonly retry: () => Promise<void>;
   /** The user's Refresh: the rows stay while the collection is refreshed. */
   readonly refresh: () => Promise<void>;
+  /** Resolves a rendered row in the current acquisition, only on a list that offers Delete. */
+  readonly deleteTarget?: (row: KindRow) => ResourceDeleteTargetV1 | undefined;
 };
 
 export type UseKindRowsOptions = {
@@ -74,6 +78,7 @@ export type UseKindRowsOptions = {
    * namespaces chosen kept; a kind that lives in none is never given one (`readPlan`). Held by what it says, not by the object: a new object that says the same choice reads the same.
    */
   readonly scope?: NamespaceScope;
+  readonly allowDelete?: boolean;
 };
 
 const NO_ROWS: readonly never[] = [];
@@ -99,7 +104,7 @@ export async function settled(operation: () => Promise<unknown>): Promise<void> 
  * derived from these rows, so they are those of what it shows, and the first page's own count (of every namespace) is not said. If the cluster refuses that read (the person may list in some namespaces and not in the cluster) the page reads the
  * namespaces chosen on their own instead, for that choice in that connection: one source more, opened after the refusal and not before, and a refusal of those is final for the choice (`narrowPlan`). `read` says which of these the page read.
  */
-export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES }: UseKindRowsOptions): KindView<TRow> {
+export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES, allowDelete = false }: UseKindRowsOptions): KindView<TRow> {
   const reading = connectionID !== undefined;
   const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
@@ -174,6 +179,39 @@ export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { 
   );
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
 
+  const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
+  const acquired = target.data;
+  const capabilities = served?.capabilities;
+  const current = state.kind === 'loaded' && failure === undefined && (complete
+    ? !refreshing && collection.resources.isSuccess && collection.isSynced && collection.isAcquiredRequestCurrent
+    : !firstSet.resources.isFetching && firstSet.resources.isSuccess && firstSet.isAcquiredRequestCurrent);
+  const needsWitness = complete && collection.isLive;
+  const deleteTarget = useMemo(() => {
+    if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
+      return undefined;
+    }
+
+    // Index only if someone asks for a target, then reuse the same index for the rest of that selection.
+    let byKey: Map<string, HostRecord> | undefined;
+    return (row: KindRow) => {
+      if (!current || records === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
+        acquired.target.type !== kind.type || (keep !== undefined && !keep.has(row.namespace))) {
+        return undefined;
+      }
+
+      if (byKey === undefined) {
+        byKey = new Map();
+        for (const host of records) byKey.set(host.key, host);
+      }
+
+      const host = byKey.get(row.key);
+      // A live source can revoke membership before it publishes new rows or status.
+      return host !== undefined && kind.model.row(host) === row && (!needsWitness || extensionRootOf(host) !== undefined)
+        ? resourceDeleteTarget(host, acquired, capabilities, kind.kind, row.name, kind.namespaced ? row.namespace : undefined)
+        : undefined;
+    };
+  }, [allowDelete, capabilities, current, records, acquired, connectionID, kind, keep, needsWitness]);
+
   return {
     state,
     failure,
@@ -187,9 +225,10 @@ export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { 
     namespaced,
     read: plan.read,
     live: collection.isLive,
-    refreshing: complete && (collection.resources.isFetching || collection.isSyncing),
+    refreshing,
     connect,
     retry,
     refresh,
+    deleteTarget,
   };
 }

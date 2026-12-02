@@ -1,7 +1,9 @@
-import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useMemo, useState } from 'react';
 
+import type { ResourceDeleteTargetV1 } from '../../contract/v1';
 import type { KindDetail } from '../definition';
+import { matchesAcquisition, resourceDeleteTarget } from '../delete';
 import { readKindState, type KindFailure, type KindState } from '../state';
 import { FIRST_SET, PLUGIN_ID, settled } from '../useKindRows';
 
@@ -22,6 +24,8 @@ export type KindObjectView = {
   readonly record: HostRecord | undefined;
   /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
   readonly currentRecord: HostRecord | undefined;
+  /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
+  readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
   readonly deleted: boolean;
   /** The source follows the cluster. */
@@ -56,7 +60,7 @@ function isTheObject({ record }: HostRecord, inNamespace: boolean, namespace: st
  * One object of a connection, read through the runtime's fenced hooks only: the catalog, the resolved target of that one object, then the collection of its source view, live when the type
  * advertises it. The collection is the object's own complete snapshot, so an object that is not in it is not there (`empty`), and one that leaves it later is gone.
  */
-export function useKindObject(kind: { readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
+export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
   const inNamespace = kind.detail.identity.length === 2;
   const reading = connectionID !== undefined && name !== '' && (!inNamespace || (namespace !== undefined && namespace !== ''));
   const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
@@ -131,30 +135,34 @@ export function useKindObject(kind: { readonly type: string; readonly detail: Pi
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
   const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
   const acquired = target.data;
-  const currentRecord =
+  const observed =
     record !== undefined &&
     reading &&
     state.kind === 'loaded' &&
     failure === undefined &&
     !refreshing &&
-    collection.isLive &&
     collection.isAcquiredRequestCurrent &&
     acquired !== undefined &&
-    record.targetId === acquired.targetId &&
     acquired.target.type === kind.type &&
     acquired.target.route.connection === connectionID &&
-    record.route.connection === connectionID &&
-    record.record.reference.address.authority === acquired.target.authority &&
-    record.record.reference.address.provider === acquired.target.provider &&
-    record.record.reference.address.type === kind.type
+    matchesAcquisition(record, acquired)
       ? record
       : undefined;
+  let deleteTarget: KindObjectView['deleteTarget'];
+  if (observed !== undefined && acquired !== undefined && served !== undefined && collection.isSynced && collection.resources.isSuccess) {
+    const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);
+    if (target !== undefined) {
+      const following = collection.isLive;
+      deleteTarget = () => !following || extensionRootOf(observed) !== undefined ? target : undefined;
+    }
+  }
 
   return {
     state,
     failure,
     record,
-    currentRecord,
+    currentRecord: collection.isLive ? observed : undefined,
+    deleteTarget,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,
     refreshing,
