@@ -171,3 +171,13 @@ func testReplicaSet(name string, mods ...func(*appsv1.ReplicaSet)) *appsv1.Repli
 func controlledBy(kind, name string) func(*appsv1.ReplicaSet) {
 	return func(rs *appsv1.ReplicaSet) { rs.OwnerReferences = []metav1.OwnerReference{controllerRef(kind, name)} }
 }
+
+// labeled gives the pod these labels, which a selector selects it by.
+func labeled(labels map[string]string) func(*corev1.Pod) {
+	return func(pod *corev1.Pod) { pod.Labels = labels }
+}
+
+// labeledSet gives the ReplicaSet these labels, which a selector selects it by.
+func labeledSet(labels map[string]string) func(*appsv1.ReplicaSet) {
+	return func(rs *appsv1.ReplicaSet) { rs.Labels = labels }
+}
