@@ -1,0 +1,47 @@
+import type { ResourceRecord } from '@omniviewdev/runtime/ui/v1';
+import { useState } from 'react';
+
+import type { CheckResult } from './source';
+
+export type PodDraft = {
+  readonly baseline: ResourceRecord;
+  readonly original: string;
+  readonly text: string;
+  readonly check?: CheckResult;
+};
+
+export type DraftStore = {
+  readonly read: () => PodDraft | undefined;
+  readonly dirty: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly write: (next: PodDraft | undefined) => void;
+};
+
+function createDraftStore(): DraftStore {
+  const listeners = new Set<() => void>();
+  let draft: PodDraft | undefined;
+  return {
+    read: () => draft,
+    dirty: () => draft !== undefined,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    write: (next) => {
+      if (draft === next) return;
+      draft = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/** Keep draft text above the in-page tabs. The page subscribes only to the dirty bit, not each edit. */
+export function usePodDraft(identity: string): DraftStore {
+  const [owned, setOwned] = useState(() => ({ identity, store: createDraftStore() }));
+  if (owned.identity !== identity) {
+    const store = createDraftStore();
+    setOwned({ identity, store });
+    return store;
+  }
+  return owned.store;
+}

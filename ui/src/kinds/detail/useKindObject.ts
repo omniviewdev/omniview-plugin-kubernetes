@@ -1,4 +1,4 @@
-import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ResourceDeleteTargetV1 } from '../../contract/v1';
@@ -24,6 +24,8 @@ export type KindObjectView = {
   readonly record: HostRecord | undefined;
   /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
   readonly currentRecord: HostRecord | undefined;
+  /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
+  readonly currentTarget?: ResolvedResourceTarget | undefined;
   /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
   readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
@@ -162,6 +164,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     failure,
     record,
     currentRecord: collection.isLive ? observed : undefined,
+    currentTarget: collection.isLive && observed !== undefined ? acquired : undefined,
     deleteTarget,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,

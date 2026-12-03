@@ -1,0 +1,41 @@
+.workspace {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  block-size: 100%;
+  /* The 240px editor, toolbar, diagnostics, footer and frame must all fit. */
+  min-block-size: 362px;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-control);
+}
+
+.pane {
+  block-size: 100%;
+  min-block-size: 280px;
+  min-inline-size: 0;
+}
+
+.pane[hidden] {
+  display: none;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-block-size: 40px;
+  gap: var(--ov-spacing-8);
+  padding: var(--ov-spacing-4) var(--ov-spacing-8);
+  box-sizing: border-box;
+  border-block-start: 1px solid var(--ov-border-subtle);
+}
+
+.feedback {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.feedback > span {
+  white-space: normal;
+}

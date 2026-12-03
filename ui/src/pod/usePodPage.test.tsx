@@ -805,7 +805,7 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
 });
 
 describe('podPage: what it contributes', () => {
-  it('is a detail page: the hook above, and a definition of a Pod named by its name and its namespace, read from the Pods list, with an Overview tab', () => {
+  it('contributes Overview and Editor tabs for a Pod named by its name and namespace', () => {
     expect(podPage.kind).toBe('detail');
     expect(podPage.usePage).toBe(usePodPage);
     expect(podPage.definition).toBe(podPageDefinition);
@@ -814,7 +814,7 @@ describe('podPage: what it contributes', () => {
       tile: { icon: 'box', tone: 'blue' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
-      tabs: [{ id: 'overview', label: 'Overview' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'editor', label: 'Editor', icon: 'code' }],
       tabPoints: [podTabs.id],
     });
   });

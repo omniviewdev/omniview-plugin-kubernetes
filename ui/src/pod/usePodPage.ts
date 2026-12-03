@@ -1,8 +1,8 @@
-import { compactAge, useAge } from '@omniviewdev/kit';
-import { useEffect, useMemo } from 'react';
+import { compactAge, ErrorBody, Icon, useAge } from '@omniviewdev/kit';
+import { createElement, lazy, Suspense, useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../contract/v1';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState, DetailTabContent } from '../contract/v1';
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
@@ -12,12 +12,15 @@ import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
 
 import { usePod, type PodView } from './data/usePod';
+import { usePodDraft } from './editor/draft';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
 import { notAvailableYet } from './overview/commands';
 import { podOverview } from './overview/model';
 import { podView } from './overview/view';
 import { usePodShell } from './terminal/command';
+
+const PodEditor = lazy(() => import('./editor/PodEditor'));
 
 // The Pod page's one data hook (the contribution contract's `usePage` of a detail page): which connection it reads, the Pod and the state it is in, and the scope it sits in.
 // The host calls it inside the page's own error boundary with the route's parameters (`namespace` and `name`: the identity the definition names) and draws what it returns:
@@ -90,6 +93,8 @@ export function usePodPage({ plugin, route, panel, deleteResources }: ContextV1)
   const name = route.params.name ?? '';
   const connection = useChosenConnection(plugin, route.connection);
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
+  const draft = usePodDraft(JSON.stringify([plugin, route.page, route.connection, namespace, name]));
+  const unsaved = useSyncExternalStore(draft.subscribe, draft.dirty);
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ panel, record, pod, name });
   useEffect(() => {
@@ -134,34 +139,67 @@ export function usePodPage({ plugin, route, panel, deleteResources }: ContextV1)
     () => (shellObject === undefined ? undefined : podPlacement(shellObject, capabilities)),
     [shellObject, capabilities],
   );
+  const presented =
+    overview !== undefined &&
+    pod !== undefined &&
+    record !== undefined &&
+    (status.kind === 'ready' || status.kind === 'failed')
+      ? podView(overview, {
+          age,
+          invoke: notAvailableYet,
+          logs: podLogsCommand({
+            plugin,
+            panel,
+            record,
+            pod,
+            namespace,
+            name,
+            scope: connection.named ?? '',
+            route,
+          }),
+          forward,
+          shell,
+          remove,
+          deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
+          ...(placement === undefined ? {} : { placement }),
+        })
+      : undefined;
+  const target = current && connection.unambiguous ? view.currentTarget : undefined;
+  const editor = {
+    kind: 'custom',
+    fill: true,
+    content: view.failure?.kind === 'denied'
+      ? createElement(ErrorBody, { title: 'Access to the Pod is denied', message: SENTENCE.denied })
+      : createElement(
+          Suspense,
+          { fallback: createElement('div', { role: 'status' }, createElement(Icon, { name: 'loader-circle' }), 'Loading editor') },
+          createElement(PodEditor, {
+            pluginID: plugin,
+            name,
+            namespace,
+            draft,
+            displayed: presented === undefined ? undefined : record?.record,
+            current: target === undefined ? undefined : currentRecord?.record,
+            target,
+          }),
+        ),
+  } satisfies DetailTabContent;
+  // A missing live object does not erase its local draft. Denial still withdraws the view.
+  const recovering = presented === undefined && unsaved && status.kind !== 'denied';
+  const unavailable = status.kind === 'failed' || status.kind === 'not-found'
+    ? status.message ?? 'The live Pod is unavailable.'
+    : 'The live Pod is unavailable.';
   const source: DetailSource = {
-    state: status,
-    // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view:
-      overview !== undefined &&
-      pod !== undefined &&
-      record !== undefined &&
-      (status.kind === 'ready' || status.kind === 'failed')
-        ? podView(overview, {
-            age,
-            invoke: notAvailableYet,
-            logs: podLogsCommand({
-              plugin,
-              panel,
-              record,
-              pod,
-              namespace,
-              name,
-              scope: connection.named ?? '',
-              route,
-            }),
-            forward,
-            shell,
-            remove,
-            deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
-            ...(placement === undefined ? {} : { placement }),
-          })
-        : undefined,
+    state: recovering && status.kind !== 'failed' ? { kind: 'failed', message: unavailable } : status,
+    view: presented !== undefined ? { ...presented, tabs: { ...presented.tabs, editor } } : recovering ? {
+      tabs: {
+        overview: {
+          kind: 'custom',
+          content: createElement(ErrorBody, { title: 'Live Pod unavailable', message: unavailable }),
+        },
+        editor,
+      },
+    } : undefined,
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
@@ -170,6 +208,7 @@ export function usePodPage({ plugin, route, panel, deleteResources }: ContextV1)
   return {
     scope: [connectionFace(connection), namespacesFace(namespace === '' ? 'Unknown' : namespace)],
     source,
-    resourceReference: source.view === undefined ? undefined : record?.record.reference,
+    resourceReference: presented === undefined ? undefined : record?.record.reference,
+    unsaved,
   };
 }
