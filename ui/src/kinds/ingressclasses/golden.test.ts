@@ -47,6 +47,26 @@ const golden = JSON.parse(
 const field = (id: string) =>
   ingressClassDefinition.fields.find((candidate) => candidate.id === id)!;
 
+it('matches the exact Controller and only the presence of the default-class annotation', () => {
+  const { fields } = ingressClassDefinition.list.filters;
+  const controller = fields.find(({ id }) => id === 'controller');
+  const annotations = fields.find(({ id }) => id === 'annotations');
+  if (controller?.kind !== 'string' || annotations?.kind !== 'keyed') throw new Error('Expected Controller and Annotations filters');
+
+  const records = golden.captures[0]!.rows.map(({ object }) => hostRecord(object, undefined, ingressClassDefinition.type));
+  const rows = ingressClassDefinition.model.rows(records);
+  expect(rows.filter((row) => controller.read(row) === 'k8s.io/ingress-nginx').map(({ name }) => name)).toEqual(['nginx']);
+  expect(rows.filter((row) => annotations.read(row, 'ingressclass.kubernetes.io/is-default-class') === true)
+    .map(({ name }) => name)).toEqual(['nginx']);
+
+  const record = records.find(({ record }) => record.reference.address.id === 'nginx')!;
+  const withheld = ingressClassRow({
+    ...record,
+    record: { ...record.record, coverage: { kind: 'partial', paths: ['/spec'] } },
+  });
+  expect(controller.read(withheld)).toBeNull();
+});
+
 for (const capture of golden.captures) {
   describe(`kubectl, ${capture.label}`, () => {
     const now = Date.parse(capture.serverDate);

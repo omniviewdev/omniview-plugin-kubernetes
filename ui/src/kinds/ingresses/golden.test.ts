@@ -18,6 +18,28 @@ const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/
 
 const field = (id: string) => ingressDefinition.fields.find((candidate) => candidate.id === id)!;
 
+it('matches the exact Ingress class and distinguishes an unreported class from a withheld one', () => {
+  const ingressClass = ingressDefinition.list.filters.fields.find(({ id }) => id === 'class');
+  if (ingressClass?.kind !== 'string') throw new Error('Expected an observed Class filter');
+
+  const records = golden.captures[0]!.rows.map(({ object }) => hostRecord(object, undefined, ingressDefinition.type));
+  const rows = ingressDefinition.model.rows(records);
+  expect(rows.filter((row) => ingressClass.read(row) === 'nginx').map(({ name }) => name)).toEqual(['addressed', 'plain', 'tls']);
+  expect(ingressClass.read(rows.find(({ name }) => name === 'default-backend')!)).toBeUndefined();
+
+  const record = records.find(({ record }) => record.reference.address.id === 'tls')!;
+  for (const [path, expected] of [
+    ['/spec/ingressClassName', null],
+    ['/spec/tls/0/secretName', 'nginx'],
+  ] as const) {
+    const limited = ingressRow({
+      ...record,
+      record: { ...record.record, coverage: { kind: 'partial', paths: [path] } },
+    });
+    expect(ingressClass.read(limited), path).toBe(expected);
+  }
+});
+
 for (const capture of golden.captures) {
   describe(`kubectl, ${capture.label}`, () => {
     const now = Date.parse(capture.serverDate);

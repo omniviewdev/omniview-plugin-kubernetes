@@ -1,8 +1,10 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, statusCell, textCell } from '../display';
 import { bytesText } from '../fields';
+import { resourceFilters } from '../resourceFilters';
 
 import {
+  persistentVolumeClaimRecord,
   persistentVolumeClaimRow,
   persistentVolumeClaimRows,
   persistentVolumeClaimSearchText,
@@ -13,6 +15,54 @@ import {
 // and Age. The wide set (Access modes, Volume mode, Requested) and the Columns chooser's wait for the list page to have them.
 
 const identity = { group: '', version: 'v1', resource: 'persistentvolumeclaims' } as const;
+
+const filters = resourceFilters(
+  persistentVolumeClaimRecord,
+  [
+    {
+      id: 'state',
+      label: 'State',
+      visual: { icon: 'activity', tone: 'purple' },
+      description: 'Match the displayed claim state.',
+      kind: 'choice',
+      options: [
+        { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },
+        { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true } },
+        { value: 'lost', label: 'Lost', visual: { role: 'error' } },
+      ],
+      paths: ['/metadata/deletionTimestamp', '/status/phase'],
+      read: ({ status }) => {
+        switch (status?.word) {
+          case 'Bound':
+            return 'bound';
+          case 'Pending':
+            return 'pending';
+          case 'Lost':
+            return 'lost';
+          default:
+            return undefined;
+        }
+      },
+    },
+    {
+      id: 'storageClass',
+      label: 'Storage class',
+      visual: { icon: 'archive', tone: 'blue' },
+      description: 'Match the exact storage class name of the claim.',
+      kind: 'string',
+      suggest: 'observed',
+      paths: ['/spec/storageClassName'],
+      read: ({ storageClass }) => storageClass,
+    },
+  ],
+  {
+    legacy: {
+      bound: { field: 'state', value: 'bound' },
+      pending: { field: 'state', value: 'pending' },
+      lost: { field: 'state', value: 'lost' },
+    },
+  },
+);
 
 export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeClaimRow> = {
   identity,
@@ -26,6 +76,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
     row: persistentVolumeClaimRow,
     rows: persistentVolumeClaimRows,
     searchText: persistentVolumeClaimSearchText,
+    record: persistentVolumeClaimRecord,
   },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
@@ -39,17 +90,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): a Terminating claim is in All and in no chip.
-    quickFilters: [
-      { id: 'bound', label: 'Bound', tone: 'success', test: (row) => row.status?.word === 'Bound' },
-      {
-        id: 'pending',
-        label: 'Pending',
-        tone: 'warning',
-        test: (row) => row.status?.word === 'Pending',
-      },
-      { id: 'lost', label: 'Lost', tone: 'error', test: (row) => row.status?.word === 'Lost' },
-    ],
+    filters,
   },
   fields: [
     {

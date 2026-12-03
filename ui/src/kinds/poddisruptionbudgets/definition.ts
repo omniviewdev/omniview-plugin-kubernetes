@@ -1,7 +1,9 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import {
+  podDisruptionBudgetRecord,
   podDisruptionBudgetRow,
   podDisruptionBudgetRows,
   podDisruptionBudgetSearchText,
@@ -10,9 +12,28 @@ import {
 
 // The PodDisruptionBudget definition, as the mock's `PRINTER.PodDisruptionBudget` has it (MOCK k8s-resource-definitions.js:812; ch17 K60.3): after the name, Allowed disruptions and Age. The wide set (Min
 // available, Max unavailable: the columns the mock shows only while its box has room) and the Columns chooser's (Healthy, Desired healthy, Expected Pods) wait for the list page to have them: the list
-// contract has no wide set yet, so they are not drawn. The mock has no quick filters for the kind.
+// contract has no wide set yet, so they are not drawn.
 
 const identity = { group: 'policy', version: 'v1', resource: 'poddisruptionbudgets' } as const;
+
+const filters = resourceFilters(podDisruptionBudgetRecord, [
+  {
+    id: 'disruption-availability',
+    label: 'Disruption availability',
+    visual: { icon: 'umbrella', tone: 'blue' },
+    description: 'Match the number of disruptions the budget reports as allowed.',
+    kind: 'choice',
+    options: [
+      { value: 'allowed', label: 'At least one allowed' },
+      { value: 'none', label: 'None allowed' },
+    ],
+    paths: ['/status/disruptionsAllowed'],
+    read: ({ allowed }) => {
+      if (allowed === undefined || !Number.isSafeInteger(allowed) || allowed < 0) return undefined;
+      return allowed === 0 ? 'none' : 'allowed';
+    },
+  },
+]);
 
 export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRow> = {
   identity,
@@ -26,6 +47,7 @@ export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRo
     row: podDisruptionBudgetRow,
     rows: podDisruptionBudgetRows,
     searchText: podDisruptionBudgetSearchText,
+    record: podDisruptionBudgetRecord,
   },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
@@ -35,7 +57,7 @@ export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRo
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters,
   },
   fields: [
     {

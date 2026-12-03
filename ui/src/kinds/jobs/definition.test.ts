@@ -11,7 +11,10 @@ import { jobRow, type JobRow } from './row';
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 const START = '2026-11-19T19:50:00Z';
 
-const row = (object: unknown): JobRow => jobRow(hostRecord(object, 'row:1', jobDefinition.type));
+const row = (object: unknown, paths?: readonly string[]): JobRow => {
+  const host = hostRecord(object, 'row:1', jobDefinition.type);
+  return jobRow(paths === undefined ? host : { ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+};
 const job = (spec: Record<string, unknown>, status: Record<string, unknown> | undefined) =>
   row({ metadata: { name: 'ledger-backup-29908440', namespace: 'payments', creationTimestamp: '2026-11-19T19:50:00Z' }, spec, ...(status === undefined ? {} : { status }) });
 const condition = (type: string) => ({ conditions: [{ type, status: 'True' }] });
@@ -61,28 +64,58 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the four states of a Job, each a word kubectl prints', () => {
-  const { quickFilters } = jobDefinition.list;
-  const matching = (target: JobRow) => quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('the filters', () => {
+  const { fields, legacy } = jobDefinition.list.filters;
+  const state = fields.find(({ id }) => id === 'state');
+  const mode = fields.find(({ id }) => id === 'completion-mode');
+  const suspend = fields.find(({ id }) => id === 'suspend-request');
+  if (state?.kind !== 'choice' || mode?.kind !== 'choice' || suspend?.kind !== 'choice') {
+    throw new Error('Expected Job state, completion mode, and suspend request choices');
+  }
 
-  it('has them in the mock\'s order, words and tones', () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['running', 'Running', 'info'],
-      ['complete', 'Complete', 'success'],
-      ['failed', 'Failed', 'error'],
-      ['suspended', 'Suspended', 'muted'],
-    ]);
+  it.each([
+    ['running', 'Running', running],
+    ['complete', 'Complete', complete],
+    ['failed', 'Failed', failed],
+    ['suspended', 'Suspended', suspended],
+  ] as const)('matches the %s legacy bucket with the displayed state and role', (id, label, target) => {
+    const value = state.read(target);
+    expect(value).toBe(id);
+    expect(legacy?.[id]).toEqual({ field: 'state', value });
+    expect(state.options.find((option) => option.value === value)).toMatchObject({ label, visual: { role: target.status?.role } });
   });
 
-  it('files each state under its own filter', () => {
-    expect(matching(running)).toEqual(['running']);
-    expect(matching(complete)).toEqual(['complete']);
-    expect(matching(failed)).toEqual(['failed']);
-    expect(matching(suspended)).toEqual(['suspended']);
+  it('does not match unreported or transient Job states to a legacy choice', () => {
+    expect(state.read(row({ metadata: { name: 'x' } }))).toBeUndefined();
+    expect(state.read(row({ status: {} }))).toBeUndefined();
+    expect(state.read(job({}, condition('FailureTarget')))).toBeUndefined();
+    expect(state.read(job({}, condition('SuccessCriteriaMet')))).toBeUndefined();
+    expect(state.read(row({ metadata: { deletionTimestamp: START }, spec: {}, status: {} }))).toBeUndefined();
   });
 
-  it('files a row that has no state in none of them', () => {
-    expect(matching(row({ metadata: { name: 'x' } }))).toEqual([]);
+  it('reads the exact completion mode and distinguishes an explicit false suspend request from a missing flag', () => {
+    const requested = job({ completionMode: 'Indexed', suspend: true }, {});
+    const notRequested = job({ completionMode: 'NonIndexed', suspend: false }, {});
+    expect(mode.read(requested)).toBe('Indexed');
+    expect(mode.read(notRequested)).toBe('NonIndexed');
+    expect(mode.read(running)).toBeUndefined();
+    expect(mode.read(job({ completionMode: 'indexed' }, {}))).toBeUndefined();
+    expect(suspend.read(requested)).toBe('true');
+    expect(suspend.read(notRequested)).toBe('false');
+    expect(suspend.read(running)).toBeUndefined();
+    expect(state.read(requested)).toBe('running');
+  });
+
+  it('withholds affected input without losing known siblings', () => {
+    const object = { spec: { completionMode: 'Indexed', suspend: false }, status: condition('Complete') };
+    expect(state.read(row(object, ['/spec']))).toBeNull();
+    expect(state.read(row(object, ['/metadata/deletionTimestamp']))).toBeNull();
+    expect(state.read(row(object, ['/status/conditions/0/status']))).toBeNull();
+    expect(state.read(row(object, ['/status/conditions/0/reason', '/status/succeeded']))).toBe('complete');
+    const withheld = row(object, ['/spec/suspend']);
+    expect(mode.read(withheld)).toBe('Indexed');
+    expect(suspend.read(withheld)).toBeNull();
+    expect(mode.read(row(object, ['/spec/completionMode']))).toBeNull();
   });
 });
 
@@ -117,12 +150,6 @@ describe('the state: kubectl v1.35\'s printJob, branch by branch', () => {
   it('draws each word with its role: Running running, Complete healthy, Failed error, Suspended stopped, Terminating progress, and the two transient words with none', () => {
     expect([running, complete, failed, suspended, deleting({})].map((target) => target.status?.role)).toEqual(['running', 'healthy', 'error', 'stopped', 'progress']);
     expect(job({ completions: 1 }, condition('FailureTarget')).status?.role).toBeUndefined();
-  });
-
-  it('files the transient words in All and in no filter', () => {
-    const matching = (target: JobRow) => jobDefinition.list.quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
-    expect(matching(job({ completions: 1 }, condition('FailureTarget')))).toEqual([]);
-    expect(matching(deleting({}))).toEqual([]);
   });
 });
 

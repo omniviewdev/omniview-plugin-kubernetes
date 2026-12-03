@@ -76,6 +76,7 @@ export const {
   row: nodeRow,
   rows: nodeRows,
   searchText: nodeSearchText,
+  record: nodeRecord,
 } = rowModel(
   (host): NodeRow => {
     const node = nodeObject(host);
@@ -98,4 +99,5 @@ export const {
     row.conditions?.text,
     row.conditions?.tip,
   ],
+  true,
 );

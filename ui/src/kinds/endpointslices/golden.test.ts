@@ -28,6 +28,23 @@ const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/
 
 const field = (id: string) => endpointSliceDefinition.fields.find((candidate) => candidate.id === id)!;
 
+it('matches exact Address type values and excludes slices whose type was withheld', () => {
+  const addressType = endpointSliceDefinition.list.filters.fields.find(({ id }) => id === 'address-type');
+  if (addressType?.kind !== 'choice') throw new Error('Expected Address type choices');
+  expect(addressType.options.map(({ value }) => value)).toEqual(['IPv4', 'IPv6', 'FQDN']);
+
+  const records = golden.captures[0]!.rows.map(({ object }) => hostRecord(object, undefined, endpointSliceDefinition.type));
+  const record = records.find(({ record }) => record.reference.address.id === 'fqdn-slice')!;
+  const withheld = endpointSliceRow({
+    ...record,
+    record: { ...record.record, coverage: { kind: 'partial', paths: ['/addressType'] } },
+  });
+  const rows = endpointSliceDefinition.model.rows(records);
+  expect(rows.filter((row) => addressType.read(row) === 'FQDN').map(({ name }) => name)).toEqual(['fqdn-slice']);
+  expect(addressType.read(rows.find(({ name }) => name === 'kubernetes')!)).toBe('IPv4');
+  expect(addressType.read(withheld)).toBeNull();
+});
+
 /** What kubectl printed of a list it cuts at three: the entries it shows, and how many there are in all (`a,b,c + 5 more...` is eight). */
 function printedList(printed: string): { readonly shown: readonly string[]; readonly total: number } {
   const [list = '', more] = printed.split(' + ');

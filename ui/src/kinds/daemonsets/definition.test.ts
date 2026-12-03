@@ -10,7 +10,13 @@ import { daemonSetRow, type DaemonSetRow } from './row';
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): DaemonSetRow => daemonSetRow(hostRecord(object, 'row:1', daemonSetDefinition.type));
+const row = (object: unknown, omitted?: string[]): DaemonSetRow => {
+  const host = hostRecord(object, 'row:1', daemonSetDefinition.type);
+  return daemonSetRow(omitted === undefined ? host : {
+    ...host,
+    record: { ...host.record, coverage: { kind: 'partial', paths: omitted } },
+  });
+};
 const daemon = (status: Record<string, unknown> | undefined) =>
   row({ metadata: { name: 'node-agent', namespace: 'monitoring', creationTimestamp: '2026-11-02T20:00:00Z' }, spec: {}, ...(status === undefined ? {} : { status }) });
 
@@ -54,25 +60,47 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the same four states as the other workloads', () => {
-  const { quickFilters } = daemonSetDefinition.list;
-  const matching = (target: DaemonSetRow) => quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('DaemonSet filters', () => {
+  const { filters } = daemonSetDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const strategy = filters.fields.find(({ id }) => id === 'strategy');
+  if (state?.kind !== 'choice' || strategy?.kind !== 'choice') {
+    throw new Error('Expected DaemonSet state and strategy filters');
+  }
 
-  it('has them in the mock\'s order, words and tones', () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['available', 'Available', 'success'],
-      ['progressing', 'Progressing', 'info'],
-      ['partial', 'Partially ready', 'warning'],
-      ['unavailable', 'Unavailable', 'error'],
-    ]);
+  it('migrates the previous presets and also offers Scaled to zero', () => {
+    expect(filters.legacy).toEqual({
+      available: { field: 'state', value: 'available' },
+      progressing: { field: 'state', value: 'progressing' },
+      partial: { field: 'state', value: 'partial' },
+      unavailable: { field: 'state', value: 'unavailable' },
+    });
+    expect(state.options.map(({ value }) => value)).toEqual(['available', 'progressing', 'partial', 'unavailable', 'scaled-to-zero']);
   });
 
-  it('files each state under its own filter: a node short of ready is Partially ready, one not on the current template is Progressing', () => {
-    expect(matching(well)).toEqual(['available']);
-    expect(matching(daemon({ desiredNumberScheduled: 3, currentNumberScheduled: 3, numberReady: 3, updatedNumberScheduled: 1, numberAvailable: 3 }))).toEqual(['progressing']);
-    expect(matching(daemon({ desiredNumberScheduled: 3, currentNumberScheduled: 3, numberReady: 2, updatedNumberScheduled: 3, numberAvailable: 2 }))).toEqual(['partial']);
-    expect(matching(daemon({ desiredNumberScheduled: 3, currentNumberScheduled: 3, numberReady: 0, updatedNumberScheduled: 3 }))).toEqual(['unavailable']);
-    expect(matching(daemon({ desiredNumberScheduled: 0 }))).toEqual([]);
+  it('uses the scheduled Pod counts and requires both Desired and Ready, even at zero', () => {
+    expect(state.read(well)).toBe('available');
+    expect(state.read(daemon({ desiredNumberScheduled: 3, numberReady: 3, updatedNumberScheduled: 1, numberAvailable: 3 }))).toBe('progressing');
+    expect(state.read(daemon({ desiredNumberScheduled: 3, numberReady: 2, updatedNumberScheduled: 3, numberAvailable: 2 }))).toBe('partial');
+    expect(state.read(daemon({ desiredNumberScheduled: 3, numberReady: 0, updatedNumberScheduled: 3 }))).toBe('unavailable');
+    expect(state.read(daemon({ desiredNumberScheduled: 0, numberReady: 0 }))).toBe('scaled-to-zero');
+    expect(state.read(daemon({ desiredNumberScheduled: 0 }))).toBeUndefined();
+  });
+
+  it('treats a withheld status input as unknown, not as an omitted API zero', () => {
+    const object = { status: { desiredNumberScheduled: 1, numberReady: 1, updatedNumberScheduled: 1 } };
+    expect(state.read(row(object, ['/status/numberAvailable']))).toBeNull();
+    expect(state.read(row(object, ['/status/numberReady']))).toBeNull();
+    expect(state.read(row(object, ['/status/currentNumberScheduled', '/spec/updateStrategy']))).toBe('unavailable');
+  });
+
+  it('matches the exact update strategy even when rolling-update details are withheld', () => {
+    const object = { spec: { updateStrategy: { type: 'RollingUpdate', rollingUpdate: { maxUnavailable: 1 } } } };
+    expect(strategy.options.map(({ value }) => value)).toEqual(['RollingUpdate', 'OnDelete']);
+    expect(strategy.read(row(object, ['/spec/updateStrategy/rollingUpdate']))).toBe('RollingUpdate');
+    expect(strategy.read(row({ spec: { updateStrategy: { type: 'OnDelete' } } }))).toBe('OnDelete');
+    expect(strategy.read(row({ spec: {} }))).toBeUndefined();
+    expect(strategy.read(row(object, ['/spec/updateStrategy/type']))).toBeNull();
   });
 });
 

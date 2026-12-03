@@ -1,8 +1,9 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import { cronJobCommands, cronJobOverview } from './detail';
-import { cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
+import { cronJobRecord, cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
 
 // The CronJob definition, as the mock's `PRINTER.CronJob` has it (MOCK k8s-resource-definitions.js:762-766; ch17 K60.3): after the name, Schedule, Status, Active, Last schedule and Age. The wide set
 // (Suspend, Time zone) and the Columns chooser's (Containers, Images, Concurrency policy, ...) wait for the list page to have them. The state is the mock's: Active, or Suspended when `spec.suspend`
@@ -12,6 +13,58 @@ const identity = { group: 'batch', version: 'v1', resource: 'cronjobs' } as cons
 
 const NO_SCHEDULE = 'The CronJob states no schedule.';
 
+const filters = resourceFilters(cronJobRecord, [
+  {
+    id: 'state',
+    label: 'State',
+    visual: { icon: 'activity', tone: 'purple' },
+    description: 'Match whether the CronJob is active or suspended.',
+    kind: 'choice',
+    options: [
+      { value: 'active', label: 'Active', visual: { role: 'healthy' } },
+      { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+    ],
+    paths: ['/spec/suspend'],
+    read: ({ status }) => {
+      if (status?.word === 'Active') return 'active';
+      if (status?.word === 'Suspended') return 'suspended';
+      return undefined;
+    },
+  },
+  {
+    id: 'schedule',
+    label: 'Schedule',
+    visual: { icon: 'calendar-clock', tone: 'blue' },
+    description: 'Match the exact cron expression.',
+    kind: 'string',
+    suggest: 'observed',
+    paths: ['/spec/schedule'],
+    read: ({ schedule }) => schedule === '' ? undefined : schedule,
+  },
+  {
+    id: 'concurrency-policy',
+    label: 'Concurrency policy',
+    description: 'Match the policy for overlapping Job runs.',
+    kind: 'choice',
+    options: [
+      { value: 'Allow', label: 'Allow' },
+      { value: 'Forbid', label: 'Forbid' },
+      { value: 'Replace', label: 'Replace' },
+    ],
+    paths: ['/spec/concurrencyPolicy'],
+    read: (_, body) => {
+      const spec = body.value.spec;
+      const policy = spec?.kind === 'map' ? spec.value.concurrencyPolicy : undefined;
+      return policy?.kind === 'string' && (policy.value === 'Allow' || policy.value === 'Forbid' || policy.value === 'Replace') ? policy.value : undefined;
+    },
+  },
+], {
+  legacy: {
+    active: { field: 'state', value: 'active' },
+    suspended: { field: 'state', value: 'suspended' },
+  },
+});
+
 export const cronJobDefinition: KindDefinition<CronJobRow> = {
   identity,
   type: typeOf(identity),
@@ -20,7 +73,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   nouns: { one: 'CronJob', other: 'CronJobs' },
   page: 'cronjobs',
   tile: { icon: 'calendar-clock', tone: 'blue' },
-  model: { row: cronJobRow, rows: cronJobRows, searchText: cronJobSearchText },
+  model: { row: cronJobRow, rows: cronJobRows, searchText: cronJobSearchText, record: cronJobRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('schedule', 'Schedule', 'flex', 72, 'left', 'text'),
@@ -33,21 +86,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): the two words of a CronJob, each a filter.
-    quickFilters: [
-      {
-        id: 'active',
-        label: 'Active',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Active',
-      },
-      {
-        id: 'suspended',
-        label: 'Suspended',
-        tone: 'muted',
-        test: (row) => row.status?.word === 'Suspended',
-      },
-    ],
+    filters,
   },
   fields: [
     {

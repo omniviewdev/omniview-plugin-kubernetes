@@ -11,7 +11,13 @@ import { deploymentRow, deploymentSearchText, type DeploymentRow } from './row';
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown, key = 'row:1'): DeploymentRow => deploymentRow(hostRecord(object, key, deploymentDefinition.type));
+const row = (object: unknown, omitted?: string[]): DeploymentRow => {
+  const host = hostRecord(object, 'row:1', deploymentDefinition.type);
+  return deploymentRow(omitted === undefined ? host : {
+    ...host,
+    record: { ...host.record, coverage: { kind: 'partial', paths: omitted } },
+  });
+};
 const deployment = (spec: Record<string, unknown>, status: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) =>
   row({ metadata: { name: 'cart-api', namespace: 'checkout', creationTimestamp: '2026-11-02T20:00:00Z' }, spec, ...(status === undefined ? {} : { status }), ...extra });
 
@@ -56,30 +62,72 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the four states the mock splits a workload by, each a word', () => {
-  const { quickFilters } = deploymentDefinition.list;
-  const matching = (target: DeploymentRow) => quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('Deployment filters', () => {
+  const { filters } = deploymentDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const strategy = filters.fields.find(({ id }) => id === 'strategy');
+  const labels = filters.fields.find(({ id }) => id === 'labels');
+  const annotations = filters.fields.find(({ id }) => id === 'annotations');
+  if (state?.kind !== 'choice' || strategy?.kind !== 'choice' || labels?.kind !== 'keyed' || annotations?.kind !== 'keyed') {
+    throw new Error('Expected Deployment state, strategy and metadata filters');
+  }
 
-  it('has them in the mock\'s order, words and tones', () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['available', 'Available', 'success'],
-      ['progressing', 'Progressing', 'info'],
-      ['partial', 'Partially ready', 'warning'],
-      ['unavailable', 'Unavailable', 'error'],
-    ]);
+  it('migrates the four previous presets to their exact state choices', () => {
+    expect(filters.legacy).toEqual({
+      available: { field: 'state', value: 'available' },
+      progressing: { field: 'state', value: 'progressing' },
+      partial: { field: 'state', value: 'partial' },
+      unavailable: { field: 'state', value: 'unavailable' },
+    });
   });
 
-  it('files each state under its own filter, and Scaled to zero and Paused under none', () => {
-    expect(matching(well)).toEqual(['available']);
-    expect(matching(deployment({ replicas: 2 }, { replicas: 3, readyReplicas: 2, availableReplicas: 2, updatedReplicas: 1 }))).toEqual(['progressing']);
-    expect(matching(half)).toEqual(['partial']);
-    expect(matching(deployment({ replicas: 2 }, { replicas: 2, updatedReplicas: 2 }))).toEqual(['unavailable']);
-    expect(matching(deployment({ replicas: 0 }, {}))).toEqual([]);
-    expect(matching(deployment({ replicas: 1, paused: true }, { replicas: 1, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 }))).toEqual([]);
+  it.each([
+    ['available', well],
+    ['progressing', deployment({ replicas: 2 }, { readyReplicas: 2, availableReplicas: 2, updatedReplicas: 1 })],
+    ['partial', half],
+    ['unavailable', deployment({ replicas: 2 }, { readyReplicas: 2, updatedReplicas: 2 })],
+    ['scaled-to-zero', deployment({ replicas: 0 }, {})],
+    ['paused', deployment({ replicas: 0, paused: true }, {})],
+  ] as const)('matches %s and uses the table’s status label and role', (value, target) => {
+    expect(state.read(target)).toBe(value);
+    const displayed = cell('status', target);
+    if (displayed.kind !== 'status') throw new Error('Expected a displayed status');
+    expect(state.options.find((option) => option.value === value))
+      .toMatchObject({ label: displayed.label, visual: { role: displayed.role } });
   });
 
-  it('files a row that has no status in none of them', () => {
-    expect(matching(row({ metadata: { name: 'x' } }))).toEqual([]);
+  it('distinguishes missing status from withheld inputs and ignores unrelated omissions', () => {
+    const object = { spec: { replicas: 2 }, status: { readyReplicas: 2, updatedReplicas: 2 } };
+    expect(state.read(deployment({ replicas: 2 }, undefined))).toBeUndefined();
+    expect(state.read(row(object, ['/status/availableReplicas']))).toBeNull();
+    expect(state.read(row(object, ['/spec/paused']))).toBeNull();
+    expect(state.read(row(object, ['/status']))).toBeNull();
+    expect(state.read(row(object, ['/status/conditions', '/spec/strategy']))).toBe('unavailable');
+  });
+
+  it('matches the exact rollout strategy without deriving a default', () => {
+    expect(strategy.options.map(({ value }) => value)).toEqual(['RollingUpdate', 'Recreate']);
+    const rolling = { spec: { strategy: { type: 'RollingUpdate', rollingUpdate: { maxSurge: 1 } } } };
+    expect(strategy.read(row(rolling, ['/spec/strategy/rollingUpdate']))).toBe('RollingUpdate');
+    expect(strategy.read(row({ spec: { strategy: { type: 'Recreate' } } }))).toBe('Recreate');
+    expect(strategy.read(row({ spec: {} }))).toBeUndefined();
+    expect(strategy.read(row(rolling, ['/spec/strategy/type']))).toBeNull();
+  });
+
+  it('matches only the Deployment’s metadata, not its selector or Pod template', () => {
+    const target = row({
+      metadata: { labels: { app: 'checkout', track: '' }, annotations: { 'ops.example/managed': 'managed by a tool' } },
+      spec: {
+        selector: { matchLabels: { 'selector-only': 'yes' } },
+        template: { metadata: { labels: { app: 'pod', 'template-only': 'yes' }, annotations: { 'ops.example/pod': 'pod' } } },
+      },
+    });
+    expect(labels.read(target, 'app')).toBe('checkout');
+    expect(labels.read(target, 'track')).toBe('');
+    expect(labels.read(target, 'selector-only')).toBeUndefined();
+    expect(labels.read(target, 'template-only')).toBeUndefined();
+    expect(annotations.read(target, 'ops.example/managed')).toBe(true);
+    expect(annotations.read(target, 'ops.example/pod')).toBeUndefined();
   });
 });
 

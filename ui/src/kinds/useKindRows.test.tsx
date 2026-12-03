@@ -14,7 +14,7 @@ import { podDefinition } from './pods/definition';
 import type { PodRow } from './pods/row';
 import { kindFilterListSource } from './source';
 import { hostRecord } from './testing';
-import { useFilterKindPage } from './useKindPage';
+import { useKindPage } from './useKindPage';
 import { useKindRows, type KindView } from './useKindRows';
 
 // `useKindRows` is the seam: it must drive the same fenced read chain the old screens use (catalog -> resolved target -> collection source
@@ -314,7 +314,7 @@ describe('delete targets from the list', () => {
     };
     const restored: ContextV1 = { plugin: 'kubernetes', route: { page: 'pods', params: {} }, deleteResources: vi.fn() };
     know('kind-a');
-    const { result, rerender } = renderHook((ctx: ContextV1) => useFilterKindPage(podDefinition, ctx), { initialProps: restored });
+    const { result, rerender } = renderHook((ctx: ContextV1) => useKindPage(podDefinition, ctx), { initialProps: restored });
     await waitFor(() => expect(result.current.source.rows[0]?.name).toBe('cart-api'));
     const [row] = result.current.source.rows;
     expect(result.current.deleteTarget?.(row)?.reference).toBe(checkout.record.reference);

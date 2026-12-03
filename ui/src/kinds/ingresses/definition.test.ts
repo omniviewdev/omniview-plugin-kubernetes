@@ -6,8 +6,7 @@ import { ingressDefinition } from './definition';
 import { ingressRow, ingressSearchText, type IngressRow } from './row';
 
 // The Ingress definition, as the mock's `PRINTER.Ingress` has it (MOCK k8s-resource-definitions.js:783-792; ch17 K60.3): after the name, Class, Hosts, Address, Ports and Age. The wide set (TLS hosts) and the
-// Columns chooser's (TLS Secrets) wait for the list page to have them, and so does the Class facet. An Ingress has no lifecycle state of its own (the mock gives it none: an address it has not got
-// is not a state it states), and the mock has no quick filters for it.
+// Columns chooser's (TLS Secrets) wait for the list page to have them. An Ingress has no lifecycle state of its own (an address it has not got is not a state it states).
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -52,8 +51,7 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(ingressDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(ingressDefinition.detail).toBeUndefined();
     expect(ingressDefinition.list.identity.tail(shop)).toBe(0);
   });

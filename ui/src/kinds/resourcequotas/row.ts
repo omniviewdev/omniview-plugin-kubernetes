@@ -50,10 +50,16 @@ function piecesOf({ spec, status }: ResourceQuotaObject, prefix: string): readon
 // The ResourceQuotas' rows: one per record object, computed once (`../rows.ts`). The limits on other resources than `requests.` and `limits.` (the Pod count, the counts of objects) are in no column: the mock keeps
 // them for its Columns chooser, and kubectl's REQUEST column is the only one that has them. A quota that sets no limit with a prefix, an object that has no spec and no status, and a body that is not an object
 // say nothing of it: the list shows dashes.
-export const { row: resourceQuotaRow, rows: resourceQuotaRows, searchText: resourceQuotaSearchText } = rowModel(
+export const {
+  row: resourceQuotaRow,
+  rows: resourceQuotaRows,
+  searchText: resourceQuotaSearchText,
+  record: resourceQuotaRecord,
+} = rowModel(
   (host): ResourceQuotaRow => {
     const quota = resourceQuotaObject(host);
     return { ...identityOf(host, quota, false), request: piecesOf(quota, 'requests.'), limit: piecesOf(quota, 'limits.') };
   },
   (row) => [row.name, row.namespace, ...(row.request ?? []), ...(row.limit ?? [])],
+  true,
 );

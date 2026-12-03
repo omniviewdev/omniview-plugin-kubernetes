@@ -89,16 +89,16 @@ describe('the fixture covers the states the list has to show', () => {
     expect(words).toEqual([['Ready'], ['Scheduling disabled'], ['NotReady']]);
   });
 
-  it('counts the quick filters over the rows of each capture', () => {
+  it('counts matches for each state option over the captured nodes', () => {
+    const state = nodeDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected the Node State filter');
+
     const counts = golden.captures.map((capture) => {
       const rows = capture.rows.map(({ object }) =>
         nodeRow(hostRecord(object, undefined, nodeDefinition.type)),
       );
       return Object.fromEntries(
-        nodeDefinition.list.quickFilters.map((filter) => [
-          filter.id,
-          rows.filter(filter.test).length,
-        ]),
+        state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]),
       );
     });
 

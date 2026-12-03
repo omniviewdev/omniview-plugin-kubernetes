@@ -97,9 +97,14 @@ describe('the fixture covers the states the list has to show', () => {
     expect(new Set(rows.map((row) => row.status?.word))).toEqual(new Set(['Available', 'Unavailable', 'Scaled to zero']));
   });
 
-  it('counts the quick filters over the rows', () => {
-    const counts = Object.fromEntries(daemonSetDefinition.list.quickFilters.map((filter) => [filter.id, rows.filter(filter.test).length]));
-
-    expect(counts).toEqual({ available: 3, progressing: 0, partial: 0, unavailable: 1 });
+  it('matches the real cluster rows to the state choices', () => {
+    const state = daemonSetDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected a State choice');
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const value = state.read(row);
+      if (typeof value === 'string') counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(counts)).toEqual({ available: 3, unavailable: 1, 'scaled-to-zero': 1 });
   });
 });

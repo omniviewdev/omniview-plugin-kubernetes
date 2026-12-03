@@ -7,7 +7,7 @@ import { roleBindingRow, roleBindingSearchText, type RoleBindingRow } from './ro
 
 // The RoleBinding definition, as the mock's `PRINTER.RoleBinding` has it (MOCK k8s-resource-definitions.js:848-851 and the `'reference'` case of `displayCell`; ch17 K60.1 and K60.3): after the name,
 // Role (`roleRef`: the name alone, with `Kind/name` in the tip, when the kind is the one a RoleBinding implies, a Role), Subjects (the name of each subject, the first two) and Age. The mock's Users,
-// Groups and Service accounts columns wait for the Columns chooser. It has no quick filters. A ClusterRoleBinding has the same shape (`../clusterrolebindings`).
+// Groups and Service accounts columns wait for the Columns chooser. A ClusterRoleBinding has the same shape (`../clusterrolebindings`).
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -79,14 +79,63 @@ describe('the definition', () => {
     );
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(roleBindingDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
     expect(roleBindingDefinition.detail).toBeUndefined();
     expect(roleBindingDefinition.list.identity.tail(binding({}))).toBe(0);
   });
 
   it('sorts by name first', () => {
     expect(roleBindingDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
+  });
+});
+
+describe('RoleBinding filters', () => {
+  const { fields } = roleBindingDefinition.list.filters;
+  const roleKind = fields.find(({ id }) => id === 'role-kind');
+  const roleName = fields.find(({ id }) => id === 'role-name');
+  const users = fields.find(({ id }) => id === 'user-subjects');
+  const groups = fields.find(({ id }) => id === 'group-subjects');
+  const accounts = fields.find(({ id }) => id === 'service-account-subjects');
+  if (roleKind?.kind !== 'choice' || roleName?.kind !== 'string'
+    || users?.kind !== 'choice' || groups?.kind !== 'choice' || accounts?.kind !== 'choice') {
+    throw new Error('Expected role reference and subject kind filters');
+  }
+
+  it('distinguishes Role and ClusterRole references with the same exact name', () => {
+    const local = binding({ roleRef: roleRef('Role', 'Team.View') });
+    const cluster = binding({ roleRef: roleRef('ClusterRole', 'Team.View') });
+    expect(roleKind.read(local)).toBe('Role');
+    expect(roleKind.read(cluster)).toBe('ClusterRole');
+    expect(roleName.read(local)).toBe('Team.View');
+    expect(roleName.read(cluster)).toBe('Team.View');
+  });
+
+  it('matches kinds independently even when different subjects share a name', () => {
+    const target = binding({ subjects: [user('ci'), account('ci', 'access')] });
+    expect(users.read(target)).toBe('present');
+    expect(accounts.read(target)).toBe('present');
+    expect(groups.read(target)).toBe('absent');
+    expect(users.read(binding({}))).toBeUndefined();
+    expect(groups.read(binding({ subjects: [{ name: 'ci' }] }))).toBeNull();
+  });
+
+  it('withholds only role reference members and subject kinds affected by omissions', () => {
+    const host = hostRecord({
+      roleRef: roleRef('Role', 'pod-reader'),
+      subjects: [user('ci'), account('builder', 'access')],
+    }, 'row:1', roleBindingDefinition.type);
+    const partial = (paths: string[]) => roleBindingRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths } },
+    });
+    const withoutNames = partial(['/roleRef/name', '/subjects/0/name']);
+    expect(roleKind.read(withoutNames)).toBe('Role');
+    expect(roleName.read(withoutNames)).toBeNull();
+    expect(users.read(withoutNames)).toBe('present');
+    const withoutKinds = partial(['/roleRef/kind', '/subjects/1/kind']);
+    expect(roleKind.read(withoutKinds)).toBeNull();
+    expect(roleName.read(withoutKinds)).toBe('pod-reader');
+    expect(users.read(withoutKinds)).toBeNull();
   });
 });
 

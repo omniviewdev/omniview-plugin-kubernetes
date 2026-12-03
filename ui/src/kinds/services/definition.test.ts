@@ -6,7 +6,7 @@ import { serviceDefinition } from './definition';
 import { serviceRow, serviceSearchText, type ServiceRow } from './row';
 
 // The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, Ports and Age. The wide set (External IP) and the
-// Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them; so does the Type facet. A Service has no lifecycle state, and the mock has no quick filters for it.
+// Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them. A Service has no lifecycle state.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -48,8 +48,7 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters, a detail page, and no tail to keep on a name that was not generated', () => {
-    expect(serviceDefinition.list.quickFilters).toEqual([]);
+  it('has a detail page and no tail to keep on a name that was not generated', () => {
     expect(serviceDefinition.detail).toMatchObject({ page: 'service', identity: ['namespace', 'name'] });
     expect(serviceDefinition.list.identity.tail(web)).toBe(0);
   });

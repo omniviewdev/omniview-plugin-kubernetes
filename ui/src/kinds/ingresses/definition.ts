@@ -1,11 +1,11 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
-import { ingressRow, ingressRows, ingressSearchText, type IngressRow } from './row';
+import { ingressRecord, ingressRow, ingressRows, ingressSearchText, type IngressRow } from './row';
 
 // The Ingress definition, as the mock's `PRINTER.Ingress` has it (MOCK k8s-resource-definitions.js:783-792; ch17 K60.3): after the name, Class, Hosts, Address, Ports and Age. The wide set (TLS hosts) and the
-// Columns chooser's (TLS Secrets) wait for the list page to have them, and so does the Class facet. An Ingress has no state word in the mock (an address it has not got yet is not a state it states), so it
-// shows none, and the mock has no quick filters for it.
+// Columns chooser's (TLS Secrets) wait for the list page to have them. An Ingress has no state word in the mock (an address it has not got yet is not a state it states), so it shows none.
 
 const identity = { group: 'networking.k8s.io', version: 'v1', resource: 'ingresses' } as const;
 
@@ -17,7 +17,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
   nouns: { one: 'Ingress', other: 'Ingresses' },
   page: 'ingresses',
   tile: { icon: 'globe', tone: 'blue' },
-  model: { row: ingressRow, rows: ingressRows, searchText: ingressSearchText },
+  model: { row: ingressRow, rows: ingressRows, searchText: ingressSearchText, record: ingressRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('class', 'Class', 'flex', 72, 'left', 'text'),
@@ -29,7 +29,18 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(ingressRecord, [
+      {
+        id: 'class',
+        label: 'Class',
+        visual: { icon: 'globe', tone: 'blue' },
+        description: 'Match the class named in the Ingress spec.',
+        kind: 'string',
+        suggest: 'observed',
+        paths: ['/spec/ingressClassName'],
+        read: ({ className }) => className || undefined,
+      },
+    ]),
   },
   fields: [
     {

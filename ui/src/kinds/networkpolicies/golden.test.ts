@@ -32,6 +32,30 @@ const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/
 
 const field = (id: string) => networkPolicyDefinition.fields.find((candidate) => candidate.id === id)!;
 
+it('matches policy directions independently, including policies that apply to both or allow no traffic', () => {
+  const { fields } = networkPolicyDefinition.list.filters;
+  const ingress = fields.find(({ id }) => id === 'ingress');
+  const egress = fields.find(({ id }) => id === 'egress');
+  if (ingress?.kind !== 'choice' || egress?.kind !== 'choice') throw new Error('Expected independent direction choices');
+  expect(ingress.options.map(({ value }) => value)).toEqual(['yes', 'no']);
+  expect(egress.options.map(({ value }) => value)).toEqual(['yes', 'no']);
+
+  const records = golden.captures[0]!.rows.map(({ object }) => hostRecord(object, undefined, networkPolicyDefinition.type));
+  const rows = networkPolicyDefinition.model.rows(records);
+  expect(rows.filter((row) => ingress.read(row) === 'yes').map(({ name }) => name)).toEqual(['allow-web', 'deny-all', 'expressions']);
+  expect(rows.filter((row) => egress.read(row) === 'yes').map(({ name }) => name)).toEqual(['egress-db', 'expressions']);
+  expect(rows.filter((row) => ingress.read(row) === 'no').map(({ name }) => name)).toEqual(['egress-db']);
+  expect(rows.filter((row) => egress.read(row) === 'no').map(({ name }) => name)).toEqual(['allow-web', 'deny-all']);
+
+  const record = records.find(({ record }) => record.reference.address.id === 'expressions')!;
+  const withheld = networkPolicyRow({
+    ...record,
+    record: { ...record.record, coverage: { kind: 'partial', paths: ['/spec/policyTypes/1'] } },
+  });
+  expect(ingress.read(withheld)).toBeNull();
+  expect(egress.read(withheld)).toBeNull();
+});
+
 /** The requirements of kubectl's text, each by itself and sorted: a comma inside the parentheses of a list of values does not separate two requirements. */
 const printedRequirements = (printed: string): readonly string[] => printed.split(/,(?![^(]*\))/).sort();
 

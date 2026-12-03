@@ -20,7 +20,12 @@ export type DaemonSetRow = KindRow & {
 // The DaemonSets' rows: one per record object, computed once (`../rows.ts`). A DaemonSet with no status says nothing of its counts, and no state word is made up for it. The API never omits
 // `desiredNumberScheduled` and `numberReady` (a zero is written), so one that is absent is unknown, and the word waits for both; `updatedNumberScheduled` and `numberAvailable` are omitted when
 // zero, so an absent one is the API's zero, as kubectl prints it. A DaemonSet has no pause.
-export const { row: daemonSetRow, rows: daemonSetRows, searchText: daemonSetSearchText } = rowModel(
+export const {
+  row: daemonSetRow,
+  rows: daemonSetRows,
+  searchText: daemonSetSearchText,
+  record: daemonSetRecord,
+} = rowModel(
   (host): DaemonSetRow => {
     const daemon = daemonSetObject(host);
     const identity = identityOf(host, daemon, false);
@@ -38,4 +43,5 @@ export const { row: daemonSetRow, rows: daemonSetRows, searchText: daemonSetSear
     return { ...identity, desired, ready, updated, status: statusOf(workloadState({ paused: false, desired, ready, available: status.numberAvailable ?? 0, updated })) };
   },
   (row) => [row.name, row.namespace, row.status?.word, row.desired?.toString(), row.ready?.toString(), row.updated?.toString()],
+  true,
 );

@@ -1,13 +1,15 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
+import { replicaSetStateOptions, workloadStateFilter } from '../workload';
 
 import { replicaSetCommands, replicaSetOverview, replicaSetPodCounts } from './detail';
-import { replicaSetRow, replicaSetRows, replicaSetSearchText, type ReplicaSetRow } from './row';
+import { replicaSetRecord, replicaSetRow, replicaSetRows, replicaSetSearchText, type ReplicaSetRow } from './row';
 
-// The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The mock has no
-// quick filters for it (it has a state, but no `quick`). The wide set (Images) and the Columns chooser's (Containers, Owner, ...) wait for the list page to have them. A ReplicaSet's name is
-// generated (the hash of its Deployment's template), so the end of it stays whole when it is cut.
+// The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The wide
+// set (Images) and the Columns chooser's (Containers, Owner, ...) wait for the list page to have them. A ReplicaSet's name is generated (the hash of its Deployment's template), so the end
+// of it stays whole when it is cut.
 
 const identity = { group: 'apps', version: 'v1', resource: 'replicasets' } as const;
 
@@ -21,7 +23,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   nouns: { one: 'ReplicaSet', other: 'ReplicaSets' },
   page: 'replicasets',
   tile: { icon: 'copy', tone: 'blue' },
-  model: { row: replicaSetRow, rows: replicaSetRows, searchText: replicaSetSearchText },
+  model: { row: replicaSetRow, rows: replicaSetRows, searchText: replicaSetSearchText, record: replicaSetRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -34,7 +36,37 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: (row) => row.nameTail },
-    quickFilters: [],
+    filters: resourceFilters<ReplicaSetRow>(replicaSetRecord, [
+      {
+        ...workloadStateFilter,
+        options: replicaSetStateOptions,
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas'],
+      },
+      {
+        id: 'controller',
+        label: 'Controller',
+        visual: { icon: 'waypoints', tone: 'blue' },
+        description: 'Match the exact name of the owner controlling the ReplicaSet.',
+        kind: 'string',
+        suggest: 'observed',
+        paths: ['/metadata/ownerReferences/*/controller', '/metadata/ownerReferences/*/kind', '/metadata/ownerReferences/*/name'],
+        read: (_, body) => {
+          const metadata = body.value.metadata;
+          const owners = metadata?.kind === 'map' ? metadata.value.ownerReferences : undefined;
+          if (owners?.kind !== 'list') return undefined;
+          for (const owner of owners.value) {
+            if (owner.kind !== 'map') continue;
+            const controller = owner.value.controller;
+            if (controller?.kind !== 'bool' || !controller.value) continue;
+            const { kind, name } = owner.value;
+            return kind?.kind === 'string' && kind.value !== '' && name?.kind === 'string' && name.value !== ''
+              ? name.value
+              : undefined;
+          }
+          return undefined;
+        },
+      },
+    ]),
   },
   fields: [
     {

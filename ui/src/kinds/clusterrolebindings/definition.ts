@@ -1,8 +1,10 @@
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell } from '../display';
-import { roleCell } from '../rolebindings/binding';
+import { resourceFilters } from '../resourceFilters';
+import { bindingFilterFields, roleCell } from '../rolebindings/binding';
 
 import {
+  clusterRoleBindingRecord,
   clusterRoleBindingRow,
   clusterRoleBindingRows,
   clusterRoleBindingSearchText,
@@ -10,8 +12,7 @@ import {
 } from './row';
 
 // The ClusterRoleBinding definition, as the mock's `PRINTER.ClusterRoleBinding` has it (MOCK k8s-resource-definitions.js:852-855 and the `'reference'` case of `displayCell`; ch17 K60.1 and K60.3): kubectl
-// prints a name, the Role and an age, so the list gets Role, Subjects (the mock's `members`) and Age after the name. The mock has no quick filters for it, and its Users, Groups and Service accounts columns
-// wait for the Columns chooser.
+// prints a name, the Role and an age, so the list gets Role, Subjects (the mock's `members`) and Age after the name. The mock's Users, Groups and Service accounts columns wait for the Columns chooser.
 
 const identity = {
   group: 'rbac.authorization.k8s.io',
@@ -34,6 +35,7 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
     row: clusterRoleBindingRow,
     rows: clusterRoleBindingRows,
     searchText: clusterRoleBindingSearchText,
+    record: clusterRoleBindingRecord,
   },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
@@ -44,7 +46,9 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(clusterRoleBindingRecord, bindingFilterFields(false), {
+      primary: 'role-name',
+    }),
   },
   fields: [
     {

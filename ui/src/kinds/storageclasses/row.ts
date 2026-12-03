@@ -19,7 +19,12 @@ export type StorageClassRow = KindRow & {
 const stated = (value: string | undefined): string | undefined => (value === '' ? undefined : value);
 
 // The StorageClasses' rows: one per record object, computed once (`../rows.ts`). A StorageClass lives in no namespace, so its row has none, and it has no state word.
-export const { row: storageClassRow, rows: storageClassRows, searchText: storageClassSearchText } = rowModel(
+export const {
+  row: storageClassRow,
+  rows: storageClassRows,
+  searchText: storageClassSearchText,
+  record: storageClassRecord,
+} = rowModel(
   (host): StorageClassRow => {
     const storageClass = storageClassObject(host);
     return {
@@ -31,4 +36,5 @@ export const { row: storageClassRow, rows: storageClassRows, searchText: storage
     };
   },
   (row) => [row.name, row.provisioner, row.reclaimPolicy, row.binding],
+  true,
 );

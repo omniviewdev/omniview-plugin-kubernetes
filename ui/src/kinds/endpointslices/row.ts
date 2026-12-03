@@ -21,7 +21,12 @@ const portText = ({ port, protocol }: SlicePort): string => `${port ?? '*'}/${pr
 
 // The EndpointSlices' rows: one per record object, computed once (`../rows.ts`). The name of a slice is generated (`kube-dns-jn2hf`: the Service's name and a suffix), so its end is kept whole when a cell
 // cuts it. A slice with no ports, or no endpoint, says nothing of them: the list shows a dash.
-export const { row: endpointSliceRow, rows: endpointSliceRows, searchText: endpointSliceSearchText } = rowModel(
+export const {
+  row: endpointSliceRow,
+  rows: endpointSliceRows,
+  searchText: endpointSliceSearchText,
+  record: endpointSliceRecord,
+} = rowModel(
   (host): EndpointSliceRow => {
     const slice = endpointSliceObject(host);
     const { ports, addresses } = slice;
@@ -33,4 +38,5 @@ export const { row: endpointSliceRow, rows: endpointSliceRows, searchText: endpo
     };
   },
   (row) => [row.name, row.namespace, row.addressType, ...(row.ports ?? []), ...(row.endpoints ?? [])],
+  true,
 );

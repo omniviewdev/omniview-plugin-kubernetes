@@ -13,7 +13,12 @@ export type IngressClassRow = KindRow & {
 
 // The IngressClasses' rows: one per record object, computed once (`../rows.ts`). An IngressClass lives in no namespace, so its row has none. A class that states no controller, or no parameters, says
 // nothing of them: the list shows dashes.
-export const { row: ingressClassRow, rows: ingressClassRows, searchText: ingressClassSearchText } = rowModel(
+export const {
+  row: ingressClassRow,
+  rows: ingressClassRows,
+  searchText: ingressClassSearchText,
+  record: ingressClassRecord,
+} = rowModel(
   (host): IngressClassRow => {
     const ingressClass = ingressClassObject(host);
     const { controller, parameters } = ingressClass.spec ?? {};
@@ -24,4 +29,5 @@ export const { row: ingressClassRow, rows: ingressClassRows, searchText: ingress
     };
   },
   (row) => [row.name, row.controller, row.parameters],
+  true,
 );

@@ -7,7 +7,7 @@ import { clusterRoleRow, clusterRoleSearchText, type ClusterRoleRow } from './ro
 
 // The ClusterRole definition, as the mock's `PRINTER.ClusterRole` has it (MOCK k8s-resource-definitions.js:847; ch17 K60.1 and K60.3): kubectl prints a name and the creation time only, so the list gets the
 // next most useful columns, Rules (the mock's `ruleCount`) and Resources (the names the rules reach, `resourceNamesOf`: a rule's `resources`, else its `nonResourceURLs`), after the name, and Age. The mock's
-// Aggregation column waits for the Columns chooser. It has no quick filters. It is the shape of a Role (`../roles`) with no namespace.
+// Aggregation column waits for the Columns chooser. It is the shape of a Role (`../roles`) with no namespace.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -69,14 +69,47 @@ describe('the definition', () => {
     );
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(clusterRoleDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
     expect(clusterRoleDefinition.detail).toBeUndefined();
     expect(clusterRoleDefinition.list.identity.tail(role([]))).toBe(0);
   });
 
   it('sorts by name first', () => {
     expect(clusterRoleDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
+  });
+});
+
+describe('ClusterRole filters', () => {
+  const { fields } = clusterRoleDefinition.list.filters;
+  const aggregation = fields.find(({ id }) => id === 'aggregation');
+  const wildcard = fields.find(({ id }) => id === 'wildcard-resources');
+  if (aggregation?.kind !== 'choice' || wildcard?.kind !== 'choice') throw new Error('Expected ClusterRole choices');
+
+  const aggregationRule = {
+    clusterRoleSelectors: [{ matchLabels: { 'example.com/aggregate-to': 'viewer' } }],
+  };
+
+  it('matches aggregation policy independently of the resource rules', () => {
+    const aggregated = role([rule(['pods'])], { aggregationRule });
+    const direct = role([rule(['*'])]);
+    expect(aggregation.read(aggregated)).toBe('aggregated');
+    expect(wildcard.read(aggregated)).toBe('absent');
+    expect(aggregation.read(direct)).toBeUndefined();
+    expect(wildcard.read(direct)).toBe('present');
+  });
+
+  it('keeps covered rules usable when aggregation selectors are withheld, and vice versa', () => {
+    const host = hostRecord({ aggregationRule, rules: [rule(['*'])] }, 'row:1', clusterRoleDefinition.type);
+    const partial = (paths: string[]) => clusterRoleRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths } },
+    });
+    const withoutSelectors = partial(['/aggregationRule/clusterRoleSelectors/0']);
+    expect(aggregation.read(withoutSelectors)).toBeNull();
+    expect(wildcard.read(withoutSelectors)).toBe('present');
+    const withoutResources = partial(['/rules/0/resources']);
+    expect(aggregation.read(withoutResources)).toBe('aggregated');
+    expect(wildcard.read(withoutResources)).toBeNull();
   });
 });
 

@@ -9,7 +9,13 @@ import { statefulSetRow, type StatefulSetRow } from './row';
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): StatefulSetRow => statefulSetRow(hostRecord(object, 'row:1', statefulSetDefinition.type));
+const row = (object: unknown, omitted?: string[]): StatefulSetRow => {
+  const host = hostRecord(object, 'row:1', statefulSetDefinition.type);
+  return statefulSetRow(omitted === undefined ? host : {
+    ...host,
+    record: { ...host.record, coverage: { kind: 'partial', paths: omitted } },
+  });
+};
 const set = (spec: Record<string, unknown>, status: Record<string, unknown> | undefined) =>
   row({ metadata: { name: 'cart-cache', namespace: 'checkout', creationTimestamp: '2026-11-02T20:00:00Z' }, spec, ...(status === undefined ? {} : { status }) });
 
@@ -53,25 +59,50 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the same four states as the other workloads', () => {
-  const { quickFilters } = statefulSetDefinition.list;
-  const matching = (target: StatefulSetRow) => quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('StatefulSet filters', () => {
+  const { filters } = statefulSetDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const strategy = filters.fields.find(({ id }) => id === 'strategy');
+  const service = filters.fields.find(({ id }) => id === 'service');
+  if (state?.kind !== 'choice' || strategy?.kind !== 'choice' || service?.kind !== 'string') {
+    throw new Error('Expected StatefulSet state, strategy and service filters');
+  }
 
-  it('has them in the mock\'s order, words and tones', () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['available', 'Available', 'success'],
-      ['progressing', 'Progressing', 'info'],
-      ['partial', 'Partially ready', 'warning'],
-      ['unavailable', 'Unavailable', 'error'],
-    ]);
+  it('migrates the previous presets and also offers Scaled to zero', () => {
+    expect(filters.legacy).toEqual({
+      available: { field: 'state', value: 'available' },
+      progressing: { field: 'state', value: 'progressing' },
+      partial: { field: 'state', value: 'partial' },
+      unavailable: { field: 'state', value: 'unavailable' },
+    });
+    expect(state.options.map(({ value }) => value)).toEqual(['available', 'progressing', 'partial', 'unavailable', 'scaled-to-zero']);
   });
 
-  it('files each state under its own filter, Progressing being a rollout under way: every one ready, fewer on the current revision', () => {
-    expect(matching(well)).toEqual(['available']);
-    expect(matching(set({ replicas: 2, serviceName: 's' }, { replicas: 2, readyReplicas: 2, availableReplicas: 2, updatedReplicas: 1 }))).toEqual(['progressing']);
-    expect(matching(half)).toEqual(['partial']);
-    expect(matching(set({ replicas: 1, serviceName: 's' }, { replicas: 1, availableReplicas: 0 }))).toEqual(['unavailable']);
-    expect(matching(set({ replicas: 0, serviceName: 's' }, { replicas: 0, availableReplicas: 0 }))).toEqual([]);
+  it('distinguishes a rollout from partially ready, unavailable and scaled-down StatefulSets', () => {
+    expect(state.read(well)).toBe('available');
+    expect(state.read(set({ replicas: 2 }, { readyReplicas: 2, availableReplicas: 2, updatedReplicas: 1 }))).toBe('progressing');
+    expect(state.read(half)).toBe('partial');
+    expect(state.read(set({ replicas: 1 }, { readyReplicas: 1 }))).toBe('unavailable');
+    expect(state.read(set({ replicas: 0 }, {}))).toBe('scaled-to-zero');
+  });
+
+  it('does not use an omitted count as zero when coverage withholds it', () => {
+    const object = { spec: { replicas: 2 }, status: { readyReplicas: 2, availableReplicas: 2 } };
+    expect(state.read(row(object, ['/status/updatedReplicas']))).toBeNull();
+    expect(state.read(row(object, ['/spec/replicas']))).toBeNull();
+    expect(state.read(row(object, ['/status/currentRevision']))).toBe('progressing');
+    expect(state.read(row({ spec: { replicas: 2 } }))).toBeUndefined();
+  });
+
+  it('matches the exact governing Service independently of the update strategy', () => {
+    const object = { spec: { serviceName: 'cart-cache-peer', updateStrategy: { type: 'OnDelete' } } };
+    expect(service.read(row(object, ['/spec/updateStrategy']))).toBe('cart-cache-peer');
+    expect(strategy.read(row(object, ['/spec/serviceName']))).toBe('OnDelete');
+    expect(strategy.read(row({ spec: { updateStrategy: { type: 'RollingUpdate' } } }))).toBe('RollingUpdate');
+    expect(strategy.options.map(({ value }) => value)).toEqual(['RollingUpdate', 'OnDelete']);
+    expect(service.read(row({ spec: { serviceName: '' } }))).toBeUndefined();
+    expect(service.read(row(object, ['/spec/serviceName']))).toBeNull();
+    expect(strategy.read(row(object, ['/spec/updateStrategy']))).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@ import {
 
 // The ClusterRoleBinding definition, as the mock's `PRINTER.ClusterRoleBinding` has it (MOCK k8s-resource-definitions.js:852-855 and the `'reference'` case of `displayCell`; ch17 K60.1 and K60.3): after
 // the name, Role (`roleRef`: the name alone, with `Kind/name` in the tip, when the kind is the one a ClusterRoleBinding implies, a ClusterRole), Subjects (the name of each subject, the first two) and
-// Age. The mock's Users, Groups and Service accounts columns wait for the Columns chooser. It has no quick filters. It is the shape of a RoleBinding (`../rolebindings`) with no namespace.
+// Age. The mock's Users, Groups and Service accounts columns wait for the Columns chooser. It is the shape of a RoleBinding (`../rolebindings`) with no namespace.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -84,14 +84,55 @@ describe('the definition', () => {
     );
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(clusterRoleBindingDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
     expect(clusterRoleBindingDefinition.detail).toBeUndefined();
     expect(clusterRoleBindingDefinition.list.identity.tail(binding({}))).toBe(0);
   });
 
   it('sorts by name first', () => {
     expect(clusterRoleBindingDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
+  });
+});
+
+describe('ClusterRoleBinding filters', () => {
+  const { fields } = clusterRoleBindingDefinition.list.filters;
+  const roleKind = fields.find(({ id }) => id === 'role-kind');
+  const roleName = fields.find(({ id }) => id === 'role-name');
+  const groups = fields.find(({ id }) => id === 'group-subjects');
+  if (roleKind?.kind !== 'choice' || roleName?.kind !== 'string' || groups?.kind !== 'choice') {
+    throw new Error('Expected role reference and Group subject filters');
+  }
+
+  it('matches ClusterRole references without treating a Role as cluster-wide', () => {
+    const target = binding({ roleRef: roleRef('ClusterRole', 'system:Team.View') });
+    expect(roleKind.read(target)).toBe('ClusterRole');
+    expect(roleName.read(target)).toBe('system:Team.View');
+    expect(roleKind.read(binding({ roleRef: roleRef('Role', 'system:Team.View') }))).toBeUndefined();
+    expect(roleKind.read(binding({ roleRef: { name: 'system:Team.View' } }))).toBeUndefined();
+  });
+
+  it('matches Group subjects without suggesting any bound identity names', () => {
+    const target = binding({
+      roleRef: roleRef('ClusterRole', 'viewer'),
+      subjects: [group('ops'), user('ci'), account('builder', 'access')],
+    });
+    expect(groups.read(target)).toBe('present');
+    expect(fields.flatMap((field) => field.kind === 'string' ? [field.read(target)] : [])).toEqual(['viewer']);
+  });
+
+  it('keeps the Group match when identity names are withheld, but not when a kind is withheld', () => {
+    const host = hostRecord({
+      roleRef: roleRef('ClusterRole', 'viewer'),
+      subjects: [group('ops'), account('builder', 'access')],
+    }, 'row:1', clusterRoleBindingDefinition.type);
+    const partial = (paths: string[]) => clusterRoleBindingRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths } },
+    });
+    expect(groups.read(partial(['/subjects/0/name', '/subjects/1/namespace']))).toBe('present');
+    const withoutGroupKind = partial(['/subjects/0/kind']);
+    expect(groups.read(withoutGroupKind)).toBeNull();
+    expect(roleName.read(withoutGroupKind)).toBe('viewer');
   });
 });
 

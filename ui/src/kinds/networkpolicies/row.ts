@@ -15,7 +15,12 @@ export type NetworkPolicyRow = KindRow & {
 // The NetworkPolicies' rows: one per record object, computed once (`../rows.ts`). A policy that states no pod selector says nothing of it: the list shows a dash. An expression is said as the mock's
 // `selectorLines` says it: the key, the operator, and the values in parentheses when it has any (`app In (web, api)`, `tier Exists`). The mock reads only `matchLabels`, so a selector made of expressions
 // alone would read `All pods` there, which is false: the list says every requirement the object holds.
-export const { row: networkPolicyRow, rows: networkPolicyRows, searchText: networkPolicySearchText } = rowModel(
+export const {
+  row: networkPolicyRow,
+  rows: networkPolicyRows,
+  searchText: networkPolicySearchText,
+  record: networkPolicyRecord,
+} = rowModel(
   (host): NetworkPolicyRow => {
     const policy = networkPolicyObject(host);
     const selector = policy.spec?.podSelector;
@@ -31,4 +36,5 @@ export const { row: networkPolicyRow, rows: networkPolicyRows, searchText: netwo
     };
   },
   (row) => [row.name, row.namespace, row.podSelector],
+  true,
 );

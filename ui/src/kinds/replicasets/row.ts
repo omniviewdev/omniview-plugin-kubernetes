@@ -19,7 +19,12 @@ export type ReplicaSetRow = KindRow & {
 
 // The ReplicaSets' rows: one per record object, computed once (`../rows.ts`). A ReplicaSet that does not say how many replicas it wants, or has no status, says nothing of its counts: the list shows
 // dashes, and no state word is made up for it. With both, a count the status leaves out is the API's zero, as kubectl prints it.
-export const { row: replicaSetRow, rows: replicaSetRows, searchText: replicaSetSearchText } = rowModel(
+export const {
+  row: replicaSetRow,
+  rows: replicaSetRows,
+  searchText: replicaSetSearchText,
+  record: replicaSetRecord,
+} = rowModel(
   (host): ReplicaSetRow => {
     const replicaSet = replicaSetObject(host);
     // A ReplicaSet's name is generated: the hash of its Deployment's template.
@@ -39,4 +44,5 @@ export const { row: replicaSetRow, rows: replicaSetRows, searchText: replicaSetS
     };
   },
   (row) => [row.name, row.namespace, row.status?.word, row.desired?.toString(), row.current?.toString(), row.ready?.toString()],
+  true,
 );

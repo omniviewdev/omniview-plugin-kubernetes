@@ -15,6 +15,9 @@ const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 /** Values that name themselves, so that a row or a text that holds one is found. */
 const SENTINELS = { username: 'sentinel-username-4f1c', password: 'sentinel-password-9b7e', note: 'sentinel-note-2d8a' };
 
+const lastApplied = 'kubectl.kubernetes.io/last-applied-configuration';
+const note = 'example.com/note';
+
 const metadata = { name: 'credentials', namespace: 'more', creationTimestamp: '2026-11-17T20:00:00Z' };
 const secretOf = (object: unknown, key = 'row:1'): HostRecord => hostRecord(object, key, secretDefinition.type);
 const row = (object: unknown): SecretRow => secretRow(secretOf(object));
@@ -41,14 +44,18 @@ const untouchable = (keys: readonly string[]): Value => ({
 
 /** The record of a TLS Secret whose `data` and whose annotations are untouchable. */
 function guarded(): HostRecord {
-  const base = secretOf({ metadata, type: 'kubernetes.io/tls' });
+  const base = secretOf({
+    metadata: { ...metadata, labels: { 'example.com/app': 'Storefront' } },
+    type: 'kubernetes.io/tls',
+    immutable: true,
+  });
   const body = base.record.body;
   const meta = body.kind === 'map' ? body.value.metadata : undefined;
   if (body.kind !== 'map' || meta?.kind !== 'map') {
     throw new Error('the record of a Secret is a map with metadata');
   }
 
-  const annotations = untouchable(['kubectl.kubernetes.io/last-applied-configuration']);
+  const annotations = untouchable([lastApplied, note]);
   const withAnnotations: Value = { kind: 'map', value: { ...meta.value, annotations } };
   return { ...base, record: { ...base.record, body: { kind: 'map', value: { ...body.value, metadata: withAnnotations, data: untouchable(['tls.crt', 'tls.key']) } } } };
 }
@@ -82,10 +89,60 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(secretDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
     expect(secretDefinition.detail).toBeUndefined();
     expect(secretDefinition.list.identity.tail(row({ metadata }))).toBe(0);
+  });
+});
+
+describe('filters', () => {
+  const fields = secretDefinition.list.filters.fields;
+  const type = fields.find(({ id }) => id === 'type');
+  const immutable = fields.find(({ id }) => id === 'immutable');
+  const labels = fields.find(({ id }) => id === 'labels');
+  const annotations = fields.find(({ id }) => id === 'annotations');
+  if (type?.kind !== 'string' || immutable?.kind !== 'choice' || labels?.kind !== 'keyed' || annotations?.kind !== 'keyed') {
+    throw new Error('Expected type, immutable, label and annotation filters');
+  }
+
+  it('filters a complete record without reading Secret contents or annotation values', () => {
+    const host = guarded();
+    const target = secretRow(host);
+    const body = host.record.body;
+    if (body.kind !== 'map') throw new Error('Expected a Secret object');
+    const trap = { enumerable: true, get(): never { throw new Error('A facet read Secret contents'); } };
+    Object.defineProperties(body.value, { data: trap, stringData: trap });
+
+    expect(type.read(target)).toBe('kubernetes.io/tls');
+    expect(immutable.read(target)).toBe('true');
+    expect(labels.read(target, 'example.com/app')).toBe('Storefront');
+    expect([...annotations.keys(target)!.names]).toEqual([note]);
+    expect(annotations.read(target, note)).toBe(true);
+    expect(annotations.keyMode(lastApplied)).toBe('hidden');
+    expect(annotations.read(target, lastApplied)).toBeNull();
+  });
+
+  it('keeps exact custom types and explicit false through unrelated redactions', () => {
+    const host = secretOf({ metadata: { ...metadata, annotations: { [note]: '' } }, type: 'example.com/SigningKey', immutable: false });
+    const model = 'kubernetes.model.v1/v1';
+    const redactions = ['/data', '/stringData', '/metadata/annotations/kubectl.kubernetes.io~1last-applied-configuration'];
+    const projected = (...paths: string[]) =>
+      secretRow({ ...host, record: {
+        ...host.record,
+        representation: { id: model, revision: model },
+        coverage: { kind: 'partial', paths: [...redactions, ...paths] },
+      } });
+    const known = projected();
+    const unreported = row({ metadata });
+
+    expect(type.read(known)).toBe('example.com/SigningKey');
+    expect(immutable.read(known)).toBe('false');
+    expect(annotations.read(known, note)).toBe(true);
+    expect(annotations.read(projected('/metadata/annotations/example.com~1note'), note)).toBeNull();
+    expect(type.read(projected('/type'))).toBeNull();
+    expect(immutable.read(projected('/immutable'))).toBeNull();
+    expect(type.read(unreported)).toBeUndefined();
+    expect(immutable.read(unreported)).toBeUndefined();
   });
 });
 

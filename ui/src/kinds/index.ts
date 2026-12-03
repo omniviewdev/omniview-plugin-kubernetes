@@ -10,7 +10,7 @@ import { clusterRoleDefinition } from './clusterroles/definition';
 import { configMapDefinition } from './configmaps/definition';
 import { cronJobDefinition } from './cronjobs/definition';
 import { daemonSetDefinition } from './daemonsets/definition';
-import { detailParams, type ListKindDefinition } from './definition';
+import { detailParams, type KindDefinition } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
@@ -44,7 +44,7 @@ import { storageClassDefinition } from './storageclasses/definition';
 // order of the sidebar is the order of these lists. The row type is erased in this one place (`any`), as the contribution contract erases it in its own record of pages (`PageV1`): each definition is typed
 // together with its row where it is written.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyKind = ListKindDefinition<any>;
+type AnyKind = KindDefinition<any>;
 
 /** The mock's top level, below the Overview and above the groups: Nodes, then Namespaces (it has Events between them, which is not built; the Overview is a page of the plugin and not a kind: `overview/`). Both live in no namespace. */
 export const CLUSTER: readonly AnyKind[] = [nodeDefinition, namespaceDefinition];

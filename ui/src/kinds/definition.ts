@@ -1,4 +1,4 @@
-import type { ChipTone, IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
+import type { IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
@@ -90,30 +90,6 @@ export type KindField<TRow> = {
   readonly display: (row: TRow, now: number) => Cell;
 };
 
-/** One state bucket of the strip, counted over the rows after the search. */
-export type QuickFilter<TRow> = {
-  readonly id: string;
-  readonly label: string;
-  readonly tone: ChipTone;
-  readonly test: (row: TRow) => boolean;
-};
-
-type LegacyKindFilters<TRow> = {
-  /** Counted over the rows after search, before the chosen filter (plan 1.3). */
-  readonly quickFilters: ReadonlyArray<QuickFilter<TRow>>;
-  readonly filters?: never;
-};
-
-type OwnerKindFilters<TRow> = {
-  readonly filters: ListFilterCatalog<TRow>;
-  readonly quickFilters?: never;
-};
-
-type KindFilters<TRow> = LegacyKindFilters<TRow> | OwnerKindFilters<TRow>;
-
-export type FilterKindDefinition<TRow extends KindRow> = KindDefinition<TRow, OwnerKindFilters<TRow>>;
-export type ListKindDefinition<TRow extends KindRow> = KindDefinition<TRow, KindFilters<TRow>>;
-
 /** What a kind's rows are made from: one row per record object, computed once and never in render, and what a person can read in a row for the search. */
 export type RowModel<TRow> = {
   readonly row: (record: HostRecord) => TRow;
@@ -125,7 +101,7 @@ export type RowModel<TRow> = {
   readonly record?: (row: TRow) => HostRecord | undefined;
 };
 
-export type KindDefinition<TRow extends KindRow, TFilters extends KindFilters<TRow> = LegacyKindFilters<TRow>> = {
+export type KindDefinition<TRow extends KindRow> = {
   /** The Kubernetes API's own naming of what the list reads: the group (empty for the core group), the preferred version, and the resource (the plural, lower case). */
   readonly identity: {
     readonly group: string;
@@ -152,6 +128,7 @@ export type KindDefinition<TRow extends KindRow, TFilters extends KindFilters<TR
   readonly fields: ReadonlyArray<KindField<TRow>>;
   readonly list: {
     readonly defaultSort: KindSort;
+    readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {
       /** Trailing characters of the name a cell keeps whole when it cuts the name. */
       readonly tail: (row: TRow) => number;
@@ -163,7 +140,7 @@ export type KindDefinition<TRow extends KindRow, TFilters extends KindFilters<TR
      * connected. It publishes what it learns to wherever `rowOutlet` reads it (a row's menu is made outside React, from the row alone). The same hook for the life of the page.
      */
     readonly useRowFacts?: (list: { readonly plugin: string; readonly connection: string | undefined; readonly ready: boolean }) => void;
-  } & TFilters;
+  };
   /** The page of ONE object of the kind, when the plugin has one: the name in the list links to it, and so does every object that refers to one of the kind. A kind with none has rows that do not navigate. */
   readonly detail?: KindDetail;
 };

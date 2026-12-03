@@ -113,8 +113,21 @@ describe('the fixture covers what the list has to show', () => {
     expect(new Set(rows.map((row) => row.reclaimPolicy))).toEqual(new Set(['Delete', 'Retain']));
   });
 
-  it('has no quick filters, and four rows', () => {
-    expect(storageClassDefinition.list.quickFilters).toEqual([]);
-    expect(rows).toHaveLength(4);
+  it('matches captured classes by provisioner, binding mode and reclaim policy', () => {
+    const { fields } = storageClassDefinition.list.filters;
+    const provisioner = fields.find(({ id }) => id === 'provisioner');
+    const binding = fields.find(({ id }) => id === 'binding');
+    const reclaim = fields.find(({ id }) => id === 'reclaimPolicy');
+    if (provisioner?.kind !== 'string' || binding?.kind !== 'choice' || reclaim?.kind !== 'choice') {
+      throw new Error('Expected the StorageClass inventory filters');
+    }
+
+    expect(rows.filter((row) => provisioner.read(row) === 'rancher.io/local-path').map((row) => row.name))
+      .toEqual(['standard']);
+    expect(
+      rows
+        .filter((row) => binding.read(row) === 'WaitForFirstConsumer' && reclaim.read(row) === 'Delete')
+        .map((row) => row.name),
+    ).toEqual(['manual', 'standard']);
   });
 });

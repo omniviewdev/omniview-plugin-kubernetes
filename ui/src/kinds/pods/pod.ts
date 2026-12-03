@@ -56,7 +56,7 @@ type ValueMap = Extract<Value, { kind: 'map' }>['value'];
 const podMap = (value: Value | undefined): ValueMap | undefined =>
   value?.kind === 'map' ? value.value : undefined;
 
-export const podMember = (map: ValueMap | undefined, key: string): Value | undefined =>
+const podMember = (map: ValueMap | undefined, key: string): Value | undefined =>
   map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined;
 
 function textIn(map: ValueMap | undefined, key: string): string | undefined {

@@ -15,8 +15,15 @@ import {
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): HorizontalPodAutoscalerRow =>
-  horizontalPodAutoscalerRow(hostRecord(object, 'row:1', horizontalPodAutoscalerDefinition.type));
+const row = (object: unknown, paths?: readonly string[]): HorizontalPodAutoscalerRow => {
+  const host = hostRecord(object, 'row:1', horizontalPodAutoscalerDefinition.type);
+  if (paths === undefined) return horizontalPodAutoscalerRow(host);
+  const model = 'kubernetes.model.v1/v1';
+  return horizontalPodAutoscalerRow({
+    ...host,
+    record: { ...host.record, representation: { id: model, revision: model }, coverage: { kind: 'partial', paths } },
+  });
+};
 const autoscaler = (
   spec: Record<string, unknown> | undefined,
   status: Record<string, unknown> | undefined = undefined,
@@ -115,10 +122,52 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
-    expect(horizontalPodAutoscalerDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(horizontalPodAutoscalerDefinition.detail).toBeUndefined();
     expect(horizontalPodAutoscalerDefinition.list.identity.tail(web)).toBe(0);
+  });
+});
+
+describe('the filters', () => {
+  const { fields } = horizontalPodAutoscalerDefinition.list.filters;
+  const state = fields.find(({ id }) => id === 'state');
+  const targetKind = fields.find(({ id }) => id === 'target-kind');
+  const replicas = fields.find(({ id }) => id === 'current-replicas');
+  if (state?.kind !== 'choice' || targetKind?.kind !== 'string' || replicas?.kind !== 'string') {
+    throw new Error('Expected autoscaler state, target kind, and current replica filters');
+  }
+
+  it('matches the controller state without inventing a value when no state is reported', () => {
+    expect(state.read(web)).toBe('scaling-active');
+    expect(state.read(autoscaler(reference(), conditions(['ScalingLimited', 'True'])))).toBe('limited');
+    expect(state.read(autoscaler(reference(), conditions(['ScalingLimited', 'True'], ['AbleToScale', 'False'])))).toBe('unable-to-scale');
+    expect(state.read(autoscaler(reference(), conditions(['ScalingActive', 'Unknown'])))).toBeUndefined();
+    expect(state.read(autoscaler(reference()))).toBeUndefined();
+  });
+
+  it('reads the exact target kind instead of the formatted reference', () => {
+    expect(targetKind.read(web)).toBe('Deployment');
+    expect(targetKind.read(autoscaler(reference('Rollout', 'checkout')))).toBe('Rollout');
+    expect(targetKind.read(autoscaler({ scaleTargetRef: { name: 'checkout' } }))).toBeUndefined();
+  });
+
+  it('distinguishes a reported zero replica count from an absent or invalid count', () => {
+    expect(replicas.read(web)).toBe('1');
+    expect(replicas.read(autoscaler(reference(), { currentReplicas: 0 }))).toBe('0');
+    expect(replicas.read(autoscaler(reference(), { desiredReplicas: 0 }))).toBeUndefined();
+    expect(replicas.read(autoscaler(reference(), { currentReplicas: '0' }))).toBeUndefined();
+  });
+
+  it('matches through a model projection only when the relevant paths are known', () => {
+    const object = { spec: reference('Rollout'), status: { currentReplicas: 0, ...conditions(['ScalingActive', 'True']) } };
+    const withheld = row(object, ['/spec/scaleTargetRef/name', '/status/conditions/0/type']);
+    expect(targetKind.read(withheld)).toBe('Rollout');
+    expect(replicas.read(withheld)).toBe('0');
+    expect(state.read(withheld)).toBeNull();
+    const withoutReplicasOrKind = row(object, ['/spec/scaleTargetRef', '/status/currentReplicas']);
+    expect(targetKind.read(withoutReplicasOrKind)).toBeNull();
+    expect(replicas.read(withoutReplicasOrKind)).toBeNull();
+    expect(state.read(withoutReplicasOrKind)).toBe('scaling-active');
   });
 });
 
