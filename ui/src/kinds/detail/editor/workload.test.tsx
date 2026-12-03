@@ -167,6 +167,17 @@ function Page({ selected = 'editor', label = 'Pod visit', location = context }: 
   );
 }
 
+function settleEditorMount() {
+  // Let the actual lazy import and React's Suspense retry finish before querying the editor.
+  return act(() => vi.dynamicImportSettled());
+}
+
+async function mountEditor(content: ReactNode) {
+  const mounted = render(content);
+  await settleEditorMount();
+  return mounted;
+}
+
 function source() {
   return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML · cart-api' });
 }
@@ -181,8 +192,8 @@ beforeEach(() => {
 });
 
 it('uses recorded managers for local edits and only shows their marks in YAML', async () => {
-  const { rerender } = render(<kit.MenuHost><Page /></kit.MenuHost>);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  const { rerender } = await mountEditor(<kit.MenuHost><Page /></kit.MenuHost>);
+  expect(source()).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Field managers' })).not.toBeInTheDocument();
 
   const fieldsV1 = { 'f:spec': { 'f:containers': { 'k:{"name":"app"}': { 'f:image': {} } } } };
@@ -218,9 +229,15 @@ it('uses recorded managers for local edits and only shows their marks in YAML', 
 
   const edited = source().value.replace('manager: workflow-a', 'manager: local-only')
     .replace(/^([ \t]*)image: busybox:1$/m, '$1# Move the image field\n$1image: busybox:2');
-  fireEvent.change(source(), { target: { value: edited } });
-  expect(marks()).not.toBeInTheDocument();
-  await waitFor(() => { expect(marks()).toHaveTextContent('Locally changed'); });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    fireEvent.change(source(), { target: { value: edited } });
+    expect(marks()).not.toBeInTheDocument();
+    await act(() => vi.runOnlyPendingTimersAsync());
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(marks()).toHaveTextContent('Locally changed');
   expect(marks()).toHaveTextContent('image: busybox:2');
   expect(marks()).toHaveTextContent('workflow-a — Apply');
   expect(marks()).not.toHaveTextContent('local-only');
@@ -251,8 +268,7 @@ it('keeps source and review working on hosts without editor presentation', async
   present(record('busybox:1', '17', 'pod-1', [{
     manager: 'workflow-a', apiVersion: 'v1', operation: 'Apply', fieldsType: 'FieldsV1', fieldsV1: { 'f:spec': {} },
   }]));
-  render(<kit.MenuHost><Page /></kit.MenuHost>);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  await mountEditor(<kit.MenuHost><Page /></kit.MenuHost>);
   expect(screen.queryByRole('button', { name: 'Field managers' })).not.toBeInTheDocument();
 
   fireEvent.change(source(), { target: { value: source().value.replace('image: busybox:1', 'image: busybox:2') } });
@@ -263,8 +279,8 @@ it('keeps source and review working on hosts without editor presentation', async
 
 it('shows a clear unavailable state on a host without the editor kit', async () => {
   kitSupport.editors = false;
-  render(<Page />);
-  expect(await screen.findByText('This version of Omniview does not support the Pod editor.')).toBeVisible();
+  await mountEditor(<Page />);
+  expect(screen.getByText('This version of Omniview does not support the Pod editor.')).toBeVisible();
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
 });
 
@@ -273,6 +289,7 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   const schema = vi.mocked(runtime.resolveResourceSchema);
   expect(schema).not.toHaveBeenCalled();
   page.rerender(<Page />);
+  await settleEditorMount();
   await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'pod-schema'));
   expect(schema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, representation: initial.record.representation }));
   const live = screen.getByRole('img', { name: 'Live source' });
@@ -300,12 +317,12 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
   expect(schema.mock.calls[0][0].signal?.aborted).toBe(true);
   page.rerender(<Page />);
+  await settleEditorMount();
   expect(source().value).toContain('busybox:3');
 });
 
 it('does not let Undo resurrect a previous live revision or replaced Pod', async () => {
-  const page = render(<Page />);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  const page = await mountEditor(<Page />);
   for (const [image, revision, uid] of [['busybox:2', '18', 'pod-1'], ['busybox:3', '19', 'pod-2']]) {
     present(record(image, revision, uid));
     page.rerender(<Page />);
@@ -327,13 +344,13 @@ it('does not take focus from section navigation when Editor mounts', async () =>
   const navigation = screen.getByRole('button', { name: 'Section navigation' });
   navigation.focus();
   page.rerender(<><button type="button">Section navigation</button><Page /></>);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  await settleEditorMount();
+  expect(source()).toBeVisible();
   expect(navigation).toHaveFocus();
 });
 
 it('compares same-UID watch changes without rebasing and keeps a replaced Pod draft until confirmed reset', async () => {
-  const page = render(<Page />);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
   present(record('remote:2', '18'));
   page.rerender(<Page />);
@@ -366,8 +383,7 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
 });
 
 it('preserves a local draft when the Pod disappears or access is denied', async () => {
-  const page = render(<Page />);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
   present(initial, { state: { kind: 'empty' }, pod: undefined, record: undefined, currentRecord: undefined, deleted: true });
   page.rerender(<Page />);
@@ -387,8 +403,7 @@ it('preserves a local draft when the Pod disappears or access is denied', async 
 });
 
 it('keeps the connection retry available while preserving a draft without its live Pod', async () => {
-  const page = render(<Page />);
-  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
   const retry = vi.fn(settle);
   present(initial, { state: { kind: 'unreachable' }, pod: undefined, record: undefined, currentRecord: undefined, retry });
@@ -399,10 +414,10 @@ it('keeps the connection retry available while preserving a draft without its li
 });
 
 it('keeps two visits to the same Pod independent', async () => {
-  render(<><Page label="First visit" /><Page label="Second visit" /></>);
+  await mountEditor(<><Page label="First visit" /><Page label="Second visit" /></>);
   const first = within(screen.getByRole('region', { name: 'First visit' }));
   const second = within(screen.getByRole('region', { name: 'Second visit' }));
-  const yaml = await first.findByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML · cart-api' });
+  const yaml = first.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML · cart-api' });
   fireEvent.change(yaml, { target: { value: yaml.value.replace('busybox:1', 'local:2') } });
   expect(first.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
   expect(second.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
@@ -415,7 +430,7 @@ it('withdraws stale schema during mounted revalidation and ignores a response af
   schema.mockResolvedValueOnce(admittedSchema()).mockReturnValueOnce(pending.promise);
   const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
   try {
-    const page = render(<Page />);
+    const page = await mountEditor(<Page />);
     await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'pod-schema'));
     now.mockReturnValue(41_000);
     fireEvent(window, new Event('focus'));
@@ -426,6 +441,7 @@ it('withdraws stale schema during mounted revalidation and ignores a response af
     await act(async () => { pending.resolve(admittedSchema('retired-schema')); });
     schema.mockResolvedValue(admittedSchema('fresh-schema'));
     page.rerender(<Page />);
+    await settleEditorMount();
     await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'fresh-schema'));
   } finally {
     now.mockRestore();
@@ -492,7 +508,8 @@ it.each(workloadPages)('opens the exact $kind source without loading it on Overv
   expect(screen.getByRole('region', { name: 'Overview' })).toBeVisible();
   expect(schema).not.toHaveBeenCalled();
   mounted.rerender(<Page location={location} />);
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: `${kind} YAML · cart-api` });
+  await settleEditorMount();
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: `${kind} YAML · cart-api` });
   expect(yaml.value).toContain(`apiVersion: ${apiVersion}\nkind: ${kind}\n`);
   expect(yaml).not.toHaveAttribute('readonly');
   await waitFor(() => expect(yaml).toHaveAttribute('data-schema', 'workload-schema'));
@@ -506,8 +523,8 @@ it.each([
   ['an observation outside the bound representation', { representation: 'kubernetes.object.v1/apps/v1beta1' }],
 ] as const)('shows %s as read-only with no schema demand', async (_case, options) => {
   following(workload('k8s:apps/deployments'), options);
-  render(<Page location={at('deployment')} />);
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
+  await mountEditor(<Page location={at('deployment')} />);
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
   expect(yaml).toHaveAttribute('readonly');
   expect(screen.getByRole('img', { name: 'Read-only source' })).toHaveTextContent(/^Read-only$/);
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
@@ -520,8 +537,8 @@ it.each(['partial raw', 'complete model'])('shows a %s workload without inventin
     : { ...host.record, representation: { id: 'kubernetes.model.v1/batch/v1', revision: 'kubernetes.model.v1/batch/v1' } },
   };
   following(observed);
-  render(<Page location={at('job')} />);
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Job YAML · cart-api' });
+  await mountEditor(<Page location={at('job')} />);
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Job YAML · cart-api' });
   expect(yaml).toHaveAttribute('readonly');
   expect(yaml.value).toContain('resourceVersion: "17"');
   expect(yaml.value).not.toMatch(/^(?:apiVersion|kind):/m);
@@ -533,8 +550,8 @@ it('keeps the Deployment Logs action on the live resource while a draft stays lo
   following(host);
   const open = vi.fn<PanelHostV1['logs']['open']>(() => ({ id: 'logs-1', close: vi.fn() }));
   const location = { ...at('deployment'), panel: { logs: { open } } };
-  const mounted = render(<Page location={location} />);
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
+  const mounted = await mountEditor(<Page location={location} />);
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
   fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
   expect(screen.getByRole('img', { name: 'Local draft' })).toHaveTextContent(/^Draft$/);
   expect(open).not.toHaveBeenCalled();
@@ -544,14 +561,15 @@ it('keeps the Deployment Logs action on the live resource while a draft stays lo
     resource: expect.objectContaining({ route: location.route, kind: 'Deployment' }),
   }));
   mounted.rerender(<Page location={location} />);
+  await settleEditorMount();
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' }).value).toContain('track: local');
 });
 
 it('does not reset a batch draft against a revision newer than the confirmation', async () => {
   following(workload('k8s:batch/cronjobs'));
   const location = at('cronjob');
-  const mounted = render(<Page location={location} />);
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'CronJob YAML · cart-api' });
+  const mounted = await mountEditor(<Page location={location} />);
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'CronJob YAML · cart-api' });
   fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
   fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
   following(workload('k8s:batch/cronjobs', '18', 'latest'));
