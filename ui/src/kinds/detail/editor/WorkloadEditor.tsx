@@ -1,10 +1,11 @@
 import { CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
-import type { ResolvedResourceTarget, ResourceRecord } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v1';
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, sameResource, sameResourceRevision, type SourceIdentity } from './source';
+import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
+import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
 import styles from './WorkloadEditor.module.css';
 
@@ -18,12 +19,31 @@ const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
 
+type ResetIntent = {
+  readonly draft: ResourceDraft;
+  readonly saved: { readonly host: HostRecord; readonly witness: ExtensionRootV1 | undefined } | undefined;
+  readonly rejection?: string;
+};
+
+function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, current: ResourceRecord | undefined, kind: string): string | undefined {
+  if (intent.rejection !== undefined) return intent.rejection;
+  if (draft !== intent.draft) return 'The draft changed. Open the confirmation again.';
+  const { saved } = intent;
+  if (saved === undefined) return undefined;
+  const previous = saved.host.record;
+  if (current === undefined || !sameResource(previous, current) || !sameResourceRevision(previous, current) ||
+      saved.witness === undefined || extensionRootOf(saved.host) !== saved.witness) {
+    return `The saved ${kind} changed. Nothing was reset.`;
+  }
+  return undefined;
+}
+
 type Props = {
   readonly pluginID: string;
   readonly identity: SourceIdentity;
   readonly draft: DraftStore;
   readonly displayed: ResourceRecord | undefined;
-  readonly current: ResourceRecord | undefined;
+  readonly current: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;
 };
 
@@ -52,9 +72,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const [openingDraftText] = useState(() => draft?.text);
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
-  const [resetting, setResetting] = useState<{ draft: ResourceDraft; saved: ResourceRecord | undefined }>();
+  const [resetting, setResetting] = useState<ResetIntent>();
   const [modelEpoch, setModelEpoch] = useState(0);
-  const current = useMemo(() => observed !== undefined && canDraftSource(observed, identity) ? observed : undefined, [observed, identity]);
+  const live = useMemo(() => observed !== undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, identity]);
+  const current = live?.record;
   const editable = current !== undefined;
   const relation = draft === undefined ? 'clean' : !editable ? 'unavailable' :
     !sameResource(draft.baseline, current) ? 'replaced' : sameResourceRevision(draft.baseline, current) ? 'current' : 'changed';
@@ -99,9 +120,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   });
   const subject = { name, kind, meta: namespace };
   const resetLabel = editable ? 'Reset from saved resource…' : 'Discard local draft…';
-  const resetError = resetting !== undefined && draft !== resetting.draft ? 'The draft changed. Open the confirmation again.' :
-    resetting?.saved !== undefined && (!editable || !sameResource(resetting.saved, current) || !sameResourceRevision(resetting.saved, current))
-      ? `The saved ${kind} changed. Nothing was reset.` : undefined;
+  const resetError = resetting === undefined ? undefined : resetProblem(resetting, draft, current, kind);
   const checkReason = relation === 'clean' ? 'There are no draft changes.' :
     relation === 'unavailable' ? `The live ${kind} is unavailable.` :
     relation === 'replaced' ? `This draft belongs to the previous ${kind}.` :
@@ -124,7 +143,13 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     }
   };
   const reset = () => {
-    if (resetError !== undefined) return;
+    if (resetting === undefined) return;
+    // The source retires its witness before publishing the replacement to React.
+    const rejection = resetProblem(resetting, store.read(), current, kind);
+    if (rejection !== undefined) {
+      if (resetting.rejection === undefined) setResetting({ ...resetting, rejection });
+      return;
+    }
     store.write(undefined);
     setModelEpoch(modelEpoch + 1);
     setView('source');
@@ -167,7 +192,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
               disabledReason={draft === undefined ? 'There are no draft changes.' : undefined}
               onClick={() => {
                 const active = store.read();
-                if (active !== undefined) setResetting({ draft: active, saved: editable ? current : undefined });
+                if (active !== undefined) {
+                  const saved = live === undefined ? undefined : { host: live, witness: extensionRootOf(live) };
+                  setResetting({ draft: active, saved });
+                }
               }}
             />
           </>

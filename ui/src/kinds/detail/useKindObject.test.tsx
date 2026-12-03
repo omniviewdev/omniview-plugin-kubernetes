@@ -64,6 +64,8 @@ type Answer = {
   readonly collection?: readonly HostRecord[];
   readonly collectionError?: unknown;
   readonly source?: Record<string, unknown>;
+  readonly publication?: { readonly viewGeneration: string; readonly readableGeneration?: string };
+  readonly acquiredPublication?: Answer['publication'];
   readonly fetching?: boolean;
   readonly live?: boolean;
   readonly synced?: boolean;
@@ -87,6 +89,8 @@ function answer({
   collection,
   collectionError = null,
   source,
+  publication = { viewGeneration: 'initial', readableGeneration: 'initial' },
+  acquiredPublication,
   fetching = false,
   live = false,
   synced = live,
@@ -102,8 +106,10 @@ function answer({
     },
   } as never);
   resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'target-1', target: target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')) }, error: targetError, refetch: refetchTarget } as never);
+  const data = collection === undefined ? undefined : { records: collection, view: publication };
   resources.mockReturnValue({
-    resources: { data: collection ? { records: collection } : undefined, error: collectionError, isFetching: fetching, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
+    resources: { data, error: collectionError, isFetching: fetching, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
+    acquired: data === undefined ? undefined : { page: acquiredPublication === undefined ? data : { ...data, view: acquiredPublication } },
     source,
     isLive: live,
     isSynced: synced,
@@ -273,6 +279,9 @@ describe('the original record that may establish a placement or resource operati
       { current: false },
       { live: false },
       { fetching: true },
+      { publication: { viewGeneration: 'retained' } },
+      { publication: { viewGeneration: 'retained', readableGeneration: 'previous' } },
+      { publication: { viewGeneration: 'retained' }, acquiredPublication: { viewGeneration: 'previous', readableGeneration: 'previous' } },
       { syncing: true },
       { collectionError: FORBIDDEN },
       { source: { state: 'failed', error: BROKEN } },
@@ -283,6 +292,7 @@ describe('the original record that may establish a placement or resource operati
       answer({ ...baseline, ...changed });
       mounted.rerender({});
       expect(mounted.result.current.currentRecord).toBeUndefined();
+      expect(mounted.result.current.currentTarget).toBeUndefined();
     }
     for (const change of [
       (r: HostRecord) => {
@@ -325,6 +335,7 @@ describe('the original record that may establish a placement or resource operati
     const props = { kind: NODES, namespace: undefined, name: 'kind-control-plane' };
     answer(baseline);
     const { result, rerender } = render(props);
+    expect(result.current.readableRecord).toBe(wanted);
     expect(result.current.currentRecord).toBeUndefined();
     expect(result.current.deleteTarget?.()).toEqual({
       reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9',

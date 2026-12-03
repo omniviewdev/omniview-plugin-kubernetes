@@ -118,6 +118,7 @@ function record(image = 'busybox:1', resourceVersion = '17', uid = 'pod-1', mana
 }
 
 const initial = record();
+const liveWitness = Object.freeze({}) as runtime.ExtensionRootV1;
 const target: runtime.ResolvedResourceTarget = {
   targetId: initial.targetId,
   target: { route: initial.route, provider: 'kubernetes', authority: initial.record.reference.address.authority, type: 'k8s:/pods', representation: initial.record.representation.id, scope: [] },
@@ -128,7 +129,7 @@ const settle = async () => undefined;
 
 function present(host: runtime.HostRecord, overrides: Partial<data.PodView> = {}) {
   vi.mocked(data.usePod).mockReturnValue({
-    state: { kind: 'loaded' }, failure: undefined, pod: podDetail(host), record: host, currentRecord: host, currentTarget: target,
+    state: { kind: 'loaded' }, failure: undefined, pod: podDetail(host), record: host, readableRecord: host, currentRecord: host, currentTarget: target,
     deleted: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
     ...overrides,
   });
@@ -156,7 +157,12 @@ function Page({ selected = 'editor', label = 'Pod visit', location = context }: 
       {source.state.kind === 'failed' && source.state.retry !== undefined ? (
         <button type="button" onClick={source.state.retry}>Retry Pod read</button>
       ) : null}
-      {panel?.kind === 'custom' ? panel.content : panel?.kind === 'overview' ? (
+      {source.state.kind === 'not-found' ? (
+        <section aria-label="Resource not found">
+          <h2>{source.state.title}</h2>
+          <p>{source.state.message}</p>
+        </section>
+      ) : panel?.kind === 'custom' ? panel.content : panel?.kind === 'overview' ? (
         <section aria-label="Overview">
           {[commands?.primary, ...commands?.secondary ?? []].map((command) => command && (
             <button key={command.id} type="button" onClick={command.onSelect} disabled={command.disabledReason !== undefined}>{command.label}</button>
@@ -187,6 +193,7 @@ beforeEach(() => {
   kitSupport.presentation = true;
   vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: [{ id: connection, name: 'kind-a' }] } } as never);
   vi.mocked(runtime.useConnectionMetadata).mockReturnValue({ supported: false, transportAvailable: false, snapshot: undefined } as never);
+  vi.mocked(runtime.extensionRootOf).mockReset().mockReturnValue(liveWitness);
   vi.mocked(runtime.resolveResourceSchema).mockReset().mockResolvedValue(admittedSchema());
   present(initial);
 });
@@ -382,24 +389,72 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
 
-it('preserves a local draft when the Pod disappears or access is denied', async () => {
+it.each([
+  ['a 401', 'needs-sign-in', 'Sign in to open the Pod editor'],
+  ['a 403', 'denied', 'Access to the Pod is denied'],
+] as const)('keeps the draft private after %s until a readable Pod returns', async (_label, kind, title) => {
   const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
-  present(initial, { state: { kind: 'empty' }, pod: undefined, record: undefined, currentRecord: undefined, deleted: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  present(initial, { failure: { kind }, readableRecord: undefined, currentRecord: undefined });
   page.rerender(<Page />);
-  expect(source().value).toContain('local:2');
-  expect(screen.getByRole('img', { name: /local draft.*live source unavailable/i })).toHaveAccessibleDescription(/your draft is kept/i);
-  present(initial, { failure: { kind: 'denied' }, currentRecord: undefined });
-  page.rerender(<Page />);
+  expect(screen.getByText(title)).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  expect(screen.getByText('Access to the Pod is denied')).toBeVisible();
-  present(initial, { state: { kind: 'denied' }, pod: undefined, record: undefined, currentRecord: undefined });
+  expect(screen.queryByLabelText('Original YAML')).not.toBeInTheDocument();
+
+  const noPod = { pod: undefined, record: undefined, readableRecord: undefined, currentRecord: undefined };
+  for (const state of [{ kind }, { kind: 'connecting' }, { kind: 'loading' }] as const) {
+    present(initial, { ...noPod, state });
+    page.rerender(<Page />);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+  }
+
+  present(initial, { readableRecord: undefined, currentRecord: undefined });
   page.rerender(<Page />);
+  expect(screen.getByText('Local draft unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+  present(record('remote:1', '18'), { currentRecord: undefined, currentTarget: undefined, live: false });
+  page.rerender(<Page />);
+  await settleEditorMount();
+  expect(source().value).toContain('local:2');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('keeps the deletion receipt and does not reopen its draft on a replacement Pod', async () => {
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
+  present(initial, {
+    state: { kind: 'empty' }, pod: undefined, record: undefined, readableRecord: undefined, currentRecord: undefined, deleted: true,
+  });
+  page.rerender(<Page />);
+  expect(screen.getByRole('heading', { name: 'cart-api was deleted' })).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
-  present(initial);
+
+  present(record('replacement:1', '18', 'pod-2'));
   page.rerender(<Page />);
+  expect(screen.getByText('Local draft unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it.each([
+  ['retired', undefined],
+  ['renewed', Object.freeze({}) as runtime.ExtensionRootV1],
+] as const)('does not reset a draft when its saved witness is %s before React hears', async (_event, witness) => {
+  await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
+  expect(dialog.queryByText(/nothing was reset/i)).not.toBeInTheDocument();
+
+  vi.mocked(runtime.extensionRootOf).mockReturnValue(witness);
+  fireEvent.click(dialog.getByRole('button', { name: 'Reset' }));
+  expect(dialog.getByText('The saved Pod changed. Nothing was reset.')).toBeVisible();
   expect(source().value).toContain('local:2');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
 it('keeps the connection retry available while preserving a draft without its live Pod', async () => {
@@ -466,7 +521,7 @@ function workload(type: string, resourceVersion = '17', track = 'saved'): runtim
 }
 
 function following(host: runtime.HostRecord, {
-  capability = true, live = true, acquired = true, representation = host.record.representation.id,
+  capability = true, live = true, acquired = true, readable = true, representation = host.record.representation.id,
 } = {}): runtime.ResolvedResourceTarget {
   const { address } = host.record.reference;
   const scope = [
@@ -482,8 +537,10 @@ function following(host: runtime.HostRecord, {
     data: [{ type: address.type, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
   } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: exact } as never);
+  const data = { records: [host], view: { viewGeneration: 'snapshot', readableGeneration: readable ? 'snapshot' : undefined } };
   vi.mocked(runtime.useResources).mockImplementation(({ live: watch }) => ({
-    resources: { data: { records: [host] }, isSuccess: true, refetch: settle },
+    resources: { data, isSuccess: true, refetch: settle },
+    acquired: { page: data },
     isLive: watch && live,
     isSynced: true,
     isAcquiredRequestCurrent: acquired,
@@ -528,6 +585,28 @@ it.each([
   expect(yaml).toHaveAttribute('readonly');
   expect(screen.getByRole('img', { name: 'Read-only source' })).toHaveTextContent(/^Read-only$/);
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+});
+
+it('neither starts nor checks a draft from the retained rows of a following view with a sequence gap', async () => {
+  const host = workload('k8s:apps/deployments');
+  const location = at('deployment');
+  following(host, { readable: false });
+  const page = await mountEditor(<Page location={location} />);
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
+  expect(yaml).toHaveAttribute('readonly');
+  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+
+  following(host);
+  page.rerender(<Page location={location} />);
+  await settleEditorMount();
+  expect(yaml).not.toHaveAttribute('readonly');
+  fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
+  following(host, { readable: false });
+  page.rerender(<Page location={location} />);
+  expect(yaml.value).toContain('track: local');
+  const check = screen.getByRole('button', { name: 'Check changes' });
+  expect(check).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('img', { name: 'Local draft · Live source unavailable' })).toBeVisible();
 });
 
 it.each(['partial raw', 'complete model'])('shows a %s workload without inventing TypeMeta or opening a draft', async (format) => {

@@ -182,20 +182,6 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 
-export function sameResource(left: ResourceRecord, right: ResourceRecord): boolean {
-  const a = left.reference;
-  const b = right.reference;
-  return a.incarnation === b.incarnation && a.address.provider === b.address.provider &&
-    a.address.authority === b.address.authority && a.address.type === b.address.type &&
-    a.address.id === b.address.id && a.address.scope[0]?.value === b.address.scope[0]?.value;
-}
-
-/** Only compare revisions after establishing that both observations are of the same resource. */
-export function sameResourceRevision(left: ResourceRecord, right: ResourceRecord): boolean {
-  return left.sourceRevision === right.sourceRevision && left.representation.id === right.representation.id &&
-    left.representation.revision === right.representation.revision;
-}
-
 function equal(left: Value | undefined, right: Value | undefined): boolean {
   if (left === right) return true;
   if (left === undefined || right === undefined || left.kind !== right.kind) return false;

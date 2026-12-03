@@ -22,6 +22,8 @@ export type KindObjectView = {
   readonly failure: KindFailure | undefined;
   /** The record of the object, once its source view has a complete snapshot and the object is in it. It stays while a refresh runs and after a failure that follows it. */
   readonly record: HostRecord | undefined;
+  /** Exact authorized record at a readable boundary, including a finished snapshot. Never a retained replay. */
+  readonly readableRecord?: HostRecord | undefined;
   /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
   readonly currentRecord: HostRecord | undefined;
   /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
@@ -137,6 +139,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
   const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
   const acquired = target.data;
+  const snapshot = collection.acquired?.page;
+  // A receipt from another publication cannot authorize the displayed record.
+  const publication = snapshot === everything ? snapshot?.view : undefined;
   const observed =
     record !== undefined &&
     reading &&
@@ -144,6 +149,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     failure === undefined &&
     !refreshing &&
     collection.isAcquiredRequestCurrent &&
+    collection.isSynced &&
+    publication?.readableGeneration !== undefined &&
+    publication.readableGeneration === publication.viewGeneration &&
     acquired !== undefined &&
     acquired.target.type === kind.type &&
     acquired.target.route.connection === connectionID &&
@@ -163,6 +171,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     state,
     failure,
     record,
+    readableRecord: observed !== undefined && observed.record.representation.id === acquired?.target.representation ? observed : undefined,
     currentRecord: collection.isLive ? observed : undefined,
     currentTarget: collection.isLive && observed !== undefined ? acquired : undefined,
     deleteTarget,
