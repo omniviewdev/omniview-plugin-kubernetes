@@ -38,7 +38,9 @@ function sentence(kind: Exclude<KindFailureKind | 'not-found', 'denied'>, plural
   }
 }
 
-function failed<TRow extends KindRow>(kind: KindFailureKind | 'not-found', message: string | undefined, view: KindView<TRow>, { plural, refusal }: Words): ListSourceState {
+function failed<TRow extends KindRow>(
+  kind: KindFailureKind | 'not-found', message: string | undefined, view: KindView<TRow>, { plural, refusal }: Words, canRetry = true,
+): ListSourceState {
   // A list the user may not read: asking again cannot change that, so the page offers no Retry (the contract draws one only when the source gives it), and the words are the plugin's own. The runtime's
   // text for a refusal is a fixed one that says nothing, and what a server wrote is not put on the screen, so `message` is not shown.
   if (kind === 'denied') {
@@ -47,16 +49,14 @@ function failed<TRow extends KindRow>(kind: KindFailureKind | 'not-found', messa
 
   const said = message ?? sentence(kind, plural);
   // Where asking again cannot help (a cluster that serves no such type, a connection that is gone) a Retry would be a button that does nothing.
-  if (kind === 'unsupported' || kind === 'not-found') {
+  if (!canRetry || kind === 'unsupported' || kind === 'not-found') {
     return { kind: 'failed', message: said };
   }
 
   return {
     kind: 'failed',
     message: said,
-    retry: () => {
-      void view.retry();
-    },
+    retry: () => { void view.retry(); },
   };
 }
 
@@ -97,22 +97,35 @@ export function kindListSource<TRow extends KindRow>(view: KindView<TRow>, plura
   return { state: stateOf(view, listWords(view, plural)), rows: view.rows, complete: view.complete, refreshing: view.refreshing, refresh: view.refresh };
 }
 
+function unreadyFilterState<TRow extends KindRow>(view: KindReadView<TRow>, plural: string): ListSourceState {
+  const { access } = view.filtering;
+  const { kind } = view.state;
+  if (access !== 'denied' && (kind === 'connecting' || kind === 'disconnected' || (kind === 'loading' && access === 'readable'))) {
+    return LOADING;
+  }
+
+  const words = listWords(view, plural);
+  if (access === 'denied') return failed('denied', undefined, view, words);
+  const state = stateOf(view, words);
+  if (state.kind === 'failed') return state;
+  if (access === 'readable') return LOADING;
+  if (view.identityFailure !== undefined) {
+    return failed('failed', `The data scope for ${plural} could not be verified.`, view, words, view.identityFailure === 'retry');
+  }
+  return failed('failed', access === 'stale' ? 'Current results are not available.' : undefined, view, words);
+}
+
 /** Filter lists may use only the current authorized publication, not whatever rows the query cache retains. */
 export function kindFilterListSource<TRow extends KindRow>(view: KindReadView<TRow>, plural: string): ListFilterSource<TRow> {
   const { filtering } = view;
-  const readable = filtering.access === 'readable';
-  const received = filtering.received !== 'none';
-  let state: ListSourceState = received ? READY : LOADING;
-  if (!readable) {
-    const words = listWords(view, plural);
-    state = filtering.access === 'denied' ? failed('denied', undefined, view, words) : stateOf(view, words);
-  }
+  const readable = filtering.access === 'readable' && filtering.received !== 'none';
+  const state = readable ? READY : unreadyFilterState(view, plural);
   return {
     state,
     filtering,
-    rows: readable && received ? view.rows : NO_ROWS,
-    complete: readable && received && filtering.enumeration === 'exhausted',
-    refreshing: readable && received && view.refreshing,
-    refresh: view.refresh,
+    rows: readable ? view.rows : NO_ROWS,
+    complete: readable && filtering.enumeration === 'exhausted',
+    refreshing: readable && view.refreshing,
+    refresh: state.kind === 'failed' && state.retry !== undefined ? view.retry : view.refresh,
   };
 }

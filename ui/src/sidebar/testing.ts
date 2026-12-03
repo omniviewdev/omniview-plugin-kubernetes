@@ -56,16 +56,18 @@ const NAMESPACE = { name: 'namespace', allowEmpty: false };
 /** What the backend answers a read that asks a namespace of a type that lives in none, in the runtime's own error shape (`pkg/plugin/resource/native_read.go`, `nativeQuerySelection`). */
 const NAMESPACE_REFUSED = { code: 'INVALID_REQUEST', title: '', message: 'Cluster-scoped Kubernetes queries must not have a namespace dimension' };
 
-type CatalogKind = { readonly type: string; readonly kind: string; readonly namespaced: boolean };
+type CatalogKind = { readonly type: string; readonly kind: string; readonly namespaced: boolean; readonly identity?: { readonly group: string; readonly version: string } };
 
 /** What the plugin's catalog says of a kind it serves (`native_catalog.go`): a namespaced type has the namespace and the name for query dimensions, a cluster-scoped one the name. */
 export function catalogType(kind: CatalogKind): ResourceType {
+  const { group, version } = kind.identity ?? { group: kind.type.slice(4, kind.type.indexOf('/')), version: 'v1' };
+  const id = `kubernetes.object.v1/${group === '' ? version : `${group}/${version}`}`;
   return {
     type: kind.type,
     displayName: kind.kind,
     identityDimensions: kind.namespaced ? [NAMESPACE] : [],
     queryDimensions: kind.namespaced ? [NAMESPACE, NAME] : [NAME],
-    representations: [],
+    representations: [{ id, revision: id }],
     capabilities: [{ operation: 'enumerate', scope: [] }],
   };
 }
@@ -278,9 +280,10 @@ function useFakeTarget({
   const known = enabled ? (world.types ?? []).find((candidate) => candidate.type === type) : undefined;
   const refused = known !== undefined && (scope?.some(({ dimension }) => dimension === 'namespace') ?? false) && !known.queryDimensions.some(({ name }) => name === 'namespace');
   const error = failure?.error ?? (refused ? NAMESPACE_REFUSED : null);
+  const representation = known?.representations[0]?.id;
   // A target that failed stays in the runtime's cache with its error while it is resolved again: `isFetching` is how the hook says the answer is on its way.
   const isFetching = failure?.fetching ?? false;
-  const served = enabled && failure === undefined && !refused && world.phase === 'connected' && known !== undefined;
+  const served = enabled && failure === undefined && !refused && world.phase === 'connected' && representation !== undefined;
   if (!served) {
     return { data: undefined, error, isFetching, refetch };
   }
@@ -294,7 +297,7 @@ function useFakeTarget({
       authority: 'local:test',
       type,
       scope: scope ?? [{ dimension: 'namespace', match: 'any' }],
-      representation: 'kubernetes.object.v1/v1',
+      representation,
     },
     authority: { continuity: 'connectionLocal', limitations: [] },
     catalogRevision: 'revision-1',
@@ -351,8 +354,17 @@ export const hooks = {
 const DEFAULT_COUNT: Outcome = { count: { kind: 'exact', value: '1' } };
 
 function pageOf(outcome: Exclude<Outcome, { readonly error: unknown }>, read: FakeRead): ResourceView {
+  const target = targets.get(read.targetId)?.target;
+  if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
   return {
-    records: outcome.records ?? [],
+    records: (outcome.records ?? []).map((row) => ({
+      ...row, targetId: read.targetId, route: target.route,
+      record: {
+        ...row.record,
+        reference: { ...row.record.reference, address: { ...row.record.reference.address, provider: target.provider, authority: target.authority, type: target.type } },
+        representation: { id: target.representation, revision: target.representation },
+      },
+    })),
     sourcePage: {
       ...(outcome.count === undefined ? {} : { count: outcome.count }),
       nextCursor: outcome.nextCursor,

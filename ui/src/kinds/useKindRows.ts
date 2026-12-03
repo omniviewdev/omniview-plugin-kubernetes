@@ -1,4 +1,4 @@
-import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { ListFilterSource } from '../contract/page';
@@ -68,7 +68,9 @@ export type KindView<TRow extends KindRow> = {
   readonly deleteTarget?: (row: KindRow) => ResourceDeleteTargetV1 | undefined;
 };
 
-export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering'>;
+export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering'> & {
+  readonly identityFailure?: 'unavailable' | 'retry' | undefined;
+};
 
 export type UseKindRowsOptions = {
   /** The id the plugin is installed under, which the host tells a contribution; `PLUGIN_ID` when absent. */
@@ -99,6 +101,27 @@ function authorityIssue(error: unknown): AuthorityIssue | undefined {
   if (code === 'RESET_REQUIRED') return 'binding';
   return undefined;
 }
+
+/** Recovery can change provider and authority without changing the view's target ID. */
+function publicationAddress(records: readonly HostRecord[], { targetId, target }: ResolvedResourceTarget) {
+  const first = records[0];
+  if (first === undefined) return undefined;
+  const address = first.record.reference.address;
+  for (const row of records) {
+    const member = row.record.reference.address;
+    if (row.targetId !== targetId || row.route.connection !== target.route.connection
+      || member.type !== target.type || row.record.representation.id !== target.representation
+      || member.provider !== address.provider || member.authority !== address.authority) return false;
+  }
+  return address;
+}
+
+type SnapshotWitness = {
+  readonly admissionBinding: string;
+  readonly targetId: string;
+  readonly generation: string;
+  readonly binding: string;
+};
 
 /** The runtime's own errors are the state; a command that fails does not throw into an event handler. The Pod page's read settles its commands the same way. */
 export async function settled(operation: () => Promise<unknown>): Promise<void> {
@@ -155,35 +178,43 @@ export function useKindRows<TRow extends KindRow>(
   const firstSet = useResources({ pluginID, request: everything === undefined ? request : undefined, collection: false });
 
   const connected = readiness.phase === 'connected';
-  const admitted = connected && served !== undefined && admission !== undefined;
-  const snapshot = admitted ? everything : undefined;
-  const page = admitted && snapshot === undefined ? firstSet.resources.data : undefined;
+  const admitted = connected && served !== undefined ? admission : undefined;
+  const snapshot: ResourceView | undefined = admitted === undefined ? undefined : everything;
+  const page = admitted !== undefined && snapshot === undefined ? firstSet.resources.data : undefined;
   const source = collection.source;
+  const collectionError = collection.resources.error;
   const firstError = snapshot === undefined ? firstSet.resources.error : undefined;
-  const firstIssue = filterList && connected ? authorityIssue(firstError) : undefined;
-  const issue = filterList && connected
-    ? authorityIssue(resourceTypes.error) ?? authorityIssue(target.error) ?? authorityIssue(source?.error)
-      ?? authorityIssue(collection.resources.error) ?? firstIssue
+  const sourceClosed = source?.state === 'closed';
+  const healthySource = (source?.state === 'following' || source?.state === 'finished') && source.error === undefined;
+  const classify = filterList && connected;
+  const sourceIssue = classify ? authorityIssue(source?.error) : undefined;
+  const collectionIssue = classify ? authorityIssue(collectionError) : undefined;
+  const firstIssue = classify ? authorityIssue(firstError) : undefined;
+  const issue = classify
+    ? authorityIssue(resourceTypes.error) ?? authorityIssue(target.error) ?? sourceIssue ?? collectionIssue ?? firstIssue
     : undefined;
   const reads = {
     phase: readiness.phase,
     message: readiness.message,
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
     target: { error: target.error },
-    read: { error: firstIssue === undefined ? collection.resources.error : firstError, source },
+    read: {
+      error: sourceIssue !== undefined ? source?.error : collectionIssue !== undefined ? collectionError
+        : firstIssue !== undefined ? firstError : collectionError ?? (source?.state === 'failed' ? source.error : undefined) ?? firstError,
+      source,
+    },
   };
-  const problem = filterList && connected ? kindReadFailure(reads) : undefined;
-  const notServed = reads.catalog.loaded && !reads.catalog.offersType;
-  const denied = readiness.phase === 'forbidden' || issue === 'denied' || problem?.kind === 'denied';
+  const problem = classify ? kindReadFailure(reads) : undefined;
+  const unsupported = classify && (problem?.kind === 'unsupported' || (reads.catalog.loaded && !reads.catalog.offersType));
+  const denied = readiness.phase === 'forbidden' || issue === 'denied';
   const connectionLost = readiness.phase === 'forbidden' || readiness.phase === 'unauthorized' || readiness.phase === 'not-found';
-  const revoked = filterList && (denied || connectionLost || issue !== undefined || problem?.kind === 'needs-sign-in'
-    || problem?.kind === 'unsupported' || (connected && notServed) || source?.state === 'closed');
+  const revoked = classify && (issue !== undefined || sourceClosed);
   // An opening or snapshotting view may replay retained members. Its new generation alone is not a fresh read.
   const lostContinuity = filterList && snapshot !== undefined
     && (source?.state === 'resetRequired' || source?.state === 'opening' || source?.state === 'snapshotting');
   let access: FilterEvidence['access'] = 'readable';
   if (denied) access = 'denied';
-  else if (revoked) access = 'unavailable';
+  else if (revoked || unsupported || connectionLost) access = 'unavailable';
   else if (lostContinuity) access = 'stale';
   else if (problem !== undefined || readiness.phase === 'error' || source?.state === 'failed') {
     access = snapshot === undefined && page === undefined ? 'unavailable' : 'stale';
@@ -194,20 +225,55 @@ export function useKindRows<TRow extends KindRow>(
     [filterList, pluginID, connectionID]);
   const filterAttempt = useMemo(() => connectionKey === undefined ? '' : JSON.stringify([effectiveScope, narrowed]),
     [connectionKey, effectiveScope, narrowed]);
-  // catalogRevision carries the validated native binding epoch. A new request UUID alone is not a new authority.
-  const binding = useMemo(() => connectionKey === undefined || admission === undefined ? undefined : JSON.stringify([
-    connectionKey, kind.type, admission.target.provider, admission.target.authority,
-    admission.target.representation, admission.target.scope, admission.catalogRevision,
-  ]), [admission, connectionKey, kind.type]);
-  const filtering = useKindFilterEvidence({
+  // Request IDs label membership, not authority. A recovered view can publish under its original ID.
+  const targetId = connectionKey === undefined ? undefined : admitted?.targetId;
+  const admissionBinding = useMemo(() => connectionKey === undefined || admitted === undefined ? undefined : JSON.stringify([
+    connectionKey, kind.type, admitted.target.provider, admitted.target.authority,
+    admitted.target.representation, admitted.target.scope, admitted.catalogRevision,
+  ]), [admitted, connectionKey, kind.type]);
+  const members = filterList ? (snapshot ?? page)?.records : undefined;
+  const address = useMemo(() => members === undefined || admitted === undefined ? undefined : publicationAddress(members, admitted),
+    [members, admitted]);
+  const provider = address ? address.provider : undefined;
+  const authority = address ? address.authority : undefined;
+  const otherAuthority = address && (provider !== admitted?.target.provider || authority !== admitted?.target.authority);
+  const recovered = snapshot !== undefined && otherAuthority;
+  const recoveredBinding = useMemo(() => {
+    if (!recovered || connectionKey === undefined || admitted === undefined) return undefined;
+    // The record proves the new authority, but not its catalog revision. Never borrow the old revision.
+    return JSON.stringify([connectionKey, kind.type, provider, authority, admitted.target.representation, admitted.target.scope, null]);
+  }, [recovered, connectionKey, admitted, kind.type, provider, authority]);
+  const generation = snapshot?.view?.viewGeneration;
+  const [witness, setWitness] = useState<SnapshotWitness>();
+  const priorBinding = witness?.generation === generation && witness?.targetId === targetId
+    && witness?.admissionBinding === admissionBinding ? witness?.binding : undefined;
+  const publicationBinding = address && snapshot !== undefined ? recoveredBinding ?? admissionBinding : undefined;
+  if (address === false || (snapshot === undefined && otherAuthority)
+    || (priorBinding !== undefined && publicationBinding !== undefined && publicationBinding !== priorBinding)) {
+    if (access === 'readable') access = 'stale';
+  }
+  const witnessed = access === 'readable' && healthySource && generation !== undefined
+    && snapshot?.view?.readableGeneration === generation && publicationBinding !== undefined;
+  if (witnessed && priorBinding === undefined && admissionBinding !== undefined && targetId !== undefined) {
+    setWitness({ admissionBinding, targetId, generation, binding: publicationBinding });
+  }
+  const empty = snapshot?.records.length === 0;
+  const binding = useMemo(() => priorBinding ?? publicationBinding
+    // An empty boundary cannot prove that a view kept its original authority.
+    ?? (empty && generation !== undefined && admissionBinding !== undefined
+      ? JSON.stringify(['empty-collection', admissionBinding, generation])
+      : admissionBinding), [priorBinding, publicationBinding, empty, generation, admissionBinding]);
+  const { filtering, identityFailure, retryIdentity } = useKindFilterEvidence({
     attempt: filterAttempt,
     route: connectionKey,
+    kindType: kind.type,
     binding,
-    targetId: filterList ? admission?.targetId : undefined,
+    supersededBinding: witnessed && recovered ? admissionBinding : undefined,
+    targetId,
     access,
     connection: connectionLost ? 'lost' : connected ? 'ready' : undefined,
     revoked,
-    healthySource: (source?.state === 'following' || source?.state === 'finished') && source.error === undefined,
+    healthySource,
     snapshot,
     page,
   });
@@ -237,8 +303,12 @@ export function useKindRows<TRow extends KindRow>(
   const refetchCatalog = resourceTypes.refetch;
   const refetchTarget = target.refetch;
   const refetchCollection = collection.resources.refetch;
+  const refetchFirstSet = firstSet.resources.refetch;
   const catalogFailed = resourceTypes.error !== null && resourceTypes.error !== undefined;
   const targetFailed = target.error !== null && target.error !== undefined;
+  const readmissionNeeded = targetFailed || sourceClosed || issue === 'binding';
+  const firstFailed = firstError !== null && firstError !== undefined;
+  const retryFirstSet = firstFailed && collectionError == null && source?.state !== 'failed';
 
   const retry = useCallback(
     async () => settled(async () => {
@@ -250,9 +320,15 @@ export function useKindRows<TRow extends KindRow>(
         return refetchCatalog();
       }
 
-      return targetFailed ? refetchTarget() : refetchCollection();
+      if (readmissionNeeded) {
+        return refetchTarget();
+      }
+
+      if (retryIdentity()) return;
+
+      return retryFirstSet ? refetchFirstSet() : refetchCollection();
     }),
-    [connected, catalogFailed, targetFailed, retryConnection, refetchCatalog, refetchTarget, refetchCollection],
+    [connected, catalogFailed, readmissionNeeded, retryIdentity, retryFirstSet, retryConnection, refetchCatalog, refetchTarget, refetchFirstSet, refetchCollection],
   );
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
 
@@ -291,6 +367,7 @@ export function useKindRows<TRow extends KindRow>(
 
   return {
     filtering,
+    identityFailure,
     state,
     failure,
     rows,
@@ -299,7 +376,7 @@ export function useKindRows<TRow extends KindRow>(
     // The count of the source view is not kept live (an object added after the snapshot left it one short), so a complete set is counted by its records.
     count: complete ? { kind: 'exact', value: String(rows.length) } : { kind: 'unknown', loaded: String(rows.length) },
     // What the first page says it holds, while it is the page that is read: nothing is said for a connection that is not connected, or once the collection is here, or when the page keeps some of the rows it reads (the page's count is of every namespace).
-    firstCount: canProject && keep === undefined ? page?.sourcePage.count : undefined,
+    firstCount: canProject && !firstFailed && keep === undefined ? page?.sourcePage.count : undefined,
     namespaced,
     read: plan.read,
     live: collection.isLive,

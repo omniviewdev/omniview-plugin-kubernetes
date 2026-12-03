@@ -1,5 +1,5 @@
 import type { ResourceView } from '@omniviewdev/runtime/ui/v1';
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { ListFilterSource } from '../contract/page';
 
@@ -8,7 +8,9 @@ import type { KindRow } from './definition';
 export type FilterEvidence = ListFilterSource<KindRow>['filtering'];
 type ConnectionObservation = 'lost' | 'ready';
 type ConnectionFence = { readonly revision: number; readonly lost: boolean };
-type Receipts = ReadonlyMap<string | undefined, boolean>; // true for revocation, false for lost freshness
+const ALL_GENERATIONS = Symbol.for('omniview.kubernetes.filter-retired-target');
+type Generation = string | undefined | typeof ALL_GENERATIONS;
+type Receipts = ReadonlyMap<Generation, boolean>; // true for revocation, false for lost freshness
 // A target entry bars its old finite page too, which has no snapshot generation.
 type ReadFence = { readonly revision: number; readonly targets: ReadonlyMap<string, Receipts> };
 
@@ -16,15 +18,19 @@ type AuthorityLedger = {
   readonly observers: Set<() => void>;
   readonly connections: Map<string, ConnectionFence>;
   readonly reads: Map<string, ReadFence>;
+  attempts?: Map<string, number>;
+  fenceCount?: number;
   pending: number;
   unverifiable: boolean;
 };
 
 // Tab memory and its retirement proofs share a window lifetime, including a compatible bundle reload.
-// Only opaque binding digests with observed losses are retained here, not visited scopes.
+// Keep retirement proofs, not visited scopes or filter operands. Do not evict and expose a retired receipt.
+const MAX_FENCES = 4096;
 const LEDGER = Symbol.for('omniview.kubernetes.filter-authority.v1');
 const owner = globalThis as typeof globalThis & { [LEDGER]?: AuthorityLedger };
 const ledger: AuthorityLedger = owner[LEDGER] ??= { observers: new Set(), connections: new Map(), reads: new Map(), pending: 0, unverifiable: false };
+const attempts = ledger.attempts ??= new Map<string, number>();
 const subscribeIdle = () => () => {};
 
 function subscribe(observer: () => void): () => void {
@@ -34,6 +40,22 @@ function subscribe(observer: () => void): () => void {
 
 function publishAuthority(): void {
   for (const observer of ledger.observers) observer();
+}
+
+function reserveFence(): boolean {
+  let count = ledger.fenceCount;
+  if (count === undefined) {
+    count = ledger.connections.size + attempts.size;
+    for (const read of ledger.reads.values()) {
+      for (const receipts of read.targets.values()) count += receipts.size;
+    }
+  }
+  if (count >= MAX_FENCES) {
+    ledger.unverifiable = true;
+    return false;
+  }
+  ledger.fenceCount = count + 1;
+  return true;
 }
 
 async function digestIdentity(descriptor: string): Promise<string | null> {
@@ -52,23 +74,33 @@ type DigestJob = { readonly descriptor: string; readonly promise: Promise<string
 function useIdentityDigest(descriptor: string | undefined) {
   const job = useRef<DigestJob | undefined>(undefined);
   const [result, setResult] = useState<{ readonly descriptor: string; readonly digest: string | null }>();
-  useLayoutEffect(() => {
-    if (descriptor === undefined) return;
+  const start = useCallback((descriptor: string) => {
     const promise = digestIdentity(descriptor);
     const current = { descriptor, promise };
     job.current = current;
     void promise.then((digest) => {
       if (job.current === current) setResult({ descriptor, digest });
     });
+  }, []);
+  useLayoutEffect(() => {
+    if (descriptor === undefined) return;
+    start(descriptor);
     return () => { job.current = undefined; };
-  }, [descriptor]);
-  return { job, digest: result?.descriptor === descriptor ? result?.digest : undefined };
+  }, [descriptor, start]);
+  const digest = result?.descriptor === descriptor ? result?.digest : undefined;
+  const retry = useCallback(() => {
+    if (descriptor === undefined || digest !== null) return;
+    setResult(undefined);
+    start(descriptor);
+  }, [descriptor, digest, start]);
+  return { job, digest, retry };
 }
 
 function observeConnection(route: string, observation: ConnectionObservation | undefined): boolean {
-  if (observation === undefined) return false;
+  if (observation === undefined || ledger.unverifiable) return false;
   const previous = ledger.connections.get(route);
   if (observation === 'lost' && previous?.lost !== true) {
+    if (previous === undefined && !reserveFence()) return true;
     ledger.connections.set(route, { revision: (previous?.revision ?? 0) + 1, lost: true });
     return true;
   }
@@ -80,13 +112,15 @@ function observeConnection(route: string, observation: ConnectionObservation | u
 }
 
 /** Keep unsafe receipts across tabs and remounts, even after a different receipt becomes readable. */
-function fenceRead(binding: string, targetId: string, generation: string | undefined, revoked: boolean): boolean {
+function fenceRead(binding: string, targetId: string, generation: Generation, revoked: boolean): boolean {
+  if (ledger.unverifiable) return false;
   const previous = ledger.reads.get(binding);
   const previousTarget = previous?.targets.get(targetId);
   const previousReceipt = previousTarget?.get(generation);
-  if (previousReceipt === true || previousReceipt === revoked) return false;
+  if (previousTarget?.get(ALL_GENERATIONS) === true || previousReceipt === true || previousReceipt === revoked) return false;
+  if (previousReceipt === undefined && !reserveFence()) return true;
 
-  const receipts = new Map<string | undefined, boolean>(previousTarget);
+  const receipts = new Map<Generation, boolean>(previousTarget);
   receipts.set(generation, revoked);
   const targets = new Map<string, Receipts>(previous?.targets);
   targets.set(targetId, receipts);
@@ -94,22 +128,36 @@ function fenceRead(binding: string, targetId: string, generation: string | undef
   return true;
 }
 
-// A refusal can arrive before its digest, then unmount the wide view. Retire it anyway.
-function fenceWhenHashed(job: DigestJob, target: string, generation: string | undefined, revoked: boolean): void {
+const attemptKey = (route: string, kindType: string, scopeHash: string): string => JSON.stringify([route, kindType, scopeHash]);
+
+function retireAttempt(key: string): void {
+  if (ledger.unverifiable) return;
+  const revision = attempts.get(key);
+  if (revision === undefined && !reserveFence()) return;
+  attempts.set(key, (revision ?? 0) + 1);
+}
+
+// Finish a retirement proof even if its initial digest failed or the refusing view has unmounted.
+function fenceWhenHashed(descriptor: string, promise: Promise<string | null> | undefined, fence: (hash: string) => void): void {
+  if (ledger.unverifiable) return;
   if (++ledger.pending === 1) publishAuthority();
-  void job.promise.then((hash) => {
+  void (async () => {
+    const initial = promise === undefined ? undefined : await promise;
+    const hash = initial ?? await digestIdentity(descriptor);
     if (hash === null) ledger.unverifiable = true;
-    else fenceRead(hash, target, generation, revoked);
+    else fence(hash);
     ledger.pending--;
     publishAuthority();
-  });
+  })();
 }
 
 type EvidenceInput = {
   readonly attempt: string;
   readonly route: string | undefined;
+  readonly kindType: string;
   readonly binding: string | undefined;
   readonly targetId: string | undefined;
+  readonly supersededBinding?: string | undefined;
   readonly access: FilterEvidence['access'];
   readonly connection: ConnectionObservation | undefined;
   readonly revoked: boolean;
@@ -118,61 +166,95 @@ type EvidenceInput = {
   readonly page: ResourceView | undefined;
 };
 
-type Receipt = Pick<EvidenceInput, 'route' | 'attempt' | 'binding' | 'targetId'> & { readonly generation: string | undefined };
+type Receipt = Pick<EvidenceInput, 'route' | 'kindType' | 'attempt' | 'binding' | 'targetId'> & { readonly generation: string | undefined };
 
-export function useKindFilterEvidence({ attempt, route, binding, targetId, access: observed, connection, revoked, healthySource, snapshot, page }: EvidenceInput): FilterEvidence {
+export function useKindFilterEvidence({
+  attempt, route, kindType, binding, targetId, supersededBinding, access: observed, connection, revoked, healthySource, snapshot, page,
+}: EvidenceInput) {
   const [previous, setReceipt] = useState<Receipt>();
-  const before = previous?.route === route && previous?.attempt === attempt ? previous : undefined;
+  const before = previous?.route === route && previous?.kindType === kindType && previous?.attempt === attempt ? previous : undefined;
   const context = binding ?? before?.binding;
   const target = targetId ?? before?.targetId;
   const generation = snapshot?.view?.viewGeneration;
-  const lastGeneration = generation ?? (target === before?.targetId ? before?.generation : undefined);
+  const lastGeneration = generation ?? (context === before?.binding && target === before?.targetId ? before?.generation : undefined);
   if (route !== undefined && (context !== before?.binding || target !== before?.targetId || lastGeneration !== before?.generation)) {
-    setReceipt({ route, attempt, binding: context, targetId: target, generation: lastGeneration });
+    setReceipt({ route, kindType, attempt, binding: context, targetId: target, generation: lastGeneration });
   }
 
-  const { job, digest: bindingHash } = useIdentityDigest(context);
-  const { digest: scopeHash } = useIdentityDigest(route === undefined ? undefined : attempt);
+  const { job: bindingJob, digest: bindingHash, retry: retryBinding } = useIdentityDigest(context);
+  const { job: scopeJob, digest: scopeHash, retry: retryScope } = useIdentityDigest(route === undefined ? undefined : attempt);
+  const scopeKey = useMemo(() => route !== undefined && typeof scopeHash === 'string' ? attemptKey(route, kindType, scopeHash) : undefined,
+    [route, kindType, scopeHash]);
   const observe = route === undefined ? subscribeIdle : subscribe;
   const read = useSyncExternalStore(observe, () => typeof bindingHash === 'string' ? ledger.reads.get(bindingHash) : undefined);
   const connectionFence = useSyncExternalStore(observe, () => route === undefined ? undefined : ledger.connections.get(route));
+  const attemptRevision = useSyncExternalStore(observe, () => scopeKey === undefined ? 0 : attempts.get(scopeKey) ?? 0);
   const authority = useSyncExternalStore(observe, () => ledger.unverifiable ? 'unverifiable' : ledger.pending > 0 ? 'pending' : 'verified');
 
-  // If the runtime refuses a target before exposing its binding, retire the route rather than guessing a scope.
-  const connectionObservation = revoked && context === undefined ? 'lost' : connection;
   useLayoutEffect(() => {
-    if (route !== undefined && observeConnection(route, connectionObservation)) publishAuthority();
-  }, [route, connectionObservation]);
+    if (route !== undefined && observeConnection(route, connection)) publishAuthority();
+  }, [route, connection]);
+  const unboundRefusal = revoked && connection !== 'lost' && (context === undefined || target === undefined);
   useLayoutEffect(() => {
-    if (!(revoked || observed === 'stale') || context === undefined || target === undefined) return;
+    // An unbound refusal knows the kind and requested scope, not the whole connection.
+    const job = scopeJob.current;
+    if (unboundRefusal && route !== undefined && job?.descriptor === attempt) {
+      fenceWhenHashed(attempt, job.promise, (hash) => retireAttempt(attemptKey(route, kindType, hash)));
+    }
+  }, [unboundRefusal, route, kindType, attempt, scopeJob]);
+  useLayoutEffect(() => {
+    if (connection === 'lost' || context === undefined || target === undefined) return;
+    // A successful finite refetch can reuse its target ID. Only a refusal retires that finite receipt.
+    if (!revoked && (observed !== 'stale' || lastGeneration === undefined)) return;
     if (typeof bindingHash === 'string') {
       if (fenceRead(bindingHash, target, lastGeneration, revoked)) publishAuthority();
-    } else if (bindingHash === undefined && job.current?.descriptor === context) {
-      fenceWhenHashed(job.current, target, lastGeneration, revoked);
+    } else {
+      const job = bindingJob.current;
+      fenceWhenHashed(context, job?.descriptor === context ? job.promise : undefined,
+        (hash) => fenceRead(hash, target, lastGeneration, revoked));
     }
-  }, [revoked, observed, context, target, lastGeneration, bindingHash, job]);
+  }, [connection, revoked, observed, context, target, lastGeneration, bindingHash, bindingJob]);
+  useLayoutEffect(() => {
+    if (supersededBinding !== undefined && targetId !== undefined) {
+      fenceWhenHashed(supersededBinding, undefined, (hash) => fenceRead(hash, targetId, ALL_GENERATIONS, true));
+    }
+  }, [supersededBinding, targetId]);
 
   const receipts = targetId === undefined ? undefined : read?.targets.get(targetId);
   // Both the active source and this exact publication must be readable. A following status alone can describe a newer read.
-  const fresh = snapshot !== undefined
+  const targetRetired = receipts?.get(ALL_GENERATIONS) === true;
+  const fresh = !targetRetired && (snapshot !== undefined
     ? healthySource && generation !== undefined && snapshot.view?.readableGeneration === generation && !receipts?.has(generation)
-    : receipts === undefined;
-  const deniedReceipt = receipts?.get(generation) === true;
-  const unavailable = bindingHash === null || scopeHash === null || authority === 'unverifiable' || connectionFence?.lost;
-  const access = observed !== 'readable' ? observed : unavailable ? 'unavailable'
-    : snapshot !== undefined && !fresh && !deniedReceipt ? 'stale' : 'readable';
+    : receipts === undefined);
+  const deniedReceipt = targetRetired || receipts?.get(generation) === true;
+  const failedDigest = bindingHash === null || scopeHash === null;
+  const canRetryIdentity = authority !== 'unverifiable' && failedDigest && typeof globalThis.crypto?.subtle?.digest === 'function';
+  const identityFailure: 'retry' | 'unavailable' | undefined = canRetryIdentity ? 'retry' : failedDigest || authority === 'unverifiable' ? 'unavailable' : undefined;
+  const retryIdentity = useCallback(() => {
+    if (!canRetryIdentity) return false;
+    retryBinding();
+    retryScope();
+    return true;
+  }, [canRetryIdentity, retryBinding, retryScope]);
+  const unavailable = identityFailure !== undefined || connection === 'lost' || connectionFence?.lost;
+  const access = observed === 'denied' ? observed : unavailable ? 'unavailable' : observed !== 'readable' ? observed
+    : (snapshot !== undefined || page !== undefined) && !fresh ? 'stale' : 'readable';
   const bound = typeof bindingHash === 'string' && typeof scopeHash === 'string' && authority === 'verified';
   const showReceipt = bound && !deniedReceipt && ((access === 'readable' && fresh) || access === 'stale');
   const received = !showReceipt ? 'none' : snapshot !== undefined ? 'snapshot' : page !== undefined ? 'page' : 'none';
   const enumeration = access !== 'readable' ? 'unknown'
     : received === 'snapshot' ? snapshot?.view?.coverage?.enumeration ?? 'unknown'
       : received === 'page' && page?.sourcePage.nextCursor ? 'partial' : 'unknown';
-  const readRevision = read?.revision ?? 0;
+  const readRevision = (read?.revision ?? 0) + attemptRevision;
   const connectionRevision = connectionFence?.revision ?? 0;
   return useMemo(() => ({
-    contextKey: bound ? `sha256-v1:${bindingHash}:${scopeHash}:${connectionRevision}:${readRevision}` : 'pending',
-    access,
-    received,
-    enumeration,
-  }), [bound, bindingHash, scopeHash, connectionRevision, readRevision, access, received, enumeration]);
+    filtering: {
+      contextKey: bound ? `sha256-v1:${bindingHash}:${scopeHash}:${connectionRevision}:${readRevision}` : 'pending',
+      access,
+      received,
+      enumeration,
+    } satisfies FilterEvidence,
+    identityFailure,
+    retryIdentity,
+  }), [bound, bindingHash, scopeHash, connectionRevision, readRevision, access, received, enumeration, identityFailure, retryIdentity]);
 }
