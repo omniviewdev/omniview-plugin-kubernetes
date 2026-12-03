@@ -2,14 +2,83 @@ import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { ageCell, mono, none, statusCell } from '../display';
 import { spanText } from '../fields';
+import { resourceFilters } from '../resourceFilters';
 
 import { jobCommands, jobOverview, jobPodCounts } from './detail';
-import { completionsText, jobRow, jobRows, jobSearchText, type JobRow } from './row';
+import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
 
 // The Job definition, as the mock's `PRINTER.Job` has it (MOCK k8s-resource-definitions.js:769-774; ch17 K60.3): after the name, Status, Completions, Duration and Age. The wide set (Images, Owner),
 // the Owner facet and the Columns chooser's wait for the list page to have them. A Job's name can be generated (a CronJob's schedule time), so the end of it stays whole when it is cut.
 
 const identity = { group: 'batch', version: 'v1', resource: 'jobs' } as const;
+
+const filters = resourceFilters(jobRecord, [
+  {
+    id: 'state',
+    label: 'State',
+    visual: { icon: 'activity', tone: 'purple' },
+    description: 'Match the reported state of the Job.',
+    kind: 'choice',
+    options: [
+      { value: 'running', label: 'Running', visual: { role: 'running' } },
+      { value: 'complete', label: 'Complete', visual: { role: 'healthy' } },
+      { value: 'failed', label: 'Failed', visual: { role: 'error' } },
+      { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+    ],
+    paths: ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status'],
+    read: (row) => {
+      // The table needs the spec map to exist, but does not use any of its members for State.
+      if (jobRecord(row)?.record.coverage.paths.includes('/spec')) return null;
+      switch (row.status?.word) {
+        case 'Running': return 'running';
+        case 'Complete': return 'complete';
+        case 'Failed': return 'failed';
+        case 'Suspended': return 'suspended';
+        default: return undefined;
+      }
+    },
+  },
+  {
+    id: 'completion-mode',
+    label: 'Completion mode',
+    visual: { icon: 'list-ordered', tone: 'blue' },
+    description: 'Match whether the Job assigns an index to each completion.',
+    kind: 'choice',
+    options: [
+      { value: 'NonIndexed', label: 'Non-indexed' },
+      { value: 'Indexed', label: 'Indexed' },
+    ],
+    paths: ['/spec/completionMode'],
+    read: (_, body) => {
+      const spec = body.value.spec;
+      const mode = spec?.kind === 'map' ? spec.value.completionMode : undefined;
+      return mode?.kind === 'string' && (mode.value === 'Indexed' || mode.value === 'NonIndexed') ? mode.value : undefined;
+    },
+  },
+  {
+    id: 'suspend-request',
+    label: 'Suspend request',
+    description: 'Match the requested suspension, even before the controller reports it.',
+    kind: 'choice',
+    options: [
+      { value: 'true', label: 'Requested' },
+      { value: 'false', label: 'Not requested' },
+    ],
+    paths: ['/spec/suspend'],
+    read: (_, body) => {
+      const spec = body.value.spec;
+      const suspend = spec?.kind === 'map' ? spec.value.suspend : undefined;
+      return suspend?.kind === 'bool' ? String(suspend.value) : undefined;
+    },
+  },
+], {
+  legacy: {
+    running: { field: 'state', value: 'running' },
+    complete: { field: 'state', value: 'complete' },
+    failed: { field: 'state', value: 'failed' },
+    suspended: { field: 'state', value: 'suspended' },
+  },
+});
 
 /**
  * The span a Job ran: from its start to its completion, to the second; a Job that has not finished (still running, or Failed, which has no completion time) is read from its start to now and the page's
@@ -33,7 +102,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   nouns: { one: 'Job', other: 'Jobs' },
   page: 'jobs',
   tile: { icon: 'clipboard-check', tone: 'blue' },
-  model: { row: jobRow, rows: jobRows, searchText: jobSearchText },
+  model: { row: jobRow, rows: jobRows, searchText: jobSearchText, record: jobRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 107 px holds the longest word of a Job, `Suspended`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -45,33 +114,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: (row) => row.nameTail },
-    // The kind's own split of its state words (MOCK `bar`): the four words of a Job, each a filter.
-    quickFilters: [
-      {
-        id: 'running',
-        label: 'Running',
-        tone: 'info',
-        test: (row) => row.status?.word === 'Running',
-      },
-      {
-        id: 'complete',
-        label: 'Complete',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Complete',
-      },
-      {
-        id: 'failed',
-        label: 'Failed',
-        tone: 'error',
-        test: (row) => row.status?.word === 'Failed',
-      },
-      {
-        id: 'suspended',
-        label: 'Suspended',
-        tone: 'muted',
-        test: (row) => row.status?.word === 'Suspended',
-      },
-    ],
+    filters,
   },
   fields: [
     {

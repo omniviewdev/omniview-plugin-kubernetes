@@ -84,8 +84,10 @@ describe('the fixture covers the states the list has to show', () => {
     expect(new Set(rows.map((row) => row.status?.word))).toEqual(new Set(['Running', 'Complete', 'Failed', 'Suspended']));
   });
 
-  it('counts the quick filters over the rows', () => {
-    const counts = Object.fromEntries(jobDefinition.list.quickFilters.map((filter) => [filter.id, rows.filter(filter.test).length]));
+  it('counts the legacy State choices over decoded rows', () => {
+    const state = jobDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected Job State filter');
+    const counts = Object.fromEntries(state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]));
 
     expect(counts).toEqual({ running: 1, complete: 3, failed: 2, suspended: 1 });
     expect(rows).toHaveLength(7);

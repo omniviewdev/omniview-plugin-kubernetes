@@ -1,11 +1,11 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
-import { secretRow, secretRows, secretSearchText, type SecretRow } from './row';
+import { secretRecord, secretRow, secretRows, secretSearchText, type SecretRow } from './row';
 
 // The Secret definition, as the mock's `PRINTER.Secret` has it (MOCK k8s-resource-definitions.js:738; ch17 K60.3): kubectl prints a name, TYPE, DATA and an age, so the list shows Type, Keys (DATA, the
-// mock's word) and Age after the name. What a Secret holds is never read and never shown here: the list knows its name, its type and how many keys it has (`./object.ts`). The mock has no quick
-// filters for it (it has a Type facet, which the list page does not draw yet), and the Columns chooser's (Immutable) waits for the list page to have it.
+// mock's word) and Age after the name. What a Secret holds is never read and never shown here: the list knows its name, its type and how many keys it has (`./object.ts`).
 
 const identity = { group: '', version: 'v1', resource: 'secrets' } as const;
 
@@ -17,7 +17,7 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   nouns: { one: 'Secret', other: 'Secrets' },
   page: 'secrets',
   tile: { icon: 'key-round', tone: 'blue' },
-  model: { row: secretRow, rows: secretRows, searchText: secretSearchText },
+  model: { row: secretRow, rows: secretRows, searchText: secretSearchText, record: secretRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('type', 'Type', 'flex', 72, 'left', 'text'),
@@ -27,7 +27,33 @@ export const secretDefinition: KindDefinition<SecretRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(secretRecord, [
+      {
+        id: 'type',
+        label: 'Type',
+        visual: { icon: 'key-round', tone: 'blue' },
+        description: 'Match the exact Secret type, including custom types.',
+        kind: 'string',
+        suggest: 'observed',
+        paths: ['/type'],
+        read: ({ type }) => type,
+      },
+      {
+        id: 'immutable',
+        label: 'Immutable',
+        visual: { icon: 'file-cog', tone: 'purple' },
+        description: 'Match the immutable setting reported for the Secret.',
+        kind: 'choice',
+        options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
+        paths: ['/immutable'],
+        read: (_, body) => {
+          const flag = body.value.immutable;
+          if (flag === undefined) return undefined;
+          if (flag.kind !== 'bool') return null;
+          return flag.value ? 'true' : 'false';
+        },
+      },
+    ], { hiddenAnnotationKeys: ['kubectl.kubernetes.io/last-applied-configuration'] }),
   },
   fields: [
     {

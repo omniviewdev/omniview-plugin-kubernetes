@@ -1,12 +1,12 @@
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
-import { roleCell } from './binding';
-import { roleBindingRow, roleBindingRows, roleBindingSearchText, type RoleBindingRow } from './row';
+import { bindingFilterFields, roleCell } from './binding';
+import { roleBindingRecord, roleBindingRow, roleBindingRows, roleBindingSearchText, type RoleBindingRow } from './row';
 
 // The RoleBinding definition, as the mock's `PRINTER.RoleBinding` has it (MOCK k8s-resource-definitions.js:848-851 and the `'reference'` case of `displayCell`; ch17 K60.1 and K60.3): kubectl prints a name, the
-// Role and an age, so the list gets Role, Subjects (the mock's `members`) and Age after the name. The mock has no quick filters for it, and its Users, Groups and Service accounts columns wait for the Columns
-// chooser.
+// Role and an age, so the list gets Role, Subjects (the mock's `members`) and Age after the name. The mock's Users, Groups and Service accounts columns wait for the Columns chooser.
 
 const identity = {
   group: 'rbac.authorization.k8s.io',
@@ -25,7 +25,12 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
   page: 'rolebindings',
   // The mock's glyph is a chain link (Lucide `link-2`), which the kit's registry does not have yet: the generic tile stands for it.
   tile: GENERIC_TILE,
-  model: { row: roleBindingRow, rows: roleBindingRows, searchText: roleBindingSearchText },
+  model: {
+    row: roleBindingRow,
+    rows: roleBindingRows,
+    searchText: roleBindingSearchText,
+    record: roleBindingRecord,
+  },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('role', 'Role', 'flex', 72, 'left', 'text'),
@@ -35,7 +40,7 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(roleBindingRecord, bindingFilterFields(true)),
   },
   fields: [
     {

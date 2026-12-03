@@ -13,10 +13,11 @@ export type SecretRow = KindRow & {
 
 // The Secrets' rows: one per record object, computed once (`../rows.ts`). A Secret that holds no key has no `data` (the API omits an empty map): it holds zero keys, as kubectl prints. A body that is
 // not an object says nothing of its keys: the list shows dashes, and no zero is made up for it. What a search can read in a row is the name, the namespace and the type: nothing a Secret holds.
-export const { row: secretRow, rows: secretRows, searchText: secretSearchText } = rowModel(
+export const { row: secretRow, rows: secretRows, searchText: secretSearchText, record: secretRecord } = rowModel(
   (host): SecretRow => {
     const secret = secretObject(host);
     return { ...identityOf(host, secret, false), type: secret.type, keys: secret.keys };
   },
   (row) => [row.name, row.namespace, row.type],
+  true,
 );

@@ -102,31 +102,60 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: four words of a volume, each a word', () => {
-  const { quickFilters } = persistentVolumeDefinition.list;
-  const matching = (target: PersistentVolumeRow) =>
-    quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('the filter catalog', () => {
+  const { filters } = persistentVolumeDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const storageClass = filters.fields.find(({ id }) => id === 'storageClass');
+  if (state?.kind !== 'choice' || storageClass?.kind !== 'string') {
+    throw new Error('Expected volume State and Storage class filters');
+  }
 
-  it("has them in the mock's order, words and tones", () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['available', 'Available', 'success'],
-      ['bound', 'Bound', 'success'],
-      ['released', 'Released', 'warning'],
-      ['failed', 'Failed', 'error'],
+  it('preserves the state presets with their displayed glyphs', () => {
+    expect(filters.legacy).toEqual({
+      available: { field: 'state', value: 'available' },
+      bound: { field: 'state', value: 'bound' },
+      released: { field: 'state', value: 'released' },
+      failed: { field: 'state', value: 'failed' },
+    });
+    expect(state.options).toMatchObject([
+      { value: 'available', label: 'Available', visual: { role: 'healthy' } },
+      { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },
+      { value: 'released', label: 'Released', visual: { role: 'attention' } },
+      { value: 'failed', label: 'Failed', visual: { role: 'error' } },
     ]);
   });
 
-  it('files each word under its own filter', () => {
-    expect(matching(available)).toEqual(['available']);
-    expect(matching(bound)).toEqual(['bound']);
-    expect(matching(released)).toEqual(['released']);
-    expect(matching(failed)).toEqual(['failed']);
+  it('matches the displayed volume state, not a phase superseded by deletion', () => {
+    expect(state.read(available)).toBe('available');
+    expect(state.read(bound)).toBe('bound');
+    expect(state.read(released)).toBe('released');
+    expect(state.read(failed)).toBe('failed');
+    expect(state.read(volume({ status: { phase: 'Pending' } }))).toBeUndefined();
+    expect(state.read(terminating)).toBeUndefined();
+    expect(state.read(volume({}))).toBeUndefined();
   });
 
-  it('puts a Pending or a Terminating volume, and one with no state, in no filter (the mock has the same four)', () => {
-    expect(matching(volume({ status: { phase: 'Pending' } }))).toEqual([]);
-    expect(matching(terminating)).toEqual([]);
-    expect(matching(volume({}))).toEqual([]);
+  it('reads the exact class and treats an empty class as absent', () => {
+    expect(storageClass.read(bound)).toBe('standard');
+    expect(storageClass.read(available)).toBeUndefined();
+    expect(storageClass.read(volume({ spec: { storageClassName: '' } }))).toBeUndefined();
+  });
+
+  it('withholds state and storage class independently', () => {
+    const host = hostRecord(
+      { metadata: { name: 'pv-data' }, spec: { storageClassName: 'fast' }, status: { phase: 'Bound' } },
+      undefined,
+      persistentVolumeDefinition.type,
+    );
+    const partial = (paths: string[]) =>
+      persistentVolumeRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+
+    const hiddenState = partial(['/metadata/deletionTimestamp']);
+    expect(state.read(hiddenState)).toBeNull();
+    expect(storageClass.read(hiddenState)).toBe('fast');
+    const hiddenClass = partial(['/spec']);
+    expect(storageClass.read(hiddenClass)).toBeNull();
+    expect(state.read(hiddenClass)).toBe('bound');
   });
 });
 

@@ -10,7 +10,13 @@ import { replicaSetRow, replicaSetSearchText, type ReplicaSetRow } from './row';
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown, key = 'row:1'): ReplicaSetRow => replicaSetRow(hostRecord(object, key, replicaSetDefinition.type));
+const row = (object: unknown, omitted?: string[]): ReplicaSetRow => {
+  const host = hostRecord(object, 'row:1', replicaSetDefinition.type);
+  return replicaSetRow(omitted === undefined ? host : {
+    ...host,
+    record: { ...host.record, coverage: { kind: 'partial', paths: omitted } },
+  });
+};
 const replicaSet = (spec: Record<string, unknown>, status: Record<string, unknown> | undefined, name = 'cart-api-86bf766589') =>
   row({ metadata: { name, namespace: 'checkout', creationTimestamp: '2026-11-17T20:00:00Z' }, spec, ...(status === undefined ? {} : { status }) });
 
@@ -54,9 +60,66 @@ describe('the definition', () => {
     expect(replicaSetDefinition.list.identity.tail(well)).toBe('-86bf766589'.length);
   });
 
-  it('has no quick filters (the mock\'s definition has none: a strip is for a kind with a state field and a `quick` of its own) and a page of one object, named by its namespace and its name', () => {
-    expect(replicaSetDefinition.list.quickFilters).toEqual([]);
+  it('has a page of one ReplicaSet, named by its namespace and its name', () => {
     expect(replicaSetDefinition.detail).toMatchObject({ page: 'replicaset', identity: ['namespace', 'name'] });
+  });
+});
+
+describe('ReplicaSet filters', () => {
+  const { filters } = replicaSetDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const controller = filters.fields.find(({ id }) => id === 'controller');
+  if (state?.kind !== 'choice' || controller?.kind !== 'string') {
+    throw new Error('Expected ReplicaSet state and controller filters');
+  }
+
+  it('offers its own readiness choices and does not equate ready counts with availability', () => {
+    expect(state.options.map(({ value }) => value)).toEqual(['ready', 'partial', 'unavailable', 'scaled-to-zero']);
+    expect(state.read(well)).toBe('ready');
+    expect(state.read(replicaSet({ replicas: 2 }, { readyReplicas: 1, availableReplicas: 1 }))).toBe('partial');
+    expect(state.read(replicaSet({ replicas: 2 }, { readyReplicas: 2 }))).toBe('unavailable');
+    expect(state.read(replicaSet({ replicas: 0 }, {}))).toBe('scaled-to-zero');
+    expect(state.read(replicaSet({ replicas: 1 }, undefined))).toBeUndefined();
+  });
+
+  it('requires available and ready replicas but not Current to match the displayed state', () => {
+    const object = { spec: { replicas: 2 }, status: { replicas: 3, readyReplicas: 2, availableReplicas: 2 } };
+    expect(state.read(row(object, ['/status/replicas']))).toBe('ready');
+    expect(state.read(row(object, ['/status/availableReplicas']))).toBeNull();
+    expect(state.read(row(object, ['/status/readyReplicas']))).toBeNull();
+  });
+
+  it('matches only the controlling owner’s exact name, and treats a withheld reference as unknown', () => {
+    const observer = { kind: 'Secret', name: 'not-the-controller', controller: false };
+    const owner = { kind: 'Deployment', name: 'cart-api', controller: true, uid: 'owner-1' };
+    const object = { metadata: { ownerReferences: [observer, owner] } };
+    expect(controller.read(row(object))).toBe('cart-api');
+    expect(controller.read(row(object, ['/metadata/ownerReferences/1/uid']))).toBe('cart-api');
+    expect(controller.read(row(object, ['/metadata/ownerReferences/0/controller']))).toBeNull();
+    expect(controller.read(row(object, ['/metadata/ownerReferences/1/kind']))).toBeNull();
+    expect(controller.read(row(object, ['/metadata/ownerReferences/1/name']))).toBeNull();
+    expect(controller.read(row({
+      metadata: { ownerReferences: [observer] },
+      spec: { template: { metadata: { ownerReferences: [owner] } } },
+    }))).toBeUndefined();
+  });
+
+  it.each(['Secret', 'User', 'Group', 'ServiceAccount'])('withholds a %s controller without reading its name', (kind) => {
+    const host = hostRecord({
+      metadata: { ownerReferences: [{ kind, name: 'protected-owner', controller: true }] },
+    }, 'row:protected', replicaSetDefinition.type);
+    const target = replicaSetRow(host);
+    const { body } = host.record;
+    const metadata = body.kind === 'map' ? body.value.metadata : undefined;
+    const owners = metadata?.kind === 'map' ? metadata.value.ownerReferences : undefined;
+    const owner = owners?.kind === 'list' ? owners.value[0] : undefined;
+    if (owner?.kind !== 'map') throw new Error('Expected a tagged owner reference');
+    // Guard the facet read, not the existing row decoder.
+    Object.defineProperty(owner.value, 'name', {
+      get() { throw new Error('Read a protected controller name'); },
+    });
+
+    expect(controller.read(target)).toBeNull();
   });
 });
 

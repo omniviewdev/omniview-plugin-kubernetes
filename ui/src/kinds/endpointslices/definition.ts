@@ -1,7 +1,9 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import {
+  endpointSliceRecord,
   endpointSliceRow,
   endpointSliceRows,
   endpointSliceSearchText,
@@ -10,7 +12,7 @@ import {
 
 // The EndpointSlice definition, as the mock's `PRINTER.EndpointSlice` has it (MOCK k8s-resource-definitions.js:784-787; ch17 K60.3): after the name, Address type, Ports, Endpoints and Age. The wide set
 // (Service) and the Columns chooser's (Namespace, Ready, Endpoint count) wait for the list page to have them. An EndpointSlice has no state word (the mock's list does not read readiness), so it shows
-// none, and the mock has no quick filters for it. Its name is generated, so the list keeps the end whole when it cuts it (the mock's GENERATED_KINDS).
+// none. Its name is generated, so the list keeps the end whole when it cuts it (the mock's GENERATED_KINDS).
 
 const identity = { group: 'discovery.k8s.io', version: 'v1', resource: 'endpointslices' } as const;
 
@@ -22,7 +24,7 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
   nouns: { one: 'EndpointSlice', other: 'EndpointSlices' },
   page: 'endpointslices',
   tile: { icon: 'split', tone: 'blue' },
-  model: { row: endpointSliceRow, rows: endpointSliceRows, searchText: endpointSliceSearchText },
+  model: { row: endpointSliceRow, rows: endpointSliceRows, searchText: endpointSliceSearchText, record: endpointSliceRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('addressType', 'Address type', 'flex', 72, 'left', 'text'),
@@ -33,7 +35,22 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: (row) => row.nameTail },
-    quickFilters: [],
+    filters: resourceFilters(endpointSliceRecord, [
+      {
+        id: 'address-type',
+        label: 'Address type',
+        visual: { icon: 'split', tone: 'blue' },
+        description: 'Match the address type declared by the EndpointSlice.',
+        kind: 'choice',
+        options: [
+          { value: 'IPv4', label: 'IPv4' },
+          { value: 'IPv6', label: 'IPv6' },
+          { value: 'FQDN', label: 'FQDN' },
+        ],
+        paths: ['/addressType'],
+        read: ({ addressType }) => addressType,
+      },
+    ]),
   },
   fields: [
     {

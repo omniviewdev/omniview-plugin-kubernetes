@@ -12,11 +12,17 @@ export type NamespaceRow = KindRow & {
 
 // The Namespaces' rows: one per record object, computed once (`../rows.ts`). A Namespace lives in no namespace, so its row has none. The word is the mock's rule: Terminating once it is marked for deletion,
 // else the phase the status states; a Namespace that states none has no word, and none is made up for it.
-export const { row: namespaceRow, rows: namespaceRows, searchText: namespaceSearchText } = rowModel(
+export const {
+  row: namespaceRow,
+  rows: namespaceRows,
+  searchText: namespaceSearchText,
+  record: namespaceRecord,
+} = rowModel(
   (host): NamespaceRow => {
     const namespace = namespaceObject(host);
     const deleting = namespace.metadata?.deletionTimestamp !== undefined;
     return { ...identityOf(host, namespace, false), status: statusOf(deleting ? 'Terminating' : namespace.status?.phase) };
   },
   (row) => [row.name, row.status?.word],
+  true,
 );

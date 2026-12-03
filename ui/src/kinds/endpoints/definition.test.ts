@@ -7,7 +7,7 @@ import { endpointsObject } from './object';
 import { endpointsRow, endpointsSearchText, type EndpointsRow } from './row';
 
 // The Endpoints definition, as the mock's `PRINTER.Endpoints` has it (MOCK k8s-resource-definitions.js:780-783; ch17 K60.3): after the name, Endpoints and Age. The wide set (Ready, Not ready) and the Columns
-// chooser's (Namespace, Ports) wait for the list page to have them. An Endpoints object has no state word, and the mock has no quick filters for it.
+// chooser's (Namespace, Ports) wait for the list page to have them. An Endpoints object has no state word.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -69,9 +69,8 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(endpointsDefinition.list.identity.tail(one)).toBe(0);
-    expect(endpointsDefinition.list.quickFilters).toEqual([]);
     expect(endpointsDefinition.detail).toBeUndefined();
   });
 });

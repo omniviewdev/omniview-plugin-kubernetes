@@ -28,6 +28,32 @@ const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/
 
 const field = (id: string) => endpointsDefinition.fields.find((candidate) => candidate.id === id)!;
 
+it('matches ready addresses without counting not-ready addresses or relying on ports', () => {
+  const ready = endpointsDefinition.list.filters.fields.find(({ id }) => id === 'ready-addresses');
+  if (ready?.kind !== 'choice') throw new Error('Expected Ready addresses choices');
+  expect(ready.options.map(({ value }) => value)).toEqual(['yes', 'no']);
+
+  const capture = golden.captures[0]!;
+  const records = ['kube-dns', 'flaky', 'headless'].map((name) => hostRecord(
+    capture.rows.find(({ object }) => object.metadata.name === name)!.object, undefined, endpointsDefinition.type,
+  ));
+  const rows = endpointsDefinition.model.rows(records);
+  expect(rows.filter((row) => ready.read(row) === 'yes').map(({ name }) => name)).toEqual(['kube-dns']);
+  expect(rows.filter((row) => ready.read(row) === 'no').map(({ name }) => name)).toEqual(['flaky', 'headless']);
+
+  const dns = records[0]!;
+  for (const [path, expected] of [
+    ['/subsets/0/addresses/0/ip', null],
+    ['/subsets/0/ports', 'yes'],
+  ] as const) {
+    const limited = endpointsRow({
+      ...dns,
+      record: { ...dns.record, coverage: { kind: 'partial', paths: [path] } },
+    });
+    expect(ready.read(limited), path).toBe(expected);
+  }
+});
+
 /** What kubectl printed of a list it cuts at three: the entries it shows, and how many there are in all (`a,b,c + 5 more...` is eight). */
 function printedList(printed: string): { readonly shown: readonly string[]; readonly total: number } {
   const [list = '', more] = printed.split(' + ');

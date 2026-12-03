@@ -6,7 +6,7 @@ import { serviceAccountDefinition } from './definition';
 import { serviceAccountRow, serviceAccountSearchText, type ServiceAccountRow } from './row';
 
 // The ServiceAccount definition, as the mock's `PRINTER.ServiceAccount` has it (MOCK k8s-resource-definitions.js:845; ch17 K60.1 and K60.3): kubectl prints a name and an age only, so the list gets the
-// next most useful column, Secrets (the mock's `secretCount`, which reads zero for an object without `secrets`), after the name, and Age. The mock has no quick filters for it.
+// next most useful column, Secrets (the mock's `secretCount`, which reads zero for an object without `secrets`), after the name, and Age.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -67,14 +67,55 @@ describe('the definition', () => {
     );
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(serviceAccountDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
     expect(serviceAccountDefinition.detail).toBeUndefined();
     expect(serviceAccountDefinition.list.identity.tail(account({}))).toBe(0);
   });
 
   it('sorts by name first', () => {
     expect(serviceAccountDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
+  });
+});
+
+describe('ServiceAccount filters', () => {
+  const { fields } = serviceAccountDefinition.list.filters;
+  const automount = fields.find(({ id }) => id === 'automount-token');
+  if (automount?.kind !== 'choice') throw new Error('Expected Automount token choices');
+
+  it('matches explicit token policies without defaulting an unset policy to disabled', () => {
+    expect(automount.read(account({ automountServiceAccountToken: true }))).toBe('enabled');
+    expect(automount.read(account({ automountServiceAccountToken: false }))).toBe('disabled');
+    expect(automount.read(account({ automountServiceAccountToken: 'false' }))).toBeNull();
+    expect(automount.read(account({ secrets: [{ name: 'builder-token' }] }))).toBeUndefined();
+  });
+
+  it('withholds an uncovered token policy without depending on secret references', () => {
+    const host = hostRecord({
+      automountServiceAccountToken: false,
+      secrets: [{ name: 'builder-token' }],
+      imagePullSecrets: [{ name: 'registry-credentials' }],
+    }, 'row:1', serviceAccountDefinition.type);
+    const partial = (paths: string[]) => serviceAccountRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths } },
+    });
+    expect(automount.read(partial(['/automountServiceAccountToken']))).toBeNull();
+    expect(automount.read(partial(['/secrets/0/name', '/imagePullSecrets/0/name']))).toBe('disabled');
+  });
+
+  it('matches exact labels and exposes annotation keys only for presence', () => {
+    const labels = fields.find(({ id }) => id === 'labels');
+    const annotations = fields.find(({ id }) => id === 'annotations');
+    if (labels?.kind !== 'keyed' || annotations?.kind !== 'keyed') throw new Error('Expected metadata filters');
+    const target = row({
+      metadata: {
+        labels: { 'example.com/team': 'Ops', canary: '' },
+        annotations: { 'example.com/token-owner': 'builder-token' },
+      },
+    });
+    expect(labels.read(target, 'example.com/team')).toBe('Ops');
+    expect(labels.read(target, 'canary')).toBe('');
+    expect(annotations.read(target, 'example.com/token-owner')).toBe(true);
   });
 });
 

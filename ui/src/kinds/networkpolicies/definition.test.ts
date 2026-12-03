@@ -7,7 +7,7 @@ import { networkPolicyObject } from './object';
 import { networkPolicyRow, networkPolicySearchText, type NetworkPolicyRow } from './row';
 
 // The NetworkPolicy definition, as the mock's `PRINTER.NetworkPolicy` has it (MOCK k8s-resource-definitions.js:797; ch17 K60.3): after the name, the Pod selector and Age. The Columns chooser's set (Namespace,
-// Policy types, Ingress rules, Egress rules) waits for the list page to have it. A NetworkPolicy has no state of its own, and the mock has no quick filters for it.
+// Policy types, Ingress rules, Egress rules) waits for the list page to have it. A NetworkPolicy has no state of its own.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -78,9 +78,8 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(networkPolicyDefinition.list.identity.tail(web)).toBe(0);
-    expect(networkPolicyDefinition.list.quickFilters).toEqual([]);
     expect(networkPolicyDefinition.detail).toBeUndefined();
   });
 });

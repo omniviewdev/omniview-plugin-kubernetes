@@ -18,11 +18,17 @@ const entriesOf = (subsets: readonly EndpointsSubset[]): readonly string[] =>
     ports.length === 0 ? addresses : ports.flatMap((port) => addresses.map((ip) => (port === undefined ? ip : `${ip.includes(':') ? `[${ip}]` : ip}:${port}`))));
 
 // The Endpoints' rows: one per record object, computed once (`../rows.ts`). An object with no subset, or whose subsets hold no ready address, names no address: the list shows a dash.
-export const { row: endpointsRow, rows: endpointsRows, searchText: endpointsSearchText } = rowModel(
+export const {
+  row: endpointsRow,
+  rows: endpointsRows,
+  searchText: endpointsSearchText,
+  record: endpointsRecord,
+} = rowModel(
   (host): EndpointsRow => {
     const endpoints = endpointsObject(host);
     const entries = endpoints.subsets === undefined ? [] : entriesOf(endpoints.subsets);
     return { ...identityOf(host, endpoints, false), endpoints: entries.length === 0 ? undefined : entries };
   },
   (row) => [row.name, row.namespace, ...(row.endpoints ?? [])],
+  true,
 );

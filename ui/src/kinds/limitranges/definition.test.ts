@@ -6,8 +6,7 @@ import { limitRangeDefinition } from './definition';
 import { limitRangeRow, limitRangeSearchText, type LimitRangeRow } from './row';
 
 // The LimitRange definition, as the mock's `PRINTER.LimitRange` has it (MOCK k8s-resource-definitions.js:807; ch17 K60.1 and K60.3): after the name, Items (the mock's `limitsCount`: the entries of `spec.limits`),
-// Types (its `scopes`: the type of each entry) and Age. kubectl prints only a name and the time the object was made, so the mock names the first two itself. The mock has no quick filters for the kind, and no
-// other column: what a Container may use is in its detail.
+// Types (its `scopes`: the type of each entry) and Age. kubectl prints only a name and the time the object was made, so the mock names the first two itself.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -70,10 +69,41 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
-    expect(limitRangeDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(limitRangeDefinition.detail).toBeUndefined();
     expect(limitRangeDefinition.list.identity.tail(three)).toBe(0);
+  });
+});
+
+describe('filters', () => {
+  const fields = limitRangeDefinition.list.filters.fields;
+  const container = fields.find(({ id }) => id === 'container-limits');
+  const pod = fields.find(({ id }) => id === 'pod-limits');
+  const pvc = fields.find(({ id }) => id === 'pvc-limits');
+  if (container?.kind !== 'choice' || pod?.kind !== 'choice' || pvc?.kind !== 'choice') {
+    throw new Error('Expected exact limit type filters');
+  }
+
+  it('matches each exact type independently, including on a row with multiple types', () => {
+    const mixed = limitRange({ limits: [entry('Container'), entry('Pod'), entry('persistentvolumeclaim')] });
+
+    expect(container.read(mixed)).toBe('present');
+    expect(pod.read(mixed)).toBe('present');
+    expect(pvc.read(mixed)).toBe('absent');
+    expect(pvc.read(three)).toBe('present');
+    expect(container.read(limitRange({ limits: [] }))).toBe('absent');
+    expect(container.read(limitRange({}))).toBeUndefined();
+  });
+
+  it('withholds type matching if an item type is omitted, not if an item maximum is omitted', () => {
+    const host = hostRecord({
+      spec: { limits: [entry('Container'), entry('Pod')] },
+    }, 'row:limit-types', limitRangeDefinition.type);
+    const withOmissions = (paths: readonly string[]) =>
+      limitRangeRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+
+    expect(pod.read(withOmissions(['/spec/limits/1/type']))).toBeNull();
+    expect(pod.read(withOmissions(['/spec/limits/1/max']))).toBe('present');
   });
 });
 

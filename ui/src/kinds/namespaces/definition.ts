@@ -1,13 +1,48 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, statusCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import { namespaceCommands, namespaceOverview } from './detail';
-import { namespaceRow, namespaceRows, namespaceSearchText, type NamespaceRow } from './row';
+import {
+  namespaceRecord,
+  namespaceRow,
+  namespaceRows,
+  namespaceSearchText,
+  type NamespaceRow,
+} from './row';
 
 // The Namespace definition, as the mock's `PRINTER.Namespace` has it (MOCK k8s-resource-definitions.js:803-806; ch17 K60.3): after the name, Status and Age. The wide set (Labels) and the Columns chooser's
 // (Finalizers, Marked for deletion) wait for the list page to have them. Namespace reads are cluster-scoped.
 
 const identity = { group: '', version: 'v1', resource: 'namespaces' } as const;
+
+const filters = resourceFilters(
+  namespaceRecord,
+  [
+    {
+      id: 'state',
+      label: 'State',
+      visual: { icon: 'activity', tone: 'purple' },
+      description: 'Match the displayed namespace state, including namespaces marked for deletion.',
+      kind: 'choice',
+      options: [
+        { value: 'active', label: 'Active', visual: { role: 'healthy' } },
+        { value: 'terminating', label: 'Terminating', visual: { role: 'progress' } },
+      ],
+      paths: ['/metadata/deletionTimestamp', '/status/phase'],
+      read: ({ status }) => {
+        if (status?.word === 'Active') return 'active';
+        return status?.word === 'Terminating' ? 'terminating' : undefined;
+      },
+    },
+  ],
+  {
+    legacy: {
+      active: { field: 'state', value: 'active' },
+      terminating: { field: 'state', value: 'terminating' },
+    },
+  },
+);
 
 export const namespaceDefinition: KindDefinition<NamespaceRow> = {
   identity,
@@ -17,7 +52,12 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
   nouns: { one: 'Namespace', other: 'Namespaces' },
   page: 'namespaces',
   tile: { icon: 'folder-tree', tone: 'blue' },
-  model: { row: namespaceRow, rows: namespaceRows, searchText: namespaceSearchText },
+  model: {
+    row: namespaceRow,
+    rows: namespaceRows,
+    searchText: namespaceSearchText,
+    record: namespaceRecord,
+  },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 121 px holds the longest state word of a Namespace, `Terminating`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -27,21 +67,7 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`).
-    quickFilters: [
-      {
-        id: 'active',
-        label: 'Active',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Active',
-      },
-      {
-        id: 'terminating',
-        label: 'Terminating',
-        tone: 'warning',
-        test: (row) => row.status?.word === 'Terminating',
-      },
-    ],
+    filters,
   },
   fields: [
     {

@@ -5,7 +5,7 @@ import type { ListFilterSource } from '../contract/page';
 import type { ResourceDeleteTargetV1 } from '../contract/v1';
 import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKey, type NamespaceScope } from '../sidebar/scope';
 
-import type { KindRow, KindSort, ListKindDefinition } from './definition';
+import type { KindRow, KindSort, KindDefinition } from './definition';
 import { resourceDeleteTarget } from './delete';
 import { sortRows } from './sort';
 import { kindReadFailure, readKindState, type KindFailure, type KindState } from './state';
@@ -145,7 +145,7 @@ export async function settled(operation: () => Promise<unknown>): Promise<void> 
  * namespaces chosen on their own instead, for that choice in that connection: one source more, opened after the refusal and not before, and a refusal of those is final for the choice (`narrowPlan`). `read` says which of these the page read.
  */
 export function useKindRows<TRow extends KindRow>(
-  kind: ListKindDefinition<TRow>,
+  kind: KindDefinition<TRow>,
   { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES, filterList = false, allowDelete = false }: UseKindRowsOptions,
 ): KindReadView<TRow> {
   const reading = connectionID !== undefined;

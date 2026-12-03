@@ -174,6 +174,7 @@ describe('the list rules', () => {
     expect(state.read(limited(['/metadata/deletionTimestamp']))).toBeNull();
     expect(state.read(limited(['/spec/initContainers/0/restartPolicy']))).toBeNull();
     expect(state.read(limited(['/status/containerStatuses/0/state/waiting/reason']))).toBeNull();
+    expect(state.read(limited(['/status/containerStatuses/0/state/running/startedAt']))).toBeNull();
     expect(state.read(limited(['/status/conditions/0']))).toBeNull();
     expect(state.read(limited(['/status/podIP', '/status/containerStatuses/0/restartCount']))).toBe('running');
     expect(state.read(limited(['']))).toBeNull();
@@ -227,6 +228,7 @@ describe('metadata filters', () => {
     keys === null ? null : { names: Array.from(keys.names).sort(), complete: keys.complete };
 
   it('recommends State, Node, Labels and Annotations in that order', () => {
+    expect(filters.primary).toBe('state');
     expect(filters.pinned).toEqual(['state', 'node', 'labels', 'annotations']);
   });
 

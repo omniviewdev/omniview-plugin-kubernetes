@@ -1,8 +1,10 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, statusCell, textCell } from '../display';
 import { bytesText } from '../fields';
+import { resourceFilters } from '../resourceFilters';
 
 import {
+  persistentVolumeRecord,
   persistentVolumeRow,
   persistentVolumeRows,
   persistentVolumeSearchText,
@@ -13,6 +15,58 @@ import {
 // wide set (Access modes, Reclaim policy, Reason) and the Columns chooser's wait for the list page to have them. PersistentVolume reads are cluster-scoped.
 
 const identity = { group: '', version: 'v1', resource: 'persistentvolumes' } as const;
+
+const filters = resourceFilters(
+  persistentVolumeRecord,
+  [
+    {
+      id: 'state',
+      label: 'State',
+      visual: { icon: 'activity', tone: 'purple' },
+      description: 'Match the displayed volume state.',
+      kind: 'choice',
+      options: [
+        { value: 'available', label: 'Available', visual: { role: 'healthy' } },
+        { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },
+        { value: 'released', label: 'Released', visual: { role: 'attention' } },
+        { value: 'failed', label: 'Failed', visual: { role: 'error' } },
+      ],
+      paths: ['/metadata/deletionTimestamp', '/status/phase'],
+      read: ({ status }) => {
+        switch (status?.word) {
+          case 'Available':
+            return 'available';
+          case 'Bound':
+            return 'bound';
+          case 'Released':
+            return 'released';
+          case 'Failed':
+            return 'failed';
+          default:
+            return undefined;
+        }
+      },
+    },
+    {
+      id: 'storageClass',
+      label: 'Storage class',
+      visual: { icon: 'archive', tone: 'blue' },
+      description: 'Match the exact storage class name of the volume.',
+      kind: 'string',
+      suggest: 'observed',
+      paths: ['/spec/storageClassName'],
+      read: ({ storageClass }) => storageClass,
+    },
+  ],
+  {
+    legacy: {
+      available: { field: 'state', value: 'available' },
+      bound: { field: 'state', value: 'bound' },
+      released: { field: 'state', value: 'released' },
+      failed: { field: 'state', value: 'failed' },
+    },
+  },
+);
 
 export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
   identity,
@@ -26,6 +80,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     row: persistentVolumeRow,
     rows: persistentVolumeRows,
     searchText: persistentVolumeSearchText,
+    record: persistentVolumeRecord,
   },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
@@ -39,28 +94,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): a Pending or a Terminating volume is in All and in no chip.
-    quickFilters: [
-      {
-        id: 'available',
-        label: 'Available',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Available',
-      },
-      { id: 'bound', label: 'Bound', tone: 'success', test: (row) => row.status?.word === 'Bound' },
-      {
-        id: 'released',
-        label: 'Released',
-        tone: 'warning',
-        test: (row) => row.status?.word === 'Released',
-      },
-      {
-        id: 'failed',
-        label: 'Failed',
-        tone: 'error',
-        test: (row) => row.status?.word === 'Failed',
-      },
-    ],
+    filters,
   },
   fields: [
     {

@@ -6,7 +6,7 @@ import { storageClassDefinition } from './definition';
 import { storageClassRow, storageClassSearchText, type StorageClassRow } from './row';
 
 // The StorageClass definition, as the mock's `PRINTER.StorageClass` has it (MOCK k8s-resource-definitions.js:834-837; ch17 K60.3): after the name, Provisioner, Reclaim policy, Binding mode, Expansion and
-// Age. The Columns chooser's (Default, Mount options) wait for the list page to have them. A StorageClass lives in no namespace and has no state, so it shows none, and the mock has no quick filters for it.
+// Age. The Columns chooser's (Default, Mount options) wait for the list page to have them. A StorageClass lives in no namespace and has no state.
 // Its fields are at the top of the object (it has no spec or status).
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
@@ -80,11 +80,66 @@ describe('the definition', () => {
     );
   });
 
-  it('keeps no name tail and has no quick filters or detail page', () => {
+  it('keeps no name tail and has no detail page', () => {
     expect(storageClassDefinition.list.identity.tail(full)).toBe(0);
-    expect(storageClassDefinition.list.quickFilters).toEqual([]);
     expect(storageClassDefinition.detail).toBeUndefined();
     expect(storageClassDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
+  });
+});
+
+describe('the filter catalog', () => {
+  const { filters } = storageClassDefinition.list;
+  const provisioner = filters.fields.find(({ id }) => id === 'provisioner');
+  const reclaim = filters.fields.find(({ id }) => id === 'reclaimPolicy');
+  const binding = filters.fields.find(({ id }) => id === 'binding');
+  const expansion = filters.fields.find(({ id }) => id === 'expansion');
+  if (
+    provisioner?.kind !== 'string' ||
+    reclaim?.kind !== 'choice' ||
+    binding?.kind !== 'choice' ||
+    expansion?.kind !== 'choice'
+  ) {
+    throw new Error('Expected StorageClass provisioner, policy, binding and expansion filters');
+  }
+
+  it('matches the exact provisioner name and Kubernetes policy values', () => {
+    expect(provisioner.read(full)).toBe('example.com/fast');
+    expect(provisioner.read(storageClass({ provisioner: '' }))).toBeUndefined();
+    expect(reclaim.read(full)).toBe('Retain');
+    expect(binding.read(full)).toBe('WaitForFirstConsumer');
+  });
+
+  it('matches expansion using explicit choices, including No when the API omits the flag', () => {
+    expect(expansion.options).toMatchObject([
+      { value: 'true', label: 'Yes' },
+      { value: 'false', label: 'No' },
+    ]);
+    expect(expansion.read(full)).toBe('true');
+    expect(expansion.read(storageClass({ allowVolumeExpansion: false }))).toBe('false');
+    expect(expansion.read(storageClass({}))).toBe('false');
+    expect(expansion.read(storageClass({ allowVolumeExpansion: 'yes' }))).toBeUndefined();
+  });
+
+  it('does not match withheld settings or default withheld expansion to No', () => {
+    const host = hostRecord(
+      {
+        metadata: { name: 'manual' },
+        provisioner: 'kubernetes.io/no-provisioner',
+        reclaimPolicy: 'Delete',
+        volumeBindingMode: 'WaitForFirstConsumer',
+      },
+      undefined,
+      storageClassDefinition.type,
+    );
+    const partial = (paths: string[]) =>
+      storageClassRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+
+    const hiddenSettings = partial(['/volumeBindingMode', '/allowVolumeExpansion']);
+    expect(binding.read(hiddenSettings)).toBeNull();
+    expect(expansion.read(hiddenSettings)).toBeNull();
+    expect(provisioner.read(hiddenSettings)).toBe('kubernetes.io/no-provisioner');
+    expect(reclaim.read(hiddenSettings)).toBe('Delete');
+    expect(expansion.read(partial(['/parameters/type']))).toBe('false');
   });
 });
 

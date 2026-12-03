@@ -2,14 +2,14 @@ import { useEffect } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
 import type { ListSource } from '../contract/page';
-import type { ContextV1, FrameV1, ListFilterPageViewV1, ListPageViewV1 } from '../contract/v1';
+import type { ContextV1, FrameV1, ListFilterPageViewV1 } from '../contract/v1';
 import { sidebarCount } from '../sidebar/count';
 import { openKey, publishOpenCount } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
-import type { KindDefinition, KindRow, ListKindDefinition } from './definition';
-import { kindFilterListSource, kindListSource } from './source';
+import type { KindDefinition, KindRow } from './definition';
+import { kindFilterListSource } from './source';
 import { useKindRows } from './useKindRows';
 
 // A kind's list page's one data hook (the contribution contract's `usePage`): which connection it reads, the objects of the kind and the state they are in, and how the
@@ -23,7 +23,7 @@ const WAITING: ListSource<never> = { state: { kind: 'loading' }, rows: [], compl
 /** The plugin has no connection (or is not installed): there is nothing to read, and nothing to retry. */
 const NO_CONNECTIONS: ListSource<never> = { ...WAITING, state: { kind: 'failed', message: NO_CONNECTIONS_TEXT } };
 /** The row facts hook of a kind that publishes none: the same function for every page that has no `list.useRowFacts`, so the hooks a page runs never change. */
-const noRowFacts: NonNullable<ListKindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
+const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
 
 /**
  * How the page sits in the frame: the tab, the status bar's path and the scope lane, as plain data. The lane is declared from the first render (`connectionFace`): the
@@ -51,28 +51,27 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 // count of those and of no others; a kind that lives in no namespace reads the same in any choice. The page takes it back when it goes.
 //
 // The namespaces are what the person chose (`ContextV1.scope`, the same in every tab of the connection): none, for a host that predates the choice, is every namespace.
-function useKindRead<TRow extends KindRow>(
-  kind: ListKindDefinition<TRow>,
+export function useKindPage<TRow extends KindRow>(
+  kind: KindDefinition<TRow>,
   { plugin, route, scope: selection, deleteResources }: ContextV1,
-) {
+): ListFilterPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;
   const allowDelete = deleteResources !== undefined && route.page === kind.page && connection.unambiguous;
-  const filtered = kind.list.filters !== undefined;
   const view = useKindRows(kind, {
     pluginID: plugin,
     connectionID: chosen?.id,
     scope: narrowed,
     ...(allowDelete ? { allowDelete } : {}),
-    ...(filtered ? { filterList: true } : {}),
+    filterList: true,
   });
   const { state, connect } = view;
   const useRowFacts = kind.list.useRowFacts ?? noRowFacts;
   const { access, received, enumeration } = view.filtering;
   const authorized = access === 'readable' && received !== 'none';
-  useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' && (!filtered || authorized) });
+  useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' && authorized });
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -80,10 +79,9 @@ function useKindRead<TRow extends KindRow>(
   }, [state.kind, connect]);
 
   const connectionId = chosen?.id;
-  const readable = filtered ? authorized : view.state.kind !== 'denied' && view.failure?.kind !== 'denied';
-  const exhaustive = filtered ? enumeration === 'exhausted' : view.complete;
-  const countKind = !readable ? undefined : exhaustive ? 'exact' : view.firstCount?.kind;
-  const countValue = !readable ? undefined : exhaustive ? String(view.rows.length) : view.firstCount?.value;
+  const exhaustive = enumeration === 'exhausted';
+  const countKind = !authorized ? undefined : exhaustive ? 'exact' : view.firstCount?.kind;
+  const countValue = !authorized ? undefined : exhaustive ? String(view.rows.length) : view.firstCount?.value;
   const listed = connectionId === undefined ? undefined : openKey(plugin, connectionId, kind.type, kind.namespaced ? scope : ALL_NAMESPACES);
   useEffect(() => {
     if (listed === undefined) {
@@ -94,16 +92,7 @@ function useKindRead<TRow extends KindRow>(
   }, [listed, countKind, countValue]);
 
   const frame = kindFrame(kind, connection, scope);
-  return { frame, view, inactive: chosen === undefined ? pending ? WAITING : NO_CONNECTIONS : undefined };
-}
-
-export function useKindPage<TRow extends KindRow>(kind: ListKindDefinition<TRow>, context: ContextV1): ListPageViewV1<TRow> {
-  const { frame, view, inactive } = useKindRead(kind, context);
-  return { frame, source: inactive ?? kindListSource(view, kind.nouns.other), deleteTarget: view.deleteTarget };
-}
-
-export function useFilterKindPage<TRow extends KindRow>(kind: ListKindDefinition<TRow>, context: ContextV1): ListFilterPageViewV1<TRow> {
-  const { frame, view, inactive } = useKindRead(kind, context);
+  const inactive = chosen === undefined ? pending ? WAITING : NO_CONNECTIONS : undefined;
   return {
     frame,
     source: inactive === undefined

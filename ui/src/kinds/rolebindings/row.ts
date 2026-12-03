@@ -14,10 +14,16 @@ export type RoleBindingRow = KindRow & {
 
 // The RoleBindings' rows: one per record object, computed once (`../rows.ts`). A binding without subjects has `"subjects": null`: it holds none. A body that is not an object says nothing of its role and
 // subjects: the list shows dashes, and nothing is made up for it.
-export const { row: roleBindingRow, rows: roleBindingRows, searchText: roleBindingSearchText } = rowModel(
+export const {
+  row: roleBindingRow,
+  rows: roleBindingRows,
+  searchText: roleBindingSearchText,
+  record: roleBindingRecord,
+} = rowModel(
   (host): RoleBindingRow => {
     const binding = roleBindingObject(host);
     return { ...identityOf(host, binding, false), role: binding.role, subjects: binding.subjects };
   },
   (row) => [row.name, row.namespace, row.role === undefined ? undefined : `${row.role.kind}/${row.role.name}`, ...(row.subjects ?? [])],
+  true,
 );

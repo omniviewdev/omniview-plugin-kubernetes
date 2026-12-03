@@ -19,7 +19,7 @@ export type CronJobRow = KindRow & {
 
 // The CronJobs' rows: one per record object, computed once (`../rows.ts`). A CronJob with no spec says nothing of its schedule or its state, and one with no status nothing of its Jobs: the list
 // shows dashes, and no word is made up. A status with no `active` holds no Job, as the API omits an empty list and kubectl prints 0.
-export const { row: cronJobRow, rows: cronJobRows, searchText: cronJobSearchText } = rowModel(
+export const { row: cronJobRow, rows: cronJobRows, searchText: cronJobSearchText, record: cronJobRecord } = rowModel(
   (host): CronJobRow => {
     const cronJob = cronJobObject(host);
     const identity = identityOf(host, cronJob, false);
@@ -33,4 +33,5 @@ export const { row: cronJobRow, rows: cronJobRows, searchText: cronJobSearchText
     };
   },
   (row) => [row.name, row.namespace, row.schedule, row.status?.word, row.active?.toString()],
+  true,
 );

@@ -6,7 +6,7 @@ import type { ContextV1 } from '../contract/v1';
 import { getOpenCounts, openKey, resetOpenCounts } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
-import type { KindDefinition, KindRow, ListKindDefinition } from './definition';
+import type { KindDefinition, KindRow } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import { listDefinition, listPage } from './list';
 import { nodeDefinition } from './nodes/definition';
@@ -461,6 +461,7 @@ describe('the same page for another kind: the definition is the only thing that 
     know('kind-a', 'kind-b');
     mountDeployments('kind-b');
     expect(usePods).toHaveBeenCalledWith(deploymentDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-b',
     });
@@ -479,18 +480,15 @@ describe('the same page for another kind: the definition is the only thing that 
     });
   });
 
-  it('is a list page with its own words, quick filters and default columns', () => {
+  it('contributes its own state choices, legacy presets and default columns', () => {
     const { definition } = deploymentsPage;
-    expect(deploymentsPage.kind).toBe('list');
+    expect(deploymentsPage.kind).toBe('filter-list');
     expect(definition.title).toBe('Deployments');
     expect(definition.nouns).toEqual({ one: 'Deployment', other: 'Deployments' });
-    expect(definition.quickFilters.label).toBe('Deployment state');
-    expect(definition.quickFilters.filters.map((filter) => filter.label)).toEqual([
-      'Available',
-      'Progressing',
-      'Partially ready',
-      'Unavailable',
-    ]);
+    const state = definition.filters.fields.find((field) => field.id === 'state');
+    expect(state?.kind === 'choice' && state.options.map(({ label }) => label)).toEqual(expect.arrayContaining([
+      'Available', 'Progressing', 'Partially ready', 'Unavailable',
+    ]));
     expect(definition.columns.map((column) => column.header)).toEqual([
       'Name',
       'Namespace',
@@ -508,9 +506,7 @@ describe('the same page for another kind: the definition is the only thing that 
   });
 });
 
-// A kind whose mock definition has no state field has no strip of quick filters, and a kind that lives in no namespace is read through the same chain: the page asks the data layer for the
-// kind and the connection, and no namespace comes into it.
-describe('a kind with no quick filters, and a kind of the cluster', () => {
+describe('resource filters on a cluster kind and a formerly unfiltered workload', () => {
   const nodesPage = listPage(nodeDefinition, detailTarget);
   const mountNodes = () =>
     renderHook((props: ContextV1) => nodesPage.usePage(props), {
@@ -520,26 +516,29 @@ describe('a kind with no quick filters, and a kind of the cluster', () => {
       } as ContextV1,
     });
 
-  it('hands the host no strip for a kind that has none: a strip with only All would be a control that filters nothing', () => {
+  it('exposes exact labels and annotation presence on ReplicaSets', () => {
     const { definition } = listPage(replicaSetDefinition, detailTarget);
     expect(definition.title).toBe('ReplicaSets');
-    expect(definition).not.toHaveProperty('quickFilters');
+    expect(definition.filters.fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'labels', kind: 'keyed' }),
+      expect.objectContaining({ id: 'annotations', kind: 'keyed' }),
+    ]));
   });
 
-  it("hands the host the strip of a kind that has one, under the kind's name for its states", () => {
-    const { definition } = nodesPage;
-    expect(definition.quickFilters?.label).toBe('Node state');
-    expect(definition.quickFilters?.filters.map((filter) => filter.label)).toEqual([
-      'Ready',
-      'NotReady',
-      'Scheduling disabled',
-    ]);
+  it('preserves each existing Node state preset', () => {
+    const { filters } = nodesPage.definition;
+    const state = filters.fields.find((field) => field.id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Missing Node state choices');
+    for (const [id, label] of [['ready', 'Ready'], ['notready', 'NotReady'], ['cordoned', 'Scheduling disabled']] as const) {
+      expect(state.options.find((option) => option.value === filters.legacy?.[id]?.value)?.label).toBe(label);
+    }
   });
 
   it('reads a Node through the connection the route names, as it reads every kind: the kind and the connection, and no namespace', () => {
     know('kind-a');
     mountNodes();
     expect(usePods).toHaveBeenCalledWith(nodeDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-a',
     });
@@ -855,7 +854,7 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
       refresh: vi.fn(),
     } as never);
   /** The menu the list of `kind` makes for the row of an object of its own, once its page is mounted in the connection `kind-a`. */
-  function menuOfMountedList<TRow extends KindRow>(kind: ListKindDefinition<TRow>, apiVersion: string) {
+  function menuOfMountedList<TRow extends KindRow>(kind: KindDefinition<TRow>, apiVersion: string) {
     know('kind-a');
     serves();
     const made = hostRecord(
@@ -890,7 +889,7 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
   const named = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
   const contextIn = (scope: ContextV1['scope'], page = 'pods', connection = 'kind-a'): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection, params: {} }, scope });
-  const mountIn = (scope: ContextV1['scope'], kind: ListKindDefinition<KindRow> = podDefinition as ListKindDefinition<KindRow>) =>
+  const mountIn = (scope: ContextV1['scope'], kind: KindDefinition<KindRow> = podDefinition as KindDefinition<KindRow>) =>
     renderHook((props: ContextV1) => listPage(kind, detailTarget).usePage(props), { initialProps: contextIn(scope, kind.page) });
   const scopeRead = () => usePods.mock.calls.map(([, options]) => options.scope);
 
@@ -915,7 +914,7 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   it('reads the namespaces chosen for any kind, and leaves it to the data layer to give one to a kind that lives in a namespace and none to one that does not', () => {
     mountIn(chosen('a'), nodeDefinition as KindDefinition<KindRow>);
 
-    expect(usePods).toHaveBeenLastCalledWith(nodeDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: oneOf('a') });
+    expect(usePods).toHaveBeenLastCalledWith(nodeDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: oneOf('a'), filterList: true });
   });
 
   it('hands the data layer one scope for one choice: a host that hands a new array at every render does not make the page read another', () => {
@@ -945,7 +944,7 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   describe('the Namespaces face of every kind\'s page', () => {
     /** The kinds that live in no namespace, from what a cluster is: the page of one of them is not narrowed by a namespace. */
     const CLUSTER_PAGES = ['nodes', 'namespaces', 'ingressclasses', 'persistentvolumes', 'storageclasses', 'clusterroles', 'clusterrolebindings'];
-    const faceOf = (kind: ListKindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
+    const faceOf = (kind: KindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
 
     it('is tested over the 29 kinds the plugin lists, and the definitions say that 7 of them live in no namespace', () => {
       expect(KINDS).toHaveLength(29);
@@ -994,11 +993,11 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
     });
 
     it('says one namespace by its name, two joined by a comma, and more by how many', () => {
-      expect(faceOf(podDefinition as ListKindDefinition<KindRow>, chosen('dev'))?.text).toBe('dev');
+      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('dev'))?.text).toBe('dev');
       cleanup();
-      expect(faceOf(podDefinition as ListKindDefinition<KindRow>, chosen('dev', 'checkout'))?.text).toBe('checkout, dev');
+      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('dev', 'checkout'))?.text).toBe('checkout, dev');
       cleanup();
-      expect(faceOf(podDefinition as ListKindDefinition<KindRow>, chosen('a', 'b', 'c'))?.text).toBe('3 namespaces');
+      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('a', 'b', 'c'))?.text).toBe('3 namespaces');
     });
 
     it('says the choice from the first render, while the connections are on their way: the page never gains or loses the lane', () => {

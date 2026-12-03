@@ -109,28 +109,58 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the three words of a claim, each a word', () => {
-  const { quickFilters } = persistentVolumeClaimDefinition.list;
-  const matching = (target: PersistentVolumeClaimRow) =>
-    quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('the filter catalog', () => {
+  const { filters } = persistentVolumeClaimDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const storageClass = filters.fields.find(({ id }) => id === 'storageClass');
+  if (state?.kind !== 'choice' || storageClass?.kind !== 'string') {
+    throw new Error('Expected claim State and Storage class filters');
+  }
 
-  it("has them in the mock's order, words and tones", () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['bound', 'Bound', 'success'],
-      ['pending', 'Pending', 'warning'],
-      ['lost', 'Lost', 'error'],
+  it('preserves the state presets with their displayed glyphs', () => {
+    expect(filters.legacy).toEqual({
+      bound: { field: 'state', value: 'bound' },
+      pending: { field: 'state', value: 'pending' },
+      lost: { field: 'state', value: 'lost' },
+    });
+    expect(state.options).toMatchObject([
+      { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },
+      { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true } },
+      { value: 'lost', label: 'Lost', visual: { role: 'error' } },
     ]);
   });
 
-  it('files each word under its own filter', () => {
-    expect(matching(bound)).toEqual(['bound']);
-    expect(matching(pending)).toEqual(['pending']);
-    expect(matching(lost)).toEqual(['lost']);
+  it('matches the displayed claim state, not a phase superseded by deletion', () => {
+    expect(state.read(bound)).toBe('bound');
+    expect(state.read(pending)).toBe('pending');
+    expect(state.read(lost)).toBe('lost');
+    expect(state.read(terminating)).toBeUndefined();
+    expect(state.read(claim({}))).toBeUndefined();
   });
 
-  it('puts a Terminating claim, and one with no state, in no filter', () => {
-    expect(matching(terminating)).toEqual([]);
-    expect(matching(claim({}))).toEqual([]);
+  it('matches the stated class even before binding, and treats an explicit empty class as absent', () => {
+    expect(storageClass.read(bound)).toBe('standard');
+    expect(storageClass.read(pending)).toBe('fast');
+    expect(storageClass.read(lost)).toBeUndefined();
+    expect(storageClass.read(claim({ spec: { storageClassName: '' } }))).toBeUndefined();
+  });
+
+  it('does not infer claim state or class from withheld inputs', () => {
+    const host = hostRecord(
+      { metadata: { name: 'data', namespace: 'storage' }, status: { phase: 'Pending' } },
+      undefined,
+      persistentVolumeClaimDefinition.type,
+    );
+    const partial = (paths: string[]) =>
+      persistentVolumeClaimRow({
+        ...host,
+        record: { ...host.record, coverage: { kind: 'partial', paths } },
+      });
+
+    const hiddenClass = partial(['/spec/storageClassName']);
+    expect(storageClass.read(hiddenClass)).toBeNull();
+    expect(state.read(hiddenClass)).toBe('pending');
+    expect(state.read(partial(['/status/phase']))).toBeNull();
   });
 });
 

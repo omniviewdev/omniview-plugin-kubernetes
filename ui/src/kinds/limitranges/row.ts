@@ -13,7 +13,7 @@ export type LimitRangeRow = KindRow & {
 
 // The LimitRanges' rows: one per record object, computed once (`../rows.ts`). kubectl prints only a name and the time the object was made (its printer has no AGE: the mock calls the same time Age, K60.1), so
 // both fields are read from `spec.limits`. An object that has no spec, a spec with no `limits` and a body that is not an object say nothing of its items: the list shows dashes, and no zero is made up.
-export const { row: limitRangeRow, rows: limitRangeRows, searchText: limitRangeSearchText } = rowModel(
+export const { row: limitRangeRow, rows: limitRangeRows, searchText: limitRangeSearchText, record: limitRangeRecord } = rowModel(
   (host): LimitRangeRow => {
     const limitRange = limitRangeObject(host);
     const limits = limitRange.spec?.limits;
@@ -21,4 +21,5 @@ export const { row: limitRangeRow, rows: limitRangeRows, searchText: limitRangeS
     return { ...identityOf(host, limitRange, false), items: limits?.length, types: types.length === 0 ? undefined : types };
   },
   (row) => [row.name, row.namespace, row.items?.toString(), ...(row.types ?? [])],
+  true,
 );

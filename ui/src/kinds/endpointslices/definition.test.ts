@@ -7,8 +7,8 @@ import { endpointSliceObject } from './object';
 import { endpointSliceRow, endpointSliceSearchText, type EndpointSliceRow } from './row';
 
 // The EndpointSlice definition, as the mock's `PRINTER.EndpointSlice` has it (MOCK k8s-resource-definitions.js:784-787; ch17 K60.3): after the name, Address type, Ports, Endpoints and Age. The wide set (Service)
-// and the Columns chooser's (Namespace, Ready, Endpoint count) wait for the list page to have them. An EndpointSlice has no state word (the mock's list does not read readiness), and the mock has no quick
-// filters for it. Its name is generated (`kube-dns-jn2hf`): the list keeps the end whole when it cuts the name.
+// and the Columns chooser's (Namespace, Ready, Endpoint count) wait for the list page to have them. An EndpointSlice has no state word (the mock's list does not read readiness).
+// Its name is generated (`kube-dns-jn2hf`): the list keeps the end whole when it cuts the name.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -79,8 +79,7 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters or detail page', () => {
-    expect(endpointSliceDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page', () => {
     expect(endpointSliceDefinition.detail).toBeUndefined();
   });
 

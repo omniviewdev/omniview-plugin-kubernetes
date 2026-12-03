@@ -1,3 +1,5 @@
+import type { Value } from '@omniviewdev/runtime/ui/v1';
+
 import type { Cell } from '../definition';
 import { none } from '../display';
 import { isObject, objects, text } from '../object';
@@ -46,4 +48,93 @@ export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRo
 
   const whole = `${role.kind}/${role.name}`;
   return role.kind === implied ? { kind: 'text', text: role.name, tip: whole } : { kind: 'text', text: whole };
+}
+
+type TaggedMap = Extract<Value, { kind: 'map' }>;
+type TaggedList = Extract<Value, { kind: 'list' }>;
+
+function roleRefText(ref: Value | undefined, member: 'kind' | 'name'): string | undefined | null {
+  if (ref === undefined || ref.kind === 'null') return undefined;
+  if (ref.kind !== 'map') return null;
+  const value = ref.value[member];
+  if (value === undefined || value.kind === 'null') return undefined;
+  return value.kind === 'string' ? value.value || undefined : null;
+}
+
+const SUBJECT_FLAGS = { User: 1, Group: 2, ServiceAccount: 4 } as const;
+const UNKNOWN_SUBJECT = 8;
+const subjectMasks = new WeakMap<TaggedList, number>();
+
+// All three facets need only subject kinds. Read their shared input once, after the coverage fence.
+function subjectMask(subjects: TaggedList): number {
+  const cached = subjectMasks.get(subjects);
+  if (cached !== undefined) return cached;
+
+  let mask = 0;
+  for (const subject of subjects.value) {
+    const kind = subject.kind === 'map' ? subject.value.kind : undefined;
+    mask |= kind?.kind === 'string' && Object.hasOwn(SUBJECT_FLAGS, kind.value)
+      ? SUBJECT_FLAGS[kind.value as keyof typeof SUBJECT_FLAGS]
+      : UNKNOWN_SUBJECT;
+  }
+  subjectMasks.set(subjects, mask);
+  return mask;
+}
+
+const subjectFilters = ([
+  { id: 'user-subjects', label: 'User subjects', member: 'User', visual: { icon: 'circle', tone: 'blue' } },
+  { id: 'group-subjects', label: 'Group subjects', member: 'Group', visual: { icon: 'layers', tone: 'teal' } },
+  { id: 'service-account-subjects', label: 'ServiceAccount subjects', member: 'ServiceAccount', visual: { icon: 'key-round', tone: 'orange' } },
+] as const).map(({ member, ...field }) => ({
+  ...field,
+  description: `Match whether this binding includes a ${member} subject.`,
+  kind: 'choice' as const,
+  options: [
+    { value: 'present', label: 'Present' },
+    { value: 'absent', label: 'Absent' },
+  ],
+  paths: ['/subjects/*/kind'],
+  read(_row: unknown, { value: { subjects } }: TaggedMap) {
+    if (subjects === undefined || subjects.kind === 'null') return 'absent';
+    if (subjects.kind !== 'list') return null;
+    const mask = subjectMask(subjects);
+    if ((mask & SUBJECT_FLAGS[member]) !== 0) return 'present';
+    return (mask & UNKNOWN_SUBJECT) !== 0 ? null : 'absent';
+  },
+}));
+
+const clusterRoleChoice = { value: 'ClusterRole', label: 'ClusterRole' } as const;
+
+export function bindingFilterFields(namespaced: boolean) {
+  return [
+    {
+      id: 'role-kind',
+      label: 'Role reference kind',
+      visual: { icon: 'shield', tone: 'blue' },
+      description: namespaced
+        ? 'Role and ClusterRole references both grant access only within the binding namespace.'
+        : 'A cluster-wide binding references a ClusterRole.',
+      kind: 'choice',
+      options: namespaced ? [{ value: 'Role', label: 'Role' }, clusterRoleChoice] : [clusterRoleChoice],
+      paths: ['/roleRef/kind'],
+      read(_row: unknown, { value }: TaggedMap) {
+        const kind = roleRefText(value.roleRef, 'kind');
+        if (kind === null || kind === 'ClusterRole' || (namespaced && kind === 'Role')) return kind;
+        return undefined;
+      },
+    },
+    {
+      id: 'role-name',
+      label: 'Role reference name',
+      visual: { icon: 'whole-word', tone: 'purple' },
+      description: 'Match the exact name in the role reference.',
+      kind: 'string',
+      suggest: 'observed',
+      paths: ['/roleRef/name'],
+      read(_row: unknown, { value }: TaggedMap) {
+        return roleRefText(value.roleRef, 'name');
+      },
+    },
+    ...subjectFilters,
+  ] as const;
 }

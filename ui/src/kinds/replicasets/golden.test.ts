@@ -116,9 +116,12 @@ describe('the fixture covers every state the list has to show', () => {
     expect(rows).toHaveLength(17);
   });
 
-  it('holds a ReplicaSet no Deployment made, and one a Deployment left with no replica', () => {
-    const owners = Object.fromEntries(golden.captures.flatMap((capture) => capture.rows.map(({ object }) => [idOf(object), object.metadata.ownerReferences?.[0]?.kind])));
-    expect(owners['more/standalone']).toBeUndefined();
-    expect(owners['more/rolled-678b45b6cc']).toBe('Deployment');
+  it('matches the actual controller of an old rollout but not a standalone ReplicaSet', () => {
+    const controller = replicaSetDefinition.list.filters.fields.find(({ id }) => id === 'controller');
+    if (controller?.kind !== 'string') throw new Error('Expected a Controller filter');
+    const standalone = rows.find(({ namespace, name }) => namespace === 'more' && name === 'standalone')!;
+    const oldRollout = rows.find(({ namespace, name }) => namespace === 'more' && name === 'rolled-678b45b6cc')!;
+    expect(controller.read(standalone)).toBeUndefined();
+    expect(controller.read(oldRollout)).toBe('rolled');
   });
 });

@@ -1,9 +1,11 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
+import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { daemonSetCommands, daemonSetOverview, daemonSetPodCounts } from './detail';
-import { daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
+import { daemonSetRecord, daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
 
 // The DaemonSet definition, as the mock's `PRINTER.DaemonSet` has it (MOCK k8s-resource-definitions.js:750-753; ch17 K60.3): after the name, Status, Desired, Ready, Up-to-date and Age. The wide set
 // (Available, Current, Images) and the Columns chooser's (Node selector, ...) wait for the list page to have them. The mock keeps no tail on a DaemonSet's name: it is not generated.
@@ -20,7 +22,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   nouns: { one: 'DaemonSet', other: 'DaemonSets' },
   page: 'daemonsets',
   tile: { icon: 'server-cog', tone: 'blue' },
-  model: { row: daemonSetRow, rows: daemonSetRows, searchText: daemonSetSearchText },
+  model: { row: daemonSetRow, rows: daemonSetRows, searchText: daemonSetSearchText, record: daemonSetRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -33,33 +35,30 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): Scaled to zero is in All and in no filter.
-    quickFilters: [
+    filters: resourceFilters<DaemonSetRow>(daemonSetRecord, [
       {
-        id: 'available',
-        label: 'Available',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Available',
+        ...workloadStateFilter,
+        paths: ['/status/desiredNumberScheduled', '/status/numberReady', '/status/numberAvailable', '/status/updatedNumberScheduled'],
       },
       {
-        id: 'progressing',
-        label: 'Progressing',
-        tone: 'info',
-        test: (row) => row.status?.word === 'Progressing',
+        id: 'strategy',
+        label: 'Rollout strategy',
+        visual: { icon: 'repeat', tone: 'blue' },
+        description: 'Match how the DaemonSet replaces its Pods.',
+        kind: 'choice',
+        options: [
+          { value: 'RollingUpdate', label: 'Rolling update' },
+          { value: 'OnDelete', label: 'On delete' },
+        ],
+        paths: ['/spec/updateStrategy/type'],
+        read: (_, body) => {
+          const spec = body.value.spec;
+          const strategy = spec?.kind === 'map' ? spec.value.updateStrategy : undefined;
+          const type = strategy?.kind === 'map' ? strategy.value.type : undefined;
+          return type?.kind === 'string' ? type.value : undefined;
+        },
       },
-      {
-        id: 'partial',
-        label: 'Partially ready',
-        tone: 'warning',
-        test: (row) => row.status?.word === 'Partially ready',
-      },
-      {
-        id: 'unavailable',
-        label: 'Unavailable',
-        tone: 'error',
-        test: (row) => row.status?.word === 'Unavailable',
-      },
-    ],
+    ], { legacy: workloadStateLegacy }),
   },
   fields: [
     {

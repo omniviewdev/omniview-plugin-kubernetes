@@ -102,8 +102,10 @@ describe('the fixture covers the states the list has to show', () => {
     expect(rows.filter((row) => row.active === 1)).toHaveLength(1);
   });
 
-  it('counts the quick filters over the rows', () => {
-    const counts = Object.fromEntries(cronJobDefinition.list.quickFilters.map((filter) => [filter.id, rows.filter(filter.test).length]));
+  it('counts the legacy State choices over decoded rows', () => {
+    const state = cronJobDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected CronJob State filter');
+    const counts = Object.fromEntries(state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]));
 
     expect(counts).toEqual({ active: 2, suspended: 2 });
     expect(rows).toHaveLength(4);

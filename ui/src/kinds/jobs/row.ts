@@ -53,7 +53,7 @@ export const completionsText = ({ ready, total, parallel }: JobCompletions): str
 
 // The Jobs' rows: one per record object, computed once (`../rows.ts`). A Job that has no spec or no status says nothing of its state or its counts: the list shows dashes, and no word is made up.
 // With both, a count the status leaves out is the API's zero, and a count the spec leaves out is one, as kubectl prints it.
-export const { row: jobRow, rows: jobRows, searchText: jobSearchText } = rowModel(
+export const { row: jobRow, rows: jobRows, searchText: jobSearchText, record: jobRecord } = rowModel(
   (host): JobRow => {
     const job = jobObject(host);
     const identity = { ...identityOf(host, job, true) };
@@ -74,4 +74,5 @@ export const { row: jobRow, rows: jobRows, searchText: jobSearchText } = rowMode
     };
   },
   (row) => [row.name, row.namespace, row.status?.word, row.completions === undefined ? undefined : completionsText(row.completions)],
+  true,
 );

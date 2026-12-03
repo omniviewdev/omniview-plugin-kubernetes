@@ -17,7 +17,12 @@ export type IngressRow = KindRow & {
 
 // The Ingresses' rows: one per record object, computed once (`../rows.ts`). An Ingress with no spec says nothing of its class, hosts or ports: the list shows dashes. An address that is not there yet is
 // not a state of the Ingress (the mock gives it no status word), only an empty cell.
-export const { row: ingressRow, rows: ingressRows, searchText: ingressSearchText } = rowModel(
+export const {
+  row: ingressRow,
+  rows: ingressRows,
+  searchText: ingressSearchText,
+  record: ingressRecord,
+} = rowModel(
   (host): IngressRow => {
     const ingress = ingressObject(host);
     const { spec, addresses } = ingress;
@@ -31,4 +36,5 @@ export const { row: ingressRow, rows: ingressRows, searchText: ingressSearchText
     };
   },
   (row) => [row.name, row.namespace, row.className, ...(row.hosts ?? []), ...(row.address ?? []), row.ports],
+  true,
 );

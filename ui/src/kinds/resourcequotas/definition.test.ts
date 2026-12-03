@@ -7,7 +7,7 @@ import { resourceQuotaRow, resourceQuotaSearchText, type ResourceQuotaRow } from
 
 // The ResourceQuota definition, as the mock's `PRINTER.ResourceQuota` has it (MOCK k8s-resource-definitions.js:803-806, with the helpers `quotaValue` and `quotaText` at 716-721; ch17 K60.3): after the name,
 // Age, Request and Limit, in the order of the mock's `show` (kubectl prints Age last). A Request says `<resource> <used> of <hard>` for each hard limit on `requests.`, and a Limit says the same over `limits.`.
-// The mock's Columns chooser (Scopes, Pods used, Pod limit) waits for the list page to have it, and the mock has no quick filters for the kind.
+// The mock's Columns chooser (Scopes, Pods used, Pod limit) waits for the list page to have it.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -86,10 +86,39 @@ describe('the definition', () => {
     expect(by.limit).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
   });
 
-  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
-    expect(resourceQuotaDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(resourceQuotaDefinition.detail).toBeUndefined();
     expect(resourceQuotaDefinition.list.identity.tail(compute)).toBe(0);
+  });
+});
+
+describe('filters', () => {
+  const fields = resourceQuotaDefinition.list.filters.fields;
+  const requests = fields.find(({ id }) => id === 'request-coverage');
+  const limits = fields.find(({ id }) => id === 'limit-coverage');
+  if (requests?.kind !== 'choice' || limits?.kind !== 'choice') throw new Error('Expected quota coverage filters');
+
+  it('distinguishes request, limit and object count quotas, using reported hard caps before desired caps', () => {
+    const desired = quota({ spec: { hard: { 'requests.cpu': '1' } } });
+    const enforced = quota({ spec: { hard: { 'requests.cpu': '1' } }, status: { hard: { 'limits.cpu': '2' } } });
+    const counts = reported({ pods: '10', 'count/configmaps': '2' });
+
+    expect([requests.read(desired), limits.read(desired)]).toEqual(['present', 'absent']);
+    expect([requests.read(enforced), limits.read(enforced)]).toEqual(['absent', 'present']);
+    expect([requests.read(counts), limits.read(counts)]).toEqual(['absent', 'absent']);
+  });
+
+  it('withholds coverage if part of the hard quota is omitted, not if only usage is omitted', () => {
+    const host = hostRecord({
+      status: { hard: { 'requests.cpu': '1', 'limits.cpu': '2' } },
+    }, 'row:coverage', resourceQuotaDefinition.type);
+    const withOmissions = (paths: readonly string[]) =>
+      resourceQuotaRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+    const usageWithheld = withOmissions(['/status/used']);
+    const hardWithheld = withOmissions(['/status/hard/limits.cpu']);
+
+    expect([requests.read(usageWithheld), limits.read(usageWithheld)]).toEqual(['present', 'present']);
+    expect([requests.read(hardWithheld), limits.read(hardWithheld)]).toEqual([null, null]);
   });
 });
 

@@ -17,6 +17,30 @@ const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/
 
 const field = (id: string) => serviceDefinition.fields.find((candidate) => candidate.id === id)!;
 
+it('matches exact Service types and distinguishes headless Services from other ClusterIP Services', () => {
+  const { filters } = serviceDefinition.list;
+  const type = filters.fields.find(({ id }) => id === 'type');
+  const headless = filters.fields.find(({ id }) => id === 'headless');
+  if (type?.kind !== 'choice' || headless?.kind !== 'choice') throw new Error('Expected Type and Headless choices');
+  expect(type.options.map(({ value }) => value)).toEqual(['ClusterIP', 'NodePort', 'LoadBalancer', 'ExternalName']);
+  expect(headless.options.map(({ value }) => value)).toEqual(['yes', 'no']);
+
+  const records = golden.captures[0]!.rows.map(({ object }) => hostRecord(object, undefined, serviceDefinition.type));
+  const rows = serviceDefinition.model.rows(records);
+  const cluster = rows.filter((row) => type.read(row) === 'ClusterIP');
+  expect(cluster.filter((row) => headless.read(row) === 'yes').map(({ name }) => name)).toEqual(['headless', 'headless-no-ports']);
+  expect(cluster.filter((row) => headless.read(row) === 'no').map(({ name }) => name)).toEqual(['kubernetes', 'kube-dns', 'multi', 'web']);
+  expect(rows.filter((row) => type.read(row) === 'ExternalName' && headless.read(row) === 'no').map(({ name }) => name)).toEqual(['external']);
+
+  const record = records.find(({ record }) => record.reference.address.id === 'headless')!;
+  const withheld = serviceRow({
+    ...record,
+    record: { ...record.record, coverage: { kind: 'partial', paths: ['/spec/clusterIP'] } },
+  });
+  expect(type.read(withheld)).toBe('ClusterIP');
+  expect(headless.read(withheld)).toBeNull();
+});
+
 for (const capture of golden.captures) {
   describe(`kubectl, ${capture.label}`, () => {
     const now = Date.parse(capture.serverDate);

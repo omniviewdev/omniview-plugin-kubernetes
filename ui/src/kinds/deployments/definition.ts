@@ -6,6 +6,8 @@ import { rowMenu } from '../../extensions/row';
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
+import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { deploymentCommands, deploymentOverview, deploymentPodCounts } from './detail';
 import {
@@ -46,33 +48,31 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): Scaled to zero and Paused are in All and in no filter.
-    quickFilters: [
+    filters: resourceFilters<DeploymentRow>(deploymentRecord, [
       {
-        id: 'available',
-        label: 'Available',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Available',
+        ...workloadStateFilter,
+        options: [...workloadStateFilter.options, pausedStateOption],
+        paths: ['/spec/replicas', '/spec/paused', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
       },
       {
-        id: 'progressing',
-        label: 'Progressing',
-        tone: 'info',
-        test: (row) => row.status?.word === 'Progressing',
+        id: 'strategy',
+        label: 'Rollout strategy',
+        visual: { icon: 'repeat', tone: 'blue' },
+        description: 'Match how the Deployment replaces its Pods.',
+        kind: 'choice',
+        options: [
+          { value: 'RollingUpdate', label: 'Rolling update' },
+          { value: 'Recreate', label: 'Recreate' },
+        ],
+        paths: ['/spec/strategy/type'],
+        read: (_, body) => {
+          const spec = body.value.spec;
+          const strategy = spec?.kind === 'map' ? spec.value.strategy : undefined;
+          const type = strategy?.kind === 'map' ? strategy.value.type : undefined;
+          return type?.kind === 'string' ? type.value : undefined;
+        },
       },
-      {
-        id: 'partial',
-        label: 'Partially ready',
-        tone: 'warning',
-        test: (row) => row.status?.word === 'Partially ready',
-      },
-      {
-        id: 'unavailable',
-        label: 'Unavailable',
-        tone: 'error',
-        test: (row) => row.status?.word === 'Unavailable',
-      },
-    ],
+    ], { legacy: workloadStateLegacy }),
     // The menu of a Deployment's row: the `deployment-actions` point and the facts of the row's own Deployment, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Deployment).
     rowOutlet: (row) => rowMenu(deploymentRecord(row), row, deploymentDefinition, deploymentMenu),
     useRowFacts: useRowCapabilities,
