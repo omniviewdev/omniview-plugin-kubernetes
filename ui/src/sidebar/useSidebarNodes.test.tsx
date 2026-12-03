@@ -1,5 +1,5 @@
 import * as runtime from '@omniviewdev/runtime/ui/v1';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
@@ -329,12 +329,17 @@ describe('useSidebarNodes: the namespaces the host says are chosen', () => {
 
 // The page of a kind and the sidebar are two components of the host that share the module's registry and nothing else: here both run, on one fake runtime, with the page the plugin contributes.
 describe('the sidebar and the list of a kind, together', () => {
+  // These integration tests await native WebCrypto. The sidebar's fake clock would also stop waitFor's polling.
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
+
   const pods = listPage(podDefinition, detailTarget);
   const page: ContextV1 = { plugin: 'kubernetes', route: { page: 'pods', connection: 'kind-a', params: {} } };
   const podRecord = (name: string) => hostRecord({ metadata: { name, namespace: 'checkout' }, status: { phase: 'Running' } }, `row:checkout/${name}`);
   const listReads = () => fake.pending((read) => read.type === PODS?.type && read.pageSize > 1);
 
-  it('draws the count of the open list from the list\'s own reads, the estimate of its first page and then the whole of it, and reads no page of one of that kind', () => {
+  it('draws the count of the open list from the list\'s own reads, the estimate of its first page and then the whole of it, and reads no page of one of that kind', async () => {
     const list = renderHook((props: ContextV1) => pods.usePage(props), { initialProps: page });
     const { result } = mount(context(['workloads']));
     expect(fake.pending(isCount).map((read) => read.type)).toEqual(KINDS.filter((kind) => kind.page !== 'pods').slice(0, 4).map((kind) => kind.type));
@@ -347,14 +352,13 @@ describe('the sidebar and the list of a kind, together', () => {
     act(() => {
       fake.answer(first as NonNullable<typeof first>, { count: { kind: 'estimate', value: '5025' }, records: [podRecord('a'), podRecord('b')] });
     });
-    expect(countOf(result.current, 'pods')).toEqual({ value: 5025, approximate: true });
+    await waitFor(() => expect(countOf(result.current, 'pods')).toEqual({ value: 5025, approximate: true }));
 
     // The collection completes: the count is the number of its rows, exact.
     act(() => {
       fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '3' }, records: [podRecord('a'), podRecord('b'), podRecord('c')] });
     });
     expect(countOf(result.current, 'pods')).toBe(3);
-    expect(pods.kind).toBe('list');
 
     fake.drain();
     expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
@@ -385,7 +389,7 @@ describe('the sidebar and the list of a kind, together', () => {
     const podIn = (name: string, namespace: string) => hostRecord({ metadata: { name, namespace }, status: { phase: 'Running' } }, `row:${namespace}/${name}`);
     const names = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
 
-    it('draws the open list\'s count of the namespaces it reads, from its own reads, and reads no count of that kind', () => {
+    it('draws the open list\'s count of the namespaces it reads, from its own reads, and reads no count of that kind', async () => {
       renderHook((props: ContextV1) => pods.usePage(props), { initialProps: { ...page, scope: chosen('a', 'b') } });
       const { result } = mount({ ...context(['workloads']), scope: chosen('a', 'b') });
       const collection = listReads().find((read) => read.collection);
@@ -395,7 +399,7 @@ describe('the sidebar and the list of a kind, together', () => {
         fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '3' }, records: [podIn('x', 'a'), podIn('y', 'b'), podIn('z', 'a')] });
       });
 
-      expect(countOf(result.current, 'pods')).toBe(3);
+      await waitFor(() => expect(countOf(result.current, 'pods')).toBe(3));
       fake.drain();
       expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
     });
@@ -414,7 +418,7 @@ describe('the sidebar and the list of a kind, together', () => {
       expect(fake.counts().filter((read) => read.type === PODS?.type).map((read) => read.namespaces)).toEqual([['c']]);
     });
 
-    it('draws the count of the rows the list keeps above the cap, where its one source reads every namespace, and never the first page\'s count, which is of all of them', () => {
+    it('draws the count of the rows the list keeps above the cap, where its one source reads every namespace, and never the first page\'s count, which is of all of them', async () => {
       const above = names(MAX_NAMESPACE_READS + 1);
       renderHook((props: ContextV1) => pods.usePage(props), { initialProps: { ...page, scope: chosen(...above) } });
       const { result } = mount({ ...context(['workloads']), scope: chosen(...above) });
@@ -431,7 +435,7 @@ describe('the sidebar and the list of a kind, together', () => {
         fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '4' }, records: [podIn('x', above[0] ?? ''), podIn('y', 'elsewhere'), podIn('z', above[5] ?? ''), podIn('w', 'elsewhere')] });
       });
 
-      expect(countOf(result.current, 'pods')).toBe(2);
+      await waitFor(() => expect(countOf(result.current, 'pods')).toBe(2));
       fake.drain();
       expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
     });

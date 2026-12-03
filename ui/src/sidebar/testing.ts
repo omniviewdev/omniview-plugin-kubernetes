@@ -7,10 +7,11 @@ import type {
   ConnectionReadinessPhase,
   Count,
   HostRecord,
-  HostSourcePage,
+  HostSourceStatus,
   QueryScope,
   ResolvedResourceTarget,
   ResourceType,
+  ResourceView,
   UseResourcesOptions,
 } from '@omniviewdev/runtime/ui/v1';
 import { act } from '@testing-library/react';
@@ -26,7 +27,7 @@ import { vi } from 'vitest';
 
 /** What a read answers: the page's count and records, or the error it failed with. The count is left out for a page that carries none. */
 export type Outcome =
-  | { readonly count?: Count | undefined; readonly records?: readonly HostRecord[] }
+  | { readonly count?: Count | undefined; readonly records?: readonly HostRecord[]; readonly nextCursor?: string }
   | { readonly error: unknown };
 
 export type FakeRead = {
@@ -45,7 +46,7 @@ export type FakeRead = {
   observers: number;
   /** `cancelled`: it was dropped while it was in flight. */
   state: 'pending' | 'answered' | 'failed' | 'cancelled';
-  page: HostSourcePage | undefined;
+  page: ResourceView | undefined;
   error: unknown;
 };
 
@@ -314,6 +315,14 @@ function useFakeResources({ request, collection = false }: UseResourcesOptions) 
   }, [key]);
 
   const read = key === undefined ? undefined : live.get(key);
+  const view = read?.state === 'answered' ? read.page?.view : undefined;
+  const source: HostSourceStatus | undefined = view === undefined ? undefined : {
+    state: 'finished',
+    mode: 'snapshot',
+    count: view.count,
+    coverage: view.coverage,
+    continuity: view.continuity,
+  };
   return {
     resources: {
       data: read?.state === 'answered' ? read.page : undefined,
@@ -323,7 +332,7 @@ function useFakeResources({ request, collection = false }: UseResourcesOptions) 
       refetch,
     },
     view: undefined,
-    source: undefined,
+    source,
     isLive: false,
     isSyncing: false,
   };
@@ -341,18 +350,23 @@ export const hooks = {
 
 const DEFAULT_COUNT: Outcome = { count: { kind: 'exact', value: '1' } };
 
-function pageOf(outcome: {
-  readonly count?: Count | undefined;
-  readonly records?: readonly HostRecord[];
-}): HostSourcePage {
+function pageOf(outcome: Exclude<Outcome, { readonly error: unknown }>, read: FakeRead): ResourceView {
   return {
     records: outcome.records ?? [],
     sourcePage: {
       ...(outcome.count === undefined ? {} : { count: outcome.count }),
+      nextCursor: outcome.nextCursor,
       coverage: { kind: 'complete', paths: [] },
       consistency: 'snapshot',
     },
-  } as HostSourcePage;
+    view: read.collection ? {
+      viewGeneration: String(read.id),
+      readableGeneration: String(read.id),
+      continuity: 'bestEffort',
+      coverage: { enumeration: 'exhausted', consistency: 'bestEffort', limitations: [] },
+      count: outcome.count ?? { kind: 'unknown' },
+    } : undefined,
+  } as ResourceView;
 }
 
 /** The world the fake runtime holds, and the reads it has seen. */
@@ -450,7 +464,7 @@ export const fake = {
       read.error = outcome.error;
     } else {
       read.state = 'answered';
-      read.page = pageOf(outcome);
+      read.page = pageOf(outcome, read);
     }
 
     notify();

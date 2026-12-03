@@ -1,18 +1,8 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import { valueToJSON, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 
-import {
-  bodyOf,
-  count,
-  flag,
-  isObject,
-  metadataOf,
-  objects,
-  text,
-  type Json,
-  type ObjectMeta,
-} from '../object';
+import type { ObjectMeta } from '../object';
 
-// The part of a Pod that the list reads. Anything the object does not hold is absent here, and stays absent downstream (`../object.ts`).
+// Decode only what the list shows. Labels and annotations stay in the record until a filter asks for them.
 
 export type PodCondition = {
   readonly type?: string;
@@ -61,88 +51,133 @@ export type PodObject = {
   };
 };
 
-function condition(source: Json): PodCondition {
-  return { type: text(source.type), status: text(source.status), reason: text(source.reason) };
+type ValueMap = Extract<Value, { kind: 'map' }>['value'];
+
+const podMap = (value: Value | undefined): ValueMap | undefined =>
+  value?.kind === 'map' ? value.value : undefined;
+
+export const podMember = (map: ValueMap | undefined, key: string): Value | undefined =>
+  map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined;
+
+function textIn(map: ValueMap | undefined, key: string): string | undefined {
+  const value = podMember(map, key);
+  return value?.kind === 'string' || value?.kind === 'timestamp' ? value.value : undefined;
 }
 
-function state(value: unknown): ContainerState | undefined {
-  if (!isObject(value)) {
-    return undefined;
-  }
+function countIn(map: ValueMap, key: string): number | undefined {
+  const value = podMember(map, key);
+  if (value?.kind === 'double') return value.value;
+  if (value?.kind !== 'int64' && value?.kind !== 'uint64') return undefined;
+  const count = Number(value.value);
+  return Number.isSafeInteger(count) ? count : undefined;
+}
 
-  const { running, waiting, terminated } = value;
+function flagIn(map: ValueMap | undefined, key: string): boolean | undefined {
+  const value = podMember(map, key);
+  return value?.kind === 'bool' ? value.value : undefined;
+}
+
+function listIn<T>(map: ValueMap, key: string, decode: (item: ValueMap) => T): readonly T[] | undefined {
+  const value = podMember(map, key);
+  if (value?.kind !== 'list') return undefined;
+  const result: T[] = [];
+  for (const item of value.value) {
+    if (item.kind === 'map') result.push(decode(item.value));
+  }
+  return result;
+}
+
+const container = (source: ValueMap) => ({ name: textIn(source, 'name') });
+const initContainer = (source: ValueMap) => ({
+  name: textIn(source, 'name'),
+  restartPolicy: textIn(source, 'restartPolicy'),
+});
+const address = (source: ValueMap) => ({ ip: textIn(source, 'ip') });
+
+function condition(source: ValueMap): PodCondition {
+  return { type: textIn(source, 'type'), status: textIn(source, 'status'), reason: textIn(source, 'reason') };
+}
+
+function state(value: Value | undefined): ContainerState | undefined {
+  const source = podMap(value);
+  if (source === undefined) return undefined;
+
+  const running = podMember(source, 'running');
+  const waiting = podMap(podMember(source, 'waiting'));
+  const terminated = podMap(podMember(source, 'terminated'));
   return {
-    ...(isObject(running) ? { running } : {}),
-    ...(isObject(waiting) ? { waiting: { reason: text(waiting.reason) } } : {}),
-    ...(isObject(terminated)
-      ? {
+    ...(running?.kind === 'map' ? { running: valueToJSON(running) as Record<string, unknown> } : {}),
+    ...(waiting === undefined ? {} : { waiting: { reason: textIn(waiting, 'reason') } }),
+    ...(terminated === undefined
+      ? {}
+      : {
           terminated: {
-            exitCode: count(terminated.exitCode),
-            signal: count(terminated.signal),
-            reason: text(terminated.reason),
+            exitCode: countIn(terminated, 'exitCode'),
+            signal: countIn(terminated, 'signal'),
+            reason: textIn(terminated, 'reason'),
           },
-        }
-      : {}),
+        }),
   };
 }
 
-function containerStatus(source: Json): ContainerStatus {
+function containerStatus(source: ValueMap): ContainerStatus {
   return {
-    name: text(source.name),
-    ready: flag(source.ready),
-    started: flag(source.started),
-    restartCount: count(source.restartCount),
-    state: state(source.state),
+    name: textIn(source, 'name'),
+    ready: flagIn(source, 'ready'),
+    started: flagIn(source, 'started'),
+    restartCount: countIn(source, 'restartCount'),
+    state: state(podMember(source, 'state')),
   };
 }
 
-function podController(metadata: unknown): PodObject['controller'] {
-  const owner = isObject(metadata)
-    ? objects(metadata.ownerReferences)?.find(({ controller }) => controller === true)
-    : undefined;
-  const kind = text(owner?.kind);
-  const name = text(owner?.name);
-  return kind && name ? { kind, name } : undefined;
-}
-
-/** What the list reads of an object of unknown shape: each field kept only when it has the type the API gives it. */
-function toPod(value: unknown): PodObject {
-  if (!isObject(value)) {
-    return {};
+function podController(metadata: ValueMap | undefined): PodObject['controller'] {
+  const owners = podMember(metadata, 'ownerReferences');
+  if (owners?.kind !== 'list') return undefined;
+  for (const owner of owners.value) {
+    if (owner.kind !== 'map' || flagIn(owner.value, 'controller') !== true) continue;
+    const kind = textIn(owner.value, 'kind');
+    const name = textIn(owner.value, 'name');
+    return kind && name ? { kind, name } : undefined;
   }
-
-  const { metadata, spec, status } = value;
-  return {
-    metadata: metadataOf(metadata),
-    controller: podController(metadata),
-    spec: isObject(spec)
-      ? {
-          nodeName: text(spec.nodeName),
-          containers: objects(spec.containers)?.map((container) => ({
-            name: text(container.name),
-          })),
-          initContainers: objects(spec.initContainers)?.map((container) => ({
-            name: text(container.name),
-            restartPolicy: text(container.restartPolicy),
-          })),
-        }
-      : undefined,
-    status: isObject(status)
-      ? {
-          phase: text(status.phase),
-          qosClass: text(status.qosClass) || undefined,
-          reason: text(status.reason),
-          podIP: text(status.podIP),
-          podIPs: objects(status.podIPs)?.map((address) => ({ ip: text(address.ip) })),
-          conditions: objects(status.conditions)?.map(condition),
-          containerStatuses: objects(status.containerStatuses)?.map(containerStatus),
-          initContainerStatuses: objects(status.initContainerStatuses)?.map(containerStatus),
-        }
-      : undefined,
-  };
+  return undefined;
 }
 
 /** The Pod a record holds. A body that is not a Pod gives an empty one, never an error: one odd object must not take the list down. */
 export function podObject(host: HostRecord): PodObject {
-  return toPod(bodyOf(host));
+  const source = podMap(host.record.body);
+  if (source === undefined) return {};
+
+  const metadata = podMap(podMember(source, 'metadata'));
+  const spec = podMap(podMember(source, 'spec'));
+  const status = podMap(podMember(source, 'status'));
+  return {
+    metadata: metadata === undefined
+      ? undefined
+      : {
+          name: textIn(metadata, 'name'),
+          namespace: textIn(metadata, 'namespace'),
+          creationTimestamp: textIn(metadata, 'creationTimestamp'),
+          deletionTimestamp: textIn(metadata, 'deletionTimestamp'),
+        },
+    controller: podController(metadata),
+    spec: spec === undefined
+      ? undefined
+      : {
+          nodeName: textIn(spec, 'nodeName'),
+          containers: listIn(spec, 'containers', container),
+          initContainers: listIn(spec, 'initContainers', initContainer),
+        },
+    status: status === undefined
+      ? undefined
+      : {
+          phase: textIn(status, 'phase'),
+          qosClass: textIn(status, 'qosClass') || undefined,
+          reason: textIn(status, 'reason'),
+          podIP: textIn(status, 'podIP'),
+          podIPs: listIn(status, 'podIPs', address),
+          conditions: listIn(status, 'conditions', condition),
+          containerStatuses: listIn(status, 'containerStatuses', containerStatus),
+          initContainerStatuses: listIn(status, 'initContainerStatuses', containerStatus),
+        },
+  };
 }

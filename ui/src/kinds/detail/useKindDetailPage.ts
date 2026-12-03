@@ -5,7 +5,7 @@ import { connectionFace, namespacesFace, useChosenConnection } from '../../conne
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
-import type { KindCommands, KindDefinition, KindDetail, KindPageActions, KindRow } from '../definition';
+import type { KindCommands, KindDetail, KindPageActions, KindRow, ListKindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
 
@@ -19,10 +19,10 @@ import { detailView } from './view';
 // Pod page's hook (`pod/usePodPage.ts`) generalised, and it knows no kind: what differs between kinds is the definition's `detail`.
 
 /** A kind that has a generic page: its definition has an overview. */
-export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> & { readonly detail: KindDetail & { readonly overview: NonNullable<KindDetail['overview']> } };
+export type DetailedKind<TRow extends KindRow = KindRow> = ListKindDefinition<TRow> & { readonly detail: KindDetail & { readonly overview: NonNullable<KindDetail['overview']> } };
 
 /** Whether the kind has a page of one object that the generic page draws. */
-export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
+export const hasOverview = <TRow extends KindRow>(kind: ListKindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
 
 const NO_ACTIONS: KindPageActions = { actions: {} };
 

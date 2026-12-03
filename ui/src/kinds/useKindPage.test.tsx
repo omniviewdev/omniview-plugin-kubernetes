@@ -3,11 +3,10 @@ import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../contract/v1';
-import { KINDS } from '../kinds';
 import { getOpenCounts, openKey, resetOpenCounts } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
-import type { KindDefinition, KindRow } from './definition';
+import type { KindDefinition, KindRow, ListKindDefinition } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import { listDefinition, listPage } from './list';
 import { nodeDefinition } from './nodes/definition';
@@ -18,11 +17,11 @@ import { serviceDefinition } from './services/definition';
 import { hostRecord } from './testing';
 import * as kindRows from './useKindRows';
 
-import { detailTarget } from './index';
+import { KINDS, detailTarget } from './index';
 
 const podsPage = listPage(podDefinition, detailTarget);
 const usePodsPage = podsPage.usePage;
-type PodsView = kindRows.KindView<PodRow>;
+type PodsView = kindRows.KindReadView<PodRow>;
 
 // The data layer is its own seam, tested in ./useKindRows.test.tsx: here the hook (`useKindRows`, called `usePods` below) answers a view, and the runtime answers the list of connections. What is under
 // test is what the page hands the host: which connection it reads, what it puts in the frame, what the page lists and in what state, and the one
@@ -41,7 +40,15 @@ const usePods = vi.mocked(kindRows.useKindRows);
 const connect = vi.fn(async () => undefined);
 
 function view(over: Partial<PodsView> = {}): PodsView {
+  const denied = over.state?.kind === 'denied' || over.failure?.kind === 'denied';
+  const received = denied ? 'none' : over.complete !== false ? 'snapshot' : 'page';
   return {
+    filtering: {
+      contextKey: 'kind-a:pods',
+      access: denied ? 'denied' : 'readable',
+      received,
+      enumeration: received === 'snapshot' ? 'exhausted' : 'unknown',
+    },
     state: { kind: 'loaded' },
     failure: undefined,
     rows: [],
@@ -86,7 +93,7 @@ const knowDerived = (...names: readonly string[]) => {
 /** What the host tells the page: the plugin it is installed under, and the route (the connection the hash names, if it names one). */
 const context = (connection: string | undefined = undefined, plugin = 'kubernetes'): ContextV1 => ({
   plugin,
-  route: { page: 'pods', connection },
+  route: { page: 'pods', connection, params: {} },
 });
 
 /** The page as the host runs it: one render of the hook, and the way to render it again for another route. */
@@ -119,6 +126,7 @@ describe('usePodsPage: which connection it reads', () => {
     know('kind-a', 'kind-b');
     mount('kind-b');
     expect(usePods).toHaveBeenCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-b',
     });
@@ -128,12 +136,14 @@ describe('usePodsPage: which connection it reads', () => {
     know('kind-a', 'kind-b');
     mount();
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-a',
     });
     cleanup();
     mount('kind-gone');
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-a',
     });
@@ -144,6 +154,7 @@ describe('usePodsPage: which connection it reads', () => {
     mount('kind-a', 'kubernetes-qa');
     expect(connections).toHaveBeenCalledWith({ plugin: 'kubernetes-qa' });
     expect(usePods).toHaveBeenCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes-qa',
       connectionID: 'kind-a',
     });
@@ -153,6 +164,7 @@ describe('usePodsPage: which connection it reads', () => {
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
     const { result } = mount();
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: undefined,
     });
@@ -164,6 +176,7 @@ describe('usePodsPage: which connection it reads', () => {
     connections.mockReturnValue({ connections: { data: [], isPending: false } } as never);
     const { result } = mount();
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: undefined,
     });
@@ -175,11 +188,13 @@ describe('usePodsPage: which connection it reads', () => {
     know('kind-a', 'kind-b');
     const { rerender } = mount('kind-a');
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-a',
     });
     rerender(context('kind-b'));
     expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-b',
     });
@@ -240,6 +255,7 @@ describe('usePodsPage: the frame says the name of the connection, and the reads 
       });
       expect(JSON.stringify(frame)).not.toContain('54c660ecd1');
       expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+        filterList: true,
         pluginID: 'kubernetes',
         connectionID: idOf(picked),
       });
@@ -260,6 +276,7 @@ describe('usePodsPage: the frame says the name of the connection, and the reads 
       expect(frame.path).toEqual(['Kubernetes', 'kind-a', 'Pods']);
       expect(JSON.stringify(frame)).not.toContain(stale);
       expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+        filterList: true,
         pluginID: 'kubernetes',
         connectionID: idOf('kind-a'),
       });
@@ -284,10 +301,12 @@ describe('usePodsPage: the frame says the name of the connection, and the reads 
     expect(second?.scope?.[0]?.text).toBe('prod \u00B7 other');
     expect(first?.path).toEqual(['Kubernetes', 'prod \u00B7 config', 'Pods']);
     expect(usePods).toHaveBeenCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'prod-1111111111',
     });
     expect(usePods).toHaveBeenCalledWith(podDefinition, {
+      filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'prod-2222222222',
     });
@@ -372,18 +391,19 @@ describe('usePodsPage: what else it hands the host', () => {
 });
 
 describe('podsPage: what it contributes', () => {
-  it('is a list page: the Pods list: its title and nouns, the quick filters of the definition, and the columns of its default set', () => {
-    expect(podsPage.kind).toBe('list');
+  it('contributes the Pods columns and one owner filter catalog', () => {
+    expect(podsPage.kind).toBe('filter-list');
     const { definition } = podsPage;
     expect(definition.title).toBe('Pods');
     expect(definition.nouns).toEqual({ one: 'Pod', other: 'Pods' });
     expect(definition.lines).toBe(1);
-    expect(definition.quickFilters.label).toBe('Pod state');
-    expect(definition.quickFilters.filters.map((filter) => filter.label)).toEqual([
-      'Running',
-      'Pending',
-      'Failed',
-      'Completed',
+    expect(definition).not.toHaveProperty('quickFilters');
+    expect(definition.filters.primary).toBe('state');
+    expect(definition.filters.fields.map(({ id, label }) => [id, label])).toEqual([
+      ['state', 'State'],
+      ['node', 'Node'],
+      ['labels', 'Labels'],
+      ['annotations', 'Annotations'],
     ]);
     expect(definition.columns.map((column) => column.header)).toEqual([
       'Name',
@@ -558,6 +578,26 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     mount('kind-a');
 
     expect(getOpenCounts().get(pods)).toBe(0);
+  });
+
+  it('withholds sidebar counts for partial snapshots and unreceived data', () => {
+    know('kind-a');
+    const contextKey = 'kind-a:pods';
+    usePods.mockReturnValue(view({
+      rows: someRows(3),
+      complete: true,
+      filtering: { contextKey, access: 'readable', received: 'snapshot', enumeration: 'partial' },
+    }));
+    const { rerender } = mount('kind-a');
+    expect(getOpenCounts().get(pods)).toBeNull();
+
+    usePods.mockReturnValue(view({
+      complete: false,
+      firstCount: { kind: 'exact', value: '500' },
+      filtering: { contextKey, access: 'readable', received: 'none', enumeration: 'unknown' },
+    }));
+    rerender(context('kind-a'));
+    expect(getOpenCounts().get(pods)).toBeNull();
   });
 
   it.each<[string, PodsView['firstCount'], unknown]>([
@@ -815,7 +855,7 @@ describe('usePodsPage: what the rows\' menus need of the connection', () => {
       refresh: vi.fn(),
     } as never);
   /** The menu the list of `kind` makes for the row of an object of its own, once its page is mounted in the connection `kind-a`. */
-  function menuOfMountedList<TRow extends KindRow>(kind: KindDefinition<TRow>, apiVersion: string) {
+  function menuOfMountedList<TRow extends KindRow>(kind: ListKindDefinition<TRow>, apiVersion: string) {
     know('kind-a');
     serves();
     const made = hostRecord(
@@ -850,8 +890,8 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   const oneOf = (...namespaces: readonly string[]): NamespaceScope => ({ kind: 'oneOf', namespaces });
   const named = (count: number) => Array.from({ length: count }, (_, index) => `ns-${String(index)}`);
   const contextIn = (scope: ContextV1['scope'], page = 'pods', connection = 'kind-a'): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection, params: {} }, scope });
-  const mountIn = (scope: ContextV1['scope'], kind: KindDefinition<KindRow> = podDefinition as KindDefinition<KindRow>) =>
-    renderHook((props: ContextV1) => listPage(kind).usePage(props), { initialProps: contextIn(scope, kind.page) });
+  const mountIn = (scope: ContextV1['scope'], kind: ListKindDefinition<KindRow> = podDefinition as ListKindDefinition<KindRow>) =>
+    renderHook((props: ContextV1) => listPage(kind, detailTarget).usePage(props), { initialProps: contextIn(scope, kind.page) });
   const scopeRead = () => usePods.mock.calls.map(([, options]) => options.scope);
 
   beforeEach(() => {
@@ -869,7 +909,7 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   it('hands the data layer the namespaces chosen, sorted and each once, as the scope it reads', () => {
     mountIn(chosen('b', 'a', 'b'));
 
-    expect(usePods).toHaveBeenLastCalledWith(podDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['a', 'b'] } });
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, { filterList: true, pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['a', 'b'] } });
   });
 
   it('reads the namespaces chosen for any kind, and leaves it to the data layer to give one to a kind that lives in a namespace and none to one that does not', () => {
@@ -905,7 +945,7 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   describe('the Namespaces face of every kind\'s page', () => {
     /** The kinds that live in no namespace, from what a cluster is: the page of one of them is not narrowed by a namespace. */
     const CLUSTER_PAGES = ['nodes', 'namespaces', 'ingressclasses', 'persistentvolumes', 'storageclasses', 'clusterroles', 'clusterrolebindings'];
-    const faceOf = (kind: KindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
+    const faceOf = (kind: ListKindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
 
     it('is tested over the 29 kinds the plugin lists, and the definitions say that 7 of them live in no namespace', () => {
       expect(KINDS).toHaveLength(29);
@@ -954,11 +994,11 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
     });
 
     it('says one namespace by its name, two joined by a comma, and more by how many', () => {
-      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('dev'))?.text).toBe('dev');
+      expect(faceOf(podDefinition as ListKindDefinition<KindRow>, chosen('dev'))?.text).toBe('dev');
       cleanup();
-      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('dev', 'checkout'))?.text).toBe('checkout, dev');
+      expect(faceOf(podDefinition as ListKindDefinition<KindRow>, chosen('dev', 'checkout'))?.text).toBe('checkout, dev');
       cleanup();
-      expect(faceOf(podDefinition as KindDefinition<KindRow>, chosen('a', 'b', 'c'))?.text).toBe('3 namespaces');
+      expect(faceOf(podDefinition as ListKindDefinition<KindRow>, chosen('a', 'b', 'c'))?.text).toBe('3 namespaces');
     });
 
     it('says the choice from the first render, while the connections are on their way: the page never gains or loses the lane', () => {
