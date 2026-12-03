@@ -340,6 +340,30 @@ it('keeps isolated flow fields without attributing an inline sibling to a claime
   expect(cells(text, mapped).map(({ anchor }) => anchor)).toEqual(['ports', 'isolated']);
 });
 
+it.each(['different', 'unrecorded', 'same'])('uses one inline map rail only when every child has the same evidence (%s)', (environment) => {
+  const evidence = [
+    entry('operator', { 'f:metadata': { 'f:labels': { '.': {}, 'f:app': {}, ...(environment === 'same' ? { 'f:env': {} } : {}) } } }),
+    ...(environment === 'different' ? [entry('deployer', { 'f:metadata': { 'f:labels': { 'f:env': {} } } })] : []),
+  ];
+  const baseline = jsonToValue({
+    apiVersion, kind, metadata: { ...metadata, labels: { app: 'api', env: 'prod' }, managedFields: evidence },
+  });
+  const index = indexFieldOwnership(baseline);
+  const inline = `${header}  labels: {app: api, env: prod}\n`;
+  const mapped = mapFieldOwnership(inline, index);
+  if (environment === 'same') {
+    expect(mapped.partial).toBe(false);
+    expect(cells(inline, mapped).map(({ anchor, claims }) => [anchor, claims.map(({ manager }) => manager)])).toEqual([['labels', ['operator']]]);
+  } else expect(mapped).toMatchObject({ marks: [], partial: true });
+
+  const separate = `${header}  labels:\n    app: api\n    env: prod\n`;
+  const rows = cells(separate, mapFieldOwnership(separate, index)).map(({ anchor, claims }) => [anchor, claims[0].manager]);
+  expect(rows).toEqual([
+    ['labels', 'operator'], ['app', 'operator'],
+    ...(environment === 'unrecorded' ? [] : [['env', environment === 'same' ? 'operator' : 'deployer']]),
+  ]);
+});
+
 it('suppresses conflicting rails when an item claim and its first field share one line', () => {
   const baseline = jsonToValue({
     apiVersion, kind,

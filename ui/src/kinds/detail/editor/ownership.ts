@@ -32,6 +32,7 @@ type IndexedField = {
   readonly baseline: Value;
   children?: Map<string, { readonly step: PathStep; readonly field: IndexedField }>;
   claims?: FieldManagerClaim[];
+  granular?: boolean;
 };
 const tree = Symbol();
 export type FieldOwnershipIndex = {
@@ -82,8 +83,10 @@ export function indexFieldOwnership(baseline: Value): FieldOwnershipIndex {
       empty = false;
       if (child.kind !== 'map' || depth === OWNERSHIP_DEPTH_LIMIT) { partial = true; continue; }
       if (key === '.') {
-        if (depth !== 0 && Object.keys(child.value).length === 0) addClaim(field, claim);
-        else partial = true;
+        if (depth !== 0 && Object.keys(child.value).length === 0) {
+          field.granular = true;
+          addClaim(field, claim);
+        } else partial = true;
         continue;
       }
       const indexed = field.children?.get(key);
@@ -194,7 +197,7 @@ type Anchor = {
   readonly start: number;
   readonly end: number;
   readonly valueEnd: number;
-  readonly requiredField?: number;
+  readonly granular?: boolean;
 };
 
 function sequenceDash(parent: YAMLSeq.Parsed<ParsedNode>, index: number): number | undefined {
@@ -202,32 +205,26 @@ function sequenceDash(parent: YAMLSeq.Parsed<ParsedNode>, index: number): number
   return token?.type === 'block-seq' ? token.items[index]?.start.find((part) => part.type === 'seq-item-ind')?.offset : undefined;
 }
 
-function sequenceAnchor(parent: YAMLSeq.Parsed<ParsedNode>, index: number, node: ParsedNode, wholeValue: boolean, lines: LineCounter): Anchor {
+function sequenceAnchor(parent: YAMLSeq.Parsed<ParsedNode>, index: number, node: ParsedNode, granular: boolean): Anchor {
   const dash = sequenceDash(parent, index);
   const [valueStart, valueEnd] = node.range;
   const start = dash ?? valueStart;
   const end = dash !== undefined || isMap(node) || isSeq(node) ? start + 1 : valueEnd;
-  // A structured item claim does not prove ownership of its first inline field or item.
-  let firstChild: number | undefined;
-  if (!wholeValue) {
-    if (isMap(node)) firstChild = node.items[0]?.key.range[0];
-    if (isSeq(node)) firstChild = sequenceDash(node, 0) ?? node.items[0]?.range[0];
-  }
-  const requiredField = firstChild !== undefined && firstChild < (lines.lineStarts[lines.linePos(start).line] ?? Infinity) ? firstChild : undefined;
-  return { start, end, valueEnd, requiredField };
+  return { start, end, valueEnd, granular };
 }
 
-function visibleRange({ lines, text }: SourceDocument, { start, end, valueEnd }: Anchor): FieldOwnershipMark['range'] | undefined {
+function anchorRange(lines: LineCounter, { start, end }: Anchor): FieldOwnershipMark['range'] | undefined {
   if (end <= start) return undefined;
   const { line, col } = lines.linePos(start);
   const finish = lines.linePos(end);
-  if (finish.line !== line) return undefined;
-  // A gutter rail is per line. Prefix/suffix checks exclude inline siblings,
-  // including unclaimed ones, without discarding isolated fields in a flow collection.
-  if (!/^\uFEFF?[ \t]*(?:-[ \t]+)*$/.test(text.slice(lines.lineStarts[line - 1], start))) return undefined;
+  return finish.line === line ? { startLineNumber: line, startColumn: col, endLineNumber: line, endColumn: finish.col } : undefined;
+}
+
+function hasOwnLine({ lines, text }: SourceDocument, { start, valueEnd }: Anchor, line: number): boolean {
+  // Same-line claims can contribute proof to a container rail but cannot paint alone.
+  if (!/^\uFEFF?[ \t]*(?:-[ \t]+)*$/.test(text.slice(lines.lineStarts[line - 1], start))) return false;
   const lineEnd = lines.lineStarts[line] ?? text.length;
-  if (valueEnd < lineEnd && !/^[ \t]*(?:[,\]}][ \t]*)*(?:#[^\r\n]*)?\r?\n?$/.test(text.slice(valueEnd, lineEnd))) return undefined;
-  return { startLineNumber: line, startColumn: col, endLineNumber: line, endColumn: finish.col };
+  return valueEnd >= lineEnd || /^[ \t]*(?:[,\]}][ \t]*)*(?:#[^\r\n]*)?\r?\n?$/.test(text.slice(valueEnd, lineEnd));
 }
 
 type Candidate = {
@@ -235,7 +232,8 @@ type Candidate = {
   readonly range: FieldOwnershipMark['range'];
   readonly claims: FieldManagerClaim[];
   readonly changed: boolean;
-  requiredField?: number;
+  readonly ownLine: boolean;
+  granular?: YAMLMap.Parsed | YAMLSeq.Parsed<ParsedNode>;
   ambiguous?: boolean;
 };
 
@@ -260,18 +258,20 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
   function visit(field: IndexedField, node: YamlValue, anchor?: Anchor): void {
     if (isAlias(node)) { partial = true; return; }
     if (field.claims !== undefined && anchor !== undefined) {
+      const granular = (anchor.granular ?? field.granular) && (isMap(node) || isSeq(node)) ? node : undefined;
       const prior = candidates.get(anchor.start);
       if (prior !== undefined) {
         if (prior.baseline !== field.baseline) prior.ambiguous = true;
         else {
-          prior.requiredField ??= anchor.requiredField;
+          prior.granular ??= granular;
           for (const claim of field.claims) if (!prior.claims.includes(claim)) prior.claims.push(claim);
         }
       } else {
-        const range = visibleRange(doc, anchor);
+        const range = anchorRange(doc.lines, anchor);
         if (range === undefined) partial = true;
         else candidates.set(anchor.start, {
-          baseline: field.baseline, range, claims: [...field.claims], changed: !sameValue(field.baseline, node), requiredField: anchor.requiredField,
+          baseline: field.baseline, range, claims: [...field.claims], changed: !sameValue(field.baseline, node),
+          ownLine: hasOwnLine(doc, anchor, range.startLineNumber), granular,
         });
       }
     }
@@ -294,15 +294,24 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
         } else slot = select(node.items, step);
         const item = node.items[slot];
         if (item === undefined || item === null) { partial = true; continue; }
-        visit(child, item, child.claims === undefined ? undefined : sequenceAnchor(node, slot, item, step.kind === 'value', doc.lines));
+        visit(child, item, child.claims === undefined ? undefined : sequenceAnchor(node, slot, item, step.kind !== 'value'));
       }
     }
   }
 
-  function hasFieldProof(candidate: Candidate): boolean {
-    if (candidate.requiredField === undefined) return true;
-    const field = candidates.get(candidate.requiredField);
-    return field !== undefined && sameAnnotation(candidate, field);
+  function hasInlineProof(candidate: Candidate): boolean {
+    const node = candidate.granular;
+    if (node === undefined) return true;
+    const lineEnd = doc.lines.lineStarts[candidate.range.startLineNumber] ?? text.length;
+    if (node.range[0] >= lineEnd) return true;
+    // Presence of a container does not prove ownership of the children on its rail.
+    for (let i = 0; i < node.items.length; i++) {
+      const offset = isMap(node) ? node.items[i].key.range[0] : sequenceDash(node, i) ?? node.items[i].range[0];
+      if (offset >= lineEnd) break;
+      const child = candidates.get(offset);
+      if (child === undefined || !sameAnnotation(candidate, child)) return false;
+    }
+    return true;
   }
 
   visit(root, doc.root);
@@ -311,13 +320,15 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
   const marks: FieldOwnershipMark[] = [];
   for (let i = 0; i < ordered.length;) {
     const first = ordered[i++];
-    let ambiguous = first.ambiguous === true || !hasFieldProof(first);
+    let anchor = first.ownLine ? first : undefined;
+    let ambiguous = first.ambiguous === true || !hasInlineProof(first);
     while (ordered[i]?.range.startLineNumber === first.range.startLineNumber) {
       const next = ordered[i++];
-      if (!sameAnnotation(first, next) || !hasFieldProof(next)) ambiguous = true;
+      if (next.ownLine) anchor ??= next;
+      if (!sameAnnotation(first, next) || !hasInlineProof(next)) ambiguous = true;
     }
-    if (ambiguous) partial = true;
-    else marks.push({ range: first.range, claims: first.claims, changed: first.changed });
+    if (ambiguous || anchor === undefined) partial = true;
+    else marks.push({ range: anchor.range, claims: anchor.claims, changed: anchor.changed });
   }
   return { marks, partial, fold };
 }

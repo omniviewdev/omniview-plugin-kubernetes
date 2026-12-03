@@ -1,5 +1,6 @@
 import { jsonToValue } from '@omniviewdev/runtime/ui/v1';
 import { describe, expect, it } from 'vitest';
+import { isMap, parse, parseDocument } from 'yaml';
 
 import { hostRecord } from '../../testing';
 
@@ -32,6 +33,32 @@ it('keeps the exact integer carried by a large floating-point field', () => {
   expect(text).toContain('1152921504606846976.0');
   expect(parseSource(text)).toEqual(value);
   expect(() => parseSource('1152921504606847000.0')).toThrow(/losing precision/);
+});
+
+it('keeps Kubernetes YAML 1.1 spellings as strings in workload keys and values', () => {
+  const env = ['yes', 'NO', 'on', 'Off', 'Y', '2026-12-03', '012', '0b100'].map((value, i) => ({ name: `FLAG_${i}`, value }));
+  const manifest = {
+    apiVersion: 'v1', kind: 'Pod',
+    metadata: { name: 'test', annotations: { yes: 'on', NO: 'Off' } },
+    spec: { containers: [{ name: 'app', image: 'busybox:1', env }] },
+  };
+  const body = jsonToValue(manifest);
+  const text = printSource(body);
+  expect(parse(text, { version: '1.1' })).toEqual(manifest);
+  expect(parseSource(text)).toEqual(body);
+});
+
+it('quotes strings that Go parses as numbers even beyond the YAML 1.1 schema', () => {
+  const body = jsonToValue({ '0B10': '1e1_0', '+_0_x_10': '0XCAFE' });
+  const text = printSource(body);
+  expect(parseSource(text)).toEqual(body);
+  const document = parseDocument(text);
+  if (!isMap(document.contents)) throw new Error('Expected annotations to remain a mapping.');
+  // Go's decoder resolves these particular plain scalars as numbers.
+  for (const { key, value } of document.contents.items) {
+    expect(key).toMatchObject({ type: expect.stringMatching(/^QUOTE_/) });
+    expect(value).toMatchObject({ type: expect.stringMatching(/^QUOTE_/) });
+  }
 });
 
 it.each([{ kind: 'Deployment' }, { apiVersion: 'v2' }])('does not rewrite conflicting TypeMeta %j', (conflict) => {
@@ -101,6 +128,17 @@ describe('checking an edited Pod source', () => {
   it('distinguishes formatting-only changes and server-owned fields from an edited Pod', () => {
     expect(checkResourceSource(`# Local note\n${text}`, pod, podIdentity)).toEqual({ kind: 'unchanged' });
     expect(checkResourceSource(text.replace('phase: Running', 'phase: Failed'), pod, podIdentity)).toMatchObject({ kind: 'invalid', message: expect.stringContaining('status') });
+  });
+
+  it('rejects adding, changing, or removing a server-managed selfLink', () => {
+    const link = '/api/v1/namespaces/checkout/pods/cart-api';
+    const baseline = { ...pod, body: jsonToValue({ ...object, metadata: { ...object.metadata, selfLink: link } }) };
+    const withLink = printSource(baseline.body);
+    expect(checkResourceSource(withLink, baseline, podIdentity)).toEqual({ kind: 'unchanged' });
+    const removed = withLink.replace(/^ {2}selfLink:.*\n/m, '');
+    for (const [edited, saved] of [[withLink, pod], [withLink.replace(link, `${link}-other`), baseline], [removed, baseline]] as const) {
+      expect(checkResourceSource(edited, saved, podIdentity)).toMatchObject({ kind: 'invalid', message: expect.stringContaining('selfLink') });
+    }
   });
 
   it.each([

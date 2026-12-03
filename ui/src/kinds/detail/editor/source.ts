@@ -23,13 +23,22 @@ const INTEGRAL_DOUBLE_TAG: ScalarTag = {
   resolve: Number,
   stringify: ({ value }) => (value as IntegralDouble).toString(),
 };
-const PRINT_OPTIONS = { lineWidth: 0, customTags: [INTEGRAL_DOUBLE_TAG] };
+const PRINT_OPTIONS = { lineWidth: 0, compat: 'yaml-1.1', customTags: [INTEGRAL_DOUBLE_TAG] };
+
+/** The legacy Go decoder also accepts uppercase bases and removes numeric separators. */
+function quoteGoNumber(text: string): Scalar<string> | undefined {
+  if (!/^[+.\d-]/.test(text) ||
+    !/^[+-]?(?:0(?:x[\da-f]+|o[0-7]+|b[01]+)|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$/i.test(text.replaceAll('_', ''))) return undefined;
+  const node = new Scalar(text);
+  node.type = Scalar.QUOTE_DOUBLE;
+  return node;
+}
 
 function nodeOf(value: Value): Node {
   switch (value.kind) {
     case 'map': {
       const map = new YAMLMap();
-      for (const [key, child] of Object.entries(value.value)) map.items.push(new Pair(key, nodeOf(child)));
+      for (const [key, child] of Object.entries(value.value)) map.items.push(new Pair(quoteGoNumber(key) ?? key, nodeOf(child)));
       return map;
     }
     case 'list': {
@@ -49,6 +58,8 @@ function nodeOf(value: Value): Node {
     }
     case 'null':
       return new Scalar(null);
+    case 'string': case 'timestamp':
+      return quoteGoNumber(value.value) ?? new Scalar(value.value);
     default:
       return new Scalar(value.value);
   }
@@ -200,7 +211,7 @@ function equal(left: Value | undefined, right: Value | undefined): boolean {
 }
 
 const IDENTITY_FIELDS = ['name', 'namespace', 'uid', 'resourceVersion'] as const;
-const SERVER_FIELDS = ['managedFields', 'creationTimestamp', 'generation', 'deletionTimestamp', 'deletionGracePeriodSeconds'] as const;
+const SERVER_FIELDS = ['managedFields', 'selfLink', 'creationTimestamp', 'generation', 'deletionTimestamp', 'deletionGracePeriodSeconds'] as const;
 
 export function checkResourceSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): CheckResult {
   if (!canDraftSource(baseline, identity)) return { kind: 'invalid', message: `The saved source does not identify this ${identity.kind}.` };
