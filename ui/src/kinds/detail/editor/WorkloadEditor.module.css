@@ -58,24 +58,62 @@
 }
 
 .lens {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-inline-size: var(--ov-control-height);
+  min-block-size: var(--ov-control-height);
+  margin: 0;
   gap: var(--ov-spacing-4);
+  padding: var(--ov-spacing-4);
+  border: 1px solid transparent;
+  border-radius: var(--ov-radius-control);
+  background: transparent;
+  color: var(--ov-icon);
+  font: inherit;
+  cursor: pointer;
 }
 
-.lensName {
+.lens[data-selected] {
+  border-color: var(--ov-border-control);
+}
+
+.lens:hover,
+.lens[aria-expanded='true'] {
+  background: var(--ov-hover-toolbar);
+}
+
+.lens:active {
+  background: var(--ov-pressed);
+}
+
+.lens:focus-visible {
+  outline: 2px solid var(--ov-accent);
+  outline-offset: 2px;
+}
+
+.lensName,
+.lensChevron {
   display: none;
 }
 
 @container workload-editor (min-width: 28rem) {
+  .lens {
+    padding-inline: var(--ov-spacing-8);
+  }
+
   .lensName {
     display: block;
-    /* Keep the slot when Off so selection never rearranges toolbar commands. */
-    inline-size: 112px;
+    max-inline-size: 112px;
     overflow: hidden;
-    color: var(--ov-fg-muted);
+    color: var(--ov-fg);
     font-size: var(--ov-fs-12);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .lensChevron {
+    display: inline-flex;
   }
 }

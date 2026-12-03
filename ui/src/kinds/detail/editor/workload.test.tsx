@@ -195,6 +195,7 @@ it('uses recorded managers for local edits and only shows their marks in YAML', 
   rerender(<kit.MenuHost><Page /></kit.MenuHost>);
 
   const trigger = screen.getByRole('button', { name: 'Field managers' });
+  expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
   trigger.focus();
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
   const menu = screen.getByRole('menu', { name: 'Field managers' });
@@ -206,6 +207,8 @@ it('uses recorded managers for local edits and only shows their marks in YAML', 
 
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'workflow-a' }));
+  expect(trigger).toHaveAccessibleName('Field managers: workflow-a');
+  expect(trigger).toHaveTextContent('workflow-a');
   const marks = () => screen.queryByRole('list', { name: 'Annotated YAML fields' });
   expect(marks()).toHaveTextContent('workflow-a — Apply');
   expect(marks()).toHaveTextContent('workflow-b — Update');
@@ -223,7 +226,7 @@ it('uses recorded managers for local edits and only shows their marks in YAML', 
   expect(marks()).not.toHaveTextContent('local-only');
 
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  expect(screen.queryByRole('button', { name: 'Field managers' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Field managers/ })).not.toBeInTheDocument();
   expect(marks()).not.toBeInTheDocument();
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('manager: workflow-a');
   fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
@@ -233,10 +236,11 @@ it('uses recorded managers for local edits and only shows their marks in YAML', 
   rerender(<kit.MenuHost><Page /></kit.MenuHost>);
   expect(marks()).toHaveTextContent('workflow-a — Apply');
 
-  fireEvent.click(screen.getByRole('button', { name: 'Field managers' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Field managers: workflow-a' }));
   expect(screen.getByRole('menuitemradio', { name: 'workflow-a' })).toBeChecked();
   expect(screen.queryByRole('menuitemradio', { name: 'new-live-workflow' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }));
+  expect(screen.getByRole('button', { name: 'Field managers' })).not.toHaveTextContent('workflow-a');
   expect(marks()).not.toBeInTheDocument();
   expect(source().value).toContain('image: busybox:2');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');

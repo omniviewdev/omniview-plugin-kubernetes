@@ -1,4 +1,4 @@
-import { IconButton, menuTrigger, tip, useMenu, type CodeEditorInitialFold, type CodeEditorPresentation, type CodeEditorPresentationMark } from '@omniviewdev/kit';
+import { Icon, menuTrigger, tip, useMenu, type CodeEditorInitialFold, type CodeEditorPresentation, type CodeEditorPresentationMark } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -122,20 +122,23 @@ export function useFieldOwnershipLens({ active, baseline, documentKey, value, fo
   const presentation = useMemo((): CodeEditorPresentation | undefined => folds === undefined && marks === undefined
     ? undefined : { documentKey, value, initialFolds: folds, marks }, [documentKey, folds, marks, value]);
 
+  const pickerLabel = selected === undefined ? LABEL : `${LABEL}: ${selected}`;
   return {
     presentation,
     picker: revision === undefined ? null : (
-      <div className={styles.lens}>
-        <IconButton
-          icon="layers"
-          label={LABEL}
-          variant={selected === undefined ? 'ghost' : 'secondary'}
-          {...menuTrigger(menu)}
-          {...tip(selected === undefined ? LABEL : `${LABEL}: ${selected}`)}
-          data-ov-menu-label={LABEL}
-        />
-        <span className={styles.lensName} aria-hidden="true">{selected}</span>
-      </div>
+      <button
+        type="button"
+        className={styles.lens}
+        aria-label={pickerLabel}
+        data-selected={selected !== undefined || undefined}
+        {...menuTrigger(menu)}
+        {...tip(pickerLabel)}
+        data-ov-menu-label={LABEL}
+      >
+        <Icon name="layers" />
+        {selected === undefined ? null : <span className={styles.lensName}>{selected}</span>}
+        <span className={styles.lensChevron}><Icon name="chevron-down" size={12} /></span>
+      </button>
     ),
   };
 }
