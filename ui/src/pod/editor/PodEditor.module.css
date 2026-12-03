@@ -36,6 +36,22 @@
   min-inline-size: 0;
 }
 
-.feedback > span {
-  white-space: normal;
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ov-control-height);
+  min-block-size: var(--ov-control-height);
+  gap: var(--ov-spacing-4);
+  padding-inline: var(--ov-spacing-4);
+  color: var(--ov-icon);
+}
+
+.announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

@@ -1,4 +1,4 @@
-import { CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, IconButton, Status, tip, type EditorView } from '@omniviewdev/kit';
+import { CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
 import type { ResolvedResourceTarget, ResourceRecord } from '@omniviewdev/runtime/ui/v1';
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -8,6 +8,12 @@ import { canDraftPod, checkPodSource, podSourceBody, printSource, samePod, sameP
 import { usePodSchema } from './usePodSchema';
 
 const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Review changes' }] as const;
+
+type Feedback = { readonly icon: IconName; readonly label: string; readonly detail: string };
+
+const LIVE: Feedback = { icon: 'code', label: 'Live source', detail: 'The source follows the cluster until you make a local change.' };
+const DRAFT: Feedback = { icon: 'pencil', label: 'Local draft', detail: 'Edits are not sent to the cluster. Closing this window, quitting Omniview, or reloading the plugin discards the draft.' };
+const READ_ONLY: Feedback = { icon: 'eye', label: 'Read-only source', detail: 'This observation cannot start a local draft.' };
 
 type Props = {
   readonly pluginID: string;
@@ -102,13 +108,20 @@ function PodEditorWorkspace({ pluginID, name, namespace, draft: store, displayed
     setResetting(undefined);
   };
 
-  const notice = relation === 'changed' ? { role: 'attention', text: 'The live Pod changed. Your draft is kept.' } as const :
-    relation === 'replaced' ? { role: 'attention', text: 'This Pod was replaced. Your draft belongs to the previous Pod.' } as const :
-    relation === 'unavailable' ? { role: 'attention', text: 'Live source unavailable. Your draft is kept.' } as const :
-    checked?.kind === 'invalid' ? { role: 'error', text: checked.message } as const :
-    checked?.kind === 'valid' ? { role: 'healthy', text: 'YAML and Pod identity checked locally. Nothing was sent.' } as const :
-    checked?.kind === 'unchanged' ? { role: 'info', text: 'No Pod fields changed.' } as const :
-    assist.kind === 'unavailable' ? { role: 'attention', text: 'Schema assistance is unavailable.' } as const : undefined;
+  const mode = draft !== undefined ? DRAFT : editable ? LIVE : READ_ONLY;
+  const notice: Feedback | undefined =
+    relation === 'changed' ? { icon: 'status-warning', label: 'Live Pod changed', detail: 'Your draft is kept. Compare it with the latest source.' } :
+    relation === 'replaced' ? { icon: 'status-warning', label: 'Pod replaced', detail: 'Your draft belongs to the previous Pod.' } :
+    relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
+    checked?.kind === 'invalid' ? { icon: 'status-error', label: 'Check failed', detail: checked.message } :
+    checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: 'YAML and Pod identity checked locally. Nothing was sent to the cluster.' } :
+    checked?.kind === 'unchanged' ? { icon: 'status-info', label: 'No Pod fields changed', detail: 'Only comments or formatting changed.' } :
+    assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined;
+  const feedbackLabel = notice === undefined ? mode.label : `${mode.label} · ${notice.label}`;
+  const feedbackDetail = notice === undefined ? mode.detail : `${notice.detail}\n${mode.detail}`;
+  // The badge is passive; keyboard focus on its related command reveals the same details.
+  const actionTip = tip(`${relation === 'changed' ? 'Compare with latest' : checkLabel}\n${feedbackDetail}`);
+  const descriptionId = `${instance}-editor-feedback`;
 
   return (
     <div className={styles.workspace} data-pod-editor="">
@@ -157,14 +170,24 @@ function PodEditorWorkspace({ pluginID, name, namespace, draft: store, displayed
         ) : null}
       </EditorWorkspace>
       <footer className={styles.footer} aria-label="Pod editor actions">
-        <Status role="info" {...tip('Edits are not sent to the cluster. Closing this window, quitting Omniview, or reloading the plugin discards the draft.')}>
-          {draft !== undefined ? 'Local draft' : editable ? 'Live source' : 'Read-only source'}
-        </Status>
-        <div className={styles.feedback} role="status">
-          {notice === undefined ? null : <Status role={notice.role}>{notice.text}</Status>}
+        <div className={styles.feedback}>
+          <span
+            className={styles.indicator}
+            role="img"
+            aria-label={feedbackLabel}
+            aria-describedby={descriptionId}
+            {...tip(`${feedbackLabel}\n${feedbackDetail}`)}
+          >
+            <Icon name={mode.icon} />
+            {notice === undefined ? null : <Icon name={notice.icon} />}
+          </span>
+          <span id={descriptionId} hidden>{feedbackDetail}</span>
+          <span className={styles.announcement} role="status" aria-label="Pod editor feedback">
+            {notice === undefined ? mode.label : `${feedbackLabel}. ${notice.detail}`}
+          </span>
         </div>
         {relation === 'changed' ? (
-          <IconButton icon="split" label="Compare with latest" {...tip('Compare with latest')} variant="primary" onClick={() => {
+          <IconButton icon="split" label="Compare with latest" {...actionTip} variant="primary" onClick={() => {
             setView('review');
             setAgainstLatest(true);
           }} />
@@ -172,7 +195,7 @@ function PodEditorWorkspace({ pluginID, name, namespace, draft: store, displayed
           <IconButton
             icon="check"
             label={checkLabel}
-            {...tip(checkLabel)}
+            {...actionTip}
             variant={checkReason === undefined && checked?.kind !== 'valid' ? 'primary' : 'secondary'}
             disabledReason={checkReason}
             onClick={check}
