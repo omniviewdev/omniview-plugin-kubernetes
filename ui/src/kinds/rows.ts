@@ -10,7 +10,7 @@ import type { ObjectMeta } from './object';
  */
 export function identityOf(host: HostRecord, object: { readonly metadata?: ObjectMeta }, generated: boolean): KindRow {
   const name = object.metadata?.name ?? '';
-  return { key: host.key, name, namespace: object.metadata?.namespace ?? '', nameTail: generated ? nameTail(name) : 0, createdAt: createdAt(object) };
+  return { key: host.key, resourceReference: host.record.reference, name, namespace: object.metadata?.namespace ?? '', nameTail: generated ? nameTail(name) : 0, createdAt: createdAt(object) };
 }
 
 /**

@@ -63,7 +63,7 @@ export type KindView<TRow extends KindRow> = {
   /** The user's Refresh: the rows stay while the collection is refreshed. */
   readonly refresh: () => Promise<void>;
   /** Resolves a rendered row in the current acquisition, only on a list that offers Delete. */
-  readonly deleteTarget?: (row: KindRow) => ResourceDeleteTargetV1 | undefined;
+  readonly deleteTarget?: (row: TRow) => ResourceDeleteTargetV1 | undefined;
 };
 
 export type UseKindRowsOptions = {
@@ -186,31 +186,42 @@ export function useKindRows<TRow extends KindRow>(kind: KindDefinition<TRow>, { 
     ? !refreshing && collection.resources.isSuccess && collection.isSynced && collection.isAcquiredRequestCurrent
     : !firstSet.resources.isFetching && firstSet.resources.isSuccess && firstSet.isAcquiredRequestCurrent);
   const needsWitness = complete && collection.isLive;
+  const recordOf = useMemo(() => {
+    if (!allowDelete || records === undefined) {
+      return undefined;
+    }
+
+    // The projection preserves acquisition order. Build the exact-object lookup only when an action needs it.
+    let byRow: Map<TRow, HostRecord> | undefined;
+    return (row: TRow) => {
+      if (byRow === undefined) {
+        byRow = new Map();
+        for (let index = 0; index < records.length; index++) {
+          byRow.set(unordered[index], records[index]);
+        }
+      }
+
+      return byRow.get(row);
+    };
+  }, [allowDelete, records, unordered]);
   const deleteTarget = useMemo(() => {
     if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
       return undefined;
     }
 
-    // Index only if someone asks for a target, then reuse the same index for the rest of that selection.
-    let byKey: Map<string, HostRecord> | undefined;
-    return (row: KindRow) => {
-      if (!current || records === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
+    return (row: TRow) => {
+      if (!current || recordOf === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
         acquired.target.type !== kind.type || (keep !== undefined && !keep.has(row.namespace))) {
         return undefined;
       }
 
-      if (byKey === undefined) {
-        byKey = new Map();
-        for (const host of records) byKey.set(host.key, host);
-      }
-
-      const host = byKey.get(row.key);
+      const host = recordOf(row);
       // A live source can revoke membership before it publishes new rows or status.
-      return host !== undefined && kind.model.row(host) === row && (!needsWitness || extensionRootOf(host) !== undefined)
+      return host !== undefined && (!needsWitness || extensionRootOf(host) !== undefined)
         ? resourceDeleteTarget(host, acquired, capabilities, kind.kind, row.name, kind.namespaced ? row.namespace : undefined)
         : undefined;
     };
-  }, [allowDelete, capabilities, current, records, acquired, connectionID, kind, keep, needsWitness]);
+  }, [allowDelete, capabilities, current, recordOf, acquired, connectionID, kind, keep, needsWitness]);
 
   return {
     state,

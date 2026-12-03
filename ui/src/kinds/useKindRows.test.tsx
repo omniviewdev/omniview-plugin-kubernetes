@@ -236,6 +236,59 @@ describe('delete targets from the list', () => {
     expect(actions()).toStrictEqual({ checkout: undefined, monitoring: undefined });
   });
 
+  it('does not resolve a row from an older snapshot even when its UID and key still match', () => {
+    const first = observed('checkout', 'pod:checkout', 'native:91');
+    const next = observed('checkout', 'pod:checkout', 'native:92');
+    const types = [deletable];
+    answer({ types, page: [first] });
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+    const [previous] = result.current.rows;
+
+    answer({ types, page: [next] });
+    rerender();
+    expect(result.current.deleteTarget?.(previous)).toBeUndefined();
+    expect(result.current.deleteTarget?.(result.current.rows[0])?.expectedRevision).toBe('native:92');
+  });
+
+  it('looks up 50 tail rows with at most one pass over the acquisition, never during render', () => {
+    const records = Array.from({ length: 320 }, (_, index) => observed(`namespace-${String(index).padStart(3, '0')}`, `pod:${index}`, `native:${index}`));
+    const projection = podDefinition.model.rows(records);
+    let rowReads = 0;
+    const tracked = new Proxy(projection, {
+      get(rows, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) {
+          rowReads++;
+        }
+
+        return Reflect.get(rows, key, receiver);
+      },
+    });
+    const kind = { ...podDefinition, model: { ...podDefinition.model, rows: () => tracked } };
+    const acquired = { types: [deletable], collection: records, synced: true };
+    answer(acquired);
+    const { result, rerender } = renderHook(
+      (allowDelete: boolean) => useKindRows(kind, { connectionID: 'kind-a', allowDelete }),
+      { initialProps: false },
+    );
+    const tail = result.current.rows.slice(-50);
+    const expected = records.slice(-50).map(record => record.record.sourceRevision);
+    const revisions = () => tail.map(row => result.current.deleteTarget?.(row)?.expectedRevision);
+
+    rowReads = 0;
+    rerender(true);
+    expect(rowReads).toBe(0);
+    expect(revisions()).toEqual(expected);
+    expect(rowReads).toBeLessThanOrEqual(records.length);
+
+    answer({ ...acquired, fetching: true });
+    rerender(true);
+    answer(acquired);
+    rerender(true);
+    rowReads = 0;
+    expect(revisions()).toEqual(expected);
+    expect(rowReads).toBe(0);
+  });
+
   it('retains preview rows but refuses Delete after a first-page refetch is forbidden', () => {
     const checkout = observed('checkout', 'pod:checkout', 'native:91');
     const initial = { types: [deletable], page: [checkout] };

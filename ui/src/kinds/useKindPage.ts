@@ -24,6 +24,8 @@ const NO_CONNECTIONS: KindListSource<never> = { ...WAITING, state: { kind: 'fail
 /** The row facts hook of a kind that publishes none: the same function for every page that has no `list.useRowFacts`, so the hooks a page runs never change. */
 export const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
 
+const selectionIdentity = ({ resourceReference, key }: KindRow) => resourceReference?.incarnation ? resourceReference : key;
+
 /**
  * How the page sits in the frame: the tab, the status bar's path and the scope lane, as plain data. The lane is declared from the first render (`connectionFace`): the
  * connection the page reads, once the plugin's connections have answered, or the one the route names while they are on their way. A value the page learns from its data
@@ -89,5 +91,10 @@ export function useKindPage<TRow extends KindRow>(
   }
 
   // The words of a refusal name what the data layer says it read (`KindView.read`).
-  return { frame, source: kindListSource(view, kind.nouns.other), deleteTarget: view.deleteTarget };
+  return {
+    frame,
+    source: kindListSource(view, kind.nouns.other),
+    deleteTarget: view.deleteTarget,
+    selectionIdentity: view.deleteTarget === undefined ? undefined : selectionIdentity,
+  };
 }

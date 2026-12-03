@@ -1,5 +1,5 @@
 import type { ChipTone, IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
 import type { MenuOutlet } from '../contract/page';
@@ -48,6 +48,8 @@ export type Cell =
 export type KindRow = {
   /** `HostRecord.key`, the host's identity of the record. Neither the name nor any field mints one. */
   readonly key: string;
+  /** The observed address and UID, without its resource body. */
+  readonly resourceReference?: ResourceReference | undefined;
   readonly name: string;
   /** Empty when the object has none. */
   readonly namespace: string;
