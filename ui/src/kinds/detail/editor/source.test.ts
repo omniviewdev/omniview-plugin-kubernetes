@@ -1,9 +1,9 @@
 import { jsonToValue } from '@omniviewdev/runtime/ui/v1';
 import { describe, expect, it } from 'vitest';
 
-import { hostRecord } from '../../kinds/testing';
+import { hostRecord } from '../../testing';
 
-import { canDraftPod, checkPodSource, parseSource, podSourceBody, printSource } from './source';
+import { canDraftSource, checkResourceSource, parseSource, resourceSourceBody, printSource } from './source';
 
 const object = {
   apiVersion: 'v1',
@@ -17,6 +17,7 @@ const object = {
 };
 const host = hostRecord(object);
 const pod = { ...host.record, reference: { ...host.record.reference, incarnation: 'pod-1' }, sourceRevision: '17' };
+const podIdentity = { kind: 'Pod', type: host.record.reference.address.type, name: 'cart-api', namespace: 'checkout' };
 
 it('round-trips exact signed 64-bit fields and numeric-looking string values in block YAML', () => {
   const body = jsonToValue({ ...object, exact: [-9223372036854775808n, 9223372036854775807n], decimal: -0 });
@@ -36,9 +37,9 @@ it('keeps the exact integer carried by a large floating-point field', () => {
 it.each([{ kind: 'Deployment' }, { apiVersion: 'v2' }])('does not rewrite conflicting TypeMeta %j', (conflict) => {
   const body = jsonToValue({ ...object, ...conflict });
   const observed = { ...pod, body };
-  expect(canDraftPod(observed)).toBe(false);
-  expect(printSource(podSourceBody(observed))).toEqual(printSource(body));
-  expect(checkPodSource(printSource(body), observed)).toMatchObject({ kind: 'invalid' });
+  expect(canDraftSource(observed, podIdentity)).toBe(false);
+  expect(printSource(resourceSourceBody(observed, podIdentity))).toEqual(printSource(body));
+  expect(checkResourceSource(printSource(body), observed, podIdentity)).toMatchObject({ kind: 'invalid' });
 });
 
 it('does not turn a projected Pod body into an editable manifest', () => {
@@ -48,15 +49,38 @@ it('does not turn a projected Pod body into an editable manifest', () => {
     representation: { id: 'kubernetes.model.v1/v1', revision: '1' },
     coverage: { kind: 'partial', paths: ['/metadata/managedFields'] },
   };
-  expect(canDraftPod(projected)).toBe(false);
-  expect(printSource(podSourceBody(projected))).not.toMatch(/^(?:apiVersion|kind):/m);
+  expect(canDraftSource(projected, podIdentity)).toBe(false);
+  expect(printSource(resourceSourceBody(projected, podIdentity))).not.toMatch(/^(?:apiVersion|kind):/m);
+});
+
+it('uses the exact served group and version rather than assuming v1', () => {
+  const identity = { ...podIdentity, kind: 'CronJob', type: 'k8s:batch/cronjobs' };
+  const body = jsonToValue({ metadata: object.metadata, spec: { schedule: '0 * * * *' } });
+  const id = 'kubernetes.object.v1/batch/v1beta1';
+  const observed = { ...pod, body, reference: { ...pod.reference, address: { ...pod.reference.address, type: identity.type } }, representation: { id, revision: id } };
+  const text = printSource(resourceSourceBody(observed, identity));
+  expect(text).toContain('apiVersion: batch/v1beta1\nkind: CronJob\n');
+  expect(checkResourceSource(text.replace('v1beta1', 'v1'), observed, identity)).toMatchObject({ kind: 'invalid' });
+  expect(canDraftSource({ ...observed, representation: { ...observed.representation, id: 'kubernetes.object.v1/apps/v1beta1' } }, identity)).toBe(false);
+});
+
+it('requires the route, native address, metadata, UID and revision to name the same workload', () => {
+  expect(canDraftSource(pod, podIdentity)).toBe(true);
+  expect(canDraftSource(pod, { ...podIdentity, namespace: 'other' })).toBe(false);
+  expect(canDraftSource(pod, { ...podIdentity, name: 'other' })).toBe(false);
+  expect(canDraftSource({ ...pod, sourceRevision: '18' }, podIdentity)).toBe(false);
+  expect(canDraftSource({ ...pod, reference: { ...pod.reference, incarnation: 'replaced' } }, podIdentity)).toBe(false);
+  expect(canDraftSource({
+    ...pod,
+    reference: { ...pod.reference, address: { ...pod.reference.address, scope: [{ dimension: 'other', value: podIdentity.namespace }] } },
+  }, podIdentity)).toBe(false);
 });
 
 describe('checking an edited Pod source', () => {
   const text = printSource(pod.body);
 
   it('checks local changes against the frozen Pod identity without a write', () => {
-    expect(checkPodSource(text.replace('busybox:1', 'busybox:2'), pod)).toEqual({ kind: 'valid' });
+    expect(checkResourceSource(text.replace('busybox:1', 'busybox:2'), pod, podIdentity)).toEqual({ kind: 'valid' });
     for (const edited of [
       text.replace('cart-api', 'someone-else'),
       text.replace('checkout', 'another-namespace'),
@@ -65,13 +89,13 @@ describe('checking an edited Pod source', () => {
       text.replace('pod-1', 'replacement'),
       text.replace(/^ {2}resourceVersion:.*\n/m, ''),
     ]) {
-      expect(checkPodSource(edited, pod)).toMatchObject({ kind: 'invalid', message: expect.stringContaining('identity') });
+      expect(checkResourceSource(edited, pod, podIdentity)).toMatchObject({ kind: 'invalid', message: expect.stringContaining('identity') });
     }
   });
 
   it('distinguishes formatting-only changes and server-owned fields from an edited Pod', () => {
-    expect(checkPodSource(`# Local note\n${text}`, pod)).toEqual({ kind: 'unchanged' });
-    expect(checkPodSource(text.replace('phase: Running', 'phase: Failed'), pod)).toMatchObject({ kind: 'invalid', message: expect.stringContaining('status') });
+    expect(checkResourceSource(`# Local note\n${text}`, pod, podIdentity)).toEqual({ kind: 'unchanged' });
+    expect(checkResourceSource(text.replace('phase: Running', 'phase: Failed'), pod, podIdentity)).toMatchObject({ kind: 'invalid', message: expect.stringContaining('status') });
   });
 
   it.each([
@@ -84,6 +108,6 @@ describe('checking an edited Pod source', () => {
     ['an out-of-range integer', text.replace('9223372036854775807', '9223372036854775808')],
     ['a rounded decimal integer', text.replace('9223372036854775807', '9007199254740993.0')],
   ])('rejects %s', (_, edited) => {
-    expect(checkPodSource(edited, pod)).toMatchObject({ kind: 'invalid' });
+    expect(checkResourceSource(edited, pod, podIdentity)).toMatchObject({ kind: 'invalid' });
   });
 });

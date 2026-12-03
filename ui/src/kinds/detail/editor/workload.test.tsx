@@ -4,12 +4,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import type { ContextV1 } from '../contract/v1';
-import { hostRecord } from '../kinds/testing';
-
-import { podDetail } from './data/object';
-import * as data from './data/usePod';
-import { usePodPage } from './usePodPage';
+import type { ContextV1, PageV1, PanelHostV1 } from '../../../contract/v1';
+import { podPage } from '../../../pod';
+import { podDetail } from '../../../pod/data/object';
+import * as data from '../../../pod/data/usePod';
+import { kindPages } from '../../index';
+import { hostRecord } from '../../testing';
 
 const kitSupport = vi.hoisted(() => ({ editors: true }));
 
@@ -17,10 +17,14 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importOriginal) => ({
   ...await importOriginal<typeof runtime>(),
   extensionRootOf: vi.fn(),
   resolveResourceSchema: vi.fn(),
+  useConnectionReadiness: vi.fn(),
   useConnectionMetadata: vi.fn(),
   useConnections: vi.fn(),
+  useResolvedResourceTarget: vi.fn(),
+  useResources: vi.fn(),
+  useResourceTypes: vi.fn(),
 }));
-vi.mock('./data/usePod', () => ({ usePod: vi.fn() }));
+vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
 function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus }: {
   uri: string; accessibleLabel: string; value: string; onChange?: (value: string) => void; readOnly?: boolean; schema?: { $id: string }; autoFocus?: boolean;
@@ -57,7 +61,7 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
   );
 }
 
-// The kit tests the Monaco surfaces; use editable controls at that boundary to drive actual Pod commands.
+// The kit tests the Monaco surfaces; use editable controls at that boundary to drive actual editor commands.
 vi.mock('@omniviewdev/kit', async (importOriginal) => ({
   ...await importOriginal<typeof kit>(),
   get CodeEditor() { return kitSupport.editors ? SourceSurface : undefined; },
@@ -83,6 +87,7 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => ({
 const connection = 'kind-a-54c660ecd1';
 const route = { connection, page: 'pod', params: { namespace: 'checkout', name: 'cart-api' } } satisfies ContextV1['route'];
 const context: ContextV1 = { plugin: 'kubernetes', route };
+const pages: Readonly<Record<string, PageV1>> = { ...kindPages(), pod: podPage };
 
 function record(image = 'busybox:1', resourceVersion = '17', uid = 'pod-1'): runtime.HostRecord {
   const host = hostRecord({
@@ -110,23 +115,35 @@ function present(host: runtime.HostRecord, overrides: Partial<data.PodView> = {}
   });
 }
 
-function admittedSchema(id = 'pod-schema') {
+function admittedSchema(id = 'pod-schema', host = initial) {
   return {
-    type: 'k8s:/pods', target: { representation: initial.record.representation }, observation: id, status: 'available' as const,
+    type: host.record.reference.address.type, target: { representation: host.record.representation }, observation: id, status: 'available' as const,
     document: { documentId: id, schema: { $id: id, type: 'object' } },
   };
 }
 
-function Page({ selected = 'editor', label = 'Pod visit' }: { selected?: 'overview' | 'editor'; label?: string }) {
-  const { source, unsaved } = usePodPage(context);
+function Page({ selected = 'editor', label = 'Pod visit', location = context }: {
+  selected?: 'overview' | 'editor'; label?: string; location?: ContextV1;
+}) {
+  const page = pages[location.route.page];
+  if (page?.kind !== 'detail') throw new Error(`No detail page: ${location.route.page}`);
+  const { usePage } = page;
+  const { source, unsaved } = usePage(location);
   const panel = source.view?.tabs[selected];
+  const commands = source.view?.commands;
   return (
     <section aria-label={label}>
       <output aria-label="Unsaved draft">{unsaved ? 'Unsaved' : 'Clean'}</output>
       {source.state.kind === 'failed' && source.state.retry !== undefined ? (
         <button type="button" onClick={source.state.retry}>Retry Pod read</button>
       ) : null}
-      {panel?.kind === 'custom' ? panel.content : <p>{selected === 'overview' ? 'Overview' : 'Pod unavailable'}</p>}
+      {panel?.kind === 'custom' ? panel.content : panel?.kind === 'overview' ? (
+        <section aria-label="Overview">
+          {[commands?.primary, ...commands?.secondary ?? []].map((command) => command && (
+            <button key={command.id} type="button" onClick={command.onSelect} disabled={command.disabledReason !== undefined}>{command.label}</button>
+          ))}
+        </section>
+      ) : null}
     </section>
   );
 }
@@ -157,7 +174,9 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   page.rerender(<Page />);
   await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'pod-schema'));
   expect(schema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, representation: initial.record.representation }));
-  expect(screen.getByRole('img', { name: 'Live source' })).toHaveAccessibleDescription(/follows the cluster/i);
+  const live = screen.getByRole('img', { name: 'Live source' });
+  expect(live).toHaveTextContent(/^Live$/);
+  expect(live).not.toHaveAccessibleDescription();
   const saved = source().value;
   expect(saved).toContain('apiVersion: v1\nkind: Pod\n');
   fireEvent.change(source(), { target: { value: saved.replace('cart-api', 'other-name') } });
@@ -174,7 +193,7 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
   fireEvent.change(review, { target: { value: review.value.replace('busybox:2', 'busybox:3') } });
   expect(screen.queryByRole('img', { name: /local checks passed/i })).not.toBeInTheDocument();
-  expect(screen.getByRole('img', { name: 'Local draft' })).toHaveAccessibleDescription(/closing this window.*discards the draft/i);
+  expect(screen.getByRole('img', { name: 'Local draft' })).toHaveAccessibleDescription(/closing this tab.*discards the draft/i);
   expect(schema).toHaveBeenCalledTimes(1);
   page.rerender(<Page selected="overview" />);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
@@ -307,4 +326,140 @@ it('withdraws stale schema during mounted revalidation and ignores a response af
   } finally {
     now.mockRestore();
   }
+});
+
+const workloads = [
+  ['pod', 'Pod', 'k8s:/pods', 'v1', ['Logs', 'Shell']],
+  ['deployment', 'Deployment', 'k8s:apps/deployments', 'apps/v1', ['Scale', 'Restart', 'Logs']],
+  ['statefulset', 'StatefulSet', 'k8s:apps/statefulsets', 'apps/v1', ['Scale', 'Restart', 'Logs']],
+  ['daemonset', 'DaemonSet', 'k8s:apps/daemonsets', 'apps/v1', ['Restart', 'Logs']],
+  ['replicaset', 'ReplicaSet', 'k8s:apps/replicasets', 'apps/v1', ['Logs']],
+  ['job', 'Job', 'k8s:batch/jobs', 'batch/v1', ['Logs']],
+  ['cronjob', 'CronJob', 'k8s:batch/cronjobs', 'batch/v1', ['Run now', 'Suspend']],
+] as const;
+
+const at = (page: string): ContextV1 => ({ ...context, route: { ...route, page } });
+
+function workload(type: string, resourceVersion = '17', track = 'saved'): runtime.HostRecord {
+  const uid = 'workload-1';
+  const host = hostRecord({
+    metadata: { ...route.params, uid, resourceVersion, labels: { track } },
+    spec: { replicas: 1 },
+    status: { replicas: 1 },
+  }, undefined, type);
+  return { ...host, route: { connection }, record: { ...host.record, reference: { ...host.record.reference, incarnation: uid }, sourceRevision: resourceVersion } };
+}
+
+function following(host: runtime.HostRecord, {
+  capability = true, live = true, acquired = true, representation = host.record.representation.id,
+} = {}): runtime.ResolvedResourceTarget {
+  const { address } = host.record.reference;
+  const scope = [
+    { dimension: 'namespace', match: 'oneOf', values: [address.scope[0].value] },
+    { dimension: 'name', match: 'oneOf', values: [address.id] },
+  ] as const;
+  const exact: runtime.ResolvedResourceTarget = {
+    ...target,
+    target: { route: host.route, provider: address.provider, authority: address.authority, type: address.type, representation, scope },
+  };
+  vi.mocked(runtime.useConnectionReadiness).mockReturnValue({ phase: 'connected', connect: settle } as never);
+  vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: {
+    data: [{ type: address.type, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
+  } } as never);
+  vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: exact } as never);
+  vi.mocked(runtime.useResources).mockImplementation(({ live: watch }) => ({
+    resources: { data: { records: [host] }, isSuccess: true, refetch: settle },
+    isLive: watch && live,
+    isSynced: true,
+    isAcquiredRequestCurrent: acquired,
+  } as never));
+  return exact;
+}
+
+it('offers the editor only on registered workload details', () => {
+  const editorPages = Object.entries(pages).flatMap(([id, page]) =>
+    page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'editor') ? [id] : []);
+  expect(editorPages.sort()).toEqual(workloads.map(([page]) => page).sort());
+});
+
+it.each(workloads)('opens the exact %s source without replacing overview commands', async (page, kind, type, apiVersion, commands) => {
+  const host = page === 'pod' ? initial : workload(type);
+  const exact = page === 'pod' ? target : following(host);
+  const schema = vi.mocked(runtime.resolveResourceSchema);
+  schema.mockResolvedValue(admittedSchema('workload-schema', host));
+  const location = at(page);
+  const mounted = render(<Page location={location} selected="overview" />);
+  const overview = within(screen.getByRole('region', { name: 'Overview' }));
+  expect(overview.getAllByRole('button').map((button) => button.textContent)).toEqual(commands);
+  expect(schema).not.toHaveBeenCalled();
+  mounted.rerender(<Page location={location} />);
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: `${kind} YAML · cart-api` });
+  expect(yaml.value).toContain(`apiVersion: ${apiVersion}\nkind: ${kind}\n`);
+  expect(yaml).not.toHaveAttribute('readonly');
+  await waitFor(() => expect(yaml).toHaveAttribute('data-schema', 'workload-schema'));
+  expect(schema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: exact, representation: host.record.representation }));
+});
+
+it.each([
+  ['a snapshot without source updates', { capability: false }],
+  ['a finished snapshot despite advertised updates', { live: false }],
+  ['a retained acquisition', { acquired: false }],
+  ['an observation outside the bound representation', { representation: 'kubernetes.object.v1/apps/v1beta1' }],
+] as const)('shows %s as read-only with no schema demand', async (_case, options) => {
+  following(workload('k8s:apps/deployments'), options);
+  render(<Page location={at('deployment')} />);
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
+  expect(yaml).toHaveAttribute('readonly');
+  expect(screen.getByRole('img', { name: 'Read-only source' })).toHaveTextContent(/^Read-only$/);
+  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+});
+
+it.each(['partial raw', 'complete model'])('shows a %s workload without inventing TypeMeta or opening a draft', async (format) => {
+  const host = workload('k8s:batch/jobs');
+  const observed = { ...host, record: format === 'partial raw'
+    ? { ...host.record, coverage: { kind: 'partial', paths: ['/spec/template'] } }
+    : { ...host.record, representation: { id: 'kubernetes.model.v1/batch/v1', revision: 'kubernetes.model.v1/batch/v1' } },
+  };
+  following(observed);
+  render(<Page location={at('job')} />);
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Job YAML · cart-api' });
+  expect(yaml).toHaveAttribute('readonly');
+  expect(yaml.value).toContain('resourceVersion: "17"');
+  expect(yaml.value).not.toMatch(/^(?:apiVersion|kind):/m);
+  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+});
+
+it('keeps the Deployment Logs action on the live resource while a draft stays local', async () => {
+  const host = workload('k8s:apps/deployments');
+  following(host);
+  const open = vi.fn<PanelHostV1['logs']['open']>(() => ({ id: 'logs-1', close: vi.fn() }));
+  const location = { ...at('deployment'), panel: { logs: { open } } };
+  const mounted = render(<Page location={location} />);
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
+  fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
+  expect(screen.getByRole('img', { name: 'Local draft' })).toHaveTextContent(/^Draft$/);
+  expect(open).not.toHaveBeenCalled();
+  mounted.rerender(<Page location={location} selected="overview" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Logs' }));
+  expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    resource: expect.objectContaining({ route: location.route, kind: 'Deployment' }),
+  }));
+  mounted.rerender(<Page location={location} />);
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' }).value).toContain('track: local');
+});
+
+it('does not reset a batch draft against a revision newer than the confirmation', async () => {
+  following(workload('k8s:batch/cronjobs'));
+  const location = at('cronjob');
+  const mounted = render(<Page location={location} />);
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'CronJob YAML · cart-api' });
+  fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  following(workload('k8s:batch/cronjobs', '18', 'latest'));
+  mounted.rerender(<Page location={location} />);
+  const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Reset' }));
+  expect(dialog.getByText('The saved CronJob changed. Nothing was reset.')).toBeVisible();
+  expect(yaml.value).toContain('track: local');
+  expect(yaml.value).toContain('resourceVersion: "17"');
 });

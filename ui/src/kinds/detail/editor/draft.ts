@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import type { CheckResult } from './source';
 
-export type PodDraft = {
+export type ResourceDraft = {
   readonly baseline: ResourceRecord;
   readonly original: string;
   readonly text: string;
@@ -11,15 +11,15 @@ export type PodDraft = {
 };
 
 export type DraftStore = {
-  readonly read: () => PodDraft | undefined;
+  readonly read: () => ResourceDraft | undefined;
   readonly dirty: () => boolean;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly write: (next: PodDraft | undefined) => void;
+  readonly write: (next: ResourceDraft | undefined) => void;
 };
 
 function createDraftStore(): DraftStore {
   const listeners = new Set<() => void>();
-  let draft: PodDraft | undefined;
+  let draft: ResourceDraft | undefined;
   return {
     read: () => draft,
     dirty: () => draft !== undefined,
@@ -36,7 +36,7 @@ function createDraftStore(): DraftStore {
 }
 
 /** Keep draft text above the in-page tabs. The page subscribes only to the dirty bit, not each edit. */
-export function usePodDraft(identity: string): DraftStore {
+export function useResourceDraft(identity: string): DraftStore {
   const [owned, setOwned] = useState(() => ({ identity, store: createDraftStore() }));
   if (owned.identity !== identity) {
     const store = createDraftStore();

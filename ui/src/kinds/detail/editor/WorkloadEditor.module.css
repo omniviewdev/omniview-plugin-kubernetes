@@ -44,7 +44,7 @@
   min-block-size: var(--ov-control-height);
   gap: var(--ov-spacing-4);
   padding-inline: var(--ov-spacing-4);
-  color: var(--ov-icon);
+  color: var(--ov-fg-muted);
 }
 
 .announcement {

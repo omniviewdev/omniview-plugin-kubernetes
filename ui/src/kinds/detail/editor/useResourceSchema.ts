@@ -14,7 +14,7 @@ const PENDING: Assist = { kind: 'pending' };
 const UNAVAILABLE: Assist = { kind: 'unavailable' };
 
 /** Retire enrichment with its demand, not the resource's content revision. */
-export function usePodSchema(pluginID: string, target: ResolvedResourceTarget | undefined, representation: Representation | undefined): Assist {
+export function useResourceSchema(pluginID: string, target: ResolvedResourceTarget | undefined, representation: Representation | undefined): Assist {
   const id = representation?.id;
   const revision = representation?.revision;
   const request = useMemo<Request | undefined>(() => (

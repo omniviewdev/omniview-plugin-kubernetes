@@ -123,42 +123,55 @@ function string(value: Value | undefined): string | undefined {
   return value?.kind === 'string' ? value.value : undefined;
 }
 
-const POD_KIND = { kind: 'string', value: 'Pod' } as const;
-const POD_VERSION = { kind: 'string', value: 'v1' } as const;
+export type SourceKind = { readonly type: string; readonly kind: string };
+export type SourceIdentity = SourceKind & { readonly name: string; readonly namespace: string };
 
-function nativePod(record: ResourceRecord): boolean {
-  const { provider, type } = record.reference.address;
-  return provider === 'kubernetes' && type === 'k8s:/pods' && record.representation.id === 'kubernetes.object.v1/v1';
+const RAW = 'kubernetes.object.v1/';
+const API_VERSION = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
+
+function rawAPIVersion(record: ResourceRecord, { type }: SourceKind): string | undefined {
+  const { address } = record.reference;
+  const { id, revision } = record.representation;
+  if (address.provider !== 'kubernetes' || address.type !== type || !revision || !id.startsWith(RAW) ||
+    record.coverage.kind !== 'complete' || record.coverage.paths.length !== 0) return undefined;
+  const apiVersion = id.slice(RAW.length);
+  const slash = apiVersion.indexOf('/');
+  const group = slash === -1 ? '' : apiVersion.slice(0, slash);
+  return group === type.slice('k8s:'.length, type.indexOf('/')) && API_VERSION.test(apiVersion.slice(slash + 1))
+    ? apiVersion : undefined;
 }
 
-function agreesWithPodType(body: Fields): boolean {
-  return (!Object.hasOwn(body, 'kind') || string(body.kind) === POD_KIND.value) &&
-    (!Object.hasOwn(body, 'apiVersion') || string(body.apiVersion) === POD_VERSION.value);
+function agreesWithType(body: Fields, kind: string, apiVersion: string): boolean {
+  return (!Object.hasOwn(body, 'kind') || string(body.kind) === kind) &&
+    (!Object.hasOwn(body, 'apiVersion') || string(body.apiVersion) === apiVersion);
 }
 
-/** Kubernetes LIST omits item TypeMeta. Restore it only from the exact native Pod representation. */
-export function podSourceBody(record: ResourceRecord): Value {
+/** Kubernetes LIST omits item TypeMeta. Restore it only from the exact, complete raw representation. */
+export function resourceSourceBody(record: ResourceRecord, source: SourceKind): Value {
   const body = fields(record.body);
-  if (body === undefined || !nativePod(record) || !agreesWithPodType(body) ||
+  const apiVersion = rawAPIVersion(record, source);
+  const { kind } = source;
+  if (body === undefined || apiVersion === undefined || !agreesWithType(body, kind, apiVersion) ||
     (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return record.body;
-  return { kind: 'map', value: { apiVersion: POD_VERSION, kind: POD_KIND, ...body } };
+  return { kind: 'map', value: { apiVersion: { kind: 'string', value: apiVersion }, kind: { kind: 'string', value: kind }, ...body } };
 }
 
 /** A retained or projected resource can be read, but it cannot start an editable draft. */
-export function canDraftPod(record: ResourceRecord): boolean {
+export function canDraftSource(record: ResourceRecord, identity: SourceIdentity): boolean {
   const { address, incarnation } = record.reference;
   const [namespace] = address.scope;
   const body = fields(record.body);
   const metadata = fields(body?.metadata);
-  return body !== undefined && nativePod(record) && agreesWithPodType(body) &&
-    record.coverage.kind === 'complete' && record.coverage.paths.length === 0 &&
-    !!address.authority && !!address.id && address.scope.length === 1 && namespace?.dimension === 'namespace' && !!namespace.value &&
+  const apiVersion = rawAPIVersion(record, identity);
+  return body !== undefined && apiVersion !== undefined && agreesWithType(body, identity.kind, apiVersion) &&
+    !!address.authority && !!identity.name && address.id === identity.name &&
+    !!identity.namespace && address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
     !!incarnation && !!record.sourceRevision &&
     string(metadata?.name) === address.id && string(metadata?.namespace) === namespace.value &&
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 
-export function samePod(left: ResourceRecord, right: ResourceRecord): boolean {
+export function sameResource(left: ResourceRecord, right: ResourceRecord): boolean {
   const a = left.reference;
   const b = right.reference;
   return a.incarnation === b.incarnation && a.address.provider === b.address.provider &&
@@ -166,8 +179,8 @@ export function samePod(left: ResourceRecord, right: ResourceRecord): boolean {
     a.address.id === b.address.id && a.address.scope[0]?.value === b.address.scope[0]?.value;
 }
 
-/** Only compare revisions after establishing that both observations are of the same Pod. */
-export function samePodRevision(left: ResourceRecord, right: ResourceRecord): boolean {
+/** Only compare revisions after establishing that both observations are of the same resource. */
+export function sameResourceRevision(left: ResourceRecord, right: ResourceRecord): boolean {
   return left.sourceRevision === right.sourceRevision && left.representation.id === right.representation.id &&
     left.representation.revision === right.representation.revision;
 }
@@ -189,22 +202,22 @@ function equal(left: Value | undefined, right: Value | undefined): boolean {
 const IDENTITY_FIELDS = ['name', 'namespace', 'uid', 'resourceVersion'] as const;
 const SERVER_FIELDS = ['managedFields', 'creationTimestamp', 'generation', 'deletionTimestamp', 'deletionGracePeriodSeconds'] as const;
 
-export function checkPodSource(text: string, baseline: ResourceRecord): CheckResult {
-  if (!canDraftPod(baseline)) return { kind: 'invalid', message: 'The saved source does not identify this Pod.' };
+export function checkResourceSource(text: string, baseline: ResourceRecord, identity: SourceIdentity): CheckResult {
+  if (!canDraftSource(baseline, identity)) return { kind: 'invalid', message: `The saved source does not identify this ${identity.kind}.` };
   let input: Value;
   try {
     input = parseSource(text);
   } catch (error) {
     return { kind: 'invalid', message: error instanceof Error ? error.message : 'This YAML could not be read.' };
   }
-  const baselineBody = podSourceBody(baseline);
+  const baselineBody = resourceSourceBody(baseline, identity);
   const original = fields(baselineBody);
   const edited = fields(input);
   const originalMetadata = fields(original?.metadata);
   const editedMetadata = fields(edited?.metadata);
   if (edited === undefined || editedMetadata === undefined || !equal(edited.kind, original?.kind) ||
     !equal(edited.apiVersion, original?.apiVersion) || IDENTITY_FIELDS.some((key) => !equal(editedMetadata[key], originalMetadata?.[key]))) {
-    return { kind: 'invalid', message: 'Keep the Pod identity (apiVersion, kind, name, namespace, UID and resource version) unchanged.' };
+    return { kind: 'invalid', message: `Keep the ${identity.kind} identity (apiVersion, kind, name, namespace, UID and resource version) unchanged.` };
   }
   const changed = !equal(edited.status, original?.status) ? 'status' : SERVER_FIELDS.find((key) => !equal(editedMetadata[key], originalMetadata?.[key]));
   if (changed !== undefined) return { kind: 'invalid', message: `The cluster manages ${changed}. Keep it unchanged.` };
