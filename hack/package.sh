@@ -49,10 +49,9 @@ for platform in "$@"; do
   # and the ID is the one the binary and bundle were built for.
   sed -e "s/^version: .*/version: $VERSION/" -e "s/^id: .*/id: $PLUGIN_ID/" \
     plugin.yaml > "$stage/plugin.yaml"
-  cp README.md "$stage/README.md"
   cp -R ui/dist/assets/. "$stage/assets/"
 
-  COPYFILE_DISABLE=1 tar -czf "dist/$PLUGIN_ID-$platform.tar.gz" -C "$stage" plugin.yaml README.md bin assets
+  hack/archive-package.sh "$stage" "dist/$PLUGIN_ID-$platform.tar.gz"
 done
 rm -rf dist/stage
 
