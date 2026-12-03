@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KINDS } from '../kinds';
@@ -9,7 +9,7 @@ import { fake, type FakeRead } from '../sidebar/testing';
 
 import { nodeDefinition } from './nodes/definition';
 import { podDefinition } from './pods/definition';
-import { kindListSource } from './source';
+import { kindFilterListSource, kindListSource } from './source';
 import { hostRecord } from './testing';
 import { useKindRows } from './useKindRows';
 
@@ -32,16 +32,17 @@ const OTHER_NINE = NINE.map((name) => name.replace('ns-', 'zone-'));
 const pod = (name: string, namespace: string) => hostRecord({ metadata: { name, namespace }, status: { phase: 'Running' } }, `row:${namespace}/${name}`);
 
 type Props = { readonly connection: string; readonly scope: NamespaceScope };
-const mount = (scope: NamespaceScope, connection = 'kind-a') =>
-  renderHook((props: Props) => useKindRows(podDefinition, { connectionID: props.connection, scope: props.scope }), { initialProps: { connection, scope } });
+let mounted = 0;
+const mount = (scope: NamespaceScope, connection = 'kind-a', pluginID = `fallback-${++mounted}`) =>
+  renderHook((props: Props) => useKindRows(podDefinition, { pluginID, connectionID: props.connection, scope: props.scope, filterList: true }), { initialProps: { connection, scope } });
 
 /** The sources the page's collection opened, in the order they opened, and the ones it holds now. */
 const sources = () => fake.reads.filter((read) => read.collection);
 const held = () => sources().filter((read) => read.observers > 0);
 const namespacesOf = (reads: readonly FakeRead[]) => reads.map((read) => read.namespaces);
 
-const refuse = (read: FakeRead | undefined) => {
-  act(() => {
+const refuse = async (read: FakeRead | undefined) => {
+  await act(async () => {
     fake.answer(read as FakeRead, { error: FORBIDDEN });
   });
 };
@@ -65,10 +66,10 @@ describe('a choice above the cap, when the read of every namespace is refused', 
     expect(result.current.read).toEqual(ALL_NAMESPACES);
   });
 
-  it('reads the namespaces chosen on their own when it is refused: their rows arrive, with exactly one source more, and the page holds one', () => {
+  it('reads the namespaces chosen on their own when it is refused: their rows arrive, with exactly one source more, and the page holds one', async () => {
     const { result } = mount(oneOf(...NINE));
 
-    refuse(sources()[0]);
+    await refuse(sources()[0]);
 
     expect(namespacesOf(sources())).toEqual([undefined, NINE]);
     expect(namespacesOf(held())).toEqual([NINE]);
@@ -77,29 +78,78 @@ describe('a choice above the cap, when the read of every namespace is refused', 
 
     give(sources()[1], [pod('a', NINE[0] ?? ''), pod('b', NINE[8] ?? '')]);
 
-    expect(result.current.rows.map((row) => row.name)).toEqual(['a', 'b']);
+    await waitFor(() => expect(result.current.rows.map((row) => row.name)).toEqual(['a', 'b']));
     expect(result.current).toMatchObject({ state: { kind: 'loaded' }, complete: true, loaded: 2, count: { kind: 'exact', value: '2' } });
     expect(sources()).toHaveLength(2);
   });
 
-  it('falls back for a refusal that comes after rows were shown too: the failure kept beside them', () => {
+  it('distinguishes an empty scoped preview from loading and discards its binding on fallback', async () => {
     const { result } = mount(oneOf(...NINE));
-    give(sources()[0], [pod('a', NINE[0] ?? '')]);
-    expect(result.current.rows.map((row) => row.name)).toEqual(['a']);
+    const source = () => kindFilterListSource(result.current, 'Pods');
+    const widePage = fake.pending((read) => !read.collection && read.pageSize > 1)[0] as FakeRead;
 
     act(() => {
+      fake.answer(widePage, { nextCursor: 'more', count: { kind: 'estimate', value: '1000' }, records: [pod('other-scope', 'elsewhere')] });
+    });
+    await waitFor(() => expect(source().filtering.received).toBe('page'));
+    const wideKey = source().filtering.contextKey;
+    expect(source()).toMatchObject({ rows: [], complete: false, state: { kind: 'ready' },
+      filtering: { received: 'page', enumeration: 'partial', access: 'readable' } });
+    expect(result.current.firstCount).toBeUndefined();
+
+    await refuse(sources()[0]);
+    expect(source()).toMatchObject({ rows: [], filtering: { received: 'none' } });
+    expect(source().filtering.contextKey).not.toBe(wideKey);
+
+    give(sources()[1], [pod('authorized', NINE[0] ?? '')]);
+    await waitFor(() => expect(source().rows.map((row) => row.name)).toEqual(['authorized']));
+    expect(source().filtering).toMatchObject({ received: 'snapshot', access: 'readable', enumeration: 'exhausted' });
+    expect(namespacesOf(sources())).toEqual([undefined, NINE]);
+  });
+
+  it('keeps a compact filter binding for a large scope and distinguishes a changed namespace', async () => {
+    const selected = Array.from({ length: 256 }, (_, index) => `${String(index).padStart(3, '0')}-${'a'.repeat(59)}`);
+    const { result, rerender } = mount(oneOf(...selected));
+    give(sources()[0], [pod('in-scope', selected[0] ?? '')]);
+    await waitFor(() => expect(result.current.rows.map((row) => row.name)).toEqual(['in-scope']));
+    const saved = {
+      version: 1,
+      text: 'x',
+      clauses: [{ field: 'node', values: ['worker-01'] }],
+      contextKey: kindFilterListSource(result.current, 'Pods').filtering.contextKey,
+    };
+    expect(new TextEncoder().encode(JSON.stringify(saved)).byteLength).toBeLessThan(8192);
+
+    rerender({ connection: 'kind-a', scope: oneOf(...[...selected].reverse()) });
+    expect(kindFilterListSource(result.current, 'Pods').filtering.contextKey).toBe(saved.contextKey);
+
+    rerender({ connection: 'kind-a', scope: oneOf(...selected.slice(0, -1), `255-${'b'.repeat(59)}`) });
+    await waitFor(() => expect(result.current.rows.map((row) => row.name)).toEqual(['in-scope']));
+    expect(kindFilterListSource(result.current, 'Pods').filtering.contextKey).not.toBe(saved.contextKey);
+    expect(sources()).toHaveLength(1);
+  });
+
+  it('falls back for a refusal that comes after rows were shown too: the failure kept beside them', async () => {
+    const { result } = mount(oneOf(...NINE));
+    give(sources()[0], [pod('a', NINE[0] ?? '')]);
+    await waitFor(() => expect(result.current.rows.map((row) => row.name)).toEqual(['a']));
+    const before = kindFilterListSource(result.current, 'Pods').filtering.contextKey;
+
+    await act(async () => {
       fake.degrade(sources()[0] as FakeRead, FORBIDDEN);
     });
 
     expect(namespacesOf(sources())).toEqual([undefined, NINE]);
     expect(namespacesOf(held())).toEqual([NINE]);
+    expect(kindFilterListSource(result.current, 'Pods')).toMatchObject({ rows: [], filtering: { received: 'none' } });
+    expect(kindFilterListSource(result.current, 'Pods').filtering.contextKey).not.toBe(before);
   });
 
-  it('does not fall back again: a refusal of the namespaces read on their own is the refusal for that choice, and its words name them', () => {
+  it('does not fall back again: a refusal of the namespaces read on their own is the refusal for that choice, and its words name them', async () => {
     const { result, rerender } = mount(oneOf(...NINE));
 
-    refuse(sources()[0]);
-    refuse(sources()[1]);
+    await refuse(sources()[0]);
+    await refuse(sources()[1]);
 
     expect(result.current.state.kind).toBe('denied');
     expect(sources()).toHaveLength(2);
@@ -115,9 +165,9 @@ describe('a choice above the cap, when the read of every namespace is refused', 
     expect(sources()).toHaveLength(2);
   });
 
-  it('tries the read of every namespace again when the choice changes: a fresh attempt, and the namespaces of the new choice on their own after a refusal', () => {
+  it('tries the read of every namespace again when the choice changes: a fresh attempt, and the namespaces of the new choice on their own after a refusal', async () => {
     const { result, rerender } = mount(oneOf(...NINE));
-    refuse(sources()[0]);
+    await refuse(sources()[0]);
     give(sources()[1], [pod('a', NINE[0] ?? '')]);
 
     rerender({ connection: 'kind-a', scope: oneOf(...OTHER_NINE) });
@@ -126,21 +176,36 @@ describe('a choice above the cap, when the read of every namespace is refused', 
     expect(namespacesOf(held())).toEqual([undefined]);
     expect(result.current.read).toEqual(ALL_NAMESPACES);
 
-    refuse(sources()[2]);
+    await refuse(sources()[2]);
 
     expect(namespacesOf(sources())).toEqual([undefined, NINE, undefined, OTHER_NINE]);
     expect(namespacesOf(held())).toEqual([OTHER_NINE]);
   });
 
-  it('tries the read of every namespace again in another connection: the refusal was of the connection that said it', () => {
+  it('tries the read of every namespace again in another connection: the refusal was of the connection that said it', async () => {
     const { result, rerender } = mount(oneOf(...NINE), 'kind-a');
-    refuse(sources()[0]);
+    await refuse(sources()[0]);
     expect(namespacesOf(held())).toEqual([NINE]);
 
     rerender({ connection: 'kind-b', scope: oneOf(...NINE) });
 
     expect(held().map((read) => [read.connection, read.namespaces])).toEqual([['kind-b', undefined]]);
     expect(result.current.read).toEqual(ALL_NAMESPACES);
+  });
+
+  it('cancels a queued narrow read when the connection changes before it starts', async () => {
+    const scope = oneOf(...NINE);
+    const { rerender } = mount(scope);
+    act(() => {
+      fake.answer(sources()[0] as FakeRead, { error: FORBIDDEN });
+    });
+    rerender({ connection: 'kind-b', scope });
+    await act(async () => {});
+
+    expect(held().map((read) => [read.connection, read.namespaces])).toEqual([['kind-b', undefined]]);
+    rerender({ connection: 'kind-a', scope });
+    expect(held().map((read) => [read.connection, read.namespaces])).toEqual([['kind-a', undefined]]);
+    expect(namespacesOf(sources())).toEqual([undefined, undefined, undefined]);
   });
 
   it('does not mistake a connection that refuses the person for a list that does: the read of every namespace is still the first one when the connection is back', () => {
@@ -154,19 +219,19 @@ describe('a choice above the cap, when the read of every namespace is refused', 
     expect(namespacesOf(sources())).toEqual([undefined]);
   });
 
-  it('opens no other source for a refusal where there is nothing to fall back to: a choice within the cap', () => {
+  it('opens no other source for a refusal where there is nothing to fall back to: a choice within the cap', async () => {
     const { result } = mount(oneOf('a', 'b'));
 
-    refuse(sources()[0]);
+    await refuse(sources()[0]);
 
     expect(result.current.state.kind).toBe('denied');
     expect(namespacesOf(sources())).toEqual([['a', 'b']]);
   });
 
-  it('opens no other source for a refusal of a kind that lives in no namespace, whatever is chosen', () => {
+  it('opens no other source for a refusal of a kind that lives in no namespace, whatever is chosen', async () => {
     const { result } = renderHook(() => useKindRows(nodeDefinition, { connectionID: 'kind-a', scope: oneOf(...NINE) }));
 
-    refuse(sources()[0]);
+    await refuse(sources()[0]);
 
     expect(result.current.state.kind).toBe('denied');
     expect(namespacesOf(sources())).toEqual([undefined]);

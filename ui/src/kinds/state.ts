@@ -74,6 +74,11 @@ export function kindFailure(error: unknown): KindFailure | undefined {
 /** A source that fails after it opened says so in its status, not in the error of the query. */
 const sourceError = (source: HostSourceStatus | undefined): unknown => (source?.state === 'failed' ? source.error : undefined);
 
+/** The runtime's first read failure, before any row projection. */
+export function kindReadFailure({ catalog, target, read }: Pick<KindReads, 'catalog' | 'target' | 'read'>): KindFailure | undefined {
+  return kindFailure(catalog.error) ?? kindFailure(target.error) ?? kindFailure(read.error) ?? kindFailure(sourceError(read.source));
+}
+
 /** The states a connection that is not ready can be in: what its phase says. */
 export type ConnectionState = Extract<KindState, { readonly kind: 'connecting' | 'disconnected' | 'needs-sign-in' | 'denied' | 'not-found' | 'unreachable' }>;
 
@@ -112,8 +117,7 @@ export function readKindState(reads: KindReads): { readonly state: KindState; re
     return { state: connection, ...WHOLE };
   }
 
-  const failure
-    = kindFailure(reads.catalog.error) ?? kindFailure(reads.target.error) ?? kindFailure(reads.read.error) ?? kindFailure(sourceError(reads.read.source));
+  const failure = kindReadFailure(reads);
   if (failure !== undefined) {
     return reads.rows > 0 ? { state: { kind: 'loaded' }, failure } : { state: { kind: failure.kind, message: failure.message }, ...WHOLE };
   }

@@ -1,3 +1,5 @@
+import { webcrypto } from 'node:crypto';
+
 import * as matchers from '@testing-library/jest-dom/matchers';
 import { cleanup } from '@testing-library/react';
 import { afterEach, expect, vi } from 'vitest';
@@ -14,6 +16,8 @@ const domWindow = (
 ).jsdom.window;
 vi.stubGlobal('localStorage', domWindow.localStorage);
 vi.stubGlobal('sessionStorage', domWindow.sessionStorage);
+// JSDOM does not provide SubtleCrypto; exercise the same SHA-256 API as the browser.
+vi.stubGlobal('crypto', webcrypto);
 
 // matchMedia is not implemented by JSDOM.
 Object.defineProperty(window, 'matchMedia', {

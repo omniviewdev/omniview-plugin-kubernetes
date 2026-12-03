@@ -14,9 +14,9 @@ import styles from './cells.module.css';
 import {
   rowTarget,
   type Cell,
-  type KindDefinition,
   type KindField,
   type KindRow,
+  type ListKindDefinition,
 } from './definition';
 import type { ObjectRef } from './detail/overview';
 import { spanSince } from './fields';
@@ -32,7 +32,7 @@ export function IdentityCell<TRow extends KindRow>({
   kind,
   row,
 }: {
-  readonly kind: KindDefinition<TRow>;
+  readonly kind: ListKindDefinition<TRow>;
   readonly row: TRow;
 }) {
   const { tail } = kind.list.identity;

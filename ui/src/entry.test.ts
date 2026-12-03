@@ -141,7 +141,7 @@ describe('the contribution', () => {
     expect(Object.keys(contributionV1.pages)).toEqual(['overview', ...LISTS, ...DETAILS, 'pod', 'landing', 'connections', 'connection-settings']);
     expect(contributionV1.pages.overview.kind).toBe('overview');
     for (const id of LISTS) {
-      expect(contributionV1.pages[id as keyof typeof contributionV1.pages].kind, id).toBe('list');
+      expect(contributionV1.pages[id as keyof typeof contributionV1.pages].kind, id).toBe(id === 'pods' ? 'filter-list' : 'list');
     }
     for (const id of [...DETAILS, 'pod']) {
       expect(contributionV1.pages[id as keyof typeof contributionV1.pages].kind, id).toBe('detail');
@@ -188,7 +188,7 @@ describe('the contribution', () => {
 
       const list = page.definition.list;
       expect(list, id).toBeDefined();
-      expect(contributionV1.pages[(list?.page ?? '') as keyof typeof contributionV1.pages]?.kind, id).toBe('list');
+      expect(contributionV1.pages[(list?.page ?? '') as keyof typeof contributionV1.pages]?.kind, id).toBe(id === 'pod' ? 'filter-list' : 'list');
       expect(page.definition.tabs.length, id).toBeGreaterThan(0);
       expect(page.definition.identity.name, id).toBe('name');
     }

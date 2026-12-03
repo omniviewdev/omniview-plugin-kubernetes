@@ -202,7 +202,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       ...detailed.map((kind) => kind.detail?.page),
     ]);
     for (const kind of KINDS) {
-      expect(pages[kind.page]?.kind, kind.page).toBe('list');
+      expect(pages[kind.page]?.kind, kind.page).toBe(kind.page === 'pods' ? 'filter-list' : 'list');
     }
     for (const kind of detailed) {
       expect(pages[kind.detail?.page ?? '']?.kind, kind.kind).toBe('detail');
@@ -447,10 +447,10 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
     });
 
     it("has quick filters, if any, in the user's words, each with a tone of the chip's closed set and an id of its own", () => {
-      expect(new Set(kind.list.quickFilters.map((filter) => filter.id)).size).toBe(
-        kind.list.quickFilters.length,
-      );
-      for (const filter of kind.list.quickFilters) {
+      const { quickFilters } = kind.list;
+      if (quickFilters === undefined) return;
+      expect(new Set(quickFilters.map((filter) => filter.id)).size).toBe(quickFilters.length);
+      for (const filter of quickFilters) {
         expect(CHIP_TONES, filter.id).toContain(filter.tone);
         expect(filter.label, filter.id).toMatch(/^[A-Z]/);
       }
@@ -495,10 +495,10 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
   },
 );
 
-describe('the quick filters: only where the mock has them', () => {
-  it('is the kinds with a state field that have a strip: the ones with none are the ones whose mock definition has no `quick` (the autoscalers have a state word and no strip)', () => {
+describe('quick filters on legacy lists', () => {
+  it('keeps the existing strips on the kinds that declare them, except migrated Pods', () => {
     expect(
-      KINDS.filter((kind) => kind.list.quickFilters.length === 0)
+      KINDS.filter((kind) => kind.list.quickFilters?.length === 0)
         .map((kind) => kind.kind)
         .sort(),
     ).toEqual([
@@ -523,11 +523,10 @@ describe('the quick filters: only where the mock has them', () => {
       'StorageClass',
     ]);
     expect(
-      KINDS.filter((kind) => kind.list.quickFilters.length > 0).map((kind) => kind.kind),
+      KINDS.filter((kind) => (kind.list.quickFilters?.length ?? 0) > 0).map((kind) => kind.kind),
     ).toEqual([
       'Node',
       'Namespace',
-      'Pod',
       'Deployment',
       'StatefulSet',
       'DaemonSet',
