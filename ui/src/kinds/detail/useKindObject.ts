@@ -1,4 +1,4 @@
-import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ResourceDeleteTargetV1 } from '../../contract/v1';
@@ -22,8 +22,12 @@ export type KindObjectView = {
   readonly failure: KindFailure | undefined;
   /** The record of the object, once its source view has a complete snapshot and the object is in it. It stays while a refresh runs and after a failure that follows it. */
   readonly record: HostRecord | undefined;
+  /** Exact authorized record at a readable boundary, including a finished snapshot. Never a retained replay. */
+  readonly readableRecord?: HostRecord | undefined;
   /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
   readonly currentRecord: HostRecord | undefined;
+  /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
+  readonly currentTarget?: ResolvedResourceTarget | undefined;
   /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
   readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
@@ -135,6 +139,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
   const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
   const acquired = target.data;
+  const snapshot = collection.acquired?.page;
+  // A receipt from another publication cannot authorize the displayed record.
+  const publication = snapshot === everything ? snapshot?.view : undefined;
   const observed =
     record !== undefined &&
     reading &&
@@ -142,6 +149,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     failure === undefined &&
     !refreshing &&
     collection.isAcquiredRequestCurrent &&
+    collection.isSynced &&
+    publication?.readableGeneration !== undefined &&
+    publication.readableGeneration === publication.viewGeneration &&
     acquired !== undefined &&
     acquired.target.type === kind.type &&
     acquired.target.route.connection === connectionID &&
@@ -161,7 +171,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     state,
     failure,
     record,
+    readableRecord: observed !== undefined && observed.record.representation.id === acquired?.target.representation ? observed : undefined,
     currentRecord: collection.isLive ? observed : undefined,
+    currentTarget: collection.isLive && observed !== undefined ? acquired : undefined,
     deleteTarget,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,

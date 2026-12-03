@@ -9,6 +9,7 @@ import type { KindCommands, KindDetail, KindPageActions, KindRow, KindDefinition
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
 
+import type { useDetailEditor } from './editor/useDetailEditor';
 import type { KindOverview, ObjectRef } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
@@ -28,6 +29,9 @@ const NO_ACTIONS: KindPageActions = { actions: {} };
 
 /** The hook of a kind with no command that does anything: the same function for every page that has none, so the hooks a page runs never change. */
 const noActions = (): KindPageActions => NO_ACTIONS;
+
+// The factory chooses one source hook for the life of the page, like it does for actions.
+const usePlainSource = (source: DetailSource): Pick<DetailPageViewV1, 'source'> => ({ source });
 
 /** What the page says an object is: its kind and its plural, its name, and where it lives (`namespace` is undefined for a kind that lives in no namespace). */
 export type ObjectWords = {
@@ -110,10 +114,12 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
  */
 export function useKindDetailPage(
   kind: DetailedKind,
-  { plugin, route, panel, settings, deleteResources }: ContextV1,
+  context: ContextV1,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
+  useSource: typeof useDetailEditor = usePlainSource,
 ): DetailPageViewV1 {
   'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
+  const { plugin, route, panel, settings, deleteResources } = context;
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
   const namespace = inNamespace ? (route.params.namespace ?? '') : undefined;
@@ -180,11 +186,12 @@ export function useKindDetailPage(
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
+  const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {
     scope: [connectionFace(connection), ...(namespace === undefined ? [] : [namespacesFace(namespace === '' ? 'Unknown' : namespace)])],
-    source,
+    ...edited,
     resourceReference: source.view === undefined ? undefined : record?.record.reference,
   };
 }

@@ -3,8 +3,8 @@ import type { Plugin } from 'vite';
 import { POINTS_OWNER } from './pluginId';
 
 /**
- * Only the host's shared names may remain external. Two pure extension-authoring packages are instead
- * compiled into the owner's page. A second copy of React, kit or the shared data hooks is never bundled.
+ * Only the host's shared names may remain external. Explicitly admitted libraries instead compile
+ * into the owner's bundle. A second copy of React, kit or the shared data hooks is never bundled.
  */
 export function sealedImports(): Plugin {
   return {
@@ -23,7 +23,8 @@ export function sealedImports(): Plugin {
       }
       if (
         source === '@omniviewdev/kubernetes-extension-points' ||
-        source === '@omniviewdev/runtime/ui/extensions/v1'
+        source === '@omniviewdev/runtime/ui/extensions/v1' ||
+        source === 'yaml'
       ) {
         return null;
       }

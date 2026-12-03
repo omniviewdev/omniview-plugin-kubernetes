@@ -7,6 +7,7 @@ import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../kinds/delete';
+import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
@@ -85,7 +86,8 @@ export function detailState(view: PodView, namespace: string, name: string): Det
 
 // Only the foreground page starts a stopped connection. Logs and port forwards keep their existing panel commands.
 // The separate native Shell command needs a healthy, attested record at the explicit page location.
-export function usePodPage({ plugin, route, panel, deleteResources }: ContextV1): DetailPageViewV1 {
+export function usePodPage(context: ContextV1): DetailPageViewV1 {
+  const { plugin, route, panel, deleteResources } = context;
   const namespace = route.params.namespace ?? '';
   const name = route.params.name ?? '';
   const connection = useChosenConnection(plugin, route.connection);
@@ -134,42 +136,43 @@ export function usePodPage({ plugin, route, panel, deleteResources }: ContextV1)
     () => (shellObject === undefined ? undefined : podPlacement(shellObject, capabilities)),
     [shellObject, capabilities],
   );
+  const presented =
+    overview !== undefined &&
+    pod !== undefined &&
+    record !== undefined &&
+    (status.kind === 'ready' || status.kind === 'failed')
+      ? podView(overview, {
+          age,
+          invoke: notAvailableYet,
+          logs: podLogsCommand({
+            plugin,
+            panel,
+            record,
+            pod,
+            namespace,
+            name,
+            scope: connection.named ?? '',
+            route,
+          }),
+          forward,
+          shell,
+          remove,
+          deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
+          ...(placement === undefined ? {} : { placement }),
+        })
+      : undefined;
   const source: DetailSource = {
     state: status,
-    // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view:
-      overview !== undefined &&
-      pod !== undefined &&
-      record !== undefined &&
-      (status.kind === 'ready' || status.kind === 'failed')
-        ? podView(overview, {
-            age,
-            invoke: notAvailableYet,
-            logs: podLogsCommand({
-              plugin,
-              panel,
-              record,
-              pod,
-              namespace,
-              name,
-              scope: connection.named ?? '',
-              route,
-            }),
-            forward,
-            shell,
-            remove,
-            deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
-            ...(placement === undefined ? {} : { placement }),
-          })
-        : undefined,
+    view: presented,
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
+  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {
     scope: [connectionFace(connection), namespacesFace(namespace === '' ? 'Unknown' : namespace)],
-    source,
-    resourceReference: source.view === undefined ? undefined : record?.record.reference,
+    ...edited,
+    resourceReference: presented === undefined ? undefined : record?.record.reference,
   };
 }
