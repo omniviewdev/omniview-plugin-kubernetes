@@ -104,6 +104,8 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => ({
 }));
 
 const connection = 'kind-a-54c660ecd1';
+const primaryConnection = { id: connection, name: 'kind-a' };
+const fallbackConnection = { id: 'kind-b-4c59cd0ef6', name: 'kind-b' };
 const route = { connection, page: 'pod', params: { namespace: 'checkout', name: 'cart-api' } } satisfies ContextV1['route'];
 const context: ContextV1 = { plugin: 'kubernetes', route };
 const pages: Readonly<Record<string, PageV1>> = { ...kindPages(), pod: podPage };
@@ -127,6 +129,10 @@ const target: runtime.ResolvedResourceTarget = {
 };
 const settle = async () => undefined;
 
+function setConnections(...listed: readonly { id: string; name: string }[]) {
+  vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: listed } } as never);
+}
+
 function present(host: runtime.HostRecord, overrides: Partial<data.PodView> = {}) {
   vi.mocked(data.usePod).mockReturnValue({
     state: { kind: 'loaded' }, failure: undefined, pod: podDetail(host), record: host, readableRecord: host, currentRecord: host, currentTarget: target,
@@ -148,11 +154,12 @@ function Page({ selected = 'editor', label = 'Pod visit', location = context }: 
   const page = pages[location.route.page];
   if (page?.kind !== 'detail') throw new Error(`No detail page: ${location.route.page}`);
   const { usePage } = page;
-  const { source, unsaved } = usePage(location);
+  const { scope, source, unsaved } = usePage(location);
   const panel = source.view?.tabs[selected];
   const commands = source.view?.commands;
   return (
     <section aria-label={label}>
+      <output aria-label="Detail connection">{scope?.find((face) => face.role === 'connection')?.text}</output>
       <output aria-label="Unsaved draft">{unsaved ? 'Unsaved' : 'Clean'}</output>
       {source.state.kind === 'failed' && source.state.retry !== undefined ? (
         <button type="button" onClick={source.state.retry}>Retry Pod read</button>
@@ -191,7 +198,7 @@ function source() {
 beforeEach(() => {
   kitSupport.editors = true;
   kitSupport.presentation = true;
-  vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: [{ id: connection, name: 'kind-a' }] } } as never);
+  setConnections(primaryConnection);
   vi.mocked(runtime.useConnectionMetadata).mockReturnValue({ supported: false, transportAvailable: false, snapshot: undefined } as never);
   vi.mocked(runtime.extensionRootOf).mockReset().mockReturnValue(liveWitness);
   vi.mocked(runtime.resolveResourceSchema).mockReset().mockResolvedValue(admittedSchema());
@@ -389,6 +396,39 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
 
+it('does not reveal a clean Pod manifest replayed after a 403', async () => {
+  const page = await mountEditor(<Page />);
+  expect(source().value).toContain('busybox:1');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+
+  present(initial, { failure: { kind: 'denied' }, readableRecord: undefined, currentRecord: undefined });
+  page.rerender(<Page />);
+  expect(screen.getByText('Access to the Pod is denied')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+  setConnections(fallbackConnection);
+  const other = { ...record('other:1', '18', 'pod-b'), route: { connection: fallbackConnection.id } };
+  present(other);
+  page.rerender(<Page />);
+  await settleEditorMount();
+  expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-b');
+  expect(source()).toHaveAttribute('readonly');
+  expect(source().value).toContain('other:1');
+
+  setConnections(primaryConnection, fallbackConnection);
+  present(initial, { readableRecord: undefined, currentRecord: undefined });
+  page.rerender(<Page />);
+  expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-a');
+  expect(screen.getByText('Manifest unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+
+  present(record('fresh:1', '19'));
+  page.rerender(<Page />);
+  await settleEditorMount();
+  expect(source().value).toContain('fresh:1');
+});
+
 it.each([
   ['a 401', 'needs-sign-in', 'Sign in to open the Pod editor'],
   ['a 403', 'denied', 'Access to the Pod is denied'],
@@ -547,6 +587,37 @@ function following(host: runtime.HostRecord, {
   } as never));
   return exact;
 }
+
+it.each([
+  ['pod', 'Pod'],
+  ['deployment', 'Deployment'],
+] as const)('does not show a %s draft under a fallback connection', async (pageName, kind) => {
+  const isPod = pageName === 'pod';
+  const held = isPod ? initial : workload('k8s:apps/deployments');
+  const display = isPod ? present : following;
+  display(held);
+  const location = at(pageName);
+  const page = await mountEditor(<Page location={location} />);
+  const yaml = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: `${kind} YAML · cart-api` });
+  const draft = `${yaml().value}# Draft on the original connection\n`;
+  fireEvent.change(yaml(), { target: { value: draft } });
+
+  setConnections(fallbackConnection);
+  const other = isPod ? record('other:1', '18', 'pod-b') : workload('k8s:apps/deployments', '18', 'fallback');
+  display({ ...other, route: { connection: fallbackConnection.id } });
+  page.rerender(<Page location={location} />);
+  expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-b');
+  expect(screen.getByText('This draft belongs to the original connection.')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+
+  setConnections(primaryConnection, fallbackConnection);
+  display(held);
+  page.rerender(<Page location={location} />);
+  await settleEditorMount();
+  expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-a');
+  expect(yaml().value).toBe(draft);
+});
 
 it('offers the editor only on registered workload details', () => {
   const editorPages = Object.entries(pages).flatMap(([id, page]) =>
