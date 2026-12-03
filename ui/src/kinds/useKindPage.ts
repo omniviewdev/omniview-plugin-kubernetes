@@ -25,6 +25,8 @@ const NO_CONNECTIONS: ListSource<never> = { ...WAITING, state: { kind: 'failed',
 /** The row facts hook of a kind that publishes none: the same function for every page that has no `list.useRowFacts`, so the hooks a page runs never change. */
 const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
 
+const selectionIdentity = ({ resourceReference, key }: KindRow) => resourceReference?.incarnation ? resourceReference : key;
+
 /**
  * How the page sits in the frame: the tab, the status bar's path and the scope lane, as plain data. The lane is declared from the first render (`connectionFace`): the
  * connection the page reads, once the plugin's connections have answered, or the one the route names while they are on their way. A value the page learns from its data
@@ -92,12 +94,21 @@ export function useKindPage<TRow extends KindRow>(
   }, [listed, countKind, countValue]);
 
   const frame = kindFrame(kind, connection, scope);
-  const inactive = chosen === undefined ? pending ? WAITING : NO_CONNECTIONS : undefined;
+  if (chosen === undefined) {
+    const inactive = pending ? WAITING : NO_CONNECTIONS;
+    return {
+      frame,
+      source: {
+        ...inactive,
+        filtering: { contextKey: view.filtering.contextKey, received: 'none', enumeration: 'unknown', access: pending ? 'readable' : 'unavailable' },
+      },
+    };
+  }
+
   return {
     frame,
-    source: inactive === undefined
-      ? kindFilterListSource(view, kind.nouns.other)
-      : { ...inactive, filtering: { contextKey: view.filtering.contextKey, received: 'none', enumeration: 'unknown', access: inactive.state.kind === 'loading' ? 'readable' : 'unavailable' } },
+    source: kindFilterListSource(view, kind.nouns.other),
     deleteTarget: view.deleteTarget,
+    selectionIdentity: view.deleteTarget === undefined ? undefined : selectionIdentity,
   };
 }

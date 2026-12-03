@@ -36,10 +36,12 @@ const cartApi = {
 
 describe('podRow', () => {
   it('derives every field the list shows, and keeps the host key as its identity', () => {
-    const row = podRow(hostRecord(cartApi, 'row:04b0bc2b'));
+    const record = hostRecord(cartApi, 'row:04b0bc2b');
+    const row = podRow(record);
 
     expect(row).toEqual({
       key: 'row:04b0bc2b',
+      resourceReference: record.record.reference,
       name: 'cart-api-86bf766589-78whc',
       namespace: 'checkout',
       nameTail: '-78whc'.length,
