@@ -5,6 +5,7 @@ import { podMenu } from '../../extensions/pod';
 import { rowMenu } from '../../extensions/row';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 
@@ -12,6 +13,79 @@ import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 // (:737-742). The generic list page and the data hook read it; they know no Pod rule of their own. CPU and Memory are not here (tier B, plan 1.2).
 
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
+
+const stateOptions = [
+  { value: 'running', label: 'Running', visual: { role: 'running' }, description: 'Pods with Running status.' },
+  { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true }, description: 'Pods waiting to start or in transition.' },
+  { value: 'failed', label: 'Failed', visual: { role: 'error' }, description: 'Pods whose status reports a failure.' },
+  { value: 'completed', label: 'Completed', visual: { role: 'healthy' }, description: 'Pods with Completed or Succeeded status.' },
+] as const;
+
+// The JSON pointers needed to compute the displayed State. `*` matches a list index.
+const statePaths = [
+  '/metadata/deletionTimestamp',
+  '/spec/initContainers/*/name',
+  '/spec/initContainers/*/restartPolicy',
+  '/status/phase',
+  '/status/reason',
+  '/status/conditions/*/type',
+  '/status/conditions/*/reason',
+  '/status/conditions/*/status',
+  '/status/initContainerStatuses/*/name',
+  '/status/initContainerStatuses/*/started',
+  '/status/initContainerStatuses/*/state/waiting/reason',
+  '/status/initContainerStatuses/*/state/terminated/reason',
+  '/status/initContainerStatuses/*/state/terminated/signal',
+  '/status/initContainerStatuses/*/state/terminated/exitCode',
+  '/status/containerStatuses/*/ready',
+  '/status/containerStatuses/*/state/running',
+  '/status/containerStatuses/*/state/waiting/reason',
+  '/status/containerStatuses/*/state/terminated/reason',
+  '/status/containerStatuses/*/state/terminated/signal',
+  '/status/containerStatuses/*/state/terminated/exitCode',
+];
+
+const filters = resourceFilters(
+  podRecord,
+  [
+    {
+      id: 'state',
+      label: 'State',
+      visual: { icon: 'activity', tone: 'purple' },
+      description: 'Match the status shown for the Pod, including waiting and failure reasons.',
+      kind: 'choice',
+      options: stateOptions,
+      paths: statePaths,
+      read: ({ status }) => {
+        if (status?.word === 'Running') return 'running';
+        if (status?.role === 'progress') return 'pending';
+        if (status?.role === 'error') return 'failed';
+        if (status?.word === 'Completed' || status?.word === 'Succeeded') return 'completed';
+        return undefined;
+      },
+    },
+    {
+      id: 'node',
+      label: 'Node',
+      visual: { icon: 'server', tone: 'blue' },
+      description: 'Match the exact name of the node the Pod is scheduled to.',
+      kind: 'string',
+      suggest: 'observed',
+      paths: ['/spec/nodeName'],
+      read: (row) => row.node,
+    },
+  ],
+  {
+    primary: 'state',
+    pinned: ['state', 'node', 'labels', 'annotations'],
+    legacy: {
+      running: { field: 'state', value: 'running' },
+      pending: { field: 'state', value: 'pending' },
+      failed: { field: 'state', value: 'failed' },
+      completed: { field: 'state', value: 'completed' },
+    },
+  },
+);
 
 export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDetail } = {
   identity,
@@ -37,29 +111,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: (row) => row.nameTail },
-    // Counted over the rows after search and facets, before the chosen filter (plan 1.3). Running is the word, Pending and Failed are roles.
-    quickFilters: [
-      {
-        id: 'running',
-        label: 'Running',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Running',
-      },
-      {
-        id: 'pending',
-        label: 'Pending',
-        tone: 'warning',
-        test: (row) => row.status?.role === 'progress',
-      },
-      { id: 'failed', label: 'Failed', tone: 'error', test: (row) => row.status?.role === 'error' },
-      {
-        id: 'completed',
-        label: 'Completed',
-        tone: 'muted',
-        test: (row) => row.status?.word === 'Completed' || row.status?.word === 'Succeeded',
-      },
-    ],
-    facets: [{ id: 'node', label: 'Node', all: 'All nodes', value: (row) => row.node }],
+    filters,
     // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).
     rowOutlet: (row) => rowMenu(podRecord(row), row, podDefinition, podMenu),
     useRowFacts: useRowCapabilities,

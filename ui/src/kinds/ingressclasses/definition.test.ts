@@ -7,8 +7,7 @@ import { ingressClassObject } from './object';
 import { ingressClassRow, ingressClassSearchText, type IngressClassRow } from './row';
 
 // The IngressClass definition, as the mock's `PRINTER.IngressClass` has it (MOCK k8s-resource-definitions.js:796; ch17 K60.3): after the name, Controller, Parameters and Age. The Columns chooser's Default (the
-// annotation `ingressclass.kubernetes.io/is-default-class`) waits for the list page to have it, so it is not a column here. An IngressClass lives in no namespace, has no state word, and the mock has
-// no quick filters for it.
+// annotation `ingressclass.kubernetes.io/is-default-class`) is not a column here. An IngressClass lives in no namespace and has no state word.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -79,9 +78,8 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('keeps no name tail and has no quick filters or detail page', () => {
+  it('keeps no name tail and has no detail page', () => {
     expect(ingressClassDefinition.list.identity.tail(external)).toBe(0);
-    expect(ingressClassDefinition.list.quickFilters).toEqual([]);
     expect(ingressClassDefinition.detail).toBeUndefined();
   });
 });

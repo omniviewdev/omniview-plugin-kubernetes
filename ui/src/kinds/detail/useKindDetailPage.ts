@@ -5,7 +5,7 @@ import { connectionFace, namespacesFace, useChosenConnection } from '../../conne
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
-import type { KindCommands, KindDefinition, KindDetail, KindPageActions, KindRow } from '../definition';
+import type { KindCommands, KindDetail, KindPageActions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
 

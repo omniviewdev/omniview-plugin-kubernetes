@@ -5,6 +5,7 @@ import { serviceMenu, servicePlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import { serviceCommands, serviceOverview } from './detail';
 import {
@@ -16,8 +17,7 @@ import {
 } from './row';
 
 // The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, Ports and Age. The wide set (External IP) and the
-// Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them, and so does the Type facet. A Service has no lifecycle state, so it shows none (no invented status), and the mock
-// has no quick filters for it.
+// Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them. A Service has no lifecycle state, so it shows none.
 
 const identity = { group: '', version: 'v1', resource: 'services' } as const;
 
@@ -46,7 +46,39 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(serviceRecord, [
+      {
+        id: 'type',
+        label: 'Type',
+        visual: { icon: 'waypoints', tone: 'blue' },
+        description: 'Match the Service type declared in its spec.',
+        kind: 'choice',
+        options: [
+          { value: 'ClusterIP', label: 'ClusterIP' },
+          { value: 'NodePort', label: 'NodePort' },
+          { value: 'LoadBalancer', label: 'LoadBalancer' },
+          { value: 'ExternalName', label: 'ExternalName' },
+        ],
+        paths: ['/spec/type'],
+        read: ({ type }) => type,
+      },
+      {
+        id: 'headless',
+        label: 'Headless',
+        visual: { icon: 'waypoints', tone: 'blue' },
+        description: 'Headless Services set their cluster IP to None.',
+        kind: 'choice',
+        options: [
+          { value: 'yes', label: 'Headless' },
+          { value: 'no', label: 'Not headless' },
+        ],
+        paths: ['/spec/clusterIP', '/spec/type'],
+        read: ({ clusterIP, type }) => {
+          if (clusterIP !== undefined) return clusterIP === 'None' ? 'yes' : 'no';
+          return type === 'ExternalName' ? 'no' : undefined;
+        },
+      },
+    ]),
     // The menu of a Service's row: the `service-actions` point and the facts of the row's own Service, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Service).
     rowOutlet: (row) => rowMenu(serviceRecord(row), row, serviceDefinition, serviceMenu),
     useRowFacts: useRowCapabilities,

@@ -1,14 +1,15 @@
 import { useEffect } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
-import type { ContextV1, FrameV1, ListPageViewV1 } from '../contract/v1';
+import type { ListSource } from '../contract/page';
+import type { ContextV1, FrameV1, ListFilterPageViewV1 } from '../contract/v1';
 import { sidebarCount } from '../sidebar/count';
 import { openKey, publishOpenCount } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import type { KindDefinition, KindRow } from './definition';
-import { kindListSource, type KindListSource } from './source';
+import { kindFilterListSource } from './source';
 import { useKindRows } from './useKindRows';
 
 // A kind's list page's one data hook (the contribution contract's `usePage`): which connection it reads, the objects of the kind and the state they are in, and how the
@@ -18,11 +19,11 @@ import { useKindRows } from './useKindRows';
 
 const refreshNothing = (): Promise<void> => Promise.resolve();
 /** The connections are on their way: the page is loading, with nothing to list. */
-const WAITING: KindListSource<never> = { state: { kind: 'loading' }, rows: [], complete: false, refreshing: false, refresh: refreshNothing };
+const WAITING: ListSource<never> = { state: { kind: 'loading' }, rows: [], complete: false, refreshing: false, refresh: refreshNothing };
 /** The plugin has no connection (or is not installed): there is nothing to read, and nothing to retry. */
-const NO_CONNECTIONS: KindListSource<never> = { ...WAITING, state: { kind: 'failed', message: NO_CONNECTIONS_TEXT } };
+const NO_CONNECTIONS: ListSource<never> = { ...WAITING, state: { kind: 'failed', message: NO_CONNECTIONS_TEXT } };
 /** The row facts hook of a kind that publishes none: the same function for every page that has no `list.useRowFacts`, so the hooks a page runs never change. */
-export const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
+const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
 
 const selectionIdentity = ({ resourceReference, key }: KindRow) => resourceReference?.incarnation ? resourceReference : key;
 
@@ -55,16 +56,24 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 export function useKindPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   { plugin, route, scope: selection, deleteResources }: ContextV1,
-  useRowFacts: NonNullable<KindDefinition<TRow>['list']['useRowFacts']> = noRowFacts,
-): ListPageViewV1<TRow> {
+): ListFilterPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;
   const allowDelete = deleteResources !== undefined && route.page === kind.page && connection.unambiguous;
-  const view = useKindRows(kind, { pluginID: plugin, connectionID: chosen?.id, scope: narrowed, ...(allowDelete ? { allowDelete } : {}) });
+  const view = useKindRows(kind, {
+    pluginID: plugin,
+    connectionID: chosen?.id,
+    scope: narrowed,
+    ...(allowDelete ? { allowDelete } : {}),
+    filterList: true,
+  });
   const { state, connect } = view;
-  useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' });
+  const useRowFacts = kind.list.useRowFacts ?? noRowFacts;
+  const { access, received, enumeration } = view.filtering;
+  const authorized = access === 'readable' && received !== 'none';
+  useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' && authorized });
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -72,10 +81,9 @@ export function useKindPage<TRow extends KindRow>(
   }, [state.kind, connect]);
 
   const connectionId = chosen?.id;
-  // A list that was refused says no count, whatever it still holds: the rows kept beside a refusal are what the user could list before it, not how many objects the kind has now, and the refusal is the page's one answer.
-  const refused = view.state.kind === 'denied' || view.failure?.kind === 'denied';
-  const countKind = refused ? undefined : view.complete ? 'exact' : view.firstCount?.kind;
-  const countValue = refused ? undefined : view.complete ? String(view.rows.length) : view.firstCount?.value;
+  const exhaustive = enumeration === 'exhausted';
+  const countKind = !authorized ? undefined : exhaustive ? 'exact' : view.firstCount?.kind;
+  const countValue = !authorized ? undefined : exhaustive ? String(view.rows.length) : view.firstCount?.value;
   const listed = connectionId === undefined ? undefined : openKey(plugin, connectionId, kind.type, kind.namespaced ? scope : ALL_NAMESPACES);
   useEffect(() => {
     if (listed === undefined) {
@@ -87,13 +95,19 @@ export function useKindPage<TRow extends KindRow>(
 
   const frame = kindFrame(kind, connection, scope);
   if (chosen === undefined) {
-    return { frame, source: pending ? WAITING : NO_CONNECTIONS };
+    const inactive = pending ? WAITING : NO_CONNECTIONS;
+    return {
+      frame,
+      source: {
+        ...inactive,
+        filtering: { contextKey: view.filtering.contextKey, received: 'none', enumeration: 'unknown', access: pending ? 'readable' : 'unavailable' },
+      },
+    };
   }
 
-  // The words of a refusal name what the data layer says it read (`KindView.read`).
   return {
     frame,
-    source: kindListSource(view, kind.nouns.other),
+    source: kindFilterListSource(view, kind.nouns.other),
     deleteTarget: view.deleteTarget,
     selectionIdentity: view.deleteTarget === undefined ? undefined : selectionIdentity,
   };

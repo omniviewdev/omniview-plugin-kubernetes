@@ -178,12 +178,12 @@ describe('the fixture covers what the list has to show', () => {
     expect(named('data').storageClass).toBe('standard');
   });
 
-  it('counts the quick filters over the rows: a Terminating claim is in All and in no chip', () => {
+  it('counts matches for the state options without counting a terminating claim as bound', () => {
+    const state = persistentVolumeClaimDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected the claim State filter');
+
     const counts = Object.fromEntries(
-      persistentVolumeClaimDefinition.list.quickFilters.map((filter) => [
-        filter.id,
-        rows.filter(filter.test).length,
-      ]),
+      state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]),
     );
 
     expect(counts).toEqual({ bound: 4, pending: 1, lost: 1 });

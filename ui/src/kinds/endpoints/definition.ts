@@ -1,10 +1,11 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
-import { endpointsRow, endpointsRows, endpointsSearchText, type EndpointsRow } from './row';
+import { endpointsRecord, endpointsRow, endpointsRows, endpointsSearchText, type EndpointsRow } from './row';
 
 // The Endpoints definition, as the mock's `PRINTER.Endpoints` has it (MOCK k8s-resource-definitions.js:780-783; ch17 K60.3): after the name, Endpoints and Age. The wide set (Ready, Not ready) and the Columns
-// chooser's (Namespace, Ports) wait for the list page to have them. An Endpoints object has no state word, so it shows none, and the mock has no quick filters for it.
+// chooser's (Namespace, Ports) wait for the list page to have them. An Endpoints object has no state word, so it shows none.
 
 const identity = { group: '', version: 'v1', resource: 'endpoints' } as const;
 
@@ -17,7 +18,7 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
   nouns: { one: 'Endpoints', other: 'Endpoints' },
   page: 'endpoints',
   tile: { icon: 'target', tone: 'blue' },
-  model: { row: endpointsRow, rows: endpointsRows, searchText: endpointsSearchText },
+  model: { row: endpointsRow, rows: endpointsRows, searchText: endpointsSearchText, record: endpointsRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('endpoints', 'Endpoints', 'flex', 72, 'left', 'text'),
@@ -26,7 +27,21 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(endpointsRecord, [
+      {
+        id: 'ready-addresses',
+        label: 'Ready addresses',
+        visual: { icon: 'target', tone: 'blue' },
+        description: 'Match whether the Endpoints list shows at least one ready address.',
+        kind: 'choice',
+        options: [
+          { value: 'yes', label: 'Has ready addresses' },
+          { value: 'no', label: 'No ready addresses' },
+        ],
+        paths: ['/subsets/*/addresses/*/ip'],
+        read: ({ endpoints }) => endpoints === undefined ? 'no' : 'yes',
+      },
+    ]),
   },
   fields: [
     {

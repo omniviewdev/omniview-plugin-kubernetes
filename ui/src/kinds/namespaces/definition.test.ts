@@ -67,22 +67,45 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the two states of a Namespace, each a word', () => {
-  const { quickFilters } = namespaceDefinition.list;
-  const matching = (target: NamespaceRow) =>
-    quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('the filter catalog', () => {
+  const { filters } = namespaceDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  if (state?.kind !== 'choice') throw new Error('Expected the Namespace State filter');
 
-  it("has them in the mock's order, words and tones", () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['active', 'Active', 'success'],
-      ['terminating', 'Terminating', 'warning'],
+  it('preserves the state presets with their displayed glyphs', () => {
+    expect(filters.legacy).toEqual({
+      active: { field: 'state', value: 'active' },
+      terminating: { field: 'state', value: 'terminating' },
+    });
+    expect(state.options).toMatchObject([
+      { value: 'active', label: 'Active', visual: { role: 'healthy' } },
+      { value: 'terminating', label: 'Terminating', visual: { role: 'progress' } },
     ]);
   });
 
-  it('files each state under its own filter, and a row that has no state in none', () => {
-    expect(matching(active)).toEqual(['active']);
-    expect(matching(terminating)).toEqual(['terminating']);
-    expect(matching(namespace({}))).toEqual([]);
+  it('matches termination before the phase changes, and matches no option without state', () => {
+    expect(state.read(active)).toBe('active');
+    expect(state.read(terminating)).toBe('terminating');
+    const deleting = namespace(
+      { status: { phase: 'Active' } },
+      { deletionTimestamp: '2026-11-19T19:00:00Z' },
+    );
+    expect(state.read(deleting)).toBe('terminating');
+    expect(state.read(namespace({}))).toBeUndefined();
+  });
+
+  it('cannot establish active state when the deletion timestamp is withheld', () => {
+    const host = hostRecord(
+      { metadata: { name: 'checkout' }, status: { phase: 'Active' } },
+      undefined,
+      namespaceDefinition.type,
+    );
+    const partial = (paths: string[]) =>
+      namespaceRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+
+    expect(state.read(partial(['/metadata/deletionTimestamp']))).toBeNull();
+    expect(state.read(partial(['/status']))).toBeNull();
+    expect(state.read(partial(['/metadata/labels']))).toBe('active');
   });
 });
 

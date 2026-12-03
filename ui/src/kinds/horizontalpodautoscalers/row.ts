@@ -82,7 +82,12 @@ function referenceOf({ spec }: HorizontalPodAutoscalerObject): string | undefine
 
 // The HorizontalPodAutoscalers' rows: one per record object, computed once (`../rows.ts`). An object that has no spec or no status says nothing of what they hold: the list shows dashes, and no word, no
 // zero and no metric is made up for it.
-export const { row: horizontalPodAutoscalerRow, rows: horizontalPodAutoscalerRows, searchText: horizontalPodAutoscalerSearchText } = rowModel(
+export const {
+  row: horizontalPodAutoscalerRow,
+  rows: horizontalPodAutoscalerRows,
+  searchText: horizontalPodAutoscalerSearchText,
+  record: horizontalPodAutoscalerRecord,
+} = rowModel(
   (host): HorizontalPodAutoscalerRow => {
     const autoscaler = horizontalPodAutoscalerObject(host);
     return {
@@ -94,4 +99,5 @@ export const { row: horizontalPodAutoscalerRow, rows: horizontalPodAutoscalerRow
     };
   },
   (row) => [row.name, row.namespace, row.status?.word, row.reference, ...(row.targets ?? []), row.replicas?.toString()],
+  true,
 );

@@ -13,10 +13,16 @@ export type RoleRow = KindRow & {
 
 // The Roles' rows: one per record object, computed once (`../rows.ts`). A role without rules has `"rules": null`: it holds zero rules and reaches no resource. A body that is not an object says nothing of
 // its rules: the list shows dashes, and no zero is made up for it.
-export const { row: roleRow, rows: roleRows, searchText: roleSearchText } = rowModel(
+export const {
+  row: roleRow,
+  rows: roleRows,
+  searchText: roleSearchText,
+  record: roleRecord,
+} = rowModel(
   (host): RoleRow => {
     const role = roleObject(host);
     return { ...identityOf(host, role, false), rules: role.rules?.count, resources: role.rules?.resources };
   },
   (row) => [row.name, row.namespace, ...(row.resources ?? [])],
+  true,
 );

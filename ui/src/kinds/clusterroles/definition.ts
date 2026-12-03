@@ -1,10 +1,12 @@
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
+import { wildcardResourceFilter } from '../roles/rules';
 
-import { clusterRoleRow, clusterRoleRows, clusterRoleSearchText, type ClusterRoleRow } from './row';
+import { clusterRoleRecord, clusterRoleRow, clusterRoleRows, clusterRoleSearchText, type ClusterRoleRow } from './row';
 
 // The ClusterRole definition, as the mock's `PRINTER.ClusterRole` has it (MOCK k8s-resource-definitions.js:847; ch17 K60.1 and K60.3): kubectl prints a name and the creation time only, so the list gets the
-// next most useful columns, Rules and Resources, after the name, and Age. The mock has no quick filters for it, and its Aggregation column waits for the Columns chooser.
+// next most useful columns, Rules and Resources, after the name, and Age. The mock's Aggregation column waits for the Columns chooser.
 
 const identity = {
   group: 'rbac.authorization.k8s.io',
@@ -23,7 +25,12 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
   page: 'clusterroles',
   // The mock's glyph is a badge with a check (Lucide `badge-check`), which the kit's registry does not have yet: the generic tile stands for it.
   tile: GENERIC_TILE,
-  model: { row: clusterRoleRow, rows: clusterRoleRows, searchText: clusterRoleSearchText },
+  model: {
+    row: clusterRoleRow,
+    rows: clusterRoleRows,
+    searchText: clusterRoleSearchText,
+    record: clusterRoleRecord,
+  },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('rules', 'Rules', 'fixed', 54, 'right', 'number'),
@@ -33,7 +40,23 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(clusterRoleRecord, [
+      {
+        id: 'aggregation',
+        label: 'Aggregation',
+        visual: { icon: 'layers', tone: 'blue' },
+        description: 'Match ClusterRoles configured to get rules from other ClusterRoles.',
+        kind: 'choice',
+        options: [{ value: 'aggregated', label: 'Aggregated' }],
+        paths: ['/aggregationRule'],
+        read(_row, { value }) {
+          const rule = value.aggregationRule;
+          if (rule === undefined || rule.kind === 'null') return undefined;
+          return rule.kind === 'map' ? 'aggregated' : null;
+        },
+      },
+      wildcardResourceFilter,
+    ]),
   },
   fields: [
     {

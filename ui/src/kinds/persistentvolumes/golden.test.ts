@@ -151,12 +151,12 @@ describe('the fixture covers what the list has to show', () => {
     }
   });
 
-  it('counts the quick filters over the rows: a Terminating volume is in All and in no chip', () => {
+  it('counts matches for the state options without counting a terminating volume as bound', () => {
+    const state = persistentVolumeDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected the volume State filter');
+
     const counts = Object.fromEntries(
-      persistentVolumeDefinition.list.quickFilters.map((filter) => [
-        filter.id,
-        rows.filter(filter.test).length,
-      ]),
+      state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]),
     );
 
     expect(counts).toEqual({ available: 3, bound: 4, released: 1, failed: 1 });

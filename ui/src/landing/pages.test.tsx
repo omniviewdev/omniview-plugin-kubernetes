@@ -651,11 +651,11 @@ describe('the page of all the connections', () => {
     expect(screen.getByRole('combobox', { name: 'Platform' })).toHaveTextContent('All platforms');
     expect(screen.getByRole('combobox', { name: 'Region' })).toHaveTextContent('All regions');
     fireEvent.click(screen.getByRole('combobox', { name: 'Platform' }));
-    const options = screen.getAllByRole('option').map((option) => option.textContent);
-    expect(options).toEqual(['All platforms', 'EKS2 connections', 'GKE1 connection', 'kind1 connection']);
+    const options = screen.getAllByRole('option');
+    expect(options).toEqual(['All platforms', 'EKS 2 connections', 'GKE 1 connection', 'kind 1 connection'].map((name) => screen.getByRole('option', { name })));
 
     // Choosing a value is a place of the page, and takes the page's own entry of the tab's history (the default of the call): a choice among values is no step back. The page there narrows, and its picker, which is open, stays.
-    fireEvent.click(screen.getAllByRole('option')[1] as HTMLElement);
+    fireEvent.click(screen.getByRole('option', { name: 'EKS 2 connections' }));
     expect(setParams.mock.lastCall).toEqual([{ platform: 'EKS' }]);
     moveTo({ platform: 'EKS', region: 'us-east-2' });
     expect(rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent)).toEqual(['bravo']);
@@ -1605,8 +1605,8 @@ describe('the environment the person chose', () => {
     await settle();
     const facet = () => screen.getByRole('combobox', { name: 'Environment' });
     fireEvent.click(facet());
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['All environments', 'Production1 connection', 'Staging1 connection']);
-    fireEvent.click(screen.getByRole('option', { name: /^Staging/ }));
+    expect(screen.getAllByRole('option')).toEqual(['All environments', 'Production 1 connection', 'Staging 1 connection'].map((name) => screen.getByRole('option', { name })));
+    fireEvent.click(screen.getByRole('option', { name: 'Staging 1 connection' }));
     expect(setParams.mock.lastCall).toEqual([{ environment: 'staging' }]);
     moveTo({ environment: 'staging' });
     expect(facet()).toHaveTextContent('1 selected');

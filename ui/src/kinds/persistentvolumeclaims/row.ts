@@ -19,7 +19,12 @@ export type PersistentVolumeClaimRow = KindRow & {
 
 // The claims' rows: one per record object, computed once (`../rows.ts`). The word is kubectl's (`printPersistentVolumeClaim`): Terminating once the claim is marked for deletion, else the phase; the mock reads
 // the phase alone. The capacity is the one the status states: a Lost claim has none, where kubectl prints the zero Quantity (`0`), and the row says nothing, as the object does.
-export const { row: persistentVolumeClaimRow, rows: persistentVolumeClaimRows, searchText: persistentVolumeClaimSearchText } = rowModel(
+export const {
+  row: persistentVolumeClaimRow,
+  rows: persistentVolumeClaimRows,
+  searchText: persistentVolumeClaimSearchText,
+  record: persistentVolumeClaimRecord,
+} = rowModel(
   (host): PersistentVolumeClaimRow => {
     const claim = persistentVolumeClaimObject(host);
     const deleting = claim.metadata?.deletionTimestamp !== undefined;
@@ -32,4 +37,5 @@ export const { row: persistentVolumeClaimRow, rows: persistentVolumeClaimRows, s
     };
   },
   (row) => [row.name, row.namespace, row.status?.word, row.volume, row.storageClass],
+  true,
 );

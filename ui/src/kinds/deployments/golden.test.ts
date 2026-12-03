@@ -113,10 +113,14 @@ describe('the fixture covers every state the list has to show', () => {
     expect(new Set(rows.map((row) => row.status?.word))).toEqual(new Set(['Available', 'Scaled to zero', 'Unavailable', 'Partially ready', 'Progressing', 'Paused']));
   });
 
-  it('counts the quick filters over the rows: one in each filter but Available, which has the five that are well; Scaled to zero and Paused are in All and in no filter', () => {
-    const counts = Object.fromEntries(deploymentDefinition.list.quickFilters.map((filter) => [filter.id, rows.filter(filter.test).length]));
-
-    expect(counts).toEqual({ available: 5, progressing: 1, partial: 1, unavailable: 1 });
-    expect(rows).toHaveLength(10);
+  it('matches the real cluster rows to the old choices as well as Paused and Scaled to zero', () => {
+    const state = deploymentDefinition.list.filters.fields.find(({ id }) => id === 'state');
+    if (state?.kind !== 'choice') throw new Error('Expected a State choice');
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const value = state.read(row);
+      if (typeof value === 'string') counts.set(value, (counts.get(value) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(counts)).toEqual({ available: 5, progressing: 1, partial: 1, unavailable: 1, 'scaled-to-zero': 1, paused: 1 });
   });
 });

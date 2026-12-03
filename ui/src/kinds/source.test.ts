@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { PodRow } from './pods/row';
-import { connectionSentence, kindListSource } from './source';
+import { connectionSentence, kindFilterListSource, kindListSource } from './source';
 import type { KindFailure as PodsFailure, KindState as PodsState } from './state';
-import type { KindView } from './useKindRows';
+import type { KindReadView, KindView } from './useKindRows';
 
 type PodsView = KindView<PodRow>;
 
@@ -188,5 +188,50 @@ describe('connectionSentence: what a connection that is not ready says when the 
     for (const kind of ['needs-sign-in', 'unreachable', 'not-found'] as const) {
       expect(connectionSentence(kind)).not.toMatch(/Pods/);
     }
+  });
+});
+
+describe('kindFilterListSource: evidence failures', () => {
+  const retained = view({
+    state: { kind: 'loading' },
+    rows: [{ key: 'retained' }] as unknown as PodsView['rows'],
+    complete: true,
+    refreshing: true,
+  });
+  const stale: KindReadView<PodRow>['filtering'] = {
+    contextKey: 'bound', access: 'stale', received: 'snapshot', enumeration: 'unknown',
+  };
+
+  it('lets the user recover a stale replay without displaying its rows or count as current', async () => {
+    const retry = vi.fn(async () => undefined);
+    const source = kindFilterListSource({ ...retained, filtering: stale, retry }, 'Pods');
+    expect(source).toMatchObject({ rows: [], complete: false, refreshing: false });
+    expect(source.state).toMatchObject({ kind: 'failed', message: 'Current results are not available.' });
+    if (source.state.kind !== 'failed') throw new Error('failed expected');
+    source.state.retry?.();
+    await source.refresh();
+    expect(retry).toHaveBeenCalledTimes(2);
+  });
+
+  it('explains an unverified digest and offers recovery only when the digest can be retried', () => {
+    const filtering = { ...stale, access: 'unavailable', received: 'none' } as const;
+    const unavailable = kindFilterListSource({ ...retained, filtering, identityFailure: 'unavailable' }, 'Pods');
+    expect(unavailable.state).toEqual({ kind: 'failed', message: 'The data scope for Pods could not be verified.' });
+    expect(unavailable).toMatchObject({ rows: [], complete: false });
+
+    const retry = vi.fn(async () => undefined);
+    const recoverable = kindFilterListSource({ ...retained, filtering, retry, identityFailure: 'retry' }, 'Pods');
+    if (recoverable.state.kind !== 'failed') throw new Error('failed expected');
+    recoverable.state.retry?.();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a pending connection as loading, but not a removed connection', () => {
+    const filtering = { ...stale, access: 'unavailable', received: 'none' } as const;
+    const pending = kindFilterListSource({ ...retained, state: { kind: 'connecting' }, filtering }, 'Pods');
+    expect(pending.state).toEqual({ kind: 'loading' });
+    const lost = kindFilterListSource({ ...retained, state: { kind: 'not-found' }, filtering }, 'Pods');
+    expect(lost.state).toEqual({ kind: 'failed', message: 'This connection no longer exists.' });
+    expect(lost).toMatchObject({ rows: [], complete: false });
   });
 });

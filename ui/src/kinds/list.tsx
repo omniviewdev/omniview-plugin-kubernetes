@@ -1,16 +1,16 @@
 import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
 
-import type { ListPageDefinition, ListPageV1, RowDetail } from '../contract/v1';
+import type { ListFilterDefinition, RowDetail } from '../contract/page';
+import type { FilterListPageV1 } from '../contract/v1';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
 import { rowLabel, rowTarget, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
 import type { ObjectRef } from './detail/overview';
 import { tableDefaultSort, tableSort } from './sortKey';
-import { noRowFacts, useKindPage } from './useKindPage';
+import { useKindPage } from './useKindPage';
 
-// The list page of a kind, stated as data: the definition's words, columns and quick filters, with a cell drawn for each column. The host's list page draws it. This is the ONE
-// list contribution: every kind's page is `listPage(definition, resolve)`, and nothing here knows which kind it is given.
+type DetailLink = (ref: ObjectRef) => LinkTarget | undefined;
 
 function fieldOf<TRow extends KindRow>(kind: KindDefinition<TRow>, id: string): KindField<TRow> {
   const field = kind.fields.find((candidate) => candidate.id === id);
@@ -90,13 +90,12 @@ function rowDetail<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow):
 
 /**
  * The columns the list shows by default (`defaultHidden` ones wait for the Columns chooser, plan 1a.9), each with its sort key, and the sort the list opens in (the kind's `list.defaultSort`: the host's list page
- * says it in that header and sorts by it; the rows the data hook hands over are in that order too, so a host that does not sort draws the same order). A kind whose mock definition has no quick filters has no strip: a strip
- * with only All filters nothing. Each row has one line, with Namespace beside Name on namespaced kinds.
+ * says it in that header and sorts by it; the data hook hands over the same order). Each kind contributes its own filter catalog. Each row has one line, with Namespace beside Name on namespaced kinds.
  */
 export function listDefinition<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
-): ListPageDefinition<TRow> {
+): ListFilterDefinition<TRow> {
   const columns = kind.columns
     .filter((column) => !column.defaultHidden)
     .map((column) => tableColumn(kind, column, resolve));
@@ -105,6 +104,7 @@ export function listDefinition<TRow extends KindRow>(
   }
 
   return {
+    filters: kind.list.filters,
     title: kind.nouns.other,
     nouns: kind.nouns,
     columns,
@@ -112,15 +112,6 @@ export function listDefinition<TRow extends KindRow>(
     lines: 1,
     getRowKey: (row) => row.key,
     searchText: kind.model.searchText,
-    ...(kind.list.quickFilters.length === 0
-      ? {}
-      : {
-          quickFilters: {
-            // "Pod state": what the filters are about, named in the singular as the mock names it.
-            label: `${kind.kind} state`,
-            filters: kind.list.quickFilters,
-          },
-        }),
     // Selection and menu commands name the displayed row without looking up its record.
     rowLabel,
     ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
@@ -131,13 +122,6 @@ export function listDefinition<TRow extends KindRow>(
 
 // The list page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's list page draws, and its one data hook. The return type is where the page's types meet
 // the contract's: a definition or a source the host's list page cannot draw does not compile here.
-export function listPage<TRow extends KindRow>(
-  kind: KindDefinition<TRow>,
-  resolve: (ref: ObjectRef) => LinkTarget | undefined,
-): ListPageV1<TRow> {
-  return {
-    kind: 'list',
-    definition: listDefinition(kind, resolve),
-    usePage: (context) => useKindPage(kind, context, kind.list.useRowFacts ?? noRowFacts),
-  };
+export function listPage<TRow extends KindRow>(kind: KindDefinition<TRow>, resolve: DetailLink): FilterListPageV1<TRow> {
+  return { kind: 'filter-list', definition: listDefinition(kind, resolve), usePage: (context) => useKindPage(kind, context) };
 }

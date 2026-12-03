@@ -10,7 +10,7 @@ import { SHORT_NAMES } from '../palette/shortNames';
 
 import { GENERIC_TILE, typeOf } from './definition';
 import { listDefinition } from './list';
-import type { Capture } from './testing';
+import { hostRecord, type Capture } from './testing';
 
 import {
   ACCESS,
@@ -30,7 +30,6 @@ import {
 // The registry of the kinds the plugin lists: the order the mock's sidebar names them (K61.2), and the facts every definition must hold for the one generic list page and the one data
 // hook to serve it. A kind is added by a definition and a line in the registry; these cases are what a definition is held to.
 
-const CHIP_TONES = ['success', 'warning', 'error', 'info', 'muted'];
 const SORT_KINDS = ['text', 'number', 'ratio', 'time'];
 
 /** The mock's `kindLabel(kind, { plural: true })` (shell-kubernetes.js, ch17 K60.4): `Endpoints` is its own plural, `y` after a consonant is `ies`, `s`, `x`, `z`, `ch` and `sh` take `es`, the rest take `s`. */
@@ -202,7 +201,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       ...detailed.map((kind) => kind.detail?.page),
     ]);
     for (const kind of KINDS) {
-      expect(pages[kind.page]?.kind, kind.page).toBe('list');
+      expect(pages[kind.page]?.kind, kind.page).toBe('filter-list');
     }
     for (const kind of detailed) {
       expect(pages[kind.detail?.page ?? '']?.kind, kind.kind).toBe('detail');
@@ -446,14 +445,29 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
       expect(kind.list.defaultSort.direction).toBe('asc');
     });
 
-    it("has quick filters, if any, in the user's words, each with a tone of the chip's closed set and an id of its own", () => {
-      expect(new Set(kind.list.quickFilters.map((filter) => filter.id)).size).toBe(
-        kind.list.quickFilters.length,
-      );
-      for (const filter of kind.list.quickFilters) {
-        expect(CHIP_TONES, filter.id).toContain(filter.tone);
-        expect(filter.label, filter.id).toMatch(/^[A-Z]/);
-      }
+    it('filters exact label values and annotation presence without turning omitted metadata into absence', () => {
+      const { fields } = kind.list.filters;
+      const labels = fields.find((field) => field.id === 'labels');
+      const annotations = fields.find((field) => field.id === 'annotations');
+      if (labels?.kind !== 'keyed' || annotations?.kind !== 'keyed') throw new Error(`Missing metadata fields on ${kind.kind}`);
+      const { group, version } = kind.identity;
+      const apiVersion = group === '' ? version : `${group}/${version}`;
+      const host = hostRecord({
+        apiVersion, kind: kind.kind,
+        metadata: { name: 'example', labels: { tier: 'API' }, annotations: { owner: 'ignored' } },
+      }, `${kind.type}:example`, kind.type);
+      const row = kind.model.row(host);
+      expect(labels.read(row, 'tier')).toBe('API');
+      expect(labels.read(row, 'other')).toBeUndefined();
+      expect(annotations.read(row, 'owner')).toBe(true);
+      const model = `kubernetes.model.v1/${apiVersion}`;
+      const partial = kind.model.row({ ...host, record: {
+        ...host.record,
+        representation: { id: model, revision: model },
+        coverage: { kind: 'partial', paths: ['/metadata/managedFields', '/metadata/labels/tier'] },
+      } });
+      expect(labels.read(partial, 'tier')).toBeNull();
+      expect(annotations.read(partial, 'owner')).toBe(true);
     });
 
     it('uses one line per row and puts Namespace beside Name only for namespaced kinds', () => {
@@ -495,49 +509,6 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
   },
 );
 
-describe('the quick filters: only where the mock has them', () => {
-  it('is the kinds with a state field that have a strip: the ones with none are the ones whose mock definition has no `quick` (the autoscalers have a state word and no strip)', () => {
-    expect(
-      KINDS.filter((kind) => kind.list.quickFilters.length === 0)
-        .map((kind) => kind.kind)
-        .sort(),
-    ).toEqual([
-      'ClusterRole',
-      'ClusterRoleBinding',
-      'ConfigMap',
-      'EndpointSlice',
-      'Endpoints',
-      'HorizontalPodAutoscaler',
-      'Ingress',
-      'IngressClass',
-      'LimitRange',
-      'NetworkPolicy',
-      'PodDisruptionBudget',
-      'ReplicaSet',
-      'ResourceQuota',
-      'Role',
-      'RoleBinding',
-      'Secret',
-      'Service',
-      'ServiceAccount',
-      'StorageClass',
-    ]);
-    expect(
-      KINDS.filter((kind) => kind.list.quickFilters.length > 0).map((kind) => kind.kind),
-    ).toEqual([
-      'Node',
-      'Namespace',
-      'Pod',
-      'Deployment',
-      'StatefulSet',
-      'DaemonSet',
-      'Job',
-      'CronJob',
-      'PersistentVolume',
-      'PersistentVolumeClaim',
-    ]);
-  });
-});
 
 /**
  * The mock's glyph of each kind (`KIND_GLYPHS` in shell-kubernetes.js) and of each group (`GROUPS`), with the name the kit's registry gives it (host docs/ui-next/status/G1.md); `null` is a mock glyph the registry

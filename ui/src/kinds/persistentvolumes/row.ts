@@ -20,7 +20,12 @@ export type PersistentVolumeRow = KindRow & {
 // The PersistentVolumes' rows: one per record object, computed once (`../rows.ts`). A volume lives in no namespace, so its row has none. The word is kubectl's (`printPersistentVolume`): Terminating once the
 // volume is marked for deletion, else the phase; the mock reads the phase alone. A missing namespace or name in the claim reference is `?`, as the mock says it. The legacy storage-class annotation that
 // kubectl falls back to is not read, as the mock does not.
-export const { row: persistentVolumeRow, rows: persistentVolumeRows, searchText: persistentVolumeSearchText } = rowModel(
+export const {
+  row: persistentVolumeRow,
+  rows: persistentVolumeRows,
+  searchText: persistentVolumeSearchText,
+  record: persistentVolumeRecord,
+} = rowModel(
   (host): PersistentVolumeRow => {
     const volume = persistentVolumeObject(host);
     const { spec } = volume;
@@ -35,4 +40,5 @@ export const { row: persistentVolumeRow, rows: persistentVolumeRows, searchText:
     };
   },
   (row) => [row.name, row.status?.word, row.claim, row.storageClass],
+  true,
 );

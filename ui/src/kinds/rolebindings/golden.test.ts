@@ -114,4 +114,13 @@ describe('the fixture covers what the list has to show', () => {
     expect(rows.get('kube-system/system::leader-locking-kube-controller-manager')?.subjects).toHaveLength(3);
     expect(rows.size).toBe(16);
   });
+
+  it('matches every subject kind as absent for the captured binding that omits subjects', () => {
+    for (const id of ['user-subjects', 'group-subjects', 'service-account-subjects']) {
+      const filter = roleBindingDefinition.list.filters.fields.find((candidate) => candidate.id === id);
+      if (filter?.kind !== 'choice') throw new Error(`Expected choices for ${id}`);
+      expect(filter.read(rows.get('access/no-subjects')!)).toBe('absent');
+      expect(filter.read(rows.get('access/read-pods')!)).toBe('present');
+    }
+  });
 });

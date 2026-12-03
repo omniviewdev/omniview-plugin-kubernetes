@@ -1,7 +1,9 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell, statusCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import {
+  horizontalPodAutoscalerRecord,
   horizontalPodAutoscalerRow,
   horizontalPodAutoscalerRows,
   horizontalPodAutoscalerSearchText,
@@ -9,7 +11,7 @@ import {
 } from './row';
 
 // The HorizontalPodAutoscaler definition, as the mock's `PRINTER.HorizontalPodAutoscaler` has it (MOCK k8s-resource-definitions.js:808-811; ch17 K60.3): after the name, Status, Reference (the mock's `targetRef`),
-// Targets, Replicas and Age. The wide set (Min pods, Max pods) and the Columns chooser's wait for the list page to have them. The mock gives the kind a state word and no quick filters, so there is no strip.
+// Targets, Replicas and Age. The wide set (Min pods, Max pods) and the Columns chooser's wait for the list page to have them.
 // The objects are autoscaling/v2, which the plugin's catalog reads as the preferred version.
 
 const identity = {
@@ -17,6 +19,55 @@ const identity = {
   version: 'v2',
   resource: 'horizontalpodautoscalers',
 } as const;
+
+const filters = resourceFilters(horizontalPodAutoscalerRecord, [
+  {
+    id: 'state',
+    label: 'State',
+    visual: { icon: 'activity', tone: 'purple' },
+    description: 'Match the scaling state reported by the controller.',
+    kind: 'choice',
+    options: [
+      { value: 'scaling-active', label: 'Scaling active', visual: { role: 'healthy' } },
+      { value: 'limited', label: 'Limited', visual: { role: 'attention' } },
+      { value: 'unable-to-scale', label: 'Unable to scale', visual: { role: 'error' } },
+    ],
+    paths: ['/status/conditions/*/type', '/status/conditions/*/status'],
+    read: ({ status }) => {
+      switch (status?.word) {
+        case 'Scaling active': return 'scaling-active';
+        case 'Limited': return 'limited';
+        case 'Unable to scale': return 'unable-to-scale';
+        default: return undefined;
+      }
+    },
+  },
+  {
+    id: 'target-kind',
+    label: 'Target kind',
+    visual: { icon: 'target', tone: 'blue' },
+    description: 'Match the exact Kubernetes kind this autoscaler targets.',
+    kind: 'string',
+    suggest: 'observed',
+    paths: ['/spec/scaleTargetRef/kind'],
+    read: (_, body) => {
+      const spec = body.value.spec;
+      const target = spec?.kind === 'map' ? spec.value.scaleTargetRef : undefined;
+      const kind = target?.kind === 'map' ? target.value.kind : undefined;
+      return kind?.kind === 'string' && kind.value !== '' ? kind.value : undefined;
+    },
+  },
+  {
+    id: 'current-replicas',
+    label: 'Current replicas',
+    visual: { icon: 'scaling', tone: 'blue' },
+    description: 'Match the exact current replica count reported by the controller.',
+    kind: 'string',
+    suggest: 'observed',
+    paths: ['/status/currentReplicas'],
+    read: ({ replicas }) => replicas !== undefined && Number.isSafeInteger(replicas) && replicas >= 0 ? String(replicas) : undefined,
+  },
+]);
 
 export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAutoscalerRow> = {
   identity,
@@ -30,6 +81,7 @@ export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAuto
     row: horizontalPodAutoscalerRow,
     rows: horizontalPodAutoscalerRows,
     searchText: horizontalPodAutoscalerSearchText,
+    record: horizontalPodAutoscalerRecord,
   },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
@@ -43,7 +95,7 @@ export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAuto
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters,
   },
   fields: [
     {

@@ -6,8 +6,7 @@ import { roleDefinition } from './definition';
 import { roleRow, roleSearchText, type RoleRow } from './row';
 
 // The Role definition, as the mock's `PRINTER.Role` has it (MOCK k8s-resource-definitions.js:846; ch17 K60.1 and K60.3): kubectl prints a name and the creation time only, so the list gets the next most
-// useful columns, Rules (the mock's `ruleCount`) and Resources (the names the rules reach, `resourceNamesOf`: a rule's `resources`, else its `nonResourceURLs`), after the name, and Age. The mock has
-// no quick filters for it. A ClusterRole has the same shape (`../clusterroles`).
+// useful columns, Rules (the mock's `ruleCount`) and Resources (the names the rules reach, `resourceNamesOf`: a rule's `resources`, else its `nonResourceURLs`), after the name, and Age. A ClusterRole has the same shape (`../clusterroles`).
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -69,14 +68,50 @@ describe('the definition', () => {
     );
   });
 
-  it('has no quick filters, no detail page yet, and no tail to keep on a name that was not generated', () => {
-    expect(roleDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
     expect(roleDefinition.detail).toBeUndefined();
     expect(roleDefinition.list.identity.tail(role([]))).toBe(0);
   });
 
   it('sorts by name first', () => {
     expect(roleDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
+  });
+});
+
+describe('Role filters', () => {
+  const wildcard = roleDefinition.list.filters.fields.find(({ id }) => id === 'wildcard-resources');
+  if (wildcard?.kind !== 'choice') throw new Error('Expected Wildcard resources choices');
+
+  it('matches wildcard resources and subresources, not wildcard verbs or URLs', () => {
+    expect(wildcard.read(role([rule(['pods']), rule(['*'])]))).toBe('present');
+    expect(wildcard.read(role([rule(['*/scale'])]))).toBe('present');
+    expect(wildcard.read(role([
+      { ...rule(['pods']), verbs: ['*'] },
+      { verbs: ['get'], nonResourceURLs: ['*'] },
+    ]))).toBe('absent');
+    expect(wildcard.read(role([{ resources: ['pods', 7] }]))).toBeNull();
+  });
+
+  it('matches covered empty rules as absent but not withheld or malformed rules', () => {
+    const host = hostRecord({}, 'row:1', roleDefinition.type);
+    const withheld = roleRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths: ['/rules'] } },
+    });
+    expect(wildcard.read(roleRow(host))).toBe('absent');
+    expect(wildcard.read(role([]))).toBe('absent');
+    expect(wildcard.read(role('pods'))).toBeNull();
+    expect(wildcard.read(withheld)).toBeNull();
+  });
+
+  it('withholds the wildcard result if coverage omits a resource entry', () => {
+    const host = hostRecord({ rules: [rule(['pods', '*'])] }, 'row:1', roleDefinition.type);
+    const partial = (paths: string[]) => roleRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths } },
+    });
+    expect(wildcard.read(partial(['/rules/0/resources/1']))).toBeNull();
+    expect(wildcard.read(partial(['/rules/0/verbs/0']))).toBe('present');
   });
 });
 

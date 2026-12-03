@@ -1,14 +1,63 @@
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
+import { resourceFilters } from '../resourceFilters';
 
 import { nodeCommands, nodeOverview } from './detail';
-import { nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
+import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
 import { useNodeShell } from './shell';
 
 // Nodes are cluster-scoped. The list includes the kubelet version and the internal IP reported by each Node.
 
 const identity = { group: '', version: 'v1', resource: 'nodes' } as const;
+
+const filters = resourceFilters(
+  nodeRecord,
+  [
+    {
+      id: 'state',
+      label: 'State',
+      visual: { icon: 'activity', tone: 'purple' },
+      description: 'Match the displayed node state. NotReady takes precedence over a cordon.',
+      kind: 'choice',
+      options: [
+        { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
+        { value: 'notready', label: 'NotReady', visual: { role: 'error' } },
+        { value: 'cordoned', label: 'Scheduling disabled', visual: { role: 'stopped' } },
+      ],
+      paths: ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status'],
+      read: ({ status }) => {
+        switch (status?.word) {
+          case 'Ready':
+            return 'ready';
+          case 'NotReady':
+            return 'notready';
+          case 'Scheduling disabled':
+            return 'cordoned';
+          default:
+            return undefined;
+        }
+      },
+    },
+    {
+      id: 'version',
+      label: 'Kubelet version',
+      visual: { icon: 'server', tone: 'blue' },
+      description: 'Match the full kubelet version, including any build suffix.',
+      kind: 'string',
+      suggest: 'observed',
+      paths: ['/status/nodeInfo/kubeletVersion'],
+      read: ({ version }) => version,
+    },
+  ],
+  {
+    legacy: {
+      ready: { field: 'state', value: 'ready' },
+      notready: { field: 'state', value: 'notready' },
+      cordoned: { field: 'state', value: 'cordoned' },
+    },
+  },
+);
 
 /** The kubelet version as the mock says it: three numbers (`v1.31.4`), with the whole version in the tip when it says more (`v1.31.4-eks-aeac579`). */
 function versionCell({ version }: NodeRow): Cell {
@@ -28,7 +77,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   nouns: { one: 'Node', other: 'Nodes' },
   page: 'nodes',
   tile: { icon: 'server', tone: 'blue' },
-  model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText },
+  model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText, record: nodeRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -42,22 +91,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): Unknown is in All and in no filter.
-    quickFilters: [
-      { id: 'ready', label: 'Ready', tone: 'success', test: (row) => row.status?.word === 'Ready' },
-      {
-        id: 'notready',
-        label: 'NotReady',
-        tone: 'error',
-        test: (row) => row.status?.word === 'NotReady',
-      },
-      {
-        id: 'cordoned',
-        label: 'Scheduling disabled',
-        tone: 'muted',
-        test: (row) => row.status?.word === 'Scheduling disabled',
-      },
-    ],
+    filters,
   },
   fields: [
     {

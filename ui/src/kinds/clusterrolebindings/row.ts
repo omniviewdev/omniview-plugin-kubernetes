@@ -14,10 +14,16 @@ export type ClusterRoleBindingRow = KindRow & {
 
 // The ClusterRoleBindings' rows: one per record object, computed once (`../rows.ts`). A binding without subjects has `"subjects": null`: it holds none. A body that is not an object says nothing of its role
 // and subjects: the list shows dashes, and nothing is made up for it.
-export const { row: clusterRoleBindingRow, rows: clusterRoleBindingRows, searchText: clusterRoleBindingSearchText } = rowModel(
+export const {
+  row: clusterRoleBindingRow,
+  rows: clusterRoleBindingRows,
+  searchText: clusterRoleBindingSearchText,
+  record: clusterRoleBindingRecord,
+} = rowModel(
   (host): ClusterRoleBindingRow => {
     const binding = clusterRoleBindingObject(host);
     return { ...identityOf(host, binding, false), role: binding.role, subjects: binding.subjects };
   },
   (row) => [row.name, row.role === undefined ? undefined : `${row.role.kind}/${row.role.name}`, ...(row.subjects ?? [])],
+  true,
 );

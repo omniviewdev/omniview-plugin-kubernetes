@@ -1,6 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../contract/v1';
@@ -12,6 +12,7 @@ import type { DeploymentRow } from './deployments/row';
 import { nodeDefinition } from './nodes/definition';
 import { podDefinition } from './pods/definition';
 import type { PodRow } from './pods/row';
+import { kindFilterListSource } from './source';
 import { hostRecord } from './testing';
 import { useKindPage } from './useKindPage';
 import { useKindRows, type KindView } from './useKindRows';
@@ -23,6 +24,7 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
   return {
     ...actual,
     extensionRootOf: vi.fn(),
+    useConnectionMetadata: vi.fn(),
     useConnectionReadiness: vi.fn(),
     useConnections: vi.fn(),
     useResourceTypes: vi.fn(),
@@ -40,12 +42,22 @@ const extensionRoot = vi.mocked(runtime.extensionRootOf);
 const target = { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type: 'k8s:/pods', scope: [], representation: 'kubernetes.object.v1/v1' };
 const request = { targetId: 'target-1', request: { target, pageSize: 256 } };
 
-const pod = (name: string, namespace = 'checkout', phase = 'Running') => hostRecord({ metadata: { name, namespace }, status: { phase } }, `row:${namespace}/${name}`);
+const pod = (name: string, namespace = 'checkout', phase = 'Running') => {
+  const record = hostRecord({ metadata: { name, namespace }, status: { phase } }, `row:${namespace}/${name}`);
+  record.route = target.route;
+  record.record.reference.address.authority = target.authority;
+  return record;
+};
+const onTarget = (record: HostRecord, targetId: string, authority = target.authority): HostRecord => ({
+  ...record, targetId,
+  record: { ...record.record, reference: { ...record.record.reference, address: { ...record.record.reference.address, authority } } },
+});
 const names = (rows: ReadonlyArray<{ readonly name: string }>) => rows.map((row) => row.name);
 
 const connect = vi.fn(async () => undefined);
 const retry = vi.fn(async () => undefined);
 const refetchCollection = vi.fn(async () => undefined);
+const refetchFirstSet = vi.fn(async () => undefined);
 const refetchCatalog = vi.fn(async () => undefined);
 const refetchTarget = vi.fn(async () => undefined);
 
@@ -57,11 +69,18 @@ type Answer = {
   readonly catalogError?: unknown;
   readonly target?: boolean;
   readonly targetError?: unknown;
+  readonly targetAdmission?: string;
+  readonly targetAuthority?: string;
+  readonly catalogRevision?: string;
   /** The collection: records once its snapshot is complete. */
   readonly collection?: readonly HostRecord[];
+  readonly viewGeneration?: string;
+  readonly readableSnapshot?: boolean;
+  readonly enumeration?: 'unknown' | 'partial' | 'exhausted';
   readonly collectionError?: unknown;
   readonly count?: { readonly kind: string; readonly value?: string };
-  readonly source?: Record<string, unknown>;
+  /** Null models cached rows before this observer has attached to the source. */
+  readonly source?: Record<string, unknown> | null;
   readonly fetching?: boolean;
   readonly live?: boolean;
   readonly syncing?: boolean;
@@ -70,6 +89,7 @@ type Answer = {
   readonly deleteScope?: runtime.QueryScope;
   /** The first explicit page. */
   readonly page?: readonly HostRecord[];
+  readonly nextCursor?: string;
   readonly pageError?: unknown;
   /** What the first explicit page says it holds (`sourcePage.count`): a page that says nothing carries an unknown count, as the plugin's backend sends one. */
   readonly pageCount?: { readonly kind: string; readonly value?: string };
@@ -79,7 +99,13 @@ const podType = { type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] 
 
 const dimension = (name: string) => ({ name, allowEmpty: false });
 
-function answer({ phase = 'connected', message, types = [podType], catalogError = null, target: targetReady = true, targetError = null, collection, collectionError = null, count, source, fetching = false, live = false, syncing = false, synced = live, current = true, deleteScope = [], page, pageError = null, pageCount = { kind: 'unknown' } }: Answer = {}) {
+function answer({
+  phase = 'connected', message, types = [podType], catalogError = null,
+  target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, catalogRevision = 'epoch-a/catalog',
+  collection, viewGeneration, readableSnapshot = true, enumeration, collectionError = null, count,
+  source, fetching = false, live = false, syncing = false, synced = live, current = true, deleteScope = [],
+  page, nextCursor, pageError = null, pageCount = { kind: 'unknown' },
+}: Answer = {}) {
   readiness.mockReturnValue({ phase, message, connect, retry } as never);
   resourceTypes.mockReturnValue({
     resourceTypes: {
@@ -94,19 +120,39 @@ function answer({ phase = 'connected', message, types = [podType], catalogError 
       refetch: refetchCatalog,
     },
   } as never);
-  resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: 'target-1', target } : undefined, error: targetError, refetch: refetchTarget } as never);
+  const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority };
+  resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: targetAdmission, target: admittedTarget, catalogRevision } : undefined, error: targetError, refetch: refetchTarget } as never);
   resources.mockImplementation(((options: { collection?: boolean }) => options.collection
     ? {
-      resources: { data: collection ? { records: collection, sourcePage: { count: { kind: 'exact', value: String(collection.length) } } } : undefined, error: collectionError, isFetching: fetching, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
+      resources: {
+        data: collection ? {
+          records: collection,
+          sourcePage: { count: { kind: 'exact', value: String(collection.length) } },
+          view: viewGeneration === undefined ? undefined : {
+            viewGeneration,
+            readableGeneration: readableSnapshot ? viewGeneration : undefined,
+            coverage: enumeration === undefined ? undefined : { enumeration },
+          },
+        } : undefined,
+        error: collectionError,
+        isFetching: fetching,
+        isSuccess: collection !== undefined && collectionError === null,
+        refetch: refetchCollection,
+      },
       view: collection && count ? { count } : undefined,
-      source,
+      source: source === null ? undefined : source ?? (viewGeneration === undefined ? undefined : { state: 'following' }),
       isLive: live,
       isSynced: synced,
       isAcquiredRequestCurrent: current,
       isSyncing: syncing,
     }
     : {
-      resources: { data: page ? { records: page, sourcePage: { count: pageCount } } : undefined, error: pageError, isSuccess: page !== undefined && pageError === null },
+      resources: {
+        data: page ? { records: page, sourcePage: { count: pageCount, nextCursor } } : undefined,
+        error: pageError,
+        isSuccess: page !== undefined && pageError === null,
+        refetch: refetchFirstSet,
+      },
       isAcquiredRequestCurrent: current,
     }) as never);
 }
@@ -199,8 +245,6 @@ describe('delete targets from the list', () => {
   const deletable = { ...podType, operations: [...podType.operations, 'delete'] };
   const observed = (namespace: string, uid: string, revision: string) => {
     const record = pod('cart-api', namespace);
-    record.route.connection = target.route.connection;
-    record.record.reference.address.authority = target.authority;
     record.record.reference.incarnation = uid;
     record.record.sourceRevision = revision;
     return record;
@@ -303,9 +347,20 @@ describe('delete targets from the list', () => {
     expect(result.current.deleteTarget?.(row)).toBeUndefined();
   });
 
-  it('allows list Delete on a connectionless restored tab only for its one verified connection', () => {
+  it('allows Delete on a connectionless restored filter tab only for its one verified connection', async () => {
     const checkout = observed('checkout', 'pod:checkout', 'native:91');
-    answer({ types: [deletable], collection: [checkout], synced: true });
+    const readable: Answer = {
+      types: [deletable],
+      collection: [checkout],
+      viewGeneration: 'snapshot-1',
+      enumeration: 'exhausted',
+      source: { state: 'finished' },
+      synced: true,
+    };
+    answer(readable);
+    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+      supported: false, transportAvailable: false, isLoading: false, refresh: vi.fn(async () => undefined),
+    });
     const connections = vi.mocked(runtime.useConnections);
     const know = (...ids: string[]) => {
       connections.mockReturnValue({ connections: { data: ids.map((id) => ({ id, name: id })), isPending: false } } as never);
@@ -313,9 +368,21 @@ describe('delete targets from the list', () => {
     const restored: ContextV1 = { plugin: 'kubernetes', route: { page: 'pods', params: {} }, deleteResources: vi.fn() };
     know('kind-a');
     const { result, rerender } = renderHook((ctx: ContextV1) => useKindPage(podDefinition, ctx), { initialProps: restored });
+    await waitFor(() => expect(result.current.source.rows[0]?.name).toBe('cart-api'));
     const [row] = result.current.source.rows;
     expect(result.current.deleteTarget?.(row)?.reference).toBe(checkout.record.reference);
+    expect(result.current.selectionIdentity?.(row)).toBe(checkout.record.reference);
 
+    await act(async () => result.current.source.refresh());
+    expect(refetchCollection).toHaveBeenCalledTimes(1);
+    answer({ ...readable, fetching: true });
+    rerender(restored);
+    expect(result.current.source.rows[0]).toBe(row);
+    expect(result.current.source.refreshing).toBe(true);
+    expect(result.current.deleteTarget?.(row)).toBeUndefined();
+    expect(result.current.selectionIdentity?.(row)).toBe(checkout.record.reference);
+
+    answer(readable);
     know('kind-a', 'kind-b');
     rerender(restored);
     expect(result.current.source.rows[0]).toBe(row);
@@ -405,6 +472,383 @@ describe('the same chain for another kind: the type, the rows and the order are 
     expect(result.current.rows.map((row: DeploymentRow) => row.name)).toEqual(['alpha', 'mid', 'zeta']);
     rerender({ sort: { id: 'ready', direction: 'desc' } });
     expect(result.current.rows.map((row: DeploymentRow) => row.name)).toEqual(['zeta', 'mid', 'alpha']);
+  });
+});
+
+describe('filter-list source evidence', () => {
+  const read = (kind = podDefinition, pluginID = 'filter-evidence') =>
+    renderHook(() => kindFilterListSource(useKindRows(kind, { pluginID, connectionID: 'kind-a', filterList: true }), 'Pods'));
+
+  it('distinguishes the first reply, partial or unknown snapshots, and exhausted enumeration', async () => {
+    answer();
+    const { result, rerender } = read();
+    expect(result.current.filtering).toMatchObject({ received: 'none', access: 'readable', enumeration: 'unknown' });
+
+    const first = [pod('first')];
+    answer({ page: first, nextCursor: 'next', source: { state: 'snapshotting' } });
+    rerender();
+    await waitFor(() => expect(result.current.filtering.received).toBe('page'));
+    const { contextKey } = result.current.filtering;
+    expect(result.current.filtering).toEqual({ contextKey, received: 'page', access: 'readable', enumeration: 'partial' });
+
+    for (const enumeration of [undefined, 'partial', 'exhausted'] as const) {
+      answer({ collection: first, viewGeneration: 'snapshot-1', enumeration });
+      rerender();
+      expect(result.current.filtering).toEqual({ contextKey, received: 'snapshot', access: 'readable', enumeration: enumeration ?? 'unknown' });
+      expect(result.current.complete).toBe(enumeration === 'exhausted');
+    }
+  });
+
+  it('does not use an attached receipt until the current collection source is also healthy', async () => {
+    const collection = { collection: [pod('cached')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
+    answer({ ...collection, source: null });
+    const { result, rerender } = read(podDefinition, 'unattached-source');
+    await waitFor(() => expect(result.current.filtering).toMatchObject({ received: 'snapshot', access: 'stale' }));
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.complete).toBe(false);
+
+    answer({ ...collection, source: { state: 'following' } });
+    rerender();
+    expect(names(result.current.rows)).toEqual(['cached']);
+    expect(result.current.filtering.access).toBe('readable');
+  });
+
+  it('restores the same authority context after re-admission, not after a native generation change', async () => {
+    const page = [pod('visible')];
+    answer({ page });
+    const initial = read();
+    await waitFor(() => expect(names(initial.result.current.rows)).toEqual(['visible']));
+    const { contextKey } = initial.result.current.filtering;
+    initial.unmount();
+
+    answer({ page: [onTarget(page[0]!, 'fresh-request')], targetAdmission: 'fresh-request' });
+    const { result, rerender } = read();
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    expect(result.current.filtering.contextKey).toBe(contextKey);
+
+    answer({ page: [onTarget(page[0]!, 'replacement')], targetAdmission: 'replacement', catalogRevision: 'epoch-b/catalog' });
+    rerender();
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    expect(result.current.filtering.contextKey).not.toBe(contextKey);
+  });
+
+  it('adopts a recovered collection under its actual authority even when the target ID did not change', async () => {
+    const open = () => read(podDefinition, 'same-target-recovery');
+    const old = { collection: [pod('old')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
+    answer(old);
+    const first = open();
+    await waitFor(() => expect(names(first.result.current.rows)).toEqual(['old']));
+    const oldKey = first.result.current.filtering.contextKey;
+    first.unmount();
+
+    const fresh = { collection: [onTarget(pod('replacement'), 'target-1', 'local:b')], viewGeneration: 'G1', enumeration: 'exhausted' } as const;
+    answer(fresh);
+    const recovered = open();
+    await waitFor(() => expect(names(recovered.result.current.rows)).toEqual(['replacement']));
+    const recoveredKey = recovered.result.current.filtering.contextKey;
+    expect(recoveredKey).not.toBe(oldKey);
+
+    answer({ ...fresh, viewGeneration: 'G2' });
+    recovered.rerender();
+    expect(names(recovered.result.current.rows)).toEqual(['replacement']);
+    expect(recovered.result.current.filtering.contextKey).toBe(recoveredKey);
+    recovered.unmount();
+
+    answer({ page: old.collection });
+    const preview = open();
+    await waitFor(() => expect(preview.result.current.filtering.contextKey).not.toBe('pending'));
+    expect(preview.result.current.filtering.received).toBe('none');
+    expect(preview.result.current.rows).toEqual([]);
+    answer(old);
+    preview.rerender();
+    expect(preview.result.current.rows).toEqual([]);
+    expect(preview.result.current.filtering.contextKey).not.toBe(oldKey);
+  });
+
+  it('withholds a collection with mixed authority or a mismatched admission envelope', async () => {
+    const first = pod('current');
+    answer({ collection: [first], viewGeneration: 'G0', enumeration: 'exhausted' });
+    const { result, rerender } = read(podDefinition, 'mismatched-snapshot-envelope');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['current']));
+
+    answer({ collection: [first, onTarget(pod('other'), 'target-1', 'local:b')], viewGeneration: 'G1', enumeration: 'exhausted' });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', enumeration: 'unknown' });
+    expect(result.current.rows).toEqual([]);
+
+    answer({ collection: [first], viewGeneration: 'G0', enumeration: 'exhausted', targetAdmission: 'replacement', targetAuthority: 'local:b' });
+    rerender();
+    await waitFor(() => expect(result.current.filtering.access).toBe('stale'));
+    expect(result.current.rows).toEqual([]);
+  });
+
+  it('uses a new scope for an unproved empty generation but keeps proof across live member removal', async () => {
+    const collection = [pod('only')];
+    answer({ collection, viewGeneration: 'G0', enumeration: 'exhausted' });
+    const { result, rerender } = read(podDefinition, 'empty-snapshot-recovery');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['only']));
+    const context = result.current.filtering.contextKey;
+
+    answer({ collection: [], viewGeneration: 'G0', enumeration: 'exhausted' });
+    rerender();
+    expect(result.current.filtering).toEqual({ contextKey: context, received: 'snapshot', access: 'readable', enumeration: 'exhausted' });
+
+    answer({ collection: [], viewGeneration: 'G1', enumeration: 'exhausted' });
+    rerender();
+    await waitFor(() => expect(result.current.complete).toBe(true));
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.filtering.contextKey).not.toBe(context);
+  });
+
+  it.each(['unsupported', 'denied'] as const)('keeps a sibling kind’s %s read from retiring Pods criteria', async (reason) => {
+    const open = () => read(podDefinition, `local-${reason}`);
+    const page = [pod('visible')];
+    answer({ page });
+    const first = open();
+    await waitFor(() => expect(names(first.result.current.rows)).toEqual(['visible']));
+    const context = first.result.current.filtering.contextKey;
+    first.unmount();
+
+    answer(reason === 'unsupported' ? { target: false } : {
+      types: [{ type: nodeDefinition.type, namespaced: false }],
+      target: false,
+      targetError: { code: 'FORBIDDEN', title: 'Access denied', message: 'Forbidden.' },
+    });
+    const sibling = renderHook(() => kindFilterListSource(
+      useKindRows(nodeDefinition, { pluginID: `local-${reason}`, connectionID: 'kind-a', filterList: true }), 'Nodes'));
+    expect(sibling.result.current.filtering).toMatchObject({ received: 'none', access: reason === 'denied' ? 'denied' : 'unavailable' });
+    expect(sibling.result.current.state).toEqual({
+      kind: 'failed',
+      message: reason === 'denied' ? 'You do not have permission to list Nodes in this cluster.' : 'This cluster does not serve Nodes.',
+    });
+    sibling.unmount();
+
+    answer({ page });
+    const restored = open();
+    await waitFor(() => expect(names(restored.result.current.rows)).toEqual(['visible']));
+    expect(restored.result.current.filtering.contextKey).toBe(context);
+  });
+
+  it('keeps ordinary refresh readable, but never reads retained replay after an outage', async () => {
+    const collection = [pod('visible')];
+    answer({ collection, viewGeneration: 'snapshot-1', enumeration: 'exhausted' });
+    const { result, rerender } = read(podDefinition, 'source-replay');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    const initial = result.current;
+
+    answer({ collection, viewGeneration: 'snapshot-1', enumeration: 'exhausted', fetching: true });
+    rerender();
+    expect(result.current.filtering).toEqual(initial.filtering);
+    expect(result.current.rows).toBe(initial.rows);
+    expect(result.current.refreshing).toBe(true);
+
+    answer({ collection, viewGeneration: 'snapshot-1', enumeration: 'exhausted', source: { state: 'failed' },
+      collectionError: { code: 'UNAVAILABLE', title: '', message: 'The cluster stopped responding.' } });
+    rerender();
+    expect(result.current.filtering).toEqual({ contextKey: initial.filtering.contextKey, access: 'stale', received: 'snapshot', enumeration: 'unknown' });
+    expect(result.current.complete).toBe(false);
+
+    const replay = { collection, viewGeneration: 'retained-replay', enumeration: 'exhausted' } as const;
+    for (const state of ['opening', 'snapshotting', 'following']) {
+      answer({ ...replay, source: { state } });
+      rerender();
+      expect(result.current.filtering.access).toBe('stale');
+      expect(result.current.rows).toEqual([]);
+    }
+
+    answer({ collection, viewGeneration: 'snapshot-1', enumeration: 'exhausted', source: { state: 'following' } });
+    rerender();
+    expect(result.current.filtering.access).toBe('stale');
+    expect(result.current.rows).toEqual([]);
+
+    answer({ collection: [pod('current')], viewGeneration: 'snapshot-2', enumeration: 'exhausted', source: { state: 'following' } });
+    rerender();
+    expect(result.current.filtering).toEqual(initial.filtering);
+    expect(names(result.current.rows)).toEqual(['current']);
+  });
+
+  it('revokes retained rows on a refusal and waits for a fresh snapshot generation', async () => {
+    const project = vi.fn(podDefinition.model.rows);
+    const name = podDefinition.fields.find((field) => field.id === 'name')!;
+    const sortValue = vi.fn(name.sortValue);
+    const kind = {
+      ...podDefinition,
+      model: { ...podDefinition.model, rows: project },
+      fields: podDefinition.fields.map((field) => field !== name ? field : { ...field, sortValue }),
+    };
+    answer({ collection: [pod('visible')], viewGeneration: 'snapshot-old', enumeration: 'exhausted' });
+    const { result, rerender } = read(kind, 'refused-snapshot');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    expect(project).toHaveBeenCalled();
+    expect(sortValue).toHaveBeenCalled();
+    project.mockClear();
+    sortValue.mockClear();
+    const collection = [pod('cached-2'), pod('cached-1')];
+    const original = result.current.filtering.contextKey;
+
+    answer({ collection, viewGeneration: 'snapshot-old', enumeration: 'exhausted',
+      source: { state: 'failed', error: { code: 'FORBIDDEN', title: '', message: 'Forbidden.' } } });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'denied', received: 'none', enumeration: 'unknown' });
+    expect(result.current.filtering.contextKey).not.toBe(original);
+    expect(result.current.rows).toEqual([]);
+
+    answer({ collection: [pod('late')], viewGeneration: 'snapshot-old', enumeration: 'exhausted', source: { state: 'following' } });
+    rerender();
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.filtering.received).toBe('none');
+    expect(project).not.toHaveBeenCalled();
+    expect(sortValue).not.toHaveBeenCalled();
+
+    answer({ collection: [pod('fresh')], viewGeneration: 'snapshot-new', enumeration: 'exhausted', source: { state: 'following' } });
+    rerender();
+    expect(names(result.current.rows)).toEqual(['fresh']);
+    expect(result.current.filtering.access).toBe('readable');
+    expect(result.current.filtering.contextKey).not.toBe(original);
+  });
+
+  it('rejects status-only recovery on a replayed snapshot received while hidden', async () => {
+    const open = () => read(podDefinition, 'hidden-recovery');
+    const old = { collection: [pod('old')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
+    answer(old);
+    const first = open();
+    await waitFor(() => expect(names(first.result.current.rows)).toEqual(['old']));
+    const original = first.result.current.filtering.contextKey;
+    answer({ ...old, collectionError: { code: 'FORBIDDEN', title: '', message: 'Forbidden.' } });
+    first.rerender();
+    const retired = first.result.current.filtering.contextKey;
+    expect(retired).not.toBe(original);
+    first.unmount();
+
+    answer({ ...old, viewGeneration: 'G1', readableSnapshot: false, source: { state: 'following' } });
+    const restored = open();
+    await waitFor(() => expect(restored.result.current.filtering.contextKey).toBe(retired));
+    expect(restored.result.current.rows).toEqual([]);
+    expect(restored.result.current.filtering).toMatchObject({ access: 'stale', enumeration: 'unknown' });
+
+    const fresh = { viewGeneration: 'G2', enumeration: 'exhausted', source: { state: 'following' } } as const;
+    answer({ ...fresh, collection: [pod('fresh')] });
+    restored.rerender();
+    expect(names(restored.result.current.rows)).toEqual(['fresh']);
+
+    answer({ ...fresh, collection: [pod('watch-update')] });
+    restored.rerender();
+    expect(names(restored.result.current.rows)).toEqual(['watch-update']);
+    expect(restored.result.current.filtering.contextKey).toBe(retired);
+  });
+
+  it('shares a retirement across two observers and keeps it after both remount', async () => {
+    const open = () => read(podDefinition, 'two-pod-tabs');
+    const collection = [pod('cached')];
+    const old = { collection, viewGeneration: 'snapshot-old', enumeration: 'exhausted' } as const;
+    answer(old);
+    const first = open();
+    const second = open();
+    await waitFor(() => {
+      expect(names(first.result.current.rows)).toEqual(['cached']);
+      expect(names(second.result.current.rows)).toEqual(['cached']);
+    });
+    const original = first.result.current.filtering.contextKey;
+    expect(second.result.current.filtering.contextKey).toBe(original);
+
+    answer({ ...old, collectionError: { code: 'FORBIDDEN', title: '', message: 'Forbidden.' } });
+    first.rerender();
+    const retired = first.result.current.filtering.contextKey;
+    expect(retired).not.toBe(original);
+
+    // Even if this observer has not received the error, the old publication is fenced.
+    answer(old);
+    second.rerender();
+    expect(second.result.current.filtering.contextKey).toBe(retired);
+    expect(second.result.current.rows).toEqual([]);
+    first.unmount();
+    second.unmount();
+
+    answer({ collection: [onTarget(pod('fresh'), 'fresh-request')], targetAdmission: 'fresh-request', viewGeneration: 'snapshot-new',
+      enumeration: 'exhausted', source: { state: 'following' } });
+    const restored = open();
+    await waitFor(() => expect(names(restored.result.current.rows)).toEqual(['fresh']));
+    expect(restored.result.current.filtering.contextKey).toBe(retired);
+  });
+
+  it('withholds a first-page refusal and cached rows while signed out or waiting for readmission', async () => {
+    const page = [pod('cached')];
+    answer({ page });
+    const { result, rerender } = read(podDefinition, 'refused-preview');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['cached']));
+    const original = result.current.filtering.contextKey;
+
+    answer({ page, pageError: { code: 'FORBIDDEN', title: '', message: 'Forbidden.' } });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'denied', received: 'none' });
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.state.kind).toBe('failed');
+
+    answer({ phase: 'unauthorized', page });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'unavailable', received: 'none' });
+    expect(result.current.rows).toEqual([]);
+
+    answer({ target: false, page });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'readable', received: 'none' });
+    expect(result.current.rows).toEqual([]);
+
+    answer({ targetAdmission: 'replacement', page: [onTarget(pod('readmitted'), 'replacement')] });
+    rerender();
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['readmitted']));
+    expect(result.current.filtering.contextKey).not.toBe(original);
+  });
+
+  it('withholds retained finite rows and their count from filters until the failed first set is read again', async () => {
+    const page = [pod('retained')];
+    const preview = { page, nextCursor: 'next', pageCount: { kind: 'estimate', value: '40' } };
+    const open = () => renderHook(() => useKindRows(podDefinition, { pluginID: 'finite-timeout', connectionID: 'kind-a', filterList: true }));
+    answer(preview);
+    const filtered = open();
+    const plain = render();
+    await waitFor(() => expect(filtered.result.current.firstCount).toEqual(preview.pageCount));
+    const context = filtered.result.current.filtering.contextKey;
+    const lastKnown = plain.result.current.rows;
+
+    answer({ ...preview, pageError: { code: 'TIMEOUT', title: 'Timed out', message: 'The first set timed out.' } });
+    filtered.rerender();
+    plain.rerender({});
+    const stale = kindFilterListSource(filtered.result.current, 'Pods');
+    expect(stale.filtering).toMatchObject({ access: 'stale', enumeration: 'unknown' });
+    expect(stale.rows).toEqual([]);
+    expect(filtered.result.current.firstCount).toBeUndefined();
+    expect(plain.result.current.rows).toBe(lastKnown);
+    expect(plain.result.current.failure?.kind).toBe('unreachable');
+    expect(plain.result.current.firstCount).toBeUndefined();
+
+    const { state } = stale;
+    if (state.kind !== 'failed') throw new Error('Missing first-set failure');
+    await act(async () => state.retry?.());
+    expect(refetchFirstSet).toHaveBeenCalledTimes(1);
+    expect(refetchCollection).not.toHaveBeenCalled();
+
+    answer({ ...preview, page: [pod('current')] });
+    filtered.rerender();
+    expect(names(filtered.result.current.rows)).toEqual(['current']);
+    expect(filtered.result.current.filtering.contextKey).toBe(context);
+    expect(filtered.result.current.firstCount).toEqual(preview.pageCount);
+  });
+
+  it('re-admits a closed view on Retry instead of refreshing it', async () => {
+    const snapshot = { collection: [pod('visible')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
+    answer(snapshot);
+    const { result, rerender } = read(podDefinition, 'closed-source-retry');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+
+    answer({ ...snapshot, source: { state: 'closed' } });
+    rerender();
+    expect(result.current.rows).toEqual([]);
+    const { state } = result.current;
+    if (state.kind !== 'failed') throw new Error('Missing closed-source failure');
+    await act(async () => state.retry?.());
+    expect(refetchTarget).toHaveBeenCalledTimes(1);
+    expect(refetchCollection).not.toHaveBeenCalled();
   });
 });
 

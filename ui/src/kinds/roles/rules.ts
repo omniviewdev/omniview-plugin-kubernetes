@@ -1,3 +1,5 @@
+import type { Value } from '@omniviewdev/runtime/ui/v1';
+
 import { isObject } from '../object';
 
 // What the list reads of the `rules` of a Role or a ClusterRole, which are the same shape: how many there are, and the names they reach (the mock's `ruleCount` and `resourceNamesOf`,
@@ -28,3 +30,41 @@ export function rulesOf(value: unknown): Rules | undefined {
   const names = value.flatMap((rule: unknown) => (isObject(rule) ? texts(Array.isArray(rule.resources) ? rule.resources : rule.nonResourceURLs) : []));
   return { count: value.length, resources: [...new Set(names)] };
 }
+
+export const wildcardResourceFilter = {
+  id: 'wildcard-resources',
+  label: 'Wildcard resources',
+  visual: { icon: 'shield', tone: 'purple' },
+  description: 'Match rules with a wildcard resource or subresource. Verb and URL wildcards do not count.',
+  kind: 'choice',
+  options: [
+    { value: 'present', label: 'Present' },
+    { value: 'absent', label: 'Absent' },
+  ],
+  paths: ['/rules/*/resources/*'],
+  read(_row: unknown, { value: { rules } }: Extract<Value, { kind: 'map' }>) {
+    if (rules === undefined || rules.kind === 'null') return 'absent';
+    if (rules.kind !== 'list') return null;
+
+    let unknown = false;
+    for (const rule of rules.value) {
+      if (rule.kind !== 'map') {
+        unknown = true;
+        continue;
+      }
+      const { resources } = rule.value;
+      if (resources === undefined || resources.kind === 'null') continue;
+      if (resources.kind !== 'list') {
+        unknown = true;
+        continue;
+      }
+      for (const resource of resources.value) {
+        if (resource.kind !== 'string') unknown = true;
+        else if (resource.value === '*' || (resource.value.length > 2 && resource.value.startsWith('*/'))) {
+          return 'present';
+        }
+      }
+    }
+    return unknown ? null : 'absent';
+  },
+} as const;

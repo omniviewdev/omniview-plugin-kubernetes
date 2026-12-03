@@ -1,7 +1,9 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, flagCell, textCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
 
 import {
+  storageClassRecord,
   storageClassRow,
   storageClassRows,
   storageClassSearchText,
@@ -9,9 +11,61 @@ import {
 } from './row';
 
 // The StorageClass definition, as the mock's `PRINTER.StorageClass` has it (MOCK k8s-resource-definitions.js:834-837; ch17 K60.3): after the name, Provisioner, Reclaim policy, Binding mode, Expansion and Age.
-// The Columns chooser's (Default, Mount options) wait for the list page to have them. A StorageClass lives in no namespace and has no state, so it shows none, and the mock has no quick filters for it.
+// The Columns chooser's (Default, Mount options) wait for the list page to have them. A StorageClass lives in no namespace and has no state.
 
 const identity = { group: 'storage.k8s.io', version: 'v1', resource: 'storageclasses' } as const;
+
+const filters = resourceFilters(storageClassRecord, [
+  {
+    id: 'provisioner',
+    label: 'Provisioner',
+    visual: { icon: 'hard-drive', tone: 'blue' },
+    description: 'Match the exact provisioner name.',
+    kind: 'string',
+    suggest: 'observed',
+    paths: ['/provisioner'],
+    read: ({ provisioner }) => provisioner,
+  },
+  {
+    id: 'reclaimPolicy',
+    label: 'Reclaim policy',
+    visual: { icon: 'rotate-ccw', tone: 'orange' },
+    description: 'Match what happens to provisioned volumes when their claims are deleted.',
+    kind: 'choice',
+    options: [
+      { value: 'Delete', label: 'Delete' },
+      { value: 'Retain', label: 'Retain' },
+    ],
+    paths: ['/reclaimPolicy'],
+    read: ({ reclaimPolicy }) => reclaimPolicy,
+  },
+  {
+    id: 'binding',
+    label: 'Binding mode',
+    visual: { icon: 'clock', tone: 'purple' },
+    description: 'Match when volumes bind to claims.',
+    kind: 'choice',
+    options: [
+      { value: 'Immediate', label: 'Immediate' },
+      { value: 'WaitForFirstConsumer', label: 'WaitForFirstConsumer' },
+    ],
+    paths: ['/volumeBindingMode'],
+    read: ({ binding }) => binding,
+  },
+  {
+    id: 'expansion',
+    label: 'Expansion',
+    visual: { icon: 'arrow-up', tone: 'teal' },
+    description: 'Match whether claims can expand their volumes.',
+    kind: 'choice',
+    options: [
+      { value: 'true', label: 'Yes' },
+      { value: 'false', label: 'No' },
+    ],
+    paths: ['/allowVolumeExpansion'],
+    read: ({ expansion }) => (expansion === undefined ? undefined : expansion ? 'true' : 'false'),
+  },
+]);
 
 export const storageClassDefinition: KindDefinition<StorageClassRow> = {
   identity,
@@ -22,7 +76,12 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
   page: 'storageclasses',
   // The mock's glyph is Lucide `archive`, which the kit's registry has since the landing parts (host #765).
   tile: { icon: 'archive', tone: 'blue' },
-  model: { row: storageClassRow, rows: storageClassRows, searchText: storageClassSearchText },
+  model: {
+    row: storageClassRow,
+    rows: storageClassRows,
+    searchText: storageClassSearchText,
+    record: storageClassRecord,
+  },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('provisioner', 'Provisioner', 'flex', 72, 'left', 'text'),
@@ -34,7 +93,7 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters,
   },
   fields: [
     {

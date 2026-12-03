@@ -1,8 +1,8 @@
-import type { ChipTone, IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
+import type { IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
 import type { HostRecord, ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
-import type { MenuOutlet } from '../contract/page';
+import type { ListFilterCatalog, MenuOutlet } from '../contract/page';
 import type { ConnectionSettingsV1, DetailView, PanelHostV1, RouteV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 
@@ -92,22 +92,6 @@ export type KindField<TRow> = {
   readonly display: (row: TRow, now: number) => Cell;
 };
 
-/** One state bucket of the strip, counted over the rows after the search. */
-export type QuickFilter<TRow> = {
-  readonly id: string;
-  readonly label: string;
-  readonly tone: ChipTone;
-  readonly test: (row: TRow) => boolean;
-};
-
-export type Facet<TRow> = {
-  readonly id: string;
-  readonly label: string;
-  /** The label of the "no choice" entry. */
-  readonly all: string;
-  readonly value: (row: TRow) => string | undefined;
-};
-
 /** What a kind's rows are made from: one row per record object, computed once and never in render, and what a person can read in a row for the search. */
 export type RowModel<TRow> = {
   readonly row: (record: HostRecord) => TRow;
@@ -130,7 +114,7 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly type: string;
   /** Whether objects of this kind live in a namespace. */
   readonly namespaced: boolean;
-  /** The Kubernetes Kind, singular and as the API spells it ("Pod"): the quick filters' name ("Pod state") and the test ids of the identity cell ("pod-name"). */
+  /** The Kubernetes Kind, singular as the API spells it ("Pod"). */
   readonly kind: string;
   /** What the user calls one and many of them (K61.1): the page's heading, its tab and its sidebar entry, the footer's count. */
   readonly nouns: { readonly one: string; readonly other: string };
@@ -146,14 +130,11 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly fields: ReadonlyArray<KindField<TRow>>;
   readonly list: {
     readonly defaultSort: KindSort;
+    readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {
       /** Trailing characters of the name a cell keeps whole when it cuts the name. */
       readonly tail: (row: TRow) => number;
     };
-    /** Counted over the rows after search, before the chosen filter (plan 1.3): the kind's own split of its state words. */
-    readonly quickFilters: ReadonlyArray<QuickFilter<TRow>>;
-    /** The kind's own choices beside the strip (Pods: Node). The list page does not draw them yet; a kind without any states none. */
-    readonly facets?: ReadonlyArray<Facet<TRow>>;
     /** The extension point of a row's context menu and the facts it publishes for that row (the contract's `rowOutlet`): the page registers ONE menu for the table, the host calls this when a row's menu opens, with the row already in memory, and nothing is read or made before. */
     readonly rowOutlet?: (row: TRow) => MenuOutlet | undefined;
     /**

@@ -1,9 +1,11 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
+import { resourceFilters } from '../resourceFilters';
+import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { statefulSetCommands, statefulSetOverview, statefulSetPodCounts } from './detail';
-import { statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
+import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
 
 // The StatefulSet definition, as the mock's `PRINTER.StatefulSet` has it (MOCK k8s-resource-definitions.js:759-763; ch17 K60.3): after the name, Status, Ready, Service and Age. The wide set (Images)
 // and the Columns chooser's wait for the list page to have them. The mock keeps no tail on a StatefulSet's name: its Pods carry the ordinals, not it.
@@ -18,7 +20,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
   nouns: { one: 'StatefulSet', other: 'StatefulSets' },
   page: 'statefulsets',
   tile: { icon: 'list-ordered', tone: 'blue' },
-  model: { row: statefulSetRow, rows: statefulSetRows, searchText: statefulSetSearchText },
+  model: { row: statefulSetRow, rows: statefulSetRows, searchText: statefulSetSearchText, record: statefulSetRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -30,33 +32,40 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    // The kind's own split of its state words (MOCK `bar`): Scaled to zero is in All and in no filter.
-    quickFilters: [
+    filters: resourceFilters<StatefulSetRow>(statefulSetRecord, [
       {
-        id: 'available',
-        label: 'Available',
-        tone: 'success',
-        test: (row) => row.status?.word === 'Available',
+        ...workloadStateFilter,
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
       },
       {
-        id: 'progressing',
-        label: 'Progressing',
-        tone: 'info',
-        test: (row) => row.status?.word === 'Progressing',
+        id: 'strategy',
+        label: 'Rollout strategy',
+        visual: { icon: 'repeat', tone: 'blue' },
+        description: 'Match how the StatefulSet replaces its Pods.',
+        kind: 'choice',
+        options: [
+          { value: 'RollingUpdate', label: 'Rolling update' },
+          { value: 'OnDelete', label: 'On delete' },
+        ],
+        paths: ['/spec/updateStrategy/type'],
+        read: (_, body) => {
+          const spec = body.value.spec;
+          const strategy = spec?.kind === 'map' ? spec.value.updateStrategy : undefined;
+          const type = strategy?.kind === 'map' ? strategy.value.type : undefined;
+          return type?.kind === 'string' ? type.value : undefined;
+        },
       },
       {
-        id: 'partial',
-        label: 'Partially ready',
-        tone: 'warning',
-        test: (row) => row.status?.word === 'Partially ready',
+        id: 'service',
+        label: 'Governing Service',
+        visual: { icon: 'network', tone: 'blue' },
+        description: 'Match the exact name of the Service governing the StatefulSet.',
+        kind: 'string',
+        suggest: 'observed',
+        paths: ['/spec/serviceName'],
+        read: (row) => row.service,
       },
-      {
-        id: 'unavailable',
-        label: 'Unavailable',
-        tone: 'error',
-        test: (row) => row.status?.word === 'Unavailable',
-      },
-    ],
+    ], { legacy: workloadStateLegacy }),
   },
   fields: [
     {

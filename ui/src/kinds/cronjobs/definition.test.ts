@@ -10,7 +10,10 @@ import { cronJobRow, cronJobSearchText, type CronJobRow } from './row';
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): CronJobRow => cronJobRow(hostRecord(object, 'row:1', cronJobDefinition.type));
+const row = (object: unknown, paths?: readonly string[]): CronJobRow => {
+  const host = hostRecord(object, 'row:1', cronJobDefinition.type);
+  return cronJobRow(paths === undefined ? host : { ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+};
 const cronJob = (spec: Record<string, unknown> | undefined, status: Record<string, unknown> | undefined) =>
   row({ metadata: { name: 'ledger-backup', namespace: 'payments', creationTimestamp: '2026-11-10T20:00:00Z' }, ...(spec === undefined ? {} : { spec }), ...(status === undefined ? {} : { status }) });
 
@@ -58,22 +61,53 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the two states of a CronJob, each a word', () => {
-  const { quickFilters } = cronJobDefinition.list;
-  const matching = (target: CronJobRow) => quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('the filters', () => {
+  const { fields, legacy } = cronJobDefinition.list.filters;
+  const state = fields.find(({ id }) => id === 'state');
+  const schedule = fields.find(({ id }) => id === 'schedule');
+  const policy = fields.find(({ id }) => id === 'concurrency-policy');
+  if (state?.kind !== 'choice' || schedule?.kind !== 'string' || policy?.kind !== 'choice') {
+    throw new Error('Expected CronJob state, schedule, and concurrency policy filters');
+  }
 
-  it('has them in the mock\'s order, words and tones', () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['active', 'Active', 'success'],
-      ['suspended', 'Suspended', 'muted'],
-    ]);
+  it.each([
+    ['active', 'Active', running],
+    ['suspended', 'Suspended', suspended],
+  ] as const)('matches the %s legacy bucket with the displayed state and role', (id, label, target) => {
+    const value = state.read(target);
+    expect(value).toBe(id);
+    expect(legacy?.[id]).toEqual({ field: 'state', value });
+    expect(state.options.find((option) => option.value === value)).toMatchObject({ label, visual: { role: target.status?.role } });
   });
 
-  it('files each state under its own filter, and a row that has no state in none', () => {
-    expect(matching(running)).toEqual(['active']);
-    expect(matching(never)).toEqual(['active']);
-    expect(matching(suspended)).toEqual(['suspended']);
-    expect(matching(row({ metadata: { name: 'x' } }))).toEqual([]);
+  it('keeps the active default for an available spec and does not invent state without a spec', () => {
+    expect(state.read(never)).toBe('active');
+    expect(state.read(cronJob({ schedule: '0 * * * *' }, {}))).toBe('active');
+    expect(state.read(cronJob(undefined, {}))).toBeUndefined();
+  });
+
+  it('matches exact cron expressions and policy values without supplying an unreported policy', () => {
+    const expression = '0  3 * * 1-5';
+    const target = cronJob({ schedule: expression, concurrencyPolicy: 'Forbid' }, {});
+    expect(schedule.read(target)).toBe(expression);
+    expect(policy.read(target)).toBe('Forbid');
+    expect(policy.read(cronJob({ concurrencyPolicy: 'Allow' }, {}))).toBe('Allow');
+    expect(policy.read(cronJob({ concurrencyPolicy: 'Replace' }, {}))).toBe('Replace');
+    expect(policy.read(cronJob({ concurrencyPolicy: 'forbid' }, {}))).toBeUndefined();
+    expect(policy.read(running)).toBeUndefined();
+    expect(schedule.read(cronJob({}, {}))).toBeUndefined();
+  });
+
+  it('does not treat a withheld suspend flag as false or hide unrelated fields', () => {
+    const object = { spec: { schedule: '@hourly', concurrencyPolicy: 'Forbid', suspend: false } };
+    const withheld = row(object, ['/spec/suspend', '/spec/concurrencyPolicy']);
+    expect(state.read(withheld)).toBeNull();
+    expect(policy.read(withheld)).toBeNull();
+    expect(schedule.read(withheld)).toBe('@hourly');
+    const withoutSchedule = row(object, ['/spec/schedule']);
+    expect(schedule.read(withoutSchedule)).toBeNull();
+    expect(state.read(withoutSchedule)).toBe('active');
+    expect(policy.read(withoutSchedule)).toBe('Forbid');
   });
 });
 

@@ -6,7 +6,7 @@ import { configMapDefinition } from './definition';
 import { configMapRow, configMapSearchText, type ConfigMapRow } from './row';
 
 // The ConfigMap definition, as the mock's `PRINTER.ConfigMap` has it (MOCK k8s-resource-definitions.js:735-737; ch17 K60.1 and K60.3): the printer set is a name and an age, so it gets the next most useful
-// columns, Keys, Key names and Size, and Age. Its values are plain text, so a list may read their size; the mock has no quick filters for it.
+// columns, Keys, Key names and Size, and Age. Its values are plain text, so the table may read their size.
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
@@ -45,10 +45,59 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters, a detail page, and no tail to keep on a name that was not generated', () => {
-    expect(configMapDefinition.list.quickFilters).toEqual([]);
+  it('has a detail page and no tail to keep on a name that was not generated', () => {
     expect(configMapDefinition.detail).toMatchObject({ page: 'configmap', identity: ['namespace', 'name'] });
     expect(configMapDefinition.list.identity.tail(configMap({}))).toBe(0);
+  });
+});
+
+describe('filters', () => {
+  const fields = configMapDefinition.list.filters.fields;
+  const immutable = fields.find(({ id }) => id === 'immutable');
+  const labels = fields.find(({ id }) => id === 'labels');
+  const annotations = fields.find(({ id }) => id === 'annotations');
+  if (immutable?.kind !== 'choice' || labels?.kind !== 'keyed' || annotations?.kind !== 'keyed') {
+    throw new Error('Expected immutable, label and annotation filters');
+  }
+
+  it('distinguishes explicit false, an unreported flag and a withheld flag', () => {
+    const host = hostRecord({ immutable: true }, 'row:immutable', configMapDefinition.type);
+    const withOmissions = (paths: readonly string[]) =>
+      configMapRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+
+    expect(immutable.read(configMap({ immutable: false }))).toBe('false');
+    expect(immutable.read(configMap({}))).toBeUndefined();
+    expect(immutable.read(withOmissions(['/immutable']))).toBeNull();
+    expect(immutable.read(withOmissions(['/data', '/binaryData']))).toBe('true');
+  });
+
+  it('reads metadata without touching ConfigMap contents or annotation values', () => {
+    const host = hostRecord({
+      metadata: { labels: { 'example.com/app': 'Storefront', release: '' }, annotations: { 'example.com/note': '' } },
+      immutable: true,
+      data: { setting: 'enabled' },
+    }, 'row:guarded', configMapDefinition.type);
+    const body = host.record.body;
+    const metadata = body.kind === 'map' ? body.value.metadata : undefined;
+    const tagged = metadata?.kind === 'map' ? metadata.value.annotations : undefined;
+    if (body.kind !== 'map' || metadata?.kind !== 'map' || tagged?.kind !== 'map') {
+      throw new Error('Expected a ConfigMap with annotations');
+    }
+    const annotationValues = { ...tagged.value };
+    const map = { ...body.value, metadata: { ...metadata, value: {
+      ...metadata.value, annotations: { ...tagged, value: annotationValues },
+    } } };
+    const target = configMapRow({ ...host, record: { ...host.record, body: { kind: 'map', value: map } } });
+    // The table may count content bytes; guard the record once that row exists.
+    const trap = { enumerable: true, get(): never { throw new Error('A facet read ConfigMap contents or an annotation value'); } };
+    Object.defineProperties(map, { data: trap, binaryData: trap });
+    Object.defineProperty(annotationValues, 'example.com/note', trap);
+
+    expect(immutable.read(target)).toBe('true');
+    expect(labels.read(target, 'example.com/app')).toBe('Storefront');
+    expect(labels.read(target, 'release')).toBe('');
+    expect([...annotations.keys(target)!.names]).toEqual(['example.com/note']);
+    expect(annotations.read(target, 'example.com/note')).toBe(true);
   });
 });
 

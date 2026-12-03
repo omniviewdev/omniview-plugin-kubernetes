@@ -17,7 +17,12 @@ export type StatefulSetRow = KindRow & {
 
 // The StatefulSets' rows: one per record object, computed once (`../rows.ts`). As for a Deployment, a StatefulSet that does not say how many replicas it wants, or has no status, says nothing of
 // its counts, and no state word is made up for it. A StatefulSet has no pause.
-export const { row: statefulSetRow, rows: statefulSetRows, searchText: statefulSetSearchText } = rowModel(
+export const {
+  row: statefulSetRow,
+  rows: statefulSetRows,
+  searchText: statefulSetSearchText,
+  record: statefulSetRecord,
+} = rowModel(
   (host): StatefulSetRow => {
     const set = statefulSetObject(host);
     const identity = identityOf(host, set, false);
@@ -36,4 +41,5 @@ export const { row: statefulSetRow, rows: statefulSetRows, searchText: statefulS
     };
   },
   (row) => [row.name, row.namespace, row.ready === undefined ? undefined : `${row.ready.ready}/${row.ready.total}`, row.status?.word, row.service],
+  true,
 );

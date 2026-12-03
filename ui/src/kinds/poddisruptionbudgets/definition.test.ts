@@ -15,8 +15,10 @@ import {
 
 const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
-const row = (object: unknown): PodDisruptionBudgetRow =>
-  podDisruptionBudgetRow(hostRecord(object, 'row:1', podDisruptionBudgetDefinition.type));
+const row = (object: unknown, paths?: readonly string[]): PodDisruptionBudgetRow => {
+  const host = hostRecord(object, 'row:1', podDisruptionBudgetDefinition.type);
+  return podDisruptionBudgetRow(paths === undefined ? host : { ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+};
 const budget = (extra: Record<string, unknown>) =>
   row({
     metadata: { name: 'web', namespace: 'shop', creationTimestamp: '2026-11-17T20:00:00Z' },
@@ -77,10 +79,29 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no quick filters or detail page, and keeps no tail of a name that was not generated', () => {
-    expect(podDisruptionBudgetDefinition.list.quickFilters).toEqual([]);
+  it('has no detail page and keeps no tail of a name that was not generated', () => {
     expect(podDisruptionBudgetDefinition.detail).toBeUndefined();
     expect(podDisruptionBudgetDefinition.list.identity.tail(web)).toBe(0);
+  });
+});
+
+describe('the filters', () => {
+  const availability = podDisruptionBudgetDefinition.list.filters.fields.find(({ id }) => id === 'disruption-availability');
+  if (availability?.kind !== 'choice') throw new Error('Expected disruption availability choices');
+
+  it('distinguishes a budget that allows no disruptions from one that did not report a count', () => {
+    expect(availability.read(web)).toBe('allowed');
+    expect(availability.read(budget({ status: { disruptionsAllowed: 0 } }))).toBe('none');
+    expect(availability.read(budget({ status: { currentHealthy: 1 } }))).toBeUndefined();
+    expect(availability.read(budget({ status: { disruptionsAllowed: '0' } }))).toBeUndefined();
+    expect(availability.read(budget({ status: { disruptionsAllowed: -1 } }))).toBeUndefined();
+  });
+
+  it('does not substitute a withheld disruption count with zero', () => {
+    const object = { status: { disruptionsAllowed: 0, currentHealthy: 2 } };
+    expect(availability.read(row(object, ['/status/disruptionsAllowed']))).toBeNull();
+    expect(availability.read(row(object, ['/status']))).toBeNull();
+    expect(availability.read(row(object, ['/status/currentHealthy']))).toBe('none');
   });
 });
 

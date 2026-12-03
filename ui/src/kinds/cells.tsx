@@ -14,9 +14,9 @@ import styles from './cells.module.css';
 import {
   rowTarget,
   type Cell,
-  type KindDefinition,
   type KindField,
   type KindRow,
+  type KindDefinition,
 } from './definition';
 import type { ObjectRef } from './detail/overview';
 import { spanSince } from './fields';

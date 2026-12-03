@@ -1,12 +1,13 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell, textCell } from '../display';
 import { bytesText } from '../fields';
+import { resourceFilters } from '../resourceFilters';
 
 import { configMapCommands, configMapOverview } from './detail';
-import { configMapRow, configMapRows, configMapSearchText, type ConfigMapRow } from './row';
+import { configMapRecord, configMapRow, configMapRows, configMapSearchText, type ConfigMapRow } from './row';
 
 // The ConfigMap definition, as the mock's `PRINTER.ConfigMap` has it (MOCK k8s-resource-definitions.js:735-737; ch17 K60.1 and K60.3): kubectl prints a name, DATA and an age, so the list gets Keys
-// (DATA, the mock's word), the first Key names and Size after the name, and Age. The mock has no quick filters for it, and the Columns chooser's (Immutable) waits for the list page to have it.
+// (DATA, the mock's word), the first Key names and Size after the name, and Age.
 
 const identity = { group: '', version: 'v1', resource: 'configmaps' } as const;
 
@@ -20,7 +21,7 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   nouns: { one: 'ConfigMap', other: 'ConfigMaps' },
   page: 'configmaps',
   tile: { icon: 'file-cog', tone: 'blue' },
-  model: { row: configMapRow, rows: configMapRows, searchText: configMapSearchText },
+  model: { row: configMapRow, rows: configMapRows, searchText: configMapSearchText, record: configMapRecord },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('keys', 'Keys', 'fixed', 50, 'right', 'number'),
@@ -31,7 +32,23 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: () => 0 },
-    quickFilters: [],
+    filters: resourceFilters(configMapRecord, [
+      {
+        id: 'immutable',
+        label: 'Immutable',
+        visual: { icon: 'file-cog', tone: 'blue' },
+        description: 'Match the immutable setting reported for the ConfigMap.',
+        kind: 'choice',
+        options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
+        paths: ['/immutable'],
+        read: (_, body) => {
+          const flag = body.value.immutable;
+          if (flag === undefined) return undefined;
+          if (flag.kind !== 'bool') return null;
+          return flag.value ? 'true' : 'false';
+        },
+      },
+    ]),
   },
   fields: [
     {

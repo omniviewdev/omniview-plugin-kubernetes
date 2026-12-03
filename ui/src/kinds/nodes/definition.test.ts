@@ -82,25 +82,60 @@ describe('the definition', () => {
   });
 });
 
-describe('the quick filters: the three states of a Node, each a word', () => {
-  const { quickFilters } = nodeDefinition.list;
-  const matching = (target: NodeRow) =>
-    quickFilters.filter((filter) => filter.test(target)).map((filter) => filter.id);
+describe('the filter catalog', () => {
+  const { filters } = nodeDefinition.list;
+  const state = filters.fields.find(({ id }) => id === 'state');
+  const version = filters.fields.find(({ id }) => id === 'version');
+  if (state?.kind !== 'choice' || version?.kind !== 'string') {
+    throw new Error('Expected Node State and Kubelet version filters');
+  }
 
-  it("has them in the mock's order, words and tones", () => {
-    expect(quickFilters.map(({ id, label, tone }) => [id, label, tone])).toEqual([
-      ['ready', 'Ready', 'success'],
-      ['notready', 'NotReady', 'error'],
-      ['cordoned', 'Scheduling disabled', 'muted'],
+  it('preserves the state presets with their displayed glyphs', () => {
+    expect(filters.legacy).toEqual({
+      ready: { field: 'state', value: 'ready' },
+      notready: { field: 'state', value: 'notready' },
+      cordoned: { field: 'state', value: 'cordoned' },
+    });
+    expect(state.options).toMatchObject([
+      { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
+      { value: 'notready', label: 'NotReady', visual: { role: 'error' } },
+      { value: 'cordoned', label: 'Scheduling disabled', visual: { role: 'stopped' } },
     ]);
   });
 
-  it('files each state under its own filter, and Unknown and a row that has no state in none', () => {
-    expect(matching(well)).toEqual(['ready']);
-    expect(matching(node({ unschedulable: true }, wellStatus))).toEqual(['cordoned']);
-    expect(matching(node({}, { conditions: [ready('False')] }))).toEqual(['notready']);
-    expect(matching(node({}, { conditions: [] }))).toEqual([]);
-    expect(matching(node({}, undefined))).toEqual([]);
+  it('matches the displayed state and gives NotReady precedence over a cordon', () => {
+    expect(state.read(well)).toBe('ready');
+    expect(state.read(node({ unschedulable: true }, wellStatus))).toBe('cordoned');
+    expect(state.read(node({ unschedulable: true }, { conditions: [ready('Unknown')] }))).toBe(
+      'notready',
+    );
+    expect(state.read(node({}, { conditions: [] }))).toBeUndefined();
+    expect(state.read(node({}, undefined))).toBeUndefined();
+  });
+
+  it('uses the full kubelet version rather than the shortened cell text', () => {
+    expect(version.read(well)).toBe('v1.31.4-eks-aeac579');
+    expect(version.read(node({}, {}))).toBeUndefined();
+  });
+
+  it('does not match omitted Node inputs, even when the record still contains them', () => {
+    const host = hostRecord(
+      { metadata: { name: 'worker' }, spec: { unschedulable: true }, status: wellStatus },
+      undefined,
+      nodeDefinition.type,
+    );
+    const partial = (paths: string[]) =>
+      nodeRow({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
+
+    expect(state.read(partial(['/status/conditions/1/status']))).toBeNull();
+    expect(state.read(partial(['/status/conditions/1/type']))).toBeNull();
+    expect(state.read(partial(['/spec/unschedulable']))).toBeNull();
+    const hiddenVersion = partial(['/status/nodeInfo']);
+    expect(version.read(hiddenVersion)).toBeNull();
+    expect(state.read(hiddenVersion)).toBe('cordoned');
+    const hiddenSiblings = partial(['/status/nodeInfo/osImage', '/status/conditions/0/message']);
+    expect(version.read(hiddenSiblings)).toBe('v1.31.4-eks-aeac579');
+    expect(state.read(hiddenSiblings)).toBe('cordoned');
   });
 });
 

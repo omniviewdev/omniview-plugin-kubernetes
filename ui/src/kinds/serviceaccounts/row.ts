@@ -11,10 +11,16 @@ export type ServiceAccountRow = KindRow & {
 
 // The ServiceAccounts' rows: one per record object, computed once (`../rows.ts`). An account without `secrets` (the API omits an empty list) lists zero Secrets, as the mock's `zero: true` says. A body that
 // is not an object says nothing of its Secrets: the list shows a dash, and no zero is made up for it.
-export const { row: serviceAccountRow, rows: serviceAccountRows, searchText: serviceAccountSearchText } = rowModel(
+export const {
+  row: serviceAccountRow,
+  rows: serviceAccountRows,
+  searchText: serviceAccountSearchText,
+  record: serviceAccountRecord,
+} = rowModel(
   (host): ServiceAccountRow => {
     const account = serviceAccountObject(host);
     return { ...identityOf(host, account, false), secrets: account.secrets };
   },
   (row) => [row.name, row.namespace],
+  true,
 );
