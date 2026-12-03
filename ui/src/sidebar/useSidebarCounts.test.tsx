@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS, CLUSTER, CONFIG, KINDS, NETWORK, SIDEBAR_GROUPS, STORAGE, WORKLOADS } from '../kinds';
 
 import type { SidebarCounts } from './count';
-import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
+import { openKey, publishOpenCount, resetOpenCounts, type OpenCountClaim } from './openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from './scope';
 import { REFRESH_MS } from './store';
 import { fake, hooks, isCount, type FakeRead, type Outcome } from './testing';
@@ -782,7 +782,7 @@ describe('a kind the user may not list', () => {
 
       let leave = () => {};
       act(() => {
-        leave = publishOpenCount(openKey('kubernetes', 'kind-a', SECRETS?.type ?? ''), null);
+        leave = publishOpenCount(openKey('kubernetes', 'kind-a', SECRETS?.type ?? ''), null).withdraw;
       });
       advance(5 * REFRESH_MS);
       expect(secrets()).toHaveLength(1);
@@ -1000,14 +1000,13 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBe(12);
   });
 
-  it('follows the list as its count changes, and draws an estimate as one', () => {
-    const withdraw = publishOpenCount(pods, 12);
+  it('follows the list as its count changes', () => {
+    const { update } = publishOpenCount(pods, 12);
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
 
-    withdraw();
     act(() => {
-      publishOpenCount(pods, 13);
+      update(13);
     });
     expect(shown(result.current, 'pods')).toBe(13);
     expect(fake.pending()).toEqual([]);
@@ -1023,37 +1022,76 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBeNull();
   });
 
-  it('is read once the list goes: the count falls back to a read', () => {
-    const withdraw = publishOpenCount(pods, 12);
+  it('reads again after a list with a known count closes, without reviving the pre-list count', () => {
+    fake.script(PODS?.type ?? '', exact(5));
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
+    expect(shown(result.current, 'pods')).toBe(5);
+
+    let withdraw: () => void;
+    act(() => {
+      withdraw = publishOpenCount(pods, 12).withdraw;
+    });
     expect(shown(result.current, 'pods')).toBe(12);
 
     fake.script(PODS?.type ?? '', { count: { kind: 'exact', value: '14' } });
     act(() => {
       withdraw();
     });
+    expect(shown(result.current, 'pods')).toBeNull();
     expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
     fake.drain();
 
     expect(shown(result.current, 'pods')).toBe(14);
   });
 
-  it('keeps what it read before the list opened until the list has a number to say, and then draws the list\'s', () => {
+  it('shows no count while the open list has none, and then draws the list\'s', () => {
     fake.script(PODS?.type ?? '', { count: { kind: 'exact', value: '5' } });
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
     expect(shown(result.current, 'pods')).toBe(5);
 
+    let publication: OpenCountClaim;
     act(() => {
-      publishOpenCount(pods, null);
+      publication = publishOpenCount(pods, null);
     });
-    expect(shown(result.current, 'pods')).toBe(5);
+    expect(shown(result.current, 'pods')).toBeNull();
 
     act(() => {
-      publishOpenCount(pods, { value: 99, approximate: true });
+      publication.update({ value: 99, approximate: true });
     });
     expect(shown(result.current, 'pods')).toEqual({ value: 99, approximate: true });
+  });
+
+  it('withholds an old count through closing the list, without disturbing another scope', () => {
+    const dev = input({ open: ['workloads'], scope: oneOf('dev') });
+    const prod = input({ open: ['workloads'], scope: oneOf('prod') });
+    const scopedPods = openKey('kubernetes', 'kind-a', PODS?.type ?? '', dev.scope);
+    fake.script(PODS?.type ?? '', exact(5));
+    const { result, rerender } = mount(dev);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(5);
+
+    let withdraw: () => void;
+    act(() => {
+      withdraw = publishOpenCount(scopedPods, null).withdraw;
+    });
+    expect(shown(result.current, 'pods')).toBeNull();
+    expect(fake.pending(isCount)).toEqual([]);
+
+    fake.script(PODS?.type ?? '', exact(7));
+    rerender(prod);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(7);
+    act(() => withdraw());
+    expect(shown(result.current, 'pods')).toBe(7);
+
+    fake.script(PODS?.type ?? '', exact(14));
+    rerender(dev);
+    expect(shown(result.current, 'pods')).toBeNull();
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(14);
   });
 
   it('does not read a kind whose list is open even when its group is collapsed, and stops reading it when its list opens', () => {
@@ -1130,6 +1168,21 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       expect(shown(result.current, 'pods')).toBe(sum);
     });
 
+    it('keeps an independent count for an overlapping scope through live list count updates', () => {
+      const publication = publishOpenCount(podsIn('dev', 'prod'), 12);
+      fake.script(PODS?.type ?? '', exact(7));
+      const { result } = mount({ open: ['workloads'], scope: oneOf('dev') });
+      fake.drain();
+
+      for (let count = 13; count <= 28; count += 1) {
+        act(() => publication.update(count));
+        expect(shown(result.current, 'pods')).toBe(7);
+      }
+
+      expect(fake.pending(isCount)).toEqual([]);
+      expect(fake.counts().filter((read) => read.type === PODS?.type).map((read) => read.namespaces)).toEqual([['dev']]);
+    });
+
     it('stops answering the moment the scope moves away from what the list reads: the number it said is not the new scope\'s', () => {
       publishOpenCount(podsIn('a'), 12);
       const { result, rerender } = mount({ open: ['workloads'], scope: oneOf('a') });
@@ -1156,7 +1209,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     });
 
     it('falls back to the sum of the parts when the list of the choice goes: one read for each namespace', () => {
-      const withdraw = publishOpenCount(podsIn('a', 'b'), 12);
+      const { withdraw } = publishOpenCount(podsIn('a', 'b'), 12);
       const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
       fake.drain();
       expect(shown(result.current, 'pods')).toBe(12);

@@ -11,13 +11,18 @@ import { ALL_NAMESPACES, scopeKey, type NamespaceScope } from './scope';
 
 export type OpenCounts = ReadonlyMap<string, ShellCount | null>;
 
-type Publication = { readonly key: string; readonly count: ShellCount | null };
+export type OpenCountClaim = {
+  update: (count: ShellCount | null) => void;
+  withdraw: () => void;
+};
+
+type Publication = { readonly key: string; count: ShellCount | null };
 
 /** The lists that are open, in the order they opened. */
 let publications: readonly Publication[] = [];
 /** What the sidebar reads: the same map until a count is published or withdrawn. */
 let snapshot: OpenCounts = new Map();
-const listeners = new Set<() => void>();
+const listeners = new Set<(claimed?: string) => void>();
 
 /**
  * Which list a count is of. The parts are encoded, so that no name can pass for the join of two others. `scope` is what the list reads: every namespace when it is not said, and for a kind that lives in no namespace, whatever is chosen (the list reads the
@@ -27,26 +32,34 @@ export function openKey(plugin: string, connection: string, type: string, scope:
   return JSON.stringify([plugin, connection, type, scopeKey(scope)]);
 }
 
-function change(next: readonly Publication[]): void {
+function change(next: readonly Publication[], claimed?: string): void {
   publications = next;
   // A later publication of a key replaces an earlier one in the map: the later list speaks.
   snapshot = new Map(next.map(({ key, count }) => [key, count]));
   for (const listener of [...listeners]) {
-    listener();
+    listener(claimed);
   }
 }
 
 /**
- * Says that the list of `key` is open and knows `count` (`null`: it is open and has no number to say yet, which is still a list the sidebar need not ask about). Returns what takes the count back:
- * call it when the list goes. It does nothing the second time.
+ * Claims the count while the list is open. Null means the count is unknown, not that another source should answer.
+ * Update the same claim as counts change, and withdraw it when the list goes.
  */
-export function publishOpenCount(key: string, count: ShellCount | null): () => void {
+export function publishOpenCount(key: string, count: ShellCount | null): OpenCountClaim {
   const publication: Publication = { key, count };
-  change([...publications, publication]);
-  return () => {
-    if (publications.includes(publication)) {
-      change(publications.filter((candidate) => candidate !== publication));
-    }
+  change([...publications, publication], snapshot.has(key) ? undefined : key);
+  return {
+    update(value) {
+      if (value !== publication.count && publications.includes(publication)) {
+        publication.count = value;
+        change(publications);
+      }
+    },
+    withdraw() {
+      if (publications.includes(publication)) {
+        change(publications.filter((candidate) => candidate !== publication));
+      }
+    },
   };
 }
 
@@ -54,7 +67,8 @@ export function getOpenCounts(): OpenCounts {
   return snapshot;
 }
 
-export function subscribeOpenCounts(listener: () => void): () => void {
+/** When a first list claims a key, pass it so the sidebar can retire its own read. */
+export function subscribeOpenCounts(listener: (claimed?: string) => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

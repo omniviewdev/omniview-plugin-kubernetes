@@ -38,6 +38,8 @@ export type CountStore<TJob extends Keyed> = {
   getSnapshot: () => CountSnapshot<TJob>;
   /** Replaces what is wanted. */
   want: (jobs: readonly TJob[]) => void;
+  /** Retires cached answers and in-flight reads when a list takes over their count. */
+  discard: (keys: ReadonlySet<string>) => void;
   /** The read of `key` in `slot` has answered. Ignored when `key` is not what that slot reads: the slot was handed on, or the read is the one of a store that has since been reset. */
   settle: (slot: number, key: string, count: ShellCount | null) => void;
   /** The read of `key` in `slot` was refused (the user may not make it): as `settle` with no count, and the key is not asked for again while the wish goes on naming it. It is asked for again when the wish drops it and names it again. */
@@ -176,6 +178,25 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
 
       wanted = [...unique.values()];
       plan();
+      publish();
+    },
+
+    discard(keys) {
+      let next: Map<string, ShellCount | null> | undefined;
+      for (const key of keys) {
+        if (answeredAt.delete(key)) {
+          refused.delete(key);
+          next ??= new Map(answers);
+          next.delete(key);
+        }
+      }
+      if (next !== undefined) {
+        answers = next;
+      }
+      if (wanted.some((job) => keys.has(job.key))) {
+        wanted = wanted.filter((job) => !keys.has(job.key));
+        plan();
+      }
       publish();
     },
 
