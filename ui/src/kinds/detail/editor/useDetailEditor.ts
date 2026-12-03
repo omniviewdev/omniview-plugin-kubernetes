@@ -34,41 +34,33 @@ export function useDetailEditor(
   const lostAccess = access === 'denied' || access === 'needs-sign-in';
   const ownsDraft = unsaved && selectedConnection === route.connection;
   const draftInAnotherConnection = unsaved && !ownsDraft;
-  const [privacy, setPrivacy] = useState<{ readonly visit: string; readonly connections: ReadonlySet<string> }>();
-  const connections = privacy?.visit === key ? privacy.connections : undefined;
-  const wasHidden = selectedConnection !== undefined && connections?.has(selectedConnection) === true;
-  const readable = wasHidden && state.kind === 'ready' ? view.readableRecord?.record : undefined;
-  const opening = readable !== undefined && ownsDraft && exact ? draft.read()?.baseline : undefined;
-  const recovered = readable !== undefined && (!ownsDraft || (opening !== undefined && sameResource(opening, readable) &&
-    sameRepresentation(opening, readable) && readable.coverage.kind === 'complete' && readable.coverage.paths.length === 0));
-  // A denied connection can replay rows before it is readable again, even on a clean visit.
-  // A fallback read cannot clear another connection's restriction or expose its draft.
-  const hidden = lostAccess || (ownsDraft && state.kind === 'not-found') || (wasHidden && !recovered);
-  if (selectedConnection !== undefined && hidden !== wasHidden) {
-    const next = new Set(connections);
-    if (hidden) next.add(selectedConnection);
-    else next.delete(selectedConnection);
-    setPrivacy(next.size === 0 ? undefined : { visit: key, connections: next });
-  } else if (privacy !== undefined && privacy.visit !== key) {
-    setPrivacy(undefined);
-  }
+  // A retained row can be replayed in a new visit without any local denial history.
+  // Only the current readable publication may supply the displayed manifest.
+  const readable = view.readableRecord?.record;
+  const [privateVisit, setPrivateVisit] = useState<string>();
+  const opening = privateVisit === key && readable !== undefined && ownsDraft && exact ? draft.read()?.baseline : undefined;
+  const recovered = readable !== undefined && opening !== undefined && sameResource(opening, readable) &&
+    sameRepresentation(opening, readable) && readable.coverage.kind === 'complete' && readable.coverage.paths.length === 0;
+  const privateDraft = unsaved && ((ownsDraft && (lostAccess || state.kind === 'not-found')) ||
+    (privateVisit === key && !recovered));
+  const nextPrivateVisit = privateDraft ? key : undefined;
+  if (nextPrivateVisit !== privateVisit) setPrivateVisit(nextPrivateVisit);
   if (state.kind === 'denied' || state.kind === 'not-found' ||
-    (presented === undefined && (!ownsDraft || hidden))) {
+    (presented === undefined && (!ownsDraft || privateDraft))) {
     return { source, unsaved };
   }
 
-  // `currentRecord` requires a healthy following acquisition. A retained or snapshot-only
-  // record can be inspected, but only the exact admitted representation can start a draft.
-  const observed = exact ? view.currentRecord : undefined;
+  // A readable snapshot may be inspected; only a healthy following acquisition
+  // of its exact admitted representation can start a draft.
+  const observed = exact && readable !== undefined ? view.currentRecord : undefined;
   const target = observed !== undefined && view.currentTarget?.target.representation === observed.record.representation.id
     ? view.currentTarget : undefined;
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind.kind} is denied`, message: failureMessage } :
     access === 'needs-sign-in' ? { title: `Sign in to open the ${kind.kind} editor`, message: failureMessage } :
     draftInAnotherConnection ? { title: 'Local draft unavailable', message: 'This draft belongs to the original connection.' } :
-    hidden ? (ownsDraft
-      ? { title: 'Local draft unavailable', message: `The draft stays hidden until the original ${kind.kind} can be read.` }
-      : { title: 'Manifest unavailable', message: `The editor stays hidden until this ${kind.kind} can be read.` }) : undefined;
+    privateDraft ? { title: 'Local draft unavailable', message: `The draft stays hidden until the original ${kind.kind} can be read.` } :
+    !ownsDraft && readable === undefined ? { title: 'Manifest unavailable', message: `The editor stays hidden until this ${kind.kind} can be read.` } : undefined;
   const editor: DetailTabContent = {
     kind: 'custom',
     fill: true,
@@ -79,7 +71,7 @@ export function useDetailEditor(
           pluginID: plugin,
           identity,
           draft,
-          displayed: presented === undefined ? undefined : view.record?.record,
+          displayed: readable,
           current: target === undefined ? undefined : observed,
           target,
         })),

@@ -561,7 +561,7 @@ function workload(type: string, resourceVersion = '17', track = 'saved'): runtim
 }
 
 function following(host: runtime.HostRecord, {
-  capability = true, live = true, acquired = true, readable = true, representation = host.record.representation.id,
+  capability = true, live = true, acquired = true, readable = true, denied = false, representation = host.record.representation.id,
 } = {}): runtime.ResolvedResourceTarget {
   const { address } = host.record.reference;
   const scope = [
@@ -577,16 +577,55 @@ function following(host: runtime.HostRecord, {
     data: [{ type: address.type, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
   } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: exact } as never);
-  const data = { records: [host], view: { viewGeneration: 'snapshot', readableGeneration: readable ? 'snapshot' : undefined } };
+  const data = { records: [host], view: { viewGeneration: 'snapshot', readableGeneration: readable && !denied ? 'snapshot' : undefined } };
   vi.mocked(runtime.useResources).mockImplementation(({ live: watch }) => ({
     resources: { data, isSuccess: true, refetch: settle },
     acquired: { page: data },
-    isLive: watch && live,
-    isSynced: true,
+    source: denied ? { state: 'failed', error: { code: 'FORBIDDEN', title: 'Denied', message: 'Access refused' } } : undefined,
+    isLive: !denied && watch && live,
+    isSynced: !denied,
     isAcquiredRequestCurrent: acquired,
   } as never));
   return exact;
 }
+
+it('keeps a shared revoked source hidden in a new visit until a readable snapshot returns', async () => {
+  const host = workload('k8s:apps/deployments');
+  const location = at('deployment');
+  const yamlName = 'Deployment YAML · cart-api';
+  const visits = (second: boolean) => (
+    <>
+      <Page location={location} label="Existing visit" />
+      {second ? <Page location={location} label="New visit" /> : null}
+    </>
+  );
+  following(host);
+  const page = await mountEditor(visits(false));
+  const first = within(screen.getByRole('region', { name: 'Existing visit' }));
+  expect(first.getByRole<HTMLTextAreaElement>('textbox', { name: yamlName }).value).toContain('track: saved');
+
+  following(host, { denied: true });
+  page.rerender(visits(false));
+  expect(first.getByText('Access to the Deployment is denied')).toBeVisible();
+
+  following(host, { readable: false });
+  page.rerender(visits(true));
+  await settleEditorMount();
+  const second = within(screen.getByRole('region', { name: 'New visit' }));
+  for (const visit of [first, second]) {
+    expect(visit.getByText('Manifest unavailable')).toBeVisible();
+    expect(visit.queryByRole('textbox', { name: yamlName })).not.toBeInTheDocument();
+  }
+
+  following(workload('k8s:apps/deployments', '18', 'fresh'), { live: false });
+  page.rerender(visits(true));
+  await settleEditorMount();
+  for (const visit of [first, second]) {
+    const yaml = visit.getByRole<HTMLTextAreaElement>('textbox', { name: yamlName });
+    expect(yaml).toHaveAttribute('readonly');
+    expect(yaml.value).toContain('track: fresh');
+  }
+});
 
 it.each([
   ['pod', 'Pod'],
@@ -647,8 +686,6 @@ it.each(workloadPages)('opens the exact $kind source without loading it on Overv
 it.each([
   ['a snapshot without source updates', { capability: false }],
   ['a finished snapshot despite advertised updates', { live: false }],
-  ['a retained acquisition', { acquired: false }],
-  ['an observation outside the bound representation', { representation: 'kubernetes.object.v1/apps/v1beta1' }],
 ] as const)('shows %s as read-only with no schema demand', async (_case, options) => {
   following(workload('k8s:apps/deployments'), options);
   await mountEditor(<Page location={at('deployment')} />);
@@ -658,18 +695,30 @@ it.each([
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['a retained acquisition', { acquired: false }],
+  ['an observation outside the bound representation', { representation: 'kubernetes.object.v1/apps/v1beta1' }],
+] as const)('withholds %s without requesting schema', async (_case, options) => {
+  following(workload('k8s:apps/deployments'), options);
+  await mountEditor(<Page location={at('deployment')} />);
+  expect(screen.getByText('Manifest unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Deployment YAML · cart-api' })).not.toBeInTheDocument();
+  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+});
+
 it('neither starts nor checks a draft from the retained rows of a following view with a sequence gap', async () => {
   const host = workload('k8s:apps/deployments');
   const location = at('deployment');
   following(host, { readable: false });
   const page = await mountEditor(<Page location={location} />);
-  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
-  expect(yaml).toHaveAttribute('readonly');
+  expect(screen.getByText('Manifest unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Deployment YAML · cart-api' })).not.toBeInTheDocument();
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
 
   following(host);
   page.rerender(<Page location={location} />);
   await settleEditorMount();
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
   expect(yaml).not.toHaveAttribute('readonly');
   fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
   following(host, { readable: false });
