@@ -3,6 +3,7 @@ import type { ResolvedResourceTarget, ResourceRecord } from '@omniviewdev/runtim
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
+import { useFieldOwnershipLens } from './fieldOwnershipLens';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, sameResource, sameResourceRevision, type SourceIdentity } from './source';
 import { useResourceSchema } from './useResourceSchema';
 import styles from './WorkloadEditor.module.css';
@@ -26,13 +27,14 @@ type Props = {
   readonly target: ResolvedResourceTarget | undefined;
 };
 
-function documentKey(record: ResourceRecord | undefined): string {
-  if (record === undefined) return 'unavailable';
+function documentKeys(record: ResourceRecord | undefined) {
+  if (record === undefined) return { resource: 'unavailable', snapshot: 'unavailable' };
   const { address, incarnation } = record.reference;
-  return encodeURIComponent(JSON.stringify([
+  const resource = encodeURIComponent(JSON.stringify([
     address.provider, address.authority, address.type, address.id, address.scope[0]?.value, incarnation,
-    record.sourceRevision, record.representation.id, record.representation.revision,
   ]));
+  const snapshot = encodeURIComponent(JSON.stringify([record.sourceRevision, record.representation.id, record.representation.revision]));
+  return { resource, snapshot: `${resource}/${snapshot}` };
 }
 
 export default function WorkloadEditor(props: Props) {
@@ -47,6 +49,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
+  const [openingDraftText] = useState(() => draft?.text);
   const [view, setView] = useState<EditorView>('source');
   const [againstLatest, setAgainstLatest] = useState(false);
   const [resetting, setResetting] = useState<{ draft: ResourceDraft; saved: ResourceRecord | undefined }>();
@@ -57,10 +60,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     !sameResource(draft.baseline, current) ? 'replaced' : sameResourceRevision(draft.baseline, current) ? 'current' : 'changed';
   const compareLatest = view === 'review' && againstLatest && relation === 'changed';
   const editableReview = editable && (relation === 'clean' || relation === 'current');
-  const source = draft === undefined ? displayed : compareLatest ? current : undefined;
-  const savedText = useMemo(() => source === undefined ? undefined : printSource(resourceSourceBody(source, identity)), [source, identity]);
-  const text = draft?.text ?? savedText ?? '';
-  const original = (compareLatest ? savedText : draft?.original) ?? text;
+  const baseline = draft?.baseline ?? displayed;
+  const baselineBody = useMemo(() => baseline === undefined ? undefined : resourceSourceBody(baseline, identity), [baseline, identity]);
+  const baselineText = useMemo(() => draft?.original ?? (baselineBody === undefined ? '' : printSource(baselineBody)),
+    [baselineBody, draft?.original]);
+  const text = draft?.text ?? baselineText;
+  const compared = compareLatest ? current : undefined;
+  const original = useMemo(() => compared === undefined ? baselineText : printSource(resourceSourceBody(compared, identity)),
+    [baselineText, compared, identity]);
   const editableSource = editable || draft !== undefined;
   const format = current?.representation;
   const schemaTarget = (view === 'source' || editableReview) && (draft === undefined ||
@@ -70,13 +77,26 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const schema = assist.kind === 'available' ? assist.schema : undefined;
   const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(modelEpoch)}`;
   // A watch update replaces the clean model, not its undo history. An edited draft keeps its old observation.
-  const baseline = draft?.baseline ?? displayed;
-  const baselineKey = useMemo(() => documentKey(baseline), [baseline]);
-  const compared = compareLatest ? current : undefined;
-  const comparisonKey = useMemo(() => documentKey(compared), [compared]);
+  const { resource: ownershipDocumentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
+  const comparisonKey = useMemo(() => documentKeys(compared).snapshot, [compared]);
   const sourceUri = `${uri}/${baselineKey}/source.yaml`;
   const reviewUri = editableReview ? sourceUri :
     `${uri}/${baselineKey}/${compareLatest ? `latest/${comparisonKey}` : 'original'}/review.yaml`;
+  const presentationSupported = CodeEditor.supportsPresentation === true;
+  const ownershipBaseline = useMemo(() => presentationSupported && baseline !== undefined && (baseline === current || canDraftSource(baseline, identity))
+    ? baselineBody : undefined, [baseline, baselineBody, current, identity, presentationSupported]);
+  const metadata = baselineBody?.kind === 'map' ? baselineBody.value.metadata : undefined;
+  const firstDraftText = modelEpoch === 0 && draft !== undefined ? openingDraftText : undefined;
+  const foldText = presentationSupported && metadata?.kind === 'map' && Object.hasOwn(metadata.value, 'managedFields')
+    ? firstDraftText ?? baselineText
+    : undefined;
+  const ownership = useFieldOwnershipLens({
+    active: view === 'source',
+    baseline: ownershipBaseline,
+    documentKey: ownershipDocumentKey,
+    value: text,
+    foldText,
+  });
   const subject = { name, kind, meta: namespace };
   const resetLabel = editable ? 'Reset from saved resource…' : 'Discard local draft…';
   const resetError = resetting !== undefined && draft !== resetting.draft ? 'The draft changed. Open the confirmation again.' :
@@ -92,10 +112,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const edit = (next: string) => {
     const existing = store.read();
     if (existing?.text === next) return;
-    const baseline = existing?.baseline ?? current;
-    const saved = existing?.original ?? savedText;
-    if (baseline === undefined || saved === undefined) return;
-    store.write(next === saved ? undefined : { baseline, original: saved, text: next });
+    const opening = existing?.baseline ?? displayed;
+    if (opening === undefined) return;
+    const saved = existing?.original ?? baselineText;
+    store.write(next === saved ? undefined : { baseline: opening, original: saved, text: next });
   };
   const check = () => {
     const existing = store.read();
@@ -137,17 +157,20 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         views={VIEWS}
         onViewChange={setView}
         actions={
-          <IconButton
-            icon="rotate-cw"
-            variant="ghost"
-            label={resetLabel}
-            {...tip(resetLabel)}
-            disabledReason={draft === undefined ? 'There are no draft changes.' : undefined}
-            onClick={() => {
-              const active = store.read();
-              if (active !== undefined) setResetting({ draft: active, saved: editable ? current : undefined });
-            }}
-          />
+          <>
+            {ownership.picker}
+            <IconButton
+              icon="rotate-cw"
+              variant="ghost"
+              label={resetLabel}
+              {...tip(resetLabel)}
+              disabledReason={draft === undefined ? 'There are no draft changes.' : undefined}
+              onClick={() => {
+                const active = store.read();
+                if (active !== undefined) setResetting({ draft: active, saved: editable ? current : undefined });
+              }}
+            />
+          </>
         }
       >
         <div className={styles.pane} hidden={view !== 'source'}>
@@ -159,6 +182,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             readOnly={!editableSource}
             accessibleLabel={`${kind} YAML · ${name}`}
             schema={schema}
+            presentation={ownership.presentation}
             diagnostics
           />
         </div>

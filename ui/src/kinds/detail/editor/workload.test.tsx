@@ -1,4 +1,4 @@
-import type * as kit from '@omniviewdev/kit';
+import * as kit from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
@@ -11,7 +11,7 @@ import { podDetail } from '../../../pod/data/object';
 import * as data from '../../../pod/data/usePod';
 import { hostRecord } from '../../testing';
 
-const kitSupport = vi.hoisted(() => ({ editors: true }));
+const kitSupport = vi.hoisted(() => ({ editors: true, presentation: true }));
 
 vi.mock('@omniviewdev/runtime/ui/v1', async (importOriginal) => ({
   ...await importOriginal<typeof runtime>(),
@@ -26,9 +26,7 @@ vi.mock('@omniviewdev/runtime/ui/v1', async (importOriginal) => ({
 }));
 vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
-function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus }: {
-  uri: string; accessibleLabel: string; value: string; onChange?: (value: string) => void; readOnly?: boolean; schema?: { $id: string }; autoFocus?: boolean;
-}) {
+function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation }: kit.CodeEditorProps) {
   const model = useRef<{ uri: string; value: string; undo?: string }>({ uri, value });
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { if (autoFocus) input.current?.focus(); }, [autoFocus]);
@@ -38,33 +36,54 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
     if (old.uri !== uri) model.current = { uri, value };
     else if (old.value !== value) model.current = { uri, value, undo: readOnly ? undefined : old.value };
   }, [uri, value, readOnly]);
+  const marks = presentation?.value === value ? presentation.marks : undefined;
+  const lines = marks?.length ? value.split('\n') : undefined;
   return (
-    <textarea
-      ref={input}
-      aria-label={accessibleLabel}
-      value={value}
-      readOnly={readOnly}
-      data-schema={schema?.$id}
-      onChange={(event) => {
-        const next = event.currentTarget.value;
-        model.current = { uri, value: next, undo: model.current.value };
-        onChange?.(next);
-      }}
-      onKeyDown={(event) => {
-        const undo = model.current.undo;
-        if (event.key !== 'z' || !event.ctrlKey || undo === undefined || readOnly) return;
-        event.preventDefault();
-        model.current = { uri, value: undo };
-        onChange?.(undo);
-      }}
-    />
+    <>
+      <textarea
+        ref={input}
+        aria-label={accessibleLabel}
+        value={value}
+        readOnly={readOnly}
+        data-schema={schema?.$id}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+          model.current = { uri, value: next, undo: model.current.value };
+          onChange?.(next);
+        }}
+        onKeyDown={(event) => {
+          const undo = model.current.undo;
+          if (event.key !== 'z' || !event.ctrlKey || undo === undefined || readOnly) return;
+          event.preventDefault();
+          model.current = { uri, value: undo };
+          onChange?.(undo);
+        }}
+      />
+      {marks?.length ? (
+        <ul aria-label="Annotated YAML fields">
+          {marks.map((mark) => (
+            <li key={mark.startLineNumber}>
+              <code>{lines?.[mark.startLineNumber - 1]?.trim()}</code>{' '}
+              {mark.label}{mark.localChange ? ' · Locally changed' : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
   );
 }
+
+function PresentingSourceSurface(props: kit.CodeEditorProps) {
+  return <SourceSurface {...props} />;
+}
+PresentingSourceSurface.supportsPresentation = true;
 
 // The kit tests the Monaco surfaces; use editable controls at that boundary to drive actual editor commands.
 vi.mock('@omniviewdev/kit', async (importOriginal) => ({
   ...await importOriginal<typeof kit>(),
-  get CodeEditor() { return kitSupport.editors ? SourceSurface : undefined; },
+  get CodeEditor() {
+    return kitSupport.editors ? kitSupport.presentation ? PresentingSourceSurface : SourceSurface : undefined;
+  },
   DiffEditor: ({ accessibleLabel, original, modified, onChange }: {
     accessibleLabel: string; original: string; modified: string; onChange?: (value: string) => void;
   }) => (
@@ -89,10 +108,10 @@ const route = { connection, page: 'pod', params: { namespace: 'checkout', name: 
 const context: ContextV1 = { plugin: 'kubernetes', route };
 const pages: Readonly<Record<string, PageV1>> = { ...kindPages(), pod: podPage };
 
-function record(image = 'busybox:1', resourceVersion = '17', uid = 'pod-1'): runtime.HostRecord {
+function record(image = 'busybox:1', resourceVersion = '17', uid = 'pod-1', managedFields?: unknown): runtime.HostRecord {
   const host = hostRecord({
     // Individual items from the API server's Pod LIST omit TypeMeta.
-    metadata: { name: 'cart-api', namespace: 'checkout', uid, resourceVersion },
+    metadata: { name: 'cart-api', namespace: 'checkout', uid, resourceVersion, ...(managedFields === undefined ? {} : { managedFields }) },
     spec: { containers: [{ name: 'app', image }] },
   });
   return { ...host, route: { connection }, record: { ...host.record, reference: { ...host.record.reference, incarnation: uid }, sourceRevision: resourceVersion } };
@@ -154,10 +173,88 @@ function source() {
 
 beforeEach(() => {
   kitSupport.editors = true;
+  kitSupport.presentation = true;
   vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: [{ id: connection, name: 'kind-a' }] } } as never);
   vi.mocked(runtime.useConnectionMetadata).mockReturnValue({ supported: false, transportAvailable: false, snapshot: undefined } as never);
   vi.mocked(runtime.resolveResourceSchema).mockReset().mockResolvedValue(admittedSchema());
   present(initial);
+});
+
+it('uses recorded managers for local edits and only shows their marks in YAML', async () => {
+  const { rerender } = render(<kit.MenuHost><Page /></kit.MenuHost>);
+  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  expect(screen.queryByRole('button', { name: 'Field managers' })).not.toBeInTheDocument();
+
+  const fieldsV1 = { 'f:spec': { 'f:containers': { 'k:{"name":"app"}': { 'f:image': {} } } } };
+  const claim = { apiVersion: 'v1', fieldsType: 'FieldsV1', fieldsV1 };
+  present(record('busybox:1', '18', 'pod-1', [
+    { ...claim, manager: 'workflow-a', operation: 'Apply' },
+    { ...claim, manager: 'workflow-b', operation: 'Update' },
+    { ...claim, manager: 'older-workflow', apiVersion: 'v1beta1', operation: 'Update' },
+  ]));
+  rerender(<kit.MenuHost><Page /></kit.MenuHost>);
+
+  const trigger = screen.getByRole('button', { name: 'Field managers' });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  const menu = screen.getByRole('menu', { name: 'Field managers' });
+  expect(within(menu).getByRole('group', { name: 'Partial field ownership' })).toBeInTheDocument();
+  expect(within(menu).getByRole('menuitemradio', { name: 'Off' })).toBeChecked();
+  fireEvent.keyDown(document.activeElement ?? menu, { key: 'Escape' });
+  expect(trigger).toHaveFocus();
+  expect(menu).not.toBeInTheDocument();
+
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'workflow-a' }));
+  const marks = () => screen.queryByRole('list', { name: 'Annotated YAML fields' });
+  expect(marks()).toHaveTextContent('workflow-a — Apply');
+  expect(marks()).toHaveTextContent('workflow-b — Update');
+  expect(marks()).not.toHaveTextContent('older-workflow');
+  expect(source().value).toContain('managedFields:');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+
+  const edited = source().value.replace('manager: workflow-a', 'manager: local-only')
+    .replace(/^([ \t]*)image: busybox:1$/m, '$1# Move the image field\n$1image: busybox:2');
+  fireEvent.change(source(), { target: { value: edited } });
+  expect(marks()).not.toBeInTheDocument();
+  await waitFor(() => { expect(marks()).toHaveTextContent('Locally changed'); });
+  expect(marks()).toHaveTextContent('image: busybox:2');
+  expect(marks()).toHaveTextContent('workflow-a — Apply');
+  expect(marks()).not.toHaveTextContent('local-only');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  expect(screen.queryByRole('button', { name: 'Field managers' })).not.toBeInTheDocument();
+  expect(marks()).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('manager: workflow-a');
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(marks()).toHaveTextContent('Locally changed');
+
+  present(record('busybox:3', '19', 'pod-1', [{ ...claim, manager: 'new-live-workflow', operation: 'Update' }]));
+  rerender(<kit.MenuHost><Page /></kit.MenuHost>);
+  expect(marks()).toHaveTextContent('workflow-a — Apply');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Field managers' }));
+  expect(screen.getByRole('menuitemradio', { name: 'workflow-a' })).toBeChecked();
+  expect(screen.queryByRole('menuitemradio', { name: 'new-live-workflow' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }));
+  expect(marks()).not.toBeInTheDocument();
+  expect(source().value).toContain('image: busybox:2');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('keeps source and review working on hosts without editor presentation', async () => {
+  kitSupport.presentation = false;
+  present(record('busybox:1', '17', 'pod-1', [{
+    manager: 'workflow-a', apiVersion: 'v1', operation: 'Apply', fieldsType: 'FieldsV1', fieldsV1: { 'f:spec': {} },
+  }]));
+  render(<kit.MenuHost><Page /></kit.MenuHost>);
+  await screen.findByRole('textbox', { name: 'Pod YAML · cart-api' });
+  expect(screen.queryByRole('button', { name: 'Field managers' })).not.toBeInTheDocument();
+
+  fireEvent.change(source(), { target: { value: source().value.replace('image: busybox:1', 'image: busybox:2') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('manager: workflow-a');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' }).value).toContain('image: busybox:2');
 });
 
 it('shows a clear unavailable state on a host without the editor kit', async () => {
