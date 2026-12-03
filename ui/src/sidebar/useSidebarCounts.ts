@@ -1,5 +1,5 @@
 import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type QueryScope, type ResourceType } from '@omniviewdev/runtime/ui/v1';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { ShellCount } from '../contract/shell';
 import { KINDS, kindsOnScreen } from '../kinds';
@@ -18,7 +18,7 @@ import { createCountStore, type CountStore } from './store';
 // What costs a read is held to what is on screen:
 //   - only the kinds of the top level (Nodes, Namespaces), which are always on screen, and of the groups the host says are open (`open`);
 //   - only while the connection is connected (a read never connects, plan D4), and only for the kinds the catalog serves;
-//   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list knows the count of the namespaces it reads, live, from its own source, and the sidebar draws that;
+//   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list owns the count, even when it is unknown. Any pre-handoff count is discarded;
 //   - a count is read again after REFRESH_MS, and not before, however often the sidebar renders; a group that is collapsed stops its reads (what is in flight is cancelled) and one that is opened again reads
 //     only what is not already known;
 //   - a kind the user may not list (the read was refused: a 403) is NOT read again on a timer, however long the sidebar stays: only when something asks again, which is its group being opened again, the connection
@@ -60,6 +60,13 @@ const NO_COUNTS: SidebarCounts = new Map();
 /** The route of a slot that reads nothing. */
 const IDLE: AccessRoute = { connection: '' };
 
+/** The independent reads that make up a scope's count, shared by scheduling and list handoff. */
+function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
+  const namespaces = namespacesOf(scope);
+  return namespaces.length === 0 ? [ALL_NAMESPACES] : namespaces.length > MAX_NAMESPACE_READS ? []
+    : namespaces.map<NamespaceScope>((namespace) => ({ kind: 'oneOf', namespaces: [namespace] }));
+}
+
 /**
  * One entry for each kind the catalog serves, in the order of the sidebar. A kind that lives in no namespace is read in none, whatever is chosen (it counts the same in any scope, so a change of scope does not read it again). A namespaced kind is read in
  * the namespaces chosen: one read for every namespace, the same read whether it is counted alone or as a part of a sum, so a part that is known is known for every choice that has it. The backend has no count for several namespaces (it answers unknown), so a choice
@@ -74,25 +81,25 @@ function entriesOf(plugin: string, route: AccessRoute, catalog: readonly Resourc
       return [];
     }
 
-    const namespaced = isNamespaced(served);
-    const namespaces = namespaced ? namespacesOf(scope) : [];
-    const constraints: ReadonlyArray<QueryScope | undefined> =
-      namespaces.length === 0 ? [undefined] : namespaces.length > MAX_NAMESPACE_READS ? [] : namespaces.map((namespace) => scopeConstraint({ kind: 'oneOf', namespaces: [namespace] }));
+    const counted = isNamespaced(served) ? scope : ALL_NAMESPACES;
     return [{
       page: kind.page,
-      live: openKey(plugin, route.connection, kind.type, namespaced ? scope : ALL_NAMESPACES),
-      jobs: constraints.map((constraint) => ({ key: JSON.stringify([plugin, route.connection, kind.type, constraint ?? null]), route, type: kind.type, scope: constraint })),
+      live: openKey(plugin, route.connection, kind.type, counted),
+      jobs: countScopes(counted).map((part) => ({ key: openKey(plugin, route.connection, kind.type, part), route, type: kind.type, scope: scopeConstraint(part) })),
     }];
   });
 }
 
-/** What each entry draws: its open list's count when the list has one, else the sum of what was read, else none. A list that is open and has no number yet leaves what was read before it opened on screen. */
+/** A list owns its exact scope, including unknown; only a closed list leaves the count to independent reads. */
 function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: ReadonlyMap<string, ShellCount | null>): SidebarCounts {
   if (entries.length === 0) {
     return NO_COUNTS;
   }
 
-  return new Map(entries.map((entry) => [entry.page, lists.get(entry.live) ?? sumCounts(entry.jobs.map((job) => answers.get(job.key)))]));
+  return new Map(entries.map((entry) => {
+    const listed = lists.get(entry.live);
+    return [entry.page, listed === undefined ? sumCounts(entry.jobs.map((job) => answers.get(job.key))) : listed];
+  }));
 }
 
 /**
@@ -138,7 +145,15 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
   const connected = reading && readiness.phase === 'connected';
   // Nothing is read, and nothing said, before the connection is ready: an old catalog never speaks for a connection the runtime has since replaced.
   const catalog = connected ? resourceTypes.data : undefined;
-  const lists = useSyncExternalStore(subscribeOpenCounts, getOpenCounts);
+  const [store] = useState(() => createCountStore<CountJob>(Date.now));
+  const subscribeLists = useCallback((notify: () => void) => subscribeOpenCounts((claimed) => {
+    if (claimed !== undefined) {
+      const [owner, connection, type, scope] = JSON.parse(claimed) as [string, string, string, string];
+      store.discard(new Set(countScopes(scopeOfKey(scope)).map((part) => openKey(owner, connection, type, part))));
+    }
+    notify();
+  }), [store]);
+  const lists = useSyncExternalStore(subscribeLists, getOpenCounts);
 
   // The scope is held by its key: a new object that says the same choice reads nothing again.
   const choice = scopeKey(scope);
@@ -148,7 +163,6 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
     return entries.filter((entry) => onScreen.includes(entry.page) && !lists.has(entry.live)).flatMap((entry) => entry.jobs);
   }, [entries, open, lists]);
 
-  const [store] = useState(() => createCountStore<CountJob>(Date.now));
   useEffect(() => {
     if (connected) {
       store.want(wanted);

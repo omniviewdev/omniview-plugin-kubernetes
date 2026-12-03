@@ -94,7 +94,7 @@ describe('publishOpenCount: a list that is open says how many', () => {
   });
 
   it('is the list that goes, when it goes: its count is withdrawn, and the others stay', () => {
-    const withdraw = publishOpenCount(pods, 12);
+    const { withdraw } = publishOpenCount(pods, 12);
     publishOpenCount(deployments, 3);
 
     withdraw();
@@ -104,7 +104,7 @@ describe('publishOpenCount: a list that is open says how many', () => {
   });
 
   it('withdraws once: a second withdrawal does nothing, not even for a list that has since published again', () => {
-    const withdraw = publishOpenCount(pods, 12);
+    const { withdraw } = publishOpenCount(pods, 12);
     withdraw();
     publishOpenCount(pods, 13);
 
@@ -118,10 +118,12 @@ describe('publishOpenCount: a list that is open says how many', () => {
     const second = publishOpenCount(pods, 11);
     expect(getOpenCounts().get(pods)).toBe(11);
 
-    second();
-    expect(getOpenCounts().get(pods)).toBe(10);
+    first.update(12);
+    expect(getOpenCounts().get(pods)).toBe(11);
+    second.withdraw();
+    expect(getOpenCounts().get(pods)).toBe(12);
 
-    first();
+    first.withdraw();
     expect(getOpenCounts().has(pods)).toBe(false);
   });
 
@@ -129,7 +131,7 @@ describe('publishOpenCount: a list that is open says how many', () => {
     const first = publishOpenCount(pods, 10);
     publishOpenCount(pods, 11);
 
-    first();
+    first.withdraw();
 
     expect(getOpenCounts().get(pods)).toBe(11);
   });
@@ -144,7 +146,7 @@ describe('getOpenCounts: the same snapshot until something changes', () => {
   });
 
   it('is another map after a change, and the map that was handed out is left as it was', () => {
-    const withdraw = publishOpenCount(pods, 12);
+    const { withdraw } = publishOpenCount(pods, 12);
     const before = getOpenCounts();
 
     publishOpenCount(deployments, 3);
@@ -166,7 +168,7 @@ describe('subscribeOpenCounts: who is told', () => {
     const listener = vi.fn();
     subscribeOpenCounts(listener);
 
-    const withdraw = publishOpenCount(pods, 12);
+    const { withdraw } = publishOpenCount(pods, 12);
     expect(listener).toHaveBeenCalledTimes(1);
 
     withdraw();
@@ -174,7 +176,7 @@ describe('subscribeOpenCounts: who is told', () => {
   });
 
   it('tells nobody of a withdrawal that withdraws nothing', () => {
-    const withdraw = publishOpenCount(pods, 12);
+    const { withdraw } = publishOpenCount(pods, 12);
     withdraw();
     const listener = vi.fn();
     subscribeOpenCounts(listener);
@@ -211,7 +213,7 @@ describe('subscribeOpenCounts: who is told', () => {
 
 describe('resetOpenCounts: for the tests, which share one module', () => {
   it('forgets every list that is open, and tells its subscribers', () => {
-    const withdraw = publishOpenCount(pods, 12);
+    const { withdraw } = publishOpenCount(pods, 12);
     publishOpenCount(deployments, 3);
     const listener = vi.fn();
     subscribeOpenCounts(listener);

@@ -1,10 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
 import type { ListSource } from '../contract/page';
 import type { ContextV1, FrameV1, ListFilterPageViewV1 } from '../contract/v1';
 import { sidebarCount } from '../sidebar/count';
-import { openKey, publishOpenCount } from '../sidebar/openCounts';
+import { openKey, publishOpenCount, type OpenCountClaim } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
@@ -85,12 +85,30 @@ export function useKindPage<TRow extends KindRow>(
   const countKind = !authorized ? undefined : exhaustive ? 'exact' : view.firstCount?.kind;
   const countValue = !authorized ? undefined : exhaustive ? String(view.rows.length) : view.firstCount?.value;
   const listed = connectionId === undefined ? undefined : openKey(plugin, connectionId, kind.type, kind.namespaced ? scope : ALL_NAMESPACES);
-  useEffect(() => {
+  const publication = useRef<OpenCountClaim | undefined>(undefined);
+  // Closing or changing scope releases the claim. Count updates do not.
+  useLayoutEffect(() => {
     if (listed === undefined) {
       return undefined;
     }
 
-    return publishOpenCount(listed, sidebarCount(countKind === undefined ? undefined : { kind: countKind, value: countValue }));
+    return () => {
+      const claim = publication.current;
+      publication.current = undefined;
+      claim?.withdraw();
+    };
+  }, [listed]);
+  useLayoutEffect(() => {
+    if (listed === undefined) {
+      return;
+    }
+
+    const count = sidebarCount(countKind === undefined ? undefined : { kind: countKind, value: countValue });
+    if (publication.current === undefined) {
+      publication.current = publishOpenCount(listed, count);
+    } else {
+      publication.current.update(count);
+    }
   }, [listed, countKind, countValue]);
 
   const frame = kindFrame(kind, connection, scope);

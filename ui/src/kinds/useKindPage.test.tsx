@@ -1,9 +1,9 @@
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { ContextV1 } from '../contract/v1';
-import { getOpenCounts, openKey, resetOpenCounts } from '../sidebar/openCounts';
+import { getOpenCounts, openKey, resetOpenCounts, subscribeOpenCounts } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindDefinition, KindRow } from './definition';
@@ -641,6 +641,10 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     );
     const { rerender } = mount('kind-a');
     expect(getOpenCounts().get(pods)).toEqual({ value: 5025, approximate: true });
+    const updates: unknown[] = [];
+    onTestFinished(subscribeOpenCounts(() => {
+      updates.push(getOpenCounts().get(pods));
+    }));
 
     usePods.mockReturnValue(view({ rows: someRows(5026), complete: true }));
     rerender(context('kind-a'));
@@ -649,6 +653,7 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     usePods.mockReturnValue(view({ rows: someRows(5025), complete: true }));
     rerender(context('kind-a'));
     expect(getOpenCounts().get(pods)).toBe(5025);
+    expect(updates).toEqual([5026, 5025]);
   });
 
   it('does not say it again when nothing it says changed: a render of the page that changes no count is not a publication', () => {
