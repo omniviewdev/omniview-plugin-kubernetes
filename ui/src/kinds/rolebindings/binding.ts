@@ -95,7 +95,7 @@ const subjectFilters = ([
   ],
   paths: ['/subjects/*/kind'],
   read(_row: unknown, { value: { subjects } }: TaggedMap) {
-    if (subjects === undefined || subjects.kind === 'null') return undefined;
+    if (subjects === undefined || subjects.kind === 'null') return 'absent';
     if (subjects.kind !== 'list') return null;
     const mask = subjectMask(subjects);
     if ((mask & SUBJECT_FLAGS[member]) !== 0) return 'present';

@@ -58,10 +58,18 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
             if (owner.kind !== 'map') continue;
             const controller = owner.value.controller;
             if (controller?.kind !== 'bool' || !controller.value) continue;
-            const { kind, name } = owner.value;
-            return kind?.kind === 'string' && kind.value !== '' && name?.kind === 'string' && name.value !== ''
-              ? name.value
-              : undefined;
+            const kind = owner.value.kind;
+            if (kind?.kind !== 'string' || kind.value === '') return undefined;
+            // Do not read names from credentials or principal references.
+            switch (kind.value) {
+              case 'Secret':
+              case 'User':
+              case 'Group':
+              case 'ServiceAccount':
+                return null;
+            }
+            const name = owner.value.name;
+            return name?.kind === 'string' && name.value !== '' ? name.value : undefined;
           }
           return undefined;
         },

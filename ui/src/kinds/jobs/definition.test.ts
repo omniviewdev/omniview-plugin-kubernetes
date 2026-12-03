@@ -107,15 +107,21 @@ describe('the filters', () => {
   });
 
   it('withholds affected input without losing known siblings', () => {
-    const object = { spec: { completionMode: 'Indexed', suspend: false }, status: condition('Complete') };
+    const object = { spec: { completionMode: 'Indexed' }, status: condition('Complete') };
     expect(state.read(row(object, ['/spec']))).toBeNull();
+    expect(state.read(row({ status: object.status }, ['/spec']))).toBeNull();
     expect(state.read(row(object, ['/metadata/deletionTimestamp']))).toBeNull();
     expect(state.read(row(object, ['/status/conditions/0/status']))).toBeNull();
+    const withoutConditionStatus = { ...object, status: { conditions: [{ type: 'Complete' }] } };
+    expect(state.read(row(withoutConditionStatus, ['/status/conditions/0/status']))).toBeNull();
     expect(state.read(row(object, ['/status/conditions/0/reason', '/status/succeeded']))).toBe('complete');
     const withheld = row(object, ['/spec/suspend']);
+    expect(state.read(withheld)).toBe('complete');
     expect(mode.read(withheld)).toBe('Indexed');
     expect(suspend.read(withheld)).toBeNull();
-    expect(mode.read(row(object, ['/spec/completionMode']))).toBeNull();
+    const withoutMode = row(object, ['/spec/completionMode']);
+    expect(state.read(withoutMode)).toBe('complete');
+    expect(mode.read(withoutMode)).toBeNull();
   });
 });
 

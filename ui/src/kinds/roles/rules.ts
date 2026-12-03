@@ -43,7 +43,7 @@ export const wildcardResourceFilter = {
   ],
   paths: ['/rules/*/resources/*'],
   read(_row: unknown, { value: { rules } }: Extract<Value, { kind: 'map' }>) {
-    if (rules === undefined || rules.kind === 'null') return undefined;
+    if (rules === undefined || rules.kind === 'null') return 'absent';
     if (rules.kind !== 'list') return null;
 
     let unknown = false;

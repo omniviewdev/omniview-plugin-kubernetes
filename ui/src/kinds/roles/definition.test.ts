@@ -89,8 +89,19 @@ describe('Role filters', () => {
       { ...rule(['pods']), verbs: ['*'] },
       { verbs: ['get'], nonResourceURLs: ['*'] },
     ]))).toBe('absent');
-    expect(wildcard.read(role(null))).toBeUndefined();
     expect(wildcard.read(role([{ resources: ['pods', 7] }]))).toBeNull();
+  });
+
+  it('matches covered empty rules as absent but not withheld or malformed rules', () => {
+    const host = hostRecord({}, 'row:1', roleDefinition.type);
+    const withheld = roleRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths: ['/rules'] } },
+    });
+    expect(wildcard.read(roleRow(host))).toBe('absent');
+    expect(wildcard.read(role([]))).toBe('absent');
+    expect(wildcard.read(role('pods'))).toBeNull();
+    expect(wildcard.read(withheld)).toBeNull();
   });
 
   it('withholds the wildcard result if coverage omits a resource entry', () => {

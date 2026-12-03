@@ -90,17 +90,36 @@ describe('ReplicaSet filters', () => {
   });
 
   it('matches only the controlling owner’s exact name, and treats a withheld reference as unknown', () => {
-    const observer = { kind: 'Deployment', name: 'not-the-controller', controller: false };
+    const observer = { kind: 'Secret', name: 'not-the-controller', controller: false };
     const owner = { kind: 'Deployment', name: 'cart-api', controller: true, uid: 'owner-1' };
     const object = { metadata: { ownerReferences: [observer, owner] } };
     expect(controller.read(row(object))).toBe('cart-api');
     expect(controller.read(row(object, ['/metadata/ownerReferences/1/uid']))).toBe('cart-api');
     expect(controller.read(row(object, ['/metadata/ownerReferences/0/controller']))).toBeNull();
+    expect(controller.read(row(object, ['/metadata/ownerReferences/1/kind']))).toBeNull();
     expect(controller.read(row(object, ['/metadata/ownerReferences/1/name']))).toBeNull();
     expect(controller.read(row({
       metadata: { ownerReferences: [observer] },
       spec: { template: { metadata: { ownerReferences: [owner] } } },
     }))).toBeUndefined();
+  });
+
+  it.each(['Secret', 'User', 'Group', 'ServiceAccount'])('withholds a %s controller without reading its name', (kind) => {
+    const host = hostRecord({
+      metadata: { ownerReferences: [{ kind, name: 'protected-owner', controller: true }] },
+    }, 'row:protected', replicaSetDefinition.type);
+    const target = replicaSetRow(host);
+    const { body } = host.record;
+    const metadata = body.kind === 'map' ? body.value.metadata : undefined;
+    const owners = metadata?.kind === 'map' ? metadata.value.ownerReferences : undefined;
+    const owner = owners?.kind === 'list' ? owners.value[0] : undefined;
+    if (owner?.kind !== 'map') throw new Error('Expected a tagged owner reference');
+    // Guard the facet read, not the existing row decoder.
+    Object.defineProperty(owner.value, 'name', {
+      get() { throw new Error('Read a protected controller name'); },
+    });
+
+    expect(controller.read(target)).toBeNull();
   });
 });
 

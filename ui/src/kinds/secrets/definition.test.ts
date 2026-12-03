@@ -138,7 +138,10 @@ describe('filters', () => {
     expect(type.read(known)).toBe('example.com/SigningKey');
     expect(immutable.read(known)).toBe('false');
     expect(annotations.read(known, note)).toBe(true);
-    expect(annotations.read(projected('/metadata/annotations/example.com~1note'), note)).toBeNull();
+    expect(annotations.keys(known)?.complete).toBe(true);
+    const withheld = projected('/metadata/annotations/example.com~1note');
+    expect(annotations.read(withheld, note)).toBeNull();
+    expect(annotations.keys(withheld)?.complete).toBe(false);
     expect(type.read(projected('/type'))).toBeNull();
     expect(immutable.read(projected('/immutable'))).toBeNull();
     expect(type.read(unreported)).toBeUndefined();

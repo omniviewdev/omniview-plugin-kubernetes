@@ -94,6 +94,13 @@ describe('the fixture covers what the list has to show', () => {
     expect(rows.size).toBe(16);
   });
 
+  it('matches the captured role with null rules as having no wildcard resources', () => {
+    const wildcard = roleDefinition.list.filters.fields.find(({ id }) => id === 'wildcard-resources');
+    if (wildcard?.kind !== 'choice') throw new Error('Expected Wildcard resources choices');
+    expect(wildcard.read(rows.get('access/no-rules')!)).toBe('absent');
+    expect(wildcard.read(rows.get('access/wildcard')!)).toBe('present');
+  });
+
   it('holds a role whose later rule repeats a resource of an earlier one, so that the name is listed once, and one whose rules name different resources', () => {
     // `many-rules` names `pods` in its first and its last rule; `system:controller:token-cleaner` has a rule on secrets and one on events (apiGroups "" and events.k8s.io).
     const named = golden.captures.flatMap((capture) => capture.rows).find(({ object }) => idOf(object) === 'access/many-rules')!.object.rules!.flatMap((rule) => rule.resources ?? []);

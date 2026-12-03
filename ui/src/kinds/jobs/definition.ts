@@ -25,10 +25,11 @@ const filters = resourceFilters(jobRecord, [
       { value: 'failed', label: 'Failed', visual: { role: 'error' } },
       { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
     ],
-    // The table needs a spec and a status before it reports a state.
-    paths: ['/spec', '/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status'],
-    read: ({ status }) => {
-      switch (status?.word) {
+    paths: ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status'],
+    read: (row) => {
+      // The table needs the spec map to exist, but does not use any of its members for State.
+      if (jobRecord(row)?.record.coverage.paths.includes('/spec')) return null;
+      switch (row.status?.word) {
         case 'Running': return 'running';
         case 'Complete': return 'complete';
         case 'Failed': return 'failed';

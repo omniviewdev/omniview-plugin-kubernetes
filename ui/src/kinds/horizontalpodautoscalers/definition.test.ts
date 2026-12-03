@@ -18,7 +18,7 @@ const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 const row = (object: unknown, paths?: readonly string[]): HorizontalPodAutoscalerRow => {
   const host = hostRecord(object, 'row:1', horizontalPodAutoscalerDefinition.type);
   if (paths === undefined) return horizontalPodAutoscalerRow(host);
-  const model = 'kubernetes.model.v1/v1';
+  const model = host.record.representation.id.replace('kubernetes.object.v1/', 'kubernetes.model.v1/');
   return horizontalPodAutoscalerRow({
     ...host,
     record: { ...host.record, representation: { id: model, revision: model }, coverage: { kind: 'partial', paths } },

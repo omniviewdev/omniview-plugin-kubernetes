@@ -115,8 +115,24 @@ describe('RoleBinding filters', () => {
     expect(users.read(target)).toBe('present');
     expect(accounts.read(target)).toBe('present');
     expect(groups.read(target)).toBe('absent');
-    expect(users.read(binding({}))).toBeUndefined();
     expect(groups.read(binding({ subjects: [{ name: 'ci' }] }))).toBeNull();
+  });
+
+  it('matches covered empty subjects as absent but not withheld or malformed subjects', () => {
+    const empty = binding({ subjects: [] });
+    const nullList = binding({ subjects: null });
+    const malformed = binding({ subjects: 'ci' });
+    const host = hostRecord({}, 'row:1', roleBindingDefinition.type);
+    const withheld = roleBindingRow({
+      ...host,
+      record: { ...host.record, coverage: { kind: 'partial', paths: ['/subjects'] } },
+    });
+    for (const filter of [users, groups, accounts]) {
+      expect(filter.read(empty)).toBe('absent');
+      expect(filter.read(nullList)).toBe('absent');
+      expect(filter.read(malformed)).toBeNull();
+      expect(filter.read(withheld)).toBeNull();
+    }
   });
 
   it('withholds only role reference members and subject kinds affected by omissions', () => {

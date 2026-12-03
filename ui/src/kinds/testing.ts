@@ -9,7 +9,13 @@ let sequence = 0;
  * an exact `Value` tree, not a Kubernetes object (integers become int64 strings). `object` is the plain object a cluster served, and `type` the catalog's name of its type.
  */
 export function hostRecord(object: unknown, key = `row:${++sequence}`, type = 'k8s:/pods'): HostRecord {
-  const metadata = (object as { metadata?: { name?: string; namespace?: string } } | null)?.metadata;
+  const source = object as { apiVersion?: unknown; metadata?: { name?: string; namespace?: string } } | null;
+  const metadata = source?.metadata;
+  const group = type.slice('k8s:'.length, type.indexOf('/'));
+  // Captures name the served API version; minimal test objects use the shipped preferred version.
+  const version = type === 'k8s:autoscaling/horizontalpodautoscalers' ? 'v2' : 'v1';
+  const apiVersion = typeof source?.apiVersion === 'string' ? source.apiVersion : group === '' ? version : `${group}/${version}`;
+  const representation = `kubernetes.object.v1/${apiVersion}`;
   return {
     key,
     addressKey: `address:${key}`,
@@ -26,7 +32,7 @@ export function hostRecord(object: unknown, key = `row:${++sequence}`, type = 'k
         },
       },
       body: jsonToValue(object),
-      representation: { id: 'kubernetes.object.v1/v1', revision: 'kubernetes.object.v1/v1' },
+      representation: { id: representation, revision: representation },
       coverage: { kind: 'complete', paths: [] },
     },
   };

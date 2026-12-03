@@ -17,14 +17,27 @@ type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned' | 'le
 };
 
 type MapRecord = HostRecord['record'] & { readonly body: MapBody };
+const NATIVE_TYPE = /^k8s:[a-z0-9.-]*\/[a-z0-9-]+$/;
+const NATIVE_REPRESENTATION = /^kubernetes\.(?:object|model)\.v1\/(?:v1|[a-z0-9.-]+\/v[0-9]+(?:(?:alpha|beta)[0-9]+)?)$/;
+
 function readableRecord(host: HostRecord | undefined): MapRecord | undefined {
   const record = host?.record;
   if (record?.body.kind !== 'map') return undefined;
   const { id, revision } = record.representation;
-  if (revision !== id || (id !== 'kubernetes.object.v1/v1' && id !== 'kubernetes.model.v1/v1')) return undefined;
+  const { provider, type } = record.reference.address;
+  if (provider !== 'kubernetes' || !NATIVE_TYPE.test(type) || revision !== id || !NATIVE_REPRESENTATION.test(id)) return undefined;
+
+  // Discovery selects the served version, independently of the list definition's preferred version.
+  // The native type fixes the group; the object's apiVersion, when provided, must agree with that selection.
+  const apiStart = id.indexOf('/') + 1;
+  const groupEnd = id.indexOf('/', apiStart);
+  const group = type.slice('k8s:'.length, type.indexOf('/'));
+  if (groupEnd === -1 ? group !== '' : groupEnd - apiStart !== group.length || !id.startsWith(group, apiStart)) return undefined;
   const { kind, paths } = record.coverage;
   if (!Array.isArray(paths)) return undefined;
   if (kind === 'complete' ? paths.length !== 0 : kind !== 'partial' || paths.length === 0) return undefined;
+  const apiVersion = Object.hasOwn(record.body.value, 'apiVersion') ? record.body.value.apiVersion : undefined;
+  if (apiVersion !== undefined && (apiVersion.kind !== 'string' || apiVersion.value !== id.slice(apiStart))) return undefined;
   return record as MapRecord;
 }
 
@@ -55,6 +68,11 @@ function overlaps(omitted: string, dependency: readonly string[]): boolean {
 function scalarField<TRow>(recordOf: RecordOf<TRow>, declaration: DeclaredScalarField<TRow>): ScalarField<TRow> {
   const { id, label, visual, description, aliases, paths, read } = declaration;
   const dependencies = paths.map((path) => path === '' ? [] : path.slice(1).split('/'));
+  let choices: Set<string> | undefined;
+  if (declaration.kind === 'choice') {
+    choices = new Set();
+    for (const { value } of declaration.options) choices.add(value);
+  }
   const field = {
     id,
     label,
@@ -70,7 +88,8 @@ function scalarField<TRow>(recordOf: RecordOf<TRow>, declaration: DeclaredScalar
           if (overlaps(omitted, dependency)) return null;
         }
       }
-      return read(row, record.body);
+      const value = read(row, record.body);
+      return choices !== undefined && typeof value === 'string' && !choices.has(value) ? null : value;
     },
   };
   return declaration.kind === 'choice'
@@ -143,7 +162,8 @@ function tagField<TRow>(
         // A descendant omission withholds its whole tag. Decode only the first segment.
         const end = omitted.indexOf('/', entryPath.length);
         const token = omitted.slice(entryPath.length, end === -1 ? undefined : end);
-        (withheld ??= new Set()).add(token.replaceAll('~1', '/').replaceAll('~0', '~'));
+        const key = token.replaceAll('~1', '/').replaceAll('~0', '~');
+        if (!hidden?.has(key)) (withheld ??= new Set()).add(key);
       }
 
       const map = tags(record.body);

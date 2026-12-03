@@ -450,12 +450,22 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
       const labels = fields.find((field) => field.id === 'labels');
       const annotations = fields.find((field) => field.id === 'annotations');
       if (labels?.kind !== 'keyed' || annotations?.kind !== 'keyed') throw new Error(`Missing metadata fields on ${kind.kind}`);
-      const host = hostRecord({ metadata: { name: 'example', labels: { tier: 'API' }, annotations: { owner: 'ignored' } } }, `${kind.type}:example`, kind.type);
+      const { group, version } = kind.identity;
+      const apiVersion = group === '' ? version : `${group}/${version}`;
+      const host = hostRecord({
+        apiVersion, kind: kind.kind,
+        metadata: { name: 'example', labels: { tier: 'API' }, annotations: { owner: 'ignored' } },
+      }, `${kind.type}:example`, kind.type);
       const row = kind.model.row(host);
       expect(labels.read(row, 'tier')).toBe('API');
       expect(labels.read(row, 'other')).toBeUndefined();
       expect(annotations.read(row, 'owner')).toBe(true);
-      const partial = kind.model.row({ ...host, record: { ...host.record, coverage: { kind: 'partial', paths: ['/metadata/labels/tier'] } } });
+      const model = `kubernetes.model.v1/${apiVersion}`;
+      const partial = kind.model.row({ ...host, record: {
+        ...host.record,
+        representation: { id: model, revision: model },
+        coverage: { kind: 'partial', paths: ['/metadata/managedFields', '/metadata/labels/tier'] },
+      } });
       expect(labels.read(partial, 'tier')).toBeNull();
       expect(annotations.read(partial, 'owner')).toBe(true);
     });
