@@ -113,6 +113,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   };
 
   const mode = draft !== undefined ? DRAFT : editable ? LIVE : READ_ONLY;
+  const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
+  const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
   const notice: Notice | undefined =
     relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Compare it with the latest source.' } :
     relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
@@ -121,7 +123,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined;
-  const feedbackLabel = notice === undefined ? mode.label : `${mode.label} · ${notice.label}`;
+  const feedbackLabel = notice === undefined ? stateLabel : `${stateLabel} · ${notice.label}`;
   const feedbackDetail = notice?.detail === undefined || mode.detail === undefined ? notice?.detail ?? mode.detail : `${notice.detail}\n${mode.detail}`;
   // The badge is passive; keyboard focus on its related command reveals the same details.
   const actionLabel = relation === 'changed' ? 'Compare with latest' : checkLabel;
@@ -185,11 +187,12 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
           >
             <Icon name={mode.icon} />
             {mode.cue}
+            {readOnlyDraftReview ? <><Icon name={READ_ONLY.icon} /><span>{READ_ONLY.cue}</span></> : null}
             {notice === undefined ? null : <Icon name={notice.icon} />}
           </span>
           {feedbackDetail === undefined ? null : <span id={descriptionId} hidden>{feedbackDetail}</span>}
           <span className={styles.announcement} role="status" aria-label={`${kind} editor feedback`}>
-            {notice === undefined ? mode.label : `${feedbackLabel}. ${notice.detail}`}
+            {notice === undefined ? stateLabel : `${feedbackLabel}. ${notice.detail}`}
           </span>
         </div>
         {relation === 'changed' ? (

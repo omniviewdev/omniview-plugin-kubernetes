@@ -85,7 +85,7 @@ function fromNode(node: unknown, depth = 0): Value {
     return { kind: 'map', value: Object.fromEntries(entries) };
   }
   if (isSeq(node)) return { kind: 'list', value: node.items.map((item) => fromNode(item, depth + 1)) };
-  if (!isScalar(node)) throw new SyntaxError('YAML aliases are not supported in a Pod document.');
+  if (!isScalar(node)) throw new SyntaxError('YAML aliases are not supported.');
   if (typeof node.value === 'bigint') {
     if (node.value < -(1n << 63n) || node.value > (1n << 63n) - 1n) {
       throw new RangeError('Kubernetes requires signed 64-bit integers.');
@@ -111,7 +111,7 @@ export function parseSource(text: string): Value {
     const { line, col } = lineCounter.linePos(issue.pos[0]);
     throw new SyntaxError(`Invalid YAML at line ${String(line)}, column ${String(col)}.`);
   }
-  if (document.directives?.yaml.version !== '1.2') throw new SyntaxError('Use YAML 1.2 for a Pod document.');
+  if (document.directives?.yaml.version !== '1.2') throw new SyntaxError('Use YAML 1.2.');
   return fromNode(document.contents);
 }
 

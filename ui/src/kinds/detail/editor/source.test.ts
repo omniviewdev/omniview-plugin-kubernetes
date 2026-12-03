@@ -53,6 +53,11 @@ it('does not turn a projected Pod body into an editable manifest', () => {
   expect(printSource(resourceSourceBody(projected, podIdentity))).not.toMatch(/^(?:apiVersion|kind):/m);
 });
 
+it('describes unsupported YAML features without naming a workload kind', () => {
+  expect(() => parseSource('extra: &owned [*owned]')).toThrow(/^(?!.*\bPod\b).*aliases.*not supported/i);
+  expect(() => parseSource('%YAML 1.1\n---\nspec: {}\n')).toThrow(/^(?!.*\bPod\b).*YAML 1\.2/i);
+});
+
 it('uses the exact served group and version rather than assuming v1', () => {
   const identity = { ...podIdentity, kind: 'CronJob', type: 'k8s:batch/cronjobs' };
   const body = jsonToValue({ metadata: object.metadata, spec: { schedule: '0 * * * *' } });

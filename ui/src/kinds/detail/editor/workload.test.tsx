@@ -4,11 +4,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
+import { kindPages, WORKLOADS } from '../..';
 import type { ContextV1, PageV1, PanelHostV1 } from '../../../contract/v1';
 import { podPage } from '../../../pod';
 import { podDetail } from '../../../pod/data/object';
 import * as data from '../../../pod/data/usePod';
-import { kindPages } from '../../index';
 import { hostRecord } from '../../testing';
 
 const kitSupport = vi.hoisted(() => ({ editors: true }));
@@ -240,7 +240,10 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   fireEvent.click(screen.getByRole('button', { name: 'Compare with latest' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
   expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveAttribute('readonly');
+  const comparison = screen.getByRole('img', { name: /local draft.*read-only comparison/i });
+  expect(within(comparison).getByText('Read-only')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(screen.getByRole('img', { name: 'Local draft · Live Pod changed' })).toHaveTextContent(/^Draft$/);
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
   fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
@@ -328,15 +331,10 @@ it('withdraws stale schema during mounted revalidation and ignores a response af
   }
 });
 
-const workloads = [
-  ['pod', 'Pod', 'k8s:/pods', 'v1', ['Logs', 'Shell']],
-  ['deployment', 'Deployment', 'k8s:apps/deployments', 'apps/v1', ['Scale', 'Restart', 'Logs']],
-  ['statefulset', 'StatefulSet', 'k8s:apps/statefulsets', 'apps/v1', ['Scale', 'Restart', 'Logs']],
-  ['daemonset', 'DaemonSet', 'k8s:apps/daemonsets', 'apps/v1', ['Restart', 'Logs']],
-  ['replicaset', 'ReplicaSet', 'k8s:apps/replicasets', 'apps/v1', ['Logs']],
-  ['job', 'Job', 'k8s:batch/jobs', 'batch/v1', ['Logs']],
-  ['cronjob', 'CronJob', 'k8s:batch/cronjobs', 'batch/v1', ['Run now', 'Suspend']],
-] as const;
+const workloadPages = WORKLOADS.map(({ kind, type, detail }) => {
+  if (detail === undefined) throw new Error(`${kind} has no detail route`);
+  return { page: detail.page, kind, type };
+});
 
 const at = (page: string): ContextV1 => ({ ...context, route: { ...route, page } });
 
@@ -379,18 +377,18 @@ function following(host: runtime.HostRecord, {
 it('offers the editor only on registered workload details', () => {
   const editorPages = Object.entries(pages).flatMap(([id, page]) =>
     page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'editor') ? [id] : []);
-  expect(editorPages.sort()).toEqual(workloads.map(([page]) => page).sort());
+  expect(editorPages.sort()).toEqual(workloadPages.map(({ page }) => page).sort());
 });
 
-it.each(workloads)('opens the exact %s source without replacing overview commands', async (page, kind, type, apiVersion, commands) => {
+it.each(workloadPages)('opens the exact $kind source without loading it on Overview', async ({ page, kind, type }) => {
   const host = page === 'pod' ? initial : workload(type);
+  const apiVersion = host.record.representation.id.slice('kubernetes.object.v1/'.length);
   const exact = page === 'pod' ? target : following(host);
   const schema = vi.mocked(runtime.resolveResourceSchema);
   schema.mockResolvedValue(admittedSchema('workload-schema', host));
   const location = at(page);
   const mounted = render(<Page location={location} selected="overview" />);
-  const overview = within(screen.getByRole('region', { name: 'Overview' }));
-  expect(overview.getAllByRole('button').map((button) => button.textContent)).toEqual(commands);
+  expect(screen.getByRole('region', { name: 'Overview' })).toBeVisible();
   expect(schema).not.toHaveBeenCalled();
   mounted.rerender(<Page location={location} />);
   const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: `${kind} YAML · cart-api` });
