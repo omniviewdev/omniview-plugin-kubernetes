@@ -1,6 +1,8 @@
 import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
+import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
+
 export type CheckResult =
   | { readonly kind: 'valid' | 'unchanged' }
   | { readonly kind: 'invalid'; readonly message: string };
@@ -24,15 +26,6 @@ const INTEGRAL_DOUBLE_TAG: ScalarTag = {
   stringify: ({ value }) => (value as IntegralDouble).toString(),
 };
 const PRINT_OPTIONS = { lineWidth: 0, compat: 'yaml-1.1', customTags: [INTEGRAL_DOUBLE_TAG] };
-
-/** The legacy Go decoder also accepts uppercase bases and removes numeric separators. */
-function quoteGoNumber(text: string): Scalar<string> | undefined {
-  if (!/^[+.\d-]/.test(text) ||
-    !/^[+-]?(?:0(?:x[\da-f]+|o[0-7]+|b[01]+)|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$/i.test(text.replaceAll('_', ''))) return undefined;
-  const node = new Scalar(text);
-  node.type = Scalar.QUOTE_DOUBLE;
-  return node;
-}
 
 function nodeOf(value: Value): Node {
   switch (value.kind) {
@@ -116,13 +109,18 @@ function fromNode(node: unknown, depth = 0): Value {
 
 export function parseSource(text: string): Value {
   const lineCounter = new LineCounter();
-  const document = parseDocument(text, { version: '1.2', resolveKnownTags: false, intAsBigInt: true, lineCounter, prettyErrors: false });
+  const document = parseDocument(text, { ...SOURCE_YAML_OPTIONS, lineCounter });
   const issue = document.errors[0] ?? document.warnings[0];
   if (issue !== undefined) {
     const { line, col } = lineCounter.linePos(issue.pos[0]);
     throw new SyntaxError(`Invalid YAML at line ${String(line)}, column ${String(col)}.`);
   }
   if (document.directives?.yaml.version !== '1.2') throw new SyntaxError('Use YAML 1.2.');
+  const ambiguous = findAmbiguousScalar(document.contents);
+  if (ambiguous !== undefined) {
+    const { line, col } = lineCounter.linePos(ambiguous.range[0]);
+    throw new SyntaxError(`Ambiguous YAML scalar at line ${String(line)}, column ${String(col)}. Quote strings and use unambiguous numbers.`);
+  }
   return fromNode(document.contents);
 }
 

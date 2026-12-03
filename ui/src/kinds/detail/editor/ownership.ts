@@ -2,6 +2,7 @@ import type { Value } from '@omniviewdev/runtime/ui/v1';
 import { isAlias, isMap, isSeq, LineCounter, parseDocument, type ParsedNode, type YAMLMap, type YAMLSeq } from 'yaml';
 
 import { decodePathStep, OWNERSHIP_DEPTH_LIMIT, recordField, recordSelector, sameValue, yamlLookups, type PathStep, type YamlLookups } from './ownershipSelectors';
+import { findAmbiguousScalar, SOURCE_YAML_OPTIONS } from './sourceYaml';
 
 export type FieldManagerClaim = {
   readonly manager: string;
@@ -32,7 +33,6 @@ type IndexedField = {
   readonly baseline: Value;
   children?: Map<string, { readonly step: PathStep; readonly field: IndexedField }>;
   claims?: FieldManagerClaim[];
-  granular?: boolean;
 };
 const tree = Symbol();
 export type FieldOwnershipIndex = {
@@ -83,10 +83,8 @@ export function indexFieldOwnership(baseline: Value): FieldOwnershipIndex {
       empty = false;
       if (child.kind !== 'map' || depth === OWNERSHIP_DEPTH_LIMIT) { partial = true; continue; }
       if (key === '.') {
-        if (depth !== 0 && Object.keys(child.value).length === 0) {
-          field.granular = true;
-          addClaim(field, claim);
-        } else partial = true;
+        if (depth !== 0 && Object.keys(child.value).length === 0) addClaim(field, claim);
+        else partial = true;
         continue;
       }
       const indexed = field.children?.get(key);
@@ -145,7 +143,7 @@ function parseYaml(text: string, keepSourceTokens: boolean): SourceDocument | un
   const lines = new LineCounter();
   try {
     const { contents, errors, warnings, directives } = parseDocument(text, {
-      version: '1.2', resolveKnownTags: false, intAsBigInt: true, prettyErrors: false, lineCounter: lines, keepSourceTokens,
+      ...SOURCE_YAML_OPTIONS, lineCounter: lines, keepSourceTokens,
     });
     return errors.length === 0 && warnings.length === 0 && directives?.yaml.version === '1.2' && isMap(contents)
       ? { root: contents, lines, text, yaml: yamlLookups() } : undefined;
@@ -197,7 +195,7 @@ type Anchor = {
   readonly start: number;
   readonly end: number;
   readonly valueEnd: number;
-  readonly granular?: boolean;
+  readonly wholeValue?: boolean;
 };
 
 function sequenceDash(parent: YAMLSeq.Parsed<ParsedNode>, index: number): number | undefined {
@@ -205,12 +203,12 @@ function sequenceDash(parent: YAMLSeq.Parsed<ParsedNode>, index: number): number
   return token?.type === 'block-seq' ? token.items[index]?.start.find((part) => part.type === 'seq-item-ind')?.offset : undefined;
 }
 
-function sequenceAnchor(parent: YAMLSeq.Parsed<ParsedNode>, index: number, node: ParsedNode, granular: boolean): Anchor {
+function sequenceAnchor(parent: YAMLSeq.Parsed<ParsedNode>, index: number, node: ParsedNode, wholeValue: boolean): Anchor {
   const dash = sequenceDash(parent, index);
   const [valueStart, valueEnd] = node.range;
   const start = dash ?? valueStart;
   const end = dash !== undefined || isMap(node) || isSeq(node) ? start + 1 : valueEnd;
-  return { start, end, valueEnd, granular };
+  return { start, end, valueEnd, wholeValue };
 }
 
 function anchorRange(lines: LineCounter, { start, end }: Anchor): FieldOwnershipMark['range'] | undefined {
@@ -233,7 +231,7 @@ type Candidate = {
   readonly claims: FieldManagerClaim[];
   readonly changed: boolean;
   readonly ownLine: boolean;
-  granular?: YAMLMap.Parsed | YAMLSeq.Parsed<ParsedNode>;
+  inlineContainer?: YAMLMap.Parsed | YAMLSeq.Parsed<ParsedNode>;
   ambiguous?: boolean;
 };
 
@@ -249,7 +247,7 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
   const fold = foldRange(doc);
   const root = index[tree];
   if (root.children === undefined) return { marks: [], partial: index.partial, fold };
-  if (!sameIdentity(root.baseline, doc)) return { marks: [], partial: true, fold };
+  if (!sameIdentity(root.baseline, doc) || findAmbiguousScalar(doc.root) !== undefined) return { marks: [], partial: true, fold };
 
   const candidates = new Map<number, Candidate>();
   const { pair, select } = doc.yaml;
@@ -258,12 +256,13 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
   function visit(field: IndexedField, node: YamlValue, anchor?: Anchor): void {
     if (isAlias(node)) { partial = true; return; }
     if (field.claims !== undefined && anchor !== undefined) {
-      const granular = (anchor.granular ?? field.granular) && (isMap(node) || isSeq(node)) ? node : undefined;
+      // A FieldsV1 leaf can record presence alone. Only v: proves the whole selected value.
+      const inlineContainer = !anchor.wholeValue && (isMap(node) || isSeq(node)) ? node : undefined;
       const prior = candidates.get(anchor.start);
       if (prior !== undefined) {
         if (prior.baseline !== field.baseline) prior.ambiguous = true;
         else {
-          prior.granular ??= granular;
+          prior.inlineContainer ??= inlineContainer;
           for (const claim of field.claims) if (!prior.claims.includes(claim)) prior.claims.push(claim);
         }
       } else {
@@ -271,7 +270,7 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
         if (range === undefined) partial = true;
         else candidates.set(anchor.start, {
           baseline: field.baseline, range, claims: [...field.claims], changed: !sameValue(field.baseline, node),
-          ownLine: hasOwnLine(doc, anchor, range.startLineNumber), granular,
+          ownLine: hasOwnLine(doc, anchor, range.startLineNumber), inlineContainer,
         });
       }
     }
@@ -294,13 +293,13 @@ export function mapFieldOwnership(text: string, index: FieldOwnershipIndex): Fie
         } else slot = select(node.items, step);
         const item = node.items[slot];
         if (item === undefined || item === null) { partial = true; continue; }
-        visit(child, item, child.claims === undefined ? undefined : sequenceAnchor(node, slot, item, step.kind !== 'value'));
+        visit(child, item, child.claims === undefined ? undefined : sequenceAnchor(node, slot, item, step.kind === 'value'));
       }
     }
   }
 
   function hasInlineProof(candidate: Candidate): boolean {
-    const node = candidate.granular;
+    const node = candidate.inlineContainer;
     if (node === undefined) return true;
     const lineEnd = doc.lines.lineStarts[candidate.range.startLineNumber] ?? text.length;
     if (node.range[0] >= lineEnd) return true;

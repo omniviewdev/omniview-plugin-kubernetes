@@ -337,7 +337,9 @@ it('keeps isolated flow fields without attributing an inline sibling to a claime
 `;
   const mapped = mapFieldOwnership(text, indexFieldOwnership(baseline));
   expect(mapped.partial).toBe(true);
-  expect(cells(text, mapped).map(({ anchor }) => anchor)).toEqual(['ports', 'isolated']);
+  expect(cells(text, mapped).map(({ anchor }) => anchor)).toEqual(['isolated']);
+  const blockPorts = text.replace('ports: [80, 81]', 'ports:\n    - 80\n    - 81');
+  expect(cells(blockPorts, mapFieldOwnership(blockPorts, indexFieldOwnership(baseline))).map(({ anchor }) => anchor)).toEqual(['ports', 'isolated']);
 });
 
 it.each(['different', 'unrecorded', 'same'])('uses one inline map rail only when every child has the same evidence (%s)', (environment) => {
@@ -362,6 +364,33 @@ it.each(['different', 'unrecorded', 'same'])('uses one inline map rail only when
     ['labels', 'operator'], ['app', 'operator'],
     ...(environment === 'unrecorded' ? [] : [['env', environment === 'same' ? 'operator' : 'deployer']]),
   ]);
+});
+
+it('does not infer that a container leaf owns a new inline child', () => {
+  const baseline = jsonToValue({
+    apiVersion, kind, metadata: { ...metadata, labels: { app: 'api' }, managedFields: [
+      entry('operator', { 'f:metadata': { 'f:labels': {} } }),
+      entry('deployer', { 'f:metadata': { 'f:labels': { 'f:app': {} } } }),
+    ] },
+  });
+  const index = indexFieldOwnership(baseline);
+  const inline = `${header}  labels: {new: local}\n`;
+  expect(mapFieldOwnership(inline, index)).toMatchObject({ marks: [], partial: true });
+  const block = `${header}  labels:\n    new: local\n`;
+  expect(cells(block, mapFieldOwnership(block, index)).map(({ anchor, changed }) => [anchor, changed])).toEqual([['labels', true]]);
+});
+
+it('does not re-anchor string-keyed ownership onto a plain value Kubernetes reads as a boolean', () => {
+  const baseline = jsonToValue({
+    apiVersion, kind, metadata: { ...metadata, managedFields: [
+      entry('operator', { 'f:spec': { 'f:env': { 'k:{"name":"yes"}': { 'f:value': {} } } } }),
+    ] },
+    spec: { env: [{ name: 'yes', value: 'saved' }] },
+  });
+  const index = indexFieldOwnership(baseline);
+  const quoted = `${header}spec:\n  env:\n    - name: "yes"\n      value: saved\n`;
+  expect(cells(quoted, mapFieldOwnership(quoted, index)).map(({ anchor }) => anchor)).toEqual(['value']);
+  expect(mapFieldOwnership(quoted.replace('"yes"', 'yes'), index)).toMatchObject({ marks: [], partial: true });
 });
 
 it('suppresses conflicting rails when an item claim and its first field share one line', () => {
