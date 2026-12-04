@@ -131,6 +131,11 @@ func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.G
 	if err != nil {
 		return resourcev2.SourcePage{}, err
 	}
+	podPhase := representation.ID == nativePodPhaseRepresentationID
+	if podPhase && (gvr != nativePodPhaseGVR || !namespaced || len(selection.namespaces) != 1 ||
+		selection.namespaces[0] == metav1.NamespaceAll || selection.names != nil || selector != "") {
+		return resourcev2.SourcePage{}, nativePodPhaseSnapshotOnly()
+	}
 	slots := selection.slots()
 	crud.span.SetAttributes(attribute.Int("namespaces", len(selection.namespaces)), attribute.Int("names", len(selection.names)))
 	binding, err := nativeCursorBinding(request, gvr, namespaced, selection, selector)
@@ -140,6 +145,9 @@ func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.G
 	cursor, err := decodeNativeCursor(request.Cursor, binding, len(slots))
 	if err != nil {
 		return resourcev2.SourcePage{}, err
+	}
+	if podPhase && request.Cursor != nil && (cursor.Continue == "" || cursor.SnapshotRevision == "") {
+		return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The Pod snapshot continuation has no pinned revision")
 	}
 	revision, pinned := resourcev2.CatalogRevisionForRouteFromContext(ctx, request.Target.Provider, request.Target.Route)
 	generation := ""
@@ -226,14 +234,20 @@ acquire:
 			return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The API server did not advance the native source continuation")
 		}
 		candidate := page
+		next := cursor
 		if len(slots) == 1 {
 			observed := nativeOptionalToken(list.GetResourceVersion())
-			if candidate.SourceRevision != nil && observed != nil && *candidate.SourceRevision != *observed {
+			if podPhase {
+				if observed == nil || (cursor.SnapshotRevision != "" && cursor.SnapshotRevision != *observed) {
+					return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The Pod snapshot revision is missing or changed")
+				}
+				candidate.Consistency = resourcev2.ConsistencyPointInTime
+				next.SnapshotRevision = *observed
+			} else if candidate.SourceRevision != nil && observed != nil && *candidate.SourceRevision != *observed {
 				return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source snapshot revision changed")
 			}
 			candidate.SourceRevision = observed
 		}
-		next := cursor
 		if continuation != "" {
 			next.Continue = continuation
 		} else {
@@ -490,28 +504,39 @@ func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionReso
 	if namespaced {
 		address.Scope = []resourcev2.ScopeEntry{{Dimension: "namespace", Value: actualNamespace}}
 	}
-	// Copy only the maps changed by projection, never the resource body.
-	bodyObject := resourcers.ProjectObject(gvr, object.Object)
-	if strings.HasPrefix(representation.ID, nativeModelRepresentationVersion+"/") {
-		if metadata, ok := bodyObject["metadata"].(map[string]any); ok {
-			if _, present := metadata["managedFields"]; present {
-				bodyObject = maps.Clone(bodyObject)
-				projectedMetadata := maps.Clone(metadata)
-				delete(projectedMetadata, "managedFields")
-				bodyObject["metadata"] = projectedMetadata
+	incarnation := nativeOptionalToken(string(object.GetUID()))
+	sourceRevision := nativeOptionalToken(object.GetResourceVersion())
+	var body resourcev2.Value
+	var err error
+	if representation.ID == nativePodPhaseRepresentationID {
+		if incarnation == nil || sourceRevision == nil {
+			return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "The API server returned a Pod without its UID or revision")
+		}
+		body, err = nativePodPhaseBody(object.Object)
+	} else {
+		// Copy only the maps changed by projection, never the resource body.
+		bodyObject := resourcers.ProjectObject(gvr, object.Object)
+		if strings.HasPrefix(representation.ID, nativeModelRepresentationVersion+"/") {
+			if metadata, ok := bodyObject["metadata"].(map[string]any); ok {
+				if _, present := metadata["managedFields"]; present {
+					bodyObject = maps.Clone(bodyObject)
+					projectedMetadata := maps.Clone(metadata)
+					delete(projectedMetadata, "managedFields")
+					bodyObject["metadata"] = projectedMetadata
+				}
 			}
 		}
+		body, err = resourcev2.ValueFromNative(bodyObject)
 	}
-	body, err := resourcev2.ValueFromNative(bodyObject)
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
 	return resourcev2.Record{
-		Reference:      resourcev2.ResourceReference{Address: address, Incarnation: nativeOptionalToken(string(object.GetUID()))},
+		Reference:      resourcev2.ResourceReference{Address: address, Incarnation: incarnation},
 		Body:           body,
 		Representation: representation,
 		Coverage:       nativeRepresentationCoverage(gvr, representation),
-		SourceRevision: nativeOptionalToken(object.GetResourceVersion()),
+		SourceRevision: sourceRevision,
 	}, nil
 }
 
@@ -547,9 +572,10 @@ type nativeReadCursor struct {
 	Version int    `json:"version"`
 	Binding string `json:"binding"`
 	// Slot is the index of the List the read resumes at: one per namespace, and in it one per selected name.
-	Slot       int    `json:"slot"`
-	Continue   string `json:"continue"`
-	Generation string `json:"generation,omitempty"`
+	Slot             int    `json:"slot"`
+	Continue         string `json:"continue"`
+	Generation       string `json:"generation,omitempty"`
+	SnapshotRevision string `json:"snapshotRevision,omitempty"`
 }
 
 func nativeCursorBinding(request resourcev2.EnumerateRequest, gvr schema.GroupVersionResource, namespaced bool, selection nativeSelection, selector string) (string, error) {
