@@ -50,6 +50,8 @@ func (p *kubernetesProvider) ResolveSchema(ctx context.Context, request resource
 		}
 		if request.Target.Auxiliary != nil {
 			binding, err = p.helmAncillary.ResolveSchema(ctx, client, request)
+		} else if native && *request.Target.Representation == nativePodPhaseRepresentation {
+			binding = nativePodPhaseSchema()
 		} else if native {
 			binding, err = p.resolveNativeSchema(ctx, request, served, state)
 		} else {
@@ -106,6 +108,9 @@ func admitNativeSchemaTarget(snapshot *nativeCatalogSnapshot, request resourcev2
 			native, exists := snapshot.bindings[request.Type]
 			if !exists {
 				return nativeServedType{}, false, nil
+			}
+			if representation == nativePodPhaseRepresentation && nativePodPhaseServed(native.GVR, native.API) {
+				return nativeServedType{GVR: native.GVR, API: native.API}, true, nil
 			}
 			for _, served := range nativeServedVersions(native) {
 				gv := served.GVR.GroupVersion().String()

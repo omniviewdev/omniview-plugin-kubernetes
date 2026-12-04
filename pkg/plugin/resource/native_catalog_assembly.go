@@ -16,7 +16,12 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
 	for token, binding := range bindings {
 		versions := nativeServedVersions(binding)
-		binding.Descriptor.Representations = make([]resourcev2.Representation, 0, 2*len(versions))
+		podPhase := nativePodPhaseServed(binding.GVR, binding.API)
+		representations := 2 * len(versions)
+		if podPhase {
+			representations++
+		}
+		binding.Descriptor.Representations = make([]resourcev2.Representation, 0, representations)
 		for _, served := range versions {
 			gv := served.GVR.GroupVersion().String()
 			representation := resourcev2.Representation{
@@ -27,6 +32,9 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			model.ID = nativeModelRepresentationVersion + "/" + gv
 			model.Revision = nativeModelRepresentationVersion + "/" + gv
 			binding.Descriptor.Representations = append(binding.Descriptor.Representations, representation, model)
+		}
+		if podPhase {
+			binding.Descriptor.Representations = append(binding.Descriptor.Representations, nativePodPhaseRepresentation)
 		}
 		if actions, ok := p.helpers[token].(nativeActionHelper); ok {
 			descriptors, err := actions.GetActions(ctx, client)
