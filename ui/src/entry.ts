@@ -1,7 +1,10 @@
 import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
 
 import type { ContributionV1 } from './contract/v1';
-import { kindPages, sidebarNodes } from './kinds';
+import { discoveryCatalogPage, discoveryInstancesPage } from './discovery/browse';
+import { DISCOVERED_INSTANCES, DISCOVERED_RESOURCE, DISCOVERED_RESOURCES } from './discovery/catalog';
+import { discoveryResourcePage } from './discovery/detail';
+import { kindPages } from './kinds';
 import { LANDING_PAGE } from './landing/entry';
 import { recorded, recordedEach } from './landing/organization/recent';
 import { landingPages } from './landing/pages';
@@ -12,7 +15,7 @@ import { podPage } from './pod';
 import { usePodTerminalMenu } from './pod/terminal/menu';
 import { NAMESPACE_SCOPE } from './sidebar/scope';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
-import { useSidebarNodes } from './sidebar/useSidebarNodes';
+import { resourceNodes, useSidebarNodes } from './sidebar/useSidebarNodes';
 
 // The bundle's one export: what this plugin contributes to the new shell (contribution contract, version 1). The host loads `assets/entry.js`, reads this
 // value and builds the frame from it; the plugin never imports the shell. The plugin is opened at its LANDING (`landing/`): the plugin's home page, and the page of all its connections one link from it, which the
@@ -34,11 +37,19 @@ export const contributionV1 = {
     title: 'Resources',
     outlet: sidebarTools.id,
     pluginScope: { title: 'Connections', label: 'Kubernetes connections' },
-    nodes: sidebarNodes(),
+    nodes: resourceNodes(),
     useNodes: useSidebarNodes,
     useOutletContext: useSidebarFacts,
   },
-  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...landingPages },
+  pages: {
+    [OVERVIEW_PAGE]: recorded(overviewPage),
+    ...recordedEach(kindPages()),
+    pod: recorded(podPage),
+    [DISCOVERED_RESOURCES]: recorded(discoveryCatalogPage),
+    [DISCOVERED_INSTANCES]: discoveryInstancesPage,
+    [DISCOVERED_RESOURCE]: recorded(discoveryResourcePage),
+    ...landingPages,
+  },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
   panel: {

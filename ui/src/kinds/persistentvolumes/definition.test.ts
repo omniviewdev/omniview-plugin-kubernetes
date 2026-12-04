@@ -95,9 +95,8 @@ describe('the definition', () => {
     );
   });
 
-  it('keeps no name tail and has no detail page', () => {
+  it('keeps no name tail and sorts by name first', () => {
     expect(persistentVolumeDefinition.list.identity.tail(bound)).toBe(0);
-    expect(persistentVolumeDefinition.detail).toBeUndefined();
     expect(persistentVolumeDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
   });
 });

@@ -85,7 +85,7 @@ describe('a Deployment that states every optional row of the Details card (detai
     expect(wide).toEqual(['Change cause', 'Selector']);
   });
 
-  it('says what the Service account is as plain text: the plugin has no page of that kind, so there is no link to nowhere', () => {
+  it('links the Service account by namespace and name', () => {
     const fact = deploymentOverview(record(object)).details.find((candidate) => candidate.label === 'Service account');
     expect(fact?.value).toMatchObject({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
   });

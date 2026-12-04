@@ -57,7 +57,10 @@ export type UseKindObjectOptions = {
 /** A record is the object when its address says so: the host's identity of the object, not a field of its body. The view holds that one record; the check keeps the page from showing another object should a view ever hold more. */
 function isTheObject({ record }: HostRecord, inNamespace: boolean, namespace: string | undefined, name: string): boolean {
   const { address } = record.reference;
-  return address.id === name && (!inNamespace || address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace));
+  const [scope] = address.scope;
+  return address.id === name && (inNamespace
+    ? address.scope.length === 1 && scope?.dimension === 'namespace' && scope.value === namespace
+    : address.scope.length === 0);
 }
 
 /**
@@ -71,6 +74,11 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
   const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
   const served = resourceTypes.data?.find((type) => type.type === kind.type);
+  // Never ask the editor to resolve a Secret's default/raw representation.
+  const secret = kind.type === 'k8s:/secrets';
+  const declaredModel = served?.modelRepresentation;
+  const model = secret && declaredModel?.startsWith('kubernetes.model.v1/') ? declaredModel : undefined;
+  const supported = served !== undefined && (!secret || model !== undefined);
   const scope = useMemo<QueryScope>(
     () => [...(inNamespace ? [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }] : []), { dimension: 'name', match: 'oneOf' as const, values: [name] }],
     [inNamespace, namespace, name],
@@ -80,10 +88,11 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     route,
     type: kind.type,
     scope,
-    enabled: served !== undefined && reading,
+    ...(model === undefined ? {} : { representation: model }),
+    enabled: supported && reading,
   });
   const request =
-    !reading || !served || target.data === undefined
+    !reading || !supported || target.data === undefined || (secret && target.data.target.representation !== model)
       ? undefined
       : {
           targetId: target.data.targetId,
@@ -108,7 +117,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const { state, failure } = readKindState({
     phase: readiness.phase,
     message: readiness.message,
-    catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
+    catalog: { loaded: resourceTypes.data !== undefined, offersType: supported, error: resourceTypes.error },
     target: { error: target.error },
     read: { error: collection.resources.error, source: collection.source },
     rows: record === undefined ? 0 : 1,
@@ -144,7 +153,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const publication = snapshot === everything ? snapshot?.view : undefined;
   const observed =
     record !== undefined &&
-    reading &&
+    request !== undefined &&
     state.kind === 'loaded' &&
     failure === undefined &&
     !refreshing &&

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { ShellTreeNode } from './contract/shell';
 import type { PanelSessionV1, SidebarNodeV1 } from './contract/v1';
 import * as entry from './entry';
+import { KINDS } from './kinds';
+import { rowTarget } from './kinds/definition';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
 
@@ -22,8 +24,14 @@ const LISTS = [
   'serviceaccounts', 'roles', 'clusterroles', 'rolebindings', 'clusterrolebindings',
 ];
 
-/** The pages of one object that the generic detail page draws, in the order of the sidebar: the first batch of kinds (K2c-1). */
-const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'service'];
+/** Each registered kind except the Pod uses a shared detail contribution. */
+const DETAILS = [
+  'node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob',
+  'configmap', 'secret', 'resourcequota', 'limitrange', 'horizontalpodautoscaler', 'poddisruptionbudget',
+  'service', 'endpoints-detail', 'endpointslice', 'ingress', 'ingressclass', 'networkpolicy',
+  'persistentvolume', 'persistentvolumeclaim', 'storageclass',
+  'serviceaccount', 'role', 'clusterrole', 'rolebinding', 'clusterrolebinding',
+];
 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
@@ -59,7 +67,7 @@ describe('the contribution', () => {
 
   it('opens the Overview page, and every entry of its sidebar opens a page of the contribution: the Overview first, then the kinds', () => {
     expect(contributionV1.home).toBe('overview');
-    expect(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id)).toEqual(['overview', ...LISTS]);
+    expect(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id)).toEqual(['overview', ...LISTS, 'discovered-resources']);
     for (const leaf of leaves(contributionV1.sidebar.nodes)) {
       expect(contributionV1.pages).toHaveProperty(leaf.id);
     }
@@ -75,6 +83,7 @@ describe('the contribution', () => {
       ['network', 'Network', 'group'],
       ['storage', 'Storage', 'group'],
       ['access', 'Access control', 'group'],
+      ['discovered-resources', 'Discovered resources', 'entry'],
     ]);
   });
 
@@ -121,10 +130,9 @@ describe('the contribution', () => {
       ['rolebindings', 'RoleBindings', 'box'],
       ['clusterrolebindings', 'ClusterRoleBindings', 'box'],
     ]);
-    // The slot is declared on every entry of a kind from the first frame, so that a count that arrives moves no label; a host that predates the slot refuses a `null` count by name, so the bundle is never drawn wrong there. A group has no count.
-    // The Overview is a page of the connection and not a kind: it has no count to arrive, so it declares no slot.
+    // Every registered kind reserves a count slot. The Overview and resource catalog have no count.
     for (const leaf of leaves(contributionV1.sidebar.nodes)) {
-      if (leaf.id === 'overview') {
+      if (leaf.id === 'overview' || leaf.id === 'discovered-resources') {
         expect(leaf).not.toHaveProperty('count');
       } else {
         expect(leaf.count, leaf.id).toBeNull();
@@ -138,12 +146,12 @@ describe('the contribution', () => {
   });
 
   it('has the Overview page, the list page of each kind, the page of one Pod and the page of one object of each kind that has one: none of the last has a sidebar entry, because it needs an object, so the list\'s links reach it', () => {
-    expect(Object.keys(contributionV1.pages)).toEqual(['overview', ...LISTS, ...DETAILS, 'pod', 'landing', 'connections', 'connection-settings']);
+    expect(Object.keys(contributionV1.pages)).toEqual(['overview', ...LISTS, ...DETAILS, 'pod', 'discovered-resources', 'discovered-instances', 'discovered-resource', 'landing', 'connections', 'connection-settings']);
     expect(contributionV1.pages.overview.kind).toBe('overview');
     for (const id of LISTS) {
       expect(contributionV1.pages[id as keyof typeof contributionV1.pages].kind, id).toBe('filter-list');
     }
-    for (const id of [...DETAILS, 'pod']) {
+    for (const id of [...DETAILS, 'pod', 'discovered-resource']) {
       expect(contributionV1.pages[id as keyof typeof contributionV1.pages].kind, id).toBe('detail');
       expect(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id)).not.toContain(id);
     }
@@ -172,7 +180,7 @@ describe('the contribution', () => {
   it('gives each page that has an entry the words of its entry: the heading of a list is the plural the sidebar entry says, and the Overview\'s title is its entry\'s label', () => {
     const words = leaves(contributionV1.sidebar.nodes).map((leaf) => {
       const page = contributionV1.pages[leaf.id as keyof typeof contributionV1.pages];
-      return [leaf.label, page.kind === 'detail' ? undefined : page.definition.title];
+      return [leaf.label, page.kind === 'detail' ? undefined : page.kind === 'custom' ? page.title : page.definition.title];
     });
     expect(words.every(([label, title]) => label === title)).toBe(true);
   });
@@ -180,7 +188,7 @@ describe('the contribution', () => {
   // What the host's admission refuses a detail page for (`admit.ts` in omniviewdev/omniview): it is never `home`, and the list it names is a list page of the contribution.
   it('has detail pages the host admits: none is the home page, and the list each is read from is one of the contribution\'s list pages', () => {
     expect(DETAILS.every((id) => id !== contributionV1.home)).toBe(true);
-    for (const id of [...DETAILS, 'pod']) {
+    for (const id of [...DETAILS, 'pod', 'discovered-resource']) {
       const page = contributionV1.pages[id as keyof typeof contributionV1.pages];
       if (page.kind !== 'detail') {
         throw new Error(`${id} is not a detail page`);
@@ -188,7 +196,8 @@ describe('the contribution', () => {
 
       const list = page.definition.list;
       expect(list, id).toBeDefined();
-      expect(contributionV1.pages[(list?.page ?? '') as keyof typeof contributionV1.pages]?.kind, id).toBe('filter-list');
+      const parent = contributionV1.pages[(list?.page ?? '') as keyof typeof contributionV1.pages];
+      expect(parent?.kind, id).toBe(id === 'discovered-resource' ? 'list' : 'filter-list');
       expect(page.definition.tabs.length, id).toBeGreaterThan(0);
       expect(page.definition.identity.name, id).toBe('name');
     }
@@ -222,23 +231,19 @@ describe('the contribution', () => {
     expect(pod.definition.kind).toBe('Pod');
   });
 
-  it('says each generic page by its kind: the Kind, the list it is read from, and the parameters that name an object (a kind that lives in no namespace is named by its name alone)', () => {
-    const pageOf = (id: string) => {
-      const page = contributionV1.pages[id as keyof typeof contributionV1.pages];
-      return page.kind === 'detail' ? page.definition : undefined;
-    };
-    expect(DETAILS.map((id) => [id, pageOf(id)?.kind, pageOf(id)?.list?.page, pageOf(id)?.identity.facets])).toEqual([
-      ['node', 'Node', 'nodes', undefined],
-      ['namespace', 'Namespace', 'namespaces', undefined],
-      ['deployment', 'Deployment', 'deployments', ['namespace']],
-      ['statefulset', 'StatefulSet', 'statefulsets', ['namespace']],
-      ['daemonset', 'DaemonSet', 'daemonsets', ['namespace']],
-      ['replicaset', 'ReplicaSet', 'replicasets', ['namespace']],
-      ['job', 'Job', 'jobs', ['namespace']],
-      ['cronjob', 'CronJob', 'cronjobs', ['namespace']],
-      ['configmap', 'ConfigMap', 'configmaps', ['namespace']],
-      ['service', 'Service', 'services', ['namespace']],
-    ]);
+  it('links each registered kind to the detail page for its own scope', () => {
+    for (const kind of KINDS) {
+      const target = rowTarget(kind, { name: 'example', namespace: 'team' });
+      expect(target?.params, kind.kind).toEqual({ name: 'example', ...(kind.namespaced ? { namespace: 'team' } : {}) });
+      const page = contributionV1.pages[target?.page as keyof typeof contributionV1.pages];
+      expect(page, kind.kind).toMatchObject({
+        kind: 'detail',
+        definition: { kind: kind.kind, list: { page: kind.page }, identity: { name: 'name' } },
+      });
+      if (page?.kind === 'detail') {
+        expect(page.definition.identity.facets, kind.kind).toEqual(kind.namespaced ? ['namespace'] : undefined);
+      }
+    }
   });
 
   it('has a static skeleton that draws before any data is read, and the hook that fills its counts in once a connection is known; on the pages read in no connection the sidebar has the words of its own (the navigator is another list than the resources of a connection)', () => {

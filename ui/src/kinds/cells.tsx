@@ -25,7 +25,7 @@ import { spanSince } from './fields';
 // field says; this file decides how it is drawn, for every kind alike. It imports the kit and the definition's types only.
 
 /**
- * The Name column: a tile and a single-line name. The name links to the object's page when its identity is complete and the kind has a detail page.
+ * The Name column: a tile and a single-line name. The name links to the object's page when its identity is complete.
  * A generated name keeps its distinguishing end when cut; the kit part reads and copies the full name once.
  */
 export function IdentityCell<TRow extends KindRow>({
@@ -42,7 +42,7 @@ export function IdentityCell<TRow extends KindRow>({
       {row.name}
     </MiddleEllipsis>
   );
-  const target = rowTarget(kind.detail, row);
+  const target = rowTarget(kind, row);
   return (
     <div className={styles.identity}>
       <KindTile icon={kind.tile.icon} tone={kind.tile.tone} />

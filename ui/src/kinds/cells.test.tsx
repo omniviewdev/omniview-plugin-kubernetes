@@ -13,6 +13,7 @@ import { contributionV1 } from '../entry';
 import { FieldCell, IdentityCell as KindIdentityCell } from './cells';
 import { configMapDefinition } from './configmaps/definition';
 import type { ConfigMapRow } from './configmaps/row';
+import { detailOf } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { DeploymentRow } from './deployments/row';
 import type { ObjectRef } from './detail/overview';
@@ -303,100 +304,33 @@ describe('AgeCell: one unit, floored, with the instant and the span in the tip',
   });
 });
 
-// The cells every kind shares, read with kinds that are not Pods: what the generic cell does for a kind with no page of one object, a state with a tip, and a span that is still running.
-describe("IdentityCell for a kind that has no page of one object: the name is plain text, under the kind's own test ids", () => {
-  const withoutPage = KINDS.filter((kind) => kind.detail === undefined);
-
-  // The row of any kind, to the extent the cell reads one: its identity.
-  const rowOf = (kind: (typeof KINDS)[number]) =>
-    ({
-      key: 'k1',
-      name: 'cart-api',
-      namespace: kind.namespaced ? 'checkout' : '',
-      nameTail: 0,
-      createdAt: NOW,
-    }) as never;
-
-  it('is every kind that has no `detail` in its definition: a link there would lead nowhere', () => {
-    expect(withoutPage.length).toBeGreaterThan(0);
-    for (const kind of withoutPage) {
-      const { container, unmount } = render(
-        linked(<KindIdentityCell kind={kind} row={rowOf(kind)} />),
-      );
-      expect(screen.getByTestId(`${kind.kind.toLowerCase()}-name`), kind.kind).toHaveTextContent(
-        'cart-api',
-      );
-      expect(container.querySelector('a'), kind.kind).toBeNull();
-      expect(screen.queryByRole('link'), kind.kind).toBeNull();
-      unmount();
-    }
-  });
-
-  it('draws only the name as text and links nothing', () => {
-    render(
-      linked(
-        <KindIdentityCell
-          kind={roleBindingDefinition}
-          row={
-            {
-              key: 'k1',
-              name: 'admins',
-              namespace: 'checkout',
-              nameTail: 0,
-              createdAt: NOW,
-            } as never
-          }
-        />,
-      ),
-    );
-    expect(screen.getByTestId('rolebinding-name')).toHaveTextContent('admins');
-    expect(screen.queryByTestId('rolebinding-namespace')).toBeNull();
-    expect(screen.queryByRole('link')).toBeNull();
-  });
-
-  it("draws the kind's own tile: decorative, with the glyph the definition names", () => {
-    const { container } = render(
-      linked(
-        <KindIdentityCell
-          kind={roleBindingDefinition}
-          row={
-            {
-              key: 'k1',
-              name: 'admins',
-              namespace: 'checkout',
-              nameTail: 0,
-              createdAt: NOW,
-            } as never
-          }
-        />,
-      ),
-    );
-    expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
-    expect(container.querySelector('svg')?.getAttribute('data-ov-glyph')).toBe(
-      roleBindingDefinition.tile.icon,
-    );
-  });
+it("draws the kind's own tile: decorative, with the glyph the definition names", () => {
+  const { container } = render(
+    linked(
+      <KindIdentityCell
+        kind={roleBindingDefinition}
+        row={
+          {
+            key: 'k1',
+            name: 'admins',
+            namespace: 'checkout',
+            nameTail: 0,
+            createdAt: NOW,
+          } as never
+        }
+      />,
+    ),
+  );
+  expect(container.querySelector('[aria-hidden="true"]')).not.toBeNull();
+  expect(container.querySelector('svg')?.getAttribute('data-ov-glyph')).toBe(
+    roleBindingDefinition.tile.icon,
+  );
 });
 
 describe('IdentityCell for a kind that has a page of one object: the name is a link to it', () => {
-  const withPage = KINDS.filter((kind) => kind.detail !== undefined);
-
   it("is a real anchor to the page of the kind, named by exactly the parameters the page's definition names, from the list the page says it is read from", () => {
-    expect(withPage.map((kind) => kind.kind)).toEqual([
-      'Node',
-      'Namespace',
-      'Pod',
-      'Deployment',
-      'StatefulSet',
-      'DaemonSet',
-      'ReplicaSet',
-      'Job',
-      'CronJob',
-      'ConfigMap',
-      'Service',
-    ]);
-    for (const kind of withPage) {
-      const namespaced = kind.detail?.identity.length === 2;
+    for (const kind of KINDS) {
+      const namespaced = kind.namespaced;
       const row = {
         key: 'k1',
         name: 'cart-api',
@@ -409,7 +343,7 @@ describe('IdentityCell for a kind that has a page of one object: the name is a l
       const link = screen.getByRole('link', { name: 'cart-api' });
       expect(link, kind.kind).toHaveAttribute(
         'href',
-        `#/kubernetes/${kind.detail?.page}?${namespaced ? 'namespace=checkout&' : ''}name=cart-api`,
+        `#/kubernetes/${detailOf(kind).page}?${namespaced ? 'namespace=checkout&' : ''}name=cart-api`,
       );
       fireEvent.click(link);
       const [{ target } = { target: undefined }] = opened.splice(0);

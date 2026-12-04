@@ -78,9 +78,8 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('keeps no name tail and has no detail page', () => {
+  it('keeps no name tail', () => {
     expect(ingressClassDefinition.list.identity.tail(external)).toBe(0);
-    expect(ingressClassDefinition.detail).toBeUndefined();
   });
 });
 

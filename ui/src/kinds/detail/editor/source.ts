@@ -136,7 +136,8 @@ export type SourceKind = { readonly type: string; readonly kind: string };
 export type SourceIdentity = SourceKind & { readonly name: string; readonly namespace: string };
 
 const RAW = 'kubernetes.object.v1/';
-const API_VERSION = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
+// CRD versions are DNS labels; they need not follow the Kubernetes v1/v1beta1 convention.
+const API_VERSION = /^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
 
 function rawAPIVersion(record: ResourceRecord, { type }: SourceKind): string | undefined {
   const { address } = record.reference;
@@ -172,11 +173,14 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
   const body = fields(record.body);
   const metadata = fields(body?.metadata);
   const apiVersion = rawAPIVersion(record, identity);
+  const qualified = identity.namespace === ''
+    ? address.scope.length === 0 && metadata?.namespace === undefined
+    : address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
+      string(metadata?.namespace) === namespace.value;
   return body !== undefined && apiVersion !== undefined && agreesWithType(body, identity.kind, apiVersion) &&
     !!address.authority && !!identity.name && address.id === identity.name &&
-    !!identity.namespace && address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
-    !!incarnation && !!record.sourceRevision &&
-    string(metadata?.name) === address.id && string(metadata?.namespace) === namespace.value &&
+    qualified && !!incarnation && !!record.sourceRevision &&
+    string(metadata?.name) === address.id &&
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 

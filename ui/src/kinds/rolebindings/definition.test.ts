@@ -79,8 +79,7 @@ describe('the definition', () => {
     );
   });
 
-  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
-    expect(roleBindingDefinition.detail).toBeUndefined();
+  it('keeps no tail on a name that was not generated', () => {
     expect(roleBindingDefinition.list.identity.tail(binding({}))).toBe(0);
   });
 

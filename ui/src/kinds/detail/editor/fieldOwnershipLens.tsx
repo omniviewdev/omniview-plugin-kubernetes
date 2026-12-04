@@ -3,7 +3,7 @@ import type { Value } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { findManagedFieldsFold, hasFieldManagerEvidence, indexFieldOwnership, mapFieldOwnership, type FieldOwnershipIndex, type FieldOwnershipMapping, type ManagedFieldsFold } from './ownership';
-import styles from './WorkloadEditor.module.css';
+import styles from './ManifestEditor.module.css';
 
 const LABEL = 'Field managers';
 const OFF = 'off';
