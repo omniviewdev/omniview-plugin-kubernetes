@@ -131,6 +131,8 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly list: {
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;
+    /** An opt-in snapshot facet, populated by the host against the catalog representation, never by live row readers. */
+    readonly providerFacet?: { readonly field: string; readonly representation: string; readonly path: readonly string[] };
     readonly identity: {
       /** Trailing characters of the name a cell keeps whole when it cuts the name. */
       readonly tail: (row: TRow) => number;

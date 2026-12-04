@@ -123,6 +123,7 @@ export function kindFilterListSource<TRow extends KindRow>(view: KindReadView<TR
   return {
     state,
     filtering,
+    providerQuery: view.providerQuery,
     rows: readable ? view.rows : NO_ROWS,
     complete: readable && filtering.enumeration === 'exhausted',
     refreshing: readable && view.refreshing,
