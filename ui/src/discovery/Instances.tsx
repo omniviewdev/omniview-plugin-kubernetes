@@ -1,6 +1,6 @@
 import { DataView, Link, PageHeader, type DataTableColumn, type DataViewState } from '@omniviewdev/kit';
 import { useResolvedResourceTarget, useResources } from '@omniviewdev/runtime/ui/v1';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
 import { matchesAcquisition } from '../kinds/delete';
@@ -29,9 +29,15 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
   const namespaced = served !== undefined && isNamespaced(served);
   const constraint = useMemo(() => namespaced ? scopeConstraint(scope) : undefined, [namespaced, scope]);
-  const target = useResolvedResourceTarget({ pluginID: plugin, route: access, type: served?.type ?? '', representation: served?.modelRepresentation, scope: constraint, enabled: served !== undefined });
+  const type = served?.type ?? '';
+  const representation = served?.modelRepresentation;
+  const resolution = useMemo(() => ({
+    pluginID: plugin, route: access, type, representation, scope: constraint, enabled: representation !== undefined,
+  }), [plugin, access, type, representation, constraint]);
+  const target = useResolvedResourceTarget(resolution);
+  const { refetch: resolveAgain } = target;
   // Browsing admits only the model representation. Opening one object starts a separate, exact read.
-  const admission = served !== undefined && target.data?.target.representation === served.modelRepresentation ? target.data : undefined;
+  const admission = representation !== undefined && target.data?.target.representation === representation ? target.data : undefined;
   const request = admission === undefined ? undefined : { targetId: admission.targetId, request: { target: admission.target, pageSize: FIRST_SET } };
   const collection = useResources({ pluginID: plugin, request, collection: true, live: false });
   const snapshot = collection.resources.data;
@@ -39,17 +45,32 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
   const readable = admission !== undefined && collection.isAcquiredRequestCurrent && collection.isSynced &&
     publication?.readableGeneration !== undefined && publication.readableGeneration === publication.viewGeneration && collection.resources.error == null;
   const records = readable ? snapshot?.records : undefined;
-  const rows = useMemo(() => {
-    if (records === undefined || admission === undefined) return NO_ROWS;
+  const observed = useMemo(() => {
+    if (records === undefined || admission === undefined) return undefined;
+    if (records.length === 0) return NO_ROWS;
     const visible: Instance[] = [];
     for (const host of records) {
-      if (!matchesAcquisition(host, admission) || host.record.representation.id !== admission.target.representation) continue;
+      if (!matchesAcquisition(host, admission) || host.record.representation.id !== admission.target.representation) return undefined;
       const { id, scope } = host.record.reference.address;
       const namespace = scope.find(({ dimension }) => dimension === 'namespace')?.value;
       visible.push({ key: host.key, type: admission.target.type, name: id, namespace });
     }
     return visible.sort((a, b) => a.name.localeCompare(b.name) || (a.namespace ?? '').localeCompare(b.namespace ?? ''));
   }, [records, admission]);
+  const bindingChanged = records !== undefined && observed === undefined;
+  const recovery = useRef<typeof resolution | undefined>(undefined);
+  useEffect(() => {
+    // A fresh view can be rebound behind the old target ID. Resolve once for
+    // this request; a new target ID alone must not start another retry.
+    if (recovery.current !== resolution || observed !== undefined) recovery.current = undefined;
+    if (bindingChanged && recovery.current !== resolution) {
+      recovery.current = resolution;
+      void settled(resolveAgain);
+    }
+  }, [bindingChanged, observed, resolution, resolveAgain]);
+  const rows = observed ?? NO_ROWS;
+  const complete = observed !== undefined && publication?.coverage?.enumeration === 'exhausted';
+  const incomplete = observed !== undefined && !complete;
   const { state } = readKindState({
     phase,
     message: readiness.message,
@@ -57,17 +78,19 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
     target: { error: target.error },
     read: { error: collection.resources.error, source: collection.source },
     rows: rows.length,
-    complete: records !== undefined,
+    complete,
   });
   const refresh = () => {
     void settled(readiness.phase !== 'connected' ? readiness.retry : resourceTypes.error || served === undefined ? resourceTypes.refetch
-      : target.error ? target.refetch : collection.resources.refetch);
+      : bindingChanged || target.error ? resolveAgain : collection.resources.refetch);
   };
   const denied = namespaced ? `You do not have permission to list this resource in ${scopeText(scope)}.` : 'You do not have permission to list this resource in this cluster.';
   const message = discoveryErrorMessage(state, denied);
   const viewState: DataViewState = message !== undefined
     ? { kind: 'error', title: state.kind === 'denied' ? 'Access denied' : undefined, message, onRetry: state.kind === 'denied' || state.kind === 'unsupported' || state.kind === 'not-found' ? undefined : refresh }
-    : state.kind === 'empty' ? { kind: 'empty', title: 'No instances' } : { kind: state.kind === 'loaded' ? 'ready' : 'loading' };
+    : bindingChanged ? { kind: 'error', title: 'Inventory changed', message: 'The resource list has changed. Try loading it again.', onRetry: refresh }
+      : incomplete && rows.length === 0 ? { kind: 'error', title: 'Inventory incomplete', message: 'No instances could be verified.', onRetry: refresh }
+        : state.kind === 'empty' ? { kind: 'empty', title: 'No instances' } : { kind: state.kind === 'loaded' ? 'ready' : 'loading' };
   const title = served?.displayName ?? 'Resource instances';
   return <DataView
     label={title}
@@ -79,7 +102,10 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
     />}
     state={viewState}
     table={{ rows, getRowKey: rowKey, columns: namespaced ? namespaceColumns : clusterColumns, lines: 1 }}
-    hideFooter={records === undefined}
-    footer={{ shown: rows.length, total: { kind: 'exact', value: rows.length }, noun: 'instance', plural: 'instances' }}
+    hideFooter={observed === undefined}
+    footer={{
+      shown: rows.length, total: complete ? { kind: 'exact', value: rows.length } : { kind: 'unknown' },
+      noun: 'instance', plural: 'instances',
+    }}
   />;
 }

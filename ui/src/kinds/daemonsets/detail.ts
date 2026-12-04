@@ -80,7 +80,7 @@ export const daemonSetOverview = overviewModel((host): KindOverview => {
       nodeSelectorFact(spec.nodeSelector),
       textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
       textFact('misscheduled', 'Misscheduled', misscheduled === undefined || misscheduled <= 0 ? undefined : String(misscheduled)),
-      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { group: '', kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),

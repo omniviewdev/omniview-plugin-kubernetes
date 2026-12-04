@@ -877,8 +877,14 @@ it('opens the generic editor from a list-only ServiceAccount name', async () => 
 
 const secretModel = 'kubernetes.model.v1/v1';
 
-it('reads only the catalog model for a Secret, hides stale rows, and never offers a draft', async () => {
-  const host = nativeRecord('k8s:/secrets', { apiVersion: 'v1', kind: 'Secret', type: 'Opaque', data: { password: { size: 12 } } });
+it.each([
+  ['a live receipt', true],
+  ['a finished snapshot', false],
+] as const)('opens only the masked Secret model from %s, never from retained rows', async (_boundary, live) => {
+  const host = nativeRecord('k8s:/secrets', {
+    apiVersion: 'v1', kind: 'Secret', type: 'Opaque', data: { password: { size: 12 } },
+    metadata: { ...route.params, annotations: { 'example.io/api-key': 'protected-annotation-fixture', 'example.io/owner': 'platform' } },
+  });
   const projected: runtime.HostRecord = {
     ...host, record: {
       ...host.record, representation: { id: secretModel, revision: secretModel },
@@ -886,7 +892,7 @@ it('reads only the catalog model for a Secret, hides stale rows, and never offer
     },
   };
   const location = at('secret');
-  following(projected, { modelRepresentation: secretModel });
+  following(projected, { modelRepresentation: secretModel, live });
   const page = await mountEditor(<Page location={location} />);
   expect(vi.mocked(runtime.useResolvedResourceTarget)).toHaveBeenLastCalledWith(expect.objectContaining({
     type: 'k8s:/secrets', representation: secretModel, enabled: true,
@@ -900,6 +906,14 @@ it('reads only the catalog model for a Secret, hides stale rows, and never offer
   expect(screen.getByRole('status', { name: 'Secret editor feedback' })).toHaveTextContent('Secret values are not sent.');
   expect(screen.getByRole('button', { name: 'Check changes' })).toHaveAttribute('aria-disabled', 'true');
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(yaml.value).toContain('example.io/owner: platform');
+  expect(yaml.value).not.toContain('protected-annotation-fixture');
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  const modified = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Secret YAML diff · cart-api' });
+  expect(modified).toHaveAttribute('readonly');
+  expect(modified.value).toBe(yaml.value);
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('example.io/owner: platform');
+  expect(screen.getByLabelText('Original YAML')).not.toHaveTextContent('protected-annotation-fixture');
 
   following(projected, { modelRepresentation: secretModel, readable: false });
   page.rerender(<Page location={location} />);

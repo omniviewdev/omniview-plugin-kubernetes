@@ -88,7 +88,7 @@ export const jobOverview = overviewModel((host): KindOverview => {
       textFact('completions', 'Completions', row.completions === undefined ? undefined : completionsText(row.completions)),
       textFact('parallelism', 'Parallelism', spec.parallelism === undefined ? undefined : String(spec.parallelism)),
       textFact('backoff', 'Backoff limit', spec.backoffLimit === undefined ? undefined : String(spec.backoffLimit)),
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
+      refFact('owner', 'Owner', owner === undefined ? undefined : { group: owner.group, kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
       momentFact('started', 'Started', late ? startedAt : undefined),
       runningFact('duration', 'Duration', row.status?.word === 'Running' ? startedAt : undefined),
       textFact('deadline', 'Time limit', spec.activeDeadlineSeconds === undefined || spec.activeDeadlineSeconds <= 0 ? undefined : spanText(spec.activeDeadlineSeconds)),

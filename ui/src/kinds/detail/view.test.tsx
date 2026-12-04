@@ -1,13 +1,17 @@
-import { LinkProvider, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
+import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DetailKvSection, DetailTableSection, DetailTagsSection, DetailView } from '../../contract/v1';
+import { detailTarget } from '..';
+import { jobOverview } from '../jobs/detail';
+import { hostRecord } from '../testing';
 
+import { DetailValueView } from './cells';
 import { conditionRows } from './conditions';
 import { annotationModels, labelModels, MASK } from './metadata';
-import { facts, momentFact, refFact, runningFact, tagsFact, textFact, type KindOverview, type ObjectRef } from './overview';
+import { facts, momentFact, refFact, runningFact, tagsFact, textFact, type KindOverview } from './overview';
 import { detailView, type DetailViewInputs } from './view';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's summary and sections. The
@@ -23,8 +27,8 @@ const OVERVIEW: KindOverview = {
     textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%'),
     textFact('revision', 'Revision', '1'),
     tagsFact('selector', 'Selector', [{ key: 'app', value: 'cart-api' }], { wide: true }),
-    refFact('owner', 'Owner', { kind: 'CronJob', name: 'nightly', namespace: 'batch' }),
-    refFact('account', 'Service account', { kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }, { text: 'builder' }),
+    refFact('owner', 'Owner', { group: 'batch', kind: 'CronJob', name: 'nightly', namespace: 'batch' }),
+    refFact('account', 'Service account', { group: 'example.io', kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }, { text: 'builder' }),
     momentFact('last', 'Last schedule', NOW - 3 * 60_000),
     runningFact('duration', 'Duration', NOW - 372_000),
     textFact('ip', 'Cluster IP', '10.96.0.1', { mono: true }),
@@ -34,10 +38,7 @@ const OVERVIEW: KindOverview = {
   annotations: annotationModels({ 'deployment.kubernetes.io/revision': '1', 'kubectl.kubernetes.io/last-applied-configuration': 'SECRET-APPLIED-VALUE', 'example.io/api-token': 'SECRET-TOKEN' }),
 };
 
-/** The kinds the plugin has a page for: a CronJob has one, a ServiceAccount has not. */
-const resolve = ({ kind, name, namespace }: ObjectRef): LinkTarget | undefined => (kind === 'CronJob' ? { page: 'cronjob', params: { namespace: namespace ?? '', name } } : undefined);
-
-const inputs = (over: Partial<DetailViewInputs> = {}): DetailViewInputs => ({ kind: 'Deployment', namespace: 'checkout', age: '6d', commands: undefined, resolve, ...over });
+const inputs = (over: Partial<DetailViewInputs> = {}): DetailViewInputs => ({ kind: 'Deployment', namespace: 'checkout', age: '6d', commands: undefined, resolve: detailTarget, ...over });
 
 const handler: LinkHandler = {
   hrefOf: ({ page, params }) => `#/kubernetes/${page}?${new URLSearchParams(params).toString()}`,
@@ -185,10 +186,33 @@ describe('the value of a row of the Details card', () => {
     expect(link).toHaveAttribute('href', '#/kubernetes/cronjob?namespace=batch&name=nightly');
   });
 
-  it('is plain text for an object of a kind the plugin has no page for: no link goes nowhere', () => {
+  it('is plain text when only a different API group has a page for that kind', () => {
     render(linked(<span data-testid="value">{rowValue('account')}</span>));
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.getByTestId('value')).toHaveTextContent('builder');
+  });
+
+  it.each([
+    ['v1', true],
+    ['example.io/v1', false],
+    [undefined, false],
+    ['/v1', false],
+  ] as const)('resolves a Job owner using its declared apiVersion %s', (apiVersion, link) => {
+    const record = hostRecord({
+      metadata: {
+        name: 'job', namespace: 'batch',
+        ownerReferences: [{ ...(apiVersion === undefined ? {} : { apiVersion }), kind: 'Secret', name: 'same-name', controller: true }],
+      },
+    }, undefined, 'k8s:batch/jobs');
+    const owner = jobOverview(record).details.find(({ id }) => id === 'owner');
+    if (owner === undefined) throw new Error('Expected owner details');
+    render(linked(<DetailValueView value={owner.value} label={owner.label} resolve={detailTarget} />));
+    if (link) {
+      expect(screen.getByRole('link', { name: 'Secret same-name' })).toHaveAttribute('href', '#/kubernetes/secret?namespace=batch&name=same-name');
+    } else {
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(screen.getByText('Secret same-name')).toBeVisible();
+    }
   });
 
   it('is the time since an instant, with the instant in the tip, and the time since a start that has not ended', () => {

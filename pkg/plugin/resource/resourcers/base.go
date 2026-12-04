@@ -166,9 +166,9 @@ func classifyTransientWatchError(err error) (watchErrorClassification, bool) {
 	return watchErrorClassification{}, false
 }
 
-// watchRecord is the record of one object of a source. It is made from the object the kind's projection sends (ProjectObject), never from the object itself, and its coverage says what that leaves out.
+// watchRecord uses the same body and coverage projection as finite reads.
 func watchRecord(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, u *unstructured.Unstructured) (resource.Record, error) {
-	body, err := resource.ValueFromNative(ProjectObject(gvr, u.Object))
+	body, err := resource.ValueFromNative(ProjectObject(gvr, u.Object, representation.ID))
 	if err != nil {
 		return resource.Record{}, err
 	}
@@ -180,11 +180,7 @@ func watchRecord(gvr schema.GroupVersionResource, target resource.ReadTarget, re
 	if uid := string(u.GetUID()); uid != "" {
 		ref.Incarnation = &uid
 	}
-	coverage := resource.Coverage{Kind: "complete", Paths: []string{}}
-	if limited, reason := ProjectionLimits(gvr); len(limited) != 0 {
-		coverage = resource.Coverage{Kind: "partial", Paths: limited, Reason: reason}
-	}
-	record := resource.Record{Reference: ref, Body: body, Representation: representation, Coverage: coverage}
+	record := resource.Record{Reference: ref, Body: body, Representation: representation, Coverage: ProjectionCoverage(gvr, representation.ID)}
 	if revision := u.GetResourceVersion(); revision != "" {
 		record.SourceRevision = &revision
 	}

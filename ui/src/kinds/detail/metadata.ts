@@ -17,6 +17,8 @@ export const MASK = '••••••••';
  */
 const PROTECTED_ANNOTATION = /^kubectl\.kubernetes\.io\/last-applied-configuration$|secret|token|pass(?:word|wd)|credential|(?:api|private|access)[-_.]?key/i;
 
+export const isProtectedAnnotation = (key: string): boolean => PROTECTED_ANNOTATION.test(key);
+
 /** Annotations the cluster keeps for itself: bookkeeping of controllers, the last applied configuration. They sort last, so a short list shows everything and a long one reaches them behind "Show all". */
 const NOISY_ANNOTATION: readonly RegExp[] = [
   /^kubectl\.kubernetes\.io\/last-applied-configuration$/,
@@ -49,7 +51,7 @@ export function labelModels(labels: Readonly<Record<string, string>>): readonly 
 /** Annotations are shown with plain values; one that can hold a credential is protected, and its value is not in the data at all. */
 export function annotationModels(annotations: Readonly<Record<string, string>>): readonly TagModel[] {
   return sorted(
-    Object.entries(annotations).map(([key, value]): TagModel => (PROTECTED_ANNOTATION.test(key) ? { key, value: undefined, protected: true } : { key, value, protected: false })),
+    Object.entries(annotations).map(([key, value]): TagModel => (isProtectedAnnotation(key) ? { key, value: undefined, protected: true } : { key, value, protected: false })),
     NOISY_ANNOTATION,
   );
 }

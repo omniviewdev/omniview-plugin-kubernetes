@@ -81,7 +81,7 @@ describe('a DaemonSet that says every optional row of the Details card (detail/s
     const { details } = daemonSetOverview(record(object));
     expect(details.find((fact) => fact.label === 'Node selector')?.value.kind).toBe('tags');
     expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
-    expect(details.find((fact) => fact.label === 'Service account')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
+    expect(details.find((fact) => fact.label === 'Service account')?.value).toEqual({ kind: 'ref', ref: { group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
   });
 });
 

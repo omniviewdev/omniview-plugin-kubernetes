@@ -37,9 +37,11 @@ function useDiscoveredResource(context: ContextV1): DetailPageViewV1 {
   });
   const retryCatalog = () => settled(readiness.phase === 'connected' ? resourceTypes.refetch : readiness.retry);
   const words = { kind, plural: 'this resource type', name, namespace };
-  const state = served === undefined ? detailState({ ...object, ...catalog, retry: retryCatalog }, words)
-    : !valid ? { kind: 'not-found' as const, message: 'The resource address does not match its scope.' }
-      : detailState(object, words);
+  // If catalog access fails, the disabled object read cannot carry that denial.
+  const observed = served === undefined ? { ...object, ...catalog, retry: retryCatalog } : object;
+  const state = served !== undefined && !valid
+    ? { kind: 'not-found' as const, message: 'The resource address does not match its scope.' }
+    : detailState(observed, words);
   const source: DetailSource = {
     state,
     view: served !== undefined && state.kind === 'ready' ? { facts: [{ text: kind }, { text: discoveredAPIVersion(served) }], tabs: {} } : undefined,
@@ -48,7 +50,7 @@ function useDiscoveredResource(context: ContextV1): DetailPageViewV1 {
   };
   return {
     scope: [connectionFace(connection), ...(namespaced && namespace !== undefined ? [namespacesFace(namespace)] : [])],
-    ...useDetailEditor(source, object, { kind, type, name, namespace: namespace ?? '' }, context, connectionID,
+    ...useDetailEditor(source, observed, { kind, type, name, namespace: namespace ?? '' }, context, connectionID,
       served !== undefined && valid && route.page === DISCOVERED_RESOURCE && connectionID !== undefined),
   };
 }

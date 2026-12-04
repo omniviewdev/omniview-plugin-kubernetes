@@ -1,6 +1,8 @@
 import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
+import { isProtectedAnnotation, MASK } from '../metadata';
+
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
 
 export type CheckResult =
@@ -156,8 +158,30 @@ function agreesWithType(body: Fields, kind: string, apiVersion: string): boolean
     (!Object.hasOwn(body, 'apiVersion') || string(body.apiVersion) === apiVersion);
 }
 
+const ANNOTATION_MASK = { kind: 'string', value: MASK } as const;
+
+/** Mask credential annotations on projected Secrets before creating any editor model. */
+function maskSecretAnnotations(body: Value): Value {
+  if (body.kind !== 'map') return body;
+  const metadata = fields(body.value.metadata);
+  const annotations = fields(metadata?.annotations);
+  if (annotations === undefined) return body;
+
+  let masked: Record<string, Value> | undefined;
+  for (const key in annotations) {
+    if (!Object.hasOwn(annotations, key) || !isProtectedAnnotation(key)) continue;
+    (masked ??= { ...annotations })[key] = ANNOTATION_MASK;
+  }
+  return masked === undefined ? body : {
+    kind: 'map',
+    value: { ...body.value, metadata: { kind: 'map', value: { ...metadata, annotations: { kind: 'map', value: masked } } } },
+  };
+}
+
 /** Kubernetes LIST omits item TypeMeta. Restore it only from the exact, complete raw representation. */
 export function resourceSourceBody(record: ResourceRecord, source: SourceKind): Value {
+  const { provider, type } = record.reference.address;
+  if (provider === 'kubernetes' && type === 'k8s:/secrets') return maskSecretAnnotations(record.body);
   const body = fields(record.body);
   const apiVersion = rawAPIVersion(record, source);
   const { kind } = source;

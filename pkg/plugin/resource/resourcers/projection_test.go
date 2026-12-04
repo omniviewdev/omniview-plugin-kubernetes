@@ -16,6 +16,8 @@ import (
 
 var secretsResource = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 
+const rawRepresentation = "kubernetes.object.v1/v1"
+
 func encode(value []byte) string { return base64.StdEncoding.EncodeToString(value) }
 
 // secretOf is a Secret as the API server serves it: apiVersion, kind, metadata, type, immutable and data.
@@ -62,20 +64,20 @@ func TestAKindThatIsNotTheCoreSecretIsLeftAlone(t *testing.T) {
 			object := map[string]any{"kind": "Thing", "metadata": map[string]any{"name": "a", "annotations": map[string]any{"kubectl.kubernetes.io/last-applied-configuration": "{}"}}, "data": map[string]any{"key": "dmFsdWU="}, "stringData": map[string]any{"key": "value"}, "extra": "kept"}
 			before, err := json.Marshal(object)
 			require.NoError(t, err)
-			projected := ProjectObject(gvr, object)
+			projected := ProjectObject(gvr, object, rawRepresentation)
 			after, err := json.Marshal(projected)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(before), string(after), "the object is sent as the server holds it")
-			paths, reason := ProjectionLimits(gvr)
-			assert.Empty(t, paths)
-			assert.Empty(t, reason)
+			coverage := ProjectionCoverage(gvr, rawRepresentation)
+			assert.Empty(t, coverage.Paths)
+			assert.Empty(t, coverage.Reason)
 		})
 	}
 }
 
 func TestSecretVersionDoesNotMatter(t *testing.T) {
 	for _, version := range []string{"v1", "v2beta1"} {
-		projected := ProjectObject(schema.GroupVersionResource{Version: version, Resource: "secrets"}, secretOf(map[string]any{"password": encode([]byte("hunter2"))}))
+		projected := ProjectObject(schema.GroupVersionResource{Version: version, Resource: "secrets"}, secretOf(map[string]any{"password": encode([]byte("hunter2"))}), "kubernetes.object.v1/"+version)
 		assert.Equal(t, map[string]int64{"password": 7}, sizesOf(t, projected, "data"), version)
 	}
 }
@@ -98,7 +100,7 @@ func TestASecretKeepsItsKeyNamesAndTheSizeOfEachValueInBytes(t *testing.T) {
 		{"no key at all", map[string]any{}, map[string]int64{}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			projected := ProjectObject(secretsResource, secretOf(test.data))
+			projected := ProjectObject(secretsResource, secretOf(test.data), rawRepresentation)
 			assert.Equal(t, test.want, sizesOf(t, projected, "data"))
 			encoded, err := json.Marshal(projected)
 			require.NoError(t, err)
@@ -110,7 +112,7 @@ func TestASecretKeepsItsKeyNamesAndTheSizeOfEachValueInBytes(t *testing.T) {
 }
 
 func TestASecretWithNoDataHasNoData(t *testing.T) {
-	projected := ProjectObject(secretsResource, secretOf(nil))
+	projected := ProjectObject(secretsResource, secretOf(nil), rawRepresentation)
 	assert.NotContains(t, projected, "data", "the API omits an empty map, and so does the record: no key, no entry")
 	assert.Equal(t, "Opaque", projected["type"])
 }
@@ -118,7 +120,7 @@ func TestASecretWithNoDataHasNoData(t *testing.T) {
 func TestStringDataIsKeptAsKeysAndSizesInBytesToo(t *testing.T) {
 	object := secretOf(map[string]any{"token": encode([]byte("abc"))})
 	object["stringData"] = map[string]any{"greeting": "héllo", "plain": "value"}
-	projected := ProjectObject(secretsResource, object)
+	projected := ProjectObject(secretsResource, object, rawRepresentation)
 	assert.Equal(t, map[string]int64{"greeting": 6, "plain": 5}, sizesOf(t, projected, "stringData"), "the bytes of the UTF-8 text")
 	assert.Equal(t, map[string]int64{"token": 3}, sizesOf(t, projected, "data"))
 }
@@ -127,13 +129,13 @@ func TestTheLastAppliedAnnotationLeavesTheRecordAndNoOtherAnnotationDoes(t *test
 	const manifest = `{"apiVersion":"v1","kind":"Secret","stringData":{"password":"hunter2"}}`
 	object := secretOf(map[string]any{"password": encode([]byte("hunter2"))})
 	object["metadata"].(map[string]any)["annotations"] = map[string]any{"kubectl.kubernetes.io/last-applied-configuration": manifest, "owner": "payments"}
-	projected := ProjectObject(secretsResource, object)
+	projected := ProjectObject(secretsResource, object, rawRepresentation)
 	assert.Equal(t, map[string]any{"owner": "payments"}, projected["metadata"].(map[string]any)["annotations"])
 
 	// when it was the only one there is no annotation left to hold, as the API server sends none for an object that has none
 	only := secretOf(nil)
 	only["metadata"].(map[string]any)["annotations"] = map[string]any{"kubectl.kubernetes.io/last-applied-configuration": manifest}
-	assert.NotContains(t, ProjectObject(secretsResource, only)["metadata"], "annotations")
+	assert.NotContains(t, ProjectObject(secretsResource, only, rawRepresentation)["metadata"], "annotations")
 }
 
 func TestASecretKeepsItsIdentityItsMetadataItsTypeAndImmutability(t *testing.T) {
@@ -141,7 +143,7 @@ func TestASecretKeepsItsIdentityItsMetadataItsTypeAndImmutability(t *testing.T) 
 	object["immutable"] = true
 	object["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{"kind": "Deployment", "name": "shop"}}
 	object["metadata"].(map[string]any)["managedFields"] = []any{map[string]any{"manager": "kubectl", "fieldsV1": map[string]any{"f:data": map[string]any{"f:password": map[string]any{}}}}}
-	projected := ProjectObject(secretsResource, object)
+	projected := ProjectObject(secretsResource, object, rawRepresentation)
 	for _, member := range []string{"apiVersion", "kind", "type", "immutable"} {
 		assert.Equal(t, object[member], projected[member], member)
 	}
@@ -151,7 +153,7 @@ func TestASecretKeepsItsIdentityItsMetadataItsTypeAndImmutability(t *testing.T) 
 func TestASecretIsSentWithTheMembersItIsKnownToHaveAndNoOther(t *testing.T) {
 	object := secretOf(map[string]any{"password": encode([]byte("x"))})
 	object["someFutureField"] = map[string]any{"password": "hunter2"}
-	projected := ProjectObject(secretsResource, object)
+	projected := ProjectObject(secretsResource, object, rawRepresentation)
 	assert.NotContains(t, projected, "someFutureField", "what is not known to hold no value is not sent")
 	members := make([]string, 0, len(projected))
 	for member := range projected {
@@ -168,7 +170,7 @@ func TestProjectingASecretLeavesItsObjectAsItWas(t *testing.T) {
 	before, err := json.Marshal(object)
 	require.NoError(t, err)
 
-	projected := ProjectObject(secretsResource, object)
+	projected := ProjectObject(secretsResource, object, rawRepresentation)
 	projected["type"] = "changed"
 	projected["metadata"].(map[string]any)["name"] = "changed"
 	projected["data"].(map[string]any)["password"] = "changed"
@@ -180,8 +182,8 @@ func TestProjectingASecretLeavesItsObjectAsItWas(t *testing.T) {
 }
 
 func TestWhatASecretProjectionLimitsIsSaidInTheRecordsCoverage(t *testing.T) {
-	paths, reason := ProjectionLimits(secretsResource)
-	assert.Equal(t, []string{"/data", "/stringData", "/metadata/annotations/kubectl.kubernetes.io~1last-applied-configuration"}, paths)
-	assert.NotEmpty(t, reason)
-	assert.False(t, strings.Contains(reason, "\n"))
+	coverage := ProjectionCoverage(secretsResource, rawRepresentation)
+	assert.Equal(t, []string{"/data", "/stringData", "/metadata/annotations/kubectl.kubernetes.io~1last-applied-configuration"}, coverage.Paths)
+	assert.NotEmpty(t, coverage.Reason)
+	assert.False(t, strings.Contains(coverage.Reason, "\n"))
 }

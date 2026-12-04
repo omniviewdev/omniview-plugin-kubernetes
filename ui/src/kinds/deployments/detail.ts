@@ -91,7 +91,7 @@ export const deploymentOverview = overviewModel((host): KindOverview => {
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
       textFact('cause', 'Change cause', cause, { tip: cause, wide: true }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
-      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { group: '', kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
       textFact('history', 'Revision history', spec.revisionHistoryLimit === undefined ? undefined : counted(spec.revisionHistoryLimit, 'revision')),
       textFact('deadline', 'Progress deadline', spec.progressDeadlineSeconds === undefined ? undefined : spanText(spec.progressDeadlineSeconds)),
       textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : spanText(spec.minReadySeconds)),

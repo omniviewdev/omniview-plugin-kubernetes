@@ -3,7 +3,9 @@ package resourcers
 import (
 	"maps"
 	"slices"
+	"strings"
 
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -16,7 +18,7 @@ type projection struct {
 	// paths are the subtrees of the record's body that the projection limits, as RFC 6901 pointers: the record's coverage names them.
 	paths  []string
 	reason string
-	apply  func(object map[string]any) map[string]any
+	apply  func(object map[string]any, model bool) map[string]any
 }
 
 // lastAppliedConfiguration is the annotation `kubectl apply` keeps the manifest it applied in. A manifest that wrote its values as `stringData` leaves them in it, in the clear.
@@ -37,25 +39,52 @@ func projectionOf(gvr schema.GroupVersionResource) *projection {
 	return nil
 }
 
-// ProjectObject is the object a record's body is made from: the object itself for a kind that is sent whole, else its projection. It never writes to object, which an informer's cache shares with every
-// session that reads it. What it returns shares only what holds no value with it (labels, owner references, managed fields), and nothing that does.
-func ProjectObject(gvr schema.GroupVersionResource, object map[string]any) map[string]any {
+// ModelRepresentationPrefix names the managed-fields-free native representation.
+const ModelRepresentationPrefix = "kubernetes.model.v1/"
+
+func isModel(representation string) bool {
+	return strings.HasPrefix(representation, ModelRepresentationPrefix)
+}
+
+// ProjectObject applies the same representation to finite results and source observations.
+// It never writes to the informer's object.
+func ProjectObject(gvr schema.GroupVersionResource, object map[string]any, representation string) map[string]any {
+	model := isModel(representation)
 	if p := projectionOf(gvr); p != nil {
-		return p.apply(object)
+		return p.apply(object, model)
+	}
+	if model {
+		if metadata, ok := object["metadata"].(map[string]any); ok {
+			if _, present := metadata["managedFields"]; present {
+				object = maps.Clone(object)
+				metadata = maps.Clone(metadata)
+				delete(metadata, "managedFields")
+				object["metadata"] = metadata
+			}
+		}
 	}
 	return object
 }
 
-// ProjectionLimits names the subtrees of a record's body that the projection of the kind limits (RFC 6901 pointers), and says why in words: none for a kind that is sent whole. The caller owns the paths.
-func ProjectionLimits(gvr schema.GroupVersionResource) (paths []string, reason string) {
-	if p := projectionOf(gvr); p != nil {
-		return slices.Clone(p.paths), p.reason
+// ProjectionCoverage describes the fields omitted by the representation and the kind.
+func ProjectionCoverage(gvr schema.GroupVersionResource, representation string) resource.Coverage {
+	p, model := projectionOf(gvr), isModel(representation)
+	const fieldsPath = "/metadata/managedFields"
+	const fieldsReason = "Kubernetes model projection omits metadata.managedFields"
+	switch {
+	case p == nil && !model:
+		return resource.Coverage{Kind: "complete", Paths: []string{}}
+	case p == nil:
+		return resource.Coverage{Kind: "partial", Paths: []string{fieldsPath}, Reason: fieldsReason}
+	case !model:
+		return resource.Coverage{Kind: "partial", Paths: slices.Clone(p.paths), Reason: p.reason}
+	default:
+		return resource.Coverage{Kind: "partial", Paths: append([]string{fieldsPath}, p.paths...), Reason: fieldsReason + "; " + p.reason}
 	}
-	return nil, ""
 }
 
 // projectSecret keeps what a Secret has that holds no value. A Secret has no member beside these, so a member that is not one of them is not sent: what is not known to hold no value is left out.
-func projectSecret(object map[string]any) map[string]any {
+func projectSecret(object map[string]any, model bool) map[string]any {
 	projected := make(map[string]any, 7)
 	for _, member := range [...]string{"apiVersion", "kind", "type", "immutable"} {
 		if value, present := object[member]; present {
@@ -63,7 +92,11 @@ func projectSecret(object map[string]any) map[string]any {
 		}
 	}
 	if metadata, ok := object["metadata"].(map[string]any); ok {
-		projected["metadata"] = withoutLastApplied(metadata)
+		projectedMetadata := withoutLastApplied(metadata)
+		if model {
+			delete(projectedMetadata, "managedFields")
+		}
+		projected["metadata"] = projectedMetadata
 	}
 	if data, ok := object["data"].(map[string]any); ok {
 		projected["data"] = entrySizes(data, decodedSize)

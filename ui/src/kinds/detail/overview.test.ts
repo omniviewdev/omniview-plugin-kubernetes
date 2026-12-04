@@ -34,12 +34,12 @@ describe('tagsFact', () => {
 
 describe('refFact', () => {
   it('is a row that names another object, with the words it is drawn with', () => {
-    expect(refFact('owner', 'Owner', { kind: 'CronJob', name: 'nightly', namespace: 'batch' })).toEqual({
+    expect(refFact('owner', 'Owner', { group: 'batch', kind: 'CronJob', name: 'nightly', namespace: 'batch' })).toEqual({
       id: 'owner',
       label: 'Owner',
-      value: { kind: 'ref', ref: { kind: 'CronJob', name: 'nightly', namespace: 'batch' }, text: 'CronJob nightly' },
+      value: { kind: 'ref', ref: { group: 'batch', kind: 'CronJob', name: 'nightly', namespace: 'batch' }, text: 'CronJob nightly' },
     });
-    expect(refFact('sa', 'Service account', { kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }, { text: 'builder' })?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }, text: 'builder' });
+    expect(refFact('sa', 'Service account', { group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }, { text: 'builder' })?.value).toEqual({ kind: 'ref', ref: { group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'ci' }, text: 'builder' });
   });
 
   it('is nothing for an object that is not named', () => {

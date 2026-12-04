@@ -236,51 +236,51 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
 
 describe('detailTarget: where a reference to another object goes', () => {
   it("uses the registered detail page and the object's identity, including Pod and editor-only pages", () => {
-    expect(detailTarget({ kind: 'CronJob', name: 'nightly', namespace: 'batch' })).toEqual({
+    expect(detailTarget({ group: 'batch', kind: 'CronJob', name: 'nightly', namespace: 'batch' })).toEqual({
       page: 'cronjob',
       params: { namespace: 'batch', name: 'nightly' },
     });
-    expect(detailTarget({ kind: 'Service', name: 'cart', namespace: 'checkout' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Service', name: 'cart', namespace: 'checkout' })).toEqual({
       page: 'service',
       params: { namespace: 'checkout', name: 'cart' },
     });
-    expect(detailTarget({ kind: 'Pod', name: 'cart-api-0', namespace: 'checkout' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Pod', name: 'cart-api-0', namespace: 'checkout' })).toEqual({
       page: 'pod',
       params: { namespace: 'checkout', name: 'cart-api-0' },
     });
     expect(
-      detailTarget({ kind: 'ReplicaSet', name: 'cart-api-86bf766589', namespace: 'checkout' }),
+      detailTarget({ group: 'apps', kind: 'ReplicaSet', name: 'cart-api-86bf766589', namespace: 'checkout' }),
     ).toEqual({
       page: 'replicaset',
       params: { namespace: 'checkout', name: 'cart-api-86bf766589' },
     });
-    expect(detailTarget({ kind: 'ServiceAccount', name: 'builder', namespace: 'ci' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'ci' })).toEqual({
       page: 'serviceaccount',
       params: { namespace: 'ci', name: 'builder' },
     });
   });
 
   it('names a kind that lives in no namespace by its name alone', () => {
-    expect(detailTarget({ kind: 'Node', name: 'kind-control-plane' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Node', name: 'kind-control-plane' })).toEqual({
       page: 'node',
       params: { name: 'kind-control-plane' },
     });
   });
 
   it('names a kind that lives in no namespace by its name alone, whatever namespace the reference carries: a Pod on a Node is in a namespace and the Node is in none', () => {
-    expect(detailTarget({ kind: 'Node', name: 'n1', namespace: 'kube-system' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Node', name: 'n1', namespace: 'kube-system' })).toEqual({
       page: 'node',
       params: { name: 'n1' },
     });
   });
 
   it('is nothing for a kind the plugin has no page for, so a reference to one is plain text and no link goes nowhere', () => {
-    expect(detailTarget({ kind: 'Unheard', name: 'x', namespace: 'y' })).toBeUndefined();
+    expect(detailTarget({ group: '', kind: 'Unheard', name: 'x', namespace: 'y' })).toBeUndefined();
   });
 
   it('is nothing for an object that cannot be named: a kind that lives in a namespace, with none given', () => {
-    expect(detailTarget({ kind: 'Deployment', name: 'cart-api' })).toBeUndefined();
-    expect(detailTarget({ kind: 'Deployment', name: 'cart-api', namespace: '' })).toBeUndefined();
+    expect(detailTarget({ group: 'apps', kind: 'Deployment', name: 'cart-api' })).toBeUndefined();
+    expect(detailTarget({ group: 'apps', kind: 'Deployment', name: 'cart-api', namespace: '' })).toBeUndefined();
   });
 });
 

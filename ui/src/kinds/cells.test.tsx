@@ -27,16 +27,13 @@ import type { NodeRow } from './nodes/row';
 import { podDefinition } from './pods/definition';
 import type { PodRow } from './pods/row';
 import { roleBindingDefinition } from './rolebindings/definition';
+import { hostRecord } from './testing';
 
-import { KINDS } from './index';
+import { detailTarget, KINDS } from './index';
 
 // The cells are the generic ones (`./cells.tsx`), drawn from the Pod definition: the names below read each cell as the Pods list draws it.
 const fieldOf = (id: string) => podDefinition.fields.find((candidate) => candidate.id === id)!;
-// The registry's resolver, in small: the page of a kind that has one, and nothing for a kind that has none.
-const resolve = ({ kind, name, namespace }: ObjectRef): LinkTarget | undefined =>
-  kind === 'DaemonSet' && namespace !== undefined
-    ? { page: 'daemonset', params: { namespace, name } }
-    : undefined;
+const resolve: (ref: ObjectRef) => LinkTarget | undefined = detailTarget;
 const IdentityCell = ({ row }: { readonly row: PodRow }) => (
   <KindIdentityCell kind={podDefinition} row={row} />
 );
@@ -491,15 +488,15 @@ describe('IdentityCell for a cluster-scoped kind', () => {
 });
 
 describe('FieldCell: a reference to another object', () => {
-  const owned = (kind: string) =>
-    row({
-      namespace: 'kube-system',
-      controlledBy: `${kind}/kube-proxy`,
-      controller: { kind, name: 'kube-proxy' },
-    });
+  const owned = (apiVersion: string) => podDefinition.model.row(hostRecord({
+    metadata: {
+      name: 'managed', namespace: 'kube-system',
+      ownerReferences: [{ apiVersion, kind: 'DaemonSet', name: 'kube-proxy', controller: true }],
+    },
+  }));
 
   it('links to the page of the kind when it has one, and opening it is the host\'s', () => {
-    render(linked(<ControlledByCell row={owned('DaemonSet')} />));
+    render(linked(<ControlledByCell row={owned('apps/v1')} />));
     const anchor = screen.getByRole('link', { name: 'DaemonSet/kube-proxy' });
     expect(anchor).toHaveAttribute('href', '#/kubernetes/daemonset?namespace=kube-system&name=kube-proxy');
     expect(screen.getByText('DaemonSet/kube-proxy')).toHaveAttribute(
@@ -513,12 +510,12 @@ describe('FieldCell: a reference to another object', () => {
     ]);
   });
 
-  it('is plain text when the plugin has no page for the kind: no link goes nowhere', () => {
-    render(linked(<ControlledByCell row={owned('ReplicaSet')} />));
+  it('is plain text for a same-named owner kind in a different group', () => {
+    render(linked(<ControlledByCell row={owned('example.io/v1')} />));
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getByText('ReplicaSet/kube-proxy')).toHaveAttribute(
+    expect(screen.getByText('DaemonSet/kube-proxy')).toHaveAttribute(
       'data-ov-tip',
-      'ReplicaSet/kube-proxy',
+      'DaemonSet/kube-proxy',
     );
   });
 });

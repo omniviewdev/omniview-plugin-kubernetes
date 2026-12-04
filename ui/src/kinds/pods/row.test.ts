@@ -90,7 +90,7 @@ describe('podRow', () => {
             namespace: 'checkout',
             ownerReferences: [
               { kind: 'ConfigMap', name: 'other' },
-              { kind: 'ReplicaSet', name: 'cart-api', controller: true },
+              { apiVersion: 'apps/v1', kind: 'ReplicaSet', name: 'cart-api', controller: true },
             ],
           },
         },
@@ -98,7 +98,7 @@ describe('podRow', () => {
       ),
     );
 
-    expect(owned.controller).toEqual({ kind: 'ReplicaSet', name: 'cart-api' });
+    expect(owned.controller).toEqual({ group: 'apps', kind: 'ReplicaSet', name: 'cart-api' });
     expect(owned.controlledBy).toBe('ReplicaSet/cart-api');
     expect(podSearchText(owned)).toContain('replicaset/cart-api');
   });

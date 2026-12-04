@@ -106,11 +106,11 @@ export function sidebarNodes(counts?: SidebarCounts): readonly SidebarNodeV1[] {
 }
 
 /**
- * Where a reference to another object goes: the page of the kind it names, when the plugin has one, with the object's identity. A kind with no page has no link, so no reference leads nowhere. (The Pod's page is
- * the plugin's own, and is a page like any other here.)
+ * Resolve the declared API group and Kind, then use the registered detail route. A reference to an unknown type stays plain text.
  */
-export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget | undefined {
-  const found = KINDS.find((candidate) => candidate.kind === kind);
+export function detailTarget({ group, kind, name, namespace }: ObjectRef): LinkTarget | undefined {
+  if (group === undefined) return undefined;
+  const found = KINDS.find((candidate) => candidate.identity.group === group && candidate.kind === kind);
   return found === undefined ? undefined : rowTarget(found, { name, namespace: namespace ?? '' });
 }
 

@@ -1,6 +1,6 @@
 import * as kit from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../contract/v1';
@@ -59,17 +59,22 @@ function Page({ type, namespace }: { type: string; namespace?: string }) {
   const context: ContextV1 = { plugin: 'kubernetes', route: { page: DISCOVERED_RESOURCE, connection, params: { type, name, ...(namespace === undefined ? {} : { namespace }) } } };
   const { source } = discoveryResourcePage.usePage(context);
   const tab = source.view?.tabs.editor;
-  return <>{source.state.kind === 'failed' || source.state.kind === 'not-found' ? source.state.message : null}{tab?.kind === 'custom' ? tab.content : null}</>;
+  return <>{source.state.kind === 'failed' || source.state.kind === 'not-found' || source.state.kind === 'denied' ? source.state.message : null}{tab?.kind === 'custom' ? tab.content : null}</>;
+}
+
+function catalog(error?: { code: string; title: string; message: string }) {
+  vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: {
+    data: [namespaced, cluster].map((type) => ({ ...type, defaultRepresentation: representation, modelRepresentation, capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }] })),
+    error,
+    refetch,
+  } } as never);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: [{ id: connection, name: 'Fixture' }], isPending: false } } as never);
   vi.mocked(runtime.useConnectionReadiness).mockReturnValue({ phase: 'connected', connect: refetch, retry: refetch });
-  vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: {
-    data: [namespaced, cluster].map((type) => ({ ...type, defaultRepresentation: representation, modelRepresentation, capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }] })),
-    refetch,
-  } } as never);
+  catalog();
   vi.mocked(runtime.useResolvedResourceTarget).mockImplementation(({ enabled, route, scope, type }) => ({
     data: enabled ? { targetId: 'target-1', target: { route, scope, type, provider: 'kubernetes', authority: 'local:test', representation } } : undefined,
     refetch,
@@ -115,4 +120,33 @@ it('withholds a replay without a readable publication from a fresh CRD visit', (
   render(<Page type={namespaced.type} namespace="team" />);
   expect(screen.getByText('Manifest unavailable')).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+});
+
+it('does not disclose a draft after catalog denial until the original UID is readable', async () => {
+  const original = fixture(namespaced, 'team', 'original-manifest');
+  const replacement = fixture(namespaced, 'team', 'replacement-manifest');
+  publish([original]);
+  const page = render(<Page type={namespaced.type} namespace="team" />);
+  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Widget YAML · shared' });
+  fireEvent.change(yaml, { target: { value: yaml.value.replace('marker: original-manifest', 'marker: private-draft') } });
+  expect(yaml.value).toContain('marker: private-draft');
+
+  catalog({ code: 'FORBIDDEN', title: 'Denied', message: 'Catalog read denied' });
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect(screen.getByText(/do not have permission to read/)).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+  catalog();
+  publish([replacement]);
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect(screen.getByText('Local draft unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+  publish([original], 'retained');
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+  publish([original]);
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Widget YAML · shared' })).value).toContain('marker: private-draft');
 });

@@ -150,7 +150,7 @@ function groupRow({ observation, word, items }: Group): AttentionRow {
     ? [first.name, first.namespace, first.extra].filter((part): part is string => part !== undefined && part !== '').join(' · ')
     : firstNames(items.map((item) => item.name), items.length);
   // One object opens its own page, when the plugin has one, as the mock opens it; several open the kind's list, which has no filter a route can name, so it is the whole list.
-  const own = alone ? detailTarget({ kind: kind.kind, name: first.name, namespace: first.namespace === '' ? undefined : first.namespace }) : undefined;
+  const own = alone ? detailTarget({ group: kind.identity.group, kind: kind.kind, name: first.name, namespace: first.namespace === '' ? undefined : first.namespace }) : undefined;
   return { id: `${kind.page}:${word}`, severity: items[0]?.role ?? 'attention', title, detail: { text: detail }, to: own ?? { page: kind.page } };
 }
 

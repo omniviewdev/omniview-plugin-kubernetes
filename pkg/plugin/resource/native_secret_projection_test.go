@@ -314,6 +314,10 @@ func requireSecretRecordAt(t *testing.T, record resourcev2.Record, secret heldSe
 	assert.Equal(t, secret.namespace, metadata["namespace"].String, label)
 	assert.Equal(t, "shop", metadata["labels"].Map["app"].String, label)
 	assert.Equal(t, "2026-11-19T10:00:00Z", metadata["creationTimestamp"].String, label)
+	if record.Representation.ID == modelSecretRep {
+		assert.NotContains(t, metadata, "managedFields", label)
+		assert.Contains(t, record.Coverage.Paths, "/metadata/managedFields", label)
+	}
 
 	if secret.immutable {
 		assert.Equal(t, resourcev2.Value{Kind: "bool", Bool: true}, body["immutable"], label)
@@ -420,9 +424,10 @@ func TestTheNameNarrowedReadOfOneSecretIsProjected(t *testing.T) {
 		{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &[]string{"shop"}},
 		{Dimension: "name", Match: resourcev2.ScopeOneOf, Values: &[]string{"credentials"}},
 	}
-	page, err := registration.Enumerate(context.Background(), client, resourcev2.EnumerateRequest{Target: secretsTarget(secretsToken, rawSecretRep, scope), PageSize: 256})
+	page, err := registration.Enumerate(context.Background(), client, resourcev2.EnumerateRequest{Target: secretsTarget(secretsToken, modelSecretRep, scope), PageSize: 256})
 	require.NoError(t, err)
 	requireSecretPage(t, page, "shop/credentials")
+	assert.Contains(t, page.Coverage.Paths, "/metadata/managedFields")
 }
 
 func TestGettingOneSecretSendsNoValue(t *testing.T) {

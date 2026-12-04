@@ -1,6 +1,6 @@
 import { valueToJSON, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 
-import type { ObjectMeta } from '../object';
+import { apiGroupOf, type ObjectMeta } from '../object';
 
 // Decode only what the list shows. Labels and annotations stay in the record until a filter asks for them.
 
@@ -30,7 +30,7 @@ export type ContainerStatus = {
 
 export type PodObject = {
   readonly metadata?: ObjectMeta;
-  readonly controller?: { readonly kind: string; readonly name: string };
+  readonly controller?: { readonly group: string | undefined; readonly kind: string; readonly name: string };
   readonly spec?: {
     readonly nodeName?: string;
     readonly containers?: ReadonlyArray<{ readonly name?: string }>;
@@ -137,7 +137,7 @@ function podController(metadata: ValueMap | undefined): PodObject['controller'] 
     if (owner.kind !== 'map' || flagIn(owner.value, 'controller') !== true) continue;
     const kind = textIn(owner.value, 'kind');
     const name = textIn(owner.value, 'name');
-    return kind && name ? { kind, name } : undefined;
+    return kind && name ? { group: apiGroupOf(textIn(owner.value, 'apiVersion')), kind, name } : undefined;
   }
   return undefined;
 }
