@@ -4,7 +4,7 @@
   "name": "Kubernetes",
   "icon": "SiKubernetes",
   "description": "Kubernetes is an open-source system for automating deployment, scaling, and management of containerized applications.",
-  "repository": "github.com/omniviewdev/omniview/plugins/kubernetes",
+  "repository": "https://github.com/omniviewdev/omniview-plugin-kubernetes",
   "website": "kubernetes.io",
   "maintainers": [
     {

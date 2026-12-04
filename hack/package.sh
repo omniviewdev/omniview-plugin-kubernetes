@@ -8,8 +8,8 @@
 # which publishes the same code under another ID: it is stamped into the
 # packaged plugin.yaml, the Go binary (pkg/pluginid, with the version) and the
 # name of the UI bundle's stylesheet (the host tells the UI the ID it is installed under).
-# Each archive holds plugin.yaml, bin/plugin and assets/ at its root, which is
-# the layout the app installs.
+# Each archive holds plugin.yaml, README.md, bin/plugin and assets/ at its root.
+# Put the manifest and documentation before the larger platform files.
 set -euo pipefail
 
 PLUGIN_ID="${PLUGIN_ID:-$(sed -n 's/^id:[[:space:]]*//p' "$(dirname "$0")/../plugin.yaml" | head -n 1)}"
@@ -51,7 +51,7 @@ for platform in "$@"; do
     plugin.yaml > "$stage/plugin.yaml"
   cp -R ui/dist/assets/. "$stage/assets/"
 
-  COPYFILE_DISABLE=1 tar -czf "dist/$PLUGIN_ID-$platform.tar.gz" -C "$stage" plugin.yaml bin assets
+  hack/archive-package.sh "$stage" "dist/$PLUGIN_ID-$platform.tar.gz"
 done
 rm -rf dist/stage
 

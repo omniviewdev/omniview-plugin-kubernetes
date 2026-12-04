@@ -30,7 +30,7 @@ install:
 package:
 	# Clean
 	rm -rf ./.package
-	mkdir -p ./.package
+	mkdir -p ./.package ./build
 
 	# Build UI once (platform-agnostic)
 	mkdir -p ./.package/assets
@@ -51,7 +51,7 @@ package:
 		rm -rf $$OUTDIR && mkdir -p $$OUTDIR; \
 		GOOS=$$GOOS GOARCH=$$GOARCH go build -o $$OUTDIR/$$OUTFILE ./pkg; \
 		NAME=omniview-plugin-kubernetes-$(VERSION)-$$MODPLATFORM.tar.gz; \
-		tar -czvf ./build/$$NAME -C .package .; \
+		hack/archive-package.sh ./.package "./build/$$NAME"; \
 	done
 
 # ── Kind test cluster ─────────────────────────────────────────────────
