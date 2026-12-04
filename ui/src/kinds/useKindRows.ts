@@ -69,7 +69,7 @@ export type KindView<TRow extends KindRow> = {
   readonly deleteTarget?: (row: TRow) => ResourceDeleteTargetV1 | undefined;
 };
 
-export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering'> & {
+export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering' | 'providerQuery'> & {
   readonly identityFailure?: 'unavailable' | 'retry' | undefined;
 };
 
@@ -418,9 +418,46 @@ export function useKindRows<TRow extends KindRow>(
     };
   }, [allowDelete, capabilities, current, recordOf, acquired, connectionID, kind, keep, needsWitness]);
 
+  const providerFacet = filterList ? kind.list.providerFacet : undefined;
+  const providerNamespace = plan.read.kind === 'oneOf' && plan.read.namespaces.length === 1 ? plan.read.namespaces[0] : undefined;
+  const providerQuery = useMemo<ListFilterSource<TRow>['providerQuery']>(() => {
+    if (providerFacet === undefined) return undefined;
+    const { field, representation: requested, path } = providerFacet;
+    if (providerNamespace === undefined) return { field, unavailable: 'Select one namespace to query a snapshot.' };
+    // The host admits the snapshot separately. An absent or refused watch
+    // receipt does not revoke the route, but an authority change does.
+    if (catalogFailed || admitted === undefined || otherAuthority) {
+      return { field, unavailable: 'The snapshot target could not be verified.' };
+    }
+    const { scope } = admitted.target;
+    const namespace = scope.find(({ dimension }) => dimension === 'namespace');
+    if (namespace?.match !== 'oneOf' || namespace.values.length !== 1 || namespace.values[0] !== providerNamespace ||
+      scope.some(({ dimension, match }) => dimension !== 'namespace' && match !== 'any')) {
+      return { field, unavailable: 'The selected namespace could not be verified.' };
+    }
+    const representation = served?.representations.find(({ id }) => id === requested);
+    const canEnumerate = served?.capabilities.some(({ operation, scope }) =>
+      operation === 'enumerate' && scope.every((constraint) => constraint.match === 'any' ||
+        (constraint.dimension === 'namespace' && constraint.values.includes(providerNamespace))));
+    if (representation === undefined || !canEnumerate) {
+      return { field, unavailable: 'This provider does not offer this snapshot in the selected namespace.' };
+    }
+    return {
+      field,
+      contextKey: JSON.stringify([admitted.targetId, admitted.catalogRevision, representation.revision, providerNamespace]),
+      target: { ...admitted.target, representation: representation.id },
+      representationRevision: representation.revision,
+      path,
+      scopeLabel: `Namespace ${providerNamespace}`,
+      qualifierLabel: 'Namespace',
+      qualifierDimension: 'namespace',
+    };
+  }, [providerFacet, providerNamespace, catalogFailed, admitted, otherAuthority, served]);
+
   return {
     filtering,
     identityFailure,
+    providerQuery,
     state,
     failure,
     rows,

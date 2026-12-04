@@ -65,12 +65,14 @@ type Answer = {
   readonly phase?: string;
   readonly message?: string;
   /** The catalog's types; one that is not `namespaced: false` has the namespace among its query dimensions, as the plugin's catalog gives a namespaced kind. */
-  readonly types?: ReadonlyArray<{ readonly type: string; readonly operations?: readonly string[]; readonly namespaced?: boolean }>;
+  readonly types?: ReadonlyArray<{ readonly type: string; readonly operations?: readonly string[]; readonly namespaced?: boolean; readonly representations?: readonly runtime.Representation[] }>;
   readonly catalogError?: unknown;
   readonly target?: boolean;
   readonly targetError?: unknown;
   readonly targetAdmission?: string;
   readonly targetAuthority?: string;
+  readonly targetScope?: runtime.QueryScope;
+  readonly enumerateScope?: runtime.QueryScope;
   readonly catalogRevision?: string;
   /** The collection: records once its snapshot is complete. */
   readonly collection?: readonly HostRecord[];
@@ -103,7 +105,7 @@ const dimension = (name: string) => ({ name, allowEmpty: false });
 
 function answer({
   phase = 'connected', message, types = [podType], catalogError = null,
-  target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, catalogRevision = 'epoch-a/catalog',
+  target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, catalogRevision = 'epoch-a/catalog', targetScope = [], enumerateScope = [],
   collection, viewGeneration, readableSnapshot = true, enumeration, collectionError = null, count,
   source, fetching = false, placeholder = false, live = false, syncing = false, synced = live, current = true, deleteScope = [],
   page, nextCursor, pageError = null, pageCount = { kind: 'unknown' },
@@ -112,17 +114,18 @@ function answer({
   resourceTypes.mockReturnValue({
     resourceTypes: {
       data: catalogError === null
-        ? types.map(({ type, operations = [], namespaced = true }) => ({
+        ? types.map(({ type, operations = [], namespaced = true, representations = [] }) => ({
           type,
+          representations,
           queryDimensions: namespaced ? [dimension('namespace'), dimension('name')] : [dimension('name')],
-          capabilities: operations.map((operation) => ({ operation, scope: operation === 'delete' ? deleteScope : [] })),
+          capabilities: operations.map((operation) => ({ operation, scope: operation === 'delete' ? deleteScope : operation === 'enumerate' ? enumerateScope : [] })),
         }))
         : undefined,
       error: catalogError,
       refetch: refetchCatalog,
     },
   } as never);
-  const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority };
+  const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority, scope: targetScope };
   resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: targetAdmission, target: admittedTarget, catalogRevision } : undefined, error: targetError, refetch: refetchTarget } as never);
   resources.mockImplementation(((options: { collection?: boolean }) => options.collection
     ? {
@@ -174,6 +177,61 @@ type Props = {
 };
 
 const render = (sort?: KindSort) => renderHook<KindView<PodRow>, Props>((props) => useKindRows(podDefinition, { connectionID: 'kind-a', ...props }), { initialProps: { sort } });
+
+describe('Pod phase snapshot target', () => {
+  const checkout = { kind: 'oneOf', namespaces: ['checkout'] } as const;
+  const checkoutScope = [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }, { dimension: 'name', match: 'any' }] as const;
+  const phaseRepresentation = { id: 'kubernetes.pod-phase.v1', revision: 'kubernetes.pod-phase.v1' };
+  const types = [{ ...podType, representations: [phaseRepresentation] }];
+  const useScopedView = (scope: NamespaceScope) => kindFilterListSource(useKindRows(podDefinition, { connectionID: 'kind-a', scope, filterList: true }), 'Pods');
+
+  it('keeps a namespace snapshot target available when the separate watch is denied', () => {
+    answer({ types, targetScope: checkoutScope, source: { state: 'opening' } });
+    const { result, rerender } = renderHook(() => useScopedView(checkout));
+    const pending = result.current.providerQuery;
+    expect(pending).toMatchObject({
+      field: 'phase', path: ['status', 'phase'], scopeLabel: 'Namespace checkout',
+      target: { ...target, representation: phaseRepresentation.id, scope: checkoutScope },
+      representationRevision: phaseRepresentation.revision,
+    });
+    expect(resources).toHaveBeenCalledWith(expect.objectContaining({ collection: true, live: true }));
+    expect(resources.mock.calls.every(([options]) => options.request?.request.target.representation === target.representation)).toBe(true);
+
+    const denied = { state: 'failed', error: { code: 'FORBIDDEN', status: 403 } };
+    answer({ types, targetScope: checkoutScope, source: denied });
+    rerender();
+    expect(result.current.state.kind).toBe('failed');
+    expect(result.current.providerQuery).toEqual(pending);
+
+    answer({ types, targetScope: checkoutScope, phase: 'forbidden' });
+    rerender();
+    expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'The snapshot target could not be verified.' });
+  });
+
+  it('retires the snapshot on scope or catalog change and never broadens its target', () => {
+    answer({ types, targetScope: checkoutScope });
+    const { result, rerender } = renderHook(({ scope }: { scope: NamespaceScope }) => useScopedView(scope), { initialProps: { scope: checkout } });
+    const initial = result.current.providerQuery;
+    expect(initial).toHaveProperty('contextKey');
+    rerender({ scope: ALL_NAMESPACES });
+    expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'Select one namespace to query a snapshot.' });
+    rerender({ scope: { kind: 'oneOf', namespaces: ['checkout', 'monitoring'] } });
+    expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'Select one namespace to query a snapshot.' });
+
+    answer({ types, targetScope: [], catalogRevision: 'epoch-b/catalog' });
+    rerender({ scope: checkout });
+    expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'The selected namespace could not be verified.' });
+    answer({ types, targetScope: checkoutScope, catalogRevision: 'epoch-b/catalog' });
+    rerender({ scope: checkout });
+    expect(result.current.providerQuery).toHaveProperty('contextKey');
+    expect(result.current.providerQuery).not.toEqual(initial);
+
+    const restricted = [{ dimension: 'namespace', match: 'oneOf', values: ['monitoring'] }] as const;
+    answer({ types, targetScope: checkoutScope, enumerateScope: restricted });
+    rerender({ scope: checkout });
+    expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'This provider does not offer this snapshot in the selected namespace.' });
+  });
+});
 
 describe('the read chain: the old table\'s arguments, unchanged', () => {
   it('asks the catalog, resolves the target, then reads the collection live, with the first page beside it', () => {

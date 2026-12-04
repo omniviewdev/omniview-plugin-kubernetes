@@ -21,6 +21,16 @@ const stateOptions = [
   { value: 'completed', label: 'Completed', visual: { role: 'healthy' }, description: 'Pods with Completed or Succeeded status.' },
 ] as const;
 
+const phaseFacet = { field: 'phase', representation: 'kubernetes.pod-phase.v1', path: ['status', 'phase'] } as const;
+
+const phaseOptions = [
+  { value: 'Pending', label: 'Pending', visual: { role: 'progress', queued: true } },
+  { value: 'Running', label: 'Running', visual: { role: 'running' } },
+  { value: 'Succeeded', label: 'Succeeded', visual: { role: 'healthy' } },
+  { value: 'Failed', label: 'Failed', visual: { role: 'error' } },
+  { value: 'Unknown', label: 'Unknown' },
+] as const;
+
 // The JSON pointers needed to compute the displayed State. `*` matches a list index.
 const statePaths = [
   '/metadata/deletionTimestamp',
@@ -77,7 +87,6 @@ const filters = resourceFilters(
   ],
   {
     primary: 'state',
-    pinned: ['state', 'node', 'labels', 'annotations'],
     legacy: {
       running: { field: 'state', value: 'running' },
       pending: { field: 'state', value: 'pending' },
@@ -111,7 +120,19 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     identity: { tail: (row) => row.nameTail },
-    filters,
+    filters: {
+      ...filters,
+      fields: [...filters.fields, {
+        id: phaseFacet.field,
+        label: 'Phase',
+        visual: { icon: 'clock', tone: 'pink' },
+        description: 'Match the raw Pod phase in a snapshot. A terminating Pod can still have phase Running.',
+        kind: 'provider-choice',
+        options: phaseOptions,
+      }],
+      pinned: ['state', phaseFacet.field, 'node', 'labels', 'annotations'],
+    },
+    providerFacet: phaseFacet,
     // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).
     rowOutlet: (row) => rowMenu(podRecord(row), row, podDefinition, podMenu),
     useRowFacts: useRowCapabilities,
