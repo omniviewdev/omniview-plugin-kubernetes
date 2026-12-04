@@ -122,8 +122,7 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no detail page and keeps no tail of a name that was not generated', () => {
-    expect(horizontalPodAutoscalerDefinition.detail).toBeUndefined();
+  it('keeps no tail on a name that was not generated', () => {
     expect(horizontalPodAutoscalerDefinition.list.identity.tail(web)).toBe(0);
   });
 });

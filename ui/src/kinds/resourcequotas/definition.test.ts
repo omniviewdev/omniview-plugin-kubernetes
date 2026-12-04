@@ -86,8 +86,7 @@ describe('the definition', () => {
     expect(by.limit).toMatchObject({ fit: 'flex', width: 72, align: 'left', sort: 'text' });
   });
 
-  it('has no detail page and keeps no tail of a name that was not generated', () => {
-    expect(resourceQuotaDefinition.detail).toBeUndefined();
+  it('keeps no tail on a name that was not generated', () => {
     expect(resourceQuotaDefinition.list.identity.tail(compute)).toBe(0);
   });
 });

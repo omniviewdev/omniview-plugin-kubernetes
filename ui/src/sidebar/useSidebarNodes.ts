@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 import { useChosenConnection } from '../connection';
 import type { SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
+import { DISCOVERY_NODE } from '../discovery/catalog';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { rowsOf } from '../landing/model';
@@ -15,6 +16,11 @@ import { useViews } from '../landing/organization/views';
 import { ALL_NAMESPACES } from './scope';
 import { useNamespaceScope } from './useNamespaceScope';
 import { useSidebarCounts } from './useSidebarCounts';
+
+/** Static routes of a connection, including the discovery directory, which has no count. */
+export function resourceNodes(counts?: Parameters<typeof sidebarNodes>[0]): readonly SidebarNodeV1[] {
+  return [...sidebarNodes(counts), DISCOVERY_NODE];
+}
 
 /**
  * The sidebar's data hook (the contribution contract's `useNodes`). The host calls it with the context every hook of the plugin gets, the groups of the tree that are open on screen and the plugin's connections, and draws
@@ -43,7 +49,7 @@ export function useSidebarNodes({ plugin, route, open, connections, scope: selec
   const saved = useViews(plugin, landing)?.views;
   const opened = useRecent(plugin, landing);
   const identities = useIdentities(plugin, landing)?.known;
-  const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
+  const resources = useMemo(() => (known ? resourceNodes(counts) : undefined), [known, counts]);
   // The rows (with who is in each folder) are made when the connections or what the person did change, and not at each state of the page.
   const rows = useMemo(() => (landing ? rowsOf(view.connections, pins, opened, identities, folders) : undefined), [landing, view.connections, pins, opened, identities, folders]);
   const navigator = useMemo(() => (rows === undefined ? undefined : navigatorOf(view, params, rows, folders, saved)), [view, params, rows, folders, saved]);

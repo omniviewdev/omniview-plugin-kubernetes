@@ -10,8 +10,9 @@ import type { TagModel } from './metadata';
 // definition answers it for the record of an object (`KindDetail.overview`), and the ONE generic page draws it (`view.tsx`), knowing no kind. It is a pure function of the record and carries no clock: a
 // moment is an instant, which the view keeps current. A section that has nothing to say is empty, and the page does not draw it.
 
-/** An object another object refers to: its kind as the API spells it (`CronJob`), its name and, for a kind that lives in a namespace, its namespace. */
+/** An object another object refers to. The core API group is `''`; an unknown group cannot be linked. */
 export type ObjectRef = {
+  readonly group: string | undefined;
   readonly kind: string;
   readonly name: string;
   readonly namespace?: string | undefined;

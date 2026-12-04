@@ -167,7 +167,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
-  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
+  const edited = useDetailEditor(source, view, { kind: podDefinition.kind, type: podDefinition.type, name, namespace }, context, selected, current && connection.unambiguous);
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {

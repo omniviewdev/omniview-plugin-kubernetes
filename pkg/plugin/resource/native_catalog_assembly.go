@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"sort"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
 // assembleNativeCatalog builds support and body-format contracts only. The
@@ -24,8 +26,8 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 				Revision: nativeRepresentationVersion + "/" + gv,
 			}
 			model := representation
-			model.ID = nativeModelRepresentationVersion + "/" + gv
-			model.Revision = nativeModelRepresentationVersion + "/" + gv
+			model.ID = resourcers.ModelRepresentationPrefix + gv
+			model.Revision = model.ID
 			binding.Descriptor.Representations = append(binding.Descriptor.Representations, representation, model)
 		}
 		if actions, ok := p.helpers[token].(nativeActionHelper); ok {
@@ -41,7 +43,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationAction, Scope: served})
 		}
 		binding.Descriptor.DefaultRepresentation = nativeRepresentationVersion + "/" + binding.GVR.GroupVersion().String()
-		binding.Descriptor.ModelRepresentation = nativeModelRepresentationVersion + "/" + binding.GVR.GroupVersion().String()
+		binding.Descriptor.ModelRepresentation = resourcers.ModelRepresentationPrefix + binding.GVR.GroupVersion().String()
 		binding.Descriptor.NativeAuthorityHint = identityHint
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})

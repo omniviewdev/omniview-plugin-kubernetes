@@ -99,9 +99,8 @@ describe('the definition', () => {
     );
   });
 
-  it('keeps no name tail and has no detail page', () => {
+  it('keeps no name tail and sorts by name first', () => {
     expect(persistentVolumeClaimDefinition.list.identity.tail(bound)).toBe(0);
-    expect(persistentVolumeClaimDefinition.detail).toBeUndefined();
     expect(persistentVolumeClaimDefinition.list.defaultSort).toEqual({
       id: 'name',
       direction: 'asc',

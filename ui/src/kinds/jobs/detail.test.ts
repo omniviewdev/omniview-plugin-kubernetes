@@ -165,7 +165,7 @@ describe('a Job a CronJob made', () => {
   it('names the CronJob that controls it as an object of its namespace, between the backoff limit and the rest', () => {
     for (const [id, name] of [['more/done-29920824', 'done'], ['more/forbid-29920824', 'forbid']] as const) {
       const fact = jobOverview(record(found(id).object)).details.find((candidate) => candidate.label === 'Owner');
-      expect(fact?.value, id).toEqual({ kind: 'ref', ref: { kind: 'CronJob', name, namespace: 'more' }, text: `CronJob ${name}` });
+      expect(fact?.value, id).toEqual({ kind: 'ref', ref: { group: 'batch', kind: 'CronJob', name, namespace: 'more' }, text: `CronJob ${name}` });
       expect(rows(found(id).object).map(([label]) => label).slice(0, 4), id).toEqual(['Completions', 'Parallelism', 'Backoff limit', 'Owner']);
     }
   });
@@ -285,7 +285,7 @@ describe('the rows of each Job, against `kubectl describe`', () => {
       }
 
       const [kind, name] = controlled.split('/');
-      expect(fact?.value).toEqual({ kind: 'ref', ref: { kind, name, namespace: object.metadata.namespace }, text: `${kind} ${name}` });
+      expect(fact?.value).toMatchObject({ kind: 'ref', ref: { kind, name, namespace: object.metadata.namespace }, text: `${kind} ${name}` });
     });
 
     it(`${id}: the labels are the object's, and the annotations are the object's with every credential and the last applied configuration masked`, () => {

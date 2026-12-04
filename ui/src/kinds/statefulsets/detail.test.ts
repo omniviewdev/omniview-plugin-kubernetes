@@ -91,8 +91,8 @@ describe('a StatefulSet that states every optional row of the Details card (deta
 
   it('names the governing Service and the service account as objects of the namespace, drawn with the name alone', () => {
     const { details } = statefulSetOverview(record(object));
-    expect(details.find((fact) => fact.label === 'Service')?.value).toEqual({ kind: 'ref', ref: { kind: 'Service', name: 'ordered-db', namespace: 'detail' }, text: 'ordered-db' });
-    expect(details.find((fact) => fact.label === 'Service account')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
+    expect(details.find((fact) => fact.label === 'Service')?.value).toEqual({ kind: 'ref', ref: { group: '', kind: 'Service', name: 'ordered-db', namespace: 'detail' }, text: 'ordered-db' });
+    expect(details.find((fact) => fact.label === 'Service account')?.value).toEqual({ kind: 'ref', ref: { group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'detail' }, text: 'builder' });
   });
 });
 

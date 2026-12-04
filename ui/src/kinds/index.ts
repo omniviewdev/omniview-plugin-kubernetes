@@ -10,11 +10,10 @@ import { clusterRoleDefinition } from './clusterroles/definition';
 import { configMapDefinition } from './configmaps/definition';
 import { cronJobDefinition } from './cronjobs/definition';
 import { daemonSetDefinition } from './daemonsets/definition';
-import { detailParams, type KindDefinition } from './definition';
+import { detailOf, rowTarget, type KindDefinition } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
-import { hasOverview } from './detail/useKindDetailPage';
 import { endpointsDefinition } from './endpoints/definition';
 import { endpointSliceDefinition } from './endpointslices/definition';
 import { horizontalPodAutoscalerDefinition } from './horizontalpodautoscalers/definition';
@@ -107,22 +106,20 @@ export function sidebarNodes(counts?: SidebarCounts): readonly SidebarNodeV1[] {
 }
 
 /**
- * Where a reference to another object goes: the page of the kind it names, when the plugin has one, with the object's identity. A kind with no page has no link, so no reference leads nowhere. (The Pod's page is
- * the plugin's own, and is a page like any other here.)
+ * Resolve the declared API group and Kind, then use the registered detail route. A reference to an unknown type stays plain text.
  */
-export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget | undefined {
-  const found = KINDS.find((candidate) => candidate.kind === kind);
-  const params = found?.detail === undefined ? undefined : detailParams(found.detail.identity, { name, namespace });
-  return found?.detail === undefined || params === undefined ? undefined : { page: found.detail.page, params };
+export function detailTarget({ group, kind, name, namespace }: ObjectRef): LinkTarget | undefined {
+  if (group === undefined) return undefined;
+  const found = KINDS.find((candidate) => candidate.identity.group === group && candidate.kind === kind);
+  return found === undefined ? undefined : rowTarget(found, { name, namespace: namespace ?? '' });
 }
 
 /**
- * The pages of the kinds, by id: the list page of each kind, by the id of its sidebar entry, and the generic page of one object of each kind that has an overview (`detail/page.ts`), by the id of its own, which has
- * no sidebar entry. A kind whose page of one object is its own (the Pod's) is contributed by the plugin's entry, not made here.
+ * The list and detail pages of each registered kind, by id. The plugin's entry contributes the Pod's own detail page.
  */
 export function kindPages(): Readonly<Record<string, PageV1>> {
   return Object.fromEntries([
     ...KINDS.map((kind): [string, PageV1] => [kind.page, listPage(kind, detailTarget)]),
-    ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, detailPage(kind, detailTarget, WORKLOADS.includes(kind))]),
+    ...KINDS.filter((kind) => kind !== podDefinition).map((kind): [string, PageV1] => [detailOf(kind).page, detailPage(kind, detailTarget)]),
   ]);
 }

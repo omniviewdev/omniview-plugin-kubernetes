@@ -81,7 +81,7 @@ function namespaceColumn<TRow extends KindRow>(kind: KindDefinition<TRow>): Data
  * is the uid the page names as its `extensionScopeKey`. A row the list did not make from a record, or one with no incarnation to say, has no target and so no item that opens a tab.
  */
 function rowDetail<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow): RowDetail | undefined {
-  const target = rowTarget(kind.detail, row);
+  const target = rowTarget(kind, row);
   const key = kind.model.record?.(row)?.record.reference.incarnation;
   return target === undefined || key === undefined || key === '' || key.length > 256
     ? undefined

@@ -102,6 +102,19 @@ it('uses the exact served group and version rather than assuming v1', () => {
   expect(canDraftSource({ ...observed, representation: { ...observed.representation, id: 'kubernetes.object.v1/apps/v1beta1' } }, identity)).toBe(false);
 });
 
+it('restores TypeMeta for a complete CRD source with a nonstandard version name', () => {
+  const identity = { ...podIdentity, kind: 'Widget', type: 'k8s:example.com/widgets' };
+  const id = 'kubernetes.object.v1/example.com/preview-2';
+  const { kind: _kind, apiVersion: _version, ...value } = object;
+  const observed = {
+    ...pod, body: jsonToValue(value), representation: { id, revision: id },
+    reference: { ...pod.reference, address: { ...pod.reference.address, type: identity.type } },
+  };
+  const text = printSource(resourceSourceBody(observed, identity));
+  expect(text).toContain('apiVersion: example.com/preview-2\nkind: Widget\n');
+  expect(checkResourceSource(text, observed, identity)).toEqual({ kind: 'unchanged' });
+});
+
 it('requires the route, native address, metadata, UID and revision to name the same workload', () => {
   expect(canDraftSource(pod, podIdentity)).toBe(true);
   expect(canDraftSource(pod, { ...podIdentity, namespace: 'other' })).toBe(false);

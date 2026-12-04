@@ -59,9 +59,9 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
     createdAt: row.createdAt,
     summary: summaryOf(row),
     details: facts(
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
+      refFact('owner', 'Owner', owner === undefined ? undefined : { group: owner.group, kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
-      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
+      refFact('serviceAccount', 'Service account', account === undefined ? undefined : { group: '', kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
     ),
     conditions: conditionRows(status?.conditions),
