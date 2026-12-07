@@ -567,6 +567,17 @@ describe('filter-list source evidence', () => {
     expect(preview.result.current.filtering.contextKey).not.toBe(oldKey);
   });
 
+  it('keeps a following source whose generation is fenced a failure with its Retry, not a loading state that never ends', async () => {
+    const collection = { collection: [pod('cached')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
+    answer({ ...collection, source: { state: 'following' }, synced: true });
+    const { result, rerender } = read(podDefinition, 'fenced-following');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['cached']));
+    answer({ ...collection, source: { state: 'following' }, synced: true, readableSnapshot: false });
+    rerender();
+    await waitFor(() => expect(result.current.filtering.access).toBe('stale'));
+    expect(result.current.state.kind).toBe('failed');
+  });
+
   it('withholds a collection with mixed authority or a mismatched admission envelope', async () => {
     const first = pod('current');
     answer({ collection: [first], viewGeneration: 'G0', enumeration: 'exhausted' });

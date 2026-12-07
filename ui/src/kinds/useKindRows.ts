@@ -290,9 +290,10 @@ export function useKindRows<TRow extends KindRow>(
   const rows = useMemo(() => canProject ? sortRows(kind.fields, kept, { id, direction }) : NO_ROWS, [canProject, kind, kept, id, direction]);
   const { state, failure } = readKindState({ ...reads, rows: rows.length, complete });
   // The rows of an earlier read are held back, and nothing has failed: the view is being opened again (the list was left and is back). Either the source says it is replaying, or it has not yet said it follows
-  // (no status, or one that is not failed or closed) while the evidence of the earlier read is the only thing there is.
+  // (no status, or one that is not following, finished, failed or closed) while the evidence of the earlier read is the only thing there is. A source that follows and whose evidence is stale is a fenced generation, which
+  // never becomes fresh by waiting: that stays a failure with its Retry.
   const reopening = filterList && failure === undefined && problem === undefined
-    && (lostContinuity || (access === 'readable' && filtering.access === 'stale' && source?.state !== 'failed' && source?.state !== 'closed'));
+    && (lostContinuity || (!healthySource && access === 'readable' && filtering.access === 'stale' && source?.state !== 'failed' && source?.state !== 'closed'));
   const fallBack = connected && widened && !narrowed && (denied || state.kind === 'denied' || failure?.kind === 'denied');
   // The evidence hook publishes the refusal in layout. Only switch reads after that commit still owns the attempt.
   useLayoutEffect(() => {
