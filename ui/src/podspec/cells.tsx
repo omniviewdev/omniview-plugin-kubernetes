@@ -124,7 +124,7 @@ function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
     key: source.key,
     label: source.text,
     node: (
-      <ResourceChip kind={source.kind} icon={source.icon} type={source.type} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} tip={source.tip}>
+      <ResourceChip kind={source.kind} icon={source.icon} type={source.type} cut={source.cut} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} tip={source.tip}>
         {source.text}
       </ResourceChip>
     ),

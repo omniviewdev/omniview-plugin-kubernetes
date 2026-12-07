@@ -139,6 +139,11 @@ describe('what the source of a volume names', () => {
     const [row] = rowsOf({ volumes: [{ name: 'p', projected: { sources: [{ secret: { name: 'tls' } }] } }] });
     expect(row?.sources[0]?.type).toBe(typeKeyOf(secretDefinition));
   });
+
+  it('cuts the token chip at its end, as a phrase is, and the chip of a name in its middle', () => {
+    const [row] = rowsOf({ serviceAccountName: 'deployer', volumes: [{ name: 'p', projected: { sources: [{ serviceAccountToken: { path: 'token' } }, { secret: { name: 'tls' } }] } }] });
+    expect(row?.sources.map((source) => source.cut)).toEqual(['end', undefined]);
+  });
 });
 
 describe('the claim templates of a StatefulSet', () => {

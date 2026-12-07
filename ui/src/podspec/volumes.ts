@@ -43,6 +43,8 @@ export type VolumeSource = {
   readonly icon?: IconName | undefined;
   /** The key of the kind's type in the window's visual store: the glyph a person chose for the kind, before `icon`. */
   readonly type?: string | undefined;
+  /** Where the chip gives way when the column is short: in the middle of its name (default), or at its end, for a phrase whose end tells nothing apart. */
+  readonly cut?: 'end' | 'middle' | undefined;
   /** More than the words say ("Type Directory", "Audience vault"): the tip. */
   readonly tip?: string | undefined;
 };
@@ -198,7 +200,7 @@ function projectedSource(entry: unknown, namespace: string | undefined, account:
   if ('serviceAccountToken' in item) {
     const audience = own(fieldsOf(item.serviceAccountToken), 'audience');
     const tip = [`Service account token${account === undefined ? '' : ` for ${account}`}`, audience === undefined ? undefined : `Audience ${audience}`].filter((part) => part !== undefined).join(' · ');
-    return [chip('serviceAccountToken', 'Token', { kind: 'Service account', icon: 'shield-check', ref: account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace }, tip })];
+    return [chip('serviceAccountToken', 'Token', { kind: 'Service account', icon: 'shield-check', cut: 'end', ref: account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace }, tip })];
   }
 
   if ('configMap' in item) {
