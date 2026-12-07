@@ -122,6 +122,9 @@ export function podTemplateOf(spec: unknown): PodTemplateDetail {
 export function templateSpecOf(spec: unknown): PodSpecDetail {
   const template = isObject(spec) && isObject(spec.template) ? spec.template : {};
   const decoded = podSpecOf(template.spec);
-  // A StatefulSet's claim templates (`spec.volumeClaimTemplates`; no other workload has them) are volumes its Pods get, mounted by name like the template's own.
-  return isObject(spec) && spec.volumeClaimTemplates !== undefined ? { ...decoded, volumes: [...decoded.volumes, ...claimTemplatesOf(spec.volumeClaimTemplates)] } : decoded;
+  // A StatefulSet's claim templates (`spec.volumeClaimTemplates`; no other workload has them) are volumes its Pods get, mounted by name like the template's own. A claim template that has the name of a volume of the template is
+  // the one that is mounted (the API gives the claim precedence), so the volume it shadows is not listed.
+  const claims = isObject(spec) ? claimTemplatesOf(spec.volumeClaimTemplates) : [];
+  const claimed = new Set(claims.map((claim) => claim.name));
+  return claims.length === 0 ? decoded : { ...decoded, volumes: [...decoded.volumes.filter((volume) => !claimed.has(volume.name)), ...claims] };
 }

@@ -148,7 +148,7 @@ function markOf(volume: VolumeSpec): VolumeMark {
     case 'persistentVolumeClaim':
       return { icon: lookOf('PersistentVolumeClaim').icon, word: 'PVC', name: 'PersistentVolumeClaim' };
     case CLAIM_TEMPLATE:
-      return { icon: lookOf('PersistentVolumeClaim').icon, word: 'Template', name: 'PersistentVolumeClaim template' };
+      return { icon: lookOf('PersistentVolumeClaim').icon, word: 'PVC template', name: 'PersistentVolumeClaim template' };
     case 'emptyDir':
       return { icon: 'folder', word: 'EmptyDir' };
     case 'hostPath':

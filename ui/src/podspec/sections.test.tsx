@@ -59,6 +59,12 @@ describe('the sections of a template', () => {
     expect(volumes.rows.map((row: unknown) => volumes.groupStart?.(row))).toEqual([true, false]);
     expect(volumes.columns.every((column: { readonly sortKey?: unknown }) => column.sortKey === undefined)).toBe(true);
   });
+
+  it('draw no rule where every volume has one mount: a rule between every pair of rows is a plain table', () => {
+    const once = { containers: [{ name: 'c', volumeMounts: [{ name: 'a', mountPath: '/a' }, { name: 'b', mountPath: '/b' }] }], volumes: [{ name: 'a', emptyDir: {} }, { name: 'b', emptyDir: {} }] };
+    const volumes = podSpecSections(podSpecModel(podSpecOf(once), 'checkout'), { resolve: detailTarget, status: false }).find((section) => section.id === 'volumes');
+    expect(volumes?.kind === 'table' ? volumes.groupStart : 'no table').toBeUndefined();
+  });
 });
 
 describe('the template of a workload', () => {
@@ -85,6 +91,14 @@ describe('the template of a workload', () => {
     const pods = { containers: [{ name: 'db', image: 'postgres:17', volumeMounts: [{ name: 'data', mountPath: '/var/lib/postgresql/data' }] }] };
     const record = hostRecord(body('StatefulSet', { replicas: 1, selector: {}, template: { spec: pods }, volumeClaimTemplates: claims }), 'statefulset:orders', 'k8s:apps/statefulsets');
     const rows = statefulSetOverview(record).template?.volumes.rows;
-    expect(rows?.map((row) => [row.volume, row.mark.word, row.mount?.path])).toEqual([['data', 'Template', '/var/lib/postgresql/data']]);
+    expect(rows?.map((row) => [row.volume, row.mark.word, row.mount?.path])).toEqual([['data', 'PVC template', '/var/lib/postgresql/data']]);
+  });
+
+  it('lists the claim and not the volume it shadows when a claim template has the name of a volume of the template: the claim is the one that is mounted', () => {
+    const pods = { containers: [{ name: 'db', volumeMounts: [{ name: 'data', mountPath: '/var/lib/db' }] }], volumes: [{ name: 'data', emptyDir: {} }, { name: 'scratch', emptyDir: {} }] };
+    const claims = [{ metadata: { name: 'data' }, spec: { resources: { requests: { storage: '5Gi' } } } }];
+    const record = hostRecord(body('StatefulSet', { replicas: 1, selector: {}, template: { spec: pods }, volumeClaimTemplates: claims }), 'statefulset:orders', 'k8s:apps/statefulsets');
+    const rows = statefulSetOverview(record).template?.volumes.rows;
+    expect(rows?.map((row) => [row.volume, row.mark.word, row.mount?.path])).toEqual([['scratch', 'EmptyDir', undefined], ['data', 'PVC template', '/var/lib/db']]);
   });
 });

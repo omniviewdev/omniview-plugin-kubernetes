@@ -17,6 +17,7 @@ import {
   VolumeTypeCell,
 } from './cells';
 import { CONTAINER_KIND_TITLES, type ContainerKind, type ContainerRow } from './containers';
+import { sourceRun } from './measure';
 import type { PodSpecModel } from './model';
 import type { VolumeRow, VolumesModel } from './volumes';
 
@@ -82,27 +83,24 @@ function containersSection(id: string, title: string, priority: number, kind: Co
 
 // --- the volumes ------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** What the sources of a row take, for the table's measure of the column: their words, and three em spaces for the glyph, the edge and the padding of each chip. The row itself gives way to the width it is given. */
-const sourceText = (row: VolumeRow): string => (row.first ? row.sources.map((source) => `${source.as === 'chip' ? '\u2003\u2003\u2003' : ''}${source.text}`).join('\u2003') : '');
-
 /** The mount path and the path inside the volume after it, for the measure of the column. */
-const pathText = (row: VolumeRow): string => (row.mount === undefined ? '' : `${row.mount.path}${row.mount.subPath === undefined ? '' : ` \u00b7 ${row.mount.subPath}`}`);
+const pathText = (row: VolumeRow): string => (row.mount === undefined ? '' : `${row.mount.path}${row.mount.subPath === undefined ? '' : ` \u203a ${row.mount.subPath}`}`);
 
 /** The columns of the Volumes table, kept by the plugin's resolver (the cells of the Source column ask it) and by whether the mounts say their container. */
 const columnsOfVolumes = new WeakMap<Resolve, readonly [ReadonlyArray<DataTableColumn<VolumeRow>>, ReadonlyArray<DataTableColumn<VolumeRow>>]>();
 
 /**
  * A row for each place a volume is mounted: a volume that is mounted twice is two rows, the second saying only its mount, so each mount is one line of a container, a path and an access, and a table of one-line rows draws
- * any number of them (the table draws a rule above the first row of each volume, so the rows of one read together). No column has a sort key: a sort would scatter the rows of a volume. The Container column is drawn
- * only when the template has more than one container, as the mock says its container then.
+ * any number of them. No column has a sort key: a sort would scatter the rows of a volume. The Container column is drawn only when the template has more than one container, as the mock says its container then. The Source
+ * column is as wide as its widest row needs (`sourceRun`: the words, and the room the chips take), and a row that has less room shows what fits and a `+N` chip for the rest.
  */
 function volumeColumns(resolve: Resolve, containers: boolean): ReadonlyArray<DataTableColumn<VolumeRow>> {
   let kept = columnsOfVolumes.get(resolve);
   if (kept === undefined) {
     const build = (withContainer: boolean): ReadonlyArray<DataTableColumn<VolumeRow>> => [
-      { id: 'name', header: 'Name', fit: 'id', text: (row) => row.volume, cell: (row) => <VolumeNameCell row={row} /> },
+      { id: 'name', header: 'Name', fit: 'id', text: (row) => (row.first ? row.volume : `\u21b3 ${row.volume}`), cell: (row) => <VolumeNameCell row={row} /> },
       { id: 'type', header: 'Type', fit: 'fixed', width: 120, cell: (row) => <VolumeTypeCell row={row} /> },
-      { id: 'source', header: 'Source', fit: 'flex', text: sourceText, cell: (row) => <VolumeSourceCell row={row} resolve={resolve} /> },
+      { id: 'source', header: 'Source', fit: 'flex', text: (row) => [sourceRun(row)], cell: (row) => <VolumeSourceCell row={row} resolve={resolve} /> },
       ...(withContainer ? [{ id: 'container', header: 'Container', fit: 'flex' as const, text: (row: VolumeRow) => row.mount?.container ?? '', cell: (row: VolumeRow) => <MountContainerCell row={row} /> }] : []),
       { id: 'path', header: 'Mounted at', fit: 'flex', text: (row) => [{ text: pathText(row), font: 'mono' }], keepEnd: () => 20, cell: (row) => <MountPathCell row={row} /> },
       { id: 'access', header: 'Access', fit: 'fixed', width: 72, cell: (row) => <MountAccessCell row={row} /> },
@@ -114,6 +112,10 @@ function volumeColumns(resolve: Resolve, containers: boolean): ReadonlyArray<Dat
   return kept[containers ? 1 : 0];
 }
 
+/**
+ * The Volumes section. A rule is drawn above the first row of each volume only where some volume has more than one row: where every volume has one, the rules would be a line between every pair of rows, which no other
+ * table has, and say nothing a row does not.
+ */
 function volumesSection(volumes: VolumesModel, resolve: Resolve): DetailTableSection<VolumeRow> {
   return {
     id: 'volumes',
@@ -124,7 +126,7 @@ function volumesSection(volumes: VolumesModel, resolve: Resolve): DetailTableSec
     columns: volumeColumns(resolve, volumes.containers),
     rows: volumes.rows,
     getRowKey: (row) => row.key,
-    groupStart: (row) => row.first,
+    groupStart: volumes.rows.some((row) => !row.first) ? (row) => row.first : undefined,
   };
 }
 

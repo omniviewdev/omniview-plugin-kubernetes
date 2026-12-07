@@ -160,8 +160,8 @@ describe('the claim templates of a StatefulSet', () => {
   it('are rows like the volumes of the template: a mount of one is found by its name, and one that nothing mounts is a row of its own', () => {
     expect(model.rows.map((row) => [row.volume, row.mark.word, row.mount?.path])).toEqual([
       ['config', 'ConfigMap', '/etc/db'],
-      ['data', 'Template', '/var/lib/db'],
-      ['backup', 'Template', undefined],
+      ['data', 'PVC template', '/var/lib/db'],
+      ['backup', 'PVC template', undefined],
     ]);
     expect(model.count).toBe(3);
   });
@@ -169,7 +169,7 @@ describe('the claim templates of a StatefulSet', () => {
   it('say the size as a fact, with the access it wants as the tip, and the class as a chip', () => {
     const data = model.rows.find((row) => row.volume === 'data');
     expect(sourcesOf(data).map((source) => [source.as, source.text, source.tip])).toEqual([['fact', '20 GiB', 'Access ReadWriteOnce'], ['chip', 'fast', undefined]]);
-    expect(data?.mark).toEqual({ icon: 'hard-drive-download', word: 'Template', name: 'PersistentVolumeClaim template' });
+    expect(data?.mark).toEqual({ icon: 'hard-drive-download', word: 'PVC template', name: 'PersistentVolumeClaim template' });
   });
 
   it('are none for a workload that has no claim templates', () => {

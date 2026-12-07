@@ -403,6 +403,13 @@ describe('the cells of the volumes and conditions tables', () => {
     expect(draw(volumeCells(view, 2).container).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Init container');
   });
 
+  it('draws the path inside the volume that a mount takes as a muted suffix, with its words for a screen reader', () => {
+    const sub = { metadata: { name: 's', namespace: 'n' }, spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'd', mountPath: '/var/lib/db', subPath: 'pgdata' }] }], volumes: [{ name: 'd', emptyDir: {} }] } };
+    const path = draw(volumeCells(viewOf(sub), 0).path);
+    expect(path).toHaveTextContent('/var/lib/db');
+    expect(path).toHaveTextContent('sub path pgdata');
+  });
+
   it('says a second mount of a volume with the name in the muted colour and without its type and its source, which the first row says', () => {
     const second = volumeCells(viewOf(rich), 2);
     expect(draw(second.name)).toHaveTextContent('work');

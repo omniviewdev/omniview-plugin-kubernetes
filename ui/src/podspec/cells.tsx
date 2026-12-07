@@ -17,6 +17,7 @@ import type { ObjectRef } from '../kinds/detail/overview';
 
 import styles from './cells.module.css';
 import type { ContainerKind, ContainerRow, ContainerState } from './containers';
+import { chromeOf } from './measure';
 import type { VolumeRow, VolumeSource } from './volumes';
 
 // What the cells of the tables of a template draw: the containers' and the volumes'. `sections.tsx` chooses the cell for a column; this file decides how it is drawn, from the kit's atoms.
@@ -82,12 +83,21 @@ export function ReadyCell({ ready }: { readonly ready: boolean | undefined }) {
 /** What an init or a debug container is called in the tip of its name: a regular one says nothing. */
 const CONTAINER_WORDS: Readonly<Partial<Record<ContainerKind, string>>> = { init: 'Init container', ephemeral: 'Debug container' };
 
+
 /**
  * The name of a volume. The first row of a volume says it as the name of the row; the row of another mount of the same volume says it again in the muted colour, so a row that scrolls into view alone still says whose
  * mount it is, and a screen reader reads each row whole.
  */
 export function VolumeNameCell({ row }: { readonly row: VolumeRow }) {
-  return row.first ? row.volume : <span className={styles.continued}>{row.volume}</span>;
+  // The mark says "the same volume as the row above" without the colour: in a theme where muted text is hardly different from plain text, the repeated name would read as the first row of another volume.
+  return row.first ? (
+    row.volume
+  ) : (
+    <span className={styles.continued}>
+      <span aria-hidden="true">{'\u21b3 '}</span>
+      {row.volume}
+    </span>
+  );
 }
 
 /** The kind of a volume, as its glyph and one compact word, on the first row of it. */
@@ -110,6 +120,7 @@ function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
     return {
       key: source.key,
       label: source.text,
+      chrome: chromeOf(source),
       node: (
         <span className={source.mono ? `${styles.fact} ${styles.mono}` : styles.fact}>
           <MiddleEllipsis path={source.path} {...tip(source.tip)}>
@@ -123,6 +134,7 @@ function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
   return {
     key: source.key,
     label: source.text,
+    chrome: chromeOf(source),
     node: (
       <ResourceChip kind={source.kind} icon={source.icon} type={source.type} cut={source.cut} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} tip={source.tip}>
         {source.text}
@@ -159,7 +171,7 @@ export function MountContainerCell({ row }: { readonly row: VolumeRow }) {
 
 /**
  * Where the container mounts it, in the code face. A long path gives way in the middle of its start, and what stays whole is its last segments, never part of a word. The path inside the volume that is mounted (`subPath`) is
- * a muted suffix that stays whole; a volume that nothing mounts says so with a dash.
+ * a muted suffix that stays whole, after a mark that is not the one the facts use, with its words for a screen reader; a volume that nothing mounts says so with a dash.
  */
 export function MountPathCell({ row }: { readonly row: VolumeRow }) {
   const { mount } = row;
@@ -170,7 +182,13 @@ export function MountPathCell({ row }: { readonly row: VolumeRow }) {
   return (
     <div className={`${styles.mono} ${styles.pathline}`}>
       <MiddleEllipsis path>{mount.path}</MiddleEllipsis>
-      {mount.subPath === undefined ? null : <span className={styles.suffix} {...tip(`Sub path ${mount.subPath}`)}>{`· ${mount.subPath}`}</span>}
+      {mount.subPath === undefined ? null : (
+        <span className={styles.suffix} {...tip(`Sub path ${mount.subPath}`)}>
+          <span aria-hidden="true">{'\u203a '}</span>
+          <span className={styles.hidden}>sub path </span>
+          {mount.subPath}
+        </span>
+      )}
     </div>
   );
 }

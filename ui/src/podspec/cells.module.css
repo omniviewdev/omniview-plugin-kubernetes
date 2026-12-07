@@ -30,8 +30,9 @@
   white-space: nowrap;
 }
 
-/* A mount path and, after it, the path inside the volume that is mounted: the path gives way, the suffix stays. */
+/* A mount path and, after it, the path inside the volume that is mounted: the path gives way, the suffix stays. The box holds the words that are for a screen reader. */
 .pathline {
+  position: relative;
   display: flex;
   align-items: baseline;
   min-width: 0;
@@ -41,4 +42,14 @@
 .suffix {
   flex: none;
   color: var(--ov-fg-muted);
+}
+
+/* A word for assistive technology that draws nothing: out of the flow, one pixel, clipped. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
