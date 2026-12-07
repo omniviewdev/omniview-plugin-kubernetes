@@ -223,7 +223,9 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 		return resource.Value{}, err
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(ctx, params.timeout)
+	scoped, endScope := client.StreamContext(ctx) // it ends with the credential that this generation signs in with, if it has one
+	defer endScope()
+	timeoutCtx, cancel := context.WithTimeout(scoped, params.timeout)
 	defer cancel()
 	stdout := &cappedWriter{limit: podExecOutputLimit}
 	stderr := &cappedWriter{limit: podExecOutputLimit}

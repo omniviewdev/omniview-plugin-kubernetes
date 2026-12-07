@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
@@ -59,13 +60,30 @@ type kubernetesProvider struct {
 	logger           *zap.SugaredLogger
 }
 
-func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)) (*kubernetesProvider, error) {
+// providerOption adjusts what newKubernetesProvider builds.
+type providerOption func(*kubeConnectionProvider)
+
+// withCredentials turns the credential broker on for the provider's connections, when the registry says it is on. A
+// provider without it starts every connection from its kubeconfig, as it did before the broker.
+func withCredentials(registry *credentials.Registry) providerOption {
+	return func(connections *kubeConnectionProvider) {
+		if registry.Enabled() {
+			connections.credentials = registry
+		}
+	}
+}
+
+func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string), options ...providerOption) (*kubernetesProvider, error) {
 	if retireMetrics == nil {
 		return nil, resourcev2.NewError("INVALID_REQUEST", "Native metric connection retirement is required")
 	}
+	connections := &kubeConnectionProvider{logger: logger}
+	for _, option := range options {
+		option(connections)
+	}
 	relationships := resourcers.RelationshipTable()
 	provider := &kubernetesProvider{
-		connections:     &kubeConnectionProvider{logger: logger},
+		connections:     connections,
 		catalogs:        make(map[string]*nativeCatalogSnapshot),
 		helpers:         nativeSpecializedHelpers(logger, relationships),
 		relationships:   relationships,

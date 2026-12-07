@@ -100,7 +100,7 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 	}
 	config := rest.CopyConfig(native.RESTConfig) // retain this generation's endpoint, TLS, identity and auth wrappers
 	config.Wrap(func(rt http.RoundTripper) http.RoundTripper { return podUpgradeTransport{rt} })
-	stream, cancel := context.WithCancel(ctx)
+	stream, cancel := native.StreamContext(ctx) // it ends with the credential that this generation signs in with, if it has one
 	defer cancel()
 	gate := &podShellIO{ctx: stream, tty: tty, opened: make(chan struct{}), admitted: make(chan struct{})}
 	run, err := preparePodStream(stream, native.StreamingClientset, config, t.namespace, t.name, t.container, podShellCommand(), false, gate, resize)

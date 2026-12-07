@@ -21,6 +21,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/pluginid"
+	pluginutils "github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
@@ -88,6 +89,13 @@ func podHandlerWithProvider(
 	clients, err := provider(ctx)
 	if err != nil {
 		return remoteerr.Sanitize("load kubernetes client", err)
+	}
+
+	// The terminal runs as the identity of the kubeconfig file, so it ends when the connection stops signing in as that identity.
+	if ctx.Connection != nil {
+		if streamContext, _, err = pluginutils.FileIdentitySession(streamContext, ctx.Connection.ID); err != nil {
+			return remoteerr.Sanitize("load kubernetes client", err)
+		}
 	}
 
 	diagnostic.stage, diagnostic.operation = "admission", "validate"
@@ -245,9 +253,18 @@ func streamPod(
 	}
 	go func() {
 		err := run()
+		// A session that was ended from here (its context was cancelled with a reason, see utils.FileIdentitySession) says why.
+		if cause := context.Cause(ctx); err != nil && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+			err = cause
+		}
+		// The host is told that the session is over whoever ended it: a terminal that nobody told it about would stay open, and silent.
 		select {
 		case stopChan <- err:
-		case <-ctx.Done():
+		default:
+			select {
+			case stopChan <- err:
+			case <-ctx.Done():
+			}
 		}
 	}()
 	return nil

@@ -16,7 +16,9 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
@@ -29,6 +31,19 @@ import (
 
 type kubeConnectionProvider struct {
 	logger *zap.SugaredLogger
+	// credentials is the credential broker's registry. It is nil while the broker is off, and a provider with none starts
+	// every connection from its kubeconfig, as it always did.
+	credentials *credentials.Registry
+	// build builds the clients of a connection from its kubeconfig. It is LoadBoundedResourceClients when it is nil.
+	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
+}
+
+// loadClients builds the clients of the connection from its kubeconfig.
+func (p *kubeConnectionProvider) loadClients(ctx context.Context, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
+	if p.build != nil {
+		return p.build(ctx, conn)
+	}
+	return LoadBoundedResourceClients(ctx, conn)
 }
 
 // connectionLogger returns the SDK logger for connection diagnostics.
@@ -57,18 +72,35 @@ func logKubeconfigSkipped(ctx context.Context, level logging.Level, index int, e
 }
 
 // CreateClient creates a new ClientSet from the connection in context.
+//
+// With the credential broker on, a connection that the host bound to a credential is authenticated by the token that the
+// host leases to it, and by nothing of its kubeconfig's user; one that no credential is bound to is built as it always
+// was. A bound connection whose credential cannot be had does not start.
 func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.ClientSet, error) {
 	session, ok := resource.SessionFromContext(ctx)
 	if !ok || session.Connection == nil {
 		return nil, fmt.Errorf("no session/connection in context")
 	}
 
-	bundle, err := LoadBoundedResourceClients(ctx, session.Connection)
+	var generation *credentials.Generation
+	buildCtx := ctx
+	if p.credentials != nil {
+		var err error
+		if generation, err = p.credentials.Open(ctx, session.Connection.ID); err != nil {
+			return nil, err
+		}
+		if generation.Bound() {
+			buildCtx = kubeauth.WithBoundAuth(ctx, generation.Wrap)
+		}
+	}
+
+	bundle, err := p.loadClients(buildCtx, session.Connection)
 	if err != nil {
+		_ = generation.Close()
 		return nil, err
 	}
 
-	return &clients.ClientSet{
+	set := &clients.ClientSet{
 		Clientset:           bundle.Clientset,
 		KubeClient:          bundle.Clientset,
 		DiscoveryClient:     bundle.Discovery,
@@ -77,10 +109,20 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 		HTTPClient:          bundle.HTTPClient,
 		StreamingClientset:  bundle.StreamingClientset,
 		StreamingHTTPClient: bundle.StreamingHTTPClient,
-	}, nil
+	}
+	if generation != nil {
+		set.Credential = generation
+		if err := generation.Commit(); err != nil {
+			// A newer start of the connection began while this one was building, so this one is not the connection's:
+			// it is not served, and what it built is ended.
+			_ = p.DestroyClient(ctx, set)
+			return nil, err
+		}
+	}
+	return set, nil
 }
 
-// DestroyClient stops and evicts every leased native informer source.
+// DestroyClient stops and evicts every leased native informer source, and ends the generation's hold on its credential.
 func (p *kubeConnectionProvider) DestroyClient(_ context.Context, client *clients.ClientSet) error {
 	if client == nil {
 		return nil
@@ -88,6 +130,9 @@ func (p *kubeConnectionProvider) DestroyClient(_ context.Context, client *client
 	client.ShutdownInformers()
 	if client.StreamingHTTPClient != nil {
 		utilnet.CloseIdleConnectionsFor(client.StreamingHTTPClient.Transport)
+	}
+	if client.Credential != nil {
+		return client.Credential.Close()
 	}
 	return nil
 }
@@ -408,7 +453,12 @@ func (p *kubeConnectionProvider) RefreshClient(ctx context.Context, client *clie
 		return fmt.Errorf("no session/connection in context")
 	}
 
-	fresh, err := LoadBoundedResourceClients(ctx, session.Connection)
+	if client.Credential != nil && client.Credential.Bound() {
+		// The clients it would build run as the identity of the kubeconfig, which is not the one this connection is bound to.
+		return resource.NewError("UNSUPPORTED", "A connection that signs in with a stored credential is refreshed by starting it again.")
+	}
+
+	fresh, err := p.loadClients(ctx, session.Connection)
 	if err != nil {
 		return fmt.Errorf("failed to refresh client: %w", err)
 	}

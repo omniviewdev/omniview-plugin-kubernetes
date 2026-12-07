@@ -27,6 +27,7 @@ capabilities:
     - log.v2
     - metric
     - visuals
+    - credential
 visuals:
     packs:
         - visuals/kubernetes-kinds.json

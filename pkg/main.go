@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
@@ -16,6 +17,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource"
 	"github.com/omniview/kubernetes/pkg/plugin/zapbridge"
 	"github.com/omniview/kubernetes/pkg/pluginid"
+	"github.com/omniview/kubernetes/pkg/utils"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/settings"
@@ -145,9 +147,18 @@ func main() {
 		warnClientLogLevel(err)
 	}
 
+	// The credential broker. What the plugin declares is fixed when the host binds it, before the host hydrates
+	// its settings, so the choice is a development switch of the process environment, read once here
+	// (docs/credentials.md). It is off unless the variable is exactly "1".
+	broker := credentials.NewRegistry(credentials.EnabledFromEnv(os.Getenv))
+	if broker.Enabled() {
+		logging.Default().Named("credentials").Infow(context.Background(), "credential broker development switch is on; the connection credential slot is declared",
+			"environment_variable", credentials.EnvEnabled)
+	}
+
 	// Register the capabilities
 	retireMetrics := pluginmetric.Register(plugin)
-	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics)
+	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker)
 	exec.Register(plugin, borrowConnection)
 	networker.Register(plugin)
 	// Logs are contract v2 only (the capability log.v2). The SDK refuses a registration that cannot
@@ -155,6 +166,14 @@ func main() {
 	if err := pluginlogs.Register(plugin, borrowLogClient); err != nil {
 		panic(fmt.Sprintf("failed to register logs: %v", err))
 	}
+	// The manifest declares the credential capability, so the host binds it before it starts the plugin, and does not
+	// run a plugin that declares the capability and does not serve it. Like the logs, a registration that the SDK
+	// refuses is a defect of the plugin, found at its start.
+	if err := credentials.Register(plugin, broker.Enabled()); err != nil {
+		panic(fmt.Sprintf("failed to register credentials: %v", err))
+	}
+	// The operations that build a client of their own from the kubeconfig ask the broker first.
+	utils.SetFileIdentityGate(broker)
 
 	// Serve the plugin
 	plugin.Serve()

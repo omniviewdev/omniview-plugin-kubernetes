@@ -80,7 +80,7 @@ func (p *resourceBuildProgress) done(event string) {
 }
 
 func buildResourceKubeClients(ctx context.Context, path, kubeContext string, progress *resourceBuildProgress) (*KubeClientBundle, error) {
-	strategy, err := DetectAuthStrategy(path, kubeContext)
+	strategy, err := detectStrategy(ctx, path, kubeContext)
 	if err != nil {
 		return nil, err
 	}

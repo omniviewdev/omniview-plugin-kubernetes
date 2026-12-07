@@ -8,6 +8,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/diag"
+	pluginutils "github.com/omniview/kubernetes/pkg/utils"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -68,6 +69,11 @@ func podNativeCommandWithProvider(provider nativeClientProvider, ctx *types.Plug
 	container := opts.Params["container"]
 	if container == "" {
 		return nil, resourcev2.NewError("INVALID_REQUEST", "Native Pod exec requires an explicit container.")
+	}
+
+	// The plan hands kubectl the kubeconfig file, so the command runs as the identity that file names.
+	if err = pluginutils.RequireFileIdentity(ctx.Connection); err != nil {
+		return nil, err
 	}
 
 	diagnostic.stage, diagnostic.operation = "execution", "kubeconfig"

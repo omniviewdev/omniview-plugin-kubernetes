@@ -29,6 +29,8 @@ type clientEntry struct {
 	readyClosed bool
 	err         error
 	cancel      context.CancelFunc
+	// epoch is the generation of the connection that the clients were built under (utils.AdmitFileIdentity).
+	epoch uint64
 }
 
 // ClientFactory builds kube clients from a connection. Factored out for testability.
@@ -94,7 +96,26 @@ func (c *ClientCache) Get(ctx context.Context, connectionID string, conn *types.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
+	// What the cache keeps was built from the kubeconfig file, so it asks at every use, a hit as well as a miss, whether the
+	// connection may still run as the file's identity and under which generation (utils.AdmitFileIdentity): clients that were
+	// built under another one are not served, and not kept.
+	identity := connectionID
+	if conn != nil {
+		identity = conn.ID
+	}
+	epoch, err := utils.AdmitFileIdentity(identity)
+	if err != nil {
+		c.Evict(connectionID)
+		return nil, err
+	}
+	for {
+		c.mu.Lock()
+		if stale := c.entries[connectionID]; stale == nil || stale.epoch == epoch {
+			break
+		}
+		c.mu.Unlock()
+		c.Evict(connectionID)
+	}
 	if c.stopped {
 		c.mu.Unlock()
 		return nil, resourcev2.NewError("UNAVAILABLE", "Metric client cache is closed")
@@ -118,7 +139,7 @@ func (c *ClientCache) Get(ctx context.Context, connectionID string, conn *types.
 		return entry.clients, nil
 	}
 	buildCtx, cancel := context.WithCancel(ctx)
-	entry := &clientEntry{ready: make(chan struct{}), cancel: cancel}
+	entry := &clientEntry{ready: make(chan struct{}), cancel: cancel, epoch: epoch}
 	c.entries[connectionID] = entry
 	c.mu.Unlock()
 	buildStarted := time.Now()
