@@ -64,64 +64,63 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   // The counts are said once the list is read, and not when the read failed and there is no list to count.
   const counted = view.loaded && (!view.failed || rows.length > 0);
 
+  const header = (
+    <PageHeader
+      title={PLUGIN_TITLE}
+      tile={LANDING_TILE}
+      facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
+      commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: importing === undefined ? overflow : [...(overflow ?? []), { id: 'import', label: 'Import from the previous version…', icon: 'arrow-down-to-line', onSelect: () => { setReviewing(true); } }] }}
+    />
+  );
+
   return (
-    <ViewFrame
-      label={PLUGIN_TITLE}
-      header={
-      <PageHeader
-        title={PLUGIN_TITLE}
-        tile={LANDING_TILE}
-        facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
-        commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: importing === undefined ? overflow : [...(overflow ?? []), { id: 'import', label: 'Import from the previous version…', icon: 'arrow-down-to-line', onSelect: () => { setReviewing(true); } }] }}
-      />
-      }
-    >
-    <Stack gap={12}>
-      {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
-      {importing === undefined ? null : <ImportOffer importing={importing} onReview={() => { setReviewing(true); }} tell={tell} />}
-      {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
-      {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
-      {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
-      {saved?.sentence === undefined ? null : <OrganizationNotice sentence={saved.sentence} />}
-      {view.failed ? (
-        <Notice
-          tone="error"
-          live="alert"
-          actions={
-            <Button size="compact" busy={refreshing} onClick={refresh}>
-              Retry
-            </Button>
-          }
-        >
-          {FAILED_WORDS}
-        </Notice>
-      ) : null}
-      {view.loaded ? null : (
-        <Text as="p" tone="muted">
-          {READING_WORDS}
-        </Text>
-      )}
-      {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint="" action={settingsAction(settings)} /> : null}
-      {rows.length === 0 || !answered ? null : (
-        <>
-          {filing === undefined ? null : <span role="status" className={styles.said}>{organize.said}</span>}
-          <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} collapse={organize.collapse.connections} />
-          {folders.map((folder) => (
-            <ConnectionsSection key={folder.id} title={folder.name} rows={rows.filter((row) => row.folders.includes(folder.id))} limit={FOLDER_LIMIT} to={{ page: CONNECTIONS_PAGE, params: folderParams(folder.id) }} columns={columns} menu={menu} collapse={organize.collapse.folder(folder)} actions={<ItemMenu menu={organize.folderMenu} kind="folder" item={folder} />} />
-          ))}
-          {views.length === 0 ? null : <ViewsSection views={views} menu={organize.viewMenu} />}
-        </>
-      )}
-      {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
-      {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
-      {organize.asked === undefined || filing === undefined ? null : organize.asked.kind === 'edit' ? (
-        <FolderSheet folder={organize.asked.folder} folders={filing} rows={rows} onClose={organize.stopAsking} />
-      ) : (
-        <DeleteFolderDialog folders={filing} folder={organize.asked.folder} onLeave={stay} onClose={organize.stopAsking} />
-      )}
-      {organize.naming === undefined || saved === undefined ? null : <ViewDialog views={saved} ask={organize.naming} onLeave={stay} onClose={organize.stopNaming} />}
-      {importing !== undefined && reviewing ? <ImportSheet importing={importing} onClose={() => { setReviewing(false); }} /> : null}
-    </Stack>
+    <ViewFrame label={PLUGIN_TITLE} bleed header={header}>
+      <Stack gap={12}>
+        {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
+        {importing === undefined ? null : <ImportOffer importing={importing} onReview={() => { setReviewing(true); }} tell={tell} />}
+        {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
+        {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
+        {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
+        {saved?.sentence === undefined ? null : <OrganizationNotice sentence={saved.sentence} />}
+        {view.failed ? (
+          <Notice
+            tone="error"
+            live="alert"
+            actions={
+              <Button size="compact" busy={refreshing} onClick={refresh}>
+                Retry
+              </Button>
+            }
+          >
+            {FAILED_WORDS}
+          </Notice>
+        ) : null}
+        {view.loaded ? null : (
+          <Text as="p" tone="muted">
+            {READING_WORDS}
+          </Text>
+        )}
+        {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint="" action={settingsAction(settings)} /> : null}
+        {rows.length === 0 || !answered ? null : (
+          <>
+            {filing === undefined ? null : <span role="status" className={styles.said}>{organize.said}</span>}
+            <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} collapse={organize.collapse.connections} />
+            {folders.map((folder) => (
+              <ConnectionsSection key={folder.id} title={folder.name} rows={rows.filter((row) => row.folders.includes(folder.id))} limit={FOLDER_LIMIT} to={{ page: CONNECTIONS_PAGE, params: folderParams(folder.id) }} columns={columns} menu={menu} collapse={organize.collapse.folder(folder)} actions={<ItemMenu menu={organize.folderMenu} kind="folder" item={folder} />} />
+            ))}
+            {views.length === 0 ? null : <ViewsSection views={views} menu={organize.viewMenu} />}
+          </>
+        )}
+        {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+        {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
+        {organize.asked === undefined || filing === undefined ? null : organize.asked.kind === 'edit' ? (
+          <FolderSheet folder={organize.asked.folder} folders={filing} rows={rows} onClose={organize.stopAsking} />
+        ) : (
+          <DeleteFolderDialog folders={filing} folder={organize.asked.folder} onLeave={stay} onClose={organize.stopAsking} />
+        )}
+        {organize.naming === undefined || saved === undefined ? null : <ViewDialog views={saved} ask={organize.naming} onLeave={stay} onClose={organize.stopNaming} />}
+        {importing !== undefined && reviewing ? <ImportSheet importing={importing} onClose={() => { setReviewing(false); }} /> : null}
+      </Stack>
     </ViewFrame>
   );
 }

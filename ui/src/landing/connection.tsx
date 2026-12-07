@@ -47,18 +47,19 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
 
   // A key the host does not list (the connection was removed, or its kubeconfig changed) is a state of its own and not a crash; until the host has answered, or when it could not, the page says that instead.
   if (row === undefined) {
+    const header = <PageHeader title={CONNECTION_TITLE} tile={TILE} path={[home, { label: CONNECTION_TITLE }]} />;
     return (
-      <ViewFrame label={CONNECTION_TITLE} header={<PageHeader title={CONNECTION_TITLE} tile={TILE} path={[home, { label: CONNECTION_TITLE }]} />}>
-      <Stack gap={12}>
-        {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
-          <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
-        ) : (
-          <Stack gap={12} align="center">
-            <EmptyState icon="server" title="This connection is no longer available" hint="" action={settingsAction(settings)} />
-            <Link to={{ page: CONNECTIONS_PAGE }}>Back to Connections</Link>
-          </Stack>
-        )}
-      </Stack>
+      <ViewFrame label={CONNECTION_TITLE} bleed header={header}>
+        <Stack gap={12}>
+          {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
+            <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
+          ) : (
+            <Stack gap={12} align="center">
+              <EmptyState icon="server" title="This connection is no longer available" hint="" action={settingsAction(settings)} />
+              <Link to={{ page: CONNECTIONS_PAGE }}>Back to Connections</Link>
+            </Stack>
+          )}
+        </Stack>
       </ViewFrame>
     );
   }
@@ -81,54 +82,55 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   };
   const facts: readonly KeyValueRow[] = [{ label: 'Display name', value: row.name }, ...CONTEXT.flatMap(([label, name, mono]) => (labels[name] ? [{ label, value: labels[name], mono }] : []))];
 
+  const header = <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />;
   return (
-    <ViewFrame label={`${CONNECTION_TITLE}: ${row.name}`} header={<PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />}>
-    <Stack gap={12}>
-      {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
-      {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
-      {row.reason === undefined ? null : <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status">{row.reason}</Notice>}
-      <SectionCard title="Connection" pad>
-        <KeyValue rows={facts} />
-      </SectionCard>
-      {!answered || identify === undefined ? null : (
-        <SectionCard title="Organization" pad>
-          <Stack gap={12}>
-            <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
-              <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
-            </Field>
-            <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
-            {foldering === undefined ? null : (
-              <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
-                <Stack gap={12}>
-                  {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders</Text> : null}
-                  {foldering.folders.map((folder) => {
-                    const { checked, disabled, onChange } = membership(row, folder, organize.save, foldering.change);
-                    const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}`;
-                    return (
-                      <Field key={folder.id} label={folder.name} layout="row" help={why}>
-                        <Checkbox checked={checked} disabledReason={why ?? organize.unavailable(row, foldering.sentence)} onCheckedChange={onChange} />
-                      </Field>
-                    );
-                  })}
-                </Stack>
-              </Disclosure>
-            )}
-            {pin === undefined ? null : (
-              <Field label="Pinned" layout="row">
-                <Toggle checked={row.pinned} disabledReason={pin.disabled} onCheckedChange={pin.toggle} />
-              </Field>
-            )}
-          </Stack>
+    <ViewFrame label={`${CONNECTION_TITLE}: ${row.name}`} bleed header={header}>
+      <Stack gap={12}>
+        {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
+        {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
+        {row.reason === undefined ? null : <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status">{row.reason}</Notice>}
+        <SectionCard title="Connection" pad>
+          <KeyValue rows={facts} />
         </SectionCard>
-      )}
-      {/* The platform and the region are the row's (`rowsOf`: what the labels state), which the folders' rules, the facets and the search read: this page has one notion of each. Only the version has no other source than what the cluster says. */}
-      <SectionCard title="Cluster" pad>
-        <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
-      </SectionCard>
-      {settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} name={row.name} openSettings={settings.open} />}
-      {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
-      {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
-    </Stack>
+        {!answered || identify === undefined ? null : (
+          <SectionCard title="Organization" pad>
+            <Stack gap={12}>
+              <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
+                <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
+              </Field>
+              <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
+              {foldering === undefined ? null : (
+                <Disclosure title="Folders" meta={`${String(row.folders.length)} of ${String(foldering.folders.length)}`} defaultOpen aside={<Button size="compact" variant="ghost" icon="folder-plus" disabledReason={foldering.sentence} onClick={() => { organize.create(row); }}>New folder…</Button>}>
+                  <Stack gap={12}>
+                    {foldering.folders.length === 0 ? <Text as="p" tone="muted">No folders</Text> : null}
+                    {foldering.folders.map((folder) => {
+                      const { checked, disabled, onChange } = membership(row, folder, organize.save, foldering.change);
+                      const why = disabled === undefined ? undefined : `${disabled}: ${said(folder.rules)}`;
+                      return (
+                        <Field key={folder.id} label={folder.name} layout="row" help={why}>
+                          <Checkbox checked={checked} disabledReason={why ?? organize.unavailable(row, foldering.sentence)} onCheckedChange={onChange} />
+                        </Field>
+                      );
+                    })}
+                  </Stack>
+                </Disclosure>
+              )}
+              {pin === undefined ? null : (
+                <Field label="Pinned" layout="row">
+                  <Toggle checked={row.pinned} disabledReason={pin.disabled} onCheckedChange={pin.toggle} />
+                </Field>
+              )}
+            </Stack>
+          </SectionCard>
+        )}
+        {/* The platform and the region are the row's (`rowsOf`: what the labels state), which the folders' rules, the facets and the search read: this page has one notion of each. Only the version has no other source than what the cluster says. */}
+        <SectionCard title="Cluster" pad>
+          <KeyValue rows={[{ label: 'Platform', value: row.platform }, { label: 'Region', value: row.region }, { label: 'Kubernetes', value: <FactValue plugin={plugin} row={row} fact="version" /> }]} />
+        </SectionCard>
+        {settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} name={row.name} openSettings={settings.open} />}
+        {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+        {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
+      </Stack>
     </ViewFrame>
   );
 }
