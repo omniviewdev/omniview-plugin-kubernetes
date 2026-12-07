@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RouteV1 } from '../../contract/v1';
 import { hostRecord } from '../../kinds/testing';
+import type { ContainerKind } from '../../podspec/containers';
 import { podPageDefinition } from '../index';
-import type { ContainerKind } from '../overview/model';
 
 import { podLogTarget, podLogTargetId, podSourceVisual, type PodLogTargetInputs } from './target';
 

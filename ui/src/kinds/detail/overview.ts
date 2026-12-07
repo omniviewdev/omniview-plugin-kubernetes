@@ -1,6 +1,7 @@
 import type { StatusSummaryItem, TagItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import type { PodSpecModel } from '../../podspec/model';
 import type { KindStatus } from '../status';
 
 import type { ConditionRow } from './conditions';
@@ -46,6 +47,8 @@ export type KindOverview = {
   readonly conditions: readonly ConditionRow[];
   readonly labels: readonly TagModel[];
   readonly annotations: readonly TagModel[];
+  /** The tables of the Pod template of a workload (`spec.template.spec`): its containers and its volumes, which the page draws as a Pod's page draws its own (`../../podspec/`). Absent for a kind that makes no Pods. */
+  readonly template?: PodSpecModel | undefined;
 };
 
 type FactOptions = { readonly wide?: true };

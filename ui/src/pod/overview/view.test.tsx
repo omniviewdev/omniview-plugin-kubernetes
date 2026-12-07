@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { LinkProvider } from '@omniviewdev/kit';
 import { cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DetailKvSection, DetailSection, DetailTagsSection, DetailView } from '../../contract/v1';
+import { detailTarget } from '../../kinds';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
 
@@ -25,7 +27,7 @@ const pods: { readonly captures: readonly Capture[] } = JSON.parse(readFileSync(
 const logs = { onSelect: vi.fn(), disabledReason: undefined };
 const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() } };
 const remove = { onSelect: vi.fn(), disabledReason: 'This Pod is already terminating.' };
-const inputs = { age: '10m', invoke: vi.fn(), logs, shell, remove, forward: { entries: [] } };
+const inputs = { age: '10m', invoke: vi.fn(), logs, shell, remove, forward: { entries: [] }, resolve: detailTarget };
 const viewOf = (object: unknown, age = '10m'): DetailView =>
   podView(podOverview(podDetail(hostRecord(object))), { ...inputs, age });
 const fixture = (name: string): unknown => {
@@ -80,7 +82,12 @@ const detailsOf = (view: DetailView): DetailKvSection => {
 };
 
 /** A cell as the table draws it, rendered alone: the container of its own render, so each cell is read apart from the others. */
-const draw = (node: ReactNode): HTMLElement => render(<div>{node}</div>).container;
+const draw = (node: ReactNode): HTMLElement =>
+  render(
+    <LinkProvider handler={{ hrefOf: (target) => `#/${target.page}`, onOpen: vi.fn() }}>
+      <div>{node}</div>
+    </LinkProvider>,
+  ).container;
 
 /** The cells of one row of a table, by column. */
 function cellsOf(view: DetailView, id: string, row: number): Record<string, ReactNode> {
@@ -147,6 +154,7 @@ describe('the header', () => {
     const view = podView(podOverview(podDetail(hostRecord(rich))), {
       age: '1m',
       invoke,
+      resolve: detailTarget,
       shell,
       remove,
       logs: {
@@ -255,7 +263,13 @@ describe('the tables', () => {
     const containers = tableOf(view, 'containers');
     expect(containers.rows.map((row: unknown) => containers.getRowKey(row))).toEqual(['regular:app', 'regular:sidecar']);
     const volumes = tableOf(view, 'volumes');
-    expect(volumes.rows.map((row: unknown) => volumes.getRowKey(row))).toEqual(['config', 'work', 'cache', 'creds']);
+    expect(volumes.rows.map((row: unknown) => volumes.getRowKey(row))).toEqual([
+      'config#regular:app:/etc/app',
+      'work#regular:app:/work',
+      'work#init:init-config:/work',
+      'cache#regular:app:/cache',
+      'creds#regular:sidecar:/etc/creds',
+    ]);
   });
 
   it('calls the sections of the three kinds of container what the Logs menu calls their groups', () => {
@@ -330,16 +344,85 @@ describe('the cells of the containers table', () => {
 });
 
 describe('the cells of the volumes and conditions tables', () => {
-  it('draws the source of a volume in the code face when it is a path, with its type in the tip, and the way it is mounted', () => {
+  const volumeCells = (view: DetailView, row: number) => cellsOf(view, 'volumes', row);
+
+  it('has one line for each mount: the container column only when the Pod has several containers, and the access in a column of its own', () => {
+    const columnIds = (of: DetailView) => tableOf(of, 'volumes').columns.map((column: { readonly id: string }) => column.id);
+    expect(columnIds(viewOf(rich))).toEqual(['name', 'type', 'source', 'container', 'path', 'access']);
+    const single = { metadata: { name: 's', namespace: 'n' }, spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'v', mountPath: '/v' }] }], volumes: [{ name: 'v', emptyDir: {} }] } };
+    expect(columnIds(viewOf(single))).toEqual(['name', 'type', 'source', 'path', 'access']);
+    expect(tableOf(viewOf(rich), 'volumes').rows).toHaveLength(5);
+  });
+
+  it('draws the kind of a volume as a glyph and one compact word, with the whole name in the tip', () => {
+    const claim = { metadata: { name: 'c', namespace: 'n' }, spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'd', mountPath: '/d' }] }], volumes: [{ name: 'd', persistentVolumeClaim: { claimName: 'data' } }] } };
+    const type = draw(volumeCells(viewOf(claim), 0).type);
+    expect(type).toHaveTextContent('PVC');
+    expect(type.querySelector('[data-ov-part="kind-label"]')).toHaveAttribute('data-ov-tip', 'PersistentVolumeClaim');
+    expect(type.querySelector('svg')).toHaveAttribute('data-ov-glyph', 'hard-drive-download');
+  });
+
+  it('draws what a source names as chips, and a link only where the plugin has a page for the kind: a ConfigMap is one, a Secret is not yet', () => {
+    const view = viewOf(rich);
+    const config = draw(volumeCells(view, 0).source);
+    expect(config.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(1);
+    expect(config.querySelector('a')).toHaveTextContent('rich-config');
+    const secret = draw(volumeCells(view, 4).source);
+    expect(secret).toHaveTextContent('rich-secret');
+    expect(secret.querySelector('a')).toBeNull();
+  });
+
+  it('draws a medium and a limit as muted text and not as chips: a chip is for a thing', () => {
+    const cache = draw(volumeCells(viewOf(rich), 3).source);
+    expect(cache.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(0);
+    expect(cache).toHaveTextContent('Memory · 64 MiB limit');
+  });
+
+  it('draws the source of a volume that is a path as text, with its type in the tip, and where it is mounted', () => {
     const host = {
       metadata: { name: 'h', namespace: 'n' },
       spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'h', mountPath: '/h' }] }], volumes: [{ name: 'h', hostPath: { path: '/var/log', type: 'Directory' } }] },
     };
-    const cells = cellsOf(viewOf(host), 'volumes', 0);
-    expect(draw(cells.source)).toHaveTextContent('/var/log');
-    expect(draw(cells.source).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Type Directory');
-    expect(draw(cells.mounted)).toHaveTextContent('/h');
+    const cells = volumeCells(viewOf(host), 0);
+    const source = draw(cells.source);
+    expect(source.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(0);
+    expect(source).toHaveTextContent('/var/log');
+    expect(source.querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Type Directory');
+    expect(draw(cells.path)).toHaveTextContent('/h');
     expect(draw(cells.type)).toHaveTextContent('HostPath');
+  });
+
+  it('draws each mount as a container, a path in the code face and an access: read only with a lock in words a screen reader reads, and read and write', () => {
+    const view = viewOf(rich);
+    const first = volumeCells(view, 0);
+    expect(draw(first.container)).toHaveTextContent('app');
+    expect(draw(first.path)).toHaveTextContent('/etc/app');
+    expect(draw(first.access).querySelector('[data-ov-part="access-chip"]')).toHaveAttribute('data-ov-mode', 'read-only');
+    expect(draw(volumeCells(view, 1).access).querySelector('[data-ov-part="access-chip"]')).toHaveAttribute('data-ov-mode', 'read-write');
+    // an init container says so in the tip of its name
+    expect(draw(volumeCells(view, 2).container).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Init container');
+  });
+
+  it('draws the path inside the volume that a mount takes as a muted suffix, with its words for a screen reader', () => {
+    const sub = { metadata: { name: 's', namespace: 'n' }, spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'd', mountPath: '/var/lib/db', subPath: 'pgdata' }] }], volumes: [{ name: 'd', emptyDir: {} }] } };
+    const path = draw(volumeCells(viewOf(sub), 0).path);
+    expect(path).toHaveTextContent('/var/lib/db');
+    expect(path).toHaveTextContent('sub path pgdata');
+  });
+
+  it('says a second mount of a volume with the name in the muted colour and without its type and its source, which the first row says', () => {
+    const second = volumeCells(viewOf(rich), 2);
+    expect(draw(second.name)).toHaveTextContent('work');
+    expect(draw(second.type).firstElementChild).toBeEmptyDOMElement();
+    expect(draw(second.source).firstElementChild).toBeEmptyDOMElement();
+    expect(draw(volumeCells(viewOf(rich), 1).name)).toHaveTextContent('work');
+  });
+
+  it('draws a volume that nothing mounts as one row with a dash for its mount', () => {
+    const idle = { metadata: { name: 'i', namespace: 'n' }, spec: { containers: [{ name: 'c' }], volumes: [{ name: 'idle', emptyDir: {} }] } };
+    const cells = volumeCells(viewOf(idle), 0);
+    expect(draw(cells.path).querySelector('[role="img"]')).toHaveAccessibleName('Not mounted');
+    expect(draw(cells.access).firstElementChild).toBeEmptyDOMElement();
   });
 
   it('draws a condition with the glyph of its role, its message in the tip, and when it changed', () => {
