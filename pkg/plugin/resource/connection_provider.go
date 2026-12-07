@@ -323,13 +323,25 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		return nil, fmt.Errorf("no session in context")
 	}
 
+	// Subscribed before the setting is read: a change that lands during the set-up is signalled, and handled once the
+	// watch runs, so the watched set never stays on a stale value.
+	configChanged := make(chan struct{}, 1)
+	cancelSubscription := session.PluginConfig.Subscribe(settings.Keys("kubeconfigs"), func(context.Context, settings.ChangeSet) {
+		select {
+		case configChanged <- struct{}{}:
+		default:
+		}
+	})
+
 	kubeconfigs, err := session.PluginConfig.GetStringSlice("kubeconfigs")
 	if err != nil {
+		cancelSubscription()
 		return nil, fmt.Errorf("failed to get kubeconfigs from settings: %w", err)
 	}
 
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
+		cancelSubscription()
 		return nil, fmt.Errorf("failed to create fsnotify watcher: %w", err)
 	}
 
@@ -433,16 +445,6 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 	pushRefresh()
 
-	// A change of the setting is read when it is handled, not when it is sent, so the latest value wins however
-	// many changes arrive while the watcher is busy.
-	configChanged := make(chan struct{}, 1)
-	cancelSubscription := session.PluginConfig.Subscribe(settings.Keys("kubeconfigs"), func(context.Context, settings.ChangeSet) {
-		select {
-		case configChanged <- struct{}{}:
-		default:
-		}
-	})
-
 	const debounce = 250 * time.Millisecond
 	timer := time.NewTimer(time.Hour)
 	if !timer.Stop() {
@@ -478,6 +480,9 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 					continue
 				}
 				followSetting(paths)
+				// The snapshot of the new set goes out now, so a host that does not run the connection discovery
+				// effect rediscovers from what this watch sends all the same.
+				pushRefresh()
 
 			case ev := <-w.Events:
 				for _, p := range configured() {
