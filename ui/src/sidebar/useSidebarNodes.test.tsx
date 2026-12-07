@@ -1,3 +1,4 @@
+import { avatarColorOf } from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,6 @@ import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, detailTarget, sidebarNodes } 
 import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
-import { hueOf } from '../landing/hue';
 import * as model from '../landing/model';
 import { change as changeFolders, moveFolder } from '../landing/organization/folders';
 import { diskOf } from '../landing/organization/testing';
@@ -557,6 +557,8 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(group()?.children?.map((leaf) => [leaf.label, leaf.count, leaf.page, leaf.params])).toEqual([['Production', 2, 'connections', { folder: 'f1' }], ['Empty', 0, 'connections', { folder: 'f2' }]]);
     // The entry wears the folder's icon and color, and the folder icon and no color where it has none.
     expect(group()?.children?.map((leaf) => [leaf.icon, leaf.tone])).toEqual([['shield', 'red'], ['folder', undefined]]);
+    // And it is drawn as the host's visual store draws the folder (`folder:` key): what a pack or a rule of the person's says of it wins over the icon and the color, which stand until it says.
+    expect(group()?.children?.map((leaf) => leaf.visual)).toEqual(['folder:kubernetes/f1', 'folder:kubernetes/f2']);
 
     // At a folder with a platform chosen: its entry has the route's very parameters, and the entries of the states leave the folder and keep the platform.
     rerender(context([], undefined, 'kubernetes', 'connections', { folder: 'f1', platform: 'EKS' }, host.connections));
@@ -670,10 +672,20 @@ describe('useSidebarNodes: on a page of the landing', () => {
   it('draws a connection\'s row in the color the person gave its avatar (the tone the tile has on the pages), and in the hue of its name where they gave none or gave one this build does not know', async () => {
     saved.identities = diskOf({ version: 1, entries: { alpha: { color: 'red', tags: ['prod'] }, beta: { color: 'magenta' }, away: { color: 'green' } } }).window();
     const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
-    expect(result.current?.at(-1)?.children?.map((leaf) => leaf.tone)).toEqual([hueOf('alpha'), hueOf('beta'), hueOf('gamma')]);
+    expect(result.current?.at(-1)?.children?.map((leaf) => leaf.tone)).toEqual([avatarColorOf('alpha'), avatarColorOf('beta'), avatarColorOf('gamma')]);
     await act(async () => {
       await Promise.resolve();
     });
-    expect(result.current?.at(-1)?.children?.map((leaf) => [leaf.label, leaf.tone])).toEqual([['alpha', 'red'], ['beta', hueOf('beta')], ['gamma', hueOf('gamma')]]);
+    expect(result.current?.at(-1)?.children?.map((leaf) => [leaf.label, leaf.tone])).toEqual([['alpha', 'red'], ['beta', avatarColorOf('beta')], ['gamma', avatarColorOf('gamma')]]);
+  });
+
+  it('draws each connection\'s row as the host\'s visual store draws the connection (`conn:` key of the plugin it is installed under), whatever the color and the glyph that stand until it says', () => {
+    const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
+    const leaves = result.current?.at(-1)?.children ?? [];
+    expect(leaves.map((leaf) => [leaf.connection, leaf.visual, leaf.icon])).toEqual([
+      ['alpha', 'conn:kubernetes/alpha', 'server'],
+      ['beta', 'conn:kubernetes/beta', 'server'],
+      ['gamma', 'conn:kubernetes/gamma', 'server'],
+    ]);
   });
 });

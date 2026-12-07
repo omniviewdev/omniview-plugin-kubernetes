@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -14,8 +15,9 @@ import (
 )
 
 // NativeMutate admits the selected native verb independently. A type supporting
-// create does not thereby promise update or delete.
-func NativeMutate(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, verbs []string, request resourcev2.MutationRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
+// create does not thereby promise update or delete. derive, when not nil,
+// derives the facts of the object a create or update returns; a delete has none.
+func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, verbs []string, request resourcev2.MutationRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
 	ctx, crud := startNativeCRUD(ctx, nativeCRUDVerb(request.Operation), request.Reference.Address.Type, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
 	defer func() { crud.end(retErr) }()
 	if err := resourcev2.ValidateMutationRequest(request); err != nil {
@@ -50,7 +52,7 @@ func NativeMutate(ctx context.Context, client dynamic.Interface, gvr schema.Grou
 		if request.ExpectedRevision != nil && object.GetResourceVersion() != *request.ExpectedRevision {
 			return resourcev2.Record{}, resourcev2.NewError("CONFLICT", "Kubernetes object revision changed")
 		}
-		record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation)
+		record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, nil)
 		if err != nil {
 			return resourcev2.Record{}, err
 		}
@@ -93,7 +95,7 @@ func NativeMutate(ctx context.Context, client dynamic.Interface, gvr schema.Grou
 		if err != nil {
 			return resourcev2.Record{}, err
 		}
-		return nativeRecord(created, gvr, request.Reference.Address, namespaced, namespace, representation)
+		return nativeRecord(created, gvr, request.Reference.Address, namespaced, namespace, representation, derive.For(request.Reference.Address.Provider, request.Reference.Address.Authority))
 	}
 	if request.Reference.Incarnation != nil {
 		if object.GetUID() != "" && string(object.GetUID()) != *request.Reference.Incarnation {
@@ -111,7 +113,7 @@ func NativeMutate(ctx context.Context, client dynamic.Interface, gvr schema.Grou
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
-	return nativeRecord(updated, gvr, request.Reference.Address, namespaced, namespace, representation)
+	return nativeRecord(updated, gvr, request.Reference.Address, namespaced, namespace, representation, derive.For(request.Reference.Address.Provider, request.Reference.Address.Authority))
 }
 
 // Kubernetes unstructured JSON has signed integers and date-time strings. This

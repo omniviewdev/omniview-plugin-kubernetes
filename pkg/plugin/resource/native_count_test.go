@@ -34,7 +34,7 @@ func widgetsAPI(t *testing.T, populations ...nativeChunkPopulation) (*countAPI, 
 	}
 	client := api.client()
 	return api, func(request resourcev2.EnumerateRequest) (resourcev2.SourcePage, error) {
-		return NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	}
 }
 
@@ -113,7 +113,7 @@ func TestTheCountOfAClusterScopedKind(t *testing.T) {
 	client := api.client()
 	enumerate := func(pageSize uint32) (resourcev2.SourcePage, error) {
 		request := resourcev2.EnumerateRequest{Target: countTarget(nodes), PageSize: pageSize}
-		return NativeEnumerate(context.Background(), client, nodes.gvr, false, request, resourcev2.Representation{ID: request.Target.Representation, Revision: request.Target.Representation})
+		return NativeEnumerate(context.Background(), nil, client, nodes.gvr, false, request, resourcev2.Representation{ID: request.Target.Representation, Revision: request.Target.Representation})
 	}
 	page, err := enumerate(1)
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestTheCountOfALabelQueryIsExactOnlyWhenTheQueryEndsInThePage(t *testing.T)
 		}
 		// a server that counts what remains under a selector would count something else than the matches: whatever it says is not the count
 		api.remainingUnderSelector = 999
-		page, err := NativeQuery(context.Background(), api.client(), nativeTestGVR, true, query("app=api", 2), nativeTestRepresentation())
+		page, err := NativeQuery(context.Background(), nil, api.client(), nativeTestGVR, true, query("app=api", 2), nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 2)
 		require.NotNil(t, page.NextCursor)
@@ -164,14 +164,14 @@ func TestTheCountOfALabelQueryIsExactOnlyWhenTheQueryEndsInThePage(t *testing.T)
 		for i, object := range api.collection(aCustomKind).objects {
 			object.SetLabels(map[string]string{"app": map[bool]string{true: "api", false: "other"}[i%3 == 0]})
 		}
-		page, err := NativeQuery(context.Background(), api.client(), nativeTestGVR, true, query("app=api", 50), nativeTestRepresentation())
+		page, err := NativeQuery(context.Background(), nil, api.client(), nativeTestGVR, true, query("app=api", 50), nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 4)
 		requireCount(t, page, "exact", 4)
 	})
 	t.Run("no match: exact zero", func(t *testing.T) {
 		api, _ := widgetsAPI(t, nativeChunkPopulation{"shop", 10})
-		page, err := NativeQuery(context.Background(), api.client(), nativeTestGVR, true, query("app=none", 50), nativeTestRepresentation())
+		page, err := NativeQuery(context.Background(), nil, api.client(), nativeTestGVR, true, query("app=none", 50), nativeTestRepresentation())
 		require.NoError(t, err)
 		requireCount(t, page, "exact", 0)
 	})

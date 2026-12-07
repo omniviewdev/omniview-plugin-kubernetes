@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -52,9 +53,9 @@ func nativePageCount(page resourcev2.SourcePage, continued, countable bool, rema
 // open, the source's count in place of the server's.
 //
 // source is the resource the kind's live source follows, which is the one the sources are kept by; served is the version the page is read from.
-func nativeEnumerateCounted(ctx context.Context, client *clients.ClientSet, source schema.GroupVersionResource, served nativeServedType, representation resourcev2.Representation, request resourcev2.EnumerateRequest) (resourcev2.SourcePage, error) {
+func nativeEnumerateCounted(ctx context.Context, derive *facts.Native, client *clients.ClientSet, source schema.GroupVersionResource, served nativeServedType, representation resourcev2.Representation, request resourcev2.EnumerateRequest) (resourcev2.SourcePage, error) {
 	read := func(ctx context.Context) (resourcev2.SourcePage, error) {
-		return NativeEnumerate(ctx, client.DynamicClient, served.GVR, served.API.Namespaced, request, representation)
+		return NativeEnumerate(ctx, derive, client.DynamicClient, served.GVR, served.API.Namespaced, request, representation)
 	}
 	var page resourcev2.SourcePage
 	var err error

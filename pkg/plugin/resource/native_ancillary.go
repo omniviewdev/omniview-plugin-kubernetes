@@ -290,7 +290,7 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 		if request.Action == "drain" {
 			operation = "get_node"
 		}
-		if _, err := NativeGet(ctx, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, binding.Descriptor.Representations[0]); err != nil {
+		if _, err := NativeGet(ctx, nil, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, binding.Descriptor.Representations[0]); err != nil {
 			return err
 		}
 		delegated = true

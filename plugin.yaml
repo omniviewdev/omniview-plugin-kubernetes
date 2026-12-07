@@ -26,6 +26,12 @@ capabilities:
     - networker
     - log.v2
     - metric
+    - visuals
+visuals:
+    packs:
+        - visuals/kubernetes-kinds.json
+        - visuals/observability.json
+        - visuals/platform.json
 exports:
     connections:
         operations: [catalog, get, enumerate, update]

@@ -112,9 +112,9 @@ and its first release (the owner).
 
 Browse, inspect, edit, and manage Kubernetes clusters without leaving Omniview. The Kubernetes plugin provides real-time resource tables, an integrated terminal, log streaming, port forwarding, Helm chart management, cluster metrics, and full YAML editing — all from a single, unified interface.
 
-Resource icons come from the upstream [Kubernetes Icons Set](https://github.com/kubernetes/community/tree/aeee117fa02e25b68298999d699fb45bdc91acb7/icons), bundled under Apache-2.0. Source attribution and license live in `ui/src/icons/kubernetes/NOTICE` and `LICENSE`. The plugin registers one `ResourceIconSetV1` at `omniview/resource/icons`; both sidebar layouts and the host search palette reuse it. Icons use exact native logical Types, independent of served API version. Unknown resources and custom groups use the host fallback.
+Resource visuals are declarative packs that the host loads from `visuals/` (listed under `visuals.packs` in `plugin.yaml`); the host evaluates them and serves the artwork as PNG, and the UI only renders the result. `visuals/kubernetes-kinds.json` gives every kind a type default: each shipped kind, the other built-in groups, Helm releases, charts and repositories, known custom resource groups with their project's mark (cert-manager, Argo, Flux, Istio, KEDA, Prometheus Operator and others), and the generic custom resource glyph for any other type. `visuals/observability.json` and `visuals/platform.json` brand workloads, their Pods' containers, Prometheus Operator resources and Helm releases by exact image repository or installed chart; a workload's style passes to the objects it controls. The rules test facts the plugin derives in Go while it reads each object (`pkg/plugin/resource/facts`: `primaryImage`, a container's `image`, `secretType`, `chart`).
 
-Native artwork is adapted to monochrome resource glyphs without blue badges and uses inherited `currentColor` in every theme. Trusted bundled SVG geometry is imported inline, so sidebar and search icons need no image requests or cross-origin asset URLs. Sanitized assets contain no scripts, embedded HTML, external references, or style URLs; regression tests enforce the geometry and attribute allowlists. Modification details remain in `NOTICE`.
+Glyphs (`visuals/glyphs/`) are single-path 24-unit masks: the unlabeled [Kubernetes Icons Set](https://github.com/kubernetes/community/tree/a620d469b204a55912856084eae1f92a299b4852/icons) without its blue badges, used under Apache-2.0, and glyphs drawn in the same style for kinds the set does not cover. Project marks live in `visuals/brands/`. Attribution, trademark notices and modification details are in `visuals/NOTICE`, the license in `visuals/LICENSE`, and each pack's `provenance` records sources and digests. `go test ./visuals/` checks every pack the way the host loads it: schema, ids, assets the host can rasterize, fact names the plugin derives, and a type default for every kind the UI lists.
 
 Buttons and labeled selection controls use the host's shared Base UI control
 language: quiet decorative chrome, consistent neutral fills, and distinct
@@ -1435,6 +1435,7 @@ to use a production cluster.
 │   │   └── contract/       # the host's contract types, vendored (types only)
 │   ├── vendor/             # the kit and the runtime as packed tarballs of one host commit
 │   └── scripts/            # check-bundle.mjs: the host loader's pre-flight on the build
+├── visuals/                # Visual packs (kinds, observability, platform), glyphs/, brands/, LICENSE and NOTICE
 ├── plugin.yaml             # Plugin manifest
 └── plugin.json             # Plugin metadata & component registry
 ```

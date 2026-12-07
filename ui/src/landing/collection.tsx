@@ -1,4 +1,5 @@
 import { Avatar, MissingValue, ResourceCard, type DataTableColumn } from '@omniviewdev/kit';
+import { connectionVisualKey } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
 import { Since } from '../kinds/detail/cells';
@@ -50,6 +51,7 @@ export function allColumns({ plugin, menu, open, folders = [] }: CollectionInput
       },
       cell: (row) => (
         <ConnectionIdentity
+          plugin={plugin}
           row={row}
           onOpen={() => {
             open(row);
@@ -82,7 +84,7 @@ export function connectionCard({ plugin, menu, open }: CollectionInput): (row: C
   return (row) => (
     <ResourceCard
       title={row.name}
-      lead={<Avatar name={row.name} size={20} shape="square" icon="server" color={row.color} />}
+      lead={<Avatar name={row.name} size={20} shape="square" icon="server" color={row.color} visual={connectionVisualKey(plugin, row.key)} />}
       status={<ConnectionStatus row={row} />}
       meta={lineOf(row)}
       metrics={[

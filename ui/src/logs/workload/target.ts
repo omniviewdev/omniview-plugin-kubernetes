@@ -1,7 +1,7 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
 import type { LogTargetV1, RouteV1 } from '../../contract/v1';
-import type { KindDefinition, KindRow } from '../../kinds/definition';
+import { PROVIDER, type KindDefinition, type KindRow } from '../../kinds/definition';
 import { openLogs } from '../session';
 
 // What the plugin hands the host to open the logs of one workload: a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet or a Job. A target descriptor (the panel handle's `LogTargetV1`, owner decision A20) and nothing
@@ -50,6 +50,8 @@ export function workloadLogTarget({ plugin, kind, record, namespace, name, scope
       label: `${kind.kind} ${name}`,
       kind: kind.kind,
       icon: kind.tile.icon,
+      addressKey: record.addressKey,
+      type: { provider: PROVIDER, type: kind.type },
       // The workload's page as it was opened: its connection when the route named one and none when it did not, so a link finds the tab that is open and does not open a twin of it.
       route: { page: route.page, connection: route.connection, params: { namespace, name } },
     },

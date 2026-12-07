@@ -19,6 +19,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -45,21 +46,28 @@ type KubernetesResourcerBase[T MetaAccessor] struct {
 	log           *zap.SugaredLogger
 	resourceType  schema.GroupVersionResource
 	relationships []resource.RelationshipDescriptor
+	facts         *facts.Native
 }
 type Option func(*baseOptions)
 type baseOptions struct {
 	relationships []resource.RelationshipDescriptor
+	facts         *facts.Native
 }
 
 func WithRelationships(r []resource.RelationshipDescriptor) Option {
 	return func(o *baseOptions) { o.relationships = r }
+}
+
+// WithFacts derives the kind's facts into every observation a source upserts.
+func WithFacts(native *facts.Native) Option {
+	return func(o *baseOptions) { o.facts = native }
 }
 func NewKubernetesResourcerBase[T MetaAccessor](logger *zap.SugaredLogger, nativeType schema.GroupVersionResource, opts ...Option) *KubernetesResourcerBase[T] {
 	o := baseOptions{}
 	for _, apply := range opts {
 		apply(&o)
 	}
-	return &KubernetesResourcerBase[T]{log: logger.With("service", nativeType.Resource+"Service"), resourceType: nativeType, relationships: o.relationships}
+	return &KubernetesResourcerBase[T]{log: logger.With("service", nativeType.Resource+"Service"), resourceType: nativeType, relationships: o.relationships, facts: o.facts}
 }
 func (s *KubernetesResourcerBase[T]) GroupVersionResource() schema.GroupVersionResource {
 	return s.resourceType
@@ -208,6 +216,29 @@ const sourceQueueCapacity = 4096
 type sourceEvent struct {
 	kind   string
 	object *unstructured.Unstructured
+}
+
+// sourceObservation builds the observation of one source event: the record,
+// its metadata and, for an object the source upserts, the facts derived from
+// the native object while it is in memory. A removal needs no facts.
+func sourceObservation(gvr schema.GroupVersionResource, target resource.ReadTarget, representation resource.Representation, extractor *facts.Extractor, event sourceEvent) (resource.SourceObservation, error) {
+	record, err := watchRecord(gvr, target, representation, event.object)
+	if err != nil {
+		return resource.SourceObservation{}, err
+	}
+	compact, err := compactWatchRecord(record, representation)
+	if err != nil {
+		return resource.SourceObservation{}, err
+	}
+	result := resource.SourceObservation{Record: compact}
+	metadata := extractMetadata(event.object)
+	if len(metadata.Labels) != 0 || metadata.CreatedAt != nil {
+		result.Metadata = &metadata
+	}
+	if extractor != nil && event.kind != "delete" {
+		result.Derived = resource.Derive(extractor, event.object)
+	}
+	return result, nil
 }
 
 func makeSourceHandler(ctx context.Context, events chan<- sourceEvent, overflow *atomic.Bool) cache.ResourceEventHandlerFuncs {
@@ -728,25 +759,16 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			staging[key] = event.object
 		}
 	}
-	observation := diag.LabelFunc(ctx, diag.PhaseConvert, request.Target.Route.Connection, func(u *unstructured.Unstructured) (resource.SourceObservation, error) {
-		record, err := watchRecord(s.resourceType, request.Target, request.Representation, u)
-		if err != nil {
-			return resource.SourceObservation{}, err
-		}
-		compact, err := compactWatchRecord(record, request.Representation)
-		if err != nil {
-			return resource.SourceObservation{}, err
-		}
-		result := resource.SourceObservation{Record: compact}
-		metadata := extractMetadata(u)
-		if len(metadata.Labels) != 0 || metadata.CreatedAt != nil {
-			result.Metadata = &metadata
-		}
-		return result, nil
+	var extractor *facts.Extractor
+	if s.facts != nil {
+		extractor = s.facts.For(request.Target.Provider, request.Target.Authority)
+	}
+	observation := diag.LabelFunc(ctx, diag.PhaseConvert, request.Target.Route.Connection, func(event sourceEvent) (resource.SourceObservation, error) {
+		return sourceObservation(s.resourceType, request.Target, request.Representation, extractor, event)
 	})
 	batch := make([]resource.SourceObservation, 0, resource.MaxSourceBatchItems)
 	for _, u := range staging {
-		item, err := observation(u)
+		item, err := observation(sourceEvent{kind: "add", object: u})
 		if err != nil {
 			if errors.Is(err, errSourceBindingChanged) {
 				return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
@@ -807,7 +829,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			sourceLog.Warnw("source continuity lost; Kubernetes API health probes failed repeatedly", "reason", "health_probe_failed")
 			return emit.Reset(ctx, resource.SourceResetContinuityLost, "Kubernetes API is unreachable; informer events are not being delivered")
 		case first := <-events:
-			item, err := observation(first.object)
+			item, err := observation(first)
 			if errors.Is(err, errSourceBindingChanged) {
 				return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
 			}

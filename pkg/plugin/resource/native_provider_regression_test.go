@@ -226,7 +226,7 @@ func TestNativeTargetSchemaIncludesSelectedHelmValuesSchema(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config")
 	config := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: owned\n  cluster:\n    server: %s\n    insecure-skip-tls-verify: true\ncontexts:\n- name: owned-cluster\n  context:\n    cluster: owned\n    user: owned\ncurrent-context: owned-cluster\nusers:\n- name: owned\n  user:\n    token: owned-schema-fixture\n", server.URL)
 	require.NoError(t, os.WriteFile(configPath, []byte(config), 0600))
-	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{route.Connection: {catalog: resourcev2.Catalog{Provider: "kubernetes", Revision: "editor-catalog", Coverage: resourcev2.Coverage{Kind: "complete"}, Types: helm.HelmResourceTypes()}}}, helmAncillary: helm.NewHelmAncillary(zap.NewNop().Sugar())}
+	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{route.Connection: {catalog: resourcev2.Catalog{Provider: "kubernetes", Revision: "editor-catalog", Coverage: resourcev2.Coverage{Kind: "complete"}, Types: helm.HelmResourceTypes()}}}, helmAncillary: helm.NewHelmAncillary(zap.NewNop().Sugar(), nil)}
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{Catalog: p.catalog, Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 		LoadConnections: func(context.Context) ([]types.Connection, error) {
 			return []types.Connection{{ID: route.Connection, Name: "Owned cluster"}}, nil

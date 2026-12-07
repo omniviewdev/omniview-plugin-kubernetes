@@ -1,10 +1,10 @@
 import type { MenuItem } from '@omniviewdev/kit';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import { resourceVisualKey, type HostRecord } from '@omniviewdev/runtime/ui/v1';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import { logsCommand, type LogsCommand } from '../../logs/command';
 import type { PodDetail } from '../data/object';
-import { CONTAINER_KIND_TITLES, containersOf, containerStateOf, type ContainerKind } from '../overview/model';
+import { CONTAINER_KIND_TITLES, containersOf, containerStateOf, PART_CATEGORY, type ContainerKind } from '../overview/model';
 
 import { CONTAINER_NOT_STARTED, hasRun, logsUnavailable } from './availability';
 import { podLogTarget } from './target';
@@ -42,9 +42,10 @@ const containerCount = ({ spec }: PodDetail): number => (spec.containers?.length
 
 /**
  * The menu of the Logs button of a Pod of several containers: all of them first (what the press of a Pod with one opens), then a group for each kind of container the Pod has, named as the Pod page names its sections, with a row for each
- * container and the word of its state. A container that never ran has no log to read, so its row is disabled, with the reason. Choosing a container opens the Pod's session with a selection that pins that container.
+ * container and the word of its state, drawn with the container's visual (a part of the Pod). A container that never ran has no log to read, so its row is disabled, with the reason. Choosing a container opens the Pod's session with a
+ * selection that pins that container.
  */
-function logsMenu(pod: PodDetail, open: (container?: string) => void): readonly MenuItem[] {
+function logsMenu(pod: PodDetail, addressKey: string, open: (container?: string) => void): readonly MenuItem[] {
   const groups = KINDS.flatMap((kind): MenuItem[] => {
     const items = containersOf(pod, kind).flatMap(({ spec: { name }, status }): MenuItem[] => {
       if (name === '') {
@@ -59,6 +60,7 @@ function logsMenu(pod: PodDetail, open: (container?: string) => void): readonly 
           id: `logs:${kind}:${name}`,
           label: name,
           icon: 'box',
+          visual: { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kind], name]) },
           ...(state === undefined ? {} : { metadata: state }),
           ...(ran ? {} : { disabled: CONTAINER_NOT_STARTED }),
           onSelect: () => {
@@ -72,13 +74,16 @@ function logsMenu(pod: PodDetail, open: (container?: string) => void): readonly 
   return [{ kind: 'action', id: 'logs:all', label: 'All containers', icon: 'scroll-text', onSelect: () => open() }, { kind: 'separator', id: 'logs:separator' }, ...groups];
 }
 
+/** What kind each container of the Pod is, by its name in the spec: what the sources of its logs are keyed as parts of the Pod by. Read when a target is made (a press), not when the page renders. */
+const kindsOf = (pod: PodDetail): ReadonlyMap<string, ContainerKind> => new Map(KINDS.flatMap((kind) => containersOf(pod, kind).map(({ spec: { name } }) => [name, kind] as const)));
+
 /**
  * The Logs command of one Pod. The host's reason comes first: a host that cannot show logs cannot show them when the Pod has started a container either. Pressing it again for the same Pod asks the host again with the same descriptor id;
  * what the host does with a Pod that already has a session is the host's: it shows that session and does not open another (A22). A Pod of one container opens its logs from the press. A Pod of several offers its containers as the menu of the
  * button, and the press of an older host, which draws the button plain, opens them all.
  */
 export function podLogsCommand({ panel, pod, ...target }: PodLogsInputs): PodLogsCommand {
-  const command = logsCommand(panel, logsUnavailable(pod) ?? (() => podLogTarget(target)));
+  const command = logsCommand(panel, logsUnavailable(pod) ?? (() => podLogTarget({ ...target, kinds: kindsOf(pod) })));
   if (panel === undefined || command.disabledReason !== undefined || containerCount(pod) < 2) {
     return command;
   }
@@ -86,8 +91,8 @@ export function podLogsCommand({ panel, pod, ...target }: PodLogsInputs): PodLog
   // The menu opens the same descriptor with one container, or none: what the press does.
   return {
     ...command,
-    menu: logsMenu(pod, (container) => {
-      panel.logs.open(podLogTarget({ ...target, container }));
+    menu: logsMenu(pod, target.record.addressKey, (container) => {
+      panel.logs.open(podLogTarget({ ...target, container, kinds: kindsOf(pod) }));
     }),
   };
 }

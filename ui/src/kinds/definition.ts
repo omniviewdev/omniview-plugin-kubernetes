@@ -1,5 +1,5 @@
 import type { IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
-import type { HostRecord, ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import { typeVisualKey, type HostRecord, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
 import type { ListFilterCatalog, MenuOutlet } from '../contract/page';
@@ -270,9 +270,17 @@ export function rowLabel(row: Pick<KindRow, 'name' | 'namespace'>): string | und
   return label.length <= MAX_LABEL ? label : label.slice(0, MAX_LABEL);
 }
 
+/** The resource provider the plugin's backend serves its types under: the `provider` of every address and type key. */
+export const PROVIDER = 'kubernetes';
+
 /** The name the plugin's catalog gives a type: the token the Kubernetes provider derives from its group and resource. */
 export function typeOf({ group, resource }: KindDefinition<KindRow>['identity']): string {
   return `k8s:${group}/${resource}`;
+}
+
+/** The key of the kind's type in the window's visual store: what a type rule draws every object of the kind as, before a rule of its own. */
+export function typeKeyOf(kind: Pick<KindDefinition<KindRow>, 'type'>): string {
+  return typeVisualKey(PROVIDER, kind.type);
 }
 
 /**

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -31,7 +32,8 @@ const (
 
 // NativeGet reads directly from the API server. The caller resolves the opaque
 // resource type to a discovered GVR and supplies its catalog representation.
-func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.GetRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
+// derive, when not nil, derives the object's facts into the record.
+func NativeGet(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.GetRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
 	ctx, crud := startNativeCRUD(ctx, "get", request.Reference.Address.Type, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
 	defer func() { crud.end(retErr) }()
 	if err := ctx.Err(); err != nil {
@@ -63,7 +65,7 @@ func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVe
 	if request.Reference.Incarnation != nil && *request.Reference.Incarnation != string(object.GetUID()) {
 		return resourcev2.Record{}, resourcev2.NewError("RESET_REQUIRED", "The Kubernetes resource incarnation has changed")
 	}
-	record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation)
+	record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, derive.For(request.Reference.Address.Provider, request.Reference.Address.Authority))
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
@@ -80,13 +82,14 @@ func NativeGet(ctx context.Context, client dynamic.Interface, gvr schema.GroupVe
 // to the room left in the page. Its private cursor resumes source acquisition
 // only; it is never a host query cursor.
 // Separate namespace lists do not establish a shared point-in-time snapshot.
-func NativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
-	return nativeEnumerate(ctx, client, gvr, namespaced, request, representation, "")
+// derive, when not nil, derives each object's facts into its record.
+func NativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
+	return nativeEnumerate(ctx, derive, client, gvr, namespaced, request, representation, "")
 }
 
 // NativeQuery executes Kubernetes label selection without adding a second query
 // engine. Selection remains inside the admitted namespace and representation.
-func NativeQuery(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.NativeQueryRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
+func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.NativeQueryRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
 	if request.Language != nativeLabelSelectorLanguage {
 		return resourcev2.SourcePage{}, resourcev2.NewError("UNSUPPORTED", "The native query language is not supported")
 	}
@@ -101,7 +104,7 @@ func NativeQuery(ctx context.Context, client dynamic.Interface, gvr schema.Group
 	if err != nil {
 		return resourcev2.SourcePage{}, resourcev2.NewError("INVALID_REQUEST", "Kubernetes labelSelector is invalid")
 	}
-	return nativeEnumerate(ctx, client, gvr, namespaced, resourcev2.EnumerateRequest{
+	return nativeEnumerate(ctx, derive, client, gvr, namespaced, resourcev2.EnumerateRequest{
 		Target: request.Target, PageSize: request.PageSize, Cursor: request.Cursor,
 	}, representation, selector.String())
 }
@@ -113,8 +116,9 @@ func NativeQuery(ctx context.Context, client dynamic.Interface, gvr schema.Group
 // item, is the exact cursor. A List is never truncated: when its items cannot
 // all join, because the wire budget ends the page or the transport refuses the
 // response as too large, the same position is requested again with fewer items.
-func nativeEnumerate(ctx context.Context, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string) (result resourcev2.SourcePage, retErr error) {
+func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string) (result resourcev2.SourcePage, retErr error) {
 	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, "", "")
+	extractor := derive.For(request.Target.Provider, request.Target.Authority)
 	defer func() {
 		crud.end(retErr, attribute.Int("items", len(result.Records)), attribute.Bool("selector", selector != ""), attribute.Bool("continued", request.Cursor != nil), attribute.String("count", result.Count.Kind))
 	}()
@@ -266,7 +270,7 @@ acquire:
 			if slot.name != "" && list.Items[i].GetName() != slot.name {
 				return resourcev2.SourcePage{}, resourcev2.NewError("INVALID_REQUEST", "The API server returned a resource outside the requested name selection")
 			}
-			record, err := nativeRecord(&list.Items[i], gvr, address, namespaced, namespace, representation)
+			record, err := nativeRecord(&list.Items[i], gvr, address, namespaced, namespace, representation, extractor)
 			if err != nil {
 				if resourcev2.ErrorCode(err) != "RESOURCE_LIMIT" {
 					return resourcev2.SourcePage{}, err
@@ -476,8 +480,8 @@ func nativeScopeValues(constraint resourcev2.ScopeConstraint, dimension string, 
 }
 
 // nativeRecord is the record of one object a finite read or a mutation returns. It is made from the object that the kind's projection sends (resourcers.ProjectObject): a Secret is never made into a record
-// whole, so no read of it and no result of changing it can carry what it holds.
-func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionResource, address resourcev2.ResourceAddress, namespaced bool, namespace string, representation resourcev2.Representation) (resourcev2.Record, error) {
+// whole, so no read of it and no result of changing it can carry what it holds. A non-nil extractor derives the object's facts while it is in memory.
+func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionResource, address resourcev2.ResourceAddress, namespaced bool, namespace string, representation resourcev2.Representation, extractor *facts.Extractor) (resourcev2.Record, error) {
 	if object.GetName() == "" {
 		return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "The API server returned a resource without metadata.name")
 	}
@@ -506,13 +510,17 @@ func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionReso
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
-	return resourcev2.Record{
+	record := resourcev2.Record{
 		Reference:      resourcev2.ResourceReference{Address: address, Incarnation: nativeOptionalToken(string(object.GetUID()))},
 		Body:           body,
 		Representation: representation,
 		Coverage:       nativeRepresentationCoverage(gvr, representation),
 		SourceRevision: nativeOptionalToken(object.GetResourceVersion()),
-	}, nil
+	}
+	if extractor != nil {
+		record.Derived = resourcev2.Derive(extractor, object)
+	}
+	return record, nil
 }
 
 // nativeRepresentationCoverage says what a record of the representation leaves out: the model's managed fields, and what the kind's projection limits.

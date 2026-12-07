@@ -1,4 +1,5 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
@@ -143,6 +144,8 @@ export function useKindDetailPage(
   const status: DetailState = named
     ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace })
     : { kind: 'not-found' };
+  // The key of the object's visual in the window's store, while the page shows the object.
+  const visual = status.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const { currentRecord } = view;
   const { page, placeExtensions } = kind.detail;
   const selected = connection.chosen?.id;
@@ -177,7 +180,7 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
-      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, actions, operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve })
+      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, actions, operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual })
       : undefined;
   const source: DetailSource = {
     state: status,

@@ -426,8 +426,8 @@ describe('native Pod shell launch', () => {
         id: 'shell:containers',
         label: 'Containers',
         items: [
-          { kind: 'action', id: 'shell:app', label: 'app', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
-          { kind: 'action', id: 'shell:agent', label: 'agent', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
+          { kind: 'action', id: 'shell:app', label: 'app', icon: 'box', visual: { visual: `res:${record.addressKey}#container/app` }, metadata: 'Running', onSelect: expect.any(Function) },
+          { kind: 'action', id: 'shell:agent', label: 'agent', icon: 'box', visual: { visual: `res:${record.addressKey}#container/agent` }, metadata: 'Running', onSelect: expect.any(Function) },
         ],
       },
     ]);
@@ -462,6 +462,7 @@ describe('native Pod shell launch', () => {
         id: 'shell:agent',
         label: 'agent',
         icon: 'box',
+        visual: { visual: `res:${record.addressKey}#container/agent` },
         ...(word === undefined ? {} : { metadata: word }),
         disabled: reason,
         onSelect: expect.any(Function),
@@ -510,6 +511,8 @@ describe('native Pod shell launch', () => {
     const relabelled = pod({ containers: [app, agent], manager: 'someone-else' });
     const crashing = pod({ containers: [app, { ...agent, state: { waiting: { reason: 'CrashLoopBackOff' } } }] });
     for (const each of [record, relabelled, crashing]) observed.add(each);
+    // Versions of one Pod: the host gives them one address, so the visual each container names is the same.
+    relabelled.addressKey = crashing.addressKey = record.addressKey;
     const { result, rerender } = renderHook(
       ({ current }: { current: runtime.HostRecord }) => usePodShell(terminal, locate(current)),
       { initialProps: { current: record } },

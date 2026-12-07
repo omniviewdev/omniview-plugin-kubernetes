@@ -43,7 +43,8 @@ afterEach(() => {
 describe('workloadLogsCommand: pressed', () => {
   it('opens a session in the Logs tool through the panel handle, for the workload, and has no reason not to', () => {
     const { panel, open } = handle();
-    const command = workloadLogsCommand(inputs({ panel }));
+    const record = recordOf(DEPLOYMENT);
+    const command = workloadLogsCommand(inputs({ panel, record }));
     expect(command.disabledReason).toBeUndefined();
     command.onSelect();
     expect(open).toHaveBeenCalledTimes(1);
@@ -52,7 +53,14 @@ describe('workloadLogsCommand: pressed', () => {
         id: 'deployment/kind-a/checkout/cart-api',
         title: 'cart-api',
         scope: 'kind-a',
-        resource: { label: 'Deployment cart-api', kind: 'Deployment', icon: 'rocket', route: { page: 'deployment', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } } },
+        resource: {
+          label: 'Deployment cart-api',
+          kind: 'Deployment',
+          icon: 'rocket',
+          addressKey: record.addressKey,
+          type: { provider: 'kubernetes', type: 'k8s:apps/deployments' },
+          route: { page: 'deployment', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } },
+        },
         open: expect.any(Function),
       }),
     );

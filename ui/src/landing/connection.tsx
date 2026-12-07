@@ -1,4 +1,5 @@
 import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb } from '@omniviewdev/kit';
+import { connectionVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
@@ -81,7 +82,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
 
   return (
     <Stack gap={12}>
-      <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={TILE} state={{ label: word, role }} commands={commands} />
+      <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
       {row.reason === undefined ? null : <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status">{row.reason}</Notice>}

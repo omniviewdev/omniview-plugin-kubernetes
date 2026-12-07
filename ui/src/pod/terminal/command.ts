@@ -1,12 +1,12 @@
 import type { MenuItem, PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PanelHostV1 } from '../../contract/v1';
 import type { LocatedObject } from '../../extensions/object';
 import { podDefinition } from '../../kinds/pods/definition';
 import { podDetail } from '../data/object';
-import { CONTAINER_KIND_TITLES } from '../overview/model';
+import { CONTAINER_KIND_TITLES, PART_CATEGORY } from '../overview/model';
 
 import { shellContainers, type RunningContainer } from './containers';
 
@@ -86,6 +86,7 @@ export function usePodShell(
   // The menu is one group with a row for each regular container, the containers being the button's and not the overflow menu's; a container that no shell opens in is listed, disabled, with its reason. It is rebuilt only when what it
   // draws or what it calls changes, so an open one is not dismissed by a render that changed neither.
   const several = (pod?.spec.containers?.length ?? 0) > 1;
+  const addressKey = record?.addressKey;
   const menu = useMemo(
     (): readonly MenuItem[] | undefined =>
       several && !disabledReason
@@ -100,6 +101,7 @@ export function usePodShell(
                   id: `shell:${container}`,
                   label: container,
                   icon: 'box',
+                  ...(addressKey === undefined ? {} : { visual: { visual: resourceVisualKey(addressKey, [PART_CATEGORY.regular, container]) } }),
                   ...(state === undefined ? {} : { metadata: state }),
                   ...(reason === undefined ? {} : { disabled: reason }),
                   onSelect: () => {
@@ -110,7 +112,7 @@ export function usePodShell(
             },
           ]
         : undefined,
-    [several, disabledReason, choices, open],
+    [several, disabledReason, choices, open, addressKey],
   );
 
   return {

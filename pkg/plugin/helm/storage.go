@@ -136,6 +136,12 @@ func fetchReleaseMetadata(ctx context.Context, c *clients.ClientSet, namespace s
 	return page, nil
 }
 
+// enumerateReleases pages installed releases from Helm storage metadata. A page
+// decodes only the latest revision of each release, and only when its storage
+// changed since this connection generation last read it (releaseCache). A page
+// holds what fits the resource wire budget: when the records of a metadata page
+// do not all fit, the page is listed again with only the storage entries before
+// the release that does not, so its continuation resumes at that release.
 func (h *HelmAncillary) enumerateReleases(ctx context.Context, c *clients.ClientSet, r resource.EnumerateRequest) (resource.SourcePage, error) {
 	scope, err := queryScope(r.Target)
 	if err != nil {
@@ -148,13 +154,38 @@ func (h *HelmAncillary) enumerateReleases(ctx context.Context, c *clients.Client
 	if size > 256 {
 		return resource.SourcePage{}, fmt.Errorf("page size exceeds 256")
 	}
-	metadata, err := releaseMetadata(ctx, c, scope[0].Value, size, r.Cursor)
-	if err != nil {
-		return resource.SourcePage{}, err
+	for {
+		page, fits, err := h.releasePage(ctx, c, r, scope[0].Value, size)
+		if err != nil {
+			return resource.SourcePage{}, err
+		}
+		if fits < 0 {
+			return page, nil
+		}
+		if fits == 0 {
+			return resource.SourcePage{}, resource.NewError("RESOURCE_LIMIT", "A Helm release exceeds the source page wire budget")
+		}
+		size = fits
 	}
-	page := resource.SourcePage{Records: make([]resource.Record, 0, len(metadata.Items)), Count: resource.Count{Kind: "unknown"}, Coverage: resource.Coverage{Kind: "complete"}, Consistency: resource.ConsistencyBestEffort}
+}
+
+// releasePage builds the page of one metadata listing of at most size storage
+// entries. When a record does not fit the page's wire budget it returns how many
+// leading entries precede that release's entries; otherwise fits is -1.
+func (h *HelmAncillary) releasePage(ctx context.Context, c *clients.ClientSet, r resource.EnumerateRequest, scopeNamespace string, size int) (page resource.SourcePage, fits int, err error) {
+	metadata, err := releaseMetadata(ctx, c, scopeNamespace, size, r.Cursor)
+	if err != nil {
+		return resource.SourcePage{}, 0, err
+	}
+	page = resource.SourcePage{Records: make([]resource.Record, 0, len(metadata.Items)), Count: resource.Count{Kind: "unknown"}, Coverage: resource.Coverage{Kind: "complete"}, Consistency: resource.ConsistencyBestEffort}
 	if metadata.Continue != "" {
 		page.NextCursor = &metadata.Continue
+	}
+	envelope := page
+	envelope.Records = nil
+	baseBytes, baseNodes, baseFields, err := resource.SourcePageWireCost(envelope)
+	if err != nil {
+		return resource.SourcePage{}, 0, err
 	}
 	// Every revision of a release is its own storage entry. Only the newest
 	// revision of each release is decoded, chosen from the labels Helm writes on
@@ -165,14 +196,14 @@ func (h *HelmAncillary) enumerateReleases(ctx context.Context, c *clients.Client
 	for i, item := range metadata.Items {
 		name := item.Labels["name"]
 		if name == "" {
-			return resource.SourcePage{}, fmt.Errorf("Helm storage entry lacks release name")
+			return resource.SourcePage{}, 0, fmt.Errorf("Helm storage entry lacks release name")
 		}
 		if item.Namespace == "" {
-			return resource.SourcePage{}, fmt.Errorf("Helm storage entry lacks namespace")
+			return resource.SourcePage{}, 0, fmt.Errorf("Helm storage entry lacks namespace")
 		}
 		version, err := strconv.Atoi(item.Labels["version"])
 		if err != nil || version < 1 {
-			return resource.SourcePage{}, fmt.Errorf("invalid native Helm revision")
+			return resource.SourcePage{}, 0, fmt.Errorf("invalid native Helm revision")
 		}
 		versions[i] = version
 		key := releaseKey{item.Namespace, name}
@@ -181,8 +212,9 @@ func (h *HelmAncillary) enumerateReleases(ctx context.Context, c *clients.Client
 		}
 	}
 	complete := releasePageHoldsAllRevisions(metadata.Items, r.Cursor != nil, metadata.Continue != "")
+	kinds := h.connectionKinds(r.Target.Route.Connection)
 	configs := map[string]*action.Configuration{}
-	budget := 0
+	var used releaseCost
 	for i, item := range metadata.Items {
 		name, namespace := item.Labels["name"], item.Namespace
 		if latest[releaseKey{namespace, name}] != i {
@@ -194,40 +226,48 @@ func (h *HelmAncillary) enumerateReleases(ctx context.Context, c *clients.Client
 			// revision on this page may not be the newest overall.
 			current, err := latestReleaseIdentity(ctx, c, namespace, name)
 			if err != nil {
-				return resource.SourcePage{}, err
+				return resource.SourcePage{}, 0, err
 			}
 			if current.version != identity.version || (item.UID != "" && string(item.UID) != current.uid) {
 				continue
 			}
 		}
-		cfg := configs[namespace]
-		if cfg == nil {
-			cfg, err = h.release.getConfig(ctx, c, namespace)
-			if err != nil {
-				return resource.SourcePage{}, err
+		key := newReleaseCacheKey(c, r.Target, namespace, name)
+		storage := releaseStorage{uid: string(item.UID), resourceVersion: item.ResourceVersion, version: versions[i]}
+		record, cost, cached := releaseCache.lookup(key, storage, kinds)
+		if !cached {
+			cfg := configs[namespace]
+			if cfg == nil {
+				if cfg, err = h.release.getConfig(ctx, c, namespace); err != nil {
+					return resource.SourcePage{}, 0, err
+				}
+				configs[namespace] = cfg
 			}
-			configs[namespace] = cfg
+			snapshot, err := getReleaseRevision(ctx, cfg, namespace, name, identity)
+			if err != nil {
+				return resource.SourcePage{}, 0, err
+			}
+			identityScope := []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}}
+			if record, err = releaseRecord(kinds, targetReference(r.Target, name, identityScope), snapshot); err != nil {
+				return resource.SourcePage{}, 0, err
+			}
+			if cost, err = releaseRecordCost(record); err != nil {
+				return resource.SourcePage{}, 0, err
+			}
+			releaseCache.hold(key, storage, kinds, record, cost)
 		}
-		snapshot, err := getReleaseRevision(ctx, cfg, namespace, name, identity)
-		if err != nil {
-			return resource.SourcePage{}, err
+		if resource.SourcePageResponseWireSize(baseBytes+used.bytes+cost.bytes) > resource.MaxMessageBytes ||
+			baseNodes+used.nodes+cost.nodes > resource.MaxValueNodes || baseFields+used.fields+cost.fields > resource.MaxWireFields {
+			first := i
+			for first > 0 && metadata.Items[first-1].Namespace == namespace && metadata.Items[first-1].Labels["name"] == name {
+				first--
+			}
+			return resource.SourcePage{}, first, nil
 		}
-		identityScope := []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}}
-		record, err := helmReleaseRecord(targetReference(r.Target, name, identityScope), snapshot)
-		if err != nil {
-			return resource.SourcePage{}, err
-		}
-		size, err := resource.RecordWireSize(record)
-		if err != nil {
-			return resource.SourcePage{}, err
-		}
-		if size > (32<<20)-budget {
-			return resource.SourcePage{}, fmt.Errorf("Helm source page exceeds 32 MiB")
-		}
-		budget += size
+		used = releaseCost{bytes: used.bytes + cost.bytes, nodes: used.nodes + cost.nodes, fields: used.fields + cost.fields}
 		page.Records = append(page.Records, record)
 	}
-	return page, nil
+	return page, -1, nil
 }
 
 // releasePageHoldsAllRevisions returns a predicate reporting whether every

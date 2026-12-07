@@ -1,0 +1,56 @@
+import { typeVisualKey, useResourceTypes, type ResourceType } from '@omniviewdev/runtime/ui/v1';
+import { useMemo } from 'react';
+
+import type { SidebarNodeV1 } from '../contract/v1';
+import { GENERIC_TILE, PROVIDER } from '../kinds/definition';
+
+export const DISCOVERED_PAGE = 'custom-resource';
+export const DISCOVERED_GROUP = 'custom-resources';
+export const DISCOVERED_TITLE = 'Custom resources';
+
+const BUILT_IN_GROUPS = {
+  apps: true, autoscaling: true, batch: true, policy: true, extensions: true,
+  'admissionregistration.k8s.io': true, 'apiextensions.k8s.io': true, 'apiregistration.k8s.io': true,
+  'authentication.k8s.io': true, 'authorization.k8s.io': true, 'certificates.k8s.io': true,
+  'coordination.k8s.io': true, 'discovery.k8s.io': true, 'events.k8s.io': true, 'flowcontrol.apiserver.k8s.io': true,
+  'internal.apiserver.k8s.io': true, 'metrics.k8s.io': true, 'networking.k8s.io': true, 'node.k8s.io': true,
+  'rbac.authorization.k8s.io': true, 'resource.k8s.io': true, 'scheduling.k8s.io': true,
+  'storage.k8s.io': true, 'storagemigration.k8s.io': true,
+};
+
+const NATIVE_GROUPED_TYPE = /^k8s:([a-z0-9.-]+)\/[a-z0-9-]+$/u;
+
+export function isDiscovered(type: ResourceType): boolean {
+  const group = NATIVE_GROUPED_TYPE.exec(type.type)?.[1];
+  return group !== undefined && !Object.hasOwn(BUILT_IN_GROUPS, group) &&
+    type.capabilities.some(({ operation }) => operation === 'enumerate') &&
+    type.queryDimensions.some(({ name }) => name === 'name');
+}
+
+export function discoveredGroup(types: readonly ResourceType[] | undefined): SidebarNodeV1 | undefined {
+  const discovered = types?.filter(isDiscovered);
+  if (!discovered?.length) return undefined;
+  const duplicates = new Set<string>();
+  const seen = new Set<string>();
+  for (const { displayName } of discovered) {
+    if (seen.has(displayName)) duplicates.add(displayName);
+    else seen.add(displayName);
+  }
+  const children = discovered.map(({ type, displayName }) => ({
+    id: `custom:${type}`,
+    page: DISCOVERED_PAGE,
+    params: { type },
+    label: duplicates.has(displayName) ? `${displayName} · ${type.slice(4, type.indexOf('/'))}` : displayName,
+    icon: GENERIC_TILE.icon,
+    // What the packs and the user's rules say of this type (a group's glyph, the official one for a custom resource), which the sidebar draws over the generic glyph.
+    visual: typeVisualKey(PROVIDER, type),
+  }));
+  children.sort((left, right) => left.label.localeCompare(right.label));
+  return { id: DISCOVERED_GROUP, label: DISCOVERED_TITLE, icon: 'blocks', children };
+}
+
+/** Observe the same connection catalog used by native lists and sidebar counts. */
+export function useDiscoveredCatalog(pluginID: string, connectionID: string | undefined) {
+  const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
+  return useResourceTypes({ pluginID, route, enabled: connectionID !== undefined }).resourceTypes;
+}

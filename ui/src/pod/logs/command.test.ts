@@ -123,13 +123,14 @@ describe('podLogsCommand: a Pod of several containers', () => {
         id: 'logs:regular',
         label: 'Containers',
         items: [
-          { kind: 'action', id: 'logs:regular:app', label: 'app', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
-          { kind: 'action', id: 'logs:regular:proxy', label: 'proxy', icon: 'box', metadata: 'CrashLoopBackOff', onSelect: expect.any(Function) },
+          { kind: 'action', id: 'logs:regular:app', label: 'app', icon: 'box', visual: { visual: expect.stringMatching(/#container\/app$/) }, metadata: 'Running', onSelect: expect.any(Function) },
+          { kind: 'action', id: 'logs:regular:proxy', label: 'proxy', icon: 'box', visual: { visual: expect.stringMatching(/#container\/proxy$/) }, metadata: 'CrashLoopBackOff', onSelect: expect.any(Function) },
           {
             kind: 'action',
             id: 'logs:regular:late',
             label: 'late',
             icon: 'box',
+            visual: { visual: expect.stringMatching(/#container\/late$/) },
             metadata: 'PodInitializing',
             disabled: 'This container has not started, so it has no logs yet',
             onSelect: expect.any(Function),
@@ -140,7 +141,7 @@ describe('podLogsCommand: a Pod of several containers', () => {
         kind: 'group',
         id: 'logs:init',
         label: 'Init containers',
-        items: [{ kind: 'action', id: 'logs:init:migrate', label: 'migrate', icon: 'box', metadata: 'Completed', onSelect: expect.any(Function) }],
+        items: [{ kind: 'action', id: 'logs:init:migrate', label: 'migrate', icon: 'box', visual: { visual: expect.stringMatching(/#initContainer\/migrate$/) }, metadata: 'Completed', onSelect: expect.any(Function) }],
       },
       {
         kind: 'group',
@@ -152,6 +153,7 @@ describe('podLogsCommand: a Pod of several containers', () => {
             id: 'logs:ephemeral:debugger',
             label: 'debugger',
             icon: 'box',
+            visual: { visual: expect.stringMatching(/#ephemeralContainer\/debugger$/) },
             disabled: 'This container has not started, so it has no logs yet',
             onSelect: expect.any(Function),
           },

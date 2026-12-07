@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RouteV1 } from '../../contract/v1';
 import { hostRecord } from '../../kinds/testing';
 import { podPageDefinition } from '../index';
+import type { ContainerKind } from '../overview/model';
 
-import { podLogTarget, podLogTargetId, type PodLogTargetInputs } from './target';
+import { podLogTarget, podLogTargetId, podSourceVisual, type PodLogTargetInputs } from './target';
 
 // What the plugin hands the host to open the logs of a Pod (the panel handle's `LogTargetV1`, owner decision A20): plain data and one function. The id names what is read and is the same each time
 // the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openLogSession` of the runtime's curated entry, for the Pod, following, with the options the host
@@ -88,8 +89,16 @@ describe('podLogTarget: what the tab and the card say', () => {
     expect(target.id).toBe('pod/kind-a/checkout/cart-api');
   });
 
-  it('has the Pod as the resource: its whole display text, its kind, the Pod\'s glyph and the page of this Pod as the link', () => {
-    expect(target.resource).toEqual({ label: 'Pod cart-api', kind: 'Pod', icon: podPageDefinition.tile.icon, route: { page: 'pod', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } } });
+  it('has the Pod as the resource: its whole display text, its kind, the Pod\'s glyph, the page of this Pod as the link, and the host\'s key for the Pod and the type it is of, which the tab and the card draw it by', () => {
+    const record = recordIn('kind-a');
+    expect(podLogTarget(inputs({ record })).resource).toEqual({
+      label: 'Pod cart-api',
+      kind: 'Pod',
+      icon: podPageDefinition.tile.icon,
+      addressKey: record.addressKey,
+      type: { provider: 'kubernetes', type: 'k8s:/pods' },
+      route: { page: 'pod', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } },
+    });
   });
 
   it('links to the page as the page was opened: a page opened with no connection in its route is linked without one, so the link finds the tab that is open', () => {
@@ -120,7 +129,8 @@ describe('podLogTarget: one container of the Pod', () => {
 
   it('is still the Pod the lines belong to, in the same connection: the card\'s resource and scope do not change', () => {
     expect(target.scope).toBe('kind-a');
-    expect(target.resource).toEqual(podLogTarget(inputs()).resource);
+    const record = recordIn('kind-a');
+    expect(podLogTarget(inputs({ record, container: 'proxy' })).resource).toEqual(podLogTarget(inputs({ record })).resource);
   });
 
   it('opens the Pod\'s session with a selection that pins that container: a rule on the `container` dimension, and no source id of its own', () => {
@@ -155,6 +165,7 @@ describe('podLogTarget: the session it opens', () => {
       origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }],
       follow: true,
       tailBudget: 1000,
+      sourceVisual: expect.any(Function),
     });
     const request = openLogSession.mock.calls[0]?.[0];
     expect(request?.origins[0]?.resourceData).toBe(record.record.body);
@@ -200,5 +211,33 @@ describe('podLogTarget: the session it opens', () => {
     openLogSession.mockReturnValue(session);
     podLogTarget(inputs()).open();
     expect(openLogStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('podSourceVisual: what a source of the Pod\'s session is drawn as in the strip and the picker of the sources', () => {
+  const ADDRESS = 'address:row:7';
+  const source = (labels: Record<string, string>) => ({ id: 's', label: 's', labels });
+
+  it('is the part of the Pod its container is: the Pod\'s key with the category of the container\'s kind, by what the Pod\'s spec says of it', () => {
+    const kinds = new Map<string, ContainerKind>([['app', 'regular'], ['setup', 'init'], ['debug', 'ephemeral']]);
+    const visual = podSourceVisual(ADDRESS, kinds);
+    expect(visual(source({ container: 'app' }))).toEqual({ visual: runtime.resourceVisualKey(ADDRESS, ['container', 'app']) });
+    expect(visual(source({ container: 'setup' }))).toEqual({ visual: runtime.resourceVisualKey(ADDRESS, ['initContainer', 'setup']) });
+    expect(visual(source({ container: 'debug' }))).toEqual({ visual: runtime.resourceVisualKey(ADDRESS, ['ephemeralContainer', 'debug']) });
+  });
+
+  it('is a regular container for one the Pod\'s spec does not know, and none for a source that is no container of the Pod', () => {
+    const visual = podSourceVisual(ADDRESS, undefined);
+    expect(visual(source({ container: 'late' }))).toEqual({ visual: runtime.resourceVisualKey(ADDRESS, ['container', 'late']) });
+    expect(visual(source({}))).toBeUndefined();
+    expect(visual(source({ container: '' }))).toBeUndefined();
+  });
+
+  it('is what the session is opened with, keyed by the Pod\'s own address and the kinds the page read from its spec', () => {
+    openLogSession.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
+    const record = recordIn('kind-a');
+    podLogTarget(inputs({ record, kinds: new Map<string, ContainerKind>([['setup', 'init']]) })).open();
+    const request = openLogSession.mock.calls[0]?.[0];
+    expect(request?.sourceVisual?.(source({ container: 'setup' }))).toEqual({ visual: runtime.resourceVisualKey(record.addressKey, ['initContainer', 'setup']) });
   });
 });

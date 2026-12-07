@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"sort"
 )
@@ -14,7 +15,12 @@ import (
 // catalog is complete: an API group that did not answer is not support to declare.
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, bindings map[string]nativeType, identityHint *resourcev2.NativeAuthorityHint, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
+	kinds := facts.NewKinds(len(bindings))
 	for token, binding := range bindings {
+		kinds.Add(binding.GVR.Group, binding.API.Kind, token, binding.API.Namespaced)
+	}
+	for token, binding := range bindings {
+		binding.Facts = facts.NewNative(binding.GVR.Group, binding.GVR.Resource, binding.API.Kind, kinds)
 		versions := nativeServedVersions(binding)
 		binding.Descriptor.Representations = make([]resourcev2.Representation, 0, 2*len(versions))
 		for _, served := range versions {
@@ -81,7 +87,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	if err := resourcev2.ValidateCatalog(catalog); err != nil {
 		return nil, err
 	}
-	return &nativeCatalogSnapshot{catalog: catalog, bindings: bindings, registrations: registrations, identityHint: identityHint}, nil
+	return &nativeCatalogSnapshot{catalog: catalog, bindings: bindings, registrations: registrations, identityHint: identityHint, kinds: kinds}, nil
 }
 
 // Keep the preferred raw representation first for existing UI/watch consumers.

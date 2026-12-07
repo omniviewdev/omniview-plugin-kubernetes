@@ -486,7 +486,7 @@ func TestReleaseToMap_PopulatedConfig(t *testing.T) {
 
 func TestCanonicalHelmRegistrations(t *testing.T) {
 	t.Setenv("HELM_DRIVER", "")
-	registrations := NewHelmAncillary(zap.NewNop().Sugar()).Registrations()
+	registrations := NewHelmAncillary(zap.NewNop().Sugar(), nil).Registrations()
 	require.Len(t, registrations, 3)
 	for _, registration := range registrations {
 		require.NotNil(t, registration.Get)
@@ -594,7 +594,7 @@ func TestHelmStorageDriverEnumerationAdmission(t *testing.T) {
 				}
 				assert.Equal(t, descriptor.Type != ReleaseType || supported, hasEnumeration)
 			}
-			for _, registration := range NewHelmAncillary(zap.NewNop().Sugar()).Registrations() {
+			for _, registration := range NewHelmAncillary(zap.NewNop().Sugar(), nil).Registrations() {
 				assert.Equal(t, registration.Type != ReleaseType || supported, registration.Enumerate != nil)
 				assert.NotNil(t, registration.Get)
 				assert.NotNil(t, registration.Action)

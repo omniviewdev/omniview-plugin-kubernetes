@@ -728,7 +728,7 @@ func TestAKindOtherThanTheCoreSecretThatIsCalledSecretsIsSentWhole(t *testing.T)
 	request := nativeTestGet("shop")
 	request.Reference.Address.ID = "lease"
 	request.Reference.Address.Type = "k8s:vault.example/secrets"
-	record, err := NativeGet(context.Background(), client, custom, true, request, nativeTestRepresentation())
+	record, err := NativeGet(context.Background(), nil, client, custom, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	want, err := resourcev2.ValueFromNative(object.Object)
 	require.NoError(t, err)

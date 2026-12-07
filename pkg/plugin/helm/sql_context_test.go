@@ -192,7 +192,7 @@ func TestHelmSQLNamedReadCancelsBlockedQueries(t *testing.T) {
 					switch phase {
 					case "schema acquisition":
 						if ending == "acquisition policy" {
-							_, operationErr = NewHelmAncillary(zap.NewNop().Sugar()).ResolveSchema(operationCtx, fixture.client, resource.SchemaRequest{
+							_, operationErr = NewHelmAncillary(zap.NewNop().Sugar(), nil).ResolveSchema(operationCtx, fixture.client, resource.SchemaRequest{
 								Route: resource.AccessRoute{Connection: "sql-fixture"}, Type: ReleaseType,
 								Target: resource.SchemaTarget{Auxiliary: &fixture.target},
 							})
@@ -290,7 +290,7 @@ func TestHelmSQLNamedReadPreservesIdentityAndAuthorization(t *testing.T) {
 	_, err = fixture.db.ExecContext(fixture.ctx, "CREATE POLICY selected_labels ON custom_labels_v1 FOR SELECT TO "+pq.QuoteIdentifier(role)+" USING (releaseNamespace = 'selected')")
 	require.NoError(t, err)
 	t.Setenv("HELM_DRIVER_SQL_CONNECTION_STRING", helmSQLTestDSN(fixture.dsn, map[string]string{"role": role}))
-	ancillary := NewHelmAncillary(zap.NewNop().Sugar())
+	ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	allowed, err := ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.target.Reference})
 	require.NoError(t, err, "named reads must work with SELECT-only RLS credentials")
 	require.NotNil(t, allowed.SourceRevision)

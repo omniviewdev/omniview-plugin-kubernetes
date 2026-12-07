@@ -265,7 +265,7 @@ func TestHelmTargetSchemaReusesExistingMetadataAuthLimitsAndLifetimes(t *testing
 		return &clients.ClientSet{Clientset: bundle.Clientset, KubeClient: bundle.Clientset, DiscoveryClient: bundle.Discovery, DynamicClient: bundle.Dynamic, RESTConfig: bundle.RestConfig, HTTPClient: bundle.HTTPClient}
 	}
 	client := makeClient(lifetime)
-	ancillary := NewHelmAncillary(zap.NewNop().Sugar())
+	ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	session := sdkresource.Session{Connection: &types.Connection{ID: "owned-cluster"}}
 	revision := helmReleaseSourceRevision(installed.Version, string(metadata.UID), installed.Info.FirstDeployed.Time)
 	target := sdkresource.SchemaRequest{
@@ -437,7 +437,7 @@ func TestHelmTargetSchemaRejectsChangedRelease(t *testing.T) {
 			}}
 			session := sdkresource.Session{Connection: &types.Connection{ID: "owned-cluster"}}
 			ctx := sdkresource.WithSession(context.Background(), session)
-			ancillary := NewHelmAncillary(zap.NewNop().Sugar())
+			ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 			record, err := ancillary.Get(ctx, client, sdkresource.GetRequest{Reference: ref})
 			require.NoError(t, err)
 			require.NotNil(t, record.SourceRevision)

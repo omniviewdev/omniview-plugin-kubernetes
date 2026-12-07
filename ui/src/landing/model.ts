@@ -39,7 +39,7 @@ export type ConnectionRow = {
   /** What the person wrote of it (`organization/identities.ts`): its tags in their order, which the editor shows, and its note. The search reads both; nothing draws them. No tags at all (`undefined`) until the key is read, and while it cannot be: no rule then says a tag is there or is not. */
   readonly tags: readonly string[] | undefined;
   readonly note: string | undefined;
-  /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it. Absent: the default, which the kit takes from the name (`hue.ts`). */
+  /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it, until the host's visual store says another for the connection. Absent: the default, which is the hue of its name (`avatarColorOf`, the kit's). */
   readonly color: DataColor | undefined;
   /** The environment the person chose for it (`organization/environments.ts`), as its id is stored, whether this build knows the id or not: its second line says it (the mock's `platform · environment`), and the column, the quick view, the rules and the search read it. None when it is not set, and until the key is read: no rule or search then says it is one or is not. */
   readonly environment?: string | undefined;
