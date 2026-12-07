@@ -1,10 +1,12 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import { podSpecModel } from '../../podspec/model';
+import type { PodSpecDetail } from '../../podspec/object';
 import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { conditionInputs, detailMeta, podTemplateOf, selectorOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
+import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { retentionText, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type RetentionDetail, type SelectorDetail, type StrategyDetail } from '../detail/text';
 import { bodyOf, count, isObject, text, type Json } from '../object';
@@ -12,13 +14,15 @@ import { bodyOf, count, isObject, text, type Json } from '../object';
 import { statefulSetRow, type StatefulSetRow } from './row';
 
 // The page of one StatefulSet: what it says of the object a record holds, from the mock's `OVERVIEW.StatefulSet` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the
-// words are the mock's. The header's word is the list's (`statefulSetRow`), so the page and the row never disagree about what state the StatefulSet is in. The tables of the template and the related
+// words are the mock's. The header's word is the list's (`statefulSetRow`), so the page and the row never disagree about what state the StatefulSet is in. The template's containers and volumes are drawn as a Pod's are (`../../podspec/`); the related
 // Pods and claims are not here: the status file of K2c-1 says what each needs.
 
 /** The part of a StatefulSet that its page reads, beyond what its list reads (`./object.ts`). */
 export type StatefulSetDetail = {
   readonly metadata: DetailMeta;
   readonly spec: {
+    /** What the Pod template says: its containers and volumes. */
+    readonly template: PodSpecDetail;
     readonly strategy?: StrategyDetail | undefined;
     readonly podManagementPolicy?: string | undefined;
     /** Undefined when the object states no policy: the page then says none. */
@@ -47,6 +51,7 @@ export function statefulSetDetail(host: HostRecord): StatefulSetDetail {
   return {
     metadata: detailMeta(metadata),
     spec: {
+      template: templateSpecOf(specification),
       strategy: strategyOf(specification.updateStrategy),
       podManagementPolicy: text(specification.podManagementPolicy),
       retention: isObject(policy) ? { whenDeleted: text(policy.whenDeleted), whenScaled: text(policy.whenScaled) } : undefined,
@@ -83,6 +88,7 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
+    template: podSpecModel(spec.template, metadata.namespace),
     summary: summaryOf(row, detail),
     details: facts(
       refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service }),

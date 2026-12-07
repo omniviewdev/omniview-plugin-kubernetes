@@ -7,9 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { podObject } from '../../kinds/pods/pod';
 import { podStatusWord } from '../../kinds/pods/status';
 import { hostRecord } from '../../kinds/testing';
+import { imageTail, type ContainerRow } from '../../podspec/containers';
+import type { VolumeRow } from '../../podspec/volumes';
 import { podDetail, toPodDetail } from '../data/object';
 
-import { containerStateOf, containersOf, imageTail, podOverview, utcStamp, type ContainerRow, type ConditionRow, type PodOverview, type TagModel, type VolumeRow } from './model';
+import { containerStateOf, containersOf, podOverview, utcStamp, type ConditionRow, type PodOverview, type TagModel } from './model';
 
 // The oracle is the cluster: each Pod below is an object a real API server (kube-apiserver v1.35.0 on kind v0.30.0) served, from the Pods list's fixtures
 // (`../../kinds/pods/fixtures/pods-table.json`: the slice fixture and the extra states, with the cells kubectl printed for each) and from `fixtures/rich.json` (one Pod made to hold every section:
@@ -53,7 +55,13 @@ const containerLine = (row: ContainerRow): string =>
     row.ready === undefined ? '—' : row.ready ? 'Yes' : 'No',
     dash(row.restarts?.text),
   ].join(' | ');
-const volumeLine = (row: VolumeRow): string => [row.name, row.type, dash(row.source?.text), dash(row.mounted)].join(' | ');
+const volumeLine = (row: VolumeRow): string =>
+  [
+    row.volume,
+    row.mark.word,
+    row.first ? row.sources.map((source) => source.text).join(' + ') || '—' : '↳',
+    row.mount === undefined ? '—' : `${row.mount.container}:${row.mount.path}${row.mount.readOnly ? ' (ro)' : ''}`,
+  ].join(' | ');
 const conditionLine = (row: ConditionRow): string => `${row.type} ${row.status} ${row.role} ${dash(row.reason)}`;
 const tagLine = (tag: TagModel): string => `${tag.key}=${tag.protected ? '[protected]' : (tag.value ?? '')}`;
 
@@ -66,7 +74,7 @@ function digest(overview: PodOverview) {
     containers: overview.containers.map(containerLine),
     initContainers: overview.initContainers.map(containerLine),
     debugContainers: overview.debugContainers.map(containerLine),
-    volumes: overview.volumes.map(volumeLine),
+    volumes: overview.volumes.rows.map(volumeLine),
     conditions: overview.conditions.map(conditionLine),
     labels: overview.labels.map(tagLine),
     annotations: overview.annotations.map(tagLine),
@@ -270,10 +278,11 @@ describe('a Pod that has every section (kind v1.35.0, `kubectl get pod rich -o j
       initContainers: ['init-config | busybox:1.37.0 | — | — | Completed (healthy) | — | 0'],
       debugContainers: [],
       volumes: [
-        'config | ConfigMap | rich-config | app: /etc/app · read-only',
-        'work | EmptyDir | Node disk | app: /work; init-config: /work',
-        'cache | EmptyDir | Memory · 64 MiB limit | app: /cache',
-        'creds | Secret | rich-secret | sidecar: /etc/creds · read-only',
+        'config | ConfigMap | rich-config | app:/etc/app (ro)',
+        'work | EmptyDir | Node disk | app:/work',
+        'work | EmptyDir | ↳ | init-config:/work',
+        'cache | EmptyDir | Memory + 64 MiB limit | app:/cache',
+        'creds | Secret | rich-secret | sidecar:/etc/creds (ro)',
       ],
       conditions: [
         'PodReadyToStartContainers True healthy —',
@@ -354,7 +363,7 @@ describe('every Pod of the list fixtures', () => {
 
     it(`${id}: names no section that has nothing to say, and every row has a key of its own`, () => {
       const overview = overviewOf(object);
-      for (const rows of [overview.containers, overview.initContainers, overview.debugContainers, overview.volumes, overview.conditions]) {
+      for (const rows of [overview.containers, overview.initContainers, overview.debugContainers, overview.volumes.rows, overview.conditions]) {
         const keys = rows.map((row) => ('key' in row ? row.key : row.name));
         expect(new Set(keys).size).toBe(keys.length);
       }
@@ -392,8 +401,8 @@ describe('what an object that is not a Pod, or a Pod that says very little, is r
         spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'disk', mountPath: '/d' }] }], volumes: [{ name: 'disk', awsElasticBlockStore: { volumeID: 'vol-1' } }, { name: 'dns', downwardAPI: {} }] },
       }),
     );
-    // The mock says a source it has no words for as its field, as the type says it too (`default` of `volumeSource`).
-    expect(overview.volumes.map(volumeLine)).toEqual(['disk | Aws elastic block store | Aws elastic block store | /d', 'dns | DownwardAPI | Pod fields | —']);
+    // A source it has no words for is said as its field in the Type column, and has no chips: there is nothing to say of it that the type does not.
+    expect(overview.volumes.rows.map(volumeLine)).toEqual(['disk | Aws elastic block store | — | c:/d', 'dns | DownwardAPI | Pod fields | —']);
     expect(overview.containers[0]).toMatchObject({ name: 'c', state: undefined, ready: undefined, restarts: undefined });
   });
 });
@@ -427,12 +436,12 @@ describe('a volume that only has the name of the generated token volume', () => 
   };
 
   it('lists the volume a person named like it, and not the token volume the service account generates', () => {
-    expect(overviewOf(object).volumes.map(volumeLine)).toEqual(['kube-api-access-settings | ConfigMap | settings | /etc/settings']);
+    expect(overviewOf(object).volumes.rows.map(volumeLine)).toEqual(['kube-api-access-settings | ConfigMap | settings | app:/etc/settings']);
   });
 
   it('keeps a projected volume of that name that carries no service account token', () => {
     const lookalike = { name: 'kube-api-access-c2ht5', projected: { sources: [{ configMap: { name: 'kube-root-ca.crt' } }] } };
-    expect(overviewOf({ ...object, spec: { ...object.spec, volumes: [lookalike] } }).volumes.map((row) => row.name)).toEqual(['kube-api-access-c2ht5']);
+    expect(overviewOf({ ...object, spec: { ...object.spec, volumes: [lookalike] } }).volumes.rows.map((row) => row.volume)).toEqual(['kube-api-access-c2ht5']);
   });
 });
 

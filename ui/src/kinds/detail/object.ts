@@ -1,3 +1,4 @@
+import { podSpecOf, type PodSpecDetail } from '../../podspec/object';
 import { count, flag, isObject, objects, text } from '../object';
 
 import type { ConditionInput } from './conditions';
@@ -115,4 +116,10 @@ export function podTemplateOf(spec: unknown): PodTemplateDetail {
   const template = isObject(spec) && isObject(spec.template) ? spec.template : {};
   const pod = isObject(template.spec) ? template.spec : {};
   return { serviceAccountName: text(pod.serviceAccountName), nodeSelector: isObject(pod.nodeSelector) ? strings(pod.nodeSelector) : undefined };
+}
+
+/** What a workload's Pod template says (`spec.template.spec`): its containers and volumes, decoded as a Pod's spec is (`../../podspec/object.ts`). A CronJob's is one level down, in `spec.jobTemplate.spec`. */
+export function templateSpecOf(spec: unknown): PodSpecDetail {
+  const template = isObject(spec) && isObject(spec.template) ? spec.template : {};
+  return podSpecOf(template.spec);
 }

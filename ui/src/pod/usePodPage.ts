@@ -7,6 +7,7 @@ import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
+import { detailTarget } from '../kinds';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../kinds/delete';
 import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
@@ -164,6 +165,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           remove,
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
           visual,
+          resolve: detailTarget,
           ...(placement === undefined ? {} : { placement }),
         })
       : undefined;

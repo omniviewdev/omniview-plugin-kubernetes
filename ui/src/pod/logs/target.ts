@@ -4,7 +4,8 @@ import type { LogSourceSelectionV1, LogTargetV1, RouteV1 } from '../../contract/
 import { PROVIDER } from '../../kinds/definition';
 import { podDefinition } from '../../kinds/pods/definition';
 import { openLogs } from '../../logs/session';
-import { PART_CATEGORY, type ContainerKind } from '../overview/model';
+import type { ContainerKind } from '../../podspec/containers';
+import { PART_CATEGORY } from '../overview/model';
 
 // What the plugin hands the host to open the logs of one Pod: a target descriptor (the panel handle's `LogTargetV1`, owner decision A20) and nothing else. The host owns the tab, the card, the
 // words of the state and the lifecycle of the session; the plugin says what is read and how to start reading it. The descriptor is plain data and one function, so a registry and a picker can later

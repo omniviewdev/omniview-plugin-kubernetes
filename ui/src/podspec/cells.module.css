@@ -1,0 +1,25 @@
+/* What the cells of the tables of a template put in them: an address, an image, a path and a quantity in the code face, as the mock draws them (its `mono` cells). Plugin CSS: the build folds it
+   into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always wins over this file. */
+
+.mono {
+  font-family: var(--ov-font-code);
+}
+
+/* A run that may be longer than its column: one line, cut with an ellipsis, whole in the tip. */
+.clip {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A word for assistive technology that draws nothing: out of the flow, one pixel, clipped. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
