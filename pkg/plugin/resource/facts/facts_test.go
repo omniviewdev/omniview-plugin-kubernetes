@@ -249,41 +249,50 @@ func TestSecretTypeWithoutValues(t *testing.T) {
 	}
 }
 
-// statusPod is a controlled two-container Pod whose status is large.
-func statusPod(t testing.TB, phase string) *unstructured.Unstructured {
+// statusPod is a controlled two-container Pod whose status is large. Ready is
+// what its containers report, which no fact derives.
+func statusPod(t testing.TB, phase string, ready bool) *unstructured.Unstructured {
 	pod := mixedPod()
 	pod["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "grafana-7c8b", "uid": "rs-uid", "controller": true}}
 	statuses := make([]any, 32)
 	for i := range statuses {
-		statuses[i] = map[string]any{"name": fmt.Sprint("c", i), "ready": true, "restartCount": i, "image": "busybox"}
+		statuses[i] = map[string]any{"name": fmt.Sprint("c", i), "ready": ready, "restartCount": i, "image": "busybox"}
 	}
 	pod["status"] = map[string]any{"phase": phase, "containerStatuses": statuses}
 	return object(t, pod)
 }
 
-// A status-only update derives equal facts with a bounded number of
+// A status-only update that changes neither the phase nor the restarts derives
+// equal facts, and an update of any status derives them with a bounded number of
 // allocations that does not grow with the status.
 func TestStatusOnlyPodUpdateDerivesEqualFactsWithinAllocationBound(t *testing.T) {
 	extractor := NewNative("", "pods", "Pod", testKinds()).For("kubernetes", "cluster")
-	running, failed := statusPod(t, "Running"), statusPod(t, "Failed")
-	before := resource.Derive[*unstructured.Unstructured](extractor, running)
-	after := resource.Derive[*unstructured.Unstructured](extractor, failed)
+	ready, unready, failed := statusPod(t, "Running", true), statusPod(t, "Running", false), statusPod(t, "Failed", false)
+	before := resource.Derive[*unstructured.Unstructured](extractor, ready)
+	after := resource.Derive[*unstructured.Unstructured](extractor, unready)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("a status-only update changed the facts:\n%+v\n%+v", before, after)
 	}
-	allocations := testing.AllocsPerRun(200, func() { resource.Derive[*unstructured.Unstructured](extractor, failed) })
-	if allocations > maxStatusUpdateAllocations {
-		t.Fatalf("status-only Pod update allocates %.0f objects, want at most %d", allocations, maxStatusUpdateAllocations)
+	changed := resource.Derive[*unstructured.Unstructured](extractor, failed)
+	if reflect.DeepEqual(before, changed) || *changed.Facts[Phase].String != "Failed" {
+		t.Fatalf("a phase change did not change the phase fact:\n%+v\n%+v", before, changed)
+	}
+	for _, pod := range []*unstructured.Unstructured{ready, failed} {
+		allocations := testing.AllocsPerRun(200, func() { resource.Derive[*unstructured.Unstructured](extractor, pod) })
+		if allocations > maxStatusUpdateAllocations {
+			t.Fatalf("status-only Pod update allocates %.0f objects, want at most %d", allocations, maxStatusUpdateAllocations)
+		}
 	}
 }
 
 // maxStatusUpdateAllocations: the DerivedFacts, its facts map, the images list
-// of a multi-image Pod, the parts list, the controller link and its scope.
-const maxStatusUpdateAllocations = 7
+// of a multi-image Pod, the parts list, the controller link and its scope, and
+// the restart count, which is above the small numbers that observations share.
+const maxStatusUpdateAllocations = 8
 
 func BenchmarkStatusOnlyPodUpdateFacts(b *testing.B) {
 	extractor := NewNative("", "pods", "Pod", testKinds()).For("kubernetes", "cluster")
-	pod := statusPod(b, "Running")
+	pod := statusPod(b, "Running", true)
 	b.ReportAllocs()
 	for b.Loop() {
 		resource.Derive[*unstructured.Unstructured](extractor, pod)
