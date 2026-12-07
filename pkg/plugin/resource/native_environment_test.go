@@ -247,6 +247,109 @@ func TestNativeEnvironmentForCallersWhoCannotReadKubeSystem(t *testing.T) {
 	})
 }
 
+// A connection whose caller is granted the right to read kube-system after the
+// connection started adds the UID to what it declares. The fingerprints read at
+// start are carried forward without reading them again, so the declaration only
+// gains, and what a store holds under the earlier declaration stays joined to it.
+func TestNativeEnvironmentGainsTheNamespaceUIDWhenAccessIsGrantedAfterStart(t *testing.T) {
+	ca := newEnvTestCA(t, "cluster-ca")
+	connect := func(t *testing.T, id string, readConfigMaps bool) (*envFixture, *k8sfake.Clientset, *bool) {
+		t.Helper()
+		kube := k8sfake.NewClientset(envKubeSystem("cluster-uid-A"), envRootCAConfigMap("default", ca.pem))
+		granted := new(bool)
+		kube.PrependReactor("get", "namespaces", func(clienttesting.Action) (bool, runtime.Object, error) {
+			if *granted {
+				return false, nil, nil
+			}
+			return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "kube-system", nil)
+		})
+		if !readConfigMaps {
+			envForbid(kube, "configmaps")
+		}
+		f := newEnvFixture(t, sdktypes.Connection{ID: id}, kube)
+		require.NoError(t, f.start())
+		return f, kube, granted
+	}
+	refresh := func(t *testing.T, f *envFixture) {
+		t.Helper()
+		expireRefresh(f.provider, f.connection.ID)
+		require.NoError(t, f.provider.refreshNativeCatalog(f.ctx, f.connection.ID, f.client))
+	}
+	configMapReads := func(kube *k8sfake.Clientset) int {
+		reads := 0
+		for _, action := range kube.Actions() {
+			if action.Matches("get", "configmaps") {
+				reads++
+			}
+		}
+		return reads
+	}
+
+	t.Run("a caller that identified the cluster by its CA", func(t *testing.T) {
+		f, kube, granted := connect(t, "promoted", true)
+		before := f.environment()
+		require.Equal(t, []resourcev2.EnvironmentIdentity{envRoot(ca)}, before)
+		readsAtStart := configMapReads(kube)
+		require.NotZero(t, readsAtStart)
+
+		*granted = true
+		refresh(t, f)
+		after := f.environment()
+		require.Equal(t, []resourcev2.EnvironmentIdentity{envUID("cluster-uid-A"), envRoot(ca)}, after)
+		require.Equal(t, readsAtStart, configMapReads(kube), "the fingerprints read at start are carried forward, not read again")
+		require.True(t, resourcev2.SameEnvironment(before, after), "the earlier declaration and this one are one environment")
+		require.True(t, resourcev2.EnvironmentContinuous(before, after), "an open source session is not reset: it gained a fingerprint and kept one")
+	})
+	t.Run("a caller that could identify nothing", func(t *testing.T) {
+		f, _, granted := connect(t, "blind-then-promoted", false)
+		before := f.environment()
+		require.Nil(t, before)
+
+		*granted = true
+		refresh(t, f)
+		after := f.environment()
+		require.Equal(t, []resourcev2.EnvironmentIdentity{envUID("cluster-uid-A")}, after)
+		require.False(t, resourcev2.EnvironmentContinuous(before, after),
+			"learning a first strong fingerprint is another source contract: open sessions reopen under the identity, and nothing observed before it has one")
+	})
+}
+
+// A weak fingerprint, however many clusters declare it, never makes them one
+// environment and never gives a cluster an identity.
+func TestNativeClustersThatShareAWeakFingerprintAreNotOneEnvironment(t *testing.T) {
+	arn := "arn:aws:eks:us-east-1:111122223333:cluster/prod"
+	shared := resourcev2.EnvironmentIdentity{Scheme: "aws.eks-cluster-arn.v1", ID: arn, Strength: resourcev2.EnvironmentWeak}
+	connection := func(id string) sdktypes.Connection {
+		return sdktypes.Connection{ID: id, Data: map[string]any{"cluster": arn}}
+	}
+	caA, caB := newEnvTestCA(t, "ca-A"), newEnvTestCA(t, "ca-B")
+
+	t.Run("each cluster has its own strong fingerprints", func(t *testing.T) {
+		a := newEnvFixture(t, connection("a"), k8sfake.NewClientset(envKubeSystem("uid-A"), envRootCAConfigMap("default", caA.pem)))
+		b := newEnvFixture(t, connection("b"), k8sfake.NewClientset(envKubeSystem("uid-B"), envRootCAConfigMap("default", caB.pem)))
+		require.NoError(t, a.start())
+		require.NoError(t, b.start())
+		require.Contains(t, a.environment(), shared)
+		require.Contains(t, b.environment(), shared, "both carry the hint they were configured with")
+		require.False(t, resourcev2.SameEnvironment(a.environment(), b.environment()))
+	})
+	t.Run("callers that can read nothing else have no identity at all", func(t *testing.T) {
+		blind := func(id string) []resourcev2.EnvironmentIdentity {
+			kube := k8sfake.NewClientset(envKubeSystem("uid-"+id), envRootCAConfigMap("default", caA.pem))
+			envForbid(kube, "namespaces")
+			envForbid(kube, "configmaps")
+			f := newEnvFixture(t, connection(id), kube)
+			require.NoError(t, f.start())
+			return f.environment()
+		}
+		a, b := blind("a"), blind("b")
+		require.Equal(t, []resourcev2.EnvironmentIdentity{shared}, a)
+		require.Equal(t, a, b)
+		require.False(t, resourcev2.HasStrongEnvironment(a), "a hint is not an identity")
+		require.False(t, resourcev2.SameEnvironment(a, b), "and the same hint never joins two clusters")
+	})
+}
+
 func TestNativeEnvironmentOutlivesStopStartProfileEditRestartAndPermissionChanges(t *testing.T) {
 	ca, other := newEnvTestCA(t, "ca-A"), newEnvTestCA(t, "ca-B")
 	cluster := func() *k8sfake.Clientset {
