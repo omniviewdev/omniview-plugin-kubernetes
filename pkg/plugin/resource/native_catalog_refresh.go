@@ -126,6 +126,18 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if err != nil {
 		return nil, false, err
 	}
+	// The other fingerprints are read once, when the connection starts. A refresh
+	// carries them forward and re-reads only the namespace UID, which it compares.
+	var facts []resourcev2.EnvironmentIdentity
+	if previous != nil {
+		facts = previous.environmentFacts
+	} else {
+		facts, err = nativeEnvironmentFacts(ctx, client, support.bindings, watchScope)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts, nativeConfigurationHints(ctx))}
 	encoded, err := json.Marshal(struct {
 		Bindings    map[string]nativeType
 		Unavailable []nativeUnavailable
@@ -141,10 +153,11 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, client, support.bindings, hint, watchScope)
+	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, client, support.bindings, declared, watchScope)
 	if err != nil {
 		return nil, false, err
 	}
+	snapshot.environmentFacts = facts
 	if previous != nil {
 		if previous.discoveryRevision == revision && previous.catalog.Revision == snapshot.catalog.Revision {
 			return previous, false, nil

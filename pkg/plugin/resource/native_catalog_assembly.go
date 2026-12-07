@@ -13,7 +13,8 @@ import (
 
 // assembleNativeCatalog builds support and body-format contracts only. The
 // catalog is complete: an API group that did not answer is not support to declare.
-func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, bindings map[string]nativeType, identityHint *resourcev2.NativeAuthorityHint, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
+func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
+	identityHint, environment := identity.parts()
 	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
 	kinds := facts.NewKinds(len(bindings))
 	for token, binding := range bindings {
@@ -49,6 +50,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		binding.Descriptor.DefaultRepresentation = nativeRepresentationVersion + "/" + binding.GVR.GroupVersion().String()
 		binding.Descriptor.ModelRepresentation = nativeModelRepresentationVersion + "/" + binding.GVR.GroupVersion().String()
 		binding.Descriptor.NativeAuthorityHint = identityHint
+		binding.Descriptor.Environment = cloneNativeEnvironment(environment)
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})
 		}
@@ -67,6 +69,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	for index := range catalog.Types {
 		if catalog.Types[index].Type == "helm:releases" {
 			catalog.Types[index].NativeAuthorityHint = identityHint
+			catalog.Types[index].Environment = cloneNativeEnvironment(environment)
 			capabilities := append([]resourcev2.Capability(nil), catalog.Types[index].Capabilities...)
 			for capability := range capabilities {
 				capabilities[capability].Scope = watchScope

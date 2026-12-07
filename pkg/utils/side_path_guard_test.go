@@ -125,6 +125,7 @@ var allowed = map[string]map[string]string{
 		"plugin/resource/resourcers/base.go":       generationOf,
 		"plugin/resource/connection_provider.go":   "builds the generation's clients, and keeps their HTTP clients and transports",
 		"plugin/resource/service_neighbors_api.go": generationOf,
+		"plugin/resource/native_server_tls.go":     "sends the one request that reads the TLS chain it verifies, with the HTTP client that the catalog start and refresh are handed: it " + generationOf,
 		"plugin/helm/service.go":                   "Helm " + generationOf,
 		"plugin/helm/release_resourcer.go":         "Helm " + generationOf,
 		"plugin/helm/storage.go":                   "Helm " + generationOf,
