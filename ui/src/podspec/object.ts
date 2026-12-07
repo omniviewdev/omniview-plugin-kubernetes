@@ -17,6 +17,8 @@ export type VolumeMount = {
   readonly name: string;
   readonly mountPath: string;
   readonly readOnly: boolean;
+  /** The path inside the volume that is mounted instead of its root (`subPath`, or `subPathExpr`, which the container's environment fills in). */
+  readonly subPath?: string;
 };
 
 /** A container of the spec: a regular one, an init container or an ephemeral (debug) one. */
@@ -62,7 +64,12 @@ function containerSpec(source: Json): ContainerSpec {
     ports: (objects(source.ports) ?? []).map((port) => ({ name: text(port.name), containerPort: count(port.containerPort), protocol: text(port.protocol) })),
     requests: strings(resources.requests),
     limits: strings(resources.limits),
-    mounts: (objects(source.volumeMounts) ?? []).map((mount) => ({ name: text(mount.name) ?? '', mountPath: text(mount.mountPath) ?? '', readOnly: mount.readOnly === true })),
+    mounts: (objects(source.volumeMounts) ?? []).map((mount) => ({
+      name: text(mount.name) ?? '',
+      mountPath: text(mount.mountPath) ?? '',
+      readOnly: mount.readOnly === true,
+      subPath: text(mount.subPath) ?? text(mount.subPathExpr),
+    })),
   };
 }
 
@@ -82,4 +89,15 @@ export function podSpecOf(value: unknown): PodSpecDetail {
     ephemeralContainers: objects(specification.ephemeralContainers)?.map(containerSpec),
     volumes: (objects(specification.volumes) ?? []).map(volumeSpec),
   };
+}
+
+/** The kind a claim template is given as a volume: the API's own name for the list it comes from (`spec.volumeClaimTemplates`). */
+export const CLAIM_TEMPLATE = 'volumeClaimTemplate';
+
+/**
+ * The claim templates of a workload (`spec.volumeClaimTemplates`, which a StatefulSet has and no other workload does), as the volumes its Pods get: each is named by its metadata and says the spec of its claim. A container mounts
+ * one by its name, as it mounts a volume of the template, so the mounts of a claim template are found the same way.
+ */
+export function claimTemplatesOf(value: unknown): readonly VolumeSpec[] {
+  return (objects(value) ?? []).map((claim) => ({ name: text(isObject(claim.metadata) ? claim.metadata.name : undefined) ?? '', kind: CLAIM_TEMPLATE, source: isObject(claim.spec) ? claim.spec : {} }));
 }

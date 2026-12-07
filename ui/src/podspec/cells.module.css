@@ -1,8 +1,10 @@
 /* What the cells of the tables of a template put in them: an address, an image, a path and a quantity in the code face, as the mock draws them (its `mono` cells). Plugin CSS: the build folds it
    into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always wins over this file. */
 
+/* The code face, without ligatures: an identifier or a path is read letter by letter (the kit's own code-face parts turn them off too). */
 .mono {
   font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
 }
 
 /* A run that may be longer than its column: one line, cut with an ellipsis, whole in the tip. */
@@ -14,12 +16,29 @@
   white-space: nowrap;
 }
 
-/* A word for assistive technology that draws nothing: out of the flow, one pixel, clipped. */
-.hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+/* The name of a volume on a row that is only another mount of it: the same word, quieter, so a row that scrolls into view alone still says its volume and the first row of the volume leads. */
+.continued {
+  color: var(--ov-fg-muted);
+}
+
+/* A fact of a source (a medium, a size, a path): muted text beside the chips, one line, cut at its end or in its middle where it is the last that shows. */
+.fact {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ov-fg-muted);
   white-space: nowrap;
+}
+
+/* A mount path and, after it, the path inside the volume that is mounted: the path gives way, the suffix stays. */
+.pathline {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: var(--ov-spacing-6);
+}
+
+.suffix {
+  flex: none;
+  color: var(--ov-fg-muted);
 }

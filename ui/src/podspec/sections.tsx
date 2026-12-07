@@ -82,26 +82,30 @@ function containersSection(id: string, title: string, priority: number, kind: Co
 
 // --- the volumes ------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** The chips of a source measure as their words and the room their glyph, edge and padding take: three em spaces for each. */
-const chipsText = (row: VolumeRow): string => (row.first ? row.sources.map((source) => `\u2003\u2003\u2003${source.text}`).join('') : '');
+/** What the sources of a row take, for the table's measure of the column: their words, and three em spaces for the glyph, the edge and the padding of each chip. The row itself gives way to the width it is given. */
+const sourceText = (row: VolumeRow): string => (row.first ? row.sources.map((source) => `${source.as === 'chip' ? '\u2003\u2003\u2003' : ''}${source.text}`).join('\u2003') : '');
+
+/** The mount path and the path inside the volume after it, for the measure of the column. */
+const pathText = (row: VolumeRow): string => (row.mount === undefined ? '' : `${row.mount.path}${row.mount.subPath === undefined ? '' : ` \u00b7 ${row.mount.subPath}`}`);
 
 /** The columns of the Volumes table, kept by the plugin's resolver (the cells of the Source column ask it) and by whether the mounts say their container. */
 const columnsOfVolumes = new WeakMap<Resolve, readonly [ReadonlyArray<DataTableColumn<VolumeRow>>, ReadonlyArray<DataTableColumn<VolumeRow>>]>();
 
 /**
  * A row for each place a volume is mounted: a volume that is mounted twice is two rows, the second saying only its mount, so each mount is one line of a container, a path and an access, and a table of one-line rows draws
- * any number of them. The source is a line of chips, whose room the table gives the columns after it: the Container column is drawn only when the template has more than one container, as the mock says its container then.
+ * any number of them (the table draws a rule above the first row of each volume, so the rows of one read together). No column has a sort key: a sort would scatter the rows of a volume. The Container column is drawn
+ * only when the template has more than one container, as the mock says its container then.
  */
 function volumeColumns(resolve: Resolve, containers: boolean): ReadonlyArray<DataTableColumn<VolumeRow>> {
   let kept = columnsOfVolumes.get(resolve);
   if (kept === undefined) {
     const build = (withContainer: boolean): ReadonlyArray<DataTableColumn<VolumeRow>> => [
-      { id: 'name', header: 'Name', fit: 'id', text: (row) => (row.first ? row.volume : ''), cell: (row) => <VolumeNameCell row={row} /> },
-      { id: 'type', header: 'Type', fit: 'fixed', width: 132, cell: (row) => <VolumeTypeCell row={row} /> },
-      { id: 'source', header: 'Source', fit: 'flex', text: chipsText, cell: (row) => <VolumeSourceCell row={row} resolve={resolve} /> },
+      { id: 'name', header: 'Name', fit: 'id', text: (row) => row.volume, cell: (row) => <VolumeNameCell row={row} /> },
+      { id: 'type', header: 'Type', fit: 'fixed', width: 120, cell: (row) => <VolumeTypeCell row={row} /> },
+      { id: 'source', header: 'Source', fit: 'flex', text: sourceText, cell: (row) => <VolumeSourceCell row={row} resolve={resolve} /> },
       ...(withContainer ? [{ id: 'container', header: 'Container', fit: 'flex' as const, text: (row: VolumeRow) => row.mount?.container ?? '', cell: (row: VolumeRow) => <MountContainerCell row={row} /> }] : []),
-      { id: 'path', header: 'Mounted at', fit: 'flex', text: (row) => [{ text: row.mount?.path ?? '', font: 'mono' }], keepEnd: () => 12, cell: (row) => <MountPathCell row={row} /> },
-      { id: 'access', header: 'Access', fit: 'fixed', width: 76, cell: (row) => <MountAccessCell row={row} /> },
+      { id: 'path', header: 'Mounted at', fit: 'flex', text: (row) => [{ text: pathText(row), font: 'mono' }], keepEnd: () => 20, cell: (row) => <MountPathCell row={row} /> },
+      { id: 'access', header: 'Access', fit: 'fixed', width: 72, cell: (row) => <MountAccessCell row={row} /> },
     ];
     kept = [build(false), build(true)];
     columnsOfVolumes.set(resolve, kept);
@@ -111,7 +115,17 @@ function volumeColumns(resolve: Resolve, containers: boolean): ReadonlyArray<Dat
 }
 
 function volumesSection(volumes: VolumesModel, resolve: Resolve): DetailTableSection<VolumeRow> {
-  return { id: 'volumes', kind: 'table', title: 'Volumes', priority: 30, columns: volumeColumns(resolve, volumes.containers), rows: volumes.rows, getRowKey: (row) => row.key };
+  return {
+    id: 'volumes',
+    kind: 'table',
+    title: 'Volumes',
+    count: volumes.count,
+    priority: 30,
+    columns: volumeColumns(resolve, volumes.containers),
+    rows: volumes.rows,
+    getRowKey: (row) => row.key,
+    groupStart: (row) => row.first,
+  };
 }
 
 // --- the sections ---------------------------------------------------------------------------------------------------------------------------------------------------

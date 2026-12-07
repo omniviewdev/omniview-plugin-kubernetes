@@ -370,20 +370,24 @@ describe('the cells of the volumes and conditions tables', () => {
     const secret = draw(volumeCells(view, 4).source);
     expect(secret).toHaveTextContent('rich-secret');
     expect(secret.querySelector('a')).toBeNull();
-    const cache = draw(volumeCells(view, 3).source);
-    expect([...cache.querySelectorAll('[data-ov-part="resource-chip"]')].map((chip) => chip.textContent)).toEqual(['Memory', '64 MiB limit']);
   });
 
-  it('draws the source of a volume that is a path in the code face, with its type in the tip, and where it is mounted', () => {
+  it('draws a medium and a limit as muted text and not as chips: a chip is for a thing', () => {
+    const cache = draw(volumeCells(viewOf(rich), 3).source);
+    expect(cache.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(0);
+    expect(cache).toHaveTextContent('Memory · 64 MiB limit');
+  });
+
+  it('draws the source of a volume that is a path as text, with its type in the tip, and where it is mounted', () => {
     const host = {
       metadata: { name: 'h', namespace: 'n' },
       spec: { containers: [{ name: 'c', volumeMounts: [{ name: 'h', mountPath: '/h' }] }], volumes: [{ name: 'h', hostPath: { path: '/var/log', type: 'Directory' } }] },
     };
     const cells = volumeCells(viewOf(host), 0);
-    const chip = draw(cells.source).querySelector('[data-ov-part="resource-chip"]');
-    expect(chip).toHaveTextContent('/var/log');
-    expect(chip).toHaveAttribute('data-ov-mono', 'true');
-    expect(chip).toHaveAttribute('data-ov-tip', 'Type Directory');
+    const source = draw(cells.source);
+    expect(source.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(0);
+    expect(source).toHaveTextContent('/var/log');
+    expect(source.querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Type Directory');
     expect(draw(cells.path)).toHaveTextContent('/h');
     expect(draw(cells.type)).toHaveTextContent('HostPath');
   });
@@ -399,7 +403,7 @@ describe('the cells of the volumes and conditions tables', () => {
     expect(draw(volumeCells(view, 2).container).querySelector('[data-ov-tip]')).toHaveAttribute('data-ov-tip', 'Init container');
   });
 
-  it('says a second mount of a volume without saying the volume again: the name is for assistive technology alone, and the type and the source are not drawn', () => {
+  it('says a second mount of a volume with the name in the muted colour and without its type and its source, which the first row says', () => {
     const second = volumeCells(viewOf(rich), 2);
     expect(draw(second.name)).toHaveTextContent('work');
     expect(draw(second.type).firstElementChild).toBeEmptyDOMElement();

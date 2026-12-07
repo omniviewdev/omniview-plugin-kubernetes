@@ -281,7 +281,7 @@ describe('a Pod that has every section (kind v1.35.0, `kubectl get pod rich -o j
         'config | ConfigMap | rich-config | app:/etc/app (ro)',
         'work | EmptyDir | Node disk | app:/work',
         'work | EmptyDir | ↳ | init-config:/work',
-        'cache | EmptyDir | Memory + 64 MiB limit | app:/cache',
+        'cache | EmptyDir | Memory · 64 MiB limit | app:/cache',
         'creds | Secret | rich-secret | sidecar:/etc/creds (ro)',
       ],
       conditions: [
@@ -402,7 +402,7 @@ describe('what an object that is not a Pod, or a Pod that says very little, is r
       }),
     );
     // A source it has no words for is said as its field in the Type column, and has no chips: there is nothing to say of it that the type does not.
-    expect(overview.volumes.rows.map(volumeLine)).toEqual(['disk | Aws elastic block store | — | c:/d', 'dns | DownwardAPI | Pod fields | —']);
+    expect(overview.volumes.rows.map(volumeLine)).toEqual(['disk | AWSElasticBlockStore | — | c:/d', 'dns | DownwardAPI | Pod fields | —']);
     expect(overview.containers[0]).toMatchObject({ name: 'c', state: undefined, ready: undefined, restarts: undefined });
   });
 });
@@ -436,7 +436,8 @@ describe('a volume that only has the name of the generated token volume', () => 
   };
 
   it('lists the volume a person named like it, and not the token volume the service account generates', () => {
-    expect(overviewOf(object).volumes.rows.map(volumeLine)).toEqual(['kube-api-access-settings | ConfigMap | settings | app:/etc/settings']);
+    // A ConfigMap is mounted read-only whatever the mount says.
+    expect(overviewOf(object).volumes.rows.map(volumeLine)).toEqual(['kube-api-access-settings | ConfigMap | settings | app:/etc/settings (ro)']);
   });
 
   it('keeps a projected volume of that name that carries no service account token', () => {

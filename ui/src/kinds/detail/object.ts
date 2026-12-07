@@ -1,4 +1,4 @@
-import { podSpecOf, type PodSpecDetail } from '../../podspec/object';
+import { claimTemplatesOf, podSpecOf, type PodSpecDetail } from '../../podspec/object';
 import { count, flag, isObject, objects, text } from '../object';
 
 import type { ConditionInput } from './conditions';
@@ -121,5 +121,7 @@ export function podTemplateOf(spec: unknown): PodTemplateDetail {
 /** What a workload's Pod template says (`spec.template.spec`): its containers and volumes, decoded as a Pod's spec is (`../../podspec/object.ts`). A CronJob's is one level down, in `spec.jobTemplate.spec`. */
 export function templateSpecOf(spec: unknown): PodSpecDetail {
   const template = isObject(spec) && isObject(spec.template) ? spec.template : {};
-  return podSpecOf(template.spec);
+  const decoded = podSpecOf(template.spec);
+  // A StatefulSet's claim templates (`spec.volumeClaimTemplates`; no other workload has them) are volumes its Pods get, mounted by name like the template's own.
+  return isObject(spec) && spec.volumeClaimTemplates !== undefined ? { ...decoded, volumes: [...decoded.volumes, ...claimTemplatesOf(spec.volumeClaimTemplates)] } : decoded;
 }

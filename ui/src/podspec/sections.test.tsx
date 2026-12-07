@@ -5,6 +5,7 @@ import { detailTarget } from '../kinds';
 import { cronJobOverview } from '../kinds/cronjobs/detail';
 import { deploymentOverview } from '../kinds/deployments/detail';
 import { detailView } from '../kinds/detail/view';
+import { statefulSetOverview } from '../kinds/statefulsets/detail';
 import { hostRecord } from '../kinds/testing';
 
 import { podSpecModel } from './model';
@@ -46,6 +47,18 @@ describe('the sections of a template', () => {
     expect(a?.kind === 'table' && b?.kind === 'table' && a.columns === b.columns).toBe(true);
     expect(volumesA?.kind === 'table' && volumesB?.kind === 'table' && volumesA.columns === volumesB.columns).toBe(true);
   });
+
+  it('count the volumes and draw a rule above the first row of each, and no column can be sorted, since a sort would scatter the rows of a volume', () => {
+    const twice = { containers: [{ name: 'c', volumeMounts: [{ name: 'v', mountPath: '/a' }, { name: 'v', mountPath: '/b' }] }], volumes: [{ name: 'v', emptyDir: {} }] };
+    const volumes = podSpecSections(podSpecModel(podSpecOf(twice), 'checkout'), { resolve: detailTarget, status: false }).find((section) => section.id === 'volumes');
+    if (volumes?.kind !== 'table') {
+      throw new TypeError('no volumes table');
+    }
+
+    expect(volumes.count).toBe(1);
+    expect(volumes.rows.map((row: unknown) => volumes.groupStart?.(row))).toEqual([true, false]);
+    expect(volumes.columns.every((column: { readonly sortKey?: unknown }) => column.sortKey === undefined)).toBe(true);
+  });
 });
 
 describe('the template of a workload', () => {
@@ -65,5 +78,13 @@ describe('the template of a workload', () => {
   it('is read from the job template of a CronJob, one level down', () => {
     const record = hostRecord(body('CronJob', { schedule: '0 * * * *', jobTemplate: { spec: { template: { spec: template } } } }), 'cronjob:orders', 'k8s:batch/cronjobs');
     expect(cronJobOverview(record).template?.containers.map((row) => row.name)).toEqual(['app']);
+  });
+
+  it('has the claim templates of a StatefulSet as volumes that its containers mount by name', () => {
+    const claims = [{ metadata: { name: 'data' }, spec: { accessModes: ['ReadWriteOnce'], storageClassName: 'fast', resources: { requests: { storage: '20Gi' } } } }];
+    const pods = { containers: [{ name: 'db', image: 'postgres:17', volumeMounts: [{ name: 'data', mountPath: '/var/lib/postgresql/data' }] }] };
+    const record = hostRecord(body('StatefulSet', { replicas: 1, selector: {}, template: { spec: pods }, volumeClaimTemplates: claims }), 'statefulset:orders', 'k8s:apps/statefulsets');
+    const rows = statefulSetOverview(record).template?.volumes.rows;
+    expect(rows?.map((row) => [row.volume, row.mark.word, row.mount?.path])).toEqual([['data', 'Template', '/var/lib/postgresql/data']]);
   });
 });

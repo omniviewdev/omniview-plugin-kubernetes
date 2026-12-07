@@ -1,5 +1,6 @@
 import {
   AccessChip,
+  ChipRow,
   KindLabel,
   MiddleEllipsis,
   MissingValue,
@@ -8,6 +9,7 @@ import {
   Stack,
   Status,
   tip,
+  type ChipRowItem,
   type LinkTarget,
 } from '@omniviewdev/kit';
 
@@ -15,9 +17,12 @@ import type { ObjectRef } from '../kinds/detail/overview';
 
 import styles from './cells.module.css';
 import type { ContainerKind, ContainerRow, ContainerState } from './containers';
-import type { VolumeRow } from './volumes';
+import type { VolumeRow, VolumeSource } from './volumes';
 
 // What the cells of the tables of a template draw: the containers' and the volumes'. `sections.tsx` chooses the cell for a column; this file decides how it is drawn, from the kit's atoms.
+
+/** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
+type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
 
 /** A state with the glyph of its role and the platform's word. The tip is what the platform said about it (a message, an exit code). */
 export function StateCell({ state, name }: { readonly state: ContainerState | undefined; readonly name: string }) {
@@ -77,9 +82,12 @@ export function ReadyCell({ ready }: { readonly ready: boolean | undefined }) {
 /** What an init or a debug container is called in the tip of its name: a regular one says nothing. */
 const CONTAINER_WORDS: Readonly<Partial<Record<ContainerKind, string>>> = { init: 'Init container', ephemeral: 'Debug container' };
 
-/** The name of a volume, on the first row of it. The row of another mount of the same volume says it to assistive technology and draws nothing, so each row of the table reads whole. */
+/**
+ * The name of a volume. The first row of a volume says it as the name of the row; the row of another mount of the same volume says it again in the muted colour, so a row that scrolls into view alone still says whose
+ * mount it is, and a screen reader reads each row whole.
+ */
 export function VolumeNameCell({ row }: { readonly row: VolumeRow }) {
-  return row.first ? row.volume : <span className={styles.hidden}>{row.volume}</span>;
+  return row.first ? row.volume : <span className={styles.continued}>{row.volume}</span>;
 }
 
 /** The kind of a volume, as its glyph and one compact word, on the first row of it. */
@@ -96,11 +104,38 @@ export function VolumeTypeCell({ row }: { readonly row: VolumeRow }) {
   );
 }
 
+/** What the row draws for one thing a source says: a chip for a thing (a link when the plugin has a page for its kind), muted text for a fact, which is not a thing. */
+function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
+  if (source.as === 'fact') {
+    return {
+      key: source.key,
+      label: source.text,
+      node: (
+        <span className={source.mono ? `${styles.fact} ${styles.mono}` : styles.fact}>
+          <MiddleEllipsis path={source.path} {...tip(source.tip)}>
+            {source.text}
+          </MiddleEllipsis>
+        </span>
+      ),
+    };
+  }
+
+  return {
+    key: source.key,
+    label: source.text,
+    node: (
+      <ResourceChip kind={source.kind} icon={source.icon} type={source.type} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} tip={source.tip}>
+        {source.text}
+      </ResourceChip>
+    ),
+  };
+}
+
 /**
- * What a volume's source names, as chips in one line, on the first row of it. An object of the cluster is a link when the plugin has a page for its kind (`resolve` is the plugin's one answer, the same that every
- * other page uses), and plain text when it has none. A volume whose source says nothing is a dash.
+ * What a volume's source names, in one line, on the first row of it: chips for the objects it names (a link when the plugin has a page for the kind: `resolve` is the plugin's one answer, the same that every other page
+ * uses, and plain text when it has none) and muted text for its facts. Each keeps the width it has, and what the column has no room for is a `+N` chip that lists the rest. A volume whose source says nothing is a dash.
  */
-export function VolumeSourceCell({ row, resolve }: { readonly row: VolumeRow; readonly resolve: (ref: ObjectRef) => LinkTarget | undefined }) {
+export function VolumeSourceCell({ row, resolve }: { readonly row: VolumeRow; readonly resolve: Resolve }) {
   if (!row.first) {
     return null;
   }
@@ -109,15 +144,7 @@ export function VolumeSourceCell({ row, resolve }: { readonly row: VolumeRow; re
     return <MissingValue name="No source" />;
   }
 
-  return (
-    <Stack direction="row" gap={4}>
-      {row.sources.map((source) => (
-        <ResourceChip key={source.key} icon={source.icon} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} {...tip(source.tip)}>
-          {source.text}
-        </ResourceChip>
-      ))}
-    </Stack>
-  );
+  return <ChipRow items={row.sources.map((source) => sourceItem(source, resolve))} />;
 }
 
 /** The container that mounts the volume here. An init or a debug container says so in the tip of its name. */
@@ -130,7 +157,10 @@ export function MountContainerCell({ row }: { readonly row: VolumeRow }) {
   return <MiddleEllipsis {...tip(CONTAINER_WORDS[mount.kind])}>{mount.container}</MiddleEllipsis>;
 }
 
-/** Where the container mounts it, in the code face and cut in the middle, so the end of the path stays; a volume that nothing mounts says so with a dash. */
+/**
+ * Where the container mounts it, in the code face. A long path gives way in the middle of its start, and what stays whole is its last segments, never part of a word. The path inside the volume that is mounted (`subPath`) is
+ * a muted suffix that stays whole; a volume that nothing mounts says so with a dash.
+ */
 export function MountPathCell({ row }: { readonly row: VolumeRow }) {
   const { mount } = row;
   if (mount === undefined) {
@@ -138,8 +168,9 @@ export function MountPathCell({ row }: { readonly row: VolumeRow }) {
   }
 
   return (
-    <div className={styles.mono}>
-      <MiddleEllipsis tail={12}>{mount.path}</MiddleEllipsis>
+    <div className={`${styles.mono} ${styles.pathline}`}>
+      <MiddleEllipsis path>{mount.path}</MiddleEllipsis>
+      {mount.subPath === undefined ? null : <span className={styles.suffix} {...tip(`Sub path ${mount.subPath}`)}>{`· ${mount.subPath}`}</span>}
     </div>
   );
 }
