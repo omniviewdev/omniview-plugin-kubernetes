@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -361,7 +360,7 @@ func classifyExecError(err error, command []string) error {
 
 	// What a person is told is missing is the program that the runtime could not start. The command of a Pod shell is a script of the plugin's, and the program that runs it is the shell.
 	named := strings.Join(command, " ")
-	if slices.Equal(command, podShellCommand()) {
+	if isPodShellCommand(command) {
 		named = command[0]
 	}
 

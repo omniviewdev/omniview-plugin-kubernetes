@@ -46,7 +46,9 @@ func TestPodShellAdmitsOnlyEstablishedGenerationBoundStream(t *testing.T) {
 					}
 				case path + "/exec":
 					upgrades.Add(1)
-					if !slices.Equal(r.URL.Query()["command"], podExecHandler(nil).DefaultCommand) || r.URL.Query().Get("container") != "app" || r.URL.Query().Get("tty") != "true" {
+					// The container runs the registered script with the shells the host sent, and reports the shell it chose.
+					want := append(slices.Clone(podExecHandler(nil).DefaultCommand), "omniview-shell", "zsh", "/opt/bin/bash")
+					if !slices.Equal(r.URL.Query()["command"], want) || r.URL.Query().Get("container") != "app" || r.URL.Query().Get("tty") != "true" {
 						t.Error("unexpected Pod exec target")
 					}
 					if scenario == "denied upgrade" {

@@ -84,13 +84,6 @@ func main() {
 			klogconfig.Setting(),
 			resourcev2.ConnectionAcquisitionTimeoutSetting(),
 			{
-				ID:          "shell",
-				Label:       "Shell",
-				Description: "The default shell to use for running commands and authenticating with Kubernetes clusters.",
-				Type:        settings.Text,
-				Default:     "/bin/zsh",
-			},
-			{
 				ID:          "layout",
 				Label:       "Layout",
 				Description: "The layout to use for the cluster resource sidebar",
