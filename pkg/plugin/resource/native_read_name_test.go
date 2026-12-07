@@ -57,7 +57,7 @@ func TestNativeEnumerateNarrowedToAnObjectAsksTheServerForOnlyThatObject(t *test
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
 
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), values("widget-0004")), 10), nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), values("widget-0004")), 10), nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Equal(t, []string{"team-a/widget-0004"}, nativeChunkRecordKeys(page.Records))
 	require.Nil(t, page.NextCursor)
@@ -69,7 +69,7 @@ func TestNativeEnumerateNarrowedByNameAloneReadsEveryNamespaceThatHoldsIt(t *tes
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
 
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(nil, values("widget-0004")), 10), nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(nil, values("widget-0004")), 10), nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Equal(t, []string{"team-a/widget-0004", "team-b/widget-0004"}, nativeChunkRecordKeys(page.Records))
 	require.Equal(t, []nativeChunkRequest{{Path: "/apis/sample.example/v1/widgets", Limit: 10, Returned: 2, FieldSelector: "metadata.name=widget-0004"}}, api.served())
@@ -80,13 +80,13 @@ func TestNativeEnumerateNarrowedToAClusterScopedObject(t *testing.T) {
 	client := nativeChunkClient(t, api, nil)
 
 	scope := resourcev2.QueryScope{{Dimension: "name", Match: resourcev2.ScopeOneOf, Values: values("widget-0003")}}
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, nativeNameEnumerate(scope, 10), nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, nativeNameEnumerate(scope, 10), nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Equal(t, []string{"/widget-0003"}, nativeChunkRecordKeys(page.Records))
 	require.Equal(t, []nativeChunkRequest{{Path: "/apis/sample.example/v1/widgets", Limit: 10, Returned: 1, FieldSelector: "metadata.name=widget-0003"}}, api.served())
 
 	// any name is the whole kind, as the list reads it
-	page, err = NativeEnumerate(context.Background(), client, nativeTestGVR, false, nativeNameEnumerate(resourcev2.QueryScope{{Dimension: "name", Match: resourcev2.ScopeAny}}, 256), nativeTestRepresentation())
+	page, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, nativeNameEnumerate(resourcev2.QueryScope{{Dimension: "name", Match: resourcev2.ScopeAny}}, 256), nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Len(t, page.Records, 10)
 }
@@ -95,7 +95,7 @@ func TestNativeEnumerateWithAnyNameIsTheNamespaceRead(t *testing.T) {
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
 
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), nil), 256), nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), nil), 256), nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Len(t, page.Records, 10)
 	require.Equal(t, []nativeChunkRequest{{Path: "/apis/sample.example/v1/namespaces/team-a/widgets", Limit: 256, Returned: 10}}, api.served(), "an omitted name selects every object: no field selector")
@@ -111,7 +111,7 @@ func TestNativeEnumerateWalksEveryNamespaceAndNameInPages(t *testing.T) {
 			run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 				request := nativeNameEnumerate(scope, pageSize)
 				request.Cursor = cursor
-				return NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+				return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 			})
 			require.Equal(t, expected, run.flatten(), "each namespace and name once, in order, however the pages cut them")
 			for _, list := range api.served() {
@@ -125,7 +125,7 @@ func TestNativeEnumerateCursorBindsTheNameSelection(t *testing.T) {
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
 	original := nativeNameEnumerate(nativeTestSelection(values("team-a"), values("widget-0001", "widget-0002")), 1)
-	first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, original, nativeTestRepresentation())
+	first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, original, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.NotNil(t, first.NextCursor)
 
@@ -139,7 +139,7 @@ func TestNativeEnumerateCursorBindsTheNameSelection(t *testing.T) {
 			request := nativeNameEnumerate(scope, 1)
 			request.Cursor = first.NextCursor
 			before := len(api.served())
-			_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+			_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 			require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 			require.Len(t, api.served(), before)
 		})
@@ -148,7 +148,7 @@ func TestNativeEnumerateCursorBindsTheNameSelection(t *testing.T) {
 	same := original
 	same.Cursor = first.NextCursor
 	same.Target.Scope = nativeTestSelection(values("team-a"), values("widget-0002", "widget-0001"))
-	second, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, same, nativeTestRepresentation())
+	second, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, same, nativeTestRepresentation())
 	require.NoError(t, err, "the same names in another order are the same selection")
 	require.Equal(t, []string{"team-a/widget-0002"}, nativeChunkRecordKeys(second.Records))
 }
@@ -173,7 +173,7 @@ func TestNativeEnumerateRefusesANameScopeItCannotNarrowByWithoutAskingTheServer(
 		t.Run(tc.name, func(t *testing.T) {
 			api := nativeNameFixture(t)
 			client := nativeChunkClient(t, api, nil)
-			_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(tc.scope, 10), nativeTestRepresentation())
+			_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(tc.scope, 10), nativeTestRepresentation())
 			require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err), "%v", err)
 			require.Empty(t, api.served())
 		})
@@ -181,7 +181,7 @@ func TestNativeEnumerateRefusesANameScopeItCannotNarrowByWithoutAskingTheServer(
 	t.Run("a namespace constraint on a cluster-scoped kind", func(t *testing.T) {
 		api := nativeNameFixture(t)
 		client := nativeChunkClient(t, api, nil)
-		_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, nativeNameEnumerate(nativeTestSelection(nil, nil), 10), nativeTestRepresentation())
+		_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, nativeNameEnumerate(nativeTestSelection(nil, nil), 10), nativeTestRepresentation())
 		require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 		require.Empty(t, api.served())
 	})
@@ -190,7 +190,7 @@ func TestNativeEnumerateRefusesANameScopeItCannotNarrowByWithoutAskingTheServer(
 func TestNativeEnumerateWithNoNameOneOfIsAnEmptyPage(t *testing.T) {
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(nil, values()), 10), nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(nil, values()), 10), nativeTestRepresentation())
 	require.NoError(t, err, "a valid empty selection matches nothing: it is an empty page, never every object")
 	require.Empty(t, page.Records)
 	require.Empty(t, api.served())
@@ -200,7 +200,7 @@ func TestNativeEnumerateIsSafeAgainstANameThatLooksLikeAnotherSelectorTerm(t *te
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
 	hostile := "widget-0001,metadata.namespace=team-b"
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), values(hostile)), 10), nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), values(hostile)), 10), nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Empty(t, page.Records)
 	served := api.served()
@@ -213,7 +213,7 @@ func TestNativeEnumerateRefusesObjectsOfAServerThatIgnoresTheNameSelector(t *tes
 	api := nativeNameFixture(t)
 	api.ignoreFieldSelector = true
 	client := nativeChunkClient(t, api, nil)
-	_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), values("widget-0004")), 10), nativeTestRepresentation())
+	_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeNameEnumerate(nativeTestSelection(values("team-a"), values("widget-0004")), 10), nativeTestRepresentation())
 	require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 }
 
@@ -225,7 +225,7 @@ func TestNativeQueryNarrowedToAnObjectKeepsTheLabelSelector(t *testing.T) {
 	api := nativeNameFixture(t)
 	client := nativeChunkClient(t, api, nil)
 	query := func(name string) (resourcev2.SourcePage, error) {
-		return NativeQuery(context.Background(), client, nativeTestGVR, true, resourcev2.NativeQueryRequest{
+		return NativeQuery(context.Background(), nil, client, nativeTestGVR, true, resourcev2.NativeQueryRequest{
 			Target: nativeTestEnumerate(nativeTestSelection(values("team-a"), values(name))).Target, Language: nativeLabelSelectorLanguage, Query: nativeNameQuery("app=api"), PageSize: 10,
 		}, nativeTestRepresentation())
 	}

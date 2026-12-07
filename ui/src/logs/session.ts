@@ -1,4 +1,4 @@
-import { openLogSession, type HostRecord, type LogSession } from '@omniviewdev/runtime/ui/v1';
+import { openLogSession, type HostRecord, type LogSession, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v1';
 
 import type { LogOpenOptionsV1, LogSourceSelectionV1 } from '../contract/v1';
 
@@ -25,6 +25,8 @@ export type LogsRequest = {
   readonly record: HostRecord;
   /** What a first opening reads, when it is not the default selection (the sources the backend marks default): one container of a Pod. The selection the host reopens the target with is the reader's now and takes its place. */
   readonly selection?: LogSourceSelectionV1 | undefined;
+  /** What each source of the session is drawn as in the host's strip and picker of the sources (a glyph beside its name, never in a line of the log): the session asks it once for each source it lists. Absent: no source has one. */
+  readonly sourceVisual?: LogSessionOpenRequest['sourceVisual'];
 };
 
 /**
@@ -34,7 +36,7 @@ export type LogsRequest = {
  * A Since reads the whole range, with no tail: the budget is said as 0, as the runtime would otherwise apply its 1,000 lines to the range too. The view's buffer bounds what is kept, and its count of dropped lines says
  * what was not. Without a Since the reading keeps the tail budget.
  */
-export function openLogs({ plugin, key, name, record, selection }: LogsRequest, options?: LogOpenOptionsV1): LogSession {
+export function openLogs({ plugin, key, name, record, selection, sourceVisual }: LogsRequest, options?: LogOpenOptionsV1): LogSession {
   return openLogSession({
     plugin,
     connection: record.route.connection,
@@ -45,5 +47,6 @@ export function openLogs({ plugin, key, name, record, selection }: LogsRequest, 
     limit: options?.limit,
     sinceTime: options?.since,
     previous: options?.previous,
+    sourceVisual,
   });
 }

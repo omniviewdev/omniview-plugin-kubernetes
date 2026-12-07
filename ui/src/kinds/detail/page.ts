@@ -1,6 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 
 import type { DetailPageV1 } from '../../contract/v1';
+import { typeKeyOf } from '../definition';
 
 import { EDITOR_TAB, useDetailEditor } from './editor/useDetailEditor';
 import type { ObjectRef } from './overview';
@@ -15,7 +16,8 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
     kind: 'detail',
     definition: {
       kind: kind.kind,
-      tile: kind.tile,
+      // The kind's glyph, and the key of its type's visual: the header and the tab draw the object's visual over both.
+      tile: { ...kind.tile, type: typeKeyOf(kind) },
       // A route names the object by its name, qualified by its namespace when the kind lives in one and two tabs would read alike.
       identity: { name: 'name', ...(kind.detail.identity.length === 2 ? { facets: ['namespace'] } : {}) },
       // The list the object is read from: the crumb above it, and the sidebar entry that stays selected while the object is open.

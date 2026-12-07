@@ -153,11 +153,13 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
 
   // The skeleton is read at admission by a host: a host that predates the count slot refuses a `null` count by name, and one that has it holds the slot at the width of a count from the first frame, so a count that
   // arrives moves no label. So every entry of a kind declares its slot (`count: null`); a group has no count, and so no slot, and neither has the Overview, which is a page of the connection and not a kind.
-  it("is the Overview, then the top-level entries, then the groups Workloads, Config, Network, Storage and Access control: an entry for each kind, with the kind's glyph and its count slot held (`count: null`), and no count on a group", () => {
+  // Each entry of a kind also carries the key of its type's visual, the very key the backend sends for the type (`type:<provider>/<type>`): the sidebar draws what the packs and the person's rules say of the type over the kind's glyph.
+  it("is the Overview, then the top-level entries, then the groups Workloads, Config, Network, Storage and Access control: an entry for each kind, with the kind's glyph, its type's visual and its count slot held (`count: null`), and no count on a group", () => {
     const entry = (kind: (typeof KINDS)[number]) => ({
       id: kind.page,
       label: kind.nouns.other,
       icon: kind.tile.icon,
+      visual: `type:kubernetes/${kind.type}`,
       count: null,
       keywords: [kind.kind, ...(SHORT_NAMES[kind.type] ?? [])],
     });

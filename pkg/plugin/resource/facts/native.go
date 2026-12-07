@@ -1,0 +1,374 @@
+// Package facts derives the facts the host reads from Kubernetes objects
+// (visual rules today) while the plugin builds their observations: one pass
+// over the native object already in memory. It never repeats what the host
+// derives itself: name, namespace, labels and type.
+//
+// Derived values may be shared between observations and are read-only.
+package facts
+
+import (
+	"slices"
+	"strings"
+
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// Fact names, shared with the visual packs that match them.
+const (
+	Group           = "group"
+	Kind            = "kind"
+	Images          = "images"
+	PrimaryImage    = "primaryImage"
+	Image           = "image"
+	SecretType      = "secretType"
+	Chart           = "chart"
+	ChartVersion    = "chartVersion"
+	ChartIcon       = "chartIcon"
+	ChartSources    = "chartSources"
+	ChartRepository = "chartRepository"
+)
+
+// Part categories of a Pod's containers.
+const (
+	CategoryContainer          = "container"
+	CategoryInitContainer      = "initContainer"
+	CategoryEphemeralContainer = "ephemeralContainer"
+)
+
+const (
+	defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
+	// maxContainers bounds a container list worth reading; a longer one says nothing.
+	maxContainers = 256
+)
+
+type groupResource struct{ group, resource string }
+
+var (
+	pods    = groupResource{"", "pods"}
+	secrets = groupResource{"", "secrets"}
+	// podTemplates locates the pod template of each kind that runs containers.
+	podTemplates = map[groupResource][]string{
+		pods:                           nil,
+		{"", "replicationcontrollers"}: {"spec", "template"},
+		{"apps", "deployments"}:        {"spec", "template"},
+		{"apps", "statefulsets"}:       {"spec", "template"},
+		{"apps", "daemonsets"}:         {"spec", "template"},
+		{"apps", "replicasets"}:        {"spec", "template"},
+		{"batch", "jobs"}:              {"spec", "template"},
+		{"batch", "cronjobs"}:          {"spec", "jobTemplate", "spec", "template"},
+	}
+	podCategories = [...]struct{ category, field string }{
+		{CategoryContainer, "containers"},
+		{CategoryInitContainer, "initContainers"},
+		{CategoryEphemeralContainer, "ephemeralContainers"},
+	}
+)
+
+var (
+	nativeFields = []resource.FactField{
+		{Name: Group, Kind: resource.FactKindString, Description: "API group of the object; empty for the core group."},
+		{Name: Kind, Kind: resource.FactKindString, Description: "Kind of the object."},
+	}
+	workloadFields = []resource.FactField{
+		{Name: Images, Kind: resource.FactKindStrings, Description: "Repositories of the regular containers' images, normalized and without tag or digest, in spec order."},
+		{Name: PrimaryImage, Kind: resource.FactKindString, Description: "Repository of the image that speaks for the workload: the one image all regular containers share, or that of the single container kubectl.kubernetes.io/default-container names."},
+	}
+	podFields = []resource.FactField{
+		{Name: Image, Kind: resource.FactKindString, Description: "Repository of a container part's image, normalized and without tag or digest."},
+	}
+	secretFields = []resource.FactField{
+		{Name: SecretType, Kind: resource.FactKindString, Description: "Type of the Secret."},
+	}
+	releaseFields = []resource.FactField{
+		{Name: Chart, Kind: resource.FactKindString, Description: "Chart name: the installed chart on a release; on a member link, the chart whose template rendered the member."},
+		{Name: ChartVersion, Kind: resource.FactKindString, Description: "Version of the installed chart."},
+		{Name: ChartIcon, Kind: resource.FactKindString, Description: "HTTPS URL of the chart's icon, as the chart declares it."},
+		{Name: ChartSources, Kind: resource.FactKindStrings, Description: "Source URLs the chart declares."},
+		{Name: ChartRepository, Kind: resource.FactKindString, Description: "Repository a dependency chart was declared from, on member links."},
+	}
+)
+
+// Fields declares the facts of the native kind a group and resource name
+// serve, for its ResourceType.
+func Fields(group, resourceName string) []resource.FactField {
+	key := groupResource{group, resourceName}
+	fields := slices.Clone(nativeFields)
+	if _, workload := podTemplates[key]; workload {
+		fields = append(fields, workloadFields...)
+	}
+	switch key {
+	case pods:
+		fields = append(fields, podFields...)
+	case secrets:
+		fields = append(fields, secretFields...)
+	}
+	return fields
+}
+
+// Links declares the link relations of native kinds: an object names its
+// single controlling owner.
+func Links() []string { return []string{resource.LinkRelationController} }
+
+// ReleaseFields declares the facts of Helm releases and their member links.
+func ReleaseFields() []resource.FactField { return slices.Clone(releaseFields) }
+
+// ReleaseLinks declares the link relations of Helm releases.
+func ReleaseLinks() []string { return []string{resource.LinkRelationMember} }
+
+// Native derives the facts of one native kind. It is built with the catalog
+// and shared by every source of the kind.
+type Native struct {
+	group, kind resource.FactValue
+	fields      []resource.FactField
+	template    []string
+	workload    bool
+	pod, secret bool
+	kinds       *Kinds
+}
+
+// NewNative returns the facts of the kind a group and resource name serve.
+// Kinds resolves controlling owners to their types.
+func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
+	key := groupResource{group, resourceName}
+	template, workload := podTemplates[key]
+	return &Native{
+		group: resource.StringFact(group), kind: resource.StringFact(kind),
+		fields: Fields(group, resourceName), template: template, workload: workload,
+		pod: key == pods, secret: key == secrets, kinds: kinds,
+	}
+}
+
+// For returns the extractor for the objects of one source or read: links name
+// targets under its provider and authority. A nil Native derives nothing.
+func (n *Native) For(provider, authority string) *Extractor {
+	if n == nil {
+		return nil
+	}
+	return &Extractor{native: n, provider: provider, authority: authority}
+}
+
+// Extractor derives the facts of the objects of one source or read.
+type Extractor struct {
+	native              *Native
+	provider, authority string
+}
+
+var _ resource.FactExtractor[*unstructured.Unstructured] = (*Extractor)(nil)
+
+// Fields declares the facts Extract emits.
+func (x *Extractor) Fields() []resource.FactField { return slices.Clone(x.native.fields) }
+
+// Extract derives the facts of one object.
+func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource.DerivedFacts) {
+	n := x.native
+	facts := make(map[string]resource.FactValue, len(n.fields))
+	facts[Group], facts[Kind] = n.group, n.kind
+	derived.Facts = facts
+	metadata, _ := object.Object["metadata"].(map[string]any)
+	x.controller(metadata, derived)
+	switch {
+	case n.secret:
+		if secretType, ok := object.Object["type"].(string); ok && len(secretType) <= resource.MaxFactTextBytes {
+			facts[SecretType] = resource.StringFact(secretType)
+		}
+	case n.workload:
+		template := object.Object
+		for _, step := range n.template {
+			template, _ = template[step].(map[string]any)
+		}
+		spec, _ := template["spec"].(map[string]any)
+		templateMetadata, _ := template["metadata"].(map[string]any)
+		annotations, _ := templateMetadata["annotations"].(map[string]any)
+		defaultName, _ := annotations[defaultContainerAnnotation].(string)
+		if containers, _ := spec["containers"].([]any); len(containers) <= maxContainers {
+			workloadImages(containers, defaultName, facts)
+		}
+		if n.pod {
+			derived.Parts = podParts(spec)
+		}
+	}
+}
+
+// controller links the object to its single controlling owner. An object with
+// two controllers, an incomplete controller reference or one whose kind this
+// connection does not serve has none.
+func (x *Extractor) controller(metadata map[string]any, derived *resource.DerivedFacts) {
+	owners, _ := metadata["ownerReferences"].([]any)
+	var owner map[string]any
+	for _, value := range owners {
+		candidate, _ := value.(map[string]any)
+		if controls, _ := candidate["controller"].(bool); !controls {
+			continue
+		}
+		if owner != nil {
+			return
+		}
+		owner = candidate
+	}
+	if owner == nil {
+		return
+	}
+	uid, _ := owner["uid"].(string)
+	name, _ := owner["name"].(string)
+	kind, _ := owner["kind"].(string)
+	apiVersion, _ := owner["apiVersion"].(string)
+	group, valid := groupOf(apiVersion)
+	if !valid || uid == "" || name == "" || kind == "" || len(uid) > resource.MaxFactTextBytes {
+		return
+	}
+	if self, _ := metadata["uid"].(string); self == uid {
+		return
+	}
+	target, known := x.native.kinds.Lookup(group, kind)
+	if !known {
+		return
+	}
+	scope := []resource.ScopeEntry{}
+	if target.Namespaced {
+		// Owner references never cross namespaces.
+		namespace, _ := metadata["namespace"].(string)
+		if namespace == "" {
+			return
+		}
+		scope = []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}}
+	}
+	derived.Links = append(derived.Links, resource.DerivedLink{
+		Relation: resource.LinkRelationController,
+		Target:   resource.ResourceReference{Address: resource.ResourceAddress{Provider: x.provider, Authority: x.authority, Type: target.Type, Scope: scope, ID: name}},
+		UID:      uid,
+	})
+}
+
+// groupOf returns the API group of an apiVersion: "" for the core group.
+func groupOf(apiVersion string) (string, bool) {
+	if apiVersion == "" {
+		return "", false
+	}
+	slash := strings.IndexByte(apiVersion, '/')
+	if slash == -1 {
+		return "", true
+	}
+	if slash == 0 || slash == len(apiVersion)-1 || strings.IndexByte(apiVersion[slash+1:], '/') != -1 {
+		return "", false
+	}
+	return apiVersion[:slash], true
+}
+
+// containerImage returns the derivation of a container's image, or nil when it
+// names no valid image.
+func containerImage(container map[string]any) *imageFacts {
+	reference, ok := container["image"].(string)
+	if !ok {
+		return nil
+	}
+	if derived := imageOf(reference); derived.repository.String != nil {
+		return derived
+	}
+	return nil
+}
+
+func sameImage(a, b *imageFacts) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a.repository.String == *b.repository.String
+}
+
+// workloadImages records the images of the regular containers. The primary
+// image is the image every regular container shares, unless exactly one
+// container is the kubectl default container: then it is that one's.
+func workloadImages(containers []any, defaultName string, facts map[string]resource.FactValue) {
+	var unanimous, primary, first *imageFacts
+	var images []string
+	defaults := 0
+	for i, value := range containers {
+		container, _ := value.(map[string]any)
+		candidate := containerImage(container)
+		if i == 0 {
+			unanimous = candidate
+		} else if !sameImage(unanimous, candidate) {
+			unanimous = nil
+		}
+		if defaultName != "" {
+			if name, _ := container["name"].(string); name == defaultName {
+				primary = candidate
+				defaults++
+			}
+		}
+		if candidate == nil {
+			continue
+		}
+		repository := *candidate.repository.String
+		switch {
+		case first == nil:
+			first = candidate
+		case images == nil:
+			if repository != *first.repository.String {
+				images = make([]string, 1, min(len(containers), resource.MaxFactListItems))
+				images[0] = *first.repository.String
+				images = append(images, repository)
+			}
+		case len(images) < resource.MaxFactListItems && !slices.Contains(images, repository):
+			images = append(images, repository)
+		}
+	}
+	if defaults == 1 {
+		unanimous = primary
+	}
+	if unanimous != nil {
+		facts[PrimaryImage] = unanimous.repository
+	}
+	switch {
+	case images != nil:
+		facts[Images] = resource.StringsFact(images)
+	case first != nil:
+		facts[Images] = resource.FactValue{Strings: first.images}
+	}
+}
+
+// podParts lists a Pod's containers of every category, each with its image.
+func podParts(spec map[string]any) []resource.DerivedPart {
+	var lists [len(podCategories)][]any
+	count := 0
+	for i, category := range podCategories {
+		if list, _ := spec[category.field].([]any); len(list) <= maxContainers {
+			lists[i] = list
+			count += len(list)
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	parts := make([]resource.DerivedPart, 0, min(count, resource.MaxDerivedParts))
+	for i, category := range podCategories {
+		for _, value := range lists[i] {
+			if len(parts) == resource.MaxDerivedParts {
+				return parts
+			}
+			container, _ := value.(map[string]any)
+			name, _ := container["name"].(string)
+			if name == "" || len(name) > resource.MaxFactTextBytes || hasPart(parts, category.category, name) {
+				continue
+			}
+			part := resource.DerivedPart{Category: category.category, Name: name}
+			if image := containerImage(container); image != nil {
+				part.Facts = image.part
+			}
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return parts
+}
+
+func hasPart(parts []resource.DerivedPart, category, name string) bool {
+	for i := range parts {
+		if parts[i].Category == category && parts[i].Name == name {
+			return true
+		}
+	}
+	return false
+}

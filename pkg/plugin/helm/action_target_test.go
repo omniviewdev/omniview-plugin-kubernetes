@@ -39,7 +39,7 @@ import (
 )
 
 func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	for _, registration := range h.Registrations() {
 		descriptors, err := h.GetActions(context.Background(), nil, registration.Type)
 		require.NoError(t, err)
@@ -50,7 +50,7 @@ func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
 }
 
 func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	for _, typ := range []string{ReleaseType, RepositoryType} {
 		dimension, value, id := "namespace", "team", "install"
 		if typ == RepositoryType {
@@ -81,7 +81,7 @@ func TestHelmTypeActionScopeAndInputAdmission(t *testing.T) {
 }
 
 func TestHelmInstallHandlersRequireExplicitName(t *testing.T) {
-	r := NewHelmAncillary(zap.NewNop().Sugar()).release
+	r := NewHelmAncillary(zap.NewNop().Sugar(), nil).release
 	values := []string{"team"}
 	request := resource.ActionRequest{
 		TypeTarget: &resource.TypeActionTarget{Type: ReleaseType, Scope: resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &values}}},
@@ -94,7 +94,7 @@ func TestHelmInstallHandlersRequireExplicitName(t *testing.T) {
 }
 
 func TestHelmTypeActionInputCannotWidenNativeScope(t *testing.T) {
-	h := NewHelmAncillary(zap.NewNop().Sugar())
+	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	for _, typ := range []string{ReleaseType, RepositoryType} {
 		dimension, selected, action := "namespace", "team", "install"
 		if typ == RepositoryType {
@@ -128,7 +128,7 @@ func TestHelmActionDiagnostics(t *testing.T) {
 	directory := chartPagingFixture(t)
 	require.NoError(t, repo.NewIndexFile().WriteFile(filepath.Join(directory, "z-selected-index.yaml"), 0600))
 	core, logs := observer.New(zap.InfoLevel)
-	h := NewHelmAncillary(zap.New(core).Sugar())
+	h := NewHelmAncillary(zap.New(core).Sugar(), nil)
 	request := resource.ActionRequest{
 		Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Type: RepositoryType, ID: "z-selected",
@@ -186,7 +186,7 @@ func newHelmReleaseActionFixture(t *testing.T) *helmReleaseActionFixture {
 	t.Setenv("HELM_DRIVER", "secrets")
 	fixture := &helmReleaseActionFixture{
 		ctx:       resource.WithSession(context.Background(), resource.Session{Connection: &types.Connection{ID: "owned-cluster"}}),
-		ancillary: NewHelmAncillary(zap.NewNop().Sugar()),
+		ancillary: NewHelmAncillary(zap.NewNop().Sugar(), nil),
 		reference: resource.ResourceReference{Address: resource.ResourceAddress{
 			Provider: "kubernetes", Authority: "fixture-authority", Type: ReleaseType, ID: "installed",
 			Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
@@ -307,7 +307,7 @@ func TestHelmReleaseDraftActionsRequireRevisionEvidence(t *testing.T) {
 				}
 				input, err := resource.ValueFromNative(params)
 				require.NoError(t, err)
-				_, err = NewHelmAncillary(zap.NewNop().Sugar()).Action(context.Background(), nil, resource.ActionRequest{
+				_, err = NewHelmAncillary(zap.NewNop().Sugar(), nil).Action(context.Background(), nil, resource.ActionRequest{
 					Reference: resource.ResourceReference{Address: resource.ResourceAddress{
 						Type: ReleaseType, ID: "installed", Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
 					}},

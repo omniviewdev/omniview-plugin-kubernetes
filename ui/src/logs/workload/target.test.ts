@@ -92,7 +92,8 @@ describe('workloadLogTargetId: names what is read, the same each time', () => {
 });
 
 describe.each(KINDS)('workloadLogTarget of a $kind: what the tab and the card say', (kind) => {
-  const target = workloadLogTarget(inputs(kind));
+  const record = recordIn('kind-a');
+  const target = workloadLogTarget(inputs(kind, { record }));
 
   it('has the workload\'s name as the tab\'s title, the connection as its scope, and the id of what is read', () => {
     expect(target.title).toBe('cart-api');
@@ -100,11 +101,13 @@ describe.each(KINDS)('workloadLogTarget of a $kind: what the tab and the card sa
     expect(target.id).toBe(`${kind.page}/kind-a/checkout/cart-api`);
   });
 
-  it('has the workload as the resource: its whole display text, its kind, the glyph of the kind and the page of this workload as the link', () => {
+  it('has the workload as the resource: its whole display text, its kind, the glyph of the kind, the page of this workload as the link, and the host\'s key for it and the type it is of, which the tab and the card draw it by', () => {
     expect(target.resource).toEqual({
       label: `${kind.kind} cart-api`,
       kind: kind.kind,
       icon: kind.icon,
+      addressKey: record.addressKey,
+      type: { provider: 'kubernetes', type: kind.key },
       route: { page: kind.page, connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } },
     });
   });

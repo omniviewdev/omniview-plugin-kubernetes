@@ -1,4 +1,5 @@
 import { compactAge, useAge } from '@omniviewdev/kit';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
@@ -103,10 +104,13 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   // The identity a route names is two parameters: without them there is no Pod to read, and none to find.
   const named = namespace !== '' && name !== '';
   const age = useAge(pod?.metadata.creationTimestamp, compactAge);
-  const overview = useMemo(() => (pod === undefined ? undefined : podOverview(pod)), [pod]);
   const status = named
     ? detailState(view, namespace, name)
     : ({ kind: 'not-found' } satisfies DetailState);
+  // The Pod's address key while the page shows it: the key of its visual in the window's store, and the base of its containers' keys.
+  const addressKey = status.kind === 'ready' ? record?.addressKey : undefined;
+  const visual = addressKey === undefined ? undefined : resourceVisualKey(addressKey);
+  const overview = useMemo(() => (pod === undefined ? undefined : podOverview(pod, addressKey)), [pod, addressKey]);
   const selected = connection.chosen?.id;
   const { currentRecord } = view;
   const actionable = status.kind === 'ready' && !view.refreshing && route.page === podDefinition.detail.page &&
@@ -136,6 +140,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     () => (shellObject === undefined ? undefined : podPlacement(shellObject, capabilities)),
     [shellObject, capabilities],
   );
+  // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
   const presented =
     overview !== undefined &&
     pod !== undefined &&
@@ -158,6 +163,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           shell,
           remove,
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
+          visual,
           ...(placement === undefined ? {} : { placement }),
         })
       : undefined;

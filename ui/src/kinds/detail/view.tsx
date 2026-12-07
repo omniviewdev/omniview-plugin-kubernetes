@@ -63,6 +63,7 @@ export type DetailViewInputs = Partial<KindPageActions> & {
   readonly commands: KindCommands | undefined;
   /** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
+  readonly visual?: DetailView['visual'];
 };
 
 /** The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card first, the kind's tables, the Conditions; the aside after). */
@@ -88,9 +89,10 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
 }
 
 /** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them. */
-export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, dialog, operation, resolve }: DetailViewInputs): DetailView {
+export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, dialog, operation, resolve, visual }: DetailViewInputs): DetailView {
   return {
     state: stateOf(overview.state),
+    ...(visual === undefined ? {} : { visual }),
     facts: factsOf(kind, namespace, age),
     commands: unavailableCommands(commands, actions),
     operation,

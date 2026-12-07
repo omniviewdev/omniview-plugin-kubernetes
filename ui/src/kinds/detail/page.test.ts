@@ -23,12 +23,12 @@ const kindOf = (kind: string, page: string, identity: KindDetail['identity']): D
 const resolve = () => undefined;
 
 describe('detailPage', () => {
-  it('is a detail page whose definition names the kind, its tile, the list it is read from and one tab, the Overview', () => {
+  it('is a detail page whose definition names the kind, its tile (with the key of its type\'s visual, as the backend sends it), the list it is read from and one tab, the Overview', () => {
     const page = detailPage(kindOf('Deployment', 'deployment', ['namespace', 'name']), resolve);
     expect(page.kind).toBe('detail');
     expect(page.definition).toEqual({
       kind: 'Deployment',
-      tile: { icon: 'rocket', tone: 'blue' },
+      tile: { icon: 'rocket', tone: 'blue', type: 'type:kubernetes/k8s:apps/deployments' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'deployments', label: 'Deployments' },
       tabs: [{ id: 'overview', label: 'Overview' }],

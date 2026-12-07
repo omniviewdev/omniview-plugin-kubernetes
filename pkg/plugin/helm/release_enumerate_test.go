@@ -51,33 +51,38 @@ func newHelmStorageFake(t *testing.T, names []string, revisions int) *helmStorag
 	fake := &helmStorageFake{gets: map[string]int{}}
 	for _, name := range names {
 		for version := 1; version <= revisions; version++ {
-			rel := &helmrelease.Release{
+			fake.add(t, &helmrelease.Release{
 				Name: name, Namespace: "selected", Version: version,
 				Info:   &helmrelease.Info{FirstDeployed: helmtime.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC), Status: helmrelease.StatusDeployed},
 				Chart:  &chart.Chart{Metadata: &chart.Metadata{Name: name + "-chart", Version: fmt.Sprintf("1.0.%d", version)}},
 				Config: map[string]interface{}{"revision": version, "release": name},
-			}
-			raw, err := json.Marshal(rel)
-			require.NoError(t, err)
-			var compressed bytes.Buffer
-			compressor := gzip.NewWriter(&compressed)
-			_, err = compressor.Write(raw)
-			require.NoError(t, err)
-			require.NoError(t, compressor.Close())
-			key := fmt.Sprintf("sh.helm.release.v1.%s.v%d", name, version)
-			fake.secrets = append(fake.secrets, corev1.Secret{
-				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-				ObjectMeta: metav1.ObjectMeta{
-					Name: key, Namespace: "selected", UID: k8stypes.UID("uid-" + key),
-					Labels: map[string]string{"owner": "helm", "name": name, "version": strconv.Itoa(version), "status": "deployed"},
-				},
-				Type: "helm.sh/release.v1",
-				Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(compressed.Bytes()))},
 			})
 		}
 	}
-	sort.Slice(fake.secrets, func(i, j int) bool { return fake.secrets[i].Name < fake.secrets[j].Name })
 	return fake
+}
+
+// add stores one release revision as Helm's secret driver does, keeping keys sorted.
+func (f *helmStorageFake) add(t *testing.T, rel *helmrelease.Release) {
+	t.Helper()
+	raw, err := json.Marshal(rel)
+	require.NoError(t, err)
+	var compressed bytes.Buffer
+	compressor := gzip.NewWriter(&compressed)
+	_, err = compressor.Write(raw)
+	require.NoError(t, err)
+	require.NoError(t, compressor.Close())
+	key := fmt.Sprintf("sh.helm.release.v1.%s.v%d", rel.Name, rel.Version)
+	f.secrets = append(f.secrets, corev1.Secret{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: key, Namespace: rel.Namespace, UID: k8stypes.UID("uid-" + key), ResourceVersion: "1",
+			Labels: map[string]string{"owner": "helm", "name": rel.Name, "version": strconv.Itoa(rel.Version), "status": "deployed"},
+		},
+		Type: "helm.sh/release.v1",
+		Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(compressed.Bytes()))},
+	})
+	sort.Slice(f.secrets, func(i, j int) bool { return f.secrets[i].Name < f.secrets[j].Name })
 }
 
 func (f *helmStorageFake) reset() {
@@ -170,7 +175,7 @@ func enumerateTarget() sdkresource.ReadTarget {
 // enumerateAll pages through every release page and returns the records in order.
 func enumerateAll(t *testing.T, ctx context.Context, client *clients.ClientSet, pageSize uint32) []sdkresource.Record {
 	t.Helper()
-	ancillary := NewHelmAncillary(zap.NewNop().Sugar())
+	ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	var records []sdkresource.Record
 	var cursor *string
 	for pages := 0; ; pages++ {
@@ -190,7 +195,7 @@ func enumerateAll(t *testing.T, ctx context.Context, client *clients.ClientSet, 
 // are discarded. It is the behavioral reference for the optimized path.
 func legacyEnumerate(t *testing.T, ctx context.Context, client *clients.ClientSet, fake *helmStorageFake) []sdkresource.Record {
 	t.Helper()
-	ancillary := NewHelmAncillary(zap.NewNop().Sugar())
+	ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
 	var records []sdkresource.Record
 	for _, item := range fake.secrets {
 		name, namespace := item.Labels["name"], item.Namespace
@@ -202,7 +207,8 @@ func legacyEnumerate(t *testing.T, ctx context.Context, client *clients.ClientSe
 			continue
 		}
 		scope := []sdkresource.ScopeEntry{{Dimension: "namespace", Value: namespace}}
-		record, err := helmReleaseRecord(targetReference(enumerateTarget(), name, scope), snapshot)
+		target := enumerateTarget()
+		record, err := releaseRecord(ancillary.connectionKinds(target.Route.Connection), targetReference(target, name, scope), snapshot)
 		require.NoError(t, err)
 		records = append(records, record)
 	}

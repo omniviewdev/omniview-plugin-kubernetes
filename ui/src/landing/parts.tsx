@@ -1,5 +1,5 @@
 import { Avatar, Button, Icon, IconButton, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
-import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
+import { connectionVisualKey, useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
 
 import { usePublishRead } from '../extensions/reads';
 
@@ -10,12 +10,15 @@ import { allowedOf, lineOf, primaryOf, standingOf, type ConnectionRow } from './
 
 // What a connection is drawn from, in the table of the home page and of the page of all of them, and in a card: the identity, the state, the facts and the buttons. The kit's parts do the rest.
 
-/** The identity of a connection: its tile, its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start). */
-export function ConnectionIdentity({ row, onOpen }: { readonly row: ConnectionRow; readonly onOpen: () => void }) {
+/**
+ * The identity of a connection: its tile, its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start). The tile is what
+ * the host's visual store draws for the connection (`conn:` key of the plugin it is installed under: a picture or a glyph and a tone a pack or a rule of the person's gave it), and until it says, a server in the color the person gave it, else the tint of its name.
+ */
+export function ConnectionIdentity({ plugin, row, onOpen }: { readonly plugin: string; readonly row: ConnectionRow; readonly onOpen: () => void }) {
   const line = lineOf(row);
   return (
     <div className={styles.identity}>
-      <Avatar name={row.name} size={16} shape="square" icon="server" color={row.color} />
+      <Avatar name={row.name} size={16} shape="square" icon="server" color={row.color} visual={connectionVisualKey(plugin, row.key)} />
       <div className={styles.lines}>
         <span className={styles.title}>
           <button type="button" className={styles.name} data-ov-clip="" onClick={onOpen}>

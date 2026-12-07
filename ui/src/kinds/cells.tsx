@@ -1,13 +1,14 @@
 import {
-  KindTile,
   Link,
   MiddleEllipsis,
   MissingValue,
+  ResourceGlyph,
   Status,
   compactAge,
   useAge,
   type LinkTarget,
 } from '@omniviewdev/kit';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useState } from 'react';
 
 import styles from './cells.module.css';
@@ -17,35 +18,38 @@ import {
   type KindField,
   type KindRow,
   type KindDefinition,
+  typeKeyOf,
 } from './definition';
 import type { ObjectRef } from './detail/overview';
 import { spanSince } from './fields';
 
 // What a row draws in its cells, from the closed vocabulary of cells a kind's definition answers (`text`, `status`, `age`, `elapsed`, `ref`, `none`) and kit atoms. The definition decides what a
-// field says; this file decides how it is drawn, for every kind alike. It imports the kit and the definition's types only.
+// field says; this file decides how it is drawn, for every kind alike.
 
 /**
- * The Name column: a tile and a single-line name. The name links to the object's page when its identity is complete and the kind has a detail page.
+ * The Name column: a glyph and a single-line name. The glyph is the visual the window's store holds for the object, else its type's, else the kind's tile. The name links to the object's page when its identity is complete and the kind has a detail page.
  * A generated name keeps its distinguishing end when cut; the kit part reads and copies the full name once.
  */
 export function IdentityCell<TRow extends KindRow>({
   kind,
   row,
+  target = rowTarget(kind.detail, row),
 }: {
   readonly kind: KindDefinition<TRow>;
   readonly row: TRow;
+  readonly target?: LinkTarget | undefined;
 }) {
   const { tail } = kind.list.identity;
   const id = kind.kind.toLowerCase();
+  const addressKey = kind.model.record?.(row)?.addressKey;
   const name = (
     <MiddleEllipsis data-testid={`${id}-name`} tail={tail(row)}>
       {row.name}
     </MiddleEllipsis>
   );
-  const target = rowTarget(kind.detail, row);
   return (
     <div className={styles.identity}>
-      <KindTile icon={kind.tile.icon} tone={kind.tile.tone} />
+      <ResourceGlyph visual={addressKey === undefined ? undefined : resourceVisualKey(addressKey)} type={typeKeyOf(kind)} fallback={kind.tile.icon} tone={kind.tile.tone} label={`${row.name} ${kind.kind}`} />
       <div className={styles.name}>
         {target === undefined ? name : <Link to={target}>{name}</Link>}
       </div>

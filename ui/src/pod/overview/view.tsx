@@ -7,7 +7,7 @@ import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
 
-import { ImageCell, ReadyCell, Run, Since, StateCell } from './cells';
+import { ContainerNameCell, ImageCell, ReadyCell, Run, Since, StateCell } from './cells';
 import { podCommands, type PodAction } from './commands';
 import { CONTAINER_KIND_TITLES, type ConditionRow, type ContainerKind, type ContainerRow, type PodOverview, type TagModel, type VolumeRow } from './model';
 
@@ -48,7 +48,7 @@ function containerColumns(kind: ContainerKind, ports: boolean, resources: boolea
   let columns = columnsOfContainers.get(id);
   if (columns === undefined) {
     columns = [
-      { id: 'name', header: 'Name', fit: 'flex', text: (row) => row.name, cell: (row) => row.name },
+      { id: 'name', header: 'Name', fit: 'flex', lead: 22, text: (row) => row.name, cell: (row) => <ContainerNameCell row={row} /> },
       { id: 'image', header: 'Image', fit: 'flex', text: (row) => [{ text: row.image ?? '', font: 'mono' }], keepEnd: (row) => row.imageTail, cell: (row) => <ImageCell row={row} /> },
       ...(ports
         ? [{ id: 'ports', header: 'Ports', fit: 'flex' as const, text: (row: ContainerRow) => [{ text: row.ports ?? '', font: 'mono' as const }], cell: (row: ContainerRow) => <Run text={row.ports} name="No ports" mono /> }]
@@ -154,6 +154,7 @@ export type PodViewInputs = {
   /** The action that asks the host to confirm deletion of this Pod. */
   readonly remove: DeleteAction;
   readonly deleteOperation?: DetailView['operation'];
+  readonly visual?: DetailView['visual'];
   /** What the page places for the located, current Pod (`../../extensions/pod.ts`): its scope key, the points of its tab strip and header menu and the outlets of its Overview. Absent where the page places nothing. */
   readonly placement?: PodPlacement;
 };
@@ -161,11 +162,12 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, invoke, logs, forward, shell, remove, deleteOperation, placement }: PodViewInputs,
+  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation ?? deleteOperation;
   return {
     state: stateOf(overview.header.state),
+    ...(visual === undefined ? {} : { visual }),
     facts: factsOf(overview.header, age),
     commands: podCommands(invoke, logs, forward, shell, remove),
     ...(operation === undefined ? {} : { operation }),

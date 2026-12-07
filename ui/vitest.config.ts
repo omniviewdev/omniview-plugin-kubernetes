@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
@@ -17,8 +18,19 @@ const testCacheDirectory =
       .slice(0, 16),
   );
 
+// The linked host can resolve a different physical React than Testing Library's renderer.
+const testRequire = createRequire(createRequire(import.meta.url).resolve('@testing-library/react'));
+const renderRequire = createRequire(testRequire.resolve('react-dom/client'));
+
 export default defineConfig({
   cacheDir: join(testCacheDirectory, 'vite'),
+  resolve: {
+    alias: {
+      react: dirname(renderRequire.resolve('react/package.json')),
+      'react-dom': dirname(testRequire.resolve('react-dom/package.json')),
+    },
+    dedupe: ['@tanstack/react-query'],
+  },
   plugins: [
     react({
       babel: (id) => ({

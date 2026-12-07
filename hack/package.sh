@@ -6,9 +6,10 @@
 # Writes dist/<plugin-id>-<os>_<arch>.tar.gz, the names the publish action
 # uploads. The plugin ID is the id in plugin.yaml unless PLUGIN_ID is set,
 # which publishes the same code under another ID: it is stamped into the
-# packaged plugin.yaml, the Go binary (pkg/pluginid, with the version) and the
-# name of the UI bundle's stylesheet (the host tells the UI the ID it is installed under).
-# Each archive holds plugin.yaml, README.md, bin/plugin and assets/ at its root.
+# packaged plugin.yaml, the Go binary (pkg/pluginid, with the version), the
+# name of the UI bundle's stylesheet (the host tells the UI the ID it is installed under)
+# and the ids of the visual packs.
+# Each archive holds plugin.yaml, README.md, bin/plugin, assets/ and visuals/ at its root.
 # Put the manifest and documentation before the larger platform files.
 set -euo pipefail
 
@@ -50,6 +51,17 @@ for platform in "$@"; do
   sed -e "s/^version: .*/version: $VERSION/" -e "s/^id: .*/id: $PLUGIN_ID/" \
     plugin.yaml > "$stage/plugin.yaml"
   cp -R ui/dist/assets/. "$stage/assets/"
+
+  # The visual packs plugin.yaml declares and the artwork they name, without the
+  # pack test. A pack id starts with the ID the plugin is installed under; its
+  # targets keep the stable resource provider (pkg/pluginid.ResourceProvider).
+  mkdir -p "$stage/visuals"
+  cp -R visuals/. "$stage/visuals/"
+  rm -f "$stage"/visuals/*_test.go
+  for pack in "$stage"/visuals/*.json; do
+    sed -e "s#^  \"id\": \"[a-z0-9-]*/#  \"id\": \"$PLUGIN_ID/#" "$pack" > "$pack.stamped"
+    mv "$pack.stamped" "$pack"
+  done
 
   hack/archive-package.sh "$stage" "dist/$PLUGIN_ID-$platform.tar.gz"
 done

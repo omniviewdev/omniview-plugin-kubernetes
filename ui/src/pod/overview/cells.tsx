@@ -1,9 +1,9 @@
-import { MiddleEllipsis, MissingValue, Status, compactAge, useAge } from '@omniviewdev/kit';
+import { MiddleEllipsis, MissingValue, ResourceGlyph, Stack, Status, compactAge, useAge } from '@omniviewdev/kit';
 
 import styles from './cells.module.css';
 import { utcStamp, type ContainerRow, type ContainerState } from './model';
 
-// What the cells of a Pod's tables draw, from the kit's atoms. `view.tsx` decides which cell a column has; this file decides how a cell is drawn. It imports the kit and the model only.
+// What the cells of a Pod's tables draw. `view.tsx` chooses the cell for a column; this file decides how it is drawn.
 
 /** A state with the glyph of its role and the platform's word. The tip is what the platform said about it (a message, an exit code). */
 export function StateCell({ state, name }: { readonly state: ContainerState | undefined; readonly name: string }) {
@@ -38,6 +38,16 @@ export function Since({ at }: { readonly at: number | undefined }) {
   }
 
   return <span data-ov-tip={utcStamp(new Date(at).toISOString())}>{label}</span>;
+}
+
+/** A container's name after its glyph: the visual the window's store holds for it (its image's project, say), else the generic container glyph. */
+export function ContainerNameCell({ row }: { readonly row: ContainerRow }) {
+  return (
+    <Stack direction="row" gap={6} align="center">
+      <ResourceGlyph visual={row.visual} fallback="box" size={16} label={`${row.name} container`} />
+      <MiddleEllipsis>{row.name}</MiddleEllipsis>
+    </Stack>
+  );
 }
 
 /** The image in the code face, cut in the middle: its name and tag stay whole, the registry and the path give way first. */

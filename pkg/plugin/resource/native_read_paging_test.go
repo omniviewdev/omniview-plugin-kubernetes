@@ -359,11 +359,11 @@ func TestNativeEnumerateSizesEachListToTheRoomLeftInThePage(t *testing.T) {
 				target := nativeTestEnumerate(test.scope).Target
 				run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 					if test.selector == "" {
-						return NativeEnumerate(context.Background(), client, nativeTestGVR, test.namespaced, resourcev2.EnumerateRequest{Target: target, PageSize: uint32(pageSize), Cursor: cursor}, nativeTestRepresentation())
+						return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, test.namespaced, resourcev2.EnumerateRequest{Target: target, PageSize: uint32(pageSize), Cursor: cursor}, nativeTestRepresentation())
 					}
 					query := parityQuery(test.selector)
 					query.Target, query.PageSize, query.Cursor = target, uint32(pageSize), cursor
-					return NativeQuery(context.Background(), client, nativeTestGVR, test.namespaced, query, nativeTestRepresentation())
+					return NativeQuery(context.Background(), nil, client, nativeTestGVR, test.namespaced, query, nativeTestRepresentation())
 				})
 				requireNativeChunkPages(t, run, expected, pageSize)
 				// One List fills a page and one List ends each namespace chain.
@@ -382,7 +382,7 @@ func TestNativeEnumerateOneThousandObjectsNeedsFewLists(t *testing.T) {
 		request.PageSize = 256
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			return NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+			return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 		})
 		sizes := make([]int, len(run.pages))
 		for i, page := range run.pages {
@@ -403,7 +403,7 @@ func TestNativeEnumerateOneThousandObjectsNeedsFewLists(t *testing.T) {
 		request.PageSize = 16
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			return NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+			return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 		})
 		assert.Len(t, run.flatten(), 1000)
 		assert.Equal(t, 63, run.lists())
@@ -417,7 +417,7 @@ func TestNativeEnumerateOneThousandObjectsNeedsFewLists(t *testing.T) {
 		request.PageSize = 256
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			return NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+			return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		})
 		requireNativeChunkPages(t, run, nativeChunkExpected(objects, nil), 256)
 		assert.LessOrEqual(t, run.lists(), 4+len(namespaces))
@@ -432,7 +432,7 @@ func TestNativeEnumerateFillsPagesAcrossNamespacesWithExactLimits(t *testing.T) 
 	request.PageSize = 8
 	run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 		request.Cursor = cursor
-		return NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	})
 	requireNativeChunkPages(t, run, nativeChunkExpected(objects, nil), 8)
 	var observed [][]string
@@ -462,7 +462,7 @@ func TestNativeEnumerateKeepsFillingPageFromShortServerResponses(t *testing.T) {
 	request.PageSize = 8
 	run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 		request.Cursor = cursor
-		return NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+		return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 	})
 	requireNativeChunkPages(t, run, nativeChunkExpected(objects, nil), 8)
 	var limits []int
@@ -483,7 +483,7 @@ func TestNativeEnumerateSourceRevisionStaysOneSnapshotWithinAnEnumeration(t *tes
 		var revisions []string
 		nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+			page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 			if err == nil {
 				require.NotNil(t, page.SourceRevision)
 				revisions = append(revisions, *page.SourceRevision)
@@ -499,7 +499,7 @@ func TestNativeEnumerateSourceRevisionStaysOneSnapshotWithinAnEnumeration(t *tes
 		client := nativeChunkClient(t, api, nil)
 		request := nativeTestEnumerate(resourcev2.QueryScope{})
 		request.PageSize = 8
-		_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+		_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 		assert.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
 	})
 }
@@ -510,7 +510,7 @@ func TestNativeEnumerateFailsClosedWhenContinuedListIgnoresLimit(t *testing.T) {
 	client := nativeChunkClient(t, api, nil)
 	request := nativeTestEnumerate(resourcev2.QueryScope{})
 	request.PageSize = 4
-	first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+	first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.NotNil(t, first.NextCursor)
 	// The continued request gets the complete remainder: more than it asked for.
@@ -518,7 +518,7 @@ func TestNativeEnumerateFailsClosedWhenContinuedListIgnoresLimit(t *testing.T) {
 	api.ignoreLimit = true
 	api.mu.Unlock()
 	request.Cursor = first.NextCursor
-	_, err = NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+	_, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 	assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 }
 
@@ -553,7 +553,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 		request.PageSize = 16
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+			page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 			if err == nil {
 				requireNativeChunkWire(t, page)
 			}
@@ -587,7 +587,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 		request.PageSize = 16
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+			page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 			if err == nil {
 				requireNativeChunkWire(t, page)
 			}
@@ -611,7 +611,7 @@ func TestNativeEnumerateWireBudgetEndsPageWithoutLosingObjects(t *testing.T) {
 		request.PageSize = 256
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			return NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+			return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 		})
 		assert.Equal(t, [][]string{{"/a"}, {"/b"}, {"/c"}}, run.pages)
 	})
@@ -637,7 +637,7 @@ func TestNativeEnumerateRepeatedListReplacesTheOneItCouldNotUse(t *testing.T) {
 	request.PageSize = 256
 	run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 		request.Cursor = cursor
-		return NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+		return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 	})
 	assert.Equal(t, []string{"/b", "/c"}, run.flatten())
 }
@@ -651,12 +651,12 @@ func TestNativeEnumerateIndividuallyOversizedObject(t *testing.T) {
 	client := nativeChunkClient(t, api, nil)
 	request := nativeTestEnumerate(resourcev2.QueryScope{})
 	request.PageSize = 16
-	first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+	first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"/a", "/b"}, nativeChunkRecordKeys(first.Records))
 	require.NotNil(t, first.NextCursor)
 	request.Cursor = first.NextCursor
-	_, err = NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+	_, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 	assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 }
 
@@ -694,7 +694,7 @@ func TestNativeEnumerateHalvesListsThatExceedTheResponseBudget(t *testing.T) {
 		request.PageSize = 16
 		run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 			request.Cursor = cursor
-			return NativeEnumerate(context.Background(), client, nativeTestGVR, false, request, nativeTestRepresentation())
+			return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, request, nativeTestRepresentation())
 		})
 		assert.Equal(t, nativeChunkExpected(objects, nil), run.flatten())
 		sizes := make([]int, len(run.pages))
@@ -724,7 +724,7 @@ func TestNativeEnumerateHalvesListsThatExceedTheResponseBudget(t *testing.T) {
 		client := nativeChunkClient(t, api, nativeChunkSizeCap(maxItems, &refused))
 		request := nativeTestEnumerate(nativeTestOneOf("a", "b"))
 		request.PageSize = 16
-		first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a/widget-0000", "a/widget-0001", "a/widget-0002"}, nativeChunkRecordKeys(first.Records))
 		require.NotNil(t, first.NextCursor)
@@ -732,7 +732,7 @@ func TestNativeEnumerateHalvesListsThatExceedTheResponseBudget(t *testing.T) {
 		assert.Equal(t, []int{13, 6, 3, 1}, refused)
 		refused = nil
 		request.Cursor = first.NextCursor
-		_, err = NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		_, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 		assert.Equal(t, []int{16, 8, 4, 2, 1}, refused)
 	})
@@ -817,11 +817,11 @@ func TestNativeEnumerateRandomLayoutsLoseNoObjects(t *testing.T) {
 			target := nativeTestEnumerate(scope).Target
 			run := nativeChunkFollow(t, api, func(cursor *string) (resourcev2.SourcePage, error) {
 				if selector == "" {
-					return NativeEnumerate(context.Background(), client, nativeTestGVR, true, resourcev2.EnumerateRequest{Target: target, PageSize: uint32(pageSize), Cursor: cursor}, nativeTestRepresentation())
+					return NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, resourcev2.EnumerateRequest{Target: target, PageSize: uint32(pageSize), Cursor: cursor}, nativeTestRepresentation())
 				}
 				query := parityQuery(selector)
 				query.Target, query.PageSize, query.Cursor = target, uint32(pageSize), cursor
-				return NativeQuery(context.Background(), client, nativeTestGVR, true, query, nativeTestRepresentation())
+				return NativeQuery(context.Background(), nil, client, nativeTestGVR, true, query, nativeTestRepresentation())
 			})
 			assert.Equal(t, expected, run.flatten(), "page size %d, server cap %d, transport cap %t, selector %q", pageSize, api.perResponse, wrap != nil, selector)
 			for i, page := range run.pages {

@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 import { useChosenConnection } from '../connection';
 import type { SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
+import { discoveredGroup, useDiscoveredCatalog } from '../discovered/catalog';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { rowsOf } from '../landing/model';
@@ -34,6 +35,8 @@ export function useSidebarNodes({ plugin, route, open, connections, scope: selec
   const connection = landing ? undefined : chosen?.id;
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
   const counts = useSidebarCounts({ plugin, connection, open, scope });
+  const catalog = useDiscoveredCatalog(plugin, connection).data;
+  const discovered = useMemo(() => discoveredGroup(catalog), [catalog]);
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   const { params } = route;
@@ -43,9 +46,13 @@ export function useSidebarNodes({ plugin, route, open, connections, scope: selec
   const saved = useViews(plugin, landing)?.views;
   const opened = useRecent(plugin, landing);
   const identities = useIdentities(plugin, landing)?.known;
-  const resources = useMemo(() => (known ? sidebarNodes(counts) : undefined), [known, counts]);
+  const resources = useMemo(() => {
+    if (!known) return undefined;
+    const nodes = sidebarNodes(counts);
+    return discovered === undefined ? nodes : [...nodes, discovered];
+  }, [known, counts, discovered]);
   // The rows (with who is in each folder) are made when the connections or what the person did change, and not at each state of the page.
   const rows = useMemo(() => (landing ? rowsOf(view.connections, pins, opened, identities, folders) : undefined), [landing, view.connections, pins, opened, identities, folders]);
-  const navigator = useMemo(() => (rows === undefined ? undefined : navigatorOf(view, params, rows, folders, saved)), [view, params, rows, folders, saved]);
+  const navigator = useMemo(() => (rows === undefined ? undefined : navigatorOf(plugin, view, params, rows, folders, saved)), [plugin, view, params, rows, folders, saved]);
   return landing ? navigator : resources;
 }

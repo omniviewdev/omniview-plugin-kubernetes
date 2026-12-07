@@ -8,6 +8,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -32,6 +33,9 @@ type nativeCatalogSnapshot struct {
 	// discovery is what the catalog was built from, kept for the next refresh to
 	// merge into when a group version does not answer.
 	discovery nativeDiscovery
+	// kinds resolves the kinds of this catalog for derived links: controlling
+	// owners and the members of Helm releases.
+	kinds *facts.Kinds
 }
 
 type nativeCatalogLoad struct {
@@ -67,9 +71,9 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		relationships:   relationships,
 		helmTypes:       helm.HelmResourceTypes(),
 		helmDefinitions: helm.HelmResourceDefinitions(),
-		helmAncillary:   helm.NewHelmAncillary(logger),
 		logger:          logger,
 	}
+	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:      true,
 		Catalog:             provider.catalog,
@@ -204,6 +208,18 @@ func (p *kubernetesProvider) snapshot(route resourcev2.AccessRoute) (*nativeCata
 	return snapshot, nil
 }
 
+// nativeKinds returns the kinds of a connection's current catalog, or nil
+// before its first discovery.
+func (p *kubernetesProvider) nativeKinds(connection string) *facts.Kinds {
+	p.mu.RLock()
+	snapshot := p.catalogs[connection]
+	p.mu.RUnlock()
+	if snapshot == nil {
+		return nil
+	}
+	return snapshot.kinds
+}
+
 func (p *kubernetesProvider) catalog(ctx context.Context, request resourcev2.CatalogRequest) (catalog resourcev2.Catalog, err error) {
 	err = p.WithClient(ctx, request.Route, func(ctx context.Context, client *clients.ClientSet) error {
 		if request.Refresh && client != nil && client.DiscoveryClient != nil {
@@ -258,7 +274,7 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 			if err != nil {
 				return resourcev2.Record{}, err
 			}
-			return NativeGet(ctx, client.DynamicClient, served.GVR, served.API.Namespaced, request, representation)
+			return NativeGet(ctx, binding.Facts, client.DynamicClient, served.GVR, served.API.Namespaced, request, representation)
 		}
 	}
 	if verbSliceContains(binding.API.Verbs, "list") {
@@ -267,19 +283,19 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 			if err != nil {
 				return resourcev2.SourcePage{}, err
 			}
-			return nativeEnumerateCounted(ctx, client, binding.GVR, served, representation, request)
+			return nativeEnumerateCounted(ctx, binding.Facts, client, binding.GVR, served, representation, request)
 		}
 		registration.NativeQuery = func(ctx context.Context, client *clients.ClientSet, request resourcev2.NativeQueryRequest) (resourcev2.SourcePage, error) {
 			served, representation, err := nativeRepresentation(binding, request.Target.Representation, "list")
 			if err != nil {
 				return resourcev2.SourcePage{}, err
 			}
-			return NativeQuery(ctx, client.DynamicClient, served.GVR, served.API.Namespaced, request, representation)
+			return NativeQuery(ctx, binding.Facts, client.DynamicClient, served.GVR, served.API.Namespaced, request, representation)
 		}
 	}
 	if verbSliceContains(binding.API.Verbs, "create") || verbSliceContains(binding.API.Verbs, "update") || verbSliceContains(binding.API.Verbs, "delete") {
 		registration.Mutate = func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
-			return NativeMutate(ctx, client.DynamicClient, binding.GVR, binding.API.Namespaced, binding.API.Verbs, request, representation)
+			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Namespaced, binding.API.Verbs, request, representation)
 		}
 	}
 	registration.Action = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
@@ -295,7 +311,7 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unknown Kubernetes action")
 	}
 	if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
-		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR)
+		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR, resourcers.WithFacts(binding.Facts))
 		registration.Source = labelSource(watcher.Source)
 	}
 	return registration

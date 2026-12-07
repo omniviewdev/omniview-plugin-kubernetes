@@ -405,7 +405,15 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
         id: podLogTargetId(idOf('kind-a'), 'checkout', 'cart-api'),
         title: 'cart-api',
         scope: 'kind-a',
-        resource: { label: 'Pod cart-api', kind: 'Pod', icon: 'box', route: { page: 'pod', connection: undefined, params: { namespace: 'checkout', name: 'cart-api' } } },
+        // The Pod's record by its address key and type: what the host draws the session's tab and card as.
+        resource: {
+          label: 'Pod cart-api',
+          kind: 'Pod',
+          icon: 'box',
+          addressKey: startedRecord.addressKey,
+          type: { provider: 'kubernetes', type: 'k8s:/pods' },
+          route: { page: 'pod', connection: undefined, params: { namespace: 'checkout', name: 'cart-api' } },
+        },
       }),
     );
     const handed = open.mock.calls[0]?.[0];
@@ -459,7 +467,12 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
       origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: startedRecord.record.body, reference: startedRecord.record.reference, route: startedRecord.route }],
       follow: true,
       tailBudget: 1000,
+      sourceVisual: expect.any(Function),
     });
+    // A source is drawn as the part of the Pod its container is, the key the backend resolves a container's visual under; a source that is no container has none.
+    const sourceVisual = openLogSession.mock.calls[0]?.[0].sourceVisual;
+    expect(sourceVisual?.({ id: 'app', label: 'app', labels: { pod: 'cart-api', container: 'app' } })).toEqual({ visual: `res:${startedRecord.addressKey}#container/app` });
+    expect(sourceVisual?.({ id: 'pod', label: 'pod', labels: { pod: 'cart-api' } })).toBeUndefined();
     expect(openLogStream).not.toHaveBeenCalled();
   });
 
@@ -607,12 +620,13 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
         id: 'shell:containers',
         label: 'Containers',
         items: [
-          { kind: 'action', id: 'shell:app', label: 'app', icon: 'box', metadata: 'Running', onSelect: expect.any(Function) },
+          { kind: 'action', id: 'shell:app', label: 'app', icon: 'box', visual: { visual: expect.stringMatching(/#container\/app$/) }, metadata: 'Running', onSelect: expect.any(Function) },
           {
             kind: 'action',
             id: 'shell:sidecar',
             label: 'sidecar',
             icon: 'box',
+            visual: { visual: expect.stringMatching(/#container\/sidecar$/) },
             metadata: 'ImagePullBackOff',
             disabled: 'A shell needs a running container; this one is waiting (ImagePullBackOff)',
             onSelect: expect.any(Function),
@@ -811,7 +825,7 @@ describe('podPage: what it contributes', () => {
     expect(podPage.definition).toBe(podPageDefinition);
     expect(podPageDefinition).toEqual({
       kind: 'Pod',
-      tile: { icon: 'box', tone: 'blue' },
+      tile: { icon: 'box', tone: 'blue', type: 'type:kubernetes/k8s:/pods' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
       tabs: [{ id: 'overview', label: 'Overview' }, { id: 'editor', label: 'Editor', icon: 'code' }],

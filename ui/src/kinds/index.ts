@@ -10,7 +10,7 @@ import { clusterRoleDefinition } from './clusterroles/definition';
 import { configMapDefinition } from './configmaps/definition';
 import { cronJobDefinition } from './cronjobs/definition';
 import { daemonSetDefinition } from './daemonsets/definition';
-import { detailParams, type KindDefinition } from './definition';
+import { detailParams, typeKeyOf, type KindDefinition } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
@@ -92,7 +92,14 @@ export function kindsOnScreen(open: readonly string[]): readonly AnyKind[] {
  */
 const keywordsOf = (kind: AnyKind): readonly string[] => [kind.kind, ...(SHORT_NAMES[kind.type] ?? [])];
 
-const entryOf = (kind: AnyKind, counts: SidebarCounts | undefined): SidebarNodeV1 => ({ id: kind.page, label: kind.nouns.other, icon: kind.tile.icon, count: counts?.get(kind.page) ?? null, keywords: keywordsOf(kind) });
+const entryOf = (kind: AnyKind, counts: SidebarCounts | undefined): SidebarNodeV1 => ({
+  id: kind.page,
+  label: kind.nouns.other,
+  icon: kind.tile.icon,
+  visual: typeKeyOf(kind),
+  count: counts?.get(kind.page) ?? null,
+  keywords: keywordsOf(kind),
+});
 
 /**
  * The sidebar's nodes: the Overview, the entries of the top level, then the groups, and in each group one entry per kind, with the kind's glyph and its count. A group has no count, and neither has the Overview, a

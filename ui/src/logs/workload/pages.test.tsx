@@ -171,7 +171,14 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
         id: `${kind.page}/${idOf('kind-a')}/checkout/cart-api`,
         title: 'cart-api',
         scope: 'kind-a',
-        resource: { label: `${kind.kind} cart-api`, kind: kind.kind, icon: kind.icon, route: { page: kind.page, connection: idOf('kind-a'), params: { namespace: 'checkout', name: 'cart-api' } } },
+        resource: {
+          label: `${kind.kind} cart-api`,
+          kind: kind.kind,
+          icon: kind.icon,
+          addressKey: expect.any(String),
+          type: { provider: 'kubernetes', type: kind.key },
+          route: { page: kind.page, connection: idOf('kind-a'), params: { namespace: 'checkout', name: 'cart-api' } },
+        },
       }),
     );
   });

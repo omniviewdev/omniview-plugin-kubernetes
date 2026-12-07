@@ -48,7 +48,7 @@ func TestNativeGetSpanClassifiesFailureWithoutProviderText(t *testing.T) {
 	client.PrependReactor("get", "widgets", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "widgets"}, "native-name", errors.New("secret-provider-text"))
 	})
-	_, err := NativeGet(context.Background(), client, nativeTestGVR, true, nativeTestGet("team-a"), nativeTestRepresentation())
+	_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, nativeTestGet("team-a"), nativeTestRepresentation())
 	require.Error(t, err)
 	spans := exporter.GetSpans()
 	require.Len(t, spans, 1)
@@ -71,7 +71,7 @@ func TestNativeGetSpanClassifiesTransportFailureWithItsCauseType(t *testing.T) {
 	client.PrependReactor("get", "widgets", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, &url.Error{Op: "Get", URL: "https://secret-host.internal:6443/apis/example/v1/widgets/native-name", Err: io.EOF}
 	})
-	_, err := NativeGet(context.Background(), client, nativeTestGVR, true, nativeTestGet("team-a"), nativeTestRepresentation())
+	_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, nativeTestGet("team-a"), nativeTestRepresentation())
 	require.Error(t, err)
 	spans := exporter.GetSpans()
 	require.Len(t, spans, 1)
@@ -89,7 +89,7 @@ func TestNativeGetSpanClassifiesTransportFailureWithItsCauseType(t *testing.T) {
 func TestNativeEnumerateSpanReportsItemCount(t *testing.T) {
 	exporter := captureSpans(t)
 	client := nativeTestClient(nativeTestObject("one", "team-a"))
-	_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestOneOf("team-a")), nativeTestRepresentation())
+	_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestOneOf("team-a")), nativeTestRepresentation())
 	require.NoError(t, err)
 	spans := exporter.GetSpans()
 	require.Len(t, spans, 1)

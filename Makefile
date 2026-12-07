@@ -37,8 +37,11 @@ package:
 	cd ./ui && OMNIVIEW_BUILD_OUTPUT_DIRECTORY=dist pnpm run build && cd ..
 	cp -r ui/dist/assets/* ./.package/assets/
 
-	# Copy metadata (shared)
+	# Copy metadata and the visual packs with their artwork (shared)
 	cp plugin.yaml ./.package/
+	mkdir -p ./.package/visuals
+	cp -R visuals/. ./.package/visuals/
+	rm -f ./.package/visuals/*_test.go
 
 	# Loop through platforms
 	@set -eu; for platform in $(PLATFORMS); do \

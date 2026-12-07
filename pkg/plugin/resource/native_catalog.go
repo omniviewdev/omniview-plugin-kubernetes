@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -29,6 +30,9 @@ type nativeType struct {
 	Served       map[string]nativeServedType
 	Actions      []resourcev2.ActionDescriptor
 	Subresources map[string]metav1.APIResource
+	// Facts derives the kind's facts into its source observations. The catalog
+	// sets it once every kind is known, so controllers resolve to their types.
+	Facts *facts.Native
 }
 
 type nativeServedType struct {
@@ -318,6 +322,8 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 					QueryDimensions:    queryDimensions,
 					Representations:    []resourcev2.Representation{},
 					Capabilities:       capabilities,
+					Facts:              facts.Fields(gv.Group, api.Name),
+					Links:              facts.Links(),
 				},
 			}
 			if verbSliceContains(api.Verbs, "list") {

@@ -1,4 +1,5 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 
 import { createdAt } from '../../kinds/fields';
 import { podIP, podNode, podReady, podRestarts } from '../../kinds/pods/fields';
@@ -45,9 +46,14 @@ export type ContainerKind = 'regular' | 'init' | 'ephemeral';
 /** What each kind of container is called where the Pod's containers are listed: the title of its section of the Overview, and of its group in the menu of the Logs button. */
 export const CONTAINER_KIND_TITLES: Readonly<Record<ContainerKind, string>> = { regular: 'Containers', init: 'Init containers', ephemeral: 'Debug containers' };
 
+/** The part category the backend gives each kind of container: a container's visual key is the Pod's with `#<category>/<name>`. */
+export const PART_CATEGORY: Readonly<Record<ContainerKind, 'container' | 'initContainer' | 'ephemeralContainer'>> = { regular: 'container', init: 'initContainer', ephemeral: 'ephemeralContainer' };
+
 export type ContainerRow = {
   readonly key: string;
   readonly kind: ContainerKind;
+  /** The key of the container's visual in the window's store: the Pod's with the container's part. Absent until the page has read the Pod. */
+  readonly visual?: string | undefined;
   readonly name: string;
   readonly image: string | undefined;
   /** Trailing characters of the image kept whole when it is cut: its name and tag, or the end of its digest. */
@@ -219,12 +225,13 @@ export function containersOf(pod: PodDetail, kind: ContainerKind): ReadonlyArray
   return (pod.spec[specs] ?? []).map((spec) => ({ spec, status: pod.status[statuses]?.find((candidate) => candidate.name === spec.name) }));
 }
 
-function containerRows(kind: ContainerKind, pod: PodDetail): readonly ContainerRow[] {
+function containerRows(kind: ContainerKind, pod: PodDetail, addressKey: string | undefined): readonly ContainerRow[] {
   return containersOf(pod, kind).map(({ spec, status }) => {
     const ports = spec.ports.flatMap(portText).join(', ');
     return {
       key: `${kind}:${spec.name}`,
       kind,
+      ...(addressKey === undefined ? {} : { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kind], spec.name]) }),
       name: spec.name,
       image: spec.image === undefined || spec.image === '' ? undefined : spec.image,
       imageTail: imageTail(spec.image),
@@ -433,7 +440,8 @@ function annotationModels(annotations: Readonly<Record<string, string>>): readon
 
 // --- the whole Overview -----------------------------------------------------------------------------------------------------------------------------------------------
 
-export function podOverview(pod: PodDetail): PodOverview {
+/** The Overview of a Pod. `addressKey` is the Pod's address key, once the page has read it: the containers' visuals are keyed by it. */
+export function podOverview(pod: PodDetail, addressKey?: string): PodOverview {
   const word = podStatusWord(pod);
   return {
     header: {
@@ -445,9 +453,9 @@ export function podOverview(pod: PodDetail): PodOverview {
     },
     summary: summaryOf(pod),
     details: detailsOf(pod),
-    containers: containerRows('regular', pod),
-    initContainers: containerRows('init', pod),
-    debugContainers: containerRows('ephemeral', pod),
+    containers: containerRows('regular', pod, addressKey),
+    initContainers: containerRows('init', pod, addressKey),
+    debugContainers: containerRows('ephemeral', pod, addressKey),
     volumes: volumeRows(pod),
     conditions: conditionRows(pod.status.conditions),
     labels: labelModels(pod.metadata.labels),

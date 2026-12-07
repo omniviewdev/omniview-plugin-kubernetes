@@ -1,8 +1,10 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import { resourceVisualKey, type HostRecord, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v1';
 
 import type { LogSourceSelectionV1, LogTargetV1, RouteV1 } from '../../contract/v1';
+import { PROVIDER } from '../../kinds/definition';
 import { podDefinition } from '../../kinds/pods/definition';
 import { openLogs } from '../../logs/session';
+import { PART_CATEGORY, type ContainerKind } from '../overview/model';
 
 // What the plugin hands the host to open the logs of one Pod: a target descriptor (the panel handle's `LogTargetV1`, owner decision A20) and nothing else. The host owns the tab, the card, the
 // words of the state and the lifecycle of the session; the plugin says what is read and how to start reading it. The descriptor is plain data and one function, so a registry and a picker can later
@@ -28,6 +30,18 @@ export function podLogTargetId(connection: string, namespace: string, name: stri
 /** The selection that reads one container of the Pod and no other: a rule on the `container` dimension, which the backend declares for the sources of a Pod, whatever the default of the session is (an init container that has finished is not in it). */
 const pinned = (container: string): LogSourceSelectionV1 => ({ rules: [{ where: [{ key: 'container', values: [container] }] }], include: [], exclude: [] });
 
+/**
+ * What a source of a Pod's session is drawn as in the strip and the picker of the sources (never in a line of the log): the part of the Pod its container is, `res:<the Pod>#container/<name>`, so that what the packs and the user's rules
+ * say of the Pod's containers is what its sources are drawn as, and the host's plain glyph where they say nothing. `kinds` says what kind each container of the Pod is by its name in the spec, which is its part's category; a container the page
+ * does not know (the backend lists one the record has not caught up with) is a regular one. A source with no `container` value is no container of the Pod and has none.
+ */
+export function podSourceVisual(addressKey: string, kinds: ReadonlyMap<string, ContainerKind> | undefined): NonNullable<LogSessionOpenRequest['sourceVisual']> {
+  return ({ labels }) => {
+    const container = labels.container;
+    return container === undefined || container === '' ? undefined : { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kinds?.get(container) ?? 'regular'], container]) };
+  };
+}
+
 export type PodLogTargetInputs = {
   /** The id the plugin is installed under, which the host tells a page. */
   readonly plugin: string;
@@ -42,13 +56,15 @@ export type PodLogTargetInputs = {
   readonly route: RouteV1;
   /** One container to read alone, by its name in the spec (a regular, an init or a debug container). Absent: every container of the Pod. */
   readonly container?: string | undefined;
+  /** What kind each container of the Pod is, by its name in the spec: what the sources of the session are keyed as parts of the Pod by. Absent: every container is a regular one. */
+  readonly kinds?: ReadonlyMap<string, ContainerKind> | undefined;
 };
 
 /**
  * The descriptor of the logs of a Pod. Opening it starts nothing: `open` is the host's to call once, when it makes the session, and again when it reopens it with other options (the reader changed Since or
  * Previous); it opens the runtime's session for the Pod and hands it over as it is.
  */
-export function podLogTarget({ plugin, record, namespace, name, scope, route, container }: PodLogTargetInputs): LogTargetV1 {
+export function podLogTarget({ plugin, record, namespace, name, scope, route, container, kinds }: PodLogTargetInputs): LogTargetV1 {
   return {
     id: podLogTargetId(record.route.connection, namespace, name, container),
     // What tells sessions apart goes last: the shell cuts a long title at its head and keeps its tail whole (`orders-api/app`).
@@ -58,9 +74,11 @@ export function podLogTarget({ plugin, record, namespace, name, scope, route, co
       label: `Pod ${name}`,
       kind: podDefinition.kind,
       icon: podDefinition.tile.icon,
+      addressKey: record.addressKey,
+      type: { provider: PROVIDER, type: POD_KEY },
       // The Pod's page as it was opened: its connection when the route named one and none when it did not, so a link finds the tab that is open and does not open a twin of it.
       route: { page: route.page, connection: route.connection, params: { namespace, name } },
     },
-    open: (options) => openLogs({ plugin, key: POD_KEY, name, record, ...(container === undefined ? {} : { selection: pinned(container) }) }, options),
+    open: (options) => openLogs({ plugin, key: POD_KEY, name, record, sourceVisual: podSourceVisual(record.addressKey, kinds), ...(container === undefined ? {} : { selection: pinned(container) }) }, options),
   };
 }
