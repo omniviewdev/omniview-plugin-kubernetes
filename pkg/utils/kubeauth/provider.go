@@ -142,6 +142,13 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 		if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
 			setEKSUserAgent(eks.httpClient)
 		}
+		if wrap := requestWrap(ctx); wrap != nil {
+			restConfig.Wrap(wrap)
+			if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
+				// The clients of EKS are built from this client, and ignore the wrappers of the configuration.
+				eks.httpClient.Transport = wrap(eks.httpClient.Transport)
+			}
+		}
 
 		operation = "clientset"
 		clientset, err := strategy.NewForConfig(restConfig)

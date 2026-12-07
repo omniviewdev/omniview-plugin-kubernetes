@@ -5,10 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/credential"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
 var (
@@ -23,6 +26,10 @@ var (
 	// errIdentityEnded is why a session that was opened with the identity of the kubeconfig ended: the connection signs in another way now.
 	errIdentityEnded = resourcev2.NewError("UNAVAILABLE", "This session was opened with the identity of the connection's kubeconfig, and the connection now signs in with a stored credential, so it ended.")
 )
+
+// IdentityEnded reports whether err, which a session's context was cancelled with (context.Cause), says that the session ended because
+// the connection stopped signing in as the identity of its kubeconfig.
+func IdentityEnded(err error) bool { return errors.Is(err, errIdentityEnded) }
 
 // Registry is what the process knows of the credential broker: whether it is on, and how each connection that is started
 // in the process signs in. The provider fills it as it starts and stops client generations, and the operations that build
@@ -56,6 +63,19 @@ type Registry struct {
 	started map[string]*Generation
 	// eras is, for each connection that signs in as the kubeconfig's identity, the sessions that were opened as that identity.
 	eras map[string]*streams
+	// identities is, for each connection, whether it may run as the kubeconfig's identity right now and in which era of its identity.
+	identities map[string]*identity
+}
+
+// identity is what a request asks about its connection: one atomic read, and no lock.
+type identity struct {
+	// file is the number of the era that the connection may run as the kubeconfig's identity in right now, and 0 when it may not: it
+	// is not started, is being stopped, is between two generations, or is bound. It is written under Registry.mu (refreshLocked).
+	file atomic.Uint64
+	// era is the number of the current era of the connection's identity. An era ends when a start finds a credential bound to the
+	// connection, and only then: a restart that signs in as the file again, and a rotation of a credential, are not changes. It is
+	// guarded by Registry.mu.
+	era uint64
 }
 
 // NewRegistry returns the registry of a process whose broker is on or off (see EnvEnabled).
@@ -65,6 +85,8 @@ func NewRegistry(enabled bool) *Registry {
 		newest:  make(map[string]uint64),
 		started: make(map[string]*Generation),
 		eras:    make(map[string]*streams),
+
+		identities: make(map[string]*identity),
 	}
 }
 
@@ -105,7 +127,24 @@ func (r *Registry) begin(connectionID string) uint64 {
 	defer r.mu.Unlock()
 	r.last++
 	r.newest[connectionID] = r.last
+	r.refreshLocked(connectionID)
 	return r.last
+}
+
+// refreshLocked brings what a request reads of the connection up to date with the generations that are started and the newest. Whoever
+// changes either calls it before it lets go of the lock.
+func (r *Registry) refreshLocked(connectionID string) {
+	id := r.identities[connectionID]
+	if id == nil {
+		id = &identity{era: 1}
+		r.identities[connectionID] = id
+	}
+	g := r.started[connectionID]
+	if g != nil && g.seq == r.newest[connectionID] && !g.Bound() {
+		id.file.Store(id.era)
+		return
+	}
+	id.file.Store(0)
 }
 
 // endEra ends the sessions that were opened as the kubeconfig's identity for the connection: it signs in another way now.
@@ -113,6 +152,8 @@ func (r *Registry) endEra(connectionID string) {
 	r.mu.Lock()
 	era := r.eras[connectionID]
 	delete(r.eras, connectionID)
+	r.identities[connectionID].era++ // the identity changed: what was built in the era that ended is not of the next one
+	r.refreshLocked(connectionID)
 	r.mu.Unlock()
 	era.end()
 }
@@ -195,13 +236,24 @@ func (g *Generation) Bound() bool { return g != nil && g.bearer != nil }
 // Wrap is the rest.Config.Wrap function of a bound generation's clients.
 func (g *Generation) Wrap(base http.RoundTripper) http.RoundTripper { return g.bearer.Wrap(base) }
 
-// Scope returns the context of a long-lived stream that the generation's clients open (see Bearer.Scope). A generation that
-// is bound to no credential has none to drop: the context ends with parent.
+// Scope returns the context of a long-lived stream that the generation's clients open, and marks it as tied to the identity of the
+// connection (tie.Session). For a generation that is bound it ends with the credential (see Bearer.Scope), and what accepts it asks that
+// it is this credential's. For one that is bound to no credential the identity is the kubeconfig's, and the context is a session of the
+// connection (FileIdentitySession): it ends with its era whatever its parent is.
 func (g *Generation) Scope(parent context.Context) (context.Context, context.CancelFunc) {
 	if !g.Bound() {
-		return context.WithCancel(parent)
+		// The identity is the file's: the stream ends with its era, whatever its parent is, and is refused at once where the connection
+		// does not run as the file's identity (it is not started in this generation, or is bound).
+		ctx, cancel, err := g.registry.FileIdentitySession(parent, g.id)
+		if err != nil {
+			ctx, cancel = context.WithCancel(parent)
+			cancel()
+			return tie.Mark(ctx, tie.Session{Connection: g.id}), cancel
+		}
+		return ctx, cancel
 	}
-	return g.bearer.Scope(parent)
+	ctx, cancel := g.bearer.Scope(parent)
+	return tie.Mark(ctx, tie.Session{Connection: g.id, Holder: g.bearer}), cancel
 }
 
 // Commit makes the generation the started one of its connection, unless a newer generation of the connection has been opened
@@ -215,6 +267,7 @@ func (g *Generation) Commit() error {
 		return errSuperseded
 	}
 	r.started[g.id] = g
+	r.refreshLocked(g.id)
 	return nil
 }
 
@@ -230,6 +283,7 @@ func (g *Generation) Close() error {
 		g.registry.mu.Lock()
 		if g.registry.started[g.id] == g {
 			delete(g.registry.started, g.id)
+			g.registry.refreshLocked(g.id)
 		}
 		g.registry.mu.Unlock()
 		if g.bearer != nil {
@@ -266,6 +320,33 @@ func (r *Registry) AdmitFileIdentity(connectionID string) (uint64, error) {
 	}
 }
 
+// FileIdentityEra is AdmitFileIdentity for what is built from the kubeconfig file and used for as long as the identity stays the same
+// (the clients of a side path): it returns the era of the connection's identity that the clients are built in, which a request asks about
+// with one atomic read, and refuses once the identity has changed. A restart that signs in as the file again is no change, so the clients
+// of an operation that spans one go on, as the sessions of the file's identity do. With the broker off it returns no era and no error.
+func (r *Registry) FileIdentityEra(connectionID string) (tie.Era, error) {
+	if !r.Enabled() {
+		return tie.Era{}, nil
+	}
+	r.mu.RLock()
+	g := r.started[connectionID]
+	current := g != nil && g.seq == r.newest[connectionID]
+	var id *identity
+	var era uint64
+	if current {
+		id = r.identities[connectionID]
+		era = id.era
+	}
+	r.mu.RUnlock()
+	switch {
+	case !current:
+		return tie.Era{}, errNotStarted
+	case g.Bound():
+		return tie.Era{}, errBound
+	}
+	return tie.NewEra(era, &id.file), nil
+}
+
 // RequireFileIdentity is AdmitFileIdentity for an operation that does not keep what it builds.
 func (r *Registry) RequireFileIdentity(connectionID string) error {
 	_, err := r.AdmitFileIdentity(connectionID)
@@ -281,24 +362,13 @@ func (r *Registry) FileIdentitySession(parent context.Context, connectionID stri
 	if !r.Enabled() {
 		return parent, func() {}, nil
 	}
-	r.mu.Lock()
-	g := r.started[connectionID]
-	switch {
-	case g == nil || g.seq != r.newest[connectionID]:
-		r.mu.Unlock()
-		return nil, nil, errNotStarted
-	case g.Bound():
-		r.mu.Unlock()
-		return nil, nil, errBound
+	era, number, err := r.sessions(connectionID)
+	if err != nil {
+		return nil, nil, err
 	}
-	era := r.eras[connectionID]
-	if era == nil {
-		era = newStreams()
-		r.eras[connectionID] = era
-	}
-	r.mu.Unlock()
 
 	ctx, cancel := context.WithCancelCause(parent)
+	ctx = tie.Mark(ctx, tie.Session{Connection: connectionID, Era: number})
 	session := era.add(func() { cancel(errIdentityEnded) })
 	if session == nil {
 		// The identity changed between the admission and now.
@@ -307,4 +377,42 @@ func (r *Registry) FileIdentitySession(parent context.Context, connectionID stri
 	}
 	context.AfterFunc(ctx, func() { era.remove(session) })
 	return ctx, func() { cancel(nil) }, nil
+}
+
+// sessions returns the sessions of the connection that run as the file's identity, and the number of the era they are of, for a
+// connection that may open another: the lock that the registry is read under is enough unless the connection has none yet.
+func (r *Registry) sessions(connectionID string) (*streams, uint64, error) {
+	r.mu.RLock()
+	admitted := r.admitLocked(connectionID)
+	r.mu.RUnlock()
+	if admitted.err != nil || admitted.streams != nil {
+		return admitted.streams, admitted.era, admitted.err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if admitted = r.admitLocked(connectionID); admitted.err != nil {
+		return nil, 0, admitted.err
+	}
+	if r.eras[connectionID] == nil {
+		r.eras[connectionID] = newStreams()
+	}
+	return r.eras[connectionID], admitted.era, nil
+}
+
+type admission struct {
+	streams *streams
+	era     uint64
+	err     error
+}
+
+// admitLocked is AdmitFileIdentity under the lock, with the sessions that the connection has and the era they are of.
+func (r *Registry) admitLocked(connectionID string) admission {
+	g := r.started[connectionID]
+	switch {
+	case g == nil || g.seq != r.newest[connectionID]:
+		return admission{err: errNotStarted}
+	case g.Bound():
+		return admission{err: errBound}
+	}
+	return admission{streams: r.eras[connectionID], era: r.identities[connectionID].era}
 }

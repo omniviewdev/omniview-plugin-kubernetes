@@ -16,9 +16,9 @@ import (
 	restclient "k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	utilexec "k8s.io/client-go/util/exec"
-	"k8s.io/streaming/pkg/httpstream"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	pluginutils "github.com/omniview/kubernetes/pkg/utils"
@@ -252,22 +252,50 @@ func streamPod(
 		return err
 	}
 	go func() {
-		err := run()
-		// A session that was ended from here (its context was cancelled with a reason, see utils.FileIdentitySession) says why.
-		if cause := context.Cause(ctx); err != nil && cause != nil && !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
-			err = cause
-		}
-		// The host is told that the session is over whoever ended it: a terminal that nobody told it about would stay open, and silent.
-		select {
-		case stopChan <- err:
-		default:
-			select {
-			case stopChan <- err:
-			case <-ctx.Done():
-			}
-		}
+		notifyEnd(ctx, stopChan, endReason(ctx, run()))
 	}()
 	return nil
+}
+
+// identityEndedSentence is what a terminal that the connection's identity change ended says, in its output as well as in its end reason: the
+// SDK prints the text of the error that a session ends with, so it is a sentence and not an encoded error.
+const identityEndedSentence = "This connection now signs in with a stored credential, so this terminal ended. Open a new terminal."
+
+// identityEndedError is the sentence, and what ended the session behind it (for errors.Is and for the class of the end).
+type identityEndedError struct{ cause error }
+
+func (identityEndedError) Error() string   { return identityEndedSentence }
+func (e identityEndedError) Unwrap() error { return e.cause }
+
+// endReason is what the host is told about a session that ended with err: err, but for a session that the plugin ended because its
+// connection's identity changed (see utils.FileIdentitySession). That one ends with a reason that is not to be retried, with a fixed
+// sentence: the credential that the connection signs in with is not the one the terminal was opened under, and a new terminal is.
+func endReason(ctx context.Context, err error) error {
+	cause := context.Cause(ctx)
+	if !credentials.IdentityEnded(cause) {
+		return err
+	}
+	return &exec.ExecError{
+		Err:        identityEndedError{cause: cause},
+		Title:      "Session ended",
+		Message:    "This connection now signs in with a stored credential, so this terminal ended.",
+		Suggestion: "Open a new terminal.",
+		Retryable:  false,
+	}
+}
+
+// notifyEnd tells the host that the session is over, whoever ended it: a terminal that nobody told it about would stay open, and silent.
+// The host's channel holds one end; one that is already held is not waited for once the session's context has ended, which is how a
+// session that the host closed has nobody to tell.
+func notifyEnd(ctx context.Context, stopChan chan<- error, err error) {
+	select {
+	case stopChan <- err:
+	default:
+		select {
+		case stopChan <- err:
+		case <-ctx.Done():
+		}
+	}
 }
 
 // The caller owns the returned stream's lifetime. A resource-bound shell
@@ -283,19 +311,9 @@ func preparePodStream(ctx context.Context, client kubernetes.Interface, config *
 	} else {
 		req.VersionedParams(&v1.PodExecOptions{Command: command, Container: container, Stdin: true, Stdout: true, Stderr: true, TTY: true}, scheme.ParameterCodec)
 	}
-	spdy, err := remotecommand.NewSPDYExecutor(config, "POST", req.URL())
+	executor, err := pluginutils.NewTerminalExecutor(ctx, config, req.URL())
 	if err != nil {
-		execBuildFailed(ctx, "spdy", err)
-		return nil, remoteerr.Sanitize("build exec executor", err)
-	}
-	ws, err := remotecommand.NewWebSocketExecutor(config, "GET", req.URL().String())
-	if err != nil {
-		execBuildFailed(ctx, "websocket", err)
-		return nil, remoteerr.Sanitize("build exec executor", err)
-	}
-	executor, err := remotecommand.NewFallbackExecutor(ws, spdy, httpstream.IsUpgradeFailure)
-	if err != nil {
-		execBuildFailed(ctx, "websocket", err)
+		execBuildFailed(ctx, "executor", err)
 		return nil, remoteerr.Sanitize("build exec executor", err)
 	}
 	return func() error {

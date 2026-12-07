@@ -3,7 +3,6 @@ package networker
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"time"
@@ -15,8 +14,6 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"k8s.io/client-go/tools/portforward"
-	"k8s.io/client-go/transport/spdy"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
@@ -114,26 +111,15 @@ func (f *PodResourceForwarder) ForwardResource(
 	}
 	ctx = session
 
-	transport, upgrader, err := spdy.RoundTripperFor(clients.RestConfig)
-	if err != nil {
-		log.Errorw(ctx, "pod port-forward: failed to create SPDY round-tripper", diag.ClassifyError(err, false).LogFields()...)
-		return nil, err
-	}
-
 	stopCh := make(chan struct{}, 1)
 	readyCh := make(chan struct{}, 1)
 	errCh := make(chan error, 1)
 	out, errOut := new(lineCountWriter), new(lineCountWriter)
 
-	dialer := spdy.NewDialer(
-		upgrader,
-		&http.Client{Transport: transport},
-		http.MethodPost,
+	fw, err := utils.NewPortForwarder(
+		ctx,
+		clients.RestConfig,
 		&url.URL{Scheme: "https", Path: path, Host: hostIP},
-	)
-
-	fw, err := portforward.NewOnAddresses(
-		dialer,
 		[]string{localListenAddress},
 		[]string{fmt.Sprintf("%d:%d", opts.Options.LocalPort, opts.Options.RemotePort)},
 		stopCh,
@@ -280,14 +266,29 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	}
 	ctx = session
 
-	loop := newReconnectLoop(log, resourceKey, namespace)
-	loop.resolve = gatedResolve(pctx.Connection, func(ctx context.Context) (string, error) {
-		return resolveBackingPod(ctx, clients.Clientset, namespace, selector)
-	})
-	loop.forward = gated(pctx.Connection, func(ctx context.Context, podName string, ready chan struct{}) error {
-		return f.forwardToPod(ctx, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
-	})
+	loop := workloadLoop(log, pctx.Connection, resourceKey, namespace,
+		func(ctx context.Context) (string, error) {
+			return resolveBackingPod(ctx, clients.Clientset, namespace, selector)
+		},
+		func(ctx context.Context, podName string, ready chan struct{}) error {
+			return f.forwardToPod(ctx, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
+		})
 	return loop.start(ctx, podName), nil
+}
+
+// workloadLoop is the reconnect loop of a workload forward: every search for the backing pod and every tunnel it opens first asks
+// whether the connection may still run as the identity of the kubeconfig file.
+func workloadLoop(
+	log logging.Logger,
+	connection *types.Connection,
+	resourceKey, namespace string,
+	resolve func(ctx context.Context) (string, error),
+	forward func(ctx context.Context, podName string, ready chan struct{}) error,
+) *reconnectLoop {
+	loop := newReconnectLoop(log, resourceKey, namespace)
+	loop.resolve = gatedResolve(connection, resolve)
+	loop.forward = gated(connection, forward)
+	return loop
 }
 
 // gated is forward, but each tunnel that the reconnect loop opens first asks whether the connection may still run as the
@@ -334,24 +335,13 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 		logging.String("pod", podName),
 	)
 
-	transport, upgrader, err := spdy.RoundTripperFor(clients.RestConfig)
-	if err != nil {
-		log.Errorw(ctx, "forwardToPod: failed to create SPDY round-tripper", diag.ClassifyError(err, false).LogFields()...)
-		return err
-	}
-
 	stopCh := make(chan struct{}, 1)
 	out, errOut := new(lineCountWriter), new(lineCountWriter)
 
-	dialer := spdy.NewDialer(
-		upgrader,
-		&http.Client{Transport: transport},
-		http.MethodPost,
+	fw, err := utils.NewPortForwarder(
+		ctx,
+		clients.RestConfig,
 		&url.URL{Scheme: "https", Path: path, Host: hostIP},
-	)
-
-	fw, err := portforward.NewOnAddresses(
-		dialer,
 		[]string{localListenAddress},
 		[]string{fmt.Sprintf("%d:%d", localPort, remotePort)},
 		stopCh,

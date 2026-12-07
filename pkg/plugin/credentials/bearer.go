@@ -15,6 +15,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
+
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
 const (
@@ -39,6 +41,10 @@ var (
 	// errInsecure is what a request gets that is not made over TLS: client-go does not read a kubeconfig's
 	// authentication for a server that is not secure either, and nothing was sent.
 	errInsecure = resourcev2.NewError("UNSUPPORTED", "The credential of this connection is only sent over TLS.")
+	// errUntied is what a request for an upgraded connection gets that does not run in the scope of the credential (Bearer.Scope): such a
+	// connection belongs to its executor and ends only with the context it was given, so it is not opened under a context that the drop of
+	// the credential does not end.
+	errUntied = resourcev2.NewError("UNAVAILABLE", "This stream is not tied to the credential its connection signs in with, so it was not opened.")
 )
 
 // token is the one revision of a credential that a holder serves. Its secret is the only copy of the token
@@ -410,11 +416,15 @@ func (t *roundTripper) WrappedRoundTripper() http.RoundTripper {
 // is reported to the bearer and a 2xx is counted for it, and the body of the response is registered, so that a drop of the
 // credential closes it (a watch or a log follow that was opened under the credential ends with it). An upgrade to a
 // stream (exec, attach, port-forward) goes through as it does without this wrapper, and is ended by the context of its
-// stream (Scope). A holder that has no token answers with an error, and nothing is sent. A transport error is no news of
+// stream (Scope): one whose context is not of that kind is refused, and nothing is sent. A holder that has no token answers with an
+// error, and nothing is sent. A transport error is no news of
 // the token, and a 403 is not a rejection of it: neither is reported.
 func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" {
 		return nil, refuse(req, errInsecure)
+	}
+	if tie.IsUpgrade(req) && !t.bearer.scoped(req.Context()) {
+		return nil, refuse(req, errUntied)
 	}
 	authorization, held, life := t.bearer.credential()
 	if held == nil {
@@ -442,6 +452,13 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	response.Body = body
 	return response, nil
+}
+
+// scoped reports whether ctx is a scope of this holder's credential (Bearer.Scope as Generation.Scope marks it): a context that another
+// holder's drop ends, or that no drop ends, is not.
+func (b *Bearer) scoped(ctx context.Context) bool {
+	s, ok := tie.From(ctx)
+	return ok && s.Holder == any(b)
 }
 
 // refuse closes the body of a request that is not sent, as a round tripper must, and returns err.

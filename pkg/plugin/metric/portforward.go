@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 	"sync"
 	"time"
 
@@ -16,8 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/portforward"
-	"k8s.io/client-go/transport/spdy"
 )
 
 const (
@@ -152,17 +149,6 @@ func (m *PortForwardManager) GetOrCreate(ctx context.Context, connectionID strin
 	}
 }
 
-// SPDY's Dialer has no context argument. Wrap its existing auth-aware transport
-// rather than replacing authentication/TLS or leaving the upgrade uncancellable.
-type metricTunnelTransport struct {
-	base http.RoundTripper
-	ctx  context.Context
-}
-
-func (t metricTunnelTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return t.base.RoundTrip(request.WithContext(t.ctx))
-}
-
 func (m *PortForwardManager) start(requestCtx context.Context, connectionID string, config *rest.Config, client *kubernetes.Clientset, session *pfSession) (url string, err error) {
 	startedAt := time.Now()
 	_, openSpan := diag.Tracer().Start(requestCtx, "kubernetes.metric.tunnel.open", trace.WithAttributes(
@@ -221,14 +207,9 @@ func (m *PortForwardManager) start(requestCtx context.Context, connectionID stri
 	if pod == "" {
 		return "", fmt.Errorf("no ready endpoints found for service %s/%s", session.namespace, session.service)
 	}
-	transport, upgrader, err := spdy.RoundTripperFor(config)
-	if err != nil {
-		return "", fmt.Errorf("failed to build metric tunnel transport: %w", err)
-	}
 	endpoint := client.CoreV1().RESTClient().Post().Namespace(namespace).Resource("pods").Name(pod).SubResource("portforward").URL()
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: metricTunnelTransport{base: transport, ctx: session.ctx}}, http.MethodPost, endpoint)
 	ready := make(chan struct{})
-	forwarder, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", session.port)}, session.stopCh, ready, io.Discard, io.Discard)
+	forwarder, err := utils.NewPortForwarder(session.ctx, config, endpoint, []string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", session.port)}, session.stopCh, ready, io.Discard, io.Discard)
 	if err != nil {
 		return "", fmt.Errorf("failed to create metric tunnel: %w", err)
 	}
