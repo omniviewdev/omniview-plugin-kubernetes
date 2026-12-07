@@ -238,6 +238,16 @@ describe('kindFilterListSource: evidence failures', () => {
     expect(kindFilterListSource({ ...retained, state: { kind: 'unreachable' }, filtering: none }, 'Pods').state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
   });
 
+  it('gives an empty stale reply as a ready list with no rows, for the page to keep as its empty state, and a failed read with no rows as the failure: an empty reply never hides one', () => {
+    const empty = { ...retained, rows: [] as unknown as PodsView['rows'], complete: true, refreshing: true };
+    expect(kindFilterListSource({ ...empty, state: { kind: 'empty' }, filtering: stale }, 'Pods')).toMatchObject({ state: { kind: 'ready' }, rows: [], complete: false, refreshing: false });
+    // A view with no rows has its failure as its state (`readKindState`), so `stateOf` never meets an empty set that failed.
+    const retry = vi.fn(async () => undefined);
+    const failed = kindFilterListSource({ ...empty, state: { kind: 'unreachable' }, filtering: stale, retry }, 'Pods');
+    expect(failed.rows).toEqual([]);
+    expect(failed.state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+  });
+
   it('keeps withholding the rows of a refusal and of a connection that is gone', () => {
     for (const access of ['denied', 'unavailable'] as const) {
       const refused = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, filtering: { ...stale, access } }, 'Pods');
