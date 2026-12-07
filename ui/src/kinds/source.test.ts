@@ -217,8 +217,6 @@ describe('kindFilterListSource: evidence failures', () => {
     const reopening = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, filtering: stale, reopening: true }, 'Pods');
     expect(reopening.state).toEqual({ kind: 'loading' });
     expect(reopening).toMatchObject({ rows: [], complete: false, refreshing: false });
-    // Its key is the provisional one, so a host that kept the rows of the earlier read may show them while this one is read.
-    expect(reopening.filtering).toMatchObject({ contextKey: 'pending', received: 'none' });
     // A read that failed while it was reopening is still a failure.
     const failed = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, failure: { kind: 'unreachable' }, filtering: stale, reopening: true }, 'Pods');
     expect(failed.state.kind).toBe('failed');

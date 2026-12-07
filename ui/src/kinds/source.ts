@@ -117,10 +117,9 @@ function unreadyFilterState<TRow extends KindRow>(view: KindReadView<TRow>, plur
 
 /** Filter lists may use only the current authorized publication, not whatever rows the query cache retains. */
 export function kindFilterListSource<TRow extends KindRow>(view: KindReadView<TRow>, plural: string): ListFilterSource<TRow> {
-  const readable = view.filtering.access === 'readable' && view.filtering.received !== 'none';
+  const { filtering } = view;
+  const readable = filtering.access === 'readable' && filtering.received !== 'none';
   const state = readable ? READY : unreadyFilterState(view, plural);
-  // A view that is being opened again has no authority of its own yet: its key says so (`pending`, the provisional key), as the first read of a list does, and not the key of the read it replaces, which every reopening changes.
-  const filtering = view.reopening === true && state.kind === 'loading' ? { ...view.filtering, contextKey: 'pending', received: 'none' as const } : view.filtering;
   return {
     state,
     filtering,
