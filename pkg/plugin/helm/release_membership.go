@@ -157,7 +157,7 @@ func templateChart(document []byte, root string) string {
 		}
 	}
 	chartPath, template, ok := strings.Cut(source, "/templates/")
-	if !ok || template == "" || !(chartPath == root || strings.HasPrefix(chartPath, root+"/charts/")) {
+	if !ok || template == "" || (chartPath != root && !strings.HasPrefix(chartPath, root+"/charts/")) {
 		return ""
 	}
 	return chartPath

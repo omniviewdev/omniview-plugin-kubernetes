@@ -196,10 +196,10 @@ func (h *HelmAncillary) releasePage(ctx context.Context, c *clients.ClientSet, r
 	for i, item := range metadata.Items {
 		name := item.Labels["name"]
 		if name == "" {
-			return resource.SourcePage{}, 0, fmt.Errorf("Helm storage entry lacks release name")
+			return resource.SourcePage{}, 0, errors.New("native Helm storage entry lacks release name")
 		}
 		if item.Namespace == "" {
-			return resource.SourcePage{}, 0, fmt.Errorf("Helm storage entry lacks namespace")
+			return resource.SourcePage{}, 0, errors.New("native Helm storage entry lacks namespace")
 		}
 		version, err := strconv.Atoi(item.Labels["version"])
 		if err != nil || version < 1 {

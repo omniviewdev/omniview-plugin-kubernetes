@@ -374,10 +374,10 @@ func factsOf(t *testing.T, pattern string) []string {
 			names = append(names, f.Name)
 		}
 	}
-	switch {
-	case pattern == releaseType:
+	switch pattern {
+	case releaseType:
 		add(facts.ReleaseFields())
-	case pattern == anyType:
+	case anyType:
 		for _, kind := range uiKinds(t) {
 			add(facts.Fields(splitType(t, kind)))
 		}
