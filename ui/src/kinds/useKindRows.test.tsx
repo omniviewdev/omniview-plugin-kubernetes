@@ -506,6 +506,8 @@ describe('filter-list source evidence', () => {
     await waitFor(() => expect(result.current.filtering).toMatchObject({ received: 'snapshot', access: 'stale' }));
     expect(result.current.rows).toEqual([]);
     expect(result.current.complete).toBe(false);
+    // The earlier read is held back while the source has not said it follows: that is a view being opened again, which the page words as loading.
+    expect(result.current.state).toEqual({ kind: 'loading' });
 
     answer({ ...collection, source: { state: 'following' } });
     rerender();
@@ -575,6 +577,8 @@ describe('filter-list source evidence', () => {
     rerender();
     expect(result.current.filtering).toMatchObject({ access: 'stale', enumeration: 'unknown' });
     expect(result.current.rows).toEqual([]);
+    // Mixed authority is a problem, not a reopening: it stays a failure.
+    expect(result.current.state.kind).toBe('failed');
 
     answer({ collection: [first], viewGeneration: 'G0', enumeration: 'exhausted', targetAdmission: 'replacement', targetAuthority: 'local:b' });
     rerender();

@@ -70,6 +70,8 @@ export type KindView<TRow extends KindRow> = {
 
 export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering'> & {
   readonly identityFailure?: 'unavailable' | 'retry' | undefined;
+  /** The rows of an earlier read are held back while the view is opened again (a list that was left and is back): the page is loading, and what it does not show is not stale. */
+  readonly reopening?: boolean | undefined;
 };
 
 export type UseKindRowsOptions = {
@@ -287,6 +289,10 @@ export function useKindRows<TRow extends KindRow>(
   const { id, direction } = sort;
   const rows = useMemo(() => canProject ? sortRows(kind.fields, kept, { id, direction }) : NO_ROWS, [canProject, kind, kept, id, direction]);
   const { state, failure } = readKindState({ ...reads, rows: rows.length, complete });
+  // The rows of an earlier read are held back, and nothing has failed: the view is being opened again (the list was left and is back). Either the source says it is replaying, or it has not yet said it follows
+  // (no status, or one that is not failed or closed) while the evidence of the earlier read is the only thing there is.
+  const reopening = filterList && failure === undefined && problem === undefined
+    && (lostContinuity || (access === 'readable' && filtering.access === 'stale' && source?.state !== 'failed' && source?.state !== 'closed'));
   const fallBack = connected && widened && !narrowed && (denied || state.kind === 'denied' || failure?.kind === 'denied');
   // The evidence hook publishes the refusal in layout. Only switch reads after that commit still owns the attempt.
   useLayoutEffect(() => {
@@ -379,6 +385,7 @@ export function useKindRows<TRow extends KindRow>(
   return {
     filtering,
     identityFailure,
+    reopening,
     state,
     failure,
     rows,
