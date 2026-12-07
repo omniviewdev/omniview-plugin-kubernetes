@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v1';
+import { valueToJSON, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 
 import type { ObjectMeta } from '../object';
 
@@ -47,5 +47,22 @@ export function secretObject(host: HostRecord): SecretObject {
     type: textOf(member(body, 'type')),
     // The names of the keys are counted, and the values behind them are not touched.
     keys: data === undefined ? 0 : data.kind === 'map' ? Object.keys(data.value).length : undefined,
+  };
+}
+
+/** What the page of a Secret reads beyond the list: the metadata (labels and annotations) and whether the object is immutable. Both are taken member by member, and `data` is never touched. */
+export type SecretDetail = {
+  /** The `metadata` as plain JSON, for the shared rules of the labels and annotations. */
+  readonly metadata: unknown;
+  readonly immutable: boolean | undefined;
+};
+
+export function secretDetail(host: HostRecord): SecretDetail {
+  const { body } = host.record;
+  const metadata = member(body, 'metadata');
+  const immutable = member(body, 'immutable');
+  return {
+    metadata: metadata === undefined ? undefined : valueToJSON(metadata),
+    immutable: immutable?.kind === 'bool' ? immutable.value : undefined,
   };
 }

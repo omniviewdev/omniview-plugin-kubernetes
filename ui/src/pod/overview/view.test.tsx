@@ -362,14 +362,14 @@ describe('the cells of the volumes and conditions tables', () => {
     expect(type.querySelector('svg')).toHaveAttribute('data-ov-glyph', 'hard-drive-download');
   });
 
-  it('draws what a source names as chips, and a link only where the plugin has a page for the kind: a ConfigMap is one, a Secret is not yet', () => {
+  it('draws what a source names as chips, and a link only where the plugin has a page for the kind: a ConfigMap is one, and so is a Secret', () => {
     const view = viewOf(rich);
     const config = draw(volumeCells(view, 0).source);
     expect(config.querySelectorAll('[data-ov-part="resource-chip"]')).toHaveLength(1);
     expect(config.querySelector('a')).toHaveTextContent('rich-config');
     const secret = draw(volumeCells(view, 4).source);
     expect(secret).toHaveTextContent('rich-secret');
-    expect(secret.querySelector('a')).toBeNull();
+    expect(secret.querySelector('a')).toHaveTextContent('rich-secret');
   });
 
   it('draws a medium and a limit as muted text and not as chips: a chip is for a thing', () => {

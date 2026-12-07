@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import type { DetailSection } from '../contract/v1';
 import { detailTarget } from '../kinds';
@@ -100,5 +102,41 @@ describe('the template of a workload', () => {
     const record = hostRecord(body('StatefulSet', { replicas: 1, selector: {}, template: { spec: pods }, volumeClaimTemplates: claims }), 'statefulset:orders', 'k8s:apps/statefulsets');
     const rows = statefulSetOverview(record).template?.volumes.rows;
     expect(rows?.map((row) => [row.volume, row.mark.word, row.mount?.path])).toEqual([['scratch', 'EmptyDir', undefined], ['data', 'PVC template', '/var/lib/db']]);
+  });
+});
+
+describe('the references of the Volumes section', () => {
+  const references = {
+    serviceAccountName: 'deployer',
+    containers: [{ name: 'app', image: 'app:1', volumeMounts: [{ name: 'creds', mountPath: '/creds' }, { name: 'data', mountPath: '/data' }, { name: 'scratch', mountPath: '/scratch' }, { name: 'token', mountPath: '/token' }] }],
+    volumes: [
+      { name: 'creds', secret: { secretName: 'credentials' } },
+      { name: 'data', persistentVolumeClaim: { claimName: 'orders-data' } },
+      { name: 'scratch', ephemeral: { volumeClaimTemplate: { spec: { storageClassName: 'fast', resources: { requests: { storage: '1Gi' } } } } } },
+      { name: 'token', projected: { sources: [{ serviceAccountToken: { path: 'token' } }] } },
+    ],
+  };
+  const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: () => undefined };
+
+  afterEach(cleanup);
+
+  it('are links to the pages of a Secret, a PersistentVolumeClaim, a StorageClass and a ServiceAccount, with the identity the page names the object by', () => {
+    const volumes = podSpecSections(podSpecModel(podSpecOf(references), 'checkout'), { resolve: detailTarget, status: false }).find((section) => section.id === 'volumes');
+    if (volumes?.kind !== 'table') throw new Error('the template has a Volumes table');
+    const source = volumes.columns.find((column) => column.id === 'source');
+    if (source === undefined) throw new Error('the Volumes table has a Source column');
+    render(
+      <LinkProvider handler={handler}>
+        {volumes.rows.map((row) => (
+          <div key={row.key}>{source.cell(row)}</div>
+        ))}
+      </LinkProvider>,
+    );
+    expect(screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Secret credentials', '#/secret?namespace=checkout&name=credentials'],
+      ['PersistentVolumeClaim orders-data', '#/persistentvolumeclaim?namespace=checkout&name=orders-data'],
+      ['StorageClass fast', '#/storageclass?name=fast'],
+      ['Service account Token', '#/serviceaccount?namespace=checkout&name=deployer'],
+    ]);
   });
 });
