@@ -248,10 +248,10 @@ export function useKindRows<TRow extends KindRow>(
   const priorBinding = witness?.generation === generation && witness?.targetId === targetId
     && witness?.admissionBinding === admissionBinding ? witness?.binding : undefined;
   const publicationBinding = address && snapshot !== undefined ? recoveredBinding ?? admissionBinding : undefined;
-  if (address === false || (snapshot === undefined && otherAuthority)
-    || (priorBinding !== undefined && publicationBinding !== undefined && publicationBinding !== priorBinding)) {
-    if (access === 'readable') access = 'stale';
-  }
+  // Rows received under another authority or target than the one admitted are stale for good in their generation and are never kept on screen. The page keeps no other stale row (below).
+  const misplaced = address === false || (snapshot === undefined && otherAuthority === true)
+    || (priorBinding !== undefined && publicationBinding !== undefined && publicationBinding !== priorBinding);
+  if (misplaced && access === 'readable') access = 'stale';
   const witnessed = access === 'readable' && healthySource && generation !== undefined
     && snapshot?.view?.readableGeneration === generation && publicationBinding !== undefined;
   if (witnessed && priorBinding === undefined && admissionBinding !== undefined && targetId !== undefined) {
@@ -271,6 +271,7 @@ export function useKindRows<TRow extends KindRow>(
     supersededBinding: witnessed && recovered ? admissionBinding : undefined,
     targetId,
     access,
+    misplaced,
     connection: connectionLost ? 'lost' : connected ? 'ready' : undefined,
     revoked,
     healthySource,
@@ -278,7 +279,8 @@ export function useKindRows<TRow extends KindRow>(
     page,
   });
 
-  const canProject = !filterList || (filtering.access === 'readable' && filtering.received !== 'none');
+  // The rows of a stale reply are the last ones received: a page keeps them on screen and acts on none of them. A refused reply, and rows that cannot be placed in the admitted context, have none.
+  const canProject = !filterList || (filtering.received !== 'none' && (filtering.access === 'readable' || filtering.access === 'stale'));
   const records = canProject ? (snapshot ?? page)?.records : undefined;
   const complete = canProject && snapshot !== undefined;
   const unordered = records === undefined ? NO_ROWS : kind.model.rows(records);
@@ -335,7 +337,8 @@ export function useKindRows<TRow extends KindRow>(
   const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
   const acquired = target.data;
   const capabilities = served?.capabilities;
-  const current = state.kind === 'loaded' && failure === undefined && (complete
+  // Only a readable list may be acted on (deleted from): a stale one is on screen to be read.
+  const current = state.kind === 'loaded' && failure === undefined && (!filterList || filtering.access === 'readable') && (complete
     ? !refreshing && collection.resources.isSuccess && collection.isSynced && collection.isAcquiredRequestCurrent
     : !firstSet.resources.isFetching && firstSet.resources.isSuccess && firstSet.isAcquiredRequestCurrent);
   const needsWitness = complete && collection.isLive;

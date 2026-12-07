@@ -499,11 +499,13 @@ describe('filter-list source evidence', () => {
     }
   });
 
-  it('does not use an attached receipt until the current collection source is also healthy', async () => {
+  it('does not use an attached receipt until the current collection source is also healthy, and keeps what it vouched for while it is not', async () => {
     const collection = { collection: [pod('cached')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
     answer({ ...collection, source: null });
     const { result, rerender } = read(podDefinition, 'unattached-source');
-    await waitFor(() => expect(result.current.filtering).toMatchObject({ received: 'snapshot', access: 'stale' }));
+    // Nothing has vouched for these rows yet: they are stale and are not kept on screen.
+    await waitFor(() => expect(result.current.filtering.contextKey).not.toBe('pending'));
+    expect(result.current.filtering).toMatchObject({ received: 'none', access: 'stale' });
     expect(result.current.rows).toEqual([]);
     expect(result.current.complete).toBe(false);
 
@@ -511,6 +513,19 @@ describe('filter-list source evidence', () => {
     rerender();
     expect(names(result.current.rows)).toEqual(['cached']);
     expect(result.current.filtering.access).toBe('readable');
+    const readable = result.current.filtering;
+
+    // A page opened again meets the same rows before its source is attached: they were vouched for, so they stay, stale, and nothing may be done to them.
+    answer({ ...collection, source: null });
+    rerender();
+    expect(result.current.filtering).toEqual({ ...readable, access: 'stale', enumeration: 'unknown' });
+    expect(names(result.current.rows)).toEqual(['cached']);
+    // Stale rows are never complete, and a source that failed nothing is ready beside them.
+    expect(result.current).toMatchObject({ complete: false, refreshing: false, state: { kind: 'ready' } });
+
+    answer({ ...collection, source: { state: 'following' } });
+    rerender();
+    expect(result.current.filtering).toEqual(readable);
   });
 
   it('restores the same authority context after re-admission, not after a native generation change', async () => {
@@ -629,7 +644,7 @@ describe('filter-list source evidence', () => {
     expect(restored.result.current.filtering.contextKey).toBe(context);
   });
 
-  it('keeps ordinary refresh readable, but never reads retained replay after an outage', async () => {
+  it('keeps ordinary refresh readable, and keeps the rows on screen, stale, through an outage and the replay that follows it', async () => {
     const collection = [pod('visible')];
     answer({ collection, viewGeneration: 'snapshot-1', enumeration: 'exhausted' });
     const { result, rerender } = read(podDefinition, 'source-replay');
@@ -646,20 +661,24 @@ describe('filter-list source evidence', () => {
       collectionError: { code: 'UNAVAILABLE', title: '', message: 'The cluster stopped responding.' } });
     rerender();
     expect(result.current.filtering).toEqual({ contextKey: initial.filtering.contextKey, access: 'stale', received: 'snapshot', enumeration: 'unknown' });
-    expect(result.current.complete).toBe(false);
+    expect(result.current.rows).toBe(initial.rows);
+    // The failure is kept beside the rows, with a Retry; it does not replace them.
+    expect(result.current).toMatchObject({ complete: false, state: { kind: 'failed' } });
 
+    // The rows are an interruption's: they are kept on screen while the feed opens again and replays under generations that nothing vouches for, never as a readable reply.
     const replay = { collection, viewGeneration: 'retained-replay', enumeration: 'exhausted' } as const;
     for (const state of ['opening', 'snapshotting', 'following']) {
       answer({ ...replay, source: { state } });
       rerender();
-      expect(result.current.filtering.access).toBe('stale');
-      expect(result.current.rows).toEqual([]);
+      expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', enumeration: 'unknown', contextKey: initial.filtering.contextKey });
+      expect(names(result.current.rows)).toEqual(['visible']);
+      expect(result.current.complete).toBe(false);
     }
 
     answer({ collection, viewGeneration: 'snapshot-1', enumeration: 'exhausted', source: { state: 'following' } });
     rerender();
     expect(result.current.filtering.access).toBe('stale');
-    expect(result.current.rows).toEqual([]);
+    expect(names(result.current.rows)).toEqual(['visible']);
 
     answer({ collection: [pod('current')], viewGeneration: 'snapshot-2', enumeration: 'exhausted', source: { state: 'following' } });
     rerender();
@@ -800,7 +819,7 @@ describe('filter-list source evidence', () => {
     expect(result.current.filtering.contextKey).not.toBe(original);
   });
 
-  it('withholds retained finite rows and their count from filters until the failed first set is read again', async () => {
+  it('keeps the retained finite rows beside the failure, never counted, until the failed first set is read again', async () => {
     const page = [pod('retained')];
     const preview = { page, nextCursor: 'next', pageCount: { kind: 'estimate', value: '40' } };
     const open = () => renderHook(() => useKindRows(podDefinition, { pluginID: 'finite-timeout', connectionID: 'kind-a', filterList: true }));
@@ -815,8 +834,9 @@ describe('filter-list source evidence', () => {
     filtered.rerender();
     plain.rerender({});
     const stale = kindFilterListSource(filtered.result.current, 'Pods');
-    expect(stale.filtering).toMatchObject({ access: 'stale', enumeration: 'unknown' });
-    expect(stale.rows).toEqual([]);
+    expect(stale.filtering).toMatchObject({ access: 'stale', received: 'page', enumeration: 'unknown' });
+    expect(names(stale.rows)).toEqual(['retained']);
+    expect(stale.complete).toBe(false);
     expect(filtered.result.current.firstCount).toBeUndefined();
     expect(plain.result.current.rows).toBe(lastKnown);
     expect(plain.result.current.failure?.kind).toBe('unreachable');

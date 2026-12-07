@@ -19,6 +19,8 @@ type AuthorityLedger = {
   readonly connections: Map<string, ConnectionFence>;
   readonly reads: Map<string, ReadFence>;
   attempts?: Map<string, number>;
+  /** The epoch at which a context (binding, scope and target) last held a readable reply: what a stale reply may keep on screen. */
+  certified?: Map<string, number>;
   fenceCount?: number;
   pending: number;
   unverifiable: boolean;
@@ -31,6 +33,7 @@ const LEDGER = Symbol.for('omniview.kubernetes.filter-authority.v1');
 const owner = globalThis as typeof globalThis & { [LEDGER]?: AuthorityLedger };
 const ledger: AuthorityLedger = owner[LEDGER] ??= { observers: new Set(), connections: new Map(), reads: new Map(), pending: 0, unverifiable: false };
 const attempts = ledger.attempts ??= new Map<string, number>();
+const certified = ledger.certified ??= new Map<string, number>();
 const subscribeIdle = () => () => {};
 
 function subscribe(observer: () => void): () => void {
@@ -159,6 +162,8 @@ type EvidenceInput = {
   readonly targetId: string | undefined;
   readonly supersededBinding?: string | undefined;
   readonly access: FilterEvidence['access'];
+  /** The rows were received under another authority or target than the one admitted. They are stale (never fresh again in their generation) but are never kept on screen: no receipt names them. */
+  readonly misplaced: boolean;
   readonly connection: ConnectionObservation | undefined;
   readonly revoked: boolean;
   readonly healthySource: boolean;
@@ -169,7 +174,7 @@ type EvidenceInput = {
 type Receipt = Pick<EvidenceInput, 'route' | 'kindType' | 'attempt' | 'binding' | 'targetId'> & { readonly generation: string | undefined };
 
 export function useKindFilterEvidence({
-  attempt, route, kindType, binding, targetId, supersededBinding, access: observed, connection, revoked, healthySource, snapshot, page,
+  attempt, route, kindType, binding, targetId, supersededBinding, access: observed, misplaced, connection, revoked, healthySource, snapshot, page,
 }: EvidenceInput) {
   const [previous, setReceipt] = useState<Receipt>();
   const before = previous?.route === route && previous?.kindType === kindType && previous?.attempt === attempt ? previous : undefined;
@@ -190,6 +195,13 @@ export function useKindFilterEvidence({
   const connectionFence = useSyncExternalStore(observe, () => route === undefined ? undefined : ledger.connections.get(route));
   const attemptRevision = useSyncExternalStore(observe, () => scopeKey === undefined ? 0 : attempts.get(scopeKey) ?? 0);
   const authority = useSyncExternalStore(observe, () => ledger.unverifiable ? 'unverifiable' : ledger.pending > 0 ? 'pending' : 'verified');
+  const readRevision = (read?.revision ?? 0) + attemptRevision;
+  const connectionRevision = connectionFence?.revision ?? 0;
+  // Every refusal and every lost connection moves the epoch on. A context that held a readable reply in the current epoch has not been withdrawn since.
+  const epoch = readRevision + connectionRevision;
+  const certifiedKey = useMemo(() => typeof bindingHash === 'string' && typeof scopeHash === 'string' && targetId !== undefined
+    ? JSON.stringify([bindingHash, scopeHash, targetId]) : undefined, [bindingHash, scopeHash, targetId]);
+  const certifiedEpoch = useSyncExternalStore(observe, () => certifiedKey === undefined ? undefined : certified.get(certifiedKey));
 
   useLayoutEffect(() => {
     if (route !== undefined && observeConnection(route, connection)) publishAuthority();
@@ -240,13 +252,19 @@ export function useKindFilterEvidence({
   const access = observed === 'denied' ? observed : unavailable ? 'unavailable' : observed !== 'readable' ? observed
     : (snapshot !== undefined || page !== undefined) && !fresh ? 'stale' : 'readable';
   const bound = typeof bindingHash === 'string' && typeof scopeHash === 'string' && authority === 'verified';
-  const showReceipt = bound && !deniedReceipt && ((access === 'readable' && fresh) || access === 'stale');
+  useLayoutEffect(() => {
+    // A reply this context held readable is what a stale one may keep on screen, until a refusal or a lost connection moves the epoch on. A stale reply of a context that never held one, or rows
+    // received under another authority, are never kept: they were never vouched for.
+    if (certifiedKey !== undefined && bound && access === 'readable' && fresh && certifiedEpoch !== epoch && (certifiedEpoch !== undefined || certified.size < MAX_FENCES)) {
+      certified.set(certifiedKey, epoch);
+    }
+  }, [certifiedKey, bound, access, fresh, certifiedEpoch, epoch]);
+  const kept = access === 'stale' && certifiedEpoch === epoch;
+  const showReceipt = bound && !deniedReceipt && !misplaced && ((access === 'readable' && fresh) || kept);
   const received = !showReceipt ? 'none' : snapshot !== undefined ? 'snapshot' : page !== undefined ? 'page' : 'none';
   const enumeration = access !== 'readable' ? 'unknown'
     : received === 'snapshot' ? snapshot?.view?.coverage?.enumeration ?? 'unknown'
       : received === 'page' && page?.sourcePage.nextCursor ? 'partial' : 'unknown';
-  const readRevision = (read?.revision ?? 0) + attemptRevision;
-  const connectionRevision = connectionFence?.revision ?? 0;
   return useMemo(() => ({
     filtering: {
       contextKey: bound ? `sha256-v1:${bindingHash}:${scopeHash}:${connectionRevision}:${readRevision}` : 'pending',
