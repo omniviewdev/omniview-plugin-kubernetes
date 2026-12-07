@@ -47,6 +47,14 @@ func nativeServerTLSRoot(ctx context.Context, client *clients.ClientSet) (*resou
 // kubernetes.default.svc, which no public CA issues and no access proxy mints, and
 // the root is not trusted by the operating system. Otherwise it is a weak hint.
 // With verification disabled there is no verified chain and no fingerprint.
+//
+// The request is repeated, as the other reads of the start are (retryNativeRequest),
+// while it fails with a transient error, and one that stays transient (a closed or
+// reset connection, a timeout) is UNAVAILABLE, never a missing fingerprint: these
+// facts are read once, when the connection starts, and a connection that lost its
+// root here would not read it again. What repeating cannot cure has no TLS state to
+// read: a request that cannot be sent, or an answer whose chain does not verify. A
+// response carries the chain whatever its status. A canceled ctx is its own error.
 func nativeTLSRootFingerprint(ctx context.Context, httpClient *http.Client, config *rest.Config, trustedBySystem func([]*x509.Certificate) bool) (*resourcev2.EnvironmentIdentity, error) {
 	if httpClient == nil || config == nil || config.Host == "" || config.Insecure {
 		return nil, nil
@@ -55,13 +63,25 @@ func nativeTLSRootFingerprint(ctx context.Context, httpClient *http.Client, conf
 	if err != nil {
 		return nil, nil //nolint:nilerr // An unusable host has no TLS state to read.
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.JoinPath("version").String(), nil)
+	address := endpoint.JoinPath("version").String()
+	var response *http.Response
+	err = retryNativeRequest(ctx, func() error {
+		request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+		if requestErr != nil {
+			return requestErr
+		}
+		var sendErr error
+		response, sendErr = httpClient.Do(request)
+		return sendErr
+	})
 	if err != nil {
-		return nil, nil //nolint:nilerr // An unusable request has no TLS state to read.
-	}
-	response, err := httpClient.Do(request)
-	if err != nil {
-		return nil, ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if nativeTransientReason(err) != "" {
+			return nil, nativeUnavailableError("Native Kubernetes server certificate could not be read; try again", err)
+		}
+		return nil, nil //nolint:nilerr // A request that cannot be sent, or whose chain does not verify, has no TLS state to read.
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
