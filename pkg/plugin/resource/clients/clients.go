@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,18 @@ const DefaultResyncPeriod = 30 * time.Minute
 // until the callback returns. Retirement cancels the callback context.
 type Borrower func(context.Context, resourcev2.AccessRoute, func(context.Context, *ClientSet) error) error
 
+// CredentialHold is what a ClientSet keeps of the credential broker: the generation's hold on its credential, which
+// ends with the generation.
+type CredentialHold interface {
+	io.Closer
+	// Bound reports whether the generation authenticates with a credential that the host leases to it, instead of
+	// the identity of its kubeconfig.
+	Bound() bool
+	// Scope returns the context of a long-lived stream that the generation's clients open: it ends with ctx, and when the
+	// credential the generation authenticates with is dropped. The caller calls the function it returns when the stream is over.
+	Scope(ctx context.Context) (context.Context, context.CancelFunc)
+}
+
 // ClientSet owns native sources only while consumers hold leases.
 type ClientSet struct {
 	Clientset       *kubernetes.Clientset
@@ -39,6 +52,8 @@ type ClientSet struct {
 	// StreamingClientset borrows the same generation without finite resource budgets.
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
+	// Credential is the generation's hold on the credential broker. It is nil while the broker is off. DestroyClient closes it.
+	Credential CredentialHold
 
 	informersMu     sync.Mutex
 	informers       map[informerKey]*informerSource
@@ -46,6 +61,18 @@ type ClientSet struct {
 	informerStop    chan struct{}
 	// counts are the count reads of this connection (CountReads); a shutdown drops them with the sources, so that nothing the old clients were answered outlives them.
 	counts *CountReads
+}
+
+// StreamContext returns the context of a stream that opens an upgraded connection (an exec, attach or shell session) with this
+// generation's clients. An upgraded connection belongs to its executor and ends only with the context it was given, so a stream
+// that was opened under a credential that the host leases ends when that credential is dropped (CredentialHold.Scope). The
+// caller calls the function it returns when the stream is over. For a generation that holds no credential it is
+// context.WithCancel.
+func (c *ClientSet) StreamContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if c == nil || c.Credential == nil {
+		return context.WithCancel(ctx)
+	}
+	return c.Credential.Scope(ctx)
 }
 
 type informerKey struct {

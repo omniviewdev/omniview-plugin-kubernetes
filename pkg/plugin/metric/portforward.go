@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -38,6 +39,8 @@ type pfSession struct {
 	ready, done        chan struct{}
 	readyClosed        bool
 	err                error
+	// epoch is the generation of the connection that the tunnel was opened under (utils.AdmitFileIdentity).
+	epoch uint64
 }
 
 func (s *pfSession) stop() {
@@ -86,13 +89,20 @@ func (m *PortForwardManager) GetOrCreate(ctx context.Context, connectionID strin
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		// The tunnel is a use of clients that were built from the kubeconfig file, so it asks at every use, and what was opened
+		// under another generation, or after the right to the file's identity ended, does not stay.
+		epoch, err := utils.AdmitFileIdentity(connectionID)
+		if err != nil {
+			m.Close(connectionID)
+			return "", err
+		}
 		m.mu.Lock()
 		if m.stopped {
 			m.mu.Unlock()
 			return "", resourcev2.NewError("UNAVAILABLE", "Metric tunnel manager is closed")
 		}
 		if existing := m.sessions[connectionID]; existing != nil {
-			if existing.namespace != namespace || existing.service != service || existing.port != port {
+			if existing.namespace != namespace || existing.service != service || existing.port != port || existing.epoch != epoch {
 				delete(m.sessions, connectionID)
 				m.mu.Unlock()
 				promLog().Debugw(ctx, "metric tunnel target changed; replacing", "connection", connectionID)
@@ -121,10 +131,21 @@ func (m *PortForwardManager) GetOrCreate(ctx context.Context, connectionID strin
 			m.mu.Unlock()
 			return url, nil
 		}
-		// Startup follows the request cancellation. Once ready, the canonical
-		// connection lifecycle and idle reaper own this shared native tunnel.
-		sourceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		session := &pfSession{namespace: namespace, service: service, port: port, lastAccess: m.nowFunc(), ctx: sourceCtx, cancel: cancel, stopCh: make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{})}
+		// Startup follows the request cancellation. Once ready, the canonical connection lifecycle and idle reaper own this shared native
+		// tunnel, and it ends with the identity it was opened as: when the connection stops signing in as the kubeconfig's identity the
+		// tunnel is closed, whoever else is holding it.
+		scope, endScope, scopeErr := utils.FileIdentitySession(context.WithoutCancel(ctx), connectionID)
+		if scopeErr != nil {
+			m.mu.Unlock()
+			return "", scopeErr
+		}
+		sourceCtx, cancelSource := context.WithCancel(scope)
+		cancel := func() {
+			cancelSource()
+			endScope()
+		}
+		session := &pfSession{namespace: namespace, service: service, port: port, epoch: epoch, lastAccess: m.nowFunc(), ctx: sourceCtx, cancel: cancel, stopCh: make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{})}
+		context.AfterFunc(sourceCtx, session.stop)
 		m.sessions[connectionID] = session
 		m.mu.Unlock()
 		return m.start(ctx, connectionID, config, client, session)

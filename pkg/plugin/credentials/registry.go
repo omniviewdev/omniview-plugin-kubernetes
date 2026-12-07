@@ -1,0 +1,310 @@
+package credentials
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+
+	logging "github.com/omniviewdev/plugin-sdk/log"
+	"github.com/omniviewdev/plugin-sdk/pkg/credential"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+)
+
+var (
+	errBound = resourcev2.NewError("UNSUPPORTED", "This connection signs in with a stored credential, which this operation does not support yet.")
+	// errNotStarted is what an operation that would run as the kubeconfig's identity gets while the registry does not hold the
+	// connection as started in its current generation: it is not started, it is being stopped, it is between two
+	// generations, or the start that is running was replaced by a newer one. Whether it is bound is not known then.
+	errNotStarted = resourcev2.NewError("UNSUPPORTED", "This operation needs the connection to be started first, so that how it signs in is known.")
+	// errSuperseded is what a start of a connection gets when a newer start of it has begun since: the SDK abandons a start
+	// that does not end in time, and destroys the client that such a start returns late.
+	errSuperseded = resourcev2.NewError("UNAVAILABLE", "This start of the connection was replaced by a newer one.")
+	// errIdentityEnded is why a session that was opened with the identity of the kubeconfig ended: the connection signs in another way now.
+	errIdentityEnded = resourcev2.NewError("UNAVAILABLE", "This session was opened with the identity of the connection's kubeconfig, and the connection now signs in with a stored credential, so it ended.")
+)
+
+// Registry is what the process knows of the credential broker: whether it is on, and how each connection that is started
+// in the process signs in. The provider fills it as it starts and stops client generations, and the operations that build
+// a client of their own from the kubeconfig ask it (AdmitFileIdentity).
+//
+// The rule, stated once. With the broker on, an operation may run as the identity of the kubeconfig file only for a
+// connection that the registry holds as started, bound to no credential, and in its current generation, at the moment it
+// asks; and an operation that keeps what it built from the file (a cache of clients, a tunnel, a loop that reconnects) asks
+// again every time it uses it. It decides at use, not when it builds. A connection that the registry does not hold that way
+// is refused, whatever the reason: the identity of the file is never the default. The generations of one connection are
+// numbered as they are opened, and the numbers only grow: a generation that is older than one that has been opened since can
+// neither enter the registry nor take the entry of another out of it, so the order in which starts finish and generations
+// are destroyed does not matter. What an operation builds from the file carries the number of the generation it was admitted
+// under (its epoch), and is not used under another. With the broker off nothing is asked and every operation may, as it
+// always could.
+//
+// A session that runs as the file's identity and goes on after the operation that opened it (a terminal, a port forward, a
+// tunnel) belongs to the connection's identity and not to a generation (FileIdentitySession). When the identity changes, which
+// is when a start of the connection finds that a credential is bound to it, every such session ends, before the start goes on.
+// A restart that signs in as the file again is no change of identity, and the session goes on, as it did before the broker. A
+// rotation of a credential's material is no change either, and it is no restart.
+type Registry struct {
+	enabled bool
+
+	mu sync.RWMutex
+	// last is the number of the generation that was opened last, of any connection.
+	last uint64
+	// newest is, for each connection, the number of the generation that was opened last.
+	newest map[string]uint64
+	// started is, for each connection, the generation that has committed and has not closed.
+	started map[string]*Generation
+	// eras is, for each connection that signs in as the kubeconfig's identity, the sessions that were opened as that identity.
+	eras map[string]*streams
+}
+
+// NewRegistry returns the registry of a process whose broker is on or off (see EnvEnabled).
+func NewRegistry(enabled bool) *Registry {
+	return &Registry{
+		enabled: enabled,
+		newest:  make(map[string]uint64),
+		started: make(map[string]*Generation),
+		eras:    make(map[string]*streams),
+	}
+}
+
+// Enabled reports whether the broker is on: whether the plugin declares its slot.
+func (r *Registry) Enabled() bool { return r != nil && r.enabled }
+
+// Open acquires what the connection's client generation authenticates with, under ctx, which must be the context of
+// CreateClient or OnStart. It returns a generation that is bound to a credential, or one that is not, when no
+// source is attached to the slot (the host binds none to the connection, or does not know the broker), and an error
+// when the connection is bound and its credential cannot be had: the start must fail then, and never go on with
+// the identity of the kubeconfig. The generation is numbered when Open begins, so that it is older than any that
+// begins after it however long it takes, and it is not visible to AdmitFileIdentity until Commit.
+//
+// When a source is attached to the slot the connection signs in with a credential from then on, whether or not this start can
+// follow it, and the sessions that were opened as the file's identity end before Open returns.
+func (r *Registry) Open(ctx context.Context, connectionID string) (*Generation, error) {
+	return r.open(ctx, connectionID, acquire)
+}
+
+// acquirer is how a start finds what the connection signs in with: acquire, in the plugin.
+type acquirer func(ctx context.Context, slot string, log logging.Logger) (bearer *Bearer, bound bool, err error)
+
+func (r *Registry) open(ctx context.Context, connectionID string, find acquirer) (*Generation, error) {
+	seq := r.begin(connectionID)
+	bearer, bound, err := find(ctx, SlotAccess, logging.Default().Named("credentials").With(logging.String("connection", connectionID)))
+	if bound {
+		r.endEra(connectionID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Generation{registry: r, id: connectionID, seq: seq, bearer: bearer}, nil
+}
+
+// begin numbers the generation that is being opened for the connection, which is now its newest.
+func (r *Registry) begin(connectionID string) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.last++
+	r.newest[connectionID] = r.last
+	return r.last
+}
+
+// endEra ends the sessions that were opened as the kubeconfig's identity for the connection: it signs in another way now.
+func (r *Registry) endEra(connectionID string) {
+	r.mu.Lock()
+	era := r.eras[connectionID]
+	delete(r.eras, connectionID)
+	r.mu.Unlock()
+	era.end()
+}
+
+// acquire is the start of a generation, for the slot. It decides, from the source lookup:
+//
+//   - no source context (the context is not one of a credential-enabled start), or a slot that is declared and
+//     has no source attached: the connection is not bound, and acquire returns no holder and no error;
+//   - any other failure of the lookup, an undeclared slot (a mistyped name) among them: an error;
+//   - a source: the connection is bound, whatever follows; the holder follows the source (follow), and the start
+//     fails if that fails, for any reason.
+func acquire(ctx context.Context, slot string, log logging.Logger) (*Bearer, bool, error) {
+	source, err := credential.SourceFor(ctx, slot)
+	switch {
+	case err == nil:
+	case errors.Is(err, credential.ErrCredentialRequired), errors.Is(err, credential.ErrNoSourceContext):
+		return nil, false, nil
+	default:
+		return nil, false, err
+	}
+	bearer, err := follow(ctx, source, slot, log)
+	return bearer, true, err
+}
+
+// follow is the start of a bound generation: one Get of the host, and a watch that runs on the lifetime of the
+// generation (ctx), not on the start's deadline. If the credential cannot be had, for any reason (it has to be
+// entered again, is deleted, needs a grant, the host is unreachable), the error is returned and the start fails: it
+// never goes on with the identity of the kubeconfig.
+func follow(ctx context.Context, source credential.Source, slot string, log logging.Logger) (*Bearer, error) {
+	b := newBearer(ctx, source, log)
+	if err := b.start(slot); err != nil {
+		b.Close()
+		return nil, err
+	}
+	return b, nil
+}
+
+// start gets the first token, opens the watch, applies the notification that tells the current revision and runs the
+// watch. A holder that has no token after that cannot serve the connection: the start fails as one whose credential
+// has to be entered again does.
+func (b *Bearer) start(slot string) error {
+	if err := b.fetch(b.ctx); err != nil {
+		return err
+	}
+	stream, err := b.source.Watch(b.ctx)
+	if err != nil {
+		return err
+	}
+	current, err := stream.Recv()
+	if err == nil {
+		err = b.apply(b.ctx, current)
+	}
+	if err == nil && !b.holding() {
+		err = &credential.FailureError{Kind: credential.ErrInteractionRequired, Slot: slot}
+	}
+	if err != nil {
+		_ = stream.Close()
+		return err
+	}
+	b.stopped = make(chan struct{})
+	go b.watch(stream)
+	return nil
+}
+
+// Generation is what one client generation of a connection holds of the broker: the token that authenticates it, when
+// the connection is bound, and its entry in the registry. The ClientSet keeps it, and its destroy closes it.
+type Generation struct {
+	registry *Registry
+	id       string
+	// seq is the place of the generation in the numbering of its connection's generations (Registry.begin).
+	seq    uint64
+	bearer *Bearer
+	once   sync.Once
+}
+
+// Bound reports whether the generation authenticates with a leased token. A generation that is not bound is the
+// generation of a connection that no credential is bound to: it runs on the kubeconfig's own identity, as it always did.
+func (g *Generation) Bound() bool { return g != nil && g.bearer != nil }
+
+// Wrap is the rest.Config.Wrap function of a bound generation's clients.
+func (g *Generation) Wrap(base http.RoundTripper) http.RoundTripper { return g.bearer.Wrap(base) }
+
+// Scope returns the context of a long-lived stream that the generation's clients open (see Bearer.Scope). A generation that
+// is bound to no credential has none to drop: the context ends with parent.
+func (g *Generation) Scope(parent context.Context) (context.Context, context.CancelFunc) {
+	if !g.Bound() {
+		return context.WithCancel(parent)
+	}
+	return g.bearer.Scope(parent)
+}
+
+// Commit makes the generation the started one of its connection, unless a newer generation of the connection has been opened
+// since this one was: then it returns errSuperseded and registers nothing, so that a start that ends late never takes the
+// place of what a newer one registered.
+func (g *Generation) Commit() error {
+	r := g.registry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.newest[g.id] != g.seq {
+		return errSuperseded
+	}
+	r.started[g.id] = g
+	return nil
+}
+
+// Close ends the generation: its entry leaves the registry (never the entry of another generation), and its token is wiped
+// and what was opened under it ends. The sessions that were opened as the file's identity are not the generation's: they
+// belong to the connection's identity, and go on across a restart that signs in as the file again. It is safe to call more
+// than once, and on a nil generation.
+func (g *Generation) Close() error {
+	if g == nil {
+		return nil
+	}
+	g.once.Do(func() {
+		g.registry.mu.Lock()
+		if g.registry.started[g.id] == g {
+			delete(g.registry.started, g.id)
+		}
+		g.registry.mu.Unlock()
+		if g.bearer != nil {
+			g.bearer.Close()
+		}
+	})
+	return nil
+}
+
+// String and GoString keep a generation out of anything that prints it.
+func (*Generation) String() string   { return "[REDACTED]" }
+func (*Generation) GoString() string { return "[REDACTED]" }
+
+// AdmitFileIdentity is the question of an operation that would run as the identity of the kubeconfig file, for the connection:
+// may it, now? It follows the rule of the Registry. It returns the epoch the operation is admitted under: the number of the
+// generation that is started and bound to no credential. With the broker off it returns 0 and no error, as it did before the
+// broker. The refusal is of the class UNSUPPORTED and carries a fixed sentence, which says whether the connection is bound or
+// is not known to be started.
+func (r *Registry) AdmitFileIdentity(connectionID string) (uint64, error) {
+	if !r.Enabled() {
+		return 0, nil
+	}
+	r.mu.RLock()
+	g := r.started[connectionID]
+	current := g != nil && g.seq == r.newest[connectionID]
+	r.mu.RUnlock()
+	switch {
+	case !current:
+		return 0, errNotStarted
+	case g.Bound():
+		return 0, errBound
+	default:
+		return g.seq, nil
+	}
+}
+
+// RequireFileIdentity is AdmitFileIdentity for an operation that does not keep what it builds.
+func (r *Registry) RequireFileIdentity(connectionID string) error {
+	_, err := r.AdmitFileIdentity(connectionID)
+	return err
+}
+
+// FileIdentitySession is AdmitFileIdentity for an operation that opens a session that goes on after the operation returns (a
+// terminal, a port forward, a tunnel). It returns the context of the session: it ends with parent, with the function that it
+// returns, and when the connection stops signing in as the kubeconfig's identity, before the start that finds a credential
+// bound to the connection goes on. A refused operation gets the error and no context. With the broker off the context is
+// parent, and the function does nothing.
+func (r *Registry) FileIdentitySession(parent context.Context, connectionID string) (context.Context, context.CancelFunc, error) {
+	if !r.Enabled() {
+		return parent, func() {}, nil
+	}
+	r.mu.Lock()
+	g := r.started[connectionID]
+	switch {
+	case g == nil || g.seq != r.newest[connectionID]:
+		r.mu.Unlock()
+		return nil, nil, errNotStarted
+	case g.Bound():
+		r.mu.Unlock()
+		return nil, nil, errBound
+	}
+	era := r.eras[connectionID]
+	if era == nil {
+		era = newStreams()
+		r.eras[connectionID] = era
+	}
+	r.mu.Unlock()
+
+	ctx, cancel := context.WithCancelCause(parent)
+	session := era.add(func() { cancel(errIdentityEnded) })
+	if session == nil {
+		// The identity changed between the admission and now.
+		cancel(errBound)
+		return nil, nil, errBound
+	}
+	context.AfterFunc(ctx, func() { era.remove(session) })
+	return ctx, func() { cancel(nil) }, nil
+}

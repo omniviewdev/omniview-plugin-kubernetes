@@ -106,6 +106,14 @@ func (f *PodResourceForwarder) ForwardResource(
 		logging.String("path", path),
 	)
 
+	// The forward runs as the identity of the kubeconfig file, so it ends, and stops listening, when the connection stops signing in as that identity.
+	session, _, err := utils.FileIdentitySession(ctx, pctx.Connection.ID)
+	if err != nil {
+		log.Errorw(ctx, "pod port-forward: not admitted", diag.ClassifyError(err, false).LogFields()...)
+		return nil, err
+	}
+	ctx = session
+
 	transport, upgrader, err := spdy.RoundTripperFor(clients.RestConfig)
 	if err != nil {
 		log.Errorw(ctx, "pod port-forward: failed to create SPDY round-tripper", diag.ClassifyError(err, false).LogFields()...)
@@ -264,14 +272,45 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		logging.String("namespace", namespace),
 	)
 
+	// The forward runs as the identity of the kubeconfig file, so it ends, and stops listening, when the connection stops signing in as that identity.
+	session, _, err := utils.FileIdentitySession(ctx, pctx.Connection.ID)
+	if err != nil {
+		log.Errorw(ctx, "workload port-forward: not admitted", diag.ClassifyError(err, false).LogFields()...)
+		return nil, err
+	}
+	ctx = session
+
 	loop := newReconnectLoop(log, resourceKey, namespace)
-	loop.resolve = func(ctx context.Context) (string, error) {
+	loop.resolve = gatedResolve(pctx.Connection, func(ctx context.Context) (string, error) {
 		return resolveBackingPod(ctx, clients.Clientset, namespace, selector)
-	}
-	loop.forward = func(ctx context.Context, podName string, ready chan struct{}) error {
+	})
+	loop.forward = gated(pctx.Connection, func(ctx context.Context, podName string, ready chan struct{}) error {
 		return f.forwardToPod(ctx, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
-	}
+	})
 	return loop.start(ctx, podName), nil
+}
+
+// gated is forward, but each tunnel that the reconnect loop opens first asks whether the connection may still run as the
+// identity of the kubeconfig file (utils.RequireFileIdentity): the clients were built from the file when the forward was set up,
+// and every tunnel after the first is a new use of them, which the connection may no longer be admitted to.
+func gated(connection *types.Connection, forward func(ctx context.Context, podName string, ready chan struct{}) error) func(ctx context.Context, podName string, ready chan struct{}) error {
+	return func(ctx context.Context, podName string, ready chan struct{}) error {
+		if err := utils.RequireFileIdentity(connection); err != nil {
+			return err
+		}
+		return forward(ctx, podName, ready)
+	}
+}
+
+// gatedResolve is resolve, but each call of the reconnect loop first asks whether the connection may still run as the identity of the
+// kubeconfig file: the pod list that finds the backing pod again is a request that authenticates as the file.
+func gatedResolve(connection *types.Connection, resolve func(ctx context.Context) (string, error)) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if err := utils.RequireFileIdentity(connection); err != nil {
+			return "", err
+		}
+		return resolve(ctx)
+	}
 }
 
 // forwardToPod establishes an SPDY port-forward tunnel to a specific pod and

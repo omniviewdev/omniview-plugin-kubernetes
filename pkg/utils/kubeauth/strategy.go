@@ -54,6 +54,8 @@ func authStrategyName(s AuthStrategy) string {
 	switch v := s.(type) {
 	case *EKSAuthStrategy:
 		return "eks"
+	case *boundAuthStrategy:
+		return "credential"
 	case *DefaultAuthStrategy:
 		if v.exec {
 			return "exec"
