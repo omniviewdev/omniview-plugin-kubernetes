@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +187,87 @@ func TestWatchConnectionsFollowsTheKubeconfigsSetting(t *testing.T) {
 			t.Fatal("a change to a kubeconfig added in the setting was not watched")
 		}
 	}
+}
+
+// A host from before the connection discovery effect only reads what WatchConnections sends: a change of the setting must
+// itself produce a snapshot of the new set, for an added path and for a removed one, with no file event.
+func TestWatchConnectionsSendsASnapshotWhenTheSettingChanges(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	writeConnectionTestConfig(t, first, "first")
+	writeConnectionTestConfig(t, second, "second")
+	config := &settingstest.StubProvider{StringSlices: map[string][]string{"kubeconfigs": {first}}}
+	ctx, cancel := context.WithCancel(resourcev2.WithSession(context.Background(), resourcev2.Session{PluginConfig: config}))
+	defer cancel()
+	p := &kubeConnectionProvider{logger: zap.NewNop().Sugar()}
+	updates, err := p.WatchConnections(ctx)
+	require.NoError(t, err)
+	namesOf := func(snapshot []types.Connection) []string {
+		names := make([]string, 0, len(snapshot))
+		for _, connection := range snapshot {
+			names = append(names, connection.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	next := func(what string) []string {
+		select {
+		case snapshot := <-updates:
+			return namesOf(snapshot)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no snapshot after %s", what)
+			return nil
+		}
+	}
+	require.Equal(t, []string{"first"}, next("the start"))
+
+	for _, step := range []struct {
+		paths []string
+		want  []string
+	}{
+		{[]string{first, second}, []string{"first", "second"}},
+		{[]string{second}, []string{"second"}},
+	} {
+		old := config.StringSlices["kubeconfigs"]
+		config.StringSlices["kubeconfigs"] = step.paths
+		require.NoError(t, config.Publish(ctx, pkgsettings.NewChangeSet(map[string]pkgsettings.Change{"kubeconfigs": {Old: old, New: step.paths}})))
+		require.Equal(t, step.want, next("a change of the setting"))
+	}
+}
+
+// A change that lands while the watch is being set up is not missed.
+func TestWatchConnectionsSubscribesBeforeItReadsTheSetting(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	writeConnectionTestConfig(t, first, "first")
+	writeConnectionTestConfig(t, second, "second")
+	config := &subscribedFirstSettings{StubProvider: settingstest.StubProvider{StringSlices: map[string][]string{"kubeconfigs": {first}}}}
+	ctx, cancel := context.WithCancel(resourcev2.WithSession(context.Background(), resourcev2.Session{PluginConfig: config}))
+	defer cancel()
+	p := &kubeConnectionProvider{logger: zap.NewNop().Sugar()}
+	_, err := p.WatchConnections(ctx)
+	require.NoError(t, err)
+	require.True(t, config.subscribedBeforeRead.Load(), "the setting was read before the watch subscribed to its changes")
+}
+
+// subscribedFirstSettings records whether the first read of kubeconfigs found a subscription already in place.
+type subscribedFirstSettings struct {
+	settingstest.StubProvider
+	subscribed           atomic.Bool
+	read                 atomic.Bool
+	subscribedBeforeRead atomic.Bool
+}
+
+func (s *subscribedFirstSettings) Subscribe(match pkgsettings.Matcher, fn pkgsettings.ChangeHandler) func() {
+	s.subscribed.Store(true)
+	return s.StubProvider.Subscribe(match, fn)
+}
+
+func (s *subscribedFirstSettings) GetStringSlice(id string) ([]string, error) {
+	if s.read.CompareAndSwap(false, true) {
+		s.subscribedBeforeRead.Store(s.subscribed.Load())
+	}
+	return s.StubProvider.GetStringSlice(id)
 }
 
 func TestConnectionMethodsRejectMissingSession(t *testing.T) {
