@@ -1,4 +1,4 @@
-import { Button, EmptyState, Notice, PageHeader, Stack, Text } from '@omniviewdev/kit';
+import { Button, EmptyState, Notice, PageHeader, Stack, Text, ViewFrame } from '@omniviewdev/kit';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
@@ -65,13 +65,18 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   const counted = view.loaded && (!view.failed || rows.length > 0);
 
   return (
-    <Stack gap={12}>
+    <ViewFrame
+      label={PLUGIN_TITLE}
+      header={
       <PageHeader
         title={PLUGIN_TITLE}
         tile={LANDING_TILE}
         facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
         commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: importing === undefined ? overflow : [...(overflow ?? []), { id: 'import', label: 'Import from the previous version…', icon: 'arrow-down-to-line', onSelect: () => { setReviewing(true); } }] }}
       />
+      }
+    >
+    <Stack gap={12}>
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {importing === undefined ? null : <ImportOffer importing={importing} onReview={() => { setReviewing(true); }} tell={tell} />}
       {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
@@ -117,5 +122,6 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       {organize.naming === undefined || saved === undefined ? null : <ViewDialog views={saved} ask={organize.naming} onLeave={stay} onClose={organize.stopNaming} />}
       {importing !== undefined && reviewing ? <ImportSheet importing={importing} onClose={() => { setReviewing(false); }} /> : null}
     </Stack>
+    </ViewFrame>
   );
 }

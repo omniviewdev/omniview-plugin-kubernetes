@@ -1,4 +1,4 @@
-import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb } from '@omniviewdev/kit';
+import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
 import { connectionVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useMemo, useSyncExternalStore } from 'react';
 
@@ -48,8 +48,8 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   // A key the host does not list (the connection was removed, or its kubeconfig changed) is a state of its own and not a crash; until the host has answered, or when it could not, the page says that instead.
   if (row === undefined) {
     return (
+      <ViewFrame label={CONNECTION_TITLE} header={<PageHeader title={CONNECTION_TITLE} tile={TILE} path={[home, { label: CONNECTION_TITLE }]} />}>
       <Stack gap={12}>
-        <PageHeader title={CONNECTION_TITLE} tile={TILE} path={[home, { label: CONNECTION_TITLE }]} />
         {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
           <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
         ) : (
@@ -59,6 +59,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
           </Stack>
         )}
       </Stack>
+      </ViewFrame>
     );
   }
 
@@ -81,8 +82,8 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   const facts: readonly KeyValueRow[] = [{ label: 'Display name', value: row.name }, ...CONTEXT.flatMap(([label, name, mono]) => (labels[name] ? [{ label, value: labels[name], mono }] : []))];
 
   return (
+    <ViewFrame label={`${CONNECTION_TITLE}: ${row.name}`} header={<PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />}>
     <Stack gap={12}>
-      <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />
       {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
       {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
       {row.reason === undefined ? null : <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status">{row.reason}</Notice>}
@@ -128,5 +129,6 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
       {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
     </Stack>
+    </ViewFrame>
   );
 }

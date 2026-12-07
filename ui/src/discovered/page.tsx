@@ -1,4 +1,4 @@
-import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
+import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, ViewFrame, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
 import { resourceVisualKey, useConnectionReadiness, type HostRecord, type ResourceType, type Value } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo } from 'react';
 
@@ -119,13 +119,14 @@ function DiscoveredObject({ kind, context, connectionID, name }: {
   const goBack = context.openPage === undefined ? undefined : () => { context.openPage?.({ page: DISCOVERED_PAGE, params: { type: kind.type } }); };
   const apiVersion = text(body?.apiVersion);
   return (
+    <ViewFrame label={name} header={<PageHeader title={name} path={[{ label: kind.kind, onSelect: goBack }, { label: name }]} tile={{ ...kind.tile, type: typeKeyOf(kind), visual }} state={stateOf(record)} facts={facts} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: view.refreshing, onSelect: () => { void view.refresh(); } } }} />}>
     <Stack gap={12}>
-      <PageHeader title={name} path={[{ label: kind.kind, onSelect: goBack }, { label: name }]} tile={{ ...kind.tile, type: typeKeyOf(kind), visual }} state={stateOf(record)} facts={facts} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: view.refreshing, onSelect: () => { void view.refresh(); } } }} />
       {state.kind === 'loading' ? <LoadingBody label={kind.kind} columns={2} /> : null}
       {state.kind === 'denied' || state.kind === 'failed' ? <ErrorBody title={`Couldn't load ${kind.kind}`} message={state.message} onRetry={state.kind === 'failed' ? state.retry : undefined} /> : null}
       {state.kind === 'not-found' ? <EmptyState icon={kind.tile.icon} title={state.title ?? 'Resource not found'} hint={state.message ?? ''} /> : null}
       {record !== undefined && apiVersion !== undefined ? <SectionCard title="Details" pad><KeyValue rows={[{ label: 'API version', value: apiVersion, mono: true }]} /></SectionCard> : null}
     </Stack>
+    </ViewFrame>
   );
 }
 
@@ -149,14 +150,15 @@ function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) 
       (connected && catalog.data === undefined && catalog.error == null)
     ));
     return (
+      <ViewFrame label={DISCOVERED_TITLE} header={<PageHeader title={DISCOVERED_TITLE} tile={GENERIC_TILE} />}>
       <Stack gap={12}>
-        <PageHeader title={DISCOVERED_TITLE} tile={GENERIC_TILE} />
         {loading ? <LoadingBody label={DISCOVERED_TITLE} columns={3} />
           : connectionID === undefined ? <ErrorBody title={NO_CONNECTIONS_TEXT} />
             : !connected ? <ErrorBody title="Couldn't connect" message={message} onRetry={() => { void retry(); }} />
               : catalog.error != null ? <ErrorBody title="Couldn't load Custom resources" onRetry={() => { void catalog.refetch(); }} />
                 : <EmptyState icon={GENERIC_TILE.icon} title="Resource not found" hint="" />}
       </Stack>
+      </ViewFrame>
     );
   }
   const name = route.params.name;
