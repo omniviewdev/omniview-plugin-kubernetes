@@ -89,8 +89,8 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
-    expect(secretDefinition.detail).toBeUndefined();
+  it('has a detail page and no tail to keep on a name that was not generated', () => {
+    expect(secretDefinition.detail).toMatchObject({ page: 'secret' });
     expect(secretDefinition.list.identity.tail(row({ metadata }))).toBe(0);
   });
 });

@@ -137,14 +137,14 @@ describe('Needs attention: one row for the objects of a kind that fail in one wa
     expect(model({ pods: observation(podDefinition, { failing }) }).attention?.rows[0]?.to).toEqual({ page: 'pods' });
   });
 
-  it('links one object to its own page when the plugin has one, as the mock opens it, and to the list when it has none: no link goes nowhere', () => {
+  it('links one object to its own page when the plugin has one, as the mock opens it', () => {
     const pod = model({ pods: observation(podDefinition, { failing: [failingOf('api-1', 'Error', 'error')] }) }).attention?.rows[0]?.to;
     const node = model({ nodes: observation(nodeDefinition, { failing: [failingOf('n1', 'NotReady', 'error', { namespace: '' })] }) }).attention?.rows[0]?.to;
     const claim = model({ claims: observation(persistentVolumeClaimDefinition, { failing: [failingOf('data', 'Pending', 'attention')] }) }).attention?.rows[0]?.to;
 
     expect(pod).toEqual({ page: 'pod', params: { namespace: 'shop', name: 'api-1' } });
     expect(node).toEqual({ page: 'node', params: { name: 'n1' } });
-    expect(claim).toEqual({ page: 'persistentvolumeclaims' });
+    expect(claim).toEqual({ page: 'persistentvolumeclaim', params: { namespace: 'shop', name: 'data' } });
   });
 
   it('puts the errors first, then the kinds in the order of the mock\'s rank (Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, claims, Nodes), and the words of one kind in the order they were first seen', () => {
