@@ -74,7 +74,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
   );
 
   return (
-    <ViewFrame label={PLUGIN_TITLE} bleed header={header}>
+    <ViewFrame label={PLUGIN_TITLE} header={header}>
       <Stack gap={12}>
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {importing === undefined ? null : <ImportOffer importing={importing} onReview={() => { setReviewing(true); }} tell={tell} />}

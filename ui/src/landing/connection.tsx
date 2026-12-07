@@ -49,7 +49,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   if (row === undefined) {
     const header = <PageHeader title={CONNECTION_TITLE} tile={TILE} path={[home, { label: CONNECTION_TITLE }]} />;
     return (
-      <ViewFrame label={CONNECTION_TITLE} bleed header={header}>
+      <ViewFrame label={CONNECTION_TITLE} header={header}>
         <Stack gap={12}>
           {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
             <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
@@ -84,7 +84,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
 
   const header = <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />;
   return (
-    <ViewFrame label={`${CONNECTION_TITLE}: ${row.name}`} bleed header={header}>
+    <ViewFrame label={`${CONNECTION_TITLE}: ${row.name}`} header={header}>
       <Stack gap={12}>
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
