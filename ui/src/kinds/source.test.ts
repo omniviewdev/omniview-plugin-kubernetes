@@ -206,7 +206,9 @@ describe('kindFilterListSource: evidence failures', () => {
     const retry = vi.fn(async () => undefined);
     const refresh = vi.fn(async () => undefined);
     const source = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, failure: { kind: 'unreachable' }, filtering: { ...stale, enumeration: 'exhausted' }, retry, refresh }, 'Pods');
-    expect(source).toMatchObject({ rows: retained.rows, complete: false, refreshing: true });
+    // The view says refreshing (the runtime does while the feed opens again), and a stale list is not one being refreshed: the page would hold its Refresh for it.
+    expect(retained.refreshing).toBe(true);
+    expect(source).toMatchObject({ rows: retained.rows, complete: false, refreshing: false });
     expect(source.state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
     if (source.state.kind !== 'failed') throw new Error('failed expected');
     source.state.retry?.();
@@ -221,6 +223,13 @@ describe('kindFilterListSource: evidence failures', () => {
     expect(source).toMatchObject({ state: { kind: 'ready' }, rows: retained.rows, complete: false });
     await source.refresh();
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('says refreshing only for a readable list, so that a stale one, with the source opening, never holds the page\'s Refresh', () => {
+    const opening = { ...retained, state: { kind: 'loaded' } as const };
+    expect(kindFilterListSource({ ...opening, filtering: { ...stale, access: 'readable', enumeration: 'exhausted' } }, 'Pods').refreshing).toBe(true);
+    expect(kindFilterListSource({ ...opening, filtering: stale }, 'Pods').refreshing).toBe(false);
+    expect(kindFilterListSource({ ...opening, filtering: { ...stale, received: 'none' } }, 'Pods').refreshing).toBe(false);
   });
 
   it('gives no rows for a stale reply that holds none: it is loading while they are on their way, and a failure only when there is one', () => {

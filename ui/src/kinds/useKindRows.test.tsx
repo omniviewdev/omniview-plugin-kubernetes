@@ -668,7 +668,8 @@ describe('filter-list source evidence', () => {
     // The rows are an interruption's: they are kept on screen while the feed opens again and replays under generations that nothing vouches for, never as a readable reply.
     const replay = { collection, viewGeneration: 'retained-replay', enumeration: 'exhausted' } as const;
     for (const state of ['opening', 'snapshotting', 'following']) {
-      answer({ ...replay, source: { state } });
+      // The runtime reports a resynchronisation while the feed opens again.
+      answer({ ...replay, source: { state }, syncing: state !== 'following' });
       rerender();
       expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', enumeration: 'unknown', contextKey: initial.filtering.contextKey });
       expect(names(result.current.rows)).toEqual(['visible']);

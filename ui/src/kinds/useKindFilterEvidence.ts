@@ -19,8 +19,8 @@ type AuthorityLedger = {
   readonly connections: Map<string, ConnectionFence>;
   readonly reads: Map<string, ReadFence>;
   attempts?: Map<string, number>;
-  /** The epoch at which a context (binding, scope and target) last held a readable reply: what a stale reply may keep on screen. */
-  certified?: Map<string, number>;
+  /** The epoch (`<connection revision>:<read revision>`) at which a context (binding, scope and target) last held a readable reply: what a stale reply may keep on screen. */
+  certified?: Map<string, string>;
   fenceCount?: number;
   pending: number;
   unverifiable: boolean;
@@ -33,7 +33,7 @@ const LEDGER = Symbol.for('omniview.kubernetes.filter-authority.v1');
 const owner = globalThis as typeof globalThis & { [LEDGER]?: AuthorityLedger };
 const ledger: AuthorityLedger = owner[LEDGER] ??= { observers: new Set(), connections: new Map(), reads: new Map(), pending: 0, unverifiable: false };
 const attempts = ledger.attempts ??= new Map<string, number>();
-const certified = ledger.certified ??= new Map<string, number>();
+const certified = ledger.certified ??= new Map<string, string>();
 const subscribeIdle = () => () => {};
 
 function subscribe(observer: () => void): () => void {
@@ -197,8 +197,9 @@ export function useKindFilterEvidence({
   const authority = useSyncExternalStore(observe, () => ledger.unverifiable ? 'unverifiable' : ledger.pending > 0 ? 'pending' : 'verified');
   const readRevision = (read?.revision ?? 0) + attemptRevision;
   const connectionRevision = connectionFence?.revision ?? 0;
-  // Every refusal and every lost connection moves the epoch on. A context that held a readable reply in the current epoch has not been withdrawn since.
-  const epoch = readRevision + connectionRevision;
+  // Every refusal and every lost connection moves the epoch on. A context that held a readable reply in the current epoch has not been withdrawn since. The two counters are compared as a pair, as the context key
+  // does: a sum of them could meet a value an earlier pair had.
+  const epoch = `${String(connectionRevision)}:${String(readRevision)}`;
   const certifiedKey = useMemo(() => typeof bindingHash === 'string' && typeof scopeHash === 'string' && targetId !== undefined
     ? JSON.stringify([bindingHash, scopeHash, targetId]) : undefined, [bindingHash, scopeHash, targetId]);
   const certifiedEpoch = useSyncExternalStore(observe, () => certifiedKey === undefined ? undefined : certified.get(certifiedKey));
@@ -257,6 +258,8 @@ export function useKindFilterEvidence({
     // received under another authority, are never kept: they were never vouched for.
     if (certifiedKey !== undefined && bound && access === 'readable' && fresh && certifiedEpoch !== epoch && (certifiedEpoch !== undefined || certified.size < MAX_FENCES)) {
       certified.set(certifiedKey, epoch);
+      // Other observers of the ledger, and a memoised snapshot of this one, learn of the receipt now and not by chance of a later render.
+      publishAuthority();
     }
   }, [certifiedKey, bound, access, fresh, certifiedEpoch, epoch]);
   const kept = access === 'stale' && certifiedEpoch === epoch;

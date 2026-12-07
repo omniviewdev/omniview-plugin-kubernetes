@@ -233,6 +233,20 @@ it('keeps the rows a context held readable while they are stale, through a remou
   await waitFor(() => expect(other.result.current.filtering).toMatchObject({ access: 'stale', received: 'none' }));
 });
 
+it('keeps no rows for a connection that was signed out and in while no list was mounted: the target is admitted again, under an ID of its own', async () => {
+  const props = { ...input, route: 'kubernetes/reconnected-unmounted', binding: 'reconnected-unmounted/pods', healthySource: true, page: undefined, snapshot: vouched };
+  const first = await initialize(props);
+  await waitFor(() => expect(first.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot' }));
+  first.unmount();
+
+  // Nothing observed the sign-out and the sign-in, so no epoch moved. The runtime admits the target again for the connection's new generation and always under a new ID (RTM-10), and a context is certified by its target.
+  const again = await initialize({ ...props, targetId: 'readmitted', healthySource: false, snapshot: retired() });
+  await waitFor(() => expect(again.result.current.filtering.contextKey).not.toBe('pending'));
+  expect(again.result.current.filtering).toMatchObject({ access: 'stale', received: 'none' });
+  again.rerender({ ...props, targetId: 'readmitted' });
+  expect(again.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot' });
+});
+
 it('keeps no stale rows after a refusal until the context holds a readable reply again', async () => {
   const props = { ...input, route: 'kubernetes/refused-then-stale', binding: 'refused-then-stale/pods', healthySource: true, page: undefined, snapshot: vouched };
   const source = await initialize(props);

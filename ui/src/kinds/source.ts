@@ -131,7 +131,8 @@ export function kindFilterListSource<TRow extends KindRow>(view: KindReadView<TR
     filtering,
     rows: shown ? view.rows : NO_ROWS,
     complete: readable && filtering.enumeration === 'exhausted',
-    refreshing: shown && view.refreshing,
+    // A readable list's: a reply that is stale is not one being refreshed (the runtime reports `isSyncing` while the live feed opens again, and the page would hold its Refresh for it, which is how the person asks again).
+    refreshing: readable && view.refreshing,
     refresh: state.kind === 'failed' && state.retry !== undefined ? view.retry : view.refresh,
   };
 }
