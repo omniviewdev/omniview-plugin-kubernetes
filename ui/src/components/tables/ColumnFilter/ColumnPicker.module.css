@@ -78,7 +78,6 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 .tab {
@@ -134,8 +133,6 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ov-color-border-strong) transparent;
   overscroll-behavior: contain;
 }
 

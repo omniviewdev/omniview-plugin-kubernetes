@@ -8,12 +8,8 @@
 .viewport {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  scrollbar-width: none;
-}
-
-.viewport::-webkit-scrollbar {
-  display: none;
+  overflow-x: auto;
+  overflow-y: scroll;
 }
 
 .sectionTitle {
