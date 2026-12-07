@@ -10,13 +10,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/remotecommand"
 	"k8s.io/client-go/util/exec"
-	"k8s.io/streaming/pkg/httpstream"
 )
 
 const (
@@ -210,21 +210,12 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	req.VersionedParams(&corev1.PodExecOptions{
 		Command: params.command, Container: container, Stdout: true, Stderr: true, Stdin: false, TTY: false,
 	}, scheme.ParameterCodec)
-	spdy, err := remotecommand.NewSPDYExecutor(client.RESTConfig, "POST", req.URL())
-	if err != nil {
-		return resource.Value{}, err
-	}
-	ws, err := remotecommand.NewWebSocketExecutor(client.RESTConfig, "GET", req.URL().String())
-	if err != nil {
-		return resource.Value{}, err
-	}
-	executor, err := remotecommand.NewFallbackExecutor(ws, spdy, httpstream.IsUpgradeFailure)
-	if err != nil {
-		return resource.Value{}, err
-	}
-
 	scoped, endScope := client.StreamContext(ctx) // it ends with the credential that this generation signs in with, if it has one
 	defer endScope()
+	executor, err := utils.NewTerminalExecutor(scoped, client.RESTConfig, req.URL())
+	if err != nil {
+		return resource.Value{}, err
+	}
 	timeoutCtx, cancel := context.WithTimeout(scoped, params.timeout)
 	defer cancel()
 	stdout := &cappedWriter{limit: podExecOutputLimit}

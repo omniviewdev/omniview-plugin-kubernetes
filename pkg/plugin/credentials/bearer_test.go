@@ -19,6 +19,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
+
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
 // secretOf is the token bytes that the holder keeps. The holder keeps the only copy; a test that looks at them takes the
@@ -420,6 +422,7 @@ func TestAnUpgradeRequestIsAuthenticatedAndItsResponseIsReturnedUntouched(t *tes
 	require.NoError(t, err)
 	request.Header.Set("Connection", "Upgrade")
 	request.Header.Set("Upgrade", "SPDY/3.1")
+	request = request.WithContext(tie.Mark(t.Context(), tie.Session{Connection: "connection", Holder: b})) // a stream runs in the scope of the credential (Scope)
 
 	response, err := b.Wrap(base).RoundTrip(request)
 
