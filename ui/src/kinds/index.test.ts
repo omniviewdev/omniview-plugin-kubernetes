@@ -210,7 +210,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     }
   });
 
-  it("has a page of one object for the nine kinds of the first batch, the ReplicaSet and the Secret, PersistentVolumeClaim, ServiceAccount and StorageClass, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
+  it("has a page of one object for the nine kinds of the first batch, the ReplicaSet and the Secret, PersistentVolume, PersistentVolumeClaim, ServiceAccount and StorageClass, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
     expect(
       KINDS.filter((kind) => kind.detail?.overview !== undefined).map((kind) => kind.kind),
     ).toEqual([
@@ -225,6 +225,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'ConfigMap',
       'Secret',
       'Service',
+      'PersistentVolume',
       'PersistentVolumeClaim',
       'StorageClass',
       'ServiceAccount',
@@ -299,8 +300,12 @@ describe('detailTarget: where a reference to another object goes', () => {
     expect(detailTarget({ kind: 'StorageClass', name: 'fast', namespace: 'ci' })).toEqual({ page: 'storageclass', params: { name: 'fast' } });
   });
 
+  it('is the page of a PersistentVolume by its name alone, whatever namespace a reference carries', () => {
+    expect(detailTarget({ kind: 'PersistentVolume', name: 'pv-1' })).toEqual({ page: 'persistentvolume', params: { name: 'pv-1' } });
+    expect(detailTarget({ kind: 'PersistentVolume', name: 'pv-1', namespace: 'ci' })).toEqual({ page: 'persistentvolume', params: { name: 'pv-1' } });
+  });
+
   it('is nothing for a kind the plugin has no page for, so a reference to one is plain text and no link goes nowhere', () => {
-    expect(detailTarget({ kind: 'PersistentVolume', name: 'pv-1' })).toBeUndefined();
     expect(detailTarget({ kind: 'Unheard', name: 'x', namespace: 'y' })).toBeUndefined();
   });
 
