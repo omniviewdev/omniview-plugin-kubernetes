@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { rowsOf, summaryText } from '../detail/testing';
+import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { persistentVolumeClaimDefinition } from './definition';
@@ -32,9 +33,17 @@ describe('the page of a PersistentVolumeClaim', () => {
     expect(overview.annotations.map((tag) => tag.key)).toEqual(['volume.kubernetes.io/storage-provisioner']);
   });
 
-  it('refers to the volume and the class, so that the class is a link where the plugin has its page and the volume plain text where it has none', () => {
+  it('refers to the volume and the class, so that both are links to the pages of the plugin', () => {
     const refs = persistentVolumeClaimOverview(record(bound)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
     expect(refs).toEqual([{ kind: 'PersistentVolume', name: 'pvc-1234' }, { kind: 'StorageClass', name: 'fast' }]);
+  });
+
+  it('links the Volume field to the page of the PersistentVolume, by its name alone, and the class to the page of the StorageClass', () => {
+    const targets = persistentVolumeClaimOverview(record(bound)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [[fact.label, detailTarget(fact.value.ref)] as const] : []));
+    expect(targets).toEqual([
+      ['Volume', { page: 'persistentvolume', params: { name: 'pvc-1234' } }],
+      ['Storage class', { page: 'storageclass', params: { name: 'fast' } }],
+    ]);
   });
 
   it('says only what a pending claim states: no volume, no capacity, no summary', () => {

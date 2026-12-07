@@ -12,7 +12,7 @@ import { quantityOf } from '../quantity';
 import { persistentVolumeClaimRow } from './row';
 
 // The page of one PersistentVolumeClaim: its state is the list's word (`persistentVolumeClaimRow`), and its details are the volume it is bound to, its storage class, the capacity the volume gave it and what the
-// claim asked for, its access modes and its volume mode. The volume and the class are references: a link where the plugin has a page for the kind (a StorageClass has one; a PersistentVolume has none yet).
+// claim asked for, its access modes and its volume mode. The volume and the class are references: a link where the plugin has a page for the kind (a PersistentVolume and a StorageClass both have one).
 
 const NOTHING: Json = {};
 

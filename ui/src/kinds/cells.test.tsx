@@ -395,6 +395,7 @@ describe('IdentityCell for a kind that has a page of one object: the name is a l
       'ConfigMap',
       'Secret',
       'Service',
+      'PersistentVolume',
       'PersistentVolumeClaim',
       'StorageClass',
       'ServiceAccount',
