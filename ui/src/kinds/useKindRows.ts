@@ -93,12 +93,16 @@ const NO_ROWS: readonly never[] = [];
 
 type AuthorityIssue = 'denied' | 'sign-in' | 'binding';
 
-function authorityIssue(error: unknown): AuthorityIssue | undefined {
+/**
+ * What an error says of the read's authority. A source that gave up reconnecting says RESET_REQUIRED too, but the host retires the members of a binding it has retired (and its view has none to show),
+ * so a reset that leaves members in the view is a loss of continuity: its rows are stale, not refused (`held`).
+ */
+function authorityIssue(error: unknown, held = false): AuthorityIssue | undefined {
   if (error === null || error === undefined) return undefined;
   const { status, code } = parseAppError(error);
   if (status === 403 || code === 'FORBIDDEN') return 'denied';
   if (status === 401) return 'sign-in';
-  if (code === 'RESET_REQUIRED') return 'binding';
+  if (code === 'RESET_REQUIRED') return held ? undefined : 'binding';
   return undefined;
 }
 
@@ -187,8 +191,10 @@ export function useKindRows<TRow extends KindRow>(
   const sourceClosed = source?.state === 'closed';
   const healthySource = (source?.state === 'following' || source?.state === 'finished') && source.error === undefined;
   const classify = filterList && connected;
-  const sourceIssue = classify ? authorityIssue(source?.error) : undefined;
-  const collectionIssue = classify ? authorityIssue(collectionError) : undefined;
+  // A refetch of a failed source rejects with the status error the source already gave, so both are read the same way.
+  const held = ((snapshot ?? page)?.records.length ?? 0) > 0;
+  const sourceIssue = classify ? authorityIssue(source?.error, held) : undefined;
+  const collectionIssue = classify ? authorityIssue(collectionError, held) : undefined;
   const firstIssue = classify ? authorityIssue(firstError) : undefined;
   const issue = classify
     ? authorityIssue(resourceTypes.error) ?? authorityIssue(target.error) ?? sourceIssue ?? collectionIssue ?? firstIssue

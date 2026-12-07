@@ -871,6 +871,60 @@ describe('filter-list source evidence', () => {
     expect(refetchTarget).toHaveBeenCalledTimes(1);
     expect(refetchCollection).not.toHaveBeenCalled();
   });
+
+  it('keeps the rows on screen, stale, when the feed gives up reconnecting with its members still held, and Refresh asks that source again instead of admitting it anew', async () => {
+    const collection = [pod('visible')];
+    answer({ collection, viewGeneration: 'G0', enumeration: 'exhausted' });
+    const { result, rerender } = read(podDefinition, 'reconnect-limit');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    const initial = result.current;
+
+    // The host replays the members it holds while the feed reopens. At its limit it says RESET_REQUIRED of a source that kept them: a loss of continuity, not a retired binding.
+    answer({ collection, viewGeneration: 'replay', enumeration: 'exhausted',
+      source: { state: 'failed', error: { code: 'RESET_REQUIRED', title: '', message: 'Source reconnect limit reached.' } } });
+    rerender();
+    expect(result.current.filtering).toEqual({ contextKey: initial.filtering.contextKey, access: 'stale', received: 'snapshot', enumeration: 'unknown' });
+    expect(names(result.current.rows)).toEqual(['visible']);
+    expect(result.current.state.kind).toBe('failed');
+
+    await act(async () => result.current.refresh());
+    expect(refetchCollection).toHaveBeenCalledTimes(1);
+    expect(refetchTarget).not.toHaveBeenCalled();
+
+    // The refetch rejects with the error the source already gave: the rows are not refused for it.
+    const gaveUp = { code: 'RESET_REQUIRED', title: '', message: 'Source reconnect limit reached.' };
+    answer({ collection, viewGeneration: 'replay', enumeration: 'exhausted', collectionError: gaveUp, source: { state: 'failed', error: gaveUp } });
+    rerender();
+    expect(result.current.filtering).toEqual({ contextKey: initial.filtering.contextKey, access: 'stale', received: 'snapshot', enumeration: 'unknown' });
+    expect(names(result.current.rows)).toEqual(['visible']);
+
+    // The feed opens again under a generation nothing vouches for, then a snapshot completes: the rows never left.
+    answer({ collection, viewGeneration: 'reopened', enumeration: 'exhausted', source: { state: 'opening' }, syncing: true });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', contextKey: initial.filtering.contextKey });
+    expect(names(result.current.rows)).toEqual(['visible']);
+
+    answer({ collection: [pod('current')], viewGeneration: 'G1', enumeration: 'exhausted', source: { state: 'following' } });
+    rerender();
+    expect(result.current.filtering).toEqual(initial.filtering);
+    expect(names(result.current.rows)).toEqual(['current']);
+  });
+
+  it('refuses a source that says RESET_REQUIRED with no member left, and admits it anew on Refresh', async () => {
+    answer({ collection: [pod('visible')], viewGeneration: 'G0', enumeration: 'exhausted' });
+    const { result, rerender } = read(podDefinition, 'binding-retired');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+
+    answer({ collection: [], viewGeneration: 'G1', enumeration: 'exhausted',
+      source: { state: 'failed', error: { code: 'RESET_REQUIRED', title: '', message: 'Source binding changed.' } } });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'unavailable', received: 'none', enumeration: 'unknown' });
+    expect(result.current.rows).toEqual([]);
+
+    await act(async () => result.current.refresh());
+    expect(refetchTarget).toHaveBeenCalledTimes(1);
+    expect(refetchCollection).not.toHaveBeenCalled();
+  });
 });
 
 describe('the bounded first set (owner decision A10)', () => {
