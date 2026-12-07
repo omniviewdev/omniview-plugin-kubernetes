@@ -1,12 +1,6 @@
 .Root {
   overflow: auto;
   max-height: 100%;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.Root::-webkit-scrollbar {
-  display: none;
 }
 
 .List {

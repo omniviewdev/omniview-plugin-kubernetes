@@ -6,10 +6,4 @@
   overflow-y: auto;
   overflow-x: hidden;
   max-width: 100%;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.content::-webkit-scrollbar {
-  display: none;
 }
