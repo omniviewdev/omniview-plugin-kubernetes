@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkutils "github.com/omniviewdev/plugin-sdk/pkg/utils"
+	"github.com/omniviewdev/plugin-sdk/settings"
 )
 
 type kubeConnectionProvider struct {
@@ -312,7 +314,9 @@ func (p *kubeConnectionProvider) GetNamespaces(ctx context.Context, client *clie
 	}
 }
 
-// WatchConnections watches kubeconfig files for changes.
+// WatchConnections watches kubeconfig files for changes. The watched set follows the kubeconfigs setting: a path
+// that is added is watched from then on, and one that is removed is not. Re-running discovery after the setting
+// changes is the job of the setting's connection discovery effect (see main.go), not of this watch.
 func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan []types.Connection, error) {
 	session, ok := resource.SessionFromContext(ctx)
 	if !ok || session.PluginConfig == nil {
@@ -333,12 +337,20 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 	type watchSet struct {
 		mu    sync.Mutex
+		paths []string
 		files map[string]struct{}
 		dirs  map[string]struct{}
 	}
 	ws := &watchSet{
+		paths: kubeconfigs,
 		files: make(map[string]struct{}),
 		dirs:  make(map[string]struct{}),
+	}
+
+	configured := func() []string {
+		ws.mu.Lock()
+		defer ws.mu.Unlock()
+		return slices.Clone(ws.paths)
 	}
 
 	addWatch := func(path string) {
@@ -366,12 +378,41 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 	}
 
+	// followSetting makes the watched set the configured set: new paths are watched, paths no longer configured are not.
+	followSetting := func(paths []string) {
+		wantFiles := make(map[string]struct{}, len(paths))
+		wantDirs := make(map[string]struct{}, len(paths))
+		for _, path := range paths {
+			expanded, _ := sdkutils.ExpandTilde(path)
+			wantFiles[expanded] = struct{}{}
+			wantDirs[filepath.Dir(expanded)] = struct{}{}
+		}
+		ws.mu.Lock()
+		ws.paths = slices.Clone(paths)
+		for file := range ws.files {
+			if _, keep := wantFiles[file]; !keep {
+				_ = w.Remove(file)
+				delete(ws.files, file)
+			}
+		}
+		for dir := range ws.dirs {
+			if _, keep := wantDirs[dir]; !keep {
+				_ = w.Remove(dir)
+				delete(ws.dirs, dir)
+			}
+		}
+		ws.mu.Unlock()
+		for _, path := range paths {
+			addWatch(path)
+		}
+	}
+
 	for _, p := range kubeconfigs {
 		addWatch(p)
 	}
 
 	pushRefresh := func() {
-		conns, err := p.loadConnectionsFromPaths(kubeconfigs)
+		conns, err := p.loadConnectionsFromPaths(configured())
 		if err != nil {
 			connectionLogger().Warnw(ctx, "connection refresh failed", diag.ClassifyError(err, false).LogFields()...)
 			return
@@ -392,6 +433,16 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 	pushRefresh()
 
+	// A change of the setting is read when it is handled, not when it is sent, so the latest value wins however
+	// many changes arrive while the watcher is busy.
+	configChanged := make(chan struct{}, 1)
+	cancelSubscription := session.PluginConfig.Subscribe(settings.Keys("kubeconfigs"), func(context.Context, settings.ChangeSet) {
+		select {
+		case configChanged <- struct{}{}:
+		default:
+		}
+	})
+
 	const debounce = 250 * time.Millisecond
 	timer := time.NewTimer(time.Hour)
 	if !timer.Stop() {
@@ -400,6 +451,7 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 	go func() {
 		defer func() {
+			cancelSubscription()
 			_ = w.Close()
 			close(out)
 		}()
@@ -419,8 +471,16 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			case <-ctx.Done():
 				return
 
+			case <-configChanged:
+				paths, err := session.PluginConfig.GetStringSlice("kubeconfigs")
+				if err != nil {
+					connectionLogger().Warnw(ctx, "kubeconfigs setting unreadable; keeping the watched files", diag.ClassifyError(err, false).LogFields()...)
+					continue
+				}
+				followSetting(paths)
+
 			case ev := <-w.Events:
-				for _, p := range kubeconfigs {
+				for _, p := range configured() {
 					ep, _ := sdkutils.ExpandTilde(p)
 					if filepath.Dir(ep) == filepath.Dir(ev.Name) || ep == ev.Name {
 						addWatch(p)

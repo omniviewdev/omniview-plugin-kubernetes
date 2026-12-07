@@ -4,10 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	pkgsettings "github.com/omniviewdev/plugin-sdk/settings"
 	"github.com/omniviewdev/plugin-sdk/settings/settingstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,6 +143,47 @@ func TestWatchConnectionsRefreshesAtomicReplacementAndCloses(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatal("missing snapshot after atomic kubeconfig replacement")
+		}
+	}
+}
+
+// A kubeconfig added to the setting is watched from then on, in a directory that was not watched before.
+func TestWatchConnectionsFollowsTheKubeconfigsSetting(t *testing.T) {
+	first := filepath.Join(t.TempDir(), "config")
+	added := filepath.Join(t.TempDir(), "config")
+	writeConnectionTestConfig(t, first, "first")
+	writeConnectionTestConfig(t, added, "added-before")
+	config := &settingstest.StubProvider{StringSlices: map[string][]string{"kubeconfigs": {first}}}
+	ctx, cancel := context.WithCancel(resourcev2.WithSession(context.Background(), resourcev2.Session{PluginConfig: config}))
+	defer cancel()
+	p := &kubeConnectionProvider{logger: zap.NewNop().Sugar()}
+	updates, err := p.WatchConnections(ctx)
+	require.NoError(t, err)
+	select {
+	case initial := <-updates:
+		require.Len(t, initial, 1)
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing initial connection snapshot")
+	}
+
+	config.StringSlices["kubeconfigs"] = []string{first, added}
+	require.NoError(t, config.Publish(ctx, pkgsettings.NewChangeSet(map[string]pkgsettings.Change{"kubeconfigs": {Old: []string{first}, New: []string{first, added}}})))
+	// The watcher reads the setting when it handles the change; the write below can only be seen once it watches the new directory.
+	deadline := time.After(10 * time.Second)
+	for attempt := 0; ; attempt++ {
+		writeConnectionTestConfig(t, added, "added-"+strconv.Itoa(attempt))
+		select {
+		case snapshot := <-updates:
+			names := make([]string, 0, len(snapshot))
+			for _, connection := range snapshot {
+				names = append(names, connection.Name)
+			}
+			if slices.Contains(names, "first") && len(names) == 2 {
+				return
+			}
+		case <-time.After(500 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("a change to a kubeconfig added in the setting was not watched")
 		}
 	}
 }

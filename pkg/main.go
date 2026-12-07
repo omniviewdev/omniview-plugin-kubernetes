@@ -68,12 +68,13 @@ func main() {
 		ID: pluginid.ID,
 		Settings: []settings.Setting{
 			{
-				ID:              "kubeconfigs",
-				Label:           "Kubeconfigs",
-				Description:     "A list of available Kubeconfigs to use",
-				Type:            settings.Text,
-				Default:         []string{"~/.kube/config"},
-				RequiresRestart: true,
+				ID:          "kubeconfigs",
+				Label:       "Kubeconfigs",
+				Description: "A list of available Kubeconfigs to use",
+				Type:        settings.Text,
+				Default:     []string{"~/.kube/config"},
+				// A change re-runs connection discovery: new contexts appear and removed ones go, with no restart.
+				Effects: []settings.Effect{settings.EffectConnectionDiscovery},
 				FileSelection: &settings.SettingFileSelection{
 					Enabled:      true,
 					AllowFolders: false,
