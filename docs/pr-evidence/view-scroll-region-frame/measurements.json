@@ -1,0 +1,186 @@
+{
+ "1280x800": {
+  "homeTop": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 52,
+    "h": 28
+   },
+   "action": {
+    "label": "Kubernetes settings",
+    "y": 52
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 0,
+     "scrollHeight": 949,
+     "clientHeight": 639
+    }
+   ]
+  },
+  "homeScrolledTo": 310,
+  "homeScrolled": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 52,
+    "h": 28
+   },
+   "action": {
+    "label": "Kubernetes settings",
+    "y": 52
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 310,
+     "scrollHeight": 949,
+     "clientHeight": 639
+    }
+   ]
+  },
+  "settingsTop": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 76,
+    "h": 28
+   },
+   "action": {
+    "label": "Connection settings",
+    "y": 6
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 0,
+     "scrollHeight": 1016,
+     "clientHeight": 615
+    }
+   ]
+  },
+  "settingsScrolledTo": 401,
+  "settingsScrolled": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 76,
+    "h": 28
+   },
+   "action": {
+    "label": "Connection settings",
+    "y": 6
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 401,
+     "scrollHeight": 1016,
+     "clientHeight": 615
+    }
+   ]
+  }
+ },
+ "1440x900": {
+  "homeTop": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 52,
+    "h": 28
+   },
+   "action": {
+    "label": "Kubernetes settings",
+    "y": 52
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 0,
+     "scrollHeight": 949,
+     "clientHeight": 739
+    }
+   ]
+  },
+  "homeScrolledTo": 210,
+  "homeScrolled": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 52,
+    "h": 28
+   },
+   "action": {
+    "label": "Kubernetes settings",
+    "y": 52
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 210,
+     "scrollHeight": 949,
+     "clientHeight": 739
+    }
+   ]
+  },
+  "settingsTop": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 76,
+    "h": 28
+   },
+   "action": {
+    "label": "Connection settings",
+    "y": 6
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 0,
+     "scrollHeight": 1016,
+     "clientHeight": 715
+    }
+   ]
+  },
+  "settingsScrolledTo": 301,
+  "settingsScrolled": {
+   "docScroll": 0,
+   "docOverflow": 0,
+   "title": {
+    "y": 76,
+    "h": 28
+   },
+   "action": {
+    "label": "Connection settings",
+    "y": 6
+   },
+   "regions": [
+    {
+     "tag": "div",
+     "part": "view-frame-body",
+     "cls": "ViewFrame-module_body_1eq0ea",
+     "scrollTop": 301,
+     "scrollHeight": 1016,
+     "clientHeight": 715
+    }
+   ]
+  }
+ }
+}
