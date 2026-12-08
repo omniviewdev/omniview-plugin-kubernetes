@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, flagCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { storageClassCommands, storageClassOverview } from './detail';
 import {
   storageClassRecord,
   storageClassRow,
@@ -132,4 +133,11 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
         ageCell(createdAt, now, 'The StorageClass has no creation time.'),
     },
   ],
+  // The page of one StorageClass (`./detail.ts`), drawn by the generic detail page.
+  detail: {
+    page: 'storageclass',
+    identity: ['name'],
+    overview: storageClassOverview,
+    commands: storageClassCommands,
+  },
 };

@@ -1,10 +1,12 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import { podSpecModel } from '../../podspec/model';
+import type { PodSpecDetail } from '../../podspec/object';
 import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { conditionInputs, controllerOf, detailMeta, podTemplateOf, selectorOf, type DetailMeta } from '../detail/object';
+import { conditionInputs, controllerOf, detailMeta, podTemplateOf, selectorOf, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { selectorItems, type SelectorDetail } from '../detail/text';
 import { bodyOf, isObject, type Json } from '../object';
@@ -12,13 +14,15 @@ import { bodyOf, isObject, type Json } from '../object';
 import { replicaSetRow, type ReplicaSetRow } from './row';
 
 // The page of one ReplicaSet: what it says of the object a record holds, from the mock's `OVERVIEW.ReplicaSet` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the
-// words are the mock's. The header's word is the list's (`replicaSetRow`), so the page and the row never disagree about what state the ReplicaSet is in. The tables of the template and the related
+// words are the mock's. The header's word is the list's (`replicaSetRow`), so the page and the row never disagree about what state the ReplicaSet is in. The template's containers and volumes are drawn as a Pod's are (`../../podspec/`); the related
 // Pods are not here: the status file of K2c-1 says what each needs.
 
 /** The part of a ReplicaSet that its page reads, beyond what its list reads (`./object.ts`). */
 export type ReplicaSetDetail = {
   readonly metadata: DetailMeta;
   readonly spec: {
+    /** What the Pod template says: its containers and volumes. */
+    readonly template: PodSpecDetail;
     readonly selector?: SelectorDetail | undefined;
     /** The service account of the Pods it makes, from the template. */
     readonly serviceAccountName?: string | undefined;
@@ -36,7 +40,7 @@ export function replicaSetDetail(host: HostRecord): ReplicaSetDetail {
   const specification = isObject(spec) ? spec : {};
   return {
     metadata: detailMeta(metadata),
-    spec: { selector: selectorOf(specification.selector), serviceAccountName: podTemplateOf(specification).serviceAccountName },
+    spec: { template: templateSpecOf(specification), selector: selectorOf(specification.selector), serviceAccountName: podTemplateOf(specification).serviceAccountName },
     status: isObject(status) ? { conditions: conditionInputs(status.conditions) } : undefined,
   };
 }
@@ -57,6 +61,7 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
+    template: podSpecModel(spec.template, metadata.namespace),
     summary: summaryOf(row),
     details: facts(
       refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),

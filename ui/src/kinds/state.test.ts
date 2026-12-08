@@ -151,6 +151,13 @@ describe('connected: the rows', () => {
     expect(readKindState(reads({ rows: 0, complete: false })).state).toEqual({ kind: 'loading' });
   });
 
+  it('is the failure, and never an empty set, when a read failed and there are no rows: an empty reply cannot hide one', () => {
+    const result = readKindState(reads({ rows: 0, complete: true, read: { error: UNAVAILABLE, source: undefined } }));
+
+    expect(result.state).toMatchObject({ kind: 'unreachable' });
+    expect(result.failure).toBeUndefined();
+  });
+
   it('keeps the rows and reports the failure beside them, rather than replacing the list', () => {
     const result = readKindState(reads({ rows: 256, read: { error: UNAVAILABLE, source: undefined } }));
 

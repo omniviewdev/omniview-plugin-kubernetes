@@ -84,13 +84,6 @@ func main() {
 			klogconfig.Setting(),
 			resourcev2.ConnectionAcquisitionTimeoutSetting(),
 			{
-				ID:          "shell",
-				Label:       "Shell",
-				Description: "The default shell to use for running commands and authenticating with Kubernetes clusters.",
-				Type:        settings.Text,
-				Default:     "/bin/zsh",
-			},
-			{
 				ID:          "layout",
 				Label:       "Layout",
 				Description: "The layout to use for the cluster resource sidebar",
@@ -172,8 +165,12 @@ func main() {
 	if err := credentials.Register(plugin, broker.Enabled()); err != nil {
 		panic(fmt.Sprintf("failed to register credentials: %v", err))
 	}
-	// The operations that build a client of their own from the kubeconfig ask the broker first.
-	utils.SetFileIdentityGate(broker)
+	// The operations that build a client of their own from the kubeconfig ask the broker first. With the broker off there is no
+	// gate: a broker that is off ties no stream to an identity (its sessions are their parents), so a gate would refuse every
+	// exec, attach and port-forward stream as untied (utils.requireTied).
+	if broker.Enabled() {
+		utils.SetFileIdentityGate(broker)
+	}
 
 	// Serve the plugin
 	plugin.Serve()

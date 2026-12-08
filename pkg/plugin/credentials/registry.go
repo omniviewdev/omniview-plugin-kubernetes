@@ -16,6 +16,11 @@ import (
 
 var (
 	errBound = resourcev2.NewError("UNSUPPORTED", "This connection signs in with a stored credential, which this operation does not support yet.")
+	// errNoTarget is what the start of a bound connection fails with when the server that its clients send their requests to cannot be
+	// told to the host as an origin: a socket, or an address with a path (a proxy that routes by it), a user name, a query or a
+	// fragment. The host holds a credential to the server that it was approved for, which it cannot do for an address it is not told,
+	// so the credential is not leased and nothing is sent. The reason is fixed: it names neither the address nor the kubeconfig.
+	errNoTarget = resourcev2.NewError("UNSUPPORTED", "This connection signs in with a stored credential, and its server cannot be told to Omniview as an origin (a socket, or an address with a path), so it did not start.")
 	// errNotStarted is what an operation that would run as the kubeconfig's identity gets while the registry does not hold the
 	// connection as started in its current generation: it is not started, it is being stopped, it is between two
 	// generations, or the start that is running was replaced by a newer one. Whether it is bound is not known then.
@@ -100,10 +105,18 @@ func (r *Registry) Enabled() bool { return r != nil && r.enabled }
 // the identity of the kubeconfig. The generation is numbered when Open begins, so that it is older than any that
 // begins after it however long it takes, and it is not visible to AdmitFileIdentity until Commit.
 //
+// A bound connection tells the host where it sends the credential: the origin of the server that its clients send their requests
+// to. server says what that server is, as the clients take it, and is asked only when a source is attached to the slot, so that a
+// connection that is bound to nothing starts as it always did whatever its server is. A bound connection whose server cannot be an
+// origin does not start (errNoTarget), and neither does one that server refuses with a reason of its own: an error of the SDK's class
+// of resource errors (resourcev2.NewError) is the reason that the start fails with, as it is, and must name nothing of what it refuses.
+//
 // When a source is attached to the slot the connection signs in with a credential from then on, whether or not this start can
 // follow it, and the sessions that were opened as the file's identity end before Open returns.
-func (r *Registry) Open(ctx context.Context, connectionID string) (*Generation, error) {
-	return r.open(ctx, connectionID, acquire)
+func (r *Registry) Open(ctx context.Context, connectionID string, server func() (string, error)) (*Generation, error) {
+	return r.open(ctx, connectionID, func(ctx context.Context, slot string, log logging.Logger) (*Bearer, bool, error) {
+		return acquire(ctx, slot, server, log)
+	})
 }
 
 // acquirer is how a start finds what the connection signs in with: acquire, in the plugin.
@@ -163,10 +176,10 @@ func (r *Registry) endEra(connectionID string) {
 //   - no source context (the context is not one of a credential-enabled start), or a slot that is declared and
 //     has no source attached: the connection is not bound, and acquire returns no holder and no error;
 //   - any other failure of the lookup, an undeclared slot (a mistyped name) among them: an error;
-//   - a source: the connection is bound, whatever follows; the holder follows the source (follow), and the start
-//     fails if that fails, for any reason.
-func acquire(ctx context.Context, slot string, log logging.Logger) (*Bearer, bool, error) {
-	source, err := credential.SourceFor(ctx, slot)
+//   - a source: the connection is bound, whatever follows; the source that is followed tells the host where the
+//     credential is sent (reporting), the holder follows it (follow), and the start fails if either fails, for any reason.
+func acquire(ctx context.Context, slot string, server func() (string, error), log logging.Logger) (*Bearer, bool, error) {
+	_, err := credential.SourceFor(ctx, slot)
 	switch {
 	case err == nil:
 	case errors.Is(err, credential.ErrCredentialRequired), errors.Is(err, credential.ErrNoSourceContext):
@@ -174,8 +187,40 @@ func acquire(ctx context.Context, slot string, log logging.Logger) (*Bearer, boo
 	default:
 		return nil, false, err
 	}
+	source, err := reporting(ctx, slot, server)
+	if err != nil {
+		return nil, true, err
+	}
 	bearer, err := follow(ctx, source, slot, log)
 	return bearer, true, err
+}
+
+// reporting is the source of the slot that tells the host, with every Get and Watch, the origin of the server that the credential is
+// sent to (credential.WithTarget), so that the host can compare it with the server that the credential was approved for. A server that
+// cannot be had, or that is not an origin (a socket, or an address with a path, a user name, a query or a fragment), is errNoTarget:
+// the credential is not leased, and nothing is sent. So is a server that refuses to be told with a reason of its own: the start fails
+// with that reason (reasonOf).
+func reporting(ctx context.Context, slot string, server func() (string, error)) (credential.Source, error) {
+	address, err := server()
+	if err != nil {
+		return nil, reasonOf(err)
+	}
+	origin, err := credential.Origin(address)
+	if err != nil {
+		return nil, errNoTarget
+	}
+	return credential.SourceFor(ctx, slot, credential.WithTarget(origin))
+}
+
+// reasonOf is what a start fails with when the server of its connection cannot be had: the reason of the server's own when it is a
+// classified resource error, which is a sentence that the server fixed and that names nothing of what it refused, and errNoTarget for
+// any other failure, whose text may name the address or the file.
+func reasonOf(err error) error {
+	var classified *resourcev2.ResourceOperationError
+	if errors.As(err, &classified) {
+		return err
+	}
+	return errNoTarget
 }
 
 // follow is the start of a bound generation: one Get of the host, and a watch that runs on the lifetime of the

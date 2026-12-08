@@ -2,6 +2,7 @@ import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition
 import { ageCell, countCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { serviceAccountCommands, serviceAccountOverview } from './detail';
 import {
   serviceAccountRecord,
   serviceAccountRow,
@@ -77,4 +78,11 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
         ageCell(createdAt, now, 'The ServiceAccount has no creation time.'),
     },
   ],
+  // The page of one ServiceAccount (`./detail.ts`), drawn by the generic detail page.
+  detail: {
+    page: 'serviceaccount',
+    identity: ['namespace', 'name'],
+    overview: serviceAccountOverview,
+    commands: serviceAccountCommands,
+  },
 };

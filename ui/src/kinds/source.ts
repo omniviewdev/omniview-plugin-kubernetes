@@ -112,19 +112,26 @@ function unreadyFilterState<TRow extends KindRow>(view: KindReadView<TRow>, plur
   if (view.identityFailure !== undefined) {
     return failed('failed', `The data scope for ${plural} could not be verified.`, view, words, view.identityFailure === 'retry');
   }
-  return failed('failed', access === 'stale' ? 'Current results are not available.' : undefined, view, words);
+  // A stale source with no rows to show is not a failure: its rows are on their way (the live feed is opening again, the first reply has not been placed yet), and the page waits for them and says so once the wait has lasted.
+  return access === 'stale' ? LOADING : failed('failed', undefined, view, words);
 }
 
-/** Filter lists may use only the current authorized publication, not whatever rows the query cache retains. */
+/**
+ * Filter lists draw only the rows of an authorized reply: a readable one, and a stale one, the last rows received, which the page keeps on screen and acts on none of. Whatever else the query cache retains is never offered.
+ * Rows kept beside a failure are the list's own words for it (`stateOf`); only a list with no rows is its failure.
+ */
 export function kindFilterListSource<TRow extends KindRow>(view: KindReadView<TRow>, plural: string): ListFilterSource<TRow> {
   const { filtering } = view;
-  const readable = filtering.access === 'readable' && filtering.received !== 'none';
-  const state = readable ? READY : unreadyFilterState(view, plural);
+  const replied = filtering.received !== 'none';
+  const readable = filtering.access === 'readable' && replied;
+  const shown = readable || (filtering.access === 'stale' && replied);
+  const state = readable ? READY : shown ? stateOf(view, listWords(view, plural)) : unreadyFilterState(view, plural);
   return {
     state,
     filtering,
-    rows: readable ? view.rows : NO_ROWS,
+    rows: shown ? view.rows : NO_ROWS,
     complete: readable && filtering.enumeration === 'exhausted',
+    // A readable list's: a reply that is stale is not one being refreshed (the runtime reports `isSyncing` while the live feed opens again, and the page would hold its Refresh for it, which is how the person asks again).
     refreshing: readable && view.refreshing,
     refresh: state.kind === 'failed' && state.retry !== undefined ? view.retry : view.refresh,
   };

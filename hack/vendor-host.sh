@@ -10,6 +10,7 @@
 #   ui/vendor/HOST_COMMIT                           the exact revision of the host dependencies and contract
 #   ui/src/contract/{v1,page,definition,detailDefinition,shell}.ts   the types of the contribution contract, as the host's ui-next/ declares them (types only): the list page's
 #                                                   and the detail page's definitions, the barrel of their type exports (`page.ts`, from ui-next/page/index.ts) and the shell's
+#   ui/src/contract/prose.ts                        the host's guard against sentences on a surface (ui-next/testing/prose.ts): a helper of the tests, which no bundle imports
 #
 # Until those host packages are available together under a public dist-tag, the plugin builds against
 # the packs above; the public point package retains its exact registry version through a local override.
@@ -86,6 +87,12 @@ vendor_types ui-next/plugins/contract/v1.ts v1.ts
 vendor_types ui-next/page/definition.ts definition.ts
 vendor_types ui-next/page/detailDefinition.ts detailDefinition.ts
 vendor_types ui-next/shell/registration.ts shell.ts
+
+# The guard that a main surface carries no sentence is the host's too (`expectNoProse`), and the host's tests of its own surfaces and a plugin's tests of its pages hold to the same limit, so it is copied unchanged.
+{
+  printf '// Vendored from omniviewdev/omniview %s (the commit in ui/vendor/HOST_COMMIT): a helper of the tests, which no bundle imports. Do not edit; hack/vendor-host.sh writes it.\n' ui-next/testing/prose.ts
+  cat "$host/ui-next/testing/prose.ts"
+} >"$contract/prose.ts"
 
 # `page.ts` is what `v1.ts` reads as the host's `ui-next/page` package: the type exports of that package's index (the list page's and the detail page's definitions), and nothing
 # else (its values are components the plugin never imports). It fails when the index has none, so a host that moved them is noticed here and not by a type error elsewhere.

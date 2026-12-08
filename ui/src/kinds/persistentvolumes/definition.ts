@@ -3,6 +3,7 @@ import { ageCell, statusCell, textCell } from '../display';
 import { bytesText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
+import { persistentVolumeCommands, persistentVolumeOverview } from './detail';
 import {
   persistentVolumeRecord,
   persistentVolumeRow,
@@ -133,4 +134,11 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
         ageCell(createdAt, now, 'The PersistentVolume has no creation time.'),
     },
   ],
+  // The page of one PersistentVolume (`./detail.ts`), drawn by the generic detail page. A volume lives in no namespace: its name alone says which.
+  detail: {
+    page: 'persistentvolume',
+    identity: ['name'],
+    overview: persistentVolumeOverview,
+    commands: persistentVolumeCommands,
+  },
 };
