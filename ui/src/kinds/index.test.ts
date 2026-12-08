@@ -485,6 +485,8 @@ describe.each(KINDS.map((kind) => [kind.kind, kind] as const))(
       const list = listDefinition(kind, detailTarget);
       expect(kind.namespaced).toBe(!clustered);
       expect(list.lines).toBe(1);
+      // Every kind leads its Name cell with the 20 px tile, so every list says its rows are as tall as it.
+      expect(list.rowGlyph).toBe(20);
       expect(list.columns[0]?.id).toBe('name');
       const namespace = list.columns.find((column) => column.id === 'namespace');
       if (clustered) {
