@@ -49,6 +49,7 @@ for platform in "$@"; do
   sed -e "s/^version: .*/version: $VERSION/" -e "s/^id: .*/id: $PLUGIN_ID/" \
     plugin.yaml > "$stage/plugin.yaml"
   cp -R ui/dist/assets/. "$stage/assets/"
+  cp assets/icon.svg "$stage/assets/icon.svg"
 
   COPYFILE_DISABLE=1 tar -czf "dist/$PLUGIN_ID-$platform.tar.gz" -C "$stage" plugin.yaml bin assets
 done

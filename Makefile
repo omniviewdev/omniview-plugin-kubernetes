@@ -38,6 +38,7 @@ package:
 	mkdir -p ./.package/assets
 	cd ./ui && OMNIVIEW_BUILD_OUTPUT_DIRECTORY=dist pnpm run build && cd ..
 	cp -r ui/dist/assets/* ./.package/assets/
+	cp assets/icon.svg ./.package/assets/icon.svg
 
 	# Copy metadata (shared)
 	cp plugin.yaml ./.package/
