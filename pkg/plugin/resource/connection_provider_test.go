@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -169,17 +168,30 @@ func TestWatchConnectionsFollowsTheKubeconfigsSetting(t *testing.T) {
 
 	config.StringSlices["kubeconfigs"] = []string{first, added}
 	require.NoError(t, config.Publish(ctx, pkgsettings.NewChangeSet(map[string]pkgsettings.Change{"kubeconfigs": {Old: []string{first}, New: []string{first, added}}})))
-	// The watcher reads the setting when it handles the change; the write below can only be seen once it watches the new directory.
+	// The change itself sends a snapshot of the new set. Take it first: it is not proof that the new directory is watched.
+	namesOf := func(snapshot []types.Connection) []string {
+		names := make([]string, 0, len(snapshot))
+		for _, connection := range snapshot {
+			names = append(names, connection.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	select {
+	case snapshot := <-updates:
+		require.Equal(t, []string{"added-before", "first"}, namesOf(snapshot))
+	case <-time.After(5 * time.Second):
+		t.Fatal("no snapshot after the change of the setting")
+	}
+
+	// Only a file event from the new directory can put a context that did not exist at the change into a later snapshot.
+	// The watcher may still be attaching to the directory, so the write is repeated until it is seen.
 	deadline := time.After(10 * time.Second)
-	for attempt := 0; ; attempt++ {
-		writeConnectionTestConfig(t, added, "added-"+strconv.Itoa(attempt))
+	for {
+		writeConnectionTestConfig(t, added, "added-after")
 		select {
 		case snapshot := <-updates:
-			names := make([]string, 0, len(snapshot))
-			for _, connection := range snapshot {
-				names = append(names, connection.Name)
-			}
-			if slices.Contains(names, "first") && len(names) == 2 {
+			if slices.Equal(namesOf(snapshot), []string{"added-after", "first"}) {
 				return
 			}
 		case <-time.After(500 * time.Millisecond):
