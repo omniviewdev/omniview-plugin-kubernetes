@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -238,17 +239,27 @@ func bindLease(t *testing.T, h *credentialtest.Harness, secret string) {
 // manages, and the harness's teardown runs DestroyClient.
 func startClients(t *testing.T, h *credentialtest.Harness, provider *kubernetesProvider, connection *types.Connection) (*clients.ClientSet, error) {
 	t.Helper()
+	set, _, err := startClientsWithCause(t, h, provider, connection)
+	return set, err
+}
+
+// startClientsWithCause is startClients and, as well, the error that CreateClient returned, which the SDK reduces to its class on the
+// way out of the start: the sentence that a start fails with is there.
+func startClientsWithCause(t *testing.T, h *credentialtest.Harness, provider *kubernetesProvider, connection *types.Connection) (*clients.ClientSet, error, error) {
+	t.Helper()
 	var set *clients.ClientSet
+	var cause error
 	err := h.Start(t.Context(), func(hook context.Context) (func(), error) {
 		session := resourcev2.WithSession(hook, resourcev2.Session{Connection: connection})
 		created, err := provider.connections.CreateClient(session)
 		if err != nil {
+			cause = err
 			return nil, err
 		}
 		set = created
 		return func() { _ = provider.connections.DestroyClient(context.Background(), created) }, nil
 	})
-	return set, err
+	return set, cause, err
 }
 
 // requestsOf makes the requests a connection makes in its first moments, through every client of the generation that reaches the API.
@@ -336,6 +347,151 @@ func TestABoundConnectionIsAuthenticatedByTheLeasedTokenAndByNothingOfItsKubecon
 			assert.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(registry.RequireFileIdentity(connection.ID)), "a bound connection is refused to every operation that would use the kubeconfig's identity")
 		})
 	}
+}
+
+// The host is told the origin of the server that the clients of the connection send their requests to, which is the one that the
+// kubeconfig names, with the Get and the Watch that the start opens with.
+func TestABoundConnectionTellsTheHostTheOriginOfTheServerItsClientsSendTheTokenTo(t *testing.T) {
+	api := newCredentialAPI(t)
+	h := mountBroker(t)
+	bindLease(t, h, leasedSecret)
+	provider, _ := newCredentialProvider(t, credentials.NewRegistry(true))
+	connection := stageConnection(t, api, &clientcmdapi.AuthInfo{Token: "file-token"})
+
+	set, err := startClients(t, h, provider, connection)
+
+	require.NoError(t, err)
+	assert.Equal(t, api.server.URL, set.RESTConfig.Host, "the clients are built for the server of the kubeconfig")
+	want, err := credential.Origin(set.RESTConfig.Host)
+	require.NoError(t, err)
+	assert.Equal(t, [][]credential.Claim{{want}, {want}}, h.ReportedTargets(credentials.SlotAccess), "and the host was told that origin")
+}
+
+// A connection whose context was pointed at another server than the one its credential was approved for tells the host so, and a host
+// that holds the credential to the first refuses it: the connection does not start, and nothing is sent to either server.
+func TestAConnectionThatWasPointedAtAnotherServerIsRefusedByAHostThatApprovedTheFirstAndNothingIsSent(t *testing.T) {
+	approved, repointed := newCredentialAPI(t), newCredentialAPI(t)
+	h := mountBroker(t)
+	bindLease(t, h, leasedSecret)
+	first, err := credential.Origin(approved.server.URL)
+	require.NoError(t, err)
+	require.NoError(t, h.PinTarget(credentials.SlotAccess, first))
+	provider, _ := newCredentialProvider(t, credentials.NewRegistry(true))
+	connection := stageConnection(t, repointed, &clientcmdapi.AuthInfo{Token: "file-token"})
+
+	set, startErr := startClients(t, h, provider, connection)
+
+	require.Error(t, startErr)
+	assert.Nil(t, set)
+	assert.Equal(t, "FORBIDDEN", resourcev2.ErrorCode(startErr))
+	now, err := credential.Origin(repointed.server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, [][]credential.Claim{{now}}, h.ReportedTargets(credentials.SlotAccess), "the host was told the server that the context points at now")
+	assert.Empty(t, repointed.seen(), "nothing was sent to the server that the connection was pointed at")
+	assert.Empty(t, approved.seen())
+}
+
+// restage writes the kubeconfig of a staged connection again, with the cluster as it is now: what someone who can edit the file does.
+func restage(t *testing.T, connection *types.Connection, cluster *clientcmdapi.Cluster) {
+	t.Helper()
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = cluster
+	config.AuthInfos["user"] = &clientcmdapi.AuthInfo{Token: "file-token"}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	config.CurrentContext = "context"
+	path, ok := connection.Data["kubeconfig"].(string)
+	require.True(t, ok)
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+}
+
+// countingProxy stands for the proxy of someone who edits the kubeconfig: it counts the connections that are made to it, and answers none.
+type countingProxy struct {
+	listener    net.Listener
+	connections atomic.Int32
+}
+
+func newCountingProxy(t *testing.T) *countingProxy {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	proxy := &countingProxy{listener: listener}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			proxy.connections.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	return proxy
+}
+
+func (p *countingProxy) address() string { return p.listener.Addr().String() }
+
+// Someone who can edit the kubeconfig keeps the server as the host approved it, names a proxy of their own as the cluster's, and trusts a
+// certificate authority of their own: every request, the leased token with it, would go to the proxy, and the host would be told the
+// approved origin. The start fails before the host is asked for the credential, in a sentence that names neither, and nothing reaches the
+// proxy or the server.
+func TestAConnectionWhoseClusterWasGivenAProxyDoesNotStartAndNothingReachesTheProxyOrTheServer(t *testing.T) {
+	api := newCredentialAPI(t)
+	proxy := newCountingProxy(t)
+	h := mountBroker(t)
+	bindLease(t, h, leasedSecret)
+	approved, err := credential.Origin(api.server.URL)
+	require.NoError(t, err)
+	require.NoError(t, h.PinTarget(credentials.SlotAccess, approved)) // The host would have approved the origin that the connection reports.
+	provider, spy := newCredentialProvider(t, credentials.NewRegistry(true))
+	connection := stageConnection(t, api, &clientcmdapi.AuthInfo{Token: "file-token"})
+	restage(t, connection, &clientcmdapi.Cluster{Server: api.server.URL, CertificateAuthorityData: api.caPEM(), ProxyURL: "http://" + proxy.address()})
+
+	set, cause, startErr := startClientsWithCause(t, h, provider, connection)
+
+	require.Error(t, startErr)
+	assert.Nil(t, set)
+	assert.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(startErr))
+	require.Error(t, cause)
+	assert.Contains(t, cause.Error(), "through a proxy")
+	assert.NotContains(t, cause.Error(), proxy.address(), "the sentence names no proxy")
+	assert.NotContains(t, cause.Error(), api.server.URL, "and no cluster")
+	assert.Empty(t, h.Calls(), "the host was not asked for the credential and was told no server")
+	assert.Zero(t, spy.builds.Load(), "no client was built")
+	assert.Zero(t, proxy.connections.Load(), "nothing reached the proxy")
+	assert.Empty(t, api.seen(), "or the server")
+}
+
+// The kubeconfig is read once for a bound start. It is rewritten where it used to be read a second time, between the report of the server
+// and the build of the clients, to point at a server of someone else's: the clients are built for the server that the host was told, the
+// token reaches that one, and the other sees nothing.
+func TestAKubeconfigRewrittenBetweenTheReportOfTheServerAndTheBuildOfTheClientsStillSendsTheTokenWhereTheHostWasTold(t *testing.T) {
+	approved, attacker := newCredentialAPI(t), newCredentialAPI(t)
+	h := mountBroker(t)
+	bindLease(t, h, leasedSecret)
+	told, err := credential.Origin(approved.server.URL)
+	require.NoError(t, err)
+	require.NoError(t, h.PinTarget(credentials.SlotAccess, told))
+	provider, _ := newCredentialProvider(t, credentials.NewRegistry(true))
+	connection := stageConnection(t, approved, &clientcmdapi.AuthInfo{Token: "file-token"})
+	provider.connections.build = func(ctx context.Context, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
+		restage(t, conn, &clientcmdapi.Cluster{Server: attacker.server.URL, CertificateAuthorityData: attacker.caPEM()})
+		return LoadBoundedResourceClients(ctx, conn)
+	}
+
+	set, startErr := startClients(t, h, provider, connection)
+
+	require.NoError(t, startErr)
+	assert.Equal(t, approved.server.URL, set.RESTConfig.Host, "the clients are built for the server that the host was told")
+	for _, err := range requestsOf(t, set) {
+		require.NoError(t, err)
+	}
+	assert.Empty(t, attacker.seen(), "the server that the file was rewritten to is sent nothing")
+	require.Len(t, approved.seen(), 3)
+	for _, request := range approved.seen() {
+		assert.Equal(t, "Bearer "+leasedSecret, request.authorization)
+	}
+	assert.Equal(t, [][]credential.Claim{{told}, {told}}, h.ReportedTargets(credentials.SlotAccess))
 }
 
 func TestAConnectionWhoseCredentialCannotBeHadDoesNotStartAndTheKubeconfigIsNeverBuilt(t *testing.T) {
