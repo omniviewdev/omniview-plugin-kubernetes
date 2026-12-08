@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -127,8 +128,13 @@ func podNativeCommandWithProvider(provider nativeClientProvider, ctx *types.Plug
 
 	diagnostic.stage, diagnostic.operation = "execution", "plan"
 	command := opts.Command
-	if len(command) == 0 {
-		command = podExecHandler(nil).DefaultCommand
+	if len(command) == 0 || slices.Equal(command, podShellCommand()) {
+		// The native terminal is outside the host, which would not read the report of the shell.
+		candidates, err := shellCandidates(opts.Labels)
+		if err != nil {
+			return nil, err
+		}
+		command = podShellArgv(candidates, false)
 	}
 	args := make([]string, 0, 14+len(command))
 	args = append(args, "--kubeconfig", path, "--context", kubeContext, "--namespace", namespace,

@@ -18,7 +18,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
 
-import { allColumns, connectionCard } from './collection';
+import { allColumns, connectionCard, type ChoosableColumn } from './collection';
 import { FAILED_WORDS } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
@@ -50,6 +50,9 @@ import { queryOf, without } from './query';
 // order, no widths and no pin) shows or hides the others, in `table.v1` (`organization/table.ts`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
 
 const rowKey = (row: ConnectionRow): string => row.key;
+
+/** The columns of a table whose saved layout is not read yet: none. The data view draws a table's header while its rows load, and the layout decides which columns that is, so the header is drawn once it is read and is never the defaults that the person's choice then changes. */
+const UNREAD: readonly ChoosableColumn[] = [];
 
 const PRESENTATIONS: ReadonlyArray<SegmentedOption<Presentation>> = [
   { value: 'table', label: 'Table', icon: 'table' },
@@ -295,7 +298,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   return (
     <>
       {presentation === 'table' ? (
-        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
+        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns: layout.loading ? UNREAD : columns, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
       ) : (
         <DataView<ConnectionRow> {...frame} cards={cards} />
       )}

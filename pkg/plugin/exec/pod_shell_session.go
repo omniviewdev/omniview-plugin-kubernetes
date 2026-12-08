@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,14 +17,86 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// A Pod shell starts one command that chooses its shell inside the container: bash when the PATH of the container has one, sh when it does not (busybox, Alpine, distroless
-// debug images). It is the form that k9s uses. exec replaces the wrapper with the shell, so the shell is the process of the exec session and keeps its signals, its exit status,
-// and the TERM and the environment that the runtime gave the session. A container with no sh at all (pause, distroless) cannot start the command: the runtime refuses it, and
-// classifyExecError says that no shell was found.
-const podShellScript = `command -v bash >/dev/null 2>&1 && exec bash || exec sh`
+// A Pod shell starts one command that chooses its shell inside the container: the first of the candidate shells that the PATH of the container has, and sh when it has none
+// of them (busybox, Alpine, distroless debug images). exec replaces the wrapper with the shell, so the shell is the process of the exec session and keeps its signals, its exit
+// status, and the TERM and the environment that the runtime gave the session. A container with no sh at all (pause, distroless) cannot start the command: the runtime refuses
+// it, and classifyExecError says that no shell was found.
+//
+// The candidates are the arguments of the script ("$@"), never part of its text, so a name in them is never run as shell code. Without arguments the script tries bash, zsh
+// and ash: the richest shell first, the most minimal last. bash comes before zsh because a zsh with no .zshrc (the usual case in a container) can start its new-user wizard.
+//
+// When the script runs as "omniview-shell" ($0), it reports the shell that it chose before it starts it, as the first output of the session: an OSC sequence that the host
+// reads and removes (resource_shell_identity.go in the host's backend/pkg/plugin/exec), and that a terminal that does not know it ignores. It says the candidate that
+// started, its path, the file that the path resolves to (/bin/sh is often busybox or dash), and the candidates that the container does not have.
+const podShellScript = `[ $# -gt 0 ] || set -- bash zsh ash
+missing=
+for shell in "$@" sh; do
+	if path=$(command -v "$shell" 2>/dev/null) && [ -f "$path" ] && [ -x "$path" ]; then
+		if [ "$0" = omniview-shell ]; then
+			target=$(readlink -f "$path" 2>/dev/null) || target=$path
+			printf '\033]6973;omniview-shell;shell=%s;path=%s;target=%s;missing=%s\007' "$shell" "$path" "$target" "$missing"
+		fi
+		exec "$path"
+	fi
+	missing=${missing:+$missing,}$shell
+done
+echo "No shell found. Tried: $missing" >&2
+exit 127`
 
-// podShellCommand is the one command of a Pod shell. The plugin registers it as the default command, which is the command the host sends, and the attested shell accepts no other.
+// podShellCommand is the one command of a Pod shell that the host can ask for. The plugin registers it as the default command, which is the command the host sends, and the
+// attested shell accepts no other. The plugin runs it with the candidate shells as its arguments (podShellArgv).
 func podShellCommand() []string { return []string{"sh", "-c", podShellScript} }
+
+// podShellReportName is the name ($0) with which the script reports the shell that it chose.
+const podShellReportName = "omniview-shell"
+
+// podShellArgv is the command that runs in the container: the script, its name, and the candidate shells. Only a script named podShellReportName reports its shell, which
+// the host reads from the session's output; a terminal outside the host (the native terminal) gets no report.
+func podShellArgv(candidates []string, report bool) []string {
+	name := "sh"
+	if report {
+		name = podShellReportName
+	}
+	return append(append(podShellCommand(), name), candidates...)
+}
+
+// isPodShellCommand says that command is the Pod shell script, with any arguments.
+func isPodShellCommand(command []string) bool {
+	script := podShellCommand()
+	return len(command) >= len(script) && slices.Equal(command[:len(script)], script)
+}
+
+// shellCandidatesLabel is the session label in which the host sends the shells to try in a remote terminal, in order, separated by spaces: the host's setting
+// terminal.remoteShells. A session without it tries the script's own candidates.
+const shellCandidatesLabel = "omniview.shells"
+
+const maxShellCandidates = 8
+
+// shellCandidates reads the shells to try from the session's labels: none when the label is absent. A candidate is a name or an absolute path of letters, digits
+// and . _ + - /; anything else is refused, as a list that is empty or longer than maxShellCandidates is.
+func shellCandidates(labels map[string]string) ([]string, error) {
+	value, present := labels[shellCandidatesLabel]
+	if !present {
+		return nil, nil
+	}
+	candidates := strings.Fields(value)
+	if len(candidates) == 0 || len(candidates) > maxShellCandidates || slices.ContainsFunc(candidates, func(candidate string) bool { return !validShellCandidate(candidate) }) {
+		return nil, resourcev2.NewError("INVALID_REQUEST", "Invalid list of shells to try")
+	}
+	return candidates, nil
+}
+
+func validShellCandidate(candidate string) bool {
+	if len(candidate) > 128 || strings.HasPrefix(candidate, "-") || strings.Contains(candidate, "/") && !strings.HasPrefix(candidate, "/") {
+		return false
+	}
+	for _, r := range candidate {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._+-/", r) {
+			return false
+		}
+	}
+	return candidate != ""
+}
 
 func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 	return func(pc *types.PluginContext, opts sdkexec.SessionOptions, tty *os.File, stop chan error, resize <-chan sdkexec.SessionResizeInput) error {
@@ -42,10 +115,15 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 		if err != nil {
 			return err
 		}
+		candidates, err := shellCandidates(opts.Labels)
+		if err != nil {
+			return err
+		}
 		if borrow == nil {
 			return resourcev2.NewError("UNAVAILABLE", "The admitted Pod connection is unavailable")
 		}
-		target := podShellTarget{namespace: namespace, name: pod, uid: *opts.Reference.Incarnation, container: opts.Params["container"], id: opts.Params["containerID"], restart: opts.Params["containerRestart"]}
+		target := podShellTarget{namespace: namespace, name: pod, uid: *opts.Reference.Incarnation, container: opts.Params["container"], id: opts.Params["containerID"], restart: opts.Params["containerRestart"],
+			command: podShellArgv(candidates, true)}
 		ready := make(chan error, 1)
 		route := *opts.Route
 		go func() {
@@ -77,7 +155,11 @@ func podSessionHandler(borrow clients.Borrower) sdkexec.TTYHandlerFunc {
 	}
 }
 
-type podShellTarget struct{ namespace, name, uid, container, id, restart string }
+// podShellTarget is the exact container a shell starts in, and the command (podShellArgv) that starts it.
+type podShellTarget struct {
+	namespace, name, uid, container, id, restart string
+	command                                      []string
+}
 
 // Kubernetes provides no pods/exec UID precondition. Bracket the actual HTTP
 // upgrade with two authenticated observations of the exact Pod and container.
@@ -103,7 +185,7 @@ func (t podShellTarget) stream(ctx context.Context, native *clients.ClientSet, t
 	stream, cancel := native.StreamContext(ctx) // it ends with the credential that this generation signs in with, if it has one
 	defer cancel()
 	gate := &podShellIO{ctx: stream, tty: tty, opened: make(chan struct{}), admitted: make(chan struct{})}
-	run, err := preparePodStream(stream, native.StreamingClientset, config, t.namespace, t.name, t.container, podShellCommand(), false, gate, resize)
+	run, err := preparePodStream(stream, native.StreamingClientset, config, t.namespace, t.name, t.container, t.command, false, gate, resize)
 	if err != nil {
 		return err
 	}

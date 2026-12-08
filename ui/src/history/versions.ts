@@ -2,7 +2,7 @@ import { diffRecords, MICROS, parseInstant, type DiffCell, type DiffCounts, type
 import type { GraphHistoryGap, GraphHistoryVersion } from '@omniviewdev/runtime/ui/v1';
 
 import { momentText } from './format';
-import { FACT_ORDER, HISTORY, factValue, factWord } from './words';
+import { FACT_ORDER, HISTORY, LAST_KNOWN, factValue, factWord } from './words';
 
 // The versions of one object as the History tab draws them: the rows of the kit's list (a version, the stretches in which nothing was observed, the object's removal, the start of the history), what each version says in the plugin's own
 // words, and what changed against the version before it. The host's answer is newest first and so are the rows. Time that nobody observed is kept in its place and said: a version found after a gap has no time of its own (`between`),
@@ -302,7 +302,7 @@ export function rowsOf({ versions, gaps, historyStart, complete, sensitive }: Ro
       // A stretch older than the oldest version loaded belongs to a page that is not here yet.
       if (complete || end > floor) {
         // It sits by where it began: a version found after it began later, so it is above the stretch, and the older version below.
-        placed.push({ key: from, rank: 2, row: { kind: 'gap', id: gapId(gap), span: { from: gap.from, to: gap.to }, reason: HISTORY.gap } });
+        placed.push({ key: from, rank: 2, row: { kind: 'gap', id: gapId(gap), span: { from: gap.from, to: gap.to }, reason: '' } });
       }
     }
   }
@@ -310,7 +310,7 @@ export function rowsOf({ versions, gaps, historyStart, complete, sensitive }: Ro
   placed.sort((a, b) => (a.key === b.key ? a.rank - b.rank : a.key > b.key ? -1 : 1));
   const rows: HistoryRow[] = placed.map((entry) => entry.row);
   if (complete && historyStart !== '' && entries.length > 0) {
-    rows.push({ kind: 'start', id: 'start', at: historyStart, text: leading === undefined ? HISTORY.start : HISTORY.startAfterGap(`${Math.max(1, Number(leading / MICROS.millisecond))} ms`) });
+    rows.push({ kind: 'start', id: 'start', at: historyStart, text: leading === undefined ? undefined : HISTORY.startAfterGap(`${Math.max(1, Number(leading / MICROS.millisecond))} ms`) });
   }
 
   const newest = entries[0];
@@ -319,12 +319,12 @@ export function rowsOf({ versions, gaps, historyStart, complete, sensitive }: Ro
 
 // ---- What a version recorded ----
 
-export type FactRow = { readonly label: string; readonly value: string };
+export type FactRow = { readonly label: string; readonly value: string; /** The value is the one the version began with, not the one it ended with. */ readonly lastKnown: boolean };
 
 /** The facts a version recorded, in the plugin's words. */
 export const factRows = (version: GraphHistoryVersion): readonly FactRow[] => {
   const facts = factsOf(version);
-  return factNames(facts).map((name) => ({ label: factWord(name), value: factValue(facts[name]) }));
+  return factNames(facts).map((name) => ({ label: factWord(name), value: factValue(facts[name]), lastKnown: Object.hasOwn(LAST_KNOWN, name) }));
 };
 
 export type LabelRow = { readonly key: string; /** `undefined`: the history holds the key and not the value. */ readonly value: string | undefined };
@@ -369,7 +369,7 @@ function factRecord(version: GraphHistoryVersion): DiffRecord {
   return record;
 }
 
-const cellOf = (label: Label): DiffCell => (label.kind === 'value' ? { kind: 'value', value: label.value } : { kind: 'unknown', reason: HISTORY.diff.nameOnly });
+const cellOf = (label: Label): DiffCell => (label.kind === 'value' ? { kind: 'value', value: label.value } : { kind: 'unknown', reason: HISTORY.diff.nameOnly, glyph: 'lock' });
 
 function labelRowOf({ key, status, before, after }: LabelChange): DiffRow {
   const id = `label:${key}`;
@@ -395,6 +395,9 @@ function labelGroup(previous: GraphHistoryVersion, version: GraphHistoryVersion)
   return { id: 'labels', title: HISTORY.diff.labels, rows: changes.map(labelRowOf), unchanged: { count: unchanged.length, items }, counts };
 }
 
+/** When a version began, as an end of the comparison: its time, or, for one found after a gap, the stretch it began in, and never a time it does not have. */
+const endOf = ({ from, fromGap }: GraphHistoryVersion): Pick<DiffEnd, 'at' | 'between'> => (fromGap === '' ? { at: from } : { between: { from: fromGap, to: from } });
+
 /** What this version changed against the one before it, as the kit's comparison. A version found after a gap says that when it changed is not known, on every row. */
 export function comparisonOf({ version, previous, recreated, oldest }: Entry, sensitive: boolean, complete: boolean, timeZone?: string): Comparison {
   if (sensitive) {
@@ -414,8 +417,8 @@ export function comparisonOf({ version, previous, recreated, oldest }: Entry, se
   const groups: readonly DiffGroup[] = [{ id: 'facts', title: HISTORY.diff.facts, ...facts }, labelGroup(previous, version)].map((group) => (note === undefined ? group : { ...group, rows: group.rows.map((row): DiffRow => ({ ...row, note })) }));
   return {
     kind: 'diff',
-    before: { label: HISTORY.diff.before, at: previous.fromGap === '' ? previous.from : undefined, state: 'present' },
-    after: { label: HISTORY.diff.after, at: version.fromGap === '' ? version.from : undefined, state: 'present' },
+    before: { label: HISTORY.diff.before, ...endOf(previous), state: 'present' },
+    after: { label: HISTORY.diff.after, ...endOf(version), state: 'present' },
     groups,
   };
 }

@@ -4,7 +4,7 @@ import { resourceVisualKey, typeVisualKey, unobservedSet, type GraphHistoryNeigh
 import { TOPOLOGY, relationshipWord } from './words';
 
 // A neighbourhood the host read, as the canvas draws it. The host answers with resources and relationships in its own terms (nodes with a signed depth and a state, edges that read from a source to a target in the sense of their
-// relationship); the canvas wants a node for each, on the ring of its distance, with its state in a ring and in words. What the read could not observe is drawn as the last state that was recorded and says so, never as present. Pure.
+// relationship); the canvas wants a node for each, on the ring of its distance, with its state in a ring and, in a few words, in the list and to a screen reader. What the read could not observe is drawn as the last state that was recorded, never as present. Pure.
 
 /** What the tab keeps of a node it draws. */
 type SceneNode = {
@@ -14,6 +14,8 @@ type SceneNode = {
   readonly state: GraphHistoryNeighbourhood['nodes'][number]['state'];
   /** The population of the resource was not observed at the time that was read: what is drawn is its last recorded state. */
   readonly unobserved: boolean;
+  /** The history holds no state of the resource at the time that was read: a relationship names it, and it was never listed or not yet. It is drawn as referred to and not recorded, and no history of it is offered at that time. */
+  readonly unresolved: boolean;
 };
 
 export type Scene = {
@@ -45,14 +47,14 @@ const visualOf = ({ reference, addressKey }: GraphHistoryResource): VisualRef =>
 /** Where in the connection a resource is: the value of each identity dimension, in order (`checkout`). */
 const placeOf = ({ reference }: GraphHistoryResource): string => reference.address.scope.map((entry) => entry.value).join(' / ');
 
-const stateOf = (node: SceneNode): GraphNodeState => (node.unobserved ? 'last-seen' : node.state === 'live' ? 'present' : 'removed');
+const stateOf = (node: SceneNode): GraphNodeState => (node.unresolved ? 'unknown' : node.unobserved ? 'last-seen' : node.state === 'live' ? 'present' : 'removed');
 
 const edgeStateOf = (source: SceneNode | undefined, target: SceneNode | undefined, ended: boolean): GraphEdgeState => (source?.unobserved === true || target?.unobserved === true ? 'last-seen' : ended ? 'removed' : 'present');
 
 /** The scene of a read: the first node is the object that was asked about, and sits in the middle. */
 export function sceneOf(read: GraphHistoryNeighbourhood, kindName: (type: string) => string): Scene {
   const missing = unobservedSet(read.coverage.unobserved);
-  const nodes: SceneNode[] = read.nodes.map((node) => ({ id: node.resource.addressKey, resource: node.resource, depth: node.depth, state: node.state, unobserved: missing.holds(node.resource.reference.address) }));
+  const nodes: SceneNode[] = read.nodes.map((node) => ({ id: node.resource.addressKey, resource: node.resource, depth: node.depth, state: node.state, unobserved: missing.holds(node.resource.reference.address), unresolved: node.unresolved }));
   const byId = new Map(nodes.map((node) => [node.id, node] as const));
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
@@ -83,10 +85,10 @@ export function sceneOf(read: GraphHistoryNeighbourhood, kindName: (type: string
       id: node.id,
       kind: node.resource.reference.address.type,
       label: node.resource.reference.address.id,
-      sublabel: state === 'present' ? (place === '' ? undefined : place) : TOPOLOGY.state.sublabel(node.state, node.unobserved),
+      sublabel: place === '' ? undefined : place,
       step: Math.abs(node.depth),
       state,
-      stateLabel: state === 'present' ? undefined : TOPOLOGY.state.label(node.state, node.unobserved),
+      stateLabel: state === 'present' ? undefined : TOPOLOGY.state.label(node.state, node.unobserved, node.unresolved),
       live: node.state === 'live',
       visual: visualOf(node.resource),
     };
@@ -99,5 +101,18 @@ export function sceneOf(read: GraphHistoryNeighbourhood, kindName: (type: string
     centreId: centre?.id ?? '',
     steps: nodes.reduce((most, node) => Math.max(most, Math.abs(node.depth)), 1),
     centreUnobserved: centre?.unobserved === true,
+  };
+}
+
+/**
+ * The scene at a time nobody observed, and at one before the history starts: the last state that was recorded, and the canvas says so itself. What stands is drawn as last seen (hatched, with a clock) and its connections dotted, as those of a kind
+ * that was not observed are; what is removed or not recorded keeps its own state. The frame is hatched by the canvas (`time="gap"`). The same rule as the Graph page's: a view that is not an observed one is never drawn as one.
+ */
+export function lastKnown(scene: Scene): Scene {
+  const label = TOPOLOGY.state.label('live', true, false);
+  return {
+    ...scene,
+    nodes: scene.nodes.map((node) => (node.state === 'present' ? { ...node, state: 'last-seen' as const, stateLabel: label } : node)),
+    edges: scene.edges.map((edge) => (edge.state === 'present' ? { ...edge, state: 'last-seen' as const } : edge)),
   };
 }

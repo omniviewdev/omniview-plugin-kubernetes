@@ -1,19 +1,22 @@
-import { Button, DiffView, EmptyState, HistoryList, KeyValue, Notice, TagList, type HistoryRow } from '@omniviewdev/kit';
+import { Badge, DiffView, HistoryList, KeyValue, TagList, type HistoryRow } from '@omniviewdev/kit';
 import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import { useState } from 'react';
 
 import { MASK } from '../kinds/detail/metadata';
 
-import { momentText } from './format';
+import { HistoryGuide } from './guides';
 import styles from './history.module.css';
+import { historyBanner, historyMarks } from './marks';
+import { BannerView, Marks, Moment, OpenInGraph, Starting } from './parts';
 import type { Followed } from './recording';
 import { useVersions, type VersionsRead } from './useVersions';
-import { comparisonOf, factRows, factsOf, labelRows, rowsOf, type Chosen, type Rows } from './versions';
-import { HISTORY, LAST_KNOWN, NOTICE, factWord } from './words';
+import { comparisonOf, factRows, labelRows, rowsOf, type Chosen, type Rows } from './versions';
+import { HISTORY, MARKS } from './words';
 
 // The History tab of an object's page: the versions the history holds of it, newest first, with the stretches nobody observed kept in their places; the one that is chosen, what was recorded in it and what changed against the version
-// before it; and the way to the Graph page. It draws what the history answered and says how far to trust it (partly observed, cut, before the history starts, gaps that could not be read), and a kind that records identity and
-// relationships only says so and draws no fact it does not have. The page gives it the handle and the object, and offers it only where the host follows the object's kind.
+// before it; and the way to the Graph page. It draws what the history answered and how far to trust it with marks and not with sentences (a hatched divider for time nobody observed, a `~` for a time known only as a stretch, a start tick, a
+// shield for a kind that records identity only, a half-filled dot for a record that is partial, a plus for a list that was cut), and the words of each are its tip and the rows of the guide at the end of the toolbar. A kind that records
+// identity and relationships only draws no fact it does not have. The page gives it the handle and the object, and offers it only where the host follows the object's kind.
 
 export type HistoryTabProps = {
   readonly history: HistoryHostV1;
@@ -24,78 +27,29 @@ export type HistoryTabProps = {
   readonly name: string;
 };
 
-type Note = { readonly id: string; readonly tone: 'info' | 'warning'; readonly title?: string | undefined; readonly text: string };
-
-/**
- * What makes the versions less than the whole truth, each as its own notice. Time nobody observed is said where it is, in the list, and the notice says how many such stretches are marked there: those of this object's own population in the
- * versions shown, and nothing else. What the host says of other populations, of a kind it lists scope by scope, or of a moment at the start of the history before the object's kind was first listed, is not a stretch of this object's history.
- */
-function notesOf(followed: Followed, read: VersionsRead, stretches: number): readonly Note[] {
-  const notes: Note[] = [];
-  if (followed.details === 'sensitive') {
-    notes.push({ id: 'sensitive', tone: 'info', ...NOTICE.sensitive });
-  }
-
-  if (followed.details === 'undeclared') {
-    notes.push({ id: 'undeclared', tone: 'info', ...NOTICE.undeclared });
-  }
-
-  if (followed.state === 'interrupted') {
-    notes.push({ id: 'interrupted', tone: 'warning', ...NOTICE.interrupted });
-  }
-
-  if (followed.state === 'starting') {
-    notes.push({ id: 'starting', tone: 'info', ...NOTICE.starting });
-  }
-
-  if (!followed.connected) {
-    notes.push({ id: 'disconnected', tone: 'warning', ...NOTICE.disconnected });
-  }
-
-  if (read.kind !== 'ready') {
-    return notes;
-  }
-
-  if (stretches > 0) {
-    notes.push({ id: 'unobserved', tone: 'info', title: NOTICE.unobserved.title, text: NOTICE.unobserved.text(stretches) });
-  }
-
-  if (read.coverage.beforeHistoryStart) {
-    notes.push({ id: 'before-start', tone: 'info', ...NOTICE.beforeStart });
-  }
-
-  if (read.gapsRead !== 'ready') {
-    notes.push({ id: 'gaps', tone: 'warning', ...NOTICE.gaps });
-  }
-
-  if (read.truncation.truncated) {
-    notes.push({ id: 'cut', tone: 'warning', ...NOTICE.cut });
-  }
-
-  if (read.more === 'failed') {
-    notes.push({ id: 'more', tone: 'warning', text: HISTORY.more.failed });
-  }
-
-  return notes;
-}
-
-/** The list of versions in each of its states: being read, failed, with nothing recorded, or the rows. */
+/** The list of versions in each of its states: being read, starting, failed, with nothing recorded, or the rows. */
 function Versions({ read, model, name, selectedId, onSelect, onRetry, onMore }: { readonly read: VersionsRead; readonly model: Rows | undefined; readonly name: string; readonly selectedId: string | undefined; readonly onSelect: (id: string) => void; readonly onRetry: () => void; readonly onMore: () => void }) {
   const label = HISTORY.listLabel(name);
   if (read.kind === 'loading') {
     return <HistoryList state="loading" aria-label={label} />;
   }
 
+  if (read.kind === 'starting') {
+    return <Starting />;
+  }
+
   if (read.kind === 'failed') {
-    return <HistoryList state="failed" aria-label={label} message={HISTORY.failed} onRetry={onRetry} />;
+    return <HistoryList state="failed" aria-label={label} onRetry={onRetry} />;
   }
 
   if (model === undefined || model.rows.length === 0) {
-    const reason = read.coverage.beforeHistoryStart ? HISTORY.empty.beforeStart : HISTORY.empty.notObserved;
-    return <HistoryList state="empty" aria-label={label} why={read.coverage.beforeHistoryStart ? 'before-start' : 'not-observed'} title={reason.title} text={reason.text} />;
+    const beforeStart = read.coverage.beforeHistoryStart;
+    return <HistoryList state="empty" aria-label={label} why={beforeStart ? 'before-start' : 'not-observed'} title={beforeStart ? HISTORY.empty.beforeStart : HISTORY.empty.notObserved} />;
   }
 
   const rows: readonly HistoryRow[] = model.rows;
+  // A list that holds part of what exists says so with the plus of its count: the host has more pages, or it stopped at a bound and has no more to give.
+  const cut = read.next !== '' || read.truncation.truncated;
   return (
     <HistoryList
       state="ready"
@@ -105,89 +59,68 @@ function Versions({ read, model, name, selectedId, onSelect, onRetry, onMore }: 
       rows={rows}
       selectedId={selectedId}
       onSelect={onSelect}
-      truncated={read.next === '' ? undefined : { atLeast: read.versions.length + 1, onLoadMore: onMore, loadingMore: read.more === 'loading' }}
+      truncated={cut ? { atLeast: read.versions.length + 1, ...(read.next === '' ? {} : { onLoadMore: onMore, loadingMore: read.more === 'loading' }) } : undefined}
     />
   );
 }
 
-/** The version that is chosen: when, what was recorded in it, and what changed against the one before. */
-function VersionDetail({ chosen, title, sensitive, complete, name, onOpen, failure }: { readonly chosen: Chosen; readonly title: string; readonly sensitive: boolean; readonly complete: boolean; readonly name: string; readonly onOpen: () => void; readonly failure: string | undefined }) {
-  const { entry, kind } = chosen;
+/** What was recorded in a version, and what changed against the one before it. A kind that records identity only has nothing of either, and a version with nothing before it to compare with draws no comparison. */
+function Recorded({ entry, complete, name }: { readonly entry: Chosen['entry']; readonly complete: boolean; readonly name: string }) {
   const { version } = entry;
-  const removed = kind === 'removed';
-  const when = removed
-    ? version.toGap === ''
-      ? HISTORY.detail.removedWhen(momentText(version.to))
-      : HISTORY.detail.removedBetween(momentText(version.toGap), momentText(version.to))
-    : version.fromGap === ''
-      ? HISTORY.detail.began(momentText(version.from))
-      : HISTORY.detail.foundAfterGap(momentText(version.fromGap), momentText(version.from));
+  const facts = factRows(version);
+  const labels = labelRows(version);
+  const comparison = comparisonOf(entry, false, complete);
+  const nameOnly = labels.filter(({ value }) => value === undefined).length;
   return (
     <>
-      <div className={styles.head}>
-        <div className={styles.heading}>
-          <h3 className={styles.title}>{title}</h3>
-          <p className={styles.when}>{when}</p>
-        </div>
-        <Button icon="network" onClick={onOpen}>
-          {HISTORY.openInGraph}
-        </Button>
-      </div>
-      {failure === undefined ? null : <Notice tone="warning">{HISTORY.openFailed(failure)}</Notice>}
-      {removed ? <p className={styles.note}>{HISTORY.detail.removedAt}</p> : <Recorded entry={entry} sensitive={sensitive} complete={complete} name={name} />}
+      {facts.length === 0 ? null : (
+        <section className={styles.section} aria-label={HISTORY.detail.facts}>
+          <h4 className={styles.sectionTitle}>{HISTORY.detail.facts}</h4>
+          <KeyValue
+            rows={facts.map(({ label, value, lastKnown }) => ({
+              label,
+              value: lastKnown ? (
+                <span className={styles.value}>
+                  {value}
+                  <Badge icon="circle-half" label={MARKS.partial.label} detail={HISTORY.detail.lastKnown(label)} />
+                </span>
+              ) : (
+                value
+              ),
+            }))}
+          />
+        </section>
+      )}
+      {labels.length === 0 ? null : (
+        <section className={styles.section} aria-label={HISTORY.detail.labels}>
+          <div className={styles.sectionHead}>
+            <h4 className={styles.sectionTitle}>{HISTORY.detail.labels}</h4>
+            {nameOnly === 0 ? null : <Badge icon="lock" count={nameOnly} label={MARKS.nameOnly.label} detail={MARKS.nameOnly.detail} />}
+          </div>
+          <TagList label={HISTORY.detail.labels} items={labels.map(({ key, value }) => ({ key, value: value ?? MASK }))} />
+        </section>
+      )}
+      {comparison.kind === 'none' ? null : (
+        <section className={styles.section} aria-label={HISTORY.diff.label(name)}>
+          <DiffView state="ready" aria-label={HISTORY.diff.label(name)} before={comparison.before} after={comparison.after} groups={comparison.groups} />
+        </section>
+      )}
     </>
   );
 }
 
-function Recorded({ entry, sensitive, complete, name }: { readonly entry: Chosen['entry']; readonly sensitive: boolean; readonly complete: boolean; readonly name: string }) {
+/** The version that is chosen: what it is called, when it began (or when the object was removed), what was recorded in it and what changed against the one before. */
+function VersionDetail({ chosen, title, sensitive, complete, name }: { readonly chosen: Chosen; readonly title: string; readonly sensitive: boolean; readonly complete: boolean; readonly name: string }) {
+  const { entry, kind } = chosen;
   const { version } = entry;
-  const facts = factRows(version);
-  const labels = labelRows(version);
-  const comparison = comparisonOf(entry, sensitive, complete);
-  const lastKnown = Object.keys(LAST_KNOWN).filter((fact) => Object.hasOwn(factsOf(version), fact));
+  const removed = kind === 'removed';
   return (
     <>
-      <section className={styles.section} aria-label={HISTORY.detail.recorded}>
-        <h4 className={styles.sectionTitle}>{HISTORY.detail.recorded}</h4>
-        {sensitive ? (
-          <p className={styles.note}>{HISTORY.detail.factsNotRecorded}</p>
-        ) : facts.length === 0 ? (
-          <p className={styles.note}>{HISTORY.detail.noFacts}</p>
-        ) : (
-          <KeyValue rows={facts.map(({ label, value }) => ({ label, value }))} />
-        )}
-        {lastKnown.map((fact) => (
-          <p key={fact} className={styles.note}>
-            {HISTORY.detail.lastKnown(factWord(fact))}
-          </p>
-        ))}
-      </section>
-      <section className={styles.section} aria-label={HISTORY.detail.labels}>
-        {sensitive ? (
-          <>
-            <h4 className={styles.sectionTitle}>{HISTORY.detail.labels}</h4>
-            <p className={styles.note}>{HISTORY.detail.labelsNotRecorded}</p>
-          </>
-        ) : labels.length === 0 ? (
-          <>
-            <h4 className={styles.sectionTitle}>{HISTORY.detail.labels}</h4>
-            <p className={styles.note}>{HISTORY.detail.noLabels}</p>
-          </>
-        ) : (
-          <>
-            <h4 className={styles.sectionTitle}>{HISTORY.detail.labels}</h4>
-            <TagList label={HISTORY.detail.labels} items={labels.map(({ key, value }) => ({ key, value: value ?? MASK }))} />
-            {labels.some(({ value }) => value === undefined) ? <p className={styles.note}>{HISTORY.detail.nameOnly}</p> : null}
-          </>
-        )}
-      </section>
-      <section className={styles.section} aria-label={HISTORY.diff.label(name)}>
-        {comparison.kind === 'none' ? (
-          <p className={styles.note}>{HISTORY.detail[comparison.why]}</p>
-        ) : (
-          <DiffView state="ready" aria-label={HISTORY.diff.label(name)} before={comparison.before} after={comparison.after} groups={comparison.groups} />
-        )}
-      </section>
+      <div className={styles.head}>
+        <h3 className={styles.title}>{title}</h3>
+        <p className={styles.when}>{removed ? <Moment at={version.to} gap={version.toGap} after={HISTORY.detail.removedAfterGap} /> : <Moment at={version.from} gap={version.fromGap} after={HISTORY.detail.foundAfterGap} />}</p>
+      </div>
+      {removed || sensitive ? null : <Recorded entry={entry} complete={complete} name={name} />}
     </>
   );
 }
@@ -202,7 +135,8 @@ export function HistoryTab({ history, reference, followed, name }: HistoryTabPro
   const selectedId = picked !== undefined && model?.chosen.has(picked) === true ? picked : model?.first;
   const chosen = selectedId === undefined ? undefined : model?.chosen.get(selectedId);
   const title = selectedId === undefined ? undefined : model?.rows.find((row) => row.id === selectedId && row.kind === 'change');
-  const notes = notesOf(followed, read, model === undefined ? 0 : model.rows.filter((row) => row.kind === 'gap').length);
+  const banner = historyBanner(read, loadMore);
+  const listed = model !== undefined && model.rows.length > 0;
 
   const open = (): void => {
     if (chosen === undefined) {
@@ -217,26 +151,32 @@ export function HistoryTab({ history, reference, followed, name }: HistoryTabPro
 
   return (
     <div className={styles.tab}>
-      {notes.length === 0 ? null : (
-        <div className={styles.notices}>
-          {notes.map(({ id, tone, title: heading, text }) => (
-            <Notice key={id} tone={tone} title={heading}>
-              {text}
-            </Notice>
-          ))}
+      <div className={styles.toolbar}>
+        <Marks marks={historyMarks(followed, read)} />
+        <div className={styles.actions}>
+          {chosen === undefined ? null : <OpenInGraph onOpen={open} failure={failure} />}
+          <HistoryGuide />
         </div>
-      )}
-      <div className={read.kind === 'ready' ? styles.split : styles.list}>
+      </div>
+      {banner === undefined ? null : <BannerView banner={banner} />}
+      <div className={listed ? styles.split : styles.list}>
         <div className={styles.list}>
-          <Versions read={read} model={model} name={name} selectedId={selectedId} onSelect={setPicked} onRetry={retry} onMore={loadMore} />
+          <Versions
+            read={read}
+            model={model}
+            name={name}
+            selectedId={selectedId}
+            onSelect={(id) => {
+              setPicked(id);
+              setFailure(undefined);
+            }}
+            onRetry={retry}
+            onMore={loadMore}
+          />
         </div>
-        {read.kind !== 'ready' ? null : (
+        {!listed || chosen === undefined || title === undefined || title.kind !== 'change' ? null : (
           <div className={styles.detail}>
-            {chosen === undefined || title === undefined || title.kind !== 'change' ? (
-              <EmptyState icon="history" title={HISTORY.noneSelected.title} hint={HISTORY.noneSelected.hint} compact />
-            ) : (
-              <VersionDetail chosen={chosen} title={title.title} sensitive={sensitive} complete={complete} name={name} onOpen={open} failure={failure} />
-            )}
+            <VersionDetail chosen={chosen} title={title.title} sensitive={sensitive} complete={complete} name={name} />
           </div>
         )}
       </div>

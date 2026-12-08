@@ -1,5 +1,6 @@
-/* The layout of the History and Topology tabs of an object's page: a column that fills the tab, and in it the notices, then the list beside the version, or the graph over its time strip. The tabs hold kit parts only; this is how they
-   sit. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`, below the kit's components, so a part's own rule always wins over this file. */
+/* The layout of the History and Topology tabs of an object's page: a column that fills the tab, and in it the toolbar (the marks of the state, the way to the Graph page and the guide), the one banner when there is one, then the list beside the version,
+   or the graph over its time strip and the counts. The tabs hold kit parts only; this is how they sit. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`, below the kit's components, so a part's own rule always wins over this
+   file. */
 
 .tab {
   display: flex;
@@ -12,11 +13,27 @@
   block-size: 100%;
 }
 
-.notices {
+.toolbar {
   display: flex;
   flex: none;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ov-spacing-12);
+  min-block-size: var(--ov-control-height);
+}
+
+.marks {
+  display: flex;
+  align-items: center;
   gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  margin-inline-start: auto;
 }
 
 .split {
@@ -40,6 +57,15 @@
   min-block-size: 0;
 }
 
+/* A kind the host is about to read: the turning glyph in the middle of the room the list or the graph will have. */
+.starting {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 0;
+}
+
 .detail {
   display: flex;
   flex-direction: column;
@@ -54,13 +80,6 @@
 .head {
   display: flex;
   flex: none;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--ov-spacing-12);
-}
-
-.heading {
-  display: flex;
   flex-direction: column;
   gap: var(--ov-spacing-2);
   min-inline-size: 0;
@@ -82,11 +101,22 @@
   line-height: var(--ov-lh-16);
 }
 
+/* A time known only as a stretch: the `~` and the instant, with the stretch in its tip. */
+.range {
+  cursor: default;
+}
+
 .section {
   display: flex;
   flex-direction: column;
   gap: var(--ov-spacing-8);
   min-inline-size: 0;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-8);
 }
 
 .sectionTitle {
@@ -97,9 +127,16 @@
   line-height: var(--ov-lh-16);
 }
 
-.note {
-  margin: 0;
-  color: var(--ov-fg-muted);
+/* A value and the mark that says it is a partial record. */
+.value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+}
+
+/* The `~` of the guide, drawn as the list draws it. */
+.sample {
+  color: var(--ov-icon);
   font-family: var(--ov-font-ui);
   font-size: var(--ov-fs-12);
   line-height: var(--ov-lh-16);
@@ -121,19 +158,10 @@
   flex: none;
 }
 
-.toolbar {
+/* The counts under the strip: a glyph and a number each. */
+.status {
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: flex-end;
   gap: var(--ov-spacing-12);
-}
-
-.status {
-  flex: none;
-  margin: 0;
-  color: var(--ov-fg-muted);
-  font-family: var(--ov-font-ui);
-  font-size: var(--ov-fs-12);
-  line-height: var(--ov-lh-16);
 }

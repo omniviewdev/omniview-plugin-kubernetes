@@ -27,8 +27,9 @@ describe('the rows of the list', () => {
     const { rows } = rowsOf(input());
 
     expect(kindsOf(rows)).toEqual(['change', 'change', 'gap', 'change', 'start']);
-    expect(rows[2]).toMatchObject({ kind: 'gap', span: { from: GAP_FROM, to: GAP_TO }, reason: HISTORY.gap });
-    expect(rows[4]).toMatchObject({ kind: 'start', at: START, text: HISTORY.start });
+    expect(rows[2]).toMatchObject({ kind: 'gap', span: { from: GAP_FROM, to: GAP_TO } });
+    expect(rows[4]).toMatchObject({ kind: 'start', at: START });
+    expect(rows[4]).toEqual({ kind: 'start', id: 'start', at: START });
   });
 
   it('has one row for a stretch that the coverage and a version both name, with ends a moment apart, and keeps the version above it', () => {
@@ -130,7 +131,8 @@ describe('the rows of the list', () => {
 
     expect(kindsOf(rows)).toEqual(['change', 'gap', 'start']);
     expect(rows[1]).toMatchObject({ kind: 'gap', span: { from: START, to: seen } });
-    expect(rows[2]).toMatchObject({ kind: 'start', text: HISTORY.start });
+    expect(rows[2]).toMatchObject({ kind: 'start', at: START });
+    expect(rows[2]).toEqual({ kind: 'start', id: 'start', at: START });
   });
 
   it('keeps a stretch of less than a second that is not at the start of the history, and one at the start of a list that has more to load', () => {
@@ -159,10 +161,10 @@ describe('what a version recorded', () => {
     const version = versionOf({ from: T1, labels: { b: '2', a: '1' }, withheldLabels: ['token'], attributes: { restarts: 3, phase: 'Running', ready: true, mystery: 'x' } });
 
     expect(factRows(version)).toEqual([
-      { label: 'Status', value: 'Running' },
-      { label: 'Restarts', value: '3' },
-      { label: 'Ready', value: 'Yes' },
-      { label: 'mystery', value: 'x' },
+      { label: 'Status', value: 'Running', lastKnown: false },
+      { label: 'Restarts', value: '3', lastKnown: true },
+      { label: 'Ready', value: 'Yes', lastKnown: false },
+      { label: 'mystery', value: 'x', lastKnown: false },
     ]);
     expect(labelRows(version)).toEqual([{ key: 'a', value: '1' }, { key: 'b', value: '2' }, { key: 'token', value: undefined }]);
   });
@@ -192,7 +194,7 @@ describe('what changed against the version before', () => {
     expect(labels).toMatchObject({ id: 'labels', rows: [{ key: 'tier', status: 'added' }], unchanged: { count: 1 } });
   });
 
-  it('says on every row of a version found after a gap that when it changed is not known, and draws no time for it', () => {
+  it('gives every row of a version found after a gap the stretch as its note, and the end of the comparison the stretch and no time', () => {
     const comparison = comparisonOf(entry(1), false, true);
 
     if (comparison.kind !== 'diff') {
@@ -201,6 +203,7 @@ describe('what changed against the version before', () => {
 
     const note = HISTORY.diff.unknownWhen(momentText(GAP_FROM), momentText(GAP_TO));
     expect(comparison.after.at).toBeUndefined();
+    expect(comparison.after.between).toEqual({ from: GAP_FROM, to: GAP_TO });
     expect(comparison.groups.flatMap((group) => group.rows).length).toBeGreaterThan(0);
     for (const row of comparison.groups.flatMap((group) => group.rows)) {
       expect(row.note).toBe(note);
@@ -219,10 +222,10 @@ describe('what changed against the version before', () => {
 
     const labels = comparison.groups[1];
     expect(labels?.rows).toEqual([
-      { id: 'label:new', key: 'new', code: true, status: 'added', after: { kind: 'unknown', reason: HISTORY.diff.nameOnly } },
-      { id: 'label:gone', key: 'gone', code: true, status: 'removed', before: { kind: 'unknown', reason: HISTORY.diff.nameOnly } },
+      { id: 'label:new', key: 'new', code: true, status: 'added', after: { kind: 'unknown', reason: HISTORY.diff.nameOnly, glyph: 'lock' } },
+      { id: 'label:gone', key: 'gone', code: true, status: 'removed', before: { kind: 'unknown', reason: HISTORY.diff.nameOnly, glyph: 'lock' } },
     ]);
-    expect(labels?.unchanged.items).toEqual(expect.arrayContaining([{ key: 'owner', code: true, value: { kind: 'unknown', reason: HISTORY.diff.nameOnly } }]) as unknown);
+    expect(labels?.unchanged.items).toEqual(expect.arrayContaining([{ key: 'owner', code: true, value: { kind: 'unknown', reason: HISTORY.diff.nameOnly, glyph: 'lock' } }]) as unknown);
   });
 
   it('is no comparison for the first version of a whole history, for one whose older versions are not loaded, for a new object, or for a kind that records identity only', () => {
