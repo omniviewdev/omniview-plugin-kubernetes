@@ -1,0 +1,50 @@
+import type { ResourceReference } from '@omniviewdev/runtime/ui/v1';
+
+import type { ContextV1, DetailSource, DetailTabContent } from '../contract/v1';
+
+import { HistoryTab } from './HistoryTab';
+import { followedOf } from './recording';
+import { TopologyTab } from './TopologyTab';
+import { useRecording } from './useRecording';
+import { TABS } from './words';
+
+// What an object's page offers of the history: a History tab for every kind the host records, and a Topology tab for the kinds that own or run other things. Both are offered only where the page's context has the history handle (a window
+// with a history, and a connection the person records) AND the host says it follows the object's kind, and on no other ground: the answer that has not come, the one that failed and a kind that is not followed all offer nothing, so there is
+// never a tab with nothing true behind it. They are the view's `extraTabs`, and a host that predates them never draws them.
+
+/** The kinds that have a Topology tab: the ones whose objects own other objects or run on others, so a graph around them is the point. */
+const TOPOLOGY_KINDS: Readonly<Record<string, true>> = { Pod: true, Deployment: true, StatefulSet: true, DaemonSet: true };
+
+export type HistoryTabsInput = {
+  readonly context: ContextV1;
+  /** The object as the host names it, once the page has read it: absent before. */
+  readonly reference: ResourceReference | undefined;
+  readonly name: string;
+  /** The kind's name (`Pod`). */
+  readonly kind: string;
+};
+
+/**
+ * The page's source with the history's tabs, when they are to be offered, and the source as it was when they are not. Called on every render of the page, in the same order: the one read it makes is the handle's `info`, once for each handle.
+ */
+export function useHistoryTabs(source: DetailSource, { context, reference, name, kind }: HistoryTabsInput): DetailSource {
+  const { history } = context;
+  const recording = useRecording(history);
+  if (history === undefined || reference === undefined || source.view === undefined || recording.kind !== 'ready') {
+    return source;
+  }
+
+  const followed = followedOf(recording.info, reference.address.type);
+  if (followed === undefined) {
+    return source;
+  }
+
+  const key = JSON.stringify(reference.address);
+  const withTopology = Object.hasOwn(TOPOLOGY_KINDS, kind);
+  const tabs: Record<string, DetailTabContent> = {
+    ...source.view.tabs,
+    [TABS.history.id]: { kind: 'custom', fill: true, content: <HistoryTab key={key} history={history} reference={reference} followed={followed} name={name} /> },
+    ...(withTopology ? { [TABS.topology.id]: { kind: 'custom', fill: true, content: <TopologyTab key={key} history={history} reference={reference} followed={followed} name={name} historyStart={recording.info.historyStart} /> } satisfies DetailTabContent } : {}),
+  };
+  return { ...source, view: { ...source.view, extraTabs: [...(source.view.extraTabs ?? []), TABS.history, ...(withTopology ? [TABS.topology] : [])], tabs } };
+}

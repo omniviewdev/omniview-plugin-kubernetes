@@ -1,8 +1,10 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import { podSpecModel } from '../../podspec/model';
+import type { PodSpecDetail } from '../../podspec/object';
 import type { KindCommands } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { detailMeta, type DetailMeta } from '../detail/object';
+import { detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, textFact, type DetailFact, type KindOverview } from '../detail/overview';
 import { describeCron } from '../detail/text';
 import { timeOf } from '../fields';
@@ -18,6 +20,8 @@ import { cronJobRow } from './row';
 export type CronJobDetail = {
   readonly metadata: DetailMeta;
   readonly spec: {
+    /** What the Pod template says: its containers and volumes. */
+    readonly template: PodSpecDetail;
     readonly schedule?: string | undefined;
     readonly timeZone?: string | undefined;
     readonly concurrencyPolicy?: string | undefined;
@@ -39,6 +43,7 @@ export function cronJobDetail(host: HostRecord): CronJobDetail {
   return {
     metadata: detailMeta(metadata),
     spec: {
+      template: templateSpecOf(isObject(specification.jobTemplate) ? specification.jobTemplate.spec : undefined),
       schedule: text(specification.schedule),
       timeZone: text(specification.timeZone),
       concurrencyPolicy: text(specification.concurrencyPolicy),
@@ -67,6 +72,7 @@ export const cronJobOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
+    template: podSpecModel(spec.template, metadata.namespace),
     summary: [],
     details: facts(
       scheduleFact(schedule),

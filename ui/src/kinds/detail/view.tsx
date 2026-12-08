@@ -1,6 +1,7 @@
 import type { DataTableColumn, KeyValueRow, LinkTarget, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
 
 import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
+import { podSpecSections } from '../../podspec/sections';
 import type { KindCommands, KindPageActions } from '../definition';
 import type { KindStatus } from '../status';
 
@@ -75,6 +76,7 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
   });
   const sections: ReadonlyArray<DetailSection | undefined> = [
     rows.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows },
+    ...(overview.template === undefined ? [] : podSpecSections(overview.template, { resolve, status: false })),
     overview.conditions.length === 0
       ? undefined
       : ({ id: 'conditions', kind: 'table', title: 'Conditions', priority: 90, columns: CONDITION_COLUMNS, rows: overview.conditions, getRowKey: (row) => row.key } satisfies DetailTableSection<ConditionRow>),

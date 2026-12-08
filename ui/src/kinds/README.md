@@ -185,4 +185,4 @@ A kind's definition has an optional `detail` part, `KindDetail` (`definition.ts`
 
 The goldens are real: `fixtures/<kind>-detail.json` is every object of a kind cluster as `kubectl get -o json` prints it, and what `kubectl describe` prints of each (`hack/kinds-capture/capture-detail.mjs`; the objects that state each optional row are `hack/kinds-capture/k2c1-kinds.yaml` and `k2c1-kinds.sh`). A kind's golden holds each Details row to the object, field for field, and the derived rows (a strategy in words, a selector, the counts) to `describe` too.
 
-What the page does not draw yet is listed, with what each needs, in the status file of K2c-1: the tables of the template and of the kind's own parts, the related objects (they need a read the curated entry does not offer), the aside cards, and every command's action.
+What the page does not draw yet is listed, with what each needs, in the status file of K2c-1: the tables of the kind's own parts (the containers and volumes of a workload's template are drawn as a Pod's are, `../podspec/`), the related objects (they need a read the curated entry does not offer), the aside cards, and every command's action.

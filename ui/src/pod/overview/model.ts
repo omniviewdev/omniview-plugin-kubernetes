@@ -5,9 +5,10 @@ import { createdAt } from '../../kinds/fields';
 import { podIP, podNode, podReady, podRestarts } from '../../kinds/pods/fields';
 import { podStatusWord } from '../../kinds/pods/status';
 import { stateRole, type KindStatus, type StateRole } from '../../kinds/status';
-import type { ContainerSpec, ContainerStateDetail, ContainerStatusDetail, PodCondition, PodDetail, VolumeSpec } from '../data/object';
-
-import { bytesText, quantityOf, resourcesText } from './quantity';
+import { containerRowOf, type ContainerKind, type ContainerRow, type ContainerState } from '../../podspec/containers';
+import type { ContainerSpec } from '../../podspec/object';
+import { volumesModel, type VolumesModel } from '../../podspec/volumes';
+import type { ContainerStateDetail, ContainerStatusDetail, PodCondition, PodDetail } from '../data/object';
 
 // What the Overview of a Pod says, as plain data (K59 of the design, as the mock's `OVERVIEW.Pod` builds it: MOCK k8s-resource-definitions.js:1380-1500, 1596-1850): the
 // header's words, the one-line summary, the Details rows, and the rows of each table and set of tags. Pure and time-free (an age is the view's: it keeps itself current),
@@ -31,47 +32,8 @@ export type DetailRow = {
   readonly mono: boolean;
 };
 
-/**
- * A state a container is in: its word, spelled as the platform spells it, the role that draws it, and what the platform said about it. The mock gives every container state a role: a
- * waiting one that the table does not know is work under way, a terminated one is healthy when it exited 0 and an error when it did not.
- */
-export type ContainerState = {
-  readonly word: string;
-  readonly role: StateRole;
-  readonly tip: string | undefined;
-};
-
-export type ContainerKind = 'regular' | 'init' | 'ephemeral';
-
-/** What each kind of container is called where the Pod's containers are listed: the title of its section of the Overview, and of its group in the menu of the Logs button. */
-export const CONTAINER_KIND_TITLES: Readonly<Record<ContainerKind, string>> = { regular: 'Containers', init: 'Init containers', ephemeral: 'Debug containers' };
-
 /** The part category the backend gives each kind of container: a container's visual key is the Pod's with `#<category>/<name>`. */
 export const PART_CATEGORY: Readonly<Record<ContainerKind, 'container' | 'initContainer' | 'ephemeralContainer'>> = { regular: 'container', init: 'initContainer', ephemeral: 'ephemeralContainer' };
-
-export type ContainerRow = {
-  readonly key: string;
-  readonly kind: ContainerKind;
-  /** The key of the container's visual in the window's store: the Pod's with the container's part. Absent until the page has read the Pod. */
-  readonly visual?: string | undefined;
-  readonly name: string;
-  readonly image: string | undefined;
-  /** Trailing characters of the image kept whole when it is cut: its name and tag, or the end of its digest. */
-  readonly imageTail: number;
-  readonly ports: string | undefined;
-  readonly resources: string | undefined;
-  readonly state: ContainerState | undefined;
-  /** Undefined when the container has no status yet, and for kinds that have no Ready (init and debug containers). */
-  readonly ready: boolean | undefined;
-  readonly restarts: { readonly text: string; readonly tip: string | undefined } | undefined;
-};
-
-export type VolumeRow = {
-  readonly name: string;
-  readonly type: string;
-  readonly source: { readonly text: string; readonly mono: boolean; readonly tip: string | undefined } | undefined;
-  readonly mounted: string | undefined;
-};
 
 export type ConditionRow = {
   readonly key: string;
@@ -106,7 +68,7 @@ export type PodOverview = {
   readonly containers: readonly ContainerRow[];
   readonly initContainers: readonly ContainerRow[];
   readonly debugContainers: readonly ContainerRow[];
-  readonly volumes: readonly VolumeRow[];
+  readonly volumes: VolumesModel;
   readonly conditions: readonly ConditionRow[];
   readonly labels: readonly TagModel[];
   readonly annotations: readonly TagModel[];
@@ -160,16 +122,6 @@ function detail(id: string, label: string, text: string | undefined, mono = fals
 }
 
 // --- the containers ---------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** A container image keeps its name and tag when a cell has to cut it ("busybox:1.37.0" of "docker.io/library/busybox:1.37.0"), or the end of its digest: the registry and the path give way first. */
-export function imageTail(image: string | undefined): number {
-  const value = image ?? '';
-  const name = value.slice(value.lastIndexOf('/') + 1);
-  return /@[^@]+$/.test(value) ? 12 : Math.min(name.length, 32);
-}
-
-const portText = (port: ContainerSpec['ports'][number]): string[] =>
-  port.containerPort === undefined ? [] : [`${port.name === undefined || port.name === '' ? '' : `${port.name} `}${port.containerPort}/${port.protocol ?? 'TCP'}`];
 
 /** The state a container is in now, in the words of its reason (`CrashLoopBackOff`, `Completed`, `OOMKilled`), with the message or the exit code as its tip: the word the Containers table says, and the commands that list the containers say it too. */
 export function containerStateOf(state: ContainerStateDetail | undefined, phase: string | undefined): ContainerState | undefined {
@@ -226,140 +178,13 @@ export function containersOf(pod: PodDetail, kind: ContainerKind): ReadonlyArray
 }
 
 function containerRows(kind: ContainerKind, pod: PodDetail, addressKey: string | undefined): readonly ContainerRow[] {
-  return containersOf(pod, kind).map(({ spec, status }) => {
-    const ports = spec.ports.flatMap(portText).join(', ');
-    return {
-      key: `${kind}:${spec.name}`,
-      kind,
-      ...(addressKey === undefined ? {} : { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kind], spec.name]) }),
-      name: spec.name,
-      image: spec.image === undefined || spec.image === '' ? undefined : spec.image,
-      imageTail: imageTail(spec.image),
-      ports: ports === '' ? undefined : ports,
-      resources: resourcesText(spec.requests, spec.limits),
-      state: containerStateOf(status?.state, pod.status.phase),
-      ready: kind === 'regular' && status?.ready !== undefined ? status.ready : undefined,
-      restarts: restartsOf(status),
-    };
-  });
-}
-
-// --- the volumes ------------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** The name every generated token volume has (`kube-api-access-c2ht5`). The name alone does not make a volume the generated one: see `isTokenVolume`. */
-const TOKEN_VOLUME = /^kube-api-access-/;
-
-const VOLUME_TYPE: Readonly<Record<string, string>> = {
-  configMap: 'ConfigMap',
-  secret: 'Secret',
-  persistentVolumeClaim: 'PersistentVolumeClaim',
-  emptyDir: 'EmptyDir',
-  hostPath: 'HostPath',
-  projected: 'Projected',
-  downwardAPI: 'DownwardAPI',
-  csi: 'CSI',
-  nfs: 'NFS',
-  ephemeral: 'Ephemeral',
-};
-
-const ACRONYMS = /\b(api|url|uri|ip|id|uid|dns|tls|ttl|cpu|http|https|cidr|os|sa)\b/gi;
-
-/** A field name said as a person says it: `awsElasticBlockStore` is "Aws elastic block store" (the mock's `sentenceOf`). */
-function sentenceOf(key: string): string {
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .split(' ')
-    .map((word) => (/^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase()))
-    .join(' ')
-    .replace(ACRONYMS, (match) => match.toUpperCase())
-    .replace(/^./, (letter) => letter.toUpperCase());
-}
-
-const own = (source: Readonly<Record<string, unknown>>, key: string): string | undefined => {
-  const value = source[key];
-  return typeof value === 'string' && value !== '' ? value : undefined;
-};
-
-/** A value as the object it is, with its fields as they come: anything that is not an object has none. */
-const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {});
-
-function volumeSource(volume: VolumeSpec): VolumeRow['source'] {
-  const { source } = volume;
-  const plain = (text: string | undefined, tip?: string): VolumeRow['source'] => (text === undefined || text === '' ? undefined : { text, mono: false, tip });
-  switch (volume.kind) {
-    case 'configMap':
-      return plain(own(source, 'name'));
-    case 'secret':
-      return plain(own(source, 'secretName'));
-    case 'persistentVolumeClaim':
-      return plain(own(source, 'claimName'));
-    case 'emptyDir': {
-      const limit = quantityOf(own(source, 'sizeLimit'));
-      return plain([own(source, 'medium') === 'Memory' ? 'Memory' : 'Node disk', limit === undefined ? '' : `${bytesText(limit) ?? ''} limit`].filter((part) => part !== '').join(' · '));
-    }
-
-    case 'hostPath': {
-      const path = own(source, 'path');
-      const type = own(source, 'type');
-      return path === undefined ? undefined : { text: path, mono: true, tip: type === undefined ? undefined : `Type ${type}` };
-    }
-
-    case 'downwardAPI':
-      return plain('Pod fields');
-    case 'projected': {
-      const sources: unknown[] = Array.isArray(source.sources) ? source.sources : [];
-      const kinds = sources.map((entry) => {
-        const item = fieldsOf(entry);
-        return 'serviceAccountToken' in item ? 'Service account token' : 'configMap' in item ? 'ConfigMap' : 'secret' in item ? 'Secret' : 'downwardAPI' in item ? 'Pod fields' : 'Other';
-      });
-      return plain([...new Set(kinds)].join(', '));
-    }
-
-    case 'csi':
-      return plain(own(source, 'driver'));
-    case 'nfs': {
-      const server = own(source, 'server');
-      const path = own(source, 'path');
-      return server === undefined || path === undefined ? undefined : { text: `${server}:${path}`, mono: true, tip: undefined };
-    }
-
-    case 'ephemeral': {
-      const spec = fieldsOf(fieldsOf(source.volumeClaimTemplate).spec);
-      const size = quantityOf(own(fieldsOf(fieldsOf(spec.resources).requests), 'storage'));
-      const text = [size === undefined ? '' : (bytesText(size) ?? ''), own(spec, 'storageClassName') ?? ''].filter((part) => part !== '').join(' · ');
-      return plain(text === '' ? 'A claim for each Pod' : text);
-    }
-
-    default:
-      return volume.kind === undefined ? undefined : plain(sentenceOf(volume.kind));
-  }
-}
-
-/** Where each container mounts each volume: regular and debug containers first, init containers last, as the mock lists them. */
-function mountsOf(pod: PodDetail, volume: string): string | undefined {
-  const { containers = [], initContainers = [], ephemeralContainers = [] } = pod.spec;
-  const several = containers.length + initContainers.length + ephemeralContainers.length > 1;
-  const mounts = [...containers, ...ephemeralContainers, ...initContainers].flatMap((container) =>
-    container.mounts.filter((mount) => mount.name === volume).map((mount) => `${several ? `${container.name}: ` : ''}${mount.mountPath}${mount.readOnly ? ' · read-only' : ''}`));
-  return mounts.length === 0 ? undefined : mounts.join('; ');
-}
-
-/**
- * The token volume every Pod gets from its service account: a projected volume with that name that carries the account's token. It says nothing about this Pod, so it is not listed. A volume
- * that only has the name (a ConfigMap a person called `kube-api-access-settings`) is one of the Pod's own, and is listed with its mounts.
- */
-const isTokenVolume = (volume: VolumeSpec): boolean =>
-  TOKEN_VOLUME.test(volume.name) && volume.kind === 'projected' && Array.isArray(volume.source.sources) && volume.source.sources.some((entry) => 'serviceAccountToken' in fieldsOf(entry));
-
-function volumeRows(pod: PodDetail): readonly VolumeRow[] {
-  return pod.spec.volumes
-    .filter((volume) => !isTokenVolume(volume))
-    .map((volume) => ({
-      name: volume.name,
-      type: (volume.kind === undefined ? undefined : VOLUME_TYPE[volume.kind]) ?? sentenceOf(volume.kind ?? 'Volume'),
-      source: volumeSource(volume),
-      mounted: mountsOf(pod, volume.name),
-    }));
+  return containersOf(pod, kind).map(({ spec, status }) => ({
+    ...containerRowOf(spec, kind),
+    ...(addressKey === undefined ? {} : { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kind], spec.name]) }),
+    state: containerStateOf(status?.state, pod.status.phase),
+    ready: kind === 'regular' && status?.ready !== undefined ? status.ready : undefined,
+    restarts: restartsOf(status),
+  }));
 }
 
 // --- the conditions ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -456,7 +281,7 @@ export function podOverview(pod: PodDetail, addressKey?: string): PodOverview {
     containers: containerRows('regular', pod, addressKey),
     initContainers: containerRows('init', pod, addressKey),
     debugContainers: containerRows('ephemeral', pod, addressKey),
-    volumes: volumeRows(pod),
+    volumes: volumesModel(pod.spec, pod.metadata.namespace),
     conditions: conditionRows(pod.status.conditions),
     labels: labelModels(pod.metadata.labels),
     annotations: annotationModels(pod.metadata.annotations),

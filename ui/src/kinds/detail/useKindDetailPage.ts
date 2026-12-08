@@ -6,6 +6,7 @@ import { connectionFace, namespacesFace, useChosenConnection } from '../../conne
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
+import { useHistoryTabs } from '../../history/useHistoryTabs';
 import type { KindCommands, KindDetail, KindPageActions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
@@ -190,11 +191,14 @@ export function useKindDetailPage(
     refresh: view.refresh,
   };
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
+  // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
+  const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: kind.kind });
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {
     scope: [connectionFace(connection), ...(namespace === undefined ? [] : [namespacesFace(namespace === '' ? 'Unknown' : namespace)])],
     ...edited,
+    source: withHistory,
     resourceReference: source.view === undefined ? undefined : record?.record.reference,
   };
 }
