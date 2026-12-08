@@ -45,8 +45,11 @@ func HelmResourceTypes() []resource.ResourceType {
 			DefaultRepresentation: helmRepresentation,
 			Capabilities:          capabilities,
 		}
-		if token == ReleaseType {
+		switch token {
+		case ReleaseType:
 			descriptor.Facts, descriptor.Links = facts.ReleaseFields(), facts.ReleaseLinks()
+		case RepositoryType:
+			descriptor.History = facts.RepositoryHistory()
 		}
 		out = append(out, descriptor)
 	}

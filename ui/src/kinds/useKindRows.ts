@@ -93,12 +93,16 @@ const NO_ROWS: readonly never[] = [];
 
 type AuthorityIssue = 'denied' | 'sign-in' | 'binding';
 
-function authorityIssue(error: unknown): AuthorityIssue | undefined {
+/**
+ * What an error says of the read's authority. A source that gave up reconnecting says RESET_REQUIRED too, but the host retires the members of a binding it has retired (and its view has none to show),
+ * so a reset that leaves members in the view is a loss of continuity: its rows are stale, not refused (`held`).
+ */
+function authorityIssue(error: unknown, held = false): AuthorityIssue | undefined {
   if (error === null || error === undefined) return undefined;
   const { status, code } = parseAppError(error);
   if (status === 403 || code === 'FORBIDDEN') return 'denied';
   if (status === 401) return 'sign-in';
-  if (code === 'RESET_REQUIRED') return 'binding';
+  if (code === 'RESET_REQUIRED') return held ? undefined : 'binding';
   return undefined;
 }
 
@@ -187,8 +191,10 @@ export function useKindRows<TRow extends KindRow>(
   const sourceClosed = source?.state === 'closed';
   const healthySource = (source?.state === 'following' || source?.state === 'finished') && source.error === undefined;
   const classify = filterList && connected;
-  const sourceIssue = classify ? authorityIssue(source?.error) : undefined;
-  const collectionIssue = classify ? authorityIssue(collectionError) : undefined;
+  // A refetch of a failed source rejects with the status error the source already gave, so both are read the same way.
+  const held = ((snapshot ?? page)?.records.length ?? 0) > 0;
+  const sourceIssue = classify ? authorityIssue(source?.error, held) : undefined;
+  const collectionIssue = classify ? authorityIssue(collectionError, held) : undefined;
   const firstIssue = classify ? authorityIssue(firstError) : undefined;
   const issue = classify
     ? authorityIssue(resourceTypes.error) ?? authorityIssue(target.error) ?? sourceIssue ?? collectionIssue ?? firstIssue
@@ -248,10 +254,10 @@ export function useKindRows<TRow extends KindRow>(
   const priorBinding = witness?.generation === generation && witness?.targetId === targetId
     && witness?.admissionBinding === admissionBinding ? witness?.binding : undefined;
   const publicationBinding = address && snapshot !== undefined ? recoveredBinding ?? admissionBinding : undefined;
-  if (address === false || (snapshot === undefined && otherAuthority)
-    || (priorBinding !== undefined && publicationBinding !== undefined && publicationBinding !== priorBinding)) {
-    if (access === 'readable') access = 'stale';
-  }
+  // Rows received under another authority or target than the one admitted are stale for good in their generation and are never kept on screen. The page keeps no other stale row (below).
+  const misplaced = address === false || (snapshot === undefined && otherAuthority === true)
+    || (priorBinding !== undefined && publicationBinding !== undefined && publicationBinding !== priorBinding);
+  if (misplaced && access === 'readable') access = 'stale';
   const witnessed = access === 'readable' && healthySource && generation !== undefined
     && snapshot?.view?.readableGeneration === generation && publicationBinding !== undefined;
   if (witnessed && priorBinding === undefined && admissionBinding !== undefined && targetId !== undefined) {
@@ -271,6 +277,7 @@ export function useKindRows<TRow extends KindRow>(
     supersededBinding: witnessed && recovered ? admissionBinding : undefined,
     targetId,
     access,
+    misplaced,
     connection: connectionLost ? 'lost' : connected ? 'ready' : undefined,
     revoked,
     healthySource,
@@ -278,7 +285,8 @@ export function useKindRows<TRow extends KindRow>(
     page,
   });
 
-  const canProject = !filterList || (filtering.access === 'readable' && filtering.received !== 'none');
+  // The rows of a stale reply are the last ones received: a page keeps them on screen and acts on none of them. A refused reply, and rows that cannot be placed in the admitted context, have none.
+  const canProject = !filterList || (filtering.received !== 'none' && (filtering.access === 'readable' || filtering.access === 'stale'));
   const records = canProject ? (snapshot ?? page)?.records : undefined;
   const complete = canProject && snapshot !== undefined;
   const unordered = records === undefined ? NO_ROWS : kind.model.rows(records);
@@ -335,7 +343,8 @@ export function useKindRows<TRow extends KindRow>(
   const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
   const acquired = target.data;
   const capabilities = served?.capabilities;
-  const current = state.kind === 'loaded' && failure === undefined && (complete
+  // Only a readable list may be acted on (deleted from): a stale one is on screen to be read.
+  const current = state.kind === 'loaded' && failure === undefined && (!filterList || filtering.access === 'readable') && (complete
     ? !refreshing && collection.resources.isSuccess && collection.isSynced && collection.isAcquiredRequestCurrent
     : !firstSet.resources.isFetching && firstSet.resources.isSuccess && firstSet.isAcquiredRequestCurrent);
   const needsWitness = complete && collection.isLive;

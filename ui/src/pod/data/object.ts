@@ -1,35 +1,11 @@
 import { valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import { podSpecOf, type PodSpecDetail } from '../../podspec/object';
+
 // The part of a Pod that its page reads, and the decoder from a record body (`Value`) to it. A record body is an exact `Value` tree, not a Kubernetes object: `valueToJSON` is
 // the presentation projection (integers become numbers, timestamps stay strings). Anything the object does not hold is absent here, and stays absent downstream: nothing
 // in this layer turns a missing field into 0, an empty string or a word. The type is a superset of the list's narrower `PodObject` (`../../kinds/pods/pod.ts`), so the
 // list's rules (kubectl's STATUS word, the ready count) read a `PodDetail` as they read a row's object, and `model.test.ts` ("every Pod of the list fixtures") holds the two to the same answers.
-
-/** Resource quantities by name, as the API writes them (`100m`, `64Mi`). */
-export type Quantities = Readonly<Record<string, string>>;
-
-export type ContainerPort = {
-  readonly name?: string;
-  readonly containerPort?: number;
-  readonly protocol?: string;
-};
-
-export type VolumeMount = {
-  readonly name: string;
-  readonly mountPath: string;
-  readonly readOnly: boolean;
-};
-
-/** A container of the spec: a regular one, an init container or an ephemeral (debug) one. */
-export type ContainerSpec = {
-  readonly name: string;
-  readonly image?: string;
-  readonly restartPolicy?: string;
-  readonly ports: readonly ContainerPort[];
-  readonly requests: Quantities;
-  readonly limits: Quantities;
-  readonly mounts: readonly VolumeMount[];
-};
 
 export type ContainerStateDetail = {
   readonly running?: { readonly startedAt?: string };
@@ -52,14 +28,6 @@ export type ContainerStatusDetail = {
   readonly restartCount?: number;
   readonly state?: ContainerStateDetail;
   readonly lastState?: ContainerStateDetail;
-};
-
-export type VolumeSpec = {
-  readonly name: string;
-  /** The key of the volume's source (`configMap`, `emptyDir`, ...): the one key that is not `name`. */
-  readonly kind?: string;
-  /** The source's own fields. */
-  readonly source: Readonly<Record<string, unknown>>;
 };
 
 export type PodCondition = {
@@ -87,15 +55,8 @@ export type PodDetail = {
     readonly annotations: Readonly<Record<string, string>>;
     readonly ownerReferences: readonly OwnerReference[];
   };
-  readonly spec: {
-    readonly nodeName?: string;
-    readonly serviceAccountName?: string;
-    /** Undefined when the object holds no list at all: no count of containers is then known. */
-    readonly containers?: readonly ContainerSpec[];
-    readonly initContainers?: readonly ContainerSpec[];
-    readonly ephemeralContainers?: readonly ContainerSpec[];
-    readonly volumes: readonly VolumeSpec[];
-  };
+  /** What the Pod's template says (its containers and volumes, `../../podspec/object.ts`), and the Node it was scheduled to. */
+  readonly spec: PodSpecDetail & { readonly nodeName?: string };
   readonly status: {
     readonly phase?: string;
     readonly reason?: string;
@@ -119,7 +80,7 @@ const count = (value: unknown): number | undefined => (typeof value === 'number'
 const flag = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 const objects = (value: unknown): readonly Json[] | undefined => (Array.isArray(value) ? value.filter(isObject) : undefined);
 
-/** A string-to-string map (labels, annotations, quantities): the entries whose value is a string, in the object's order. */
+/** A string-to-string map (labels, annotations): the entries whose value is a string, in the object's order. */
 function strings(value: unknown): Readonly<Record<string, string>> {
   return isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
 }
@@ -160,25 +121,6 @@ function containerStatus(source: Json): ContainerStatusDetail {
   };
 }
 
-function containerSpec(source: Json): ContainerSpec {
-  const resources = isObject(source.resources) ? source.resources : {};
-  return {
-    name: text(source.name) ?? '',
-    image: text(source.image),
-    restartPolicy: text(source.restartPolicy),
-    ports: (objects(source.ports) ?? []).map((port) => ({ name: text(port.name), containerPort: count(port.containerPort), protocol: text(port.protocol) })),
-    requests: strings(resources.requests),
-    limits: strings(resources.limits),
-    mounts: (objects(source.volumeMounts) ?? []).map((mount) => ({ name: text(mount.name) ?? '', mountPath: text(mount.mountPath) ?? '', readOnly: mount.readOnly === true })),
-  };
-}
-
-function volumeSpec(source: Json): VolumeSpec {
-  const kind = Object.keys(source).find((key) => key !== 'name');
-  const body = kind === undefined ? undefined : source[kind];
-  return { name: text(source.name) ?? '', kind, source: isObject(body) ? body : {} };
-}
-
 function ownerReference(source: Json): OwnerReference {
   return { kind: text(source.kind), name: text(source.name), controller: flag(source.controller) };
 }
@@ -199,9 +141,6 @@ export function toPodDetail(value: unknown): PodDetail {
   const meta = isObject(metadata) ? metadata : {};
   const specification = isObject(spec) ? spec : {};
   const observed = isObject(status) ? status : {};
-  const containers = objects(specification.containers);
-  const initContainers = objects(specification.initContainers);
-  const ephemeralContainers = objects(specification.ephemeralContainers);
   return {
     metadata: {
       name: text(meta.name),
@@ -213,14 +152,7 @@ export function toPodDetail(value: unknown): PodDetail {
       annotations: strings(meta.annotations),
       ownerReferences: (objects(meta.ownerReferences) ?? []).map(ownerReference),
     },
-    spec: {
-      nodeName: text(specification.nodeName),
-      serviceAccountName: text(specification.serviceAccountName),
-      containers: containers?.map(containerSpec),
-      initContainers: initContainers?.map(containerSpec),
-      ephemeralContainers: ephemeralContainers?.map(containerSpec),
-      volumes: (objects(specification.volumes) ?? []).map(volumeSpec),
-    },
+    spec: { nodeName: text(specification.nodeName), ...podSpecOf(specification) },
     status: {
       phase: text(observed.phase),
       reason: text(observed.reason),

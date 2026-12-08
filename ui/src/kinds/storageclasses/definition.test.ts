@@ -80,9 +80,9 @@ describe('the definition', () => {
     );
   });
 
-  it('keeps no name tail and has no detail page', () => {
+  it('keeps no name tail and has a detail page', () => {
     expect(storageClassDefinition.list.identity.tail(full)).toBe(0);
-    expect(storageClassDefinition.detail).toBeUndefined();
+    expect(storageClassDefinition.detail).toMatchObject({ page: 'storageclass' });
     expect(storageClassDefinition.list.defaultSort).toEqual({ id: 'name', direction: 'asc' });
   });
 });

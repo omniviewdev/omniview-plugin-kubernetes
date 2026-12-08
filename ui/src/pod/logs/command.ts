@@ -3,8 +3,9 @@ import { resourceVisualKey, type HostRecord } from '@omniviewdev/runtime/ui/v1';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import { logsCommand, type LogsCommand } from '../../logs/command';
+import { CONTAINER_KIND_TITLES, type ContainerKind } from '../../podspec/containers';
 import type { PodDetail } from '../data/object';
-import { CONTAINER_KIND_TITLES, containersOf, containerStateOf, PART_CATEGORY, type ContainerKind } from '../overview/model';
+import { containersOf, containerStateOf, PART_CATEGORY } from '../overview/model';
 
 import { CONTAINER_NOT_STARTED, hasRun, logsUnavailable } from './availability';
 import { podLogTarget } from './target';

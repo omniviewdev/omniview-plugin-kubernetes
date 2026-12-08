@@ -1,10 +1,12 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
+import { podSpecModel } from '../../podspec/model';
+import type { PodSpecDetail } from '../../podspec/object';
 import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { conditionInputs, controllerOf, detailMeta, type DetailMeta } from '../detail/object';
+import { conditionInputs, controllerOf, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, refFact, runningFact, textFact, type KindOverview } from '../detail/overview';
 import { spanText } from '../fields';
 import { bodyOf, count, isObject, type Json } from '../object';
@@ -12,13 +14,15 @@ import { bodyOf, count, isObject, type Json } from '../object';
 import { completionsText, jobRow, type JobRow } from './row';
 
 // The page of one Job: what it says of the object a record holds, from the mock's `OVERVIEW.Job` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the words are the
-// mock's. The header's word is the list's (`jobRow`, kubectl's printJob), so the page and the row never disagree about what state the Job is in. The tables of the template and the related Pods are not
+// mock's. The header's word is the list's (`jobRow`, kubectl's printJob), so the page and the row never disagree about what state the Job is in. The template's containers and volumes are drawn as a Pod's are (`../../podspec/`); the related Pods are not
 // here: the status file of K2c-1 says what each needs.
 
 /** The part of a Job that its page reads, beyond what its list reads (`./object.ts`). */
 export type JobDetail = {
   readonly metadata: DetailMeta;
   readonly spec: {
+    /** What the Pod template says: its containers and volumes. */
+    readonly template: PodSpecDetail;
     readonly parallelism?: number | undefined;
     readonly backoffLimit?: number | undefined;
     readonly activeDeadlineSeconds?: number | undefined;
@@ -38,6 +42,7 @@ export function jobDetail(host: HostRecord): JobDetail {
   return {
     metadata: detailMeta(metadata),
     spec: {
+      template: templateSpecOf(specification),
       parallelism: count(specification.parallelism),
       backoffLimit: count(specification.backoffLimit),
       activeDeadlineSeconds: count(specification.activeDeadlineSeconds),
@@ -83,6 +88,7 @@ export const jobOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt,
+    template: podSpecModel(spec.template, metadata.namespace),
     summary: summaryOf(row, detail),
     details: facts(
       textFact('completions', 'Completions', row.completions === undefined ? undefined : completionsText(row.completions)),

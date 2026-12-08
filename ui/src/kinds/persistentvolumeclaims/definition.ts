@@ -3,6 +3,7 @@ import { ageCell, statusCell, textCell } from '../display';
 import { bytesText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
+import { persistentVolumeClaimCommands, persistentVolumeClaimOverview } from './detail';
 import {
   persistentVolumeClaimRecord,
   persistentVolumeClaimRow,
@@ -129,4 +130,11 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
         ageCell(createdAt, now, 'The PersistentVolumeClaim has no creation time.'),
     },
   ],
+  // The page of one PersistentVolumeClaim (`./detail.ts`), drawn by the generic detail page.
+  detail: {
+    page: 'persistentvolumeclaim',
+    identity: ['namespace', 'name'],
+    overview: persistentVolumeClaimOverview,
+    commands: persistentVolumeClaimCommands,
+  },
 };

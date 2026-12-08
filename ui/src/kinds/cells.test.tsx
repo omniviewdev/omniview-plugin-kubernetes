@@ -393,7 +393,12 @@ describe('IdentityCell for a kind that has a page of one object: the name is a l
       'Job',
       'CronJob',
       'ConfigMap',
+      'Secret',
       'Service',
+      'PersistentVolume',
+      'PersistentVolumeClaim',
+      'StorageClass',
+      'ServiceAccount',
     ]);
     for (const kind of withPage) {
       const namespaced = kind.detail?.identity.length === 2;

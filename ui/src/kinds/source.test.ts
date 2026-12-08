@@ -202,15 +202,57 @@ describe('kindFilterListSource: evidence failures', () => {
     contextKey: 'bound', access: 'stale', received: 'snapshot', enumeration: 'unknown',
   };
 
-  it('lets the user recover a stale replay without displaying its rows or count as current', async () => {
+  it('gives the last rows of a stale reply, never as complete, and keeps a failure beside them with its Retry', async () => {
     const retry = vi.fn(async () => undefined);
-    const source = kindFilterListSource({ ...retained, filtering: stale, retry }, 'Pods');
-    expect(source).toMatchObject({ rows: [], complete: false, refreshing: false });
-    expect(source.state).toMatchObject({ kind: 'failed', message: 'Current results are not available.' });
+    const refresh = vi.fn(async () => undefined);
+    const source = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, failure: { kind: 'unreachable' }, filtering: { ...stale, enumeration: 'exhausted' }, retry, refresh }, 'Pods');
+    // The view says refreshing (the runtime does while the feed opens again), and a stale list is not one being refreshed: the page would hold its Refresh for it.
+    expect(retained.refreshing).toBe(true);
+    expect(source).toMatchObject({ rows: retained.rows, complete: false, refreshing: false });
+    expect(source.state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
     if (source.state.kind !== 'failed') throw new Error('failed expected');
     source.state.retry?.();
     await source.refresh();
     expect(retry).toHaveBeenCalledTimes(2);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('is ready beside the last rows of a stale reply when nothing failed, and Refresh reads the source again', async () => {
+    const refresh = vi.fn(async () => undefined);
+    const source = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, filtering: stale, refresh }, 'Pods');
+    expect(source).toMatchObject({ state: { kind: 'ready' }, rows: retained.rows, complete: false });
+    await source.refresh();
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('says refreshing only for a readable list, so that a stale one, with the source opening, never holds the page\'s Refresh', () => {
+    const opening = { ...retained, state: { kind: 'loaded' } as const };
+    expect(kindFilterListSource({ ...opening, filtering: { ...stale, access: 'readable', enumeration: 'exhausted' } }, 'Pods').refreshing).toBe(true);
+    expect(kindFilterListSource({ ...opening, filtering: stale }, 'Pods').refreshing).toBe(false);
+    expect(kindFilterListSource({ ...opening, filtering: { ...stale, received: 'none' } }, 'Pods').refreshing).toBe(false);
+  });
+
+  it('gives no rows for a stale reply that holds none: it is loading while they are on their way, and a failure only when there is one', () => {
+    const none = { ...stale, received: 'none' } as const;
+    expect(kindFilterListSource({ ...retained, filtering: none }, 'Pods')).toMatchObject({ state: { kind: 'loading' }, rows: [], complete: false, refreshing: false });
+    expect(kindFilterListSource({ ...retained, state: { kind: 'unreachable' }, filtering: none }, 'Pods').state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+  });
+
+  it('gives an empty stale reply as a ready list with no rows, for the page to keep as its empty state, and a failed read with no rows as the failure: an empty reply never hides one', () => {
+    const empty = { ...retained, rows: [] as unknown as PodsView['rows'], complete: true, refreshing: true };
+    expect(kindFilterListSource({ ...empty, state: { kind: 'empty' }, filtering: stale }, 'Pods')).toMatchObject({ state: { kind: 'ready' }, rows: [], complete: false, refreshing: false });
+    // A view with no rows has its failure as its state (`readKindState`), so `stateOf` never meets an empty set that failed.
+    const retry = vi.fn(async () => undefined);
+    const failed = kindFilterListSource({ ...empty, state: { kind: 'unreachable' }, filtering: stale, retry }, 'Pods');
+    expect(failed.rows).toEqual([]);
+    expect(failed.state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+  });
+
+  it('keeps withholding the rows of a refusal and of a connection that is gone', () => {
+    for (const access of ['denied', 'unavailable'] as const) {
+      const refused = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, filtering: { ...stale, access } }, 'Pods');
+      expect(refused).toMatchObject({ rows: [], complete: false, refreshing: false });
+    }
   });
 
   it('explains an unverified digest and offers recovery only when the digest can be retried', () => {

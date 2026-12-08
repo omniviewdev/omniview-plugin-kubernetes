@@ -1,7 +1,11 @@
 // Package facts derives the facts the host reads from Kubernetes objects
-// (visual rules today) while the plugin builds their observations: one pass
-// over the native object already in memory. It never repeats what the host
-// derives itself: name, namespace, labels and type.
+// (visual rules and resource history today) while the plugin builds their
+// observations: one pass over the native object already in memory. It never
+// repeats what the host derives itself: name, namespace, labels and type.
+//
+// Each declared fact says what a host that keeps history does with it
+// (FactField.Track), and History says which kinds hold what history must not
+// keep: nothing here relies on a default.
 //
 // Derived values may be shared between observations and are read-only.
 package facts
@@ -27,6 +31,11 @@ const (
 	ChartIcon       = "chartIcon"
 	ChartSources    = "chartSources"
 	ChartRepository = "chartRepository"
+	Phase           = "phase"
+	Restarts        = "restarts"
+	DesiredReplicas = "desiredReplicas"
+	ReadyReplicas   = "readyReplicas"
+	Ready           = "ready"
 )
 
 // Part categories of a Pod's containers.
@@ -66,26 +75,37 @@ var (
 )
 
 var (
+	// Group and kind restate the type, which history already keys by: they are
+	// shown and never kept.
 	nativeFields = []resource.FactField{
-		{Name: Group, Kind: resource.FactKindString, Description: "API group of the object; empty for the core group."},
-		{Name: Kind, Kind: resource.FactKindString, Description: "Kind of the object."},
+		{Name: Group, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "API group of the object; empty for the core group."},
+		{Name: Kind, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Kind of the object."},
 	}
+	// A rollout changes the images, which is the event worth a timeline. The
+	// primary image follows them, so it is kept as the last value a version saw.
 	workloadFields = []resource.FactField{
-		{Name: Images, Kind: resource.FactKindStrings, Description: "Repositories of the regular containers' images, normalized and without tag or digest, in spec order."},
-		{Name: PrimaryImage, Kind: resource.FactKindString, Description: "Repository of the image that speaks for the workload: the one image all regular containers share, or that of the single container kubectl.kubernetes.io/default-container names."},
+		{Name: Images, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Repositories of the regular containers' images, normalized and without tag or digest, in spec order."},
+		{Name: PrimaryImage, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of the image that speaks for the workload: the one image all regular containers share, or that of the single container kubectl.kubernetes.io/default-container names."},
 	}
+	// The images of the regular containers are tracked on the Pod itself, and a
+	// part has no timeline of its own.
 	podFields = []resource.FactField{
-		{Name: Image, Kind: resource.FactKindString, Description: "Repository of a container part's image, normalized and without tag or digest."},
+		{Name: Image, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of a container part's image, normalized and without tag or digest."},
 	}
+	// Secrets are sensitive (see History), so nothing but their identity and
+	// relationships is kept; the type is shown.
 	secretFields = []resource.FactField{
-		{Name: SecretType, Kind: resource.FactKindString, Description: "Type of the Secret."},
+		{Name: SecretType, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Type of the Secret."},
 	}
+	// An upgrade or a rollback is the event worth a timeline. The icon and the
+	// source URLs are only shown, and the repository of a dependency is part of
+	// the chart that history already keeps.
 	releaseFields = []resource.FactField{
-		{Name: Chart, Kind: resource.FactKindString, Description: "Chart name: the installed chart on a release; on a member link, the chart whose template rendered the member."},
-		{Name: ChartVersion, Kind: resource.FactKindString, Description: "Version of the installed chart."},
-		{Name: ChartIcon, Kind: resource.FactKindString, Description: "HTTPS URL of the chart's icon, as the chart declares it."},
-		{Name: ChartSources, Kind: resource.FactKindStrings, Description: "Source URLs the chart declares."},
-		{Name: ChartRepository, Kind: resource.FactKindString, Description: "Repository a dependency chart was declared from, on member links."},
+		{Name: Chart, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "Chart name: the installed chart on a release; on a member link, the chart whose template rendered the member."},
+		{Name: ChartVersion, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "Version of the installed chart."},
+		{Name: ChartIcon, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "HTTPS URL of the chart's icon, as the chart declares it."},
+		{Name: ChartSources, Kind: resource.FactKindStrings, Track: resource.FactTrackNone, Description: "Source URLs the chart declares."},
+		{Name: ChartRepository, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Repository a dependency chart was declared from, on member links."},
 	}
 )
 
@@ -102,6 +122,9 @@ func Fields(group, resourceName string) []resource.FactField {
 		fields = append(fields, podFields...)
 	case secrets:
 		fields = append(fields, secretFields...)
+	}
+	if status, ok := statusKinds[key]; ok {
+		fields = append(fields, status.fields...)
 	}
 	return fields
 }
@@ -124,6 +147,7 @@ type Native struct {
 	template    []string
 	workload    bool
 	pod, secret bool
+	status      statusFunc // nil for a kind that declares no status facts
 	kinds       *Kinds
 }
 
@@ -135,7 +159,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	return &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		pod: key == pods, secret: key == secrets, kinds: kinds,
+		pod: key == pods, secret: key == secrets, status: statusKinds[key].derive, kinds: kinds,
 	}
 }
 
@@ -187,6 +211,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 		if n.pod {
 			derived.Parts = podParts(spec)
 		}
+	}
+	if n.status != nil {
+		n.status(object.Object, facts)
 	}
 }
 

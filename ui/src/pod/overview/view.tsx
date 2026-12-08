@@ -1,18 +1,21 @@
-import { MissingValue, type DataTableColumn, type KeyValueRow, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
+import type { DataTableColumn, KeyValueRow, LinkTarget, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
 
 import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
 import type { PodPlacement } from '../../extensions/pod';
 import type { DeleteAction } from '../../kinds/delete';
+import type { ObjectRef } from '../../kinds/detail/overview';
+import { Run, StateCell } from '../../podspec/cells';
+import { podSpecSections } from '../../podspec/sections';
 import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
 
-import { ContainerNameCell, ImageCell, ReadyCell, Run, Since, StateCell } from './cells';
+import { Since } from './cells';
 import { podCommands, type PodAction } from './commands';
-import { CONTAINER_KIND_TITLES, type ConditionRow, type ContainerKind, type ContainerRow, type PodOverview, type TagModel, type VolumeRow } from './model';
+import type { ConditionRow, PodOverview, TagModel } from './model';
 
 // A Pod's Overview as the host draws it: the header's state, facts and commands, the counts, and the Overview tab's summary and sections (the contribution contract's
-// `DetailView`). What the page says is `model.ts`'s; this file decides how it is drawn, from the kit's atoms. It imports the kit and the model only.
+// `DetailView`). What the page says is `model.ts`'s; this file decides how it is drawn, from the kit's atoms. It imports the kit, the model and the tables of a template, which a workload's page draws too (`../../podspec/`).
 
 /** What a protected annotation shows in place of its value: the mock's mask. The value itself is never in the data. */
 export const MASK = '••••••••';
@@ -35,55 +38,6 @@ function factsOf({ namespace, node }: PodOverview['header'], age: string): reado
 
 // --- tables -----------------------------------------------------------------------------------------------------------------------------------------------------------
 
-const columnsOfContainers = new Map<string, ReadonlyArray<DataTableColumn<ContainerRow>>>();
-
-/**
- * The columns of a table of containers. The Ports and Resources columns are drawn only when some row has something to put in them (a column that says nothing in any row is not
- * drawn, as in the mock), and an init or a debug container has no Ready. The image keeps what is left of the row (its name and tag stay whole when it is cut) and measures in the
- * code face it is drawn in; the quantities and the states have the widths of their formats, and a longer run is cut with its whole text in the tip. A table keeps the identity of
- * its columns across renders, so each combination is built once.
- */
-function containerColumns(kind: ContainerKind, ports: boolean, resources: boolean): ReadonlyArray<DataTableColumn<ContainerRow>> {
-  const id = `${kind}:${String(ports)}:${String(resources)}`;
-  let columns = columnsOfContainers.get(id);
-  if (columns === undefined) {
-    columns = [
-      { id: 'name', header: 'Name', fit: 'flex', lead: 22, text: (row) => row.name, cell: (row) => <ContainerNameCell row={row} /> },
-      { id: 'image', header: 'Image', fit: 'flex', text: (row) => [{ text: row.image ?? '', font: 'mono' }], keepEnd: (row) => row.imageTail, cell: (row) => <ImageCell row={row} /> },
-      ...(ports
-        ? [{ id: 'ports', header: 'Ports', fit: 'flex' as const, text: (row: ContainerRow) => [{ text: row.ports ?? '', font: 'mono' as const }], cell: (row: ContainerRow) => <Run text={row.ports} name="No ports" mono /> }]
-        : []),
-      ...(resources ? [{ id: 'resources', header: 'Resources', fit: 'flex' as const, text: (row: ContainerRow) => row.resources ?? '', cell: (row: ContainerRow) => <Run text={row.resources} name="No resources" /> }] : []),
-      { id: 'state', header: 'State', fit: 'fixed', width: 144, cell: (row) => <StateCell state={row.state} name="No state" /> },
-      ...(kind === 'regular' ? [{ id: 'ready', header: 'Ready', fit: 'fixed' as const, width: 56, cell: (row: ContainerRow) => <ReadyCell ready={row.ready} /> }] : []),
-      {
-        id: 'restarts',
-        header: 'Restarts',
-        fit: 'fixed',
-        width: 112,
-        align: 'end',
-        cell: (row) => (row.restarts === undefined ? <MissingValue name="No restarts" /> : <Run text={row.restarts.text} name="No restarts" tip={row.restarts.tip ?? row.restarts.text} />),
-      },
-    ];
-    columnsOfContainers.set(id, columns);
-  }
-
-  return columns;
-}
-
-const VOLUME_COLUMNS: ReadonlyArray<DataTableColumn<VolumeRow>> = [
-  { id: 'name', header: 'Name', fit: 'id', text: (row) => row.name, cell: (row) => row.name },
-  { id: 'type', header: 'Type', fit: 'fixed', width: 160, cell: (row) => row.type },
-  {
-    id: 'source',
-    header: 'Source',
-    fit: 'flex',
-    text: (row) => [{ text: row.source?.text ?? '', font: row.source?.mono === true ? 'mono' : 'text' }],
-    cell: (row) => <Run text={row.source?.text} name="No source" mono={row.source?.mono === true} tip={row.source?.tip ?? row.source?.text} />,
-  },
-  { id: 'mounted', header: 'Mounted', fit: 'flex', text: (row) => row.mounted ?? '', cell: (row) => <Run text={row.mounted} name="Not mounted" /> },
-];
-
 const CONDITION_COLUMNS: ReadonlyArray<DataTableColumn<ConditionRow>> = [
   {
     id: 'type',
@@ -99,34 +53,20 @@ const CONDITION_COLUMNS: ReadonlyArray<DataTableColumn<ConditionRow>> = [
 
 // --- sections ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-function containersSection(id: string, title: string, priority: number, kind: ContainerKind, rows: readonly ContainerRow[]): DetailTableSection<ContainerRow> {
-  return {
-    id,
-    kind: 'table',
-    title,
-    priority,
-    columns: containerColumns(kind, rows.some((row) => row.ports !== undefined), rows.some((row) => row.resources !== undefined)),
-    rows,
-    getRowKey: (row) => row.key,
-  };
-}
-
 /** A tag is its key and value; a protected annotation shows the mask where its value would be (its value is not in the data), so the key says it exists and the value is never in the page. */
 function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
   return models.map((model) => ({ key: model.key, value: model.protected ? MASK : model.value }));
 }
 
-/** The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card, the containers, the volumes, the conditions; the aside after). */
-function sectionsOf(overview: PodOverview): readonly DetailSection[] {
+/**
+ * The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card, the containers, the volumes, the conditions; the aside after). The containers and the volumes are the tables of the
+ * Pod's template, drawn as the template of every workload is (`../../podspec/sections.tsx`), with what the platform says of each container.
+ */
+function sectionsOf(overview: PodOverview, resolve: PodViewInputs['resolve']): readonly DetailSection[] {
   const details: readonly KeyValueRow[] = overview.details.map((row) => ({ id: row.id, label: row.label, value: row.text, mono: row.mono }));
   const sections: ReadonlyArray<DetailSection | undefined> = [
     details.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows: details },
-    overview.containers.length === 0 ? undefined : containersSection('containers', CONTAINER_KIND_TITLES.regular, 20, 'regular', overview.containers),
-    overview.initContainers.length === 0 ? undefined : containersSection('init-containers', CONTAINER_KIND_TITLES.init, 21, 'init', overview.initContainers),
-    overview.debugContainers.length === 0 ? undefined : containersSection('ephemeral-containers', CONTAINER_KIND_TITLES.ephemeral, 22, 'ephemeral', overview.debugContainers),
-    overview.volumes.length === 0
-      ? undefined
-      : ({ id: 'volumes', kind: 'table', title: 'Volumes', priority: 30, columns: VOLUME_COLUMNS, rows: overview.volumes, getRowKey: (row) => row.name } satisfies DetailTableSection<VolumeRow>),
+    ...podSpecSections(overview, { resolve, status: true }),
     overview.conditions.length === 0
       ? undefined
       : ({ id: 'conditions', kind: 'table', title: 'Conditions', priority: 90, columns: CONDITION_COLUMNS, rows: overview.conditions, getRowKey: (row) => row.key } satisfies DetailTableSection<ConditionRow>),
@@ -155,6 +95,8 @@ export type PodViewInputs = {
   readonly remove: DeleteAction;
   readonly deleteOperation?: DetailView['operation'];
   readonly visual?: DetailView['visual'];
+  /** Where a reference to another object goes (the Secret a volume reads, say), or undefined when the plugin has no page for its kind: the plugin's one answer, which the generic page of every kind asks too (`../../kinds`). */
+  readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
   /** What the page places for the located, current Pod (`../../extensions/pod.ts`): its scope key, the points of its tab strip and header menu and the outlets of its Overview. Absent where the page places nothing. */
   readonly placement?: PodPlacement;
 };
@@ -162,7 +104,7 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual }: PodViewInputs,
+  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual, resolve }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation ?? deleteOperation;
   return {
@@ -176,7 +118,7 @@ export function podView(
       overview: {
         kind: 'overview',
         summary: overview.summary,
-        sections: sectionsOf(overview),
+        sections: sectionsOf(overview, resolve),
         ...(placement === undefined || placement.overview.length === 0
           ? {}
           : { outlets: placement.overview }),

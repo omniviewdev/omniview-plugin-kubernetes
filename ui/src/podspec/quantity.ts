@@ -1,4 +1,4 @@
-import type { Quantities } from '../data/object';
+import type { Quantities } from './object';
 
 // Resource quantities in the words of the design mock (MOCK k8s-resource-definitions.js `quantityOf`, `bytesText`, `cpuRange`, `memoryRange`, `resourcesText`): "0.2–1 cores",
 // "256–512 MiB", the unit once and the request and the limit as one range, one number when they are equal.

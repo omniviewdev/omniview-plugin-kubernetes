@@ -67,8 +67,8 @@ describe('the definition', () => {
     );
   });
 
-  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
-    expect(serviceAccountDefinition.detail).toBeUndefined();
+  it('has a detail page and no tail to keep on a name that was not generated', () => {
+    expect(serviceAccountDefinition.detail).toMatchObject({ page: 'serviceaccount' });
     expect(serviceAccountDefinition.list.identity.tail(account({}))).toBe(0);
   });
 

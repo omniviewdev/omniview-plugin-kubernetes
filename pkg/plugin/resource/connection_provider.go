@@ -77,7 +77,11 @@ func logKubeconfigSkipped(ctx context.Context, level logging.Level, index int, e
 //
 // With the credential broker on, a connection that the host bound to a credential is authenticated by the token that the
 // host leases to it, and by nothing of its kubeconfig's user; one that no credential is bound to is built as it always
-// was. A bound connection whose credential cannot be had does not start.
+// was. The host is told the origin of the server that the connection's clients send the token to, so that it can refuse a
+// connection that was pointed at another server than the one its credential was approved for, and the clients are built from the very
+// endpoint that the origin was taken from: the kubeconfig is read once for a bound start. A bound connection whose credential cannot
+// be had, whose server cannot be told to the host as an origin, or whose cluster is one that a credential is not sent to (it skips
+// the verification of its certificate, or is reached through a proxy), does not start.
 func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.ClientSet, error) {
 	session, ok := resource.SessionFromContext(ctx)
 	if !ok || session.Connection == nil {
@@ -88,11 +92,18 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 	buildCtx := ctx
 	if p.credentials != nil {
 		var err error
-		if generation, err = p.credentials.Open(ctx, session.Connection.ID); err != nil {
+		endpoint, endpointErr := boundEndpointOf(session.Connection)
+		server := func() (string, error) {
+			if endpointErr != nil {
+				return "", endpointErr
+			}
+			return endpoint.Server()
+		}
+		if generation, err = p.credentials.Open(ctx, session.Connection.ID, server); err != nil {
 			return nil, err
 		}
 		if generation.Bound() {
-			buildCtx = kubeauth.WithBoundAuth(ctx, generation.Wrap)
+			buildCtx = kubeauth.WithBoundAuth(ctx, endpoint, generation.Wrap)
 		}
 	}
 
