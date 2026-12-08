@@ -1,24 +1,28 @@
-import { adjacentChange, Button, GraphCanvas, isRangePresetValue, Notice, TimeAxis, type GraphLegend, type GraphTime, type GraphView, type TimeBand } from '@omniviewdev/kit';
+import { adjacentChange, GraphCanvas, isRangePresetValue, TimeAxis, type GraphLegend, type GraphTime, type GraphView, type TimeBand } from '@omniviewdev/kit';
 import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import { useState } from 'react';
 
 import { whereAt } from './axis';
-import { bannersOf } from './banners';
 import { momentText } from './format';
+import { TopologyGuide } from './guides';
 import styles from './history.module.css';
 import { kindNameOf } from './kindNames';
+import { topologyBanner, topologyCounts, topologyMarks } from './marks';
+import { BannerView, Marks, OpenInGraph, Starting } from './parts';
 import type { Followed } from './recording';
+import { lastKnown } from './topology';
 import { useTopology, type Topology } from './useTopology';
-import { HISTORY, TOPOLOGY } from './words';
+import { TOPOLOGY } from './words';
 
 // The Topology tab of an object's page: the resources around it and the relationships between them, drawn on the kit's canvas, with a small time strip under it to look at the past. The graph is live (it follows the history every thirty
-// seconds) or as of an instant, and says which; a time in which nothing was observed draws the last state that was recorded and says so. A read that failed, was cut or reaches into time nobody observed says it on the page, and a resource the
-// history could not see at that time is drawn as the last state it was seen in, never as present.
+// seconds, and the strip says so with its live mark) or as of an instant, and the one banner over the tab is that instant with the way back. What makes the graph less than the whole truth is a mark and not a sentence (a half-filled dot for what
+// was not observed, the plus of a count that was cut, the hatching of a time nobody watched), and a resource the history could not see at that time is drawn as the last state it was seen in, never as present. The words of each mark are its
+// tip and the rows of the guide at the end of the toolbar.
 
 export type TopologyTabProps = {
   readonly history: HistoryHostV1;
   readonly reference: ResourceReference;
-  /** What the host records of the object's kind: the page says when the kind is only partly observed. */
+  /** What the host records of the object's kind: the tab marks a kind that is only partly observed. */
   readonly followed: Followed;
   /** The object's name, for the words that name the canvas. */
   readonly name: string;
@@ -39,29 +43,36 @@ function bandsOfAxis(topology: Topology): readonly TimeBand[] | undefined {
   return topology.axis.coverage.kind === 'ready' ? topology.axis.coverage.bands : undefined;
 }
 
-function Canvas({ topology, name, time, selected, view, onSelect, onView }: { readonly topology: Topology; readonly name: string; readonly time: GraphTime; readonly selected: string | undefined; readonly view: GraphView; readonly onSelect: (id: string | undefined) => void; readonly onView: (view: GraphView) => void }) {
+function Canvas({ topology, name, time, early, selected, view, onSelect, onView }: { readonly topology: Topology; readonly name: string; readonly time: GraphTime; readonly early: boolean; readonly selected: string | undefined; readonly view: GraphView; readonly onSelect: (id: string | undefined) => void; readonly onView: (view: GraphView) => void }) {
   const { graph } = topology;
   const label = topology.at === 'live' ? TOPOLOGY.canvas(name) : TOPOLOGY.canvasPast(name, momentText(topology.at));
   if (graph.kind === 'loading') {
     return <GraphCanvas state="loading" label={label} time={time} />;
   }
 
-  if (graph.kind === 'failed') {
-    return <GraphCanvas state="failed" label={label} time={time} title={TOPOLOGY.loadingFailed.title} message={TOPOLOGY.loadingFailed.message} onRetry={topology.retryGraph} />;
+  if (graph.kind === 'starting') {
+    return <Starting />;
   }
 
-  const { scene, neighbourhood } = graph;
-  if (scene.nodes.length <= 1 && scene.edges.length === 0) {
-    return <GraphCanvas state="empty" label={label} time={time} title={TOPOLOGY.empty.title} hint={neighbourhood.coverage.partial ? TOPOLOGY.empty.partial : TOPOLOGY.empty.hint} />;
+  if (graph.kind === 'failed') {
+    return <GraphCanvas state="failed" label={label} time={time} title={TOPOLOGY.loadingFailed} onRetry={topology.retryGraph} />;
   }
+
+  const { scene } = graph;
+  if (scene.nodes.length <= 1 && scene.edges.length === 0) {
+    // Before the history starts nothing is known, which is not that there is nothing: the title says that, and never "no relationships".
+    return early ? <GraphCanvas state="empty" label={label} time={time} icon="history" title={TOPOLOGY.beforeStart} /> : <GraphCanvas state="empty" label={label} time={time} title={TOPOLOGY.empty} />;
+  }
+
+  const drawn = time === 'gap' ? lastKnown(scene) : scene;
 
   return (
     <GraphCanvas
       state="ready"
       label={label}
       time={time}
-      nodes={scene.nodes}
-      edges={scene.edges}
+      nodes={drawn.nodes}
+      edges={drawn.edges}
       kinds={scene.kinds}
       nouns={{ node: TOPOLOGY.nodes, edge: TOPOLOGY.edges }}
       centreId={scene.centreId}
@@ -84,10 +95,10 @@ export function TopologyTab({ history, reference, followed, name, historyStart }
   const { axis, at } = topology;
   const bands = bandsOfAxis(topology);
   const where = at === 'live' ? 'observed' : whereAt(bands, at);
-  const time: GraphTime = at === 'live' ? 'live' : where === 'not-observed' ? 'gap' : 'past';
-  const banners = bannersOf(topology, followed, where);
+  const time: GraphTime = at === 'live' ? 'live' : where === 'not-observed' || where === 'before-start' ? 'gap' : 'past';
+  const banner = topologyBanner(topology, where);
   const changes = axis.changes;
-  const scene = topology.graph.kind === 'ready' ? topology.graph.scene : undefined;
+  const counts = topologyCounts(topology);
 
   const open = (): void => {
     const result = history.show({ reference, ...(at === 'live' ? {} : { at }) });
@@ -97,33 +108,15 @@ export function TopologyTab({ history, reference, followed, name, historyStart }
   return (
     <div className={styles.tab}>
       <div className={styles.toolbar}>
-        <Button icon="network" onClick={open}>
-          {HISTORY.openInGraph}
-        </Button>
-      </div>
-      {banners.length === 0 && failure === undefined ? null : (
-        <div className={styles.notices}>
-          {failure === undefined ? null : <Notice tone="warning">{HISTORY.openFailed(failure)}</Notice>}
-          {banners.map((banner) => (
-            <Notice
-              key={banner.id}
-              tone={banner.tone}
-              title={banner.title}
-              actions={
-                banner.action === undefined ? undefined : (
-                  <Button size="row" onClick={banner.action.run}>
-                    {banner.action.label}
-                  </Button>
-                )
-              }
-            >
-              {banner.text}
-            </Notice>
-          ))}
+        <Marks marks={topologyMarks(topology, followed, banner)} />
+        <div className={styles.actions}>
+          <OpenInGraph onOpen={open} failure={failure} />
+          <TopologyGuide />
         </div>
-      )}
+      </div>
+      {banner === undefined ? null : <BannerView banner={banner} />}
       <div className={styles.canvas}>
-        <Canvas topology={topology} name={name} time={time} selected={selected} view={view} onSelect={setSelected} onView={setView} />
+        <Canvas topology={topology} name={name} time={time} early={banner?.id === 'before-start'} selected={selected} view={view} onSelect={setSelected} onView={setView} />
       </div>
       <div className={styles.axis}>
         <TimeAxis
@@ -137,8 +130,7 @@ export function TopologyTab({ history, reference, followed, name, historyStart }
           now={topology.now}
           zone={topology.zone}
           busy={topology.busy}
-          loading={(axis.coverage.kind === 'loading' && bands === undefined) || changes.kind === 'loading'}
-          note={topology.following ? TOPOLOGY.axis.following : undefined}
+          loading={((axis.coverage.kind === 'loading' || axis.coverage.kind === 'starting') && bands === undefined) || changes.kind === 'loading' || changes.kind === 'starting'}
           changeAt={changes.kind === 'ready' ? (from, direction) => adjacentChange(changes.times, from, direction) : undefined}
           rangePreset={topology.preset}
           onRangeChange={(preset) => {
@@ -153,7 +145,11 @@ export function TopologyTab({ history, reference, followed, name, historyStart }
           }}
         />
       </div>
-      {scene === undefined ? null : <p className={styles.status}>{TOPOLOGY.status(scene.nodes.length, scene.edges.length)}</p>}
+      {counts.length === 0 ? null : (
+        <div className={styles.status}>
+          <Marks marks={counts} />
+        </div>
+      )}
     </div>
   );
 }

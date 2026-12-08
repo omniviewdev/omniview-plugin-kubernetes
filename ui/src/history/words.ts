@@ -1,5 +1,7 @@
-// The words of the History and Topology tabs of an object's page: every sentence, label and word the tabs say, in one place. The kit's parts say their own words (a row's sign, a gap's hatching, the strip's readout); what is here is
-// what the plugin adds: the headline of a version, a fact's name, a notice, an empty or failed state. No tab draws a zero, a dash or "None" for what was not read or not recorded: unknown, partial, cut and failed each have a sentence.
+// The words of the History and Topology tabs of an object's page. A main surface of the tabs carries names, values, numbers, times and labels of at most three words, and no sentence: what a mark means is its name and its detail, which are the tip and the
+// accessible name of a `Badge` (or of a control), and the rows of each tab's `Guide`, the one details popover of the surface. The sentences are here, and only the places named above read them. The kit's parts say their own words (a row's sign, a
+// gap's hatching, the strip's readout); what is here is what the plugin adds: the headline of a version, a fact's name, the name and the explanation of a mark. No tab draws a zero, a dash or "None" for what was not read or not recorded:
+// unknown, partial, cut and failed each have a mark, and the sentence is one hover away.
 
 /** The tabs the page offers besides its definition's (`DetailView.extraTabs`). */
 export const TABS = {
@@ -43,8 +45,23 @@ export function factValue(value: unknown): string {
   return JSON.stringify(value) ?? '';
 }
 
-/** The facts whose recorded value is the one the version began with, not the one it ended with: said under the facts. */
+/** The facts whose recorded value is the one the version began with, not the one it ended with: they carry the mark of a partial record. */
 export const LAST_KNOWN: Readonly<Record<string, true>> = { restarts: true };
+
+// ---- What a mark is called, and what it says: the name is the accessible name and the first line of the tip, the detail is the second line and the description ----
+
+/** A mark with a name and one sentence of explanation. */
+export type Mark = { readonly label: string; readonly detail: string };
+
+/** The marks both tabs draw: the same glyph for the same meaning on every surface. */
+export const MARKS = {
+  sensitive: { label: 'Sensitive', detail: 'Only identity and relationships are recorded.' },
+  nameOnly: { label: 'Recorded by name only', detail: 'The value of this label is not kept.' },
+  notObserved: { label: 'Not observed', detail: 'What changed then is unknown, not absent.' },
+  starting: { label: 'Starting', detail: 'Recording has begun, so older versions may be missing.' },
+  partial: { label: 'Partial' },
+  failed: { label: 'Failed' },
+} as const;
 
 // ---- The History tab ----
 
@@ -63,38 +80,36 @@ export const HISTORY = {
     scaled: (count: string) => `Scaled to ${count}`,
     ready: (count: string) => `${count} ready`,
   },
-  gap: 'Nothing was recorded then.',
-  start: 'The history starts here: nothing earlier was recorded.',
-  /** The start of a history whose first listing of the object's kind took a moment: the stretch before it is said here and is not a row of its own. `span` is how long it was, in words. */
-  startAfterGap: (span: string) => `The history starts here: nothing was observed in its first ${span}.`,
-  /** The message of a list that could not be read. */
-  failed: 'The versions could not be read.',
-  empty: {
-    notObserved: { title: 'Nothing is recorded of this object yet', text: 'The history has not seen it. Recording may have only just started, and a read of this kind has not come back yet.' },
-    beforeStart: { title: 'This object is older than the history', text: 'The history holds nothing from before it started, and has seen no change of this object since.' },
-  },
+  /** The reason the start of the history gives when the first listing of the object's kind took a moment: the stretch before it is not a row of its own. `span` is how long it was, in words. */
+  startAfterGap: (span: string) => `Nothing was observed in its first ${span}.`,
+  /** The titles of a list with no row: what it is not, in a few words. The glyph of each is the list's own. */
+  empty: { notObserved: 'Not recorded yet', beforeStart: 'Older than history' },
   retry: 'Retry',
   openInGraph: 'Open in Graph',
-  openFailed: (reason: string) => `The Graph page could not be opened. ${reason}`,
-  noneSelected: { title: 'Choose a version', hint: 'Its facts and what changed in it are shown here.' },
+  /** The Graph page did not open: the name of the failed command, and the host's own reason as the tip. */
+  openFailed: "Couldn't open",
+  notices: {
+    /** The one banner of the tab: the next page of versions could not be read. */
+    more: "Couldn't load more",
+  },
+  /** What the marks of the toolbar say about the kind that is followed and the read that was made. A mark that has two causes says both, as two sentences. */
+  state: {
+    undeclared: 'This kind does not say which of its facts to follow, so they are kept as last known and only a change of labels or of relationships makes a version.',
+    gaps: 'The stretches nobody observed could not be read in full, so only those next to a change are marked.',
+    scopes: 'This kind is listed scope by scope, so what is in a scope that was never listed is not here.',
+    interrupted: 'This kind is not being followed right now, so changes since are not recorded.',
+    disconnected: 'The connection is not connected, so nothing is observed now.',
+    incomplete: 'The plugin could list only part of this kind, so what is recorded of it is read once a listing is complete.',
+  },
   detail: {
-    recorded: 'Recorded in this version',
-    noFacts: 'No facts were recorded in this version.',
-    factsNotRecorded: 'Facts are not recorded for this kind.',
+    facts: 'Facts',
     labels: 'Labels',
-    noLabels: 'This version had no labels.',
-    labelsNotRecorded: 'Labels are not recorded for this kind.',
-    nameOnly: 'The value of a label that is recorded by name only is not kept.',
+    /** A fact that holds the value it had when the version began. */
     lastKnown: (name: string) => `${name} is the count when this version began.`,
-    removedAt: 'The object was removed. The last version it had is the one under this row.',
-    began: (moment: string) => `Began ${moment}`,
-    foundAfterGap: (from: string, to: string) => `Began some time between ${from} and ${to}. When is not known.`,
-    removedWhen: (moment: string) => `Removed ${moment}`,
-    removedBetween: (from: string, to: string) => `Removed some time between ${from} and ${to}. When is not known.`,
-    first: 'This is the first version in the history, so there is nothing before it to compare with.',
-    older: 'The version before it has not been loaded.',
-    recreated: 'A new object has this name: the one before it was removed, so the two are not compared.',
-    sensitive: 'Nothing of this kind is compared: only its identity and its relationships are recorded.',
+    /** The time of a version that is known only as a stretch: the words of the tip of its `~`. */
+    between: (from: string, to: string) => `Between ${from} and ${to}`,
+    foundAfterGap: 'Found after a gap.',
+    removedAfterGap: 'Removed after a gap.',
   },
   diff: {
     label: (name: string) => `Changes made to ${name} in this version`,
@@ -102,27 +117,27 @@ export const HISTORY = {
     after: 'This version',
     facts: 'Facts',
     labels: 'Labels',
+    /** The words of a label the history holds the key of and not the value. */
     nameOnly: 'Recorded by name only',
+    /** The tip of the `~` of a fact that changed in a stretch nobody observed. */
     unknownWhen: (from: string, to: string) => `Changed some time between ${from} and ${to}. When is not known.`,
   },
-  more: { failed: 'More versions could not be read.' },
-} as const;
-
-/** The notices above the list: each is something that makes the versions less than the whole truth, said as such. */
-export const NOTICE = {
-  sensitive: { title: 'Recorded by name only', text: 'This kind can hold credentials, so only its identity and its relationships are recorded: no labels and no facts.' },
-  undeclared: { title: 'Facts are kept as last known', text: 'This kind does not say which of its facts to follow, so only a change of labels or of relationships makes a version.' },
-  unobserved: {
-    title: 'Not watched all the time',
-    /** `count` is how many stretches the list marks. */
-    text: (count: number) => (count === 1 ? 'A stretch in which nobody was watching is marked in the list. Whatever changed in it is not recorded: it is unknown, not absent.' : `${count} stretches in which nobody was watching are marked in the list. Whatever changed in them is not recorded: it is unknown, not absent.`),
+  guide: {
+    label: 'About the history',
+    time: 'Time',
+    notObserved: 'Not observed: nobody was watching, so what changed then is unknown, not absent.',
+    range: 'Found after a gap: only the stretch it began in is known, and the time is the latest it can be.',
+    start: 'History starts here. Nothing earlier was recorded.',
+    recording: 'Recording',
+    nameOnly: 'Recorded by name only: the value of the label is not kept.',
+    sensitive: 'Sensitive: only identity and relationships are recorded, with no label and no fact.',
+    partial: 'Partial: a fact is as it was when the version began, or the record is not complete.',
+    starting: 'Starting: recording has begun, so older versions may be missing.',
+    unobserved: 'Not observed now: the kind is not being followed or the connection is down, so changes since are not recorded.',
+    counts: 'Counts',
+    atLeast: 'A count with a plus is a lower bound: more exist than are shown.',
+    unchanged: 'The unchanged facts are counted: press the count to list them.',
   },
-  interrupted: { title: 'Recording was interrupted', text: 'This kind is not being followed right now, so changes since are not recorded.' },
-  starting: { title: 'Recording is starting', text: 'This kind has only just begun to be followed, so older versions may be missing.' },
-  disconnected: { title: 'Not connected', text: 'The connection is not connected, so nothing is observed now.' },
-  gaps: { title: 'Gaps could not be read', text: 'Only the stretches next to a change are shown. Other stretches in which nobody was watching may be missing.' },
-  cut: { title: 'Not all of it is shown', text: 'The read stopped at a limit, so older versions may be missing.' },
-  beforeStart: { title: 'The history is shorter than the object', text: 'The history holds nothing from before it started, so versions of this object before then are not shown.' },
 } as const;
 
 // ---- The Topology tab ----
@@ -140,37 +155,53 @@ export const TOPOLOGY = {
   key: 'Key',
   keyExists: 'Exists',
   keyRemoved: 'Removed',
-  keyLastSeen: 'Not observed: last known state',
-  loadingFailed: { title: 'The relationships could not be read', message: 'The history could not be read, so nothing is drawn.' },
-  empty: {
-    title: 'No relationship is recorded around this object',
-    hint: 'The history has seen nothing related to it at this time.',
-    partial: 'The history has seen nothing related to it at this time, but part of it was not observed, so there may be.',
-  },
-  axis: {
-    label: 'History range',
-    following: 'Refreshed every 30 seconds.',
-    notRead: 'The history of the connection could not be read, so the strip cannot say what was observed.',
-  },
+  keyLastSeen: 'Not observed',
+  /** The titles of the canvas when it has nothing to draw: what it is not, in a few words. */
+  loadingFailed: "Couldn't read relationships",
+  empty: 'No relationships',
+  beforeStart: 'Before history starts',
+  axis: { label: 'History range' },
   banners: {
-    past: { title: 'Showing the past', text: (moment: string) => `This is the state of the relationships as of ${moment}.`, live: 'Back to live' },
-    gap: { title: 'Nobody was watching then', text: (moment: string) => `Nothing was recorded at ${moment}. What is drawn is the last state that was recorded before.`, live: 'Back to live' },
-    partial: { title: 'Partly observed', text: 'Part of what surrounds this object was not observed at this time, so relationships may be missing.' },
-    scopes: { title: 'Listed one scope at a time', text: 'This kind is listed scope by scope, so what is in a scope that was never listed is not in this graph.' },
-    cut: { title: 'Not all of it is shown', text: 'The read stopped at a limit, so some resources and relationships around this object are left out.' },
-    depth: { title: 'Two steps are shown', text: 'There is more beyond them. Open the Graph page to follow it further.' },
-    changes: { title: 'The changes could not be read', text: 'The bars of the strip and the step to the next change are not available.' },
+    live: 'Back to live',
+    changes: 'Changes not read',
     retry: 'Retry',
+    /** The sentence of the banner over a graph of a time in the past, off the page: its description and its tip. */
+    past: 'The relationships as they were at this time.',
   },
+  /** What the marks of the toolbar say about the read, and what the banner says that its few words do not. A mark that has two causes says both, as two sentences. */
+  reasons: {
+    partial: 'Part of what surrounds this object was not observed at this time, so relationships may be missing.',
+    scopes: 'This kind is listed scope by scope, so what is in a scope that was never listed is not in this graph.',
+    gap: 'Nobody was watching then, so what is drawn is the last state that was recorded before.',
+    beforeStart: 'This time is before the history starts, so nothing was recorded then.',
+    changes: 'The bars of the strip and the step to the next change are not available.',
+  },
+  counts: {
+    resources: { label: 'Resources', cut: 'The read stopped at a limit, so some resources and relationships around this object are left out.', depth: 'There is more beyond the steps shown. Open the Graph page to follow it further.' },
+    relationships: { label: 'Relationships' },
+  },
+  /** What a node says of its state in the list and to a screen reader: a few words, since the canvas draws the state (a dashed ring, a hatched fill with a clock, a dotted ring with a question mark). */
   state: {
-    sublabel: (state: 'live' | 'historical' | 'removed', unobserved: boolean): string => (unobserved ? 'not observed' : state === 'historical' ? 'replaced since' : 'removed since'),
-    label: (state: 'live' | 'historical' | 'removed', unobserved: boolean): string => {
-      if (unobserved) {
-        return state === 'live' ? 'Not observed at this time: this is the last state that was recorded' : 'Not observed at this time: this is the last state that was recorded. It has been removed since';
+    label: (state: 'live' | 'historical' | 'removed', unobserved: boolean, unresolved: boolean): string => {
+      if (unresolved) {
+        return 'Not recorded';
       }
 
-      return state === 'historical' ? 'Replaced since: the name is another object now' : 'No longer exists';
+      if (unobserved) {
+        return state === 'live' ? 'Not observed' : 'Not observed, removed';
+      }
+
+      return state === 'historical' ? 'Replaced' : 'Removed';
     },
   },
-  status: (resources: number, relationships: number) => `${String(resources)} ${resources === 1 ? 'resource' : 'resources'}, ${String(relationships)} ${relationships === 1 ? 'relationship' : 'relationships'}`,
+  guide: {
+    label: 'About the graph',
+    time: 'Time',
+    gap: 'Not observed: nobody was watching, so the last state that was recorded before is drawn.',
+    partial: 'Partial: part of what surrounds this object was not observed at this time, so relationships may be missing.',
+    scopes: 'This kind is listed scope by scope, so what is in a scope that was never listed is not in this graph.',
+    counts: 'Counts',
+    atLeast: 'A count with a plus is a lower bound: the read stopped at a limit, so more exist than are shown.',
+    depth: 'Two steps around the object are shown. Open the Graph page to follow it further.',
+  },
 } as const;

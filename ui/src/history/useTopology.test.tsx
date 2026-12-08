@@ -2,8 +2,8 @@ import { createHistoryDouble, type GraphHistoryChanges, type HistoryDouble } fro
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { bannersOf } from './banners';
-import type { Followed } from './recording';
+import { momentText } from './format';
+import { topologyBanner } from './marks';
 import { COMPLETE, COVERAGE, POD_REFERENCE, at, coverageOf, neighbourhoodOf } from './testing';
 import { useTopology } from './useTopology';
 import { TOPOLOGY } from './words';
@@ -12,7 +12,6 @@ import { TOPOLOGY } from './words';
 
 const NOW = '2026-12-05T00:00:00Z';
 const THEN = at('2026-12-03T12:00:00Z');
-const FOLLOWED: Followed = { state: 'recording', details: 'recorded', partial: false, connected: true };
 
 const kindName = (type: string): string => type;
 
@@ -90,26 +89,56 @@ describe('looking at the past', () => {
     expect(result.current).toMatchObject({ at: 'live', following: true });
   });
 
-  it('says it in a banner, with the way back, and says a time in which nothing was observed as that', async () => {
+  it('is the one banner of the tab, a time with the way back, and a time that was not fully observed is the same banner in the colour of a warning, with the glyph of what was missing and its sentence off the page', async () => {
     const { history, result } = mount();
     await settle(history, 'neighbourhood', 0);
+    expect(topologyBanner(result.current, 'observed')).toBeUndefined();
     act(() => {
       result.current.setAt(THEN);
     });
     await settle(history, 'neighbourhood', 1);
 
-    const seen = bannersOf(result.current, FOLLOWED, 'observed');
-    const lost = bannersOf(result.current, FOLLOWED, 'not-observed');
+    const seen = topologyBanner(result.current, 'observed');
+    const lost = topologyBanner(result.current, 'not-observed');
+    const early = topologyBanner(result.current, 'before-start');
+    const partial = topologyBanner(result.current, 'partial');
     act(() => {
-      seen[0]?.action?.run();
+      seen?.action.run();
     });
 
-    expect(seen.map((banner) => banner.id)).toEqual(['past']);
-    expect(seen[0]).toMatchObject({ title: TOPOLOGY.banners.past.title, tone: 'info' });
-    expect(seen[0]?.text).toMatch(/^This is the state of the relationships as of /);
-    expect(lost.map((banner) => banner.id)).toEqual(['gap']);
-    expect(lost[0]?.action?.label).toBe(TOPOLOGY.banners.past.live);
+    expect(seen).toMatchObject({ id: 'past', tone: 'info', title: momentText(THEN), description: TOPOLOGY.banners.past });
+    expect(seen?.icon).toBeUndefined();
+    expect(lost).toMatchObject({ id: 'gap', tone: 'warning', icon: 'eye-off', title: momentText(THEN), description: TOPOLOGY.reasons.gap });
+    expect(early).toMatchObject({ id: 'before-start', tone: 'warning', icon: 'history', description: TOPOLOGY.reasons.beforeStart });
+    expect(partial).toMatchObject({ id: 'partial', tone: 'warning', icon: 'circle-half', description: TOPOLOGY.reasons.partial });
+    expect(lost?.action.label).toBe(TOPOLOGY.banners.live);
     expect(history.readsOf('neighbourhood')).toHaveLength(3);
+  });
+
+  it('is a starting graph while the host answers that it is not reading the kind, asks again with a longer wait each time, and keeps a graph that is drawn', async () => {
+    const { history, result } = mount();
+    await act(async () => {
+      history.readsOf('neighbourhood')[0]?.fail({ code: 'UNAVAILABLE', title: 'Unavailable', message: 'Not read just now.' });
+      await Promise.resolve();
+    });
+    expect(result.current.graph).toEqual({ kind: 'starting' });
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    await settle(history, 'neighbourhood', 1);
+    expect(result.current.graph.kind).toBe('ready');
+
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      history.readsOf('neighbourhood')[2]?.fail({ code: 'UNAVAILABLE', title: 'Unavailable', message: 'Not read just now.' });
+      await Promise.resolve();
+    });
+    expect(result.current.graph.kind).toBe('ready');
   });
 });
 
