@@ -3,6 +3,7 @@ package networker
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +114,7 @@ func TestAWorkloadForwardReconnectsAcrossARestartThatSignsInAsTheFileAgain(t *te
 	pluginutils.SetFileIdentityGate(registry)
 	t.Cleanup(func() { pluginutils.SetFileIdentityGate(nil) })
 	start := func() *credentials.Generation {
-		generation, err := registry.Open(t.Context(), connection.ID)
+		generation, err := registry.Open(t.Context(), connection.ID, func() (string, error) { return "", errors.New("not bound") })
 		require.NoError(t, err)
 		require.NoError(t, generation.Commit())
 		return generation
