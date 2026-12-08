@@ -92,7 +92,7 @@ function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindR
       label={kind.kind}
       state={state}
       header={<PageHeader title={kind.kind} tile={{ ...kind.tile, type: typeKeyOf(kind) }} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: source.refreshing, onSelect: () => { void source.refresh(); } } }} />}
-      table={{ rows: source.rows, columns, getRowKey: (row) => row.key, rowsAreImmutable: true }}
+      table={{ rows: source.rows, columns, getRowKey: (row) => row.key, rowsAreImmutable: true, rowGlyph: 20 }}
       footer={{ shown: source.rows.length, total: source.complete ? { kind: 'exact', value: source.rows.length } : { kind: 'unknown' }, noun: 'resource', plural: 'resources' }}
     />
   );
