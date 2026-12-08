@@ -1,6 +1,6 @@
 import type { GraphHistoryRecordedType, HistoryInfoV1 } from '@omniviewdev/runtime/ui/v1';
 
-// What the host says it records of the object's kind: the one question the tabs are offered by. A kind is offered a tab when the host follows it (it is being recorded, is starting or was interrupted), and for no other reason: not
+// What the host says it records of the object's kind: the one question the tabs are offered by. A kind is offered a tab when the host follows it (it is being recorded, is starting, was interrupted or has only part of its listing), and for no other reason: not
 // followed, not listed, a history that cannot serve the connection, or an answer that has not come, each offer nothing, because there is nothing true to draw. Pure.
 
 /** Which states of a type mean the host follows it. The others (`stopped`, `noEnvironment`, `overLimit`, `unsupportedScope`) are the host saying why it does not. */
@@ -8,6 +8,7 @@ const FOLLOWING: Readonly<Record<GraphHistoryRecordedType['state'], boolean>> = 
   recording: true,
   starting: true,
   interrupted: true,
+  incomplete: true,
   stopped: false,
   noEnvironment: false,
   overLimit: false,

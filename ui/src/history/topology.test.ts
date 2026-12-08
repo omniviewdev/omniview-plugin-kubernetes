@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { COVERAGE, DEPLOYMENT, POD, REPLICA_SET, at, neighbourhoodOf, referenceOf } from './testing';
-import { hueOf, sceneOf } from './topology';
+import { hueOf, lastKnown, sceneOf } from './topology';
 
 // The scene of a neighbourhood: what the canvas draws of what the host read. The object asked about is in the middle, a resource the read could not observe is drawn as the last state recorded, and nothing removed is drawn as there.
 
@@ -47,16 +47,16 @@ describe('the scene of a neighbourhood', () => {
     ]);
   });
 
-  it('draws a resource that is gone as removed, and says so in words, and never as present', () => {
+  it('draws a resource that is gone as removed, with its state in two words for the list and no word under its name, and never as present', () => {
     const scene = sceneOf(read({}, 'removed'), kindName);
 
-    expect(scene.nodes[2]).toMatchObject({ state: 'removed', sublabel: 'removed since', stateLabel: 'No longer exists', live: false });
+    expect(scene.nodes[2]).toMatchObject({ state: 'removed', sublabel: 'shop', stateLabel: 'Removed', live: false });
   });
 
-  it('draws a name that is another object now as replaced, in its own words', () => {
+  it('draws a name that is another object now as replaced, in its own word', () => {
     const scene = sceneOf(read({}, 'historical'), kindName);
 
-    expect(scene.nodes[2]).toMatchObject({ state: 'removed', sublabel: 'replaced since', stateLabel: 'Replaced since: the name is another object now' });
+    expect(scene.nodes[2]).toMatchObject({ state: 'removed', sublabel: 'shop', stateLabel: 'Replaced' });
   });
 
   it('draws a resource of a population that was not observed as the last state recorded, with its lines, and says the centre is one when it is', () => {
@@ -64,11 +64,17 @@ describe('the scene of a neighbourhood', () => {
 
     const scene = sceneOf(read({ coverage: unobserved }), kindName);
 
-    expect(scene.nodes[1]).toMatchObject({ state: 'last-seen', sublabel: 'not observed', live: true });
-    expect(scene.nodes[1]?.stateLabel).toMatch(/Not observed at this time/);
+    expect(scene.nodes[1]).toMatchObject({ state: 'last-seen', sublabel: 'shop', stateLabel: 'Not observed', live: true });
     expect(scene.edges.map((edge) => edge.state)).toEqual(['last-seen', 'last-seen']);
     expect(scene.centreUnobserved).toBe(false);
     expect(sceneOf(read({ coverage: { ...unobserved, unobserved: [{ environment: 'env', type: POD, scope: '' }] } }), kindName).centreUnobserved).toBe(true);
+  });
+
+  it('draws a resource that only a relationship names as referred to and not recorded, whatever else is said of it', () => {
+    const base = read({ coverage: { ...COVERAGE, partial: true, unobserved: [{ environment: 'env', type: DEPLOYMENT, scope: 'namespace=shop' }], unobservedTotal: 1 } });
+    const scene = sceneOf({ ...base, nodes: base.nodes.map((node, index) => (index === 2 ? { ...node, unresolved: true } : node)) }, kindName);
+
+    expect(scene.nodes[2]).toMatchObject({ state: 'unknown', stateLabel: 'Not recorded' });
   });
 
   it('draws a relationship that ended as removed', () => {
@@ -91,5 +97,25 @@ describe('the scene of a neighbourhood', () => {
   it('gives a kind the same colour every time, from the data palette', () => {
     expect(hueOf(POD)).toBe(hueOf(POD));
     expect(['blue', 'green', 'amber', 'purple', 'cyan']).toContain(hueOf(DEPLOYMENT));
+  });
+});
+
+describe('the scene at a time nobody observed', () => {
+  it('draws what stands as last seen, with its connections dotted, in the words of a node that was not observed, and leaves what is removed or not recorded as it is', () => {
+    const scene = lastKnown(sceneOf(read({}, 'removed'), kindName));
+
+    expect(scene.nodes.map((node) => node.state)).toEqual(['last-seen', 'last-seen', 'removed']);
+    expect(scene.nodes[0]?.stateLabel).toBe('Not observed');
+    expect(scene.edges.map((edge) => edge.state)).toEqual(['last-seen', 'last-seen']);
+
+    const base = read();
+    const unresolved = lastKnown(sceneOf({ ...base, nodes: base.nodes.map((node, index) => (index === 2 ? { ...node, unresolved: true } : node)) }, kindName));
+    expect(unresolved.nodes[2]).toMatchObject({ state: 'unknown', stateLabel: 'Not recorded' });
+  });
+
+  it('keeps the centre, the rings and the kinds of the scene', () => {
+    const scene = sceneOf(read(), kindName);
+
+    expect(lastKnown(scene)).toMatchObject({ centreId: scene.centreId, steps: scene.steps, kinds: scene.kinds });
   });
 });

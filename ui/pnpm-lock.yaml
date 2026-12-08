@@ -748,7 +748,7 @@ packages:
     libc: [glibc]
 
   '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-TMTDtIDJuxahUllHnWswkuAaGzEJ2yf6mFLJyMCOqtaEE9AaYenxUZzdWZCtTl/u1Ky4cLkdnxQmHByz19TRKQ==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
+    resolution: {integrity: sha512-q7vqhFNUUxk6NSOcuHDWQgeyksGX/CFnYERDBc15j2lIuXiJQFEEzsieRxMP++DOGaCy5a+MotLYmJkghSQfIQ==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       react: ^19.3.1
@@ -761,7 +761,7 @@ packages:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-2r9xoPn02LQRX2xRSHI3FyyyE4/sUu2BKPog/znODeT2KBK5vsPIMaPjBmbw35GZZr+e8ZqWk+KqmXpSom3wvA==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-y6ZVN2uLH+Ks0c7UHq57JGslVZwBbXcV1WRQoC8zqLxNz0c4rdriAUMHfaLys20HSib/EkkknjtD4j770F56hw==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0

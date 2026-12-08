@@ -40,7 +40,7 @@ export const versionsOf = (list: readonly GraphHistoryVersion[], over: Partial<G
 
 /** What the coverage of the object's population says: observed since the start of the history, with the gaps given. */
 export function coverageOf(gaps: ReadonlyArray<{ readonly from: string; readonly to: string }> = []): GraphHistoryCoverageResult {
-  return { populations: [{ population: { environment: 'env', type: POD, scope: 'namespace=shop' }, observedSince: HISTORY_START, gaps }], coverage: COVERAGE, truncation: COMPLETE };
+  return { populations: [{ population: { environment: 'env', type: POD, scope: 'namespace=shop' }, firstObserved: HISTORY_START, observedSince: HISTORY_START, gaps }], coverage: COVERAGE, truncation: COMPLETE };
 }
 
 export const recordedOf = (type: string, over: Partial<GraphHistoryRecordedType> = {}): GraphHistoryRecordedType => ({ type, state: 'recording', partial: false, details: 'recorded', ...over });
@@ -53,12 +53,12 @@ const resourceOf = ({ address }: ResourceReference): GraphHistoryResource => ({ 
 
 /** A neighbourhood: the first resource is the one asked about; `depth` is signed, as the host's is. */
 export function neighbourhoodOf(
-  nodes: ReadonlyArray<{ readonly reference: ResourceReference; readonly depth: number; readonly state?: 'live' | 'historical' | 'removed' }>,
+  nodes: ReadonlyArray<{ readonly reference: ResourceReference; readonly depth: number; readonly state?: 'live' | 'historical' | 'removed'; readonly unresolved?: boolean }>,
   edges: ReadonlyArray<{ readonly source: number; readonly target: number; readonly type: string; readonly from?: string; readonly to?: string }> = [],
   over: Partial<GraphHistoryNeighbourhood> = {},
 ): GraphHistoryNeighbourhood {
   return {
-    nodes: nodes.map(({ reference, depth, state = 'live' }) => ({ resource: resourceOf(reference), depth, state })),
+    nodes: nodes.map(({ reference, depth, state = 'live', unresolved = false }) => ({ resource: resourceOf(reference), depth, state, unresolved })),
     edges: edges.map(({ source, target, type, from = HISTORY_START, to = '' }) => ({ source, target, type, label: '', from, to })),
     coverage: COVERAGE,
     truncation: COMPLETE,

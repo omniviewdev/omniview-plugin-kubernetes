@@ -38,7 +38,7 @@ export function rowsOf(overview: KindOverview): ReadonlyArray<readonly [label: s
 
 /** The summary line as a person reads it: `3/3 ready`, `up to date`. */
 export function summaryText(items: readonly StatusSummaryItem[]): readonly string[] {
-  return items.map((item) => ('status' in item ? item.status.label : 'value' in item ? `${item.value}${item.label === undefined ? '' : ` ${item.label}`}` : item.text));
+  return items.map((item) => ('status' in item ? item.status.label : 'value' in item ? `${item.value}${item.label === undefined ? '' : ` ${item.label}`}` : 'badge' in item ? item.badge.label : item.text));
 }
 
 /**
