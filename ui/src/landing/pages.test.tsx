@@ -2591,6 +2591,8 @@ describe('the columns of the table of all the connections', () => {
     const disk = diskOf({ version: 1, columns: [{ id: 'later', hidden: false, width: 90 }, { id: 'tags', hidden: false }, 'junk'], kept: true });
     world.table = disk.window();
     mount(ConnectionsList, three());
+    // The data view draws a loading table's header at once, so the page gives it no columns until the saved layout is read: the header is never the defaults that this choice then changes.
+    expect(screen.getByRole('status', { name: 'Loading Connections' })).toBeInTheDocument();
     expect(screen.queryAllByRole('columnheader')).toEqual([]);
     await settle();
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
@@ -2610,6 +2612,14 @@ describe('the columns of the table of all the connections', () => {
     mount(ConnectionsList, three());
     await settle();
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Folders', 'Actions']);
+  });
+
+  it('draws the header of the chosen columns once the saved layout is read, while the connections are still on their way: it is the layout that is waited for, and not the rows', async () => {
+    world.table = diskOf({ version: 1, columns: [{ id: 'region', hidden: true }, { id: 'tags', hidden: false }] }).window();
+    mount(ConnectionsList, { loaded: false, failed: false, connections: [] });
+    await settle();
+    expect(screen.getByRole('status', { name: 'Loading Connections' })).toBeInTheDocument();
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions']);
   });
 
   it('says when a change of the columns could not be saved and changes nothing', async () => {
