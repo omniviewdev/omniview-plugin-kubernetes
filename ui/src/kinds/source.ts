@@ -108,7 +108,7 @@ function unreadyFilterState<TRow extends KindRow>(view: KindReadView<TRow>, plur
   if (access === 'denied') return failed('denied', undefined, view, words);
   const state = stateOf(view, words);
   if (state.kind === 'failed') return state;
-  if (access === 'readable' || view.reopening === true) return LOADING;
+  if (access === 'readable') return LOADING;
   if (view.identityFailure !== undefined) {
     return failed('failed', `The data scope for ${plural} could not be verified.`, view, words, view.identityFailure === 'retry');
   }

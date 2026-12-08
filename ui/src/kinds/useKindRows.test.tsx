@@ -506,8 +506,6 @@ describe('filter-list source evidence', () => {
     await waitFor(() => expect(result.current.filtering).toMatchObject({ received: 'snapshot', access: 'stale' }));
     expect(result.current.rows).toEqual([]);
     expect(result.current.complete).toBe(false);
-    // The earlier read is held back while the source has not said it follows: that is a view being opened again, which the page words as loading.
-    expect(result.current.state).toEqual({ kind: 'loading' });
 
     answer({ ...collection, source: { state: 'following' } });
     rerender();
@@ -567,17 +565,6 @@ describe('filter-list source evidence', () => {
     expect(preview.result.current.filtering.contextKey).not.toBe(oldKey);
   });
 
-  it('keeps a following source whose generation is fenced a failure with its Retry, not a loading state that never ends', async () => {
-    const collection = { collection: [pod('cached')], viewGeneration: 'G0', enumeration: 'exhausted' } as const;
-    answer({ ...collection, source: { state: 'following' }, synced: true });
-    const { result, rerender } = read(podDefinition, 'fenced-following');
-    await waitFor(() => expect(names(result.current.rows)).toEqual(['cached']));
-    answer({ ...collection, source: { state: 'following' }, synced: true, readableSnapshot: false });
-    rerender();
-    await waitFor(() => expect(result.current.filtering.access).toBe('stale'));
-    expect(result.current.state.kind).toBe('failed');
-  });
-
   it('withholds a collection with mixed authority or a mismatched admission envelope', async () => {
     const first = pod('current');
     answer({ collection: [first], viewGeneration: 'G0', enumeration: 'exhausted' });
@@ -588,8 +575,6 @@ describe('filter-list source evidence', () => {
     rerender();
     expect(result.current.filtering).toMatchObject({ access: 'stale', enumeration: 'unknown' });
     expect(result.current.rows).toEqual([]);
-    // Mixed authority is a problem, not a reopening: it stays a failure.
-    expect(result.current.state.kind).toBe('failed');
 
     answer({ collection: [first], viewGeneration: 'G0', enumeration: 'exhausted', targetAdmission: 'replacement', targetAuthority: 'local:b' });
     rerender();

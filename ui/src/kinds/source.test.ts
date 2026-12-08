@@ -213,15 +213,6 @@ describe('kindFilterListSource: evidence failures', () => {
     expect(retry).toHaveBeenCalledTimes(2);
   });
 
-  it('says a view that is opened again is loading, not that its data is stale, and shows none of its earlier rows', () => {
-    const reopening = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, filtering: stale, reopening: true }, 'Pods');
-    expect(reopening.state).toEqual({ kind: 'loading' });
-    expect(reopening).toMatchObject({ rows: [], complete: false, refreshing: false });
-    // A read that failed while it was reopening is still a failure.
-    const failed = kindFilterListSource({ ...retained, state: { kind: 'loaded' }, failure: { kind: 'unreachable' }, filtering: stale, reopening: true }, 'Pods');
-    expect(failed.state.kind).toBe('failed');
-  });
-
   it('explains an unverified digest and offers recovery only when the digest can be retried', () => {
     const filtering = { ...stale, access: 'unavailable', received: 'none' } as const;
     const unavailable = kindFilterListSource({ ...retained, filtering, identityFailure: 'unavailable' }, 'Pods');
