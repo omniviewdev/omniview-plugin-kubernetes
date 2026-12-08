@@ -110,6 +110,8 @@ export function listDefinition<TRow extends KindRow>(
     columns,
     defaultSort: tableDefaultSort(kind.list.defaultSort),
     lines: 1,
+    // The Name cell leads with a 20 px tile, so its rows are 28 px: said, so that the placeholders and the table's probe read the same height.
+    rowGlyph: 20,
     getRowKey: (row) => row.key,
     searchText: kind.model.searchText,
     // Selection and menu commands name the displayed row without looking up its record.
