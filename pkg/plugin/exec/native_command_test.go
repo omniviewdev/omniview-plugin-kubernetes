@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/connid"
@@ -134,8 +135,16 @@ func TestPodNativeCommandWithoutTTYAndDefaultCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, plan.Args, "--tty")
 	assert.Contains(t, plan.Args, "--stdin")
-	command := podExecHandler(nil).DefaultCommand
+	// The native terminal runs the script as sh, which reports nothing, with the shells the host sent; none sent is the script's own.
+	command := append(slices.Clone(podExecHandler(nil).DefaultCommand), "sh")
 	assert.Equal(t, append([]string{"--"}, command...), plan.Args[len(plan.Args)-len(command)-1:])
+	f.opts.Labels = map[string]string{shellCandidatesLabel: "fish bash"}
+	plan, err = podNativeCommandWithProvider(f.provider, f.ctx, f.opts)
+	require.NoError(t, err)
+	assert.Equal(t, append(command, "fish", "bash"), plan.Args[len(plan.Args)-len(command)-2:])
+	f.opts.Labels = map[string]string{shellCandidatesLabel: "bash;reboot"}
+	_, err = podNativeCommandWithProvider(f.provider, f.ctx, f.opts)
+	assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 	handler := podExecHandler(nil)
 	assert.NotNil(t, handler.NativeCommandHandler)
 	assert.True(t, handler.ToProto().SupportsNativeCommand)

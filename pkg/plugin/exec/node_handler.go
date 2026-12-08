@@ -224,7 +224,8 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 	span.AddEvent("debug_pod_running", trace.WithAttributes(attribute.Int64("wait_ms", time.Since(waitStarted).Milliseconds())))
 
 	// Exec into the debug pod, which stays leased until the shell ends. The exec is by name, so it is made only into the Pod that was created.
-	target := podShellTarget{namespace: namespace, name: debugPodName, uid: string(created.UID), container: "debug", id: up.ContainerID, restart: strconv.Itoa(int(up.RestartCount))}
+	target := podShellTarget{namespace: namespace, name: debugPodName, uid: string(created.UID), container: "debug", id: up.ContainerID, restart: strconv.Itoa(int(up.RestartCount)),
+		command: podShellArgv(nil, true)}
 	admitted := false
 	if err = target.stream(leased, native, tty, sizes, func() { admitted = true }); err != nil && !admitted {
 		log.Warnw(baseCtx, "node debug exec setup failed", diag.ClassifyError(err, false).LogFields()...)

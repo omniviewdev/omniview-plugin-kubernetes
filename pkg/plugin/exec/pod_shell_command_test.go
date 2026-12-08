@@ -12,6 +12,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,16 +29,22 @@ import (
 	"k8s.io/streaming/pkg/httpstream/wsstream"
 )
 
-// runPodShellCommand runs the command of a Pod shell the way a container runtime runs an exec: the command's own program (sh) comes from this machine, and every program that program
-// starts is looked up on the PATH of the container, a directory that holds exactly the programs the test names. Each program says its own name and process ID, and leaves with exitStatus.
-func runPodShellCommand(t *testing.T, programs []string, exitStatus int) (output string, pid int, err error) {
+// podShellContainer is the PATH of a container that holds exactly the programs the test names. Each program says its own name and process ID, and leaves with the exit status of the test.
+func podShellContainer(t *testing.T, programs ...string) string {
 	t.Helper()
 	container := t.TempDir()
 	for _, name := range programs {
 		script := "#!/bin/sh\necho \"" + name + " $$\"\nexit \"$PROGRAM_EXIT_STATUS\"\n"
 		require.NoError(t, os.WriteFile(filepath.Join(container, name), []byte(script), 0o700))
 	}
-	command := podExecHandler(nil).DefaultCommand
+	return container
+}
+
+// runPodShellCommand runs the command of a Pod shell, with args after it, the way a container runtime runs an exec: the command's own program (sh) comes from this machine, and every program that
+// program starts is looked up on the PATH of the container.
+func runPodShellCommand(t *testing.T, container string, exitStatus int, args ...string) (output string, pid int, err error) {
+	t.Helper()
+	command := append(slices.Clone(podExecHandler(nil).DefaultCommand), args...)
 	shell, err := osexec.LookPath(command[0])
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -65,10 +72,12 @@ func TestPodShellCommandStartsTheBestShellOfTheContainer(t *testing.T) {
 	}{
 		{"sh and no bash (busybox, Alpine, distroless debug)", []string{"sh"}, "sh"},
 		{"bash and sh (Debian, nginx)", []string{"bash", "sh"}, "bash"},
+		{"zsh and no bash", []string{"zsh", "ash", "sh"}, "zsh"},
+		{"ash and sh (busybox)", []string{"ash", "sh"}, "ash"},
 	} {
 		for _, exitStatus := range []int{0, 7} {
 			t.Run(container.name+" exits "+strconv.Itoa(exitStatus), func(t *testing.T) {
-				output, pid, err := runPodShellCommand(t, container.programs, exitStatus)
+				output, pid, err := runPodShellCommand(t, podShellContainer(t, container.programs...), exitStatus)
 				assert.Equal(t, container.shell+" "+strconv.Itoa(pid)+"\n", output, "one shell, and it is the process the command started")
 				if exitStatus == 0 {
 					require.NoError(t, err)
@@ -79,6 +88,47 @@ func TestPodShellCommandStartsTheBestShellOfTheContainer(t *testing.T) {
 				assert.Equal(t, exitStatus, exit.ExitCode(), "the exit status of the shell is the exit status of the session")
 			})
 		}
+	}
+}
+
+// The shells the host sends are tried in their order, and sh after them. Run as omniview-shell, the command reports the shell it chose, and those it did not find, before the shell's first output; a
+// program that is there but that the container may not run is not a shell it has.
+func TestPodShellCommandTriesTheShellsItIsGivenAndReportsTheOneThatStarts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the programs of the container are POSIX scripts")
+	}
+	report := func(container, shell, missing string) string {
+		path := filepath.Join(container, shell)
+		// The container's PATH has no readlink, so the target is the path itself.
+		return "\x1b]6973;omniview-shell;shell=" + shell + ";path=" + path + ";target=" + path + ";missing=" + missing + "\a"
+	}
+
+	container := podShellContainer(t, "fish", "bash", "sh")
+	output, pid, err := runPodShellCommand(t, container, 0, "omniview-shell", "zsh", "fish", "bash")
+	require.NoError(t, err)
+	assert.Equal(t, report(container, "fish", "zsh")+"fish "+strconv.Itoa(pid)+"\n", output)
+
+	container = podShellContainer(t, "sh")
+	require.NoError(t, os.WriteFile(filepath.Join(container, "bash"), []byte("#!/bin/sh\necho bash\n"), 0o600))
+	output, pid, err = runPodShellCommand(t, container, 0, "omniview-shell", "bash", "zsh")
+	require.NoError(t, err)
+	assert.Equal(t, report(container, "sh", "bash,zsh")+"sh "+strconv.Itoa(pid)+"\n", output, "sh is tried last, and a bash that may not run is not found")
+
+	output, pid, err = runPodShellCommand(t, container, 0, "sh", "bash", "zsh")
+	require.NoError(t, err)
+	assert.Equal(t, "sh "+strconv.Itoa(pid)+"\n", output, "a command not run as omniview-shell reports nothing")
+}
+
+func TestShellCandidatesAreNamesOrAbsolutePaths(t *testing.T) {
+	candidates, err := shellCandidates(nil)
+	require.NoError(t, err)
+	assert.Nil(t, candidates, "no label is the script's own list")
+	candidates, err = shellCandidates(map[string]string{shellCandidatesLabel: " zsh  /opt/bin/bash ash+1 "})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"zsh", "/opt/bin/bash", "ash+1"}, candidates)
+	for _, value := range []string{"", "  ", "bash;reboot", "$(reboot)", "-c", "bin/bash", "a b c d e f g h i", strings.Repeat("a", 129)} {
+		_, err := shellCandidates(map[string]string{shellCandidatesLabel: value})
+		assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err), "%q", value)
 	}
 }
 

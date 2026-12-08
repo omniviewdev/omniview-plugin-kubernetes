@@ -100,5 +100,6 @@ func podShellOptionsFixture() sdkexec.SessionOptions {
 			Provider: "kubernetes", Type: "k8s:/pods", Authority: "pod-identity", ID: "app", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "debug-test"}},
 		}, Incarnation: &uid}, Route: &resourcev2.AccessRoute{Connection: "test"},
 		Params: map[string]string{"container": "app", "containerID": "runtime://original", "containerRestart": "1"},
+		Labels: map[string]string{shellCandidatesLabel: "zsh /opt/bin/bash"},
 	}
 }
