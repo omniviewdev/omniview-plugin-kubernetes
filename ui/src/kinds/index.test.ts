@@ -195,6 +195,15 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ]);
   });
 
+  it('declares row selection on the list page of every kind, so the host draws the selection column in the first frame of a first visit and no header column moves when the rows arrive', () => {
+    const pages = kindPages();
+    for (const kind of KINDS) {
+      const page = pages[kind.page];
+      expect(page?.kind, kind.kind).toBe('filter-list');
+      expect(page && 'selection' in page ? page.selection : undefined, kind.kind).toBe('rows');
+    }
+  });
+
   it('has a list page for each kind, by the id of its sidebar entry, and a detail page of its own for each kind that has an overview', () => {
     const pages = kindPages();
     const detailed = KINDS.filter((kind) => kind.detail?.overview !== undefined);

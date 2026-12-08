@@ -122,6 +122,9 @@ export function listDefinition<TRow extends KindRow>(
 
 // The list page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's list page draws, and its one data hook. The return type is where the page's types meet
 // the contract's: a definition or a source the host's list page cannot draw does not compile here.
+//
+// `selection: 'rows'`: the page of every kind offers Delete on its rows (`useKindPage` gives the host `deleteTarget` for the kind's own page, once the connection's catalog says the kind can be deleted, which is after the first frame). The host
+// draws the selection column from the first frame because the page says so here, so the header does not move when the rows arrive; a connection whose catalog allows no Delete leaves the column out once the list is ready.
 export function listPage<TRow extends KindRow>(kind: KindDefinition<TRow>, resolve: DetailLink): FilterListPageV1<TRow> {
-  return { kind: 'filter-list', definition: listDefinition(kind, resolve), usePage: (context) => useKindPage(kind, context) };
+  return { kind: 'filter-list', selection: 'rows', definition: listDefinition(kind, resolve), usePage: (context) => useKindPage(kind, context) };
 }
