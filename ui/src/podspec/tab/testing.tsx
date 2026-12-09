@@ -18,8 +18,9 @@ import { ContainersTab, type ContainersTabProps } from './ContainersTab';
 
 export const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: vi.fn() };
 
-/** jsdom lays nothing out: a table's scroll region is given the size a window would give it, so that the rows the table draws are the rows in view. */
+/** jsdom lays nothing out and draws nothing: a table's scroll region is given the size a window would give it, so that the rows the table draws are the rows in view, and a canvas has no context to measure a text with (the kit measures with one, and goes without when it has none). */
 export function layOutTables(): void {
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => null });
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
     configurable: true,
     get: function get(this: HTMLElement) {
