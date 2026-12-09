@@ -314,6 +314,8 @@ describe('the states of the tab', () => {
   });
 });
 
+const TEN_MINUTES = 10 * 60_000;
+
 describe('a kind the host is about to read', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: Date.parse('2026-12-05T00:00:00Z') });
@@ -331,42 +333,38 @@ describe('a kind the host is about to read', () => {
     });
   };
 
-  it('is a glyph that turns, and neither a failure nor an empty history, and it asks again after two seconds', async () => {
-    const { history } = mount();
+  it('is a glyph that turns, and neither a failure nor an empty history, and it waits for the host to say that the history changed, however long that takes', async () => {
+    const { history, container } = mount();
     await refuse(history, 0);
 
     expect(screen.getByRole('img', { name: MARKS.starting.label }).getAttribute('data-ov-spin')).toBe('true');
     expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
     expect(screen.queryByText(HISTORY.empty.notObserved)).toBeNull();
     expect(screen.queryByRole('listbox')).toBeNull();
-    expect(history.readsOf('versions')).toHaveLength(1);
+    expectNoProse(container);
 
     await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.readsOf('versions')).toHaveLength(1);
+    expect(history.readsOf('coverage')).toHaveLength(1);
+    act(() => {
+      history.change({ data: true });
     });
 
     expect(history.readsOf('versions')).toHaveLength(2);
     expect(history.readsOf('coverage')).toHaveLength(2);
   });
 
-  it('waits longer each time the host answers the same, and draws the versions when it answers them', async () => {
+  it('draws the versions when the host answers them after it said that it was not reading the kind', async () => {
     const { history } = mount();
     await refuse(history, 0);
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
+    act(() => {
+      history.change({ data: true });
     });
     await refuse(history, 1);
-
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
-    });
-    expect(history.readsOf('versions')).toHaveLength(2);
-    await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
+    act(() => {
+      history.change({ data: true });
     });
     expect(history.readsOf('versions')).toHaveLength(3);
 
@@ -380,23 +378,203 @@ describe('a kind the host is about to read', () => {
     expect(screen.queryByRole('img', { name: MARKS.starting.label })).toBeNull();
   });
 
-  it('keeps the list that is drawn while the host is not reading its kind, and asks again', async () => {
+  it('keeps the list that is drawn while the host is not reading its kind, and reads it again when the host next says that the history changed', async () => {
     const { history } = mount();
     await load(history);
-
-    await act(async () => {
-      vi.advanceTimersByTime(30_000);
-      await Promise.resolve();
+    act(() => {
+      history.change({ data: true });
     });
     await refuse(history, 1);
 
     expect(list()).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: MARKS.starting.label })).toBeNull();
+    act(() => {
+      history.change({ data: true });
+    });
+
+    expect(history.readsOf('versions')).toHaveLength(3);
+  });
+
+  it('is read again by the next change when a read failed, and by nothing else', async () => {
+    const { history } = mount();
     await act(async () => {
-      vi.advanceTimersByTime(2000);
+      history.readsOf('versions')[0]?.fail(new Error('The history could not be read.'));
       await Promise.resolve();
     });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.readsOf('versions')).toHaveLength(1);
+
+    act(() => {
+      history.change({ data: true });
+    });
+    expect(history.readsOf('versions')).toHaveLength(2);
+  });
+});
+
+describe('following the history', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-05T00:00:00Z') });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const changed = (history: HistoryDouble, times = 1) => {
+    for (let count = 0; count < times; count += 1) {
+      act(() => {
+        history.change({ data: true });
+      });
+    }
+  };
+
+  const answerBoth = async (history: HistoryDouble, index: number) => {
+    await act(async () => {
+      history.readsOf('versions')[index]?.answer(versionsOf([V3, V2, V1]));
+      history.readsOf('coverage')[index]?.answer(coverageOf());
+      await Promise.resolve();
+    });
+  };
+
+  it('makes no call to the history in ten minutes when the host says nothing changed', async () => {
+    const { history } = mount();
+    await load(history);
+    const made = history.reads().length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+
+    expect(made).toBe(2);
+    expect(history.reads()).toHaveLength(made);
+  });
+
+  it('reads once more for any number of changes that came while it was reading, and once more for those that came during that, and then no more', async () => {
+    const { history } = mount();
+    changed(history, 8);
+    expect(history.readsOf('versions')).toHaveLength(1);
+
+    await answerBoth(history, 0);
+    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('coverage')).toHaveLength(2);
+    changed(history, 5);
+    await answerBoth(history, 1);
     expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('coverage')).toHaveLength(3);
+    await answerBoth(history, 2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+
+    expect(history.readsOf('versions')).toHaveLength(3);
+    expect(history.readsOf('coverage')).toHaveLength(3);
+  });
+
+  it('reads again for a change in what the host records, and not for a change in its record of the person\u2019s choices', async () => {
+    const { history } = mount();
+    await load(history);
+
+    act(() => {
+      history.change({ record: true });
+    });
+    expect(history.readsOf('versions')).toHaveLength(1);
+    act(() => {
+      history.change({ recording: true });
+    });
+
+    expect(history.readsOf('versions')).toHaveLength(2);
+  });
+
+  it('reads once for the one telling the host makes when the page is shown again, whatever it says changed, and nothing for the time it was hidden', async () => {
+    const { history } = mount();
+    await load(history);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.reads()).toHaveLength(2);
+
+    act(() => {
+      history.change({ data: true, recording: true, record: true });
+    });
+
+    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('coverage')).toHaveLength(2);
+  });
+
+  it('makes no call while the host says it is not told of changes, says so with the kit\u2019s stale mark and no sentence, and reads once when it is told again', async () => {
+    const { history, container } = mount();
+    await load(history);
+
+    act(() => {
+      history.live(false);
+    });
+    changed(history, 3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+
+    expect(history.reads()).toHaveLength(2);
+    expect(screen.getByRole('img', { name: MARKS.notLive.label })).toBeInTheDocument();
+    expectNoProse(container);
+    act(() => {
+      history.live(true);
+    });
+
+    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('coverage')).toHaveLength(2);
+    await answerBoth(history, 1);
+    expect(screen.queryByRole('img', { name: MARKS.notLive.label })).toBeNull();
+  });
+
+  it('makes no call while it is not shown, listens to nothing, and reads once when it is shown again', async () => {
+    const { history, unmount } = mount();
+    await load(history);
+
+    unmount();
+    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    changed(history, 3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.reads()).toHaveLength(2);
+
+    render(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" />);
+
+    expect(history.readsOf('versions')).toHaveLength(2);
+    expect(history.readsOf('coverage')).toHaveLength(2);
+  });
+
+  it('does not replace what the person is reading while another page is being loaded', async () => {
+    const { history } = mount();
+    await load(history, versionsOf([V3, V2], { next: 'cursor-1' }));
+    fireEvent.click(screen.getByRole('button', { name: /Load more/ }));
+    expect(history.readsOf('versions')).toHaveLength(2);
+
+    changed(history, 3);
+
+    expect(history.readsOf('versions')).toHaveLength(2);
+  });
+
+  it('is the glyph that turns and the one word of the Graph page, and reads nothing, while the host is clearing the history, and begins to read when it has', async () => {
+    const history = createHistoryDouble();
+    const clearing: Followed = { ...FOLLOWED, state: 'clearing' };
+    const { container, rerender } = render(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={clearing} name="web-7d9" />);
+
+    expect(screen.getByRole('img', { name: 'Clearing' }).getAttribute('data-ov-spin')).toBe('true');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expectNoProse(container);
+    changed(history, 3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.reads()).toHaveLength(0);
+
+    rerender(<HistoryTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" />);
+
+    expect(screen.queryByRole('img', { name: 'Clearing' })).toBeNull();
+    expect(history.readsOf('versions')).toHaveLength(1);
   });
 });
 

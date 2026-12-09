@@ -39,7 +39,6 @@ describe('the scene of a neighbourhood', () => {
       ['web', 2, 'present', DEPLOYMENT],
     ]);
     expect(scene.nodes[0]).toMatchObject({ sublabel: 'shop', live: true });
-    expect(scene.steps).toBe(2);
     expect(scene.kinds[REPLICA_SET]).toMatchObject({ label: 'ReplicaSet' });
     expect(scene.edges).toEqual([
       expect.objectContaining({ from: keyOf(SET_REF), to: keyOf(POD_REF), label: 'owns', state: 'present' }) as unknown,
@@ -89,9 +88,9 @@ describe('the scene of a neighbourhood', () => {
     expect(scene.edges).toHaveLength(1);
   });
 
-  it('is one ring and no centre for a read with no resource, and one ring for a lone object', () => {
-    expect(sceneOf(neighbourhoodOf([]), kindName)).toMatchObject({ nodes: [], centreId: '', steps: 1 });
-    expect(sceneOf(neighbourhoodOf([{ reference: POD_REF, depth: 0 }]), kindName).steps).toBe(1);
+  it('has no centre for a read with no resource, and the lone object for a read that holds only it', () => {
+    expect(sceneOf(neighbourhoodOf([]), kindName)).toMatchObject({ nodes: [], centreId: '' });
+    expect(sceneOf(neighbourhoodOf([{ reference: POD_REF, depth: 0 }]), kindName).nodes).toHaveLength(1);
   });
 
   it('gives a kind the same colour every time, from the data palette', () => {
@@ -113,9 +112,9 @@ describe('the scene at a time nobody observed', () => {
     expect(unresolved.nodes[2]).toMatchObject({ state: 'unknown', stateLabel: 'Not recorded' });
   });
 
-  it('keeps the centre, the rings and the kinds of the scene', () => {
+  it('keeps the centre and the kinds of the scene', () => {
     const scene = sceneOf(read(), kindName);
 
-    expect(lastKnown(scene)).toMatchObject({ centreId: scene.centreId, steps: scene.steps, kinds: scene.kinds });
+    expect(lastKnown(scene)).toMatchObject({ centreId: scene.centreId, kinds: scene.kinds });
   });
 });

@@ -1,11 +1,14 @@
-import { Badge, Button, Notice, tip } from '@omniviewdev/kit';
+import { Badge, Button, Notice, StaleIndicator, tip } from '@omniviewdev/kit';
+import type { HistoryHostV1 } from '@omniviewdev/runtime/ui/v1';
+import type { ReactNode } from 'react';
 
+import { useLive } from './follow';
 import { momentText } from './format';
 import styles from './history.module.css';
 import type { Banner, BadgeSpec } from './marks';
-import { HISTORY, MARKS } from './words';
+import { HISTORY, MARKS, type Mark } from './words';
 
-// The small parts the History and Topology tabs share, so that the same state is the same mark on both: the marks of a toolbar, the one banner, a kind that is starting, the way to the Graph page and a time known only as a stretch.
+// The small parts the History and Topology tabs share, so that the same state is the same mark on both: the marks of a toolbar, the mark of a tab that is not live, the one banner, a kind that is starting or a history that is being cleared, the way to the Graph page and a time known only as a stretch.
 
 /** A row of marks: each a glyph or a count with a name, and its sentence in its tip. */
 export function Marks({ marks }: { readonly marks: readonly BadgeSpec[] }) {
@@ -39,13 +42,33 @@ export function BannerView({ banner }: { readonly banner: Banner }) {
   );
 }
 
-/** A kind the host is about to read: a glyph that turns, and no sentence. It is asked again until the host answers. */
-export function Starting() {
+/** A kind the host is about to read, or a history it is clearing: a glyph that turns, named and explained by its mark, and no sentence on the page. What the host says next reads it again, and nothing else. */
+export function Waiting({ mark }: { readonly mark: Mark }) {
   return (
     <div className={styles.starting} role="status">
-      <Badge icon="loader-circle" spin tone="info" label={MARKS.starting.label} detail={MARKS.starting.detail} />
+      <Badge icon="loader-circle" spin tone="info" label={mark.label} detail={mark.detail} />
     </div>
   );
+}
+
+/** What a tab is while the host is clearing the history: nothing is read, and the tab says so with the glyph and the word the Graph page uses for it, with the tab's guide at the end of its toolbar. */
+export function Clearing({ guide }: { readonly guide: ReactNode }) {
+  return (
+    <div className={styles.tab}>
+      <div className={styles.toolbar}>
+        <div className={styles.actions}>{guide}</div>
+      </div>
+      <Waiting mark={MARKS.clearing} />
+    </div>
+  );
+}
+
+/**
+ * The mark of a tab that the host does not tell of changes (it has not granted what the tab follows with, let go of it, or the tab's events do not reach it): the kit's stale mark, the warning glyph alone, as every page of the host draws it, named and
+ * explained by its label. It appears once the tab has been not live for the kit's grace, so a tab that is on its way to being told never shows it.
+ */
+export function NotLive({ history }: { readonly history: HistoryHostV1 }) {
+  return useLive(history) ? null : <StaleIndicator label={MARKS.notLive.label} />;
 }
 
 /**

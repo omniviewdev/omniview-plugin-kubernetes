@@ -1,4 +1,5 @@
 import type { ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import { useState } from 'react';
 
 import type { ContextV1, DetailSource, DetailTabContent } from '../contract/v1';
 
@@ -26,14 +27,29 @@ export type HistoryTabsInput = {
 };
 
 /**
+ * The reference the tabs read the history for, held for as long as it names the same object. The page makes a new one each time it renews its record (a watch event, a refetch), and a record that is renewed is not another object: a tab that read
+ * again for it would read the history for no change in the history.
+ */
+function useNamed(reference: ResourceReference | undefined): ResourceReference | undefined {
+  const [held, setHeld] = useState(reference);
+  if (held === reference || (held !== undefined && reference !== undefined && JSON.stringify(held.address) === JSON.stringify(reference.address))) {
+    return held;
+  }
+
+  setHeld(reference);
+  return reference;
+}
+
+/**
  * The page's source with the history's tabs, when they are to be offered, and the source as it was when they are not. Called on every render of the page, in the same order: the one read it makes is the handle's `info`, when the handle is first held and
  * when the host says what it records changed.
  */
-export function useHistoryTabs(source: DetailSource, { context, reference, name, kind }: HistoryTabsInput): DetailSource {
+export function useHistoryTabs(source: DetailSource, { context, reference: renewed, name, kind }: HistoryTabsInput): DetailSource {
   const { history: handle } = context;
   // The tabs follow the history by the calls that tell a page it changed and by no other, so a handle that has none (one from before them) is one that offers nothing: there is no timer to fall back on.
   const history = followsChanges(handle) ? handle : undefined;
   const recording = useRecording(history);
+  const reference = useNamed(renewed);
   if (history === undefined || reference === undefined || source.view === undefined || recording.kind !== 'ready') {
     return source;
   }

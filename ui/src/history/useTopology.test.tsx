@@ -1,3 +1,4 @@
+import { instantFromMillis } from '@omniviewdev/kit';
 import { createHistoryDouble, type GraphHistoryChanges, type HistoryDouble } from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,7 +50,7 @@ const changesOf = (times: readonly string[], over: Partial<GraphHistoryChanges> 
 });
 
 describe('looking at the past', () => {
-  it('asks for the graph as of the instant, keeps the graph before drawn while it reads, ends the read it replaces, and no longer follows the live state', async () => {
+  it('asks for the graph as of the instant and keeps the graph before drawn while it reads, and does not read it again for a change in the history', async () => {
     const { history, result } = mount();
     await settle(history, 'neighbourhood', 0);
     expect(result.current).toMatchObject({ at: 'live', following: true, busy: false });
@@ -59,18 +60,35 @@ describe('looking at the past', () => {
     });
 
     expect(history.readsOf('neighbourhood')[1]?.request).toMatchObject({ at: THEN });
-    expect(history.readsOf('neighbourhood')[0]?.aborted()).toBe(true);
     expect(result.current).toMatchObject({ at: THEN, following: false, busy: true });
     expect(result.current.graph.kind).toBe('ready');
 
     await settle(history, 'neighbourhood', 1);
     expect(result.current.busy).toBe(false);
 
+    act(() => {
+      history.change({ data: true, recording: true });
+    });
     await act(async () => {
-      vi.advanceTimersByTime(120_000);
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
     });
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
+  });
+
+  it('ends the read that is in flight when the person looks at another time', async () => {
+    const { history, result } = mount();
+    await settle(history, 'neighbourhood', 0);
+    act(() => {
+      history.change({ data: true });
+    });
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+
+    act(() => {
+      result.current.setAt(THEN);
+    });
+
+    expect(history.readsOf('neighbourhood')[1]?.aborted()).toBe(true);
+    expect(history.readsOf('neighbourhood')[2]?.request).toMatchObject({ at: THEN });
   });
 
   it('goes back to the live state, asks for it with no instant, and follows it again', async () => {
@@ -115,30 +133,82 @@ describe('looking at the past', () => {
     expect(history.readsOf('neighbourhood')).toHaveLength(3);
   });
 
-  it('is a starting graph while the host answers that it is not reading the kind, asks again with a longer wait each time, and keeps a graph that is drawn', async () => {
+  it('is a starting graph while the host answers that it is not reading the kind, is read again by the next change and not before, and keeps a graph that is drawn', async () => {
+    const unavailable = { code: 'UNAVAILABLE', title: 'Unavailable', message: 'Not read just now.' };
     const { history, result } = mount();
     await act(async () => {
-      history.readsOf('neighbourhood')[0]?.fail({ code: 'UNAVAILABLE', title: 'Unavailable', message: 'Not read just now.' });
+      history.readsOf('neighbourhood')[0]?.fail(unavailable);
       await Promise.resolve();
     });
     expect(result.current.graph).toEqual({ kind: 'starting' });
 
     await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(history.readsOf('neighbourhood')).toHaveLength(1);
+    act(() => {
+      history.change({ data: true });
     });
     await settle(history, 'neighbourhood', 1);
     expect(result.current.graph.kind).toBe('ready');
 
-    await act(async () => {
-      vi.advanceTimersByTime(30_000);
-      await Promise.resolve();
+    act(() => {
+      history.change({ data: true });
     });
     await act(async () => {
-      history.readsOf('neighbourhood')[2]?.fail({ code: 'UNAVAILABLE', title: 'Unavailable', message: 'Not read just now.' });
+      history.readsOf('neighbourhood')[2]?.fail(unavailable);
       await Promise.resolve();
     });
     expect(result.current.graph.kind).toBe('ready');
+  });
+});
+
+describe('what the live graph is as of', () => {
+  const answerWith = async (history: HistoryDouble, index: number, settled: string | undefined) => {
+    await act(async () => {
+      history.readsOf('neighbourhood')[index]?.answer({ ...AROUND, ...(settled === undefined ? {} : { settled }) });
+      await Promise.resolve();
+    });
+  };
+
+  it('is what the last answer is complete up to, and moves when the tab reads and never by itself', async () => {
+    const { history, result } = mount();
+    const first = at('2026-12-04T12:00:00Z');
+    const second = at('2026-12-04T12:05:00Z');
+
+    await answerWith(history, 0, first);
+    expect(result.current.now).toBe(first);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(result.current.now).toBe(first);
+
+    act(() => {
+      history.change({ data: true });
+    });
+    await answerWith(history, 1, second);
+
+    expect(result.current.now).toBe(second);
+  });
+
+  it('is the clock at the answer when the host names no instant, and is not moved by the graph of a time in the past', async () => {
+    const { history, result } = mount();
+    expect(result.current.now).toBe(instantFromMillis(Date.parse(NOW)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(result.current.now).toBe(instantFromMillis(Date.parse(NOW)));
+
+    await answerWith(history, 0, undefined);
+    const answered = instantFromMillis(Date.parse(NOW) + 5 * 60_000);
+    expect(result.current.now).toBe(answered);
+
+    act(() => {
+      result.current.setAt(THEN);
+    });
+    await answerWith(history, 1, at('2026-12-03T12:00:00Z'));
+
+    expect(result.current.now).toBe(answered);
   });
 });
 
