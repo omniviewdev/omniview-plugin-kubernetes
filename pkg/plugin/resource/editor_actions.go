@@ -45,6 +45,10 @@ func editorActionDescriptors(binding nativeType) []resourcev2.ActionDescriptor {
 		if verbSliceContains(binding.Subresources["eviction"].Verbs, "create") {
 			add("kubernetes.pod-eviction.v1", "Evict pod", resourcev2.ActionScopeInstance)
 		}
+	case "k8s:/secrets":
+		if verbSliceContains(binding.API.Verbs, "get") {
+			result = append(result, secretValueDescriptor())
+		}
 	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
 			add("kubernetes.cert-manager.v1", "cert-manager workflow", resourcev2.ActionScopeInstance)
@@ -112,7 +116,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1":
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -151,6 +155,9 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 	}
 	if request.Action == "kubernetes.references.v1" {
 		return editorReferences(ctx, client, binding, namespace, request.Input)
+	}
+	if request.Action == secretValueAction {
+		return secretValue(ctx, client, binding, request, namespace)
 	}
 	if request.Action == "kubernetes.cert-manager.v1" {
 		return editorCertManager(ctx, client, binding, request, namespace)
