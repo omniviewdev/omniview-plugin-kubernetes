@@ -18,13 +18,14 @@ import { DetailsSection } from './sections/DetailsSection';
 import { NetworkSection, type PodPort } from './sections/NetworkSection';
 import { PlacementSection } from './sections/PlacementSection';
 import { PodSecuritySection } from './sections/SecuritySection';
+import { SelectorSection } from './sections/SelectorSection';
 import { StartupSection } from './sections/StartupSection';
 import { TagsSection } from './sections/TagsSection';
 import { VolumesSection } from './sections/VolumesSection';
 import styles from './tab.module.css';
 
 // What the panel says of the Pod as a whole, or for a workload of its template: the budget of its resources, where it may run, how it is reached, what its containers read and mount, how it is secured, how it started and its other settings, and for a
-// template the labels and annotations its Pods are made with. Each section is a picture of one thing the spec says, and none is there for a spec that says nothing of it. A Pod and a template have the same sections: the subject decides what is in them.
+// template the selector its controller finds its Pods by and the labels and annotations its Pods are made with. Each section is a picture of one thing the spec says, and none is there for a spec that says nothing of it. A Pod and a template have the same sections: the subject decides what is in them.
 
 export type PodPaneProps = {
   readonly subject: PodSpecSubject;
@@ -57,6 +58,7 @@ export function PodPane({ subject, resolve, actions }: PodPaneProps) {
       {(containerCountOf(spec) ?? 0) === 0 ? null : <PodSecuritySection model={podSecurity(spec)} containers={headers} />}
       {pod === undefined ? null : <StartupSection pod={pod} />}
       <DetailsSection facts={facts} resolve={resolve} />
+      {subject.mode === 'template' ? <SelectorSection selector={subject.selector} /> : null}
       <TagsSection title="Labels" tags={tags.labels} />
       <TagsSection title="Annotations" tags={tags.annotations} />
     </div>
