@@ -349,7 +349,7 @@ describe('what the definition says of its page', () => {
     expect(jobDefinition.detail?.overview).toBe(jobOverview);
   });
 
-  it('lays out the commands the mock lays out for a Job: Logs is the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
+  it('lays out the commands the mock lays out for a Job: Logs and Forward port are the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
     expect(jobDefinition.detail?.commands).toBe(jobCommands);
     expect(jobCommands(record(found('states/running').object))).toEqual({
       primary: { id: 'logs', label: 'Logs' },

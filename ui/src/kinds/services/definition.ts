@@ -3,6 +3,7 @@ import { serviceTabs } from '@omniviewdev/kubernetes-extension-points';
 import { useRowCapabilities } from '../../extensions/capabilities';
 import { serviceMenu, servicePlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
+import { serviceActions } from '../../forward/service';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -117,6 +118,8 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     identity: ['namespace', 'name'],
     overview: serviceOverview,
     commands: serviceCommands,
+    // Forward port forwards a port the Service serves to one of the pods its selector finds, through the host's port forwarding: the page's own command (`../../forward/service`).
+    useActions: serviceActions(() => serviceDefinition),
     placeExtensions: servicePlacement,
     tabPoints: [serviceTabs.id],
   },

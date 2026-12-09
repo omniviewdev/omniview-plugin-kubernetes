@@ -14,6 +14,9 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/portforward"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
@@ -228,19 +231,23 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		logging.Any("selector", selector),
 	)
 
-	// For Services, resolve the target port through spec.ports[].targetPort.
-	remotePort := opts.Options.RemotePort
+	// For Services, resolve the target port through spec.ports[].targetPort. A named one is a number only on a pod, so it waits for the pod.
+	target := containerPort{number: opts.Options.RemotePort}
 	if resourceKey == "k8s:/services" {
 		if spec, ok := utils.TaggedField(opts.Resource.ResourceData, "spec"); ok && spec.Kind == "map" {
 			if ports, ok := spec.Map["ports"]; ok && ports.Kind == "list" {
-				resolved := resolveServiceTargetPort(ports.List, remotePort)
-				if resolved != remotePort {
+				target = resolveServiceTargetPort(ports.List, opts.Options.RemotePort)
+				if target.name != "" {
+					log.Info(ctx, "workload port-forward: service targetPort is named",
+						logging.Int("service_port", int(opts.Options.RemotePort)),
+						logging.String("target_port", target.name),
+					)
+				} else if target.number != opts.Options.RemotePort {
 					log.Info(ctx, "workload port-forward: resolved service targetPort",
-						logging.Int("service_port", int(remotePort)),
-						logging.Int("target_port", int(resolved)),
+						logging.Int("service_port", int(opts.Options.RemotePort)),
+						logging.Int("target_port", int(target.number)),
 					)
 				}
-				remotePort = resolved
 			}
 		}
 	}
@@ -258,6 +265,13 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		logging.String("namespace", namespace),
 	)
 
+	// A named port the pod does not declare ends the setup here, as it does kubectl, and does not leave a forward that never opens.
+	if _, err := resolvePodPort(ctx, clients.Clientset, namespace, podName, target); err != nil {
+		log.Errorw(ctx, "workload port-forward: failed to resolve target port on backing pod",
+			append([]any{"pod", podName, "target_port", target.name}, diag.ClassifyError(err, false).LogFields()...)...)
+		return nil, err
+	}
+
 	// The forward runs as the identity of the kubeconfig file, so it ends, and stops listening, when the connection stops signing in as that identity.
 	session, _, err := utils.FileIdentitySession(ctx, pctx.Connection.ID)
 	if err != nil {
@@ -271,9 +285,29 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 			return resolveBackingPod(ctx, clients.Clientset, namespace, selector)
 		},
 		func(ctx context.Context, podName string, ready chan struct{}) error {
+			remotePort, err := reconnectPort(ctx, clients.Clientset, namespace, podName, target)
+			if err != nil {
+				log.Errorw(ctx, "workload port-forward: failed to resolve target port on backing pod",
+					append([]any{"pod", podName, "target_port", target.name}, diag.ClassifyError(err, false).LogFields()...)...)
+				return err
+			}
 			return f.forwardToPod(ctx, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
 		})
 	return loop.start(ctx, podName), nil
+}
+
+// reconnectPort is resolvePodPort for a tunnel the reconnect loop opens: the loop found podName a moment ago, so any failed read of
+// that pod (gone by now, a timeout, a throttled call) is a lost connection to try again, and not an end to the forward. Only a pod
+// that answers without the named port ends it.
+func reconnectPort(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, target containerPort) (int32, error) {
+	if target.name == "" {
+		return target.number, nil
+	}
+	pod, err := clientset.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
+	if err != nil {
+		return 0, fmt.Errorf("read pod %s: %w: %w", podName, err, portforward.ErrLostConnectionToPod)
+	}
+	return portOnPod(pod, target)
 }
 
 // workloadLoop is the reconnect loop of a workload forward: every search for the backing pod and every tunnel it opens first asks

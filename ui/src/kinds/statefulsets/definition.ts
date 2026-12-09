@@ -1,4 +1,4 @@
-import { workloadLogs } from '../../logs/workload/command';
+import { workloadActions } from '../../forward/workload';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
@@ -12,6 +12,9 @@ import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchTe
 // and the Columns chooser's wait for the list page to have them. The mock keeps no tail on a StatefulSet's name: its Pods carry the ordinals, not it.
 
 const identity = { group: 'apps', version: 'v1', resource: 'statefulsets' } as const;
+
+/** The reader of the Pod template of a StatefulSet: the Containers tab reads it, and so does Forward port, which keeps what it read for each record, so that a template is read once. */
+const readTemplate = templateReader();
 
 export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
   identity,
@@ -104,9 +107,9 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     page: 'statefulset',
     identity: ['namespace', 'name'],
     overview: statefulSetOverview,
-    podTemplate: templateReader(),
+    podTemplate: readTemplate,
     commands: statefulSetCommands,
-    // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`).
-    useActions: (input) => workloadLogs(statefulSetDefinition, statefulSetPodCounts, input),
+    // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
+    useActions: workloadActions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
   },
 };

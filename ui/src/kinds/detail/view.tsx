@@ -93,13 +93,13 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
   return sections.filter((section): section is DetailSection => section !== undefined);
 }
 
-/** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them. */
-export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, dialog, operation, resolve, visual, containers }: DetailViewInputs): DetailView {
+/** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them (its actions, and the entries it makes for items of the menu). */
+export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, menu, dialog, operation, resolve, visual, containers }: DetailViewInputs): DetailView {
   return {
     state: stateOf(overview.state),
     ...(visual === undefined ? {} : { visual }),
     facts: factsOf(kind, namespace, age),
-    commands: unavailableCommands(commands, actions),
+    commands: unavailableCommands(commands, actions, menu),
     operation,
     ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),
     tabs: {
