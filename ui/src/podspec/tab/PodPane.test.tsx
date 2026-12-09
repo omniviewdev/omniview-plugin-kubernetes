@@ -22,14 +22,14 @@ const open = (subject: Parameters<typeof renderTab>[0], over: Parameters<typeof 
 };
 
 describe('the sections of the Pod', () => {
-  it('are the budget of its resources, where it may run, how it is reached, how it is secured, how it started and its other settings, in that order', () => {
+  it('are the budget of its resources, where it may run, how it is reached, what its containers read and mount, how it is secured, how it started and its other settings, in that order', () => {
     open(podSubject('showcase'));
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Security', 'Startup', 'Details']);
+    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Startup', 'Details']);
   });
 
   it('are those of a template for a workload, and the labels and annotations its Pods are made with after them', () => {
     open(templateSubject());
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Security', 'Details', 'Labels', 'Annotations']);
+    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Details', 'Labels', 'Annotations']);
   });
 
   it('are only those that have something to say: a Pod that says nothing of its resources, its place and its network has its security alone', () => {
@@ -181,6 +181,35 @@ describe('how the Pod is secured', () => {
     const tile = within(section('Security')).getByText('Host namespaces').closest('li');
     expect(tile).toHaveAttribute('data-state', 'failed');
     expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('hostNetwork, hostPID'));
+  });
+});
+
+describe('what the containers of the Pod share', () => {
+  const DATA = [{ name: 'data', emptyDir: {} }];
+  const mounting = (name: string) => ({ name, volumeMounts: [{ name: 'data', mountPath: '/data' }] });
+
+  it('is the objects they read, by container, where one container reads one, and not where none does', () => {
+    open(podOf({ containers: [{ name: 'a', envFrom: [{ configMapRef: { name: 'app' } }] }, { name: 'b' }] }, { phase: 'Running' }));
+    expect(sectionTitles()).toContain('Configuration');
+    expect(within(matrixOf('Objects read by each container')).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['Objects', 'a']);
+    cleanup();
+    open(podOf({ containers: [{ name: 'a' }, { name: 'b' }] }, { phase: 'Running' }));
+    expect(sectionTitles()).not.toContain('Configuration');
+  });
+
+  it('is the volumes they mount, by container, where two containers mount volumes, and not where one does: its own Mounts say it', () => {
+    open(podOf({ volumes: DATA, containers: [mounting('a'), mounting('b')] }, { phase: 'Running' }));
+    expect(sectionTitles()).toContain('Volumes');
+    expect(within(matrixCell(matrixOf('Volumes mounted by each container'), 'data', 'b')).getByRole('img')).toHaveAccessibleName('/data, Read and write');
+    cleanup();
+    open(podOf({ volumes: DATA, containers: [mounting('a'), { name: 'b' }] }, { phase: 'Running' }));
+    expect(sectionTitles()).not.toContain('Volumes');
+  });
+
+  it('is those of a template, which reads and mounts what its Pods will', () => {
+    open(templateSubject());
+    expect(within(matrixOf('Objects read by each container')).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['app-config', 'app-settings', 'flags', 'absent-secret', 'api-tls', 'app-db']);
+    expect(within(matrixOf('Volumes mounted by each container')).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['Volumes', 'api', 'worker']);
   });
 });
 
