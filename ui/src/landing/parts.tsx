@@ -97,9 +97,16 @@ export function AnswerNotice({ answer, onDismiss }: { readonly answer: Answer; r
       title={answer.title}
       live={answer.tone === 'error' ? 'alert' : 'status'}
       actions={
-        <Button size="compact" onClick={onDismiss}>
-          Dismiss
-        </Button>
+        <>
+          {answer.credentials === undefined ? null : (
+            <Button size="compact" icon="key-round" onClick={answer.credentials}>
+              Credentials
+            </Button>
+          )}
+          <Button size="compact" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </>
       }
     >
       {answer.text}
