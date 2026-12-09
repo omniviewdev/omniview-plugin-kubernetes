@@ -1,6 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 
 import type { DetailPageV1 } from '../../contract/v1';
+import { CONTAINERS_TAB } from '../../podspec/tab/view';
 import { typeKeyOf } from '../definition';
 
 import { EDITOR_TAB, useDetailEditor } from './editor/useDetailEditor';
@@ -22,7 +23,8 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
       identity: { name: 'name', ...(kind.detail.identity.length === 2 ? { facets: ['namespace'] } : {}) },
       // The list the object is read from: the crumb above it, and the sidebar entry that stays selected while the object is open.
       list: { page: kind.page, label: kind.nouns.other },
-      tabs: [{ id: 'overview', label: 'Overview' }, ...(withEditor ? [EDITOR_TAB] : [])],
+      // A kind that makes Pods has the Containers tab between the two: its definition is what says it reads a Pod template, and the page never names a kind.
+      tabs: [{ id: 'overview', label: 'Overview' }, ...(kind.detail.podTemplate === undefined ? [] : [CONTAINERS_TAB]), ...(withEditor ? [EDITOR_TAB] : [])],
       // The tab points the page places, stated ahead of its data, so that a row's menu is offered a tab of this page only for one of them.
       ...(kind.detail.tabPoints === undefined ? {} : { tabPoints: kind.detail.tabPoints }),
     },

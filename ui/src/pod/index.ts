@@ -2,6 +2,7 @@ import type { DetailPageDefinition, DetailPageV1 } from '../contract/v1';
 import { typeKeyOf } from '../kinds/definition';
 import { EDITOR_TAB } from '../kinds/detail/editor/useDetailEditor';
 import { podDefinition } from '../kinds/pods/definition';
+import { CONTAINERS_TAB } from '../podspec/tab/view';
 
 import { usePodPage } from './usePodPage';
 
@@ -15,7 +16,7 @@ export const podPageDefinition = {
   tile: { icon: 'box', tone: 'blue', type: typeKeyOf(podDefinition) },
   identity: { name: 'name', facets: ['namespace'] },
   list: { page: 'pods', label: 'Pods' },
-  tabs: [{ id: 'overview', label: 'Overview' }, EDITOR_TAB],
+  tabs: [{ id: 'overview', label: 'Overview' }, CONTAINERS_TAB, EDITOR_TAB],
   tabPoints: podDefinition.detail.tabPoints,
 } satisfies DetailPageDefinition;
 

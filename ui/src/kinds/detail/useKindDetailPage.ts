@@ -7,6 +7,8 @@ import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
+import type { TemplateSubject } from '../../podspec/subject';
+import { containersTab } from '../../podspec/tab/view';
 import type { KindCommands, KindDetail, KindPageActions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
@@ -136,10 +138,10 @@ export function useKindDetailPage(
 
   // The identity a route names is its name, and its namespace for a kind that lives in one: without them there is no object to read, and none to find.
   const named = name !== '' && namespace !== '';
-  const { overview: overviewOf, commands: commandsOf } = kind.detail;
-  const { overview, commands } = useMemo<{ readonly overview?: KindOverview; readonly commands?: KindCommands }>(
-    () => (record === undefined ? {} : { overview: overviewOf(record), commands: commandsOf?.(record) }),
-    [overviewOf, commandsOf, record],
+  const { overview: overviewOf, commands: commandsOf, podTemplate: podTemplateOf } = kind.detail;
+  const { overview, commands, template } = useMemo<{ readonly overview?: KindOverview; readonly commands?: KindCommands; readonly template?: TemplateSubject }>(
+    () => (record === undefined ? {} : { overview: overviewOf(record), commands: commandsOf?.(record), template: podTemplateOf?.(record) }),
+    [overviewOf, commandsOf, podTemplateOf, record],
   );
   const age = useAge(overview?.createdAt, compactAge);
   const status: DetailState = named
@@ -150,6 +152,11 @@ export function useKindDetailPage(
   const { currentRecord } = view;
   const { page, placeExtensions } = kind.detail;
   const selected = connection.chosen?.id;
+  // The Containers tab of a kind that makes Pods: an element that holds nothing until the host shows the tab, and the number of containers its template lists.
+  const containers = useMemo(
+    () => (template === undefined ? undefined : containersTab({ subject: template, resolve, page: { plugin, connection: selected, kind: kind.kind, namespace, name } })),
+    [template, resolve, plugin, selected, kind.kind, namespace, name],
+  );
   // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own; not known (or not yet) is no fact, so a contributor's condition on it never matches.
   const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
   const actionable = status.kind === 'ready' && !view.refreshing && route.page === page && !Object.hasOwn(route.params, 'connection');
@@ -181,7 +188,7 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
-      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, actions, operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual })
+      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, actions, operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual, containers })
       : undefined;
   const source: DetailSource = {
     state: status,
