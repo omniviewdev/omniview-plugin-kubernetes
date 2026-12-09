@@ -1,0 +1,5605 @@
+{
+  "serverVersion": "v1.35.0",
+  "pods": {
+    "config-missing": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "name": "config-missing",
+        "namespace": "cv1",
+        "resourceVersion": "1822",
+        "uid": "0410ce99-d3ca-4420-9b97-901a0d10ef4c"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "sleep",
+              "100000"
+            ],
+            "env": [
+              {
+                "name": "MODE",
+                "valueFrom": {
+                  "configMapKeyRef": {
+                    "key": "mode",
+                    "name": "flags"
+                  }
+                }
+              },
+              {
+                "name": "TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "token",
+                    "name": "absent-secret"
+                  }
+                }
+              }
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "app",
+            "resources": {},
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-wsh5p",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "nodeName": "cv1-lab-control-plane",
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 1,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-wsh5p",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "conditions": [
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:16Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodReadyToStartContainers"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "Initialized"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [app]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "Ready"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [app]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "ContainersReady"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodScheduled"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "image": "busybox:1.37.0",
+            "imageID": "",
+            "lastState": {},
+            "name": "app",
+            "ready": false,
+            "restartCount": 0,
+            "started": false,
+            "state": {
+              "waiting": {
+                "message": "couldn't find key mode in ConfigMap cv1/flags",
+                "reason": "CreateContainerConfigError"
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-wsh5p",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "hostIP": "172.18.0.5",
+        "hostIPs": [
+          {
+            "ip": "172.18.0.5"
+          }
+        ],
+        "observedGeneration": 1,
+        "phase": "Pending",
+        "podIP": "10.244.0.75",
+        "podIPs": [
+          {
+            "ip": "10.244.0.75"
+          }
+        ],
+        "qosClass": "BestEffort",
+        "startTime": "2026-12-09T02:52:15Z"
+      }
+    },
+    "crashloop": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "name": "crashloop",
+        "namespace": "cv1",
+        "resourceVersion": "2254",
+        "uid": "7643f785-0a55-45b3-9439-c9ac0aaff1c5"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "sleep",
+              "100000"
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "ok",
+            "resources": {},
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-vtvkf",
+                "readOnly": true
+              }
+            ]
+          },
+          {
+            "command": [
+              "sh",
+              "-c",
+              "echo failing; exit 3"
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "boom",
+            "resources": {},
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-vtvkf",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "nodeName": "cv1-lab-control-plane",
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 1,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-vtvkf",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "conditions": [
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:16Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodReadyToStartContainers"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "Initialized"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [boom]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "Ready"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [boom]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "ContainersReady"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodScheduled"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "containerID": "containerd://77fb7300c8cd7c7b30ff13cd0bf936995b4b94de98ba55b15faadf387771ab62",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {
+              "terminated": {
+                "containerID": "containerd://2c6edd30dc9540497d7249e4ee84c5203f9b12ad7bd0414cb478facd6adb042e",
+                "exitCode": 3,
+                "finishedAt": "2026-12-09T02:52:51Z",
+                "reason": "Error",
+                "startedAt": "2026-12-09T02:52:51Z"
+              }
+            },
+            "name": "boom",
+            "ready": false,
+            "resources": {},
+            "restartCount": 4,
+            "started": false,
+            "state": {
+              "terminated": {
+                "containerID": "containerd://77fb7300c8cd7c7b30ff13cd0bf936995b4b94de98ba55b15faadf387771ab62",
+                "exitCode": 3,
+                "finishedAt": "2026-12-09T02:53:49Z",
+                "reason": "Error",
+                "startedAt": "2026-12-09T02:53:49Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 0,
+                "supplementalGroups": [
+                  0,
+                  10
+                ],
+                "uid": 0
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-vtvkf",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          },
+          {
+            "containerID": "containerd://f330b1a6940f1ea2568d95024dc989b2dc4174e7a73d88cf84637e2439c565d8",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {},
+            "name": "ok",
+            "ready": true,
+            "resources": {},
+            "restartCount": 0,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-12-09T02:52:15Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 0,
+                "supplementalGroups": [
+                  0,
+                  10
+                ],
+                "uid": 0
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-vtvkf",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "hostIP": "172.18.0.5",
+        "hostIPs": [
+          {
+            "ip": "172.18.0.5"
+          }
+        ],
+        "observedGeneration": 1,
+        "phase": "Running",
+        "podIP": "10.244.0.72",
+        "podIPs": [
+          {
+            "ip": "10.244.0.72"
+          }
+        ],
+        "qosClass": "BestEffort",
+        "startTime": "2026-12-09T02:52:15Z"
+      }
+    },
+    "imagepull": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "name": "imagepull",
+        "namespace": "cv1",
+        "resourceVersion": "2288",
+        "uid": "b40ab4d5-ff6c-4f6c-84a9-fb7a47f75da9"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "sleep",
+              "100000"
+            ],
+            "image": "busybox:no-such-tag-cv1",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "app",
+            "resources": {},
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-h6r5k",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "nodeName": "cv1-lab-control-plane",
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 1,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-h6r5k",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "conditions": [
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:16Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodReadyToStartContainers"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "Initialized"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [app]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "Ready"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [app]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "ContainersReady"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodScheduled"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "image": "busybox:no-such-tag-cv1",
+            "imageID": "",
+            "lastState": {},
+            "name": "app",
+            "ready": false,
+            "restartCount": 0,
+            "started": false,
+            "state": {
+              "waiting": {
+                "message": "Back-off pulling image \"busybox:no-such-tag-cv1\": ErrImagePull: rpc error: code = NotFound desc = failed to pull and unpack image \"docker.io/library/busybox:no-such-tag-cv1\": failed to resolve reference \"docker.io/library/busybox:no-such-tag-cv1\": docker.io/library/busybox:no-such-tag-cv1: not found",
+                "reason": "ImagePullBackOff"
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-h6r5k",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "hostIP": "172.18.0.5",
+        "hostIPs": [
+          {
+            "ip": "172.18.0.5"
+          }
+        ],
+        "observedGeneration": 1,
+        "phase": "Pending",
+        "podIP": "10.244.0.74",
+        "podIPs": [
+          {
+            "ip": "10.244.0.74"
+          }
+        ],
+        "qosClass": "BestEffort",
+        "startTime": "2026-12-09T02:52:15Z"
+      }
+    },
+    "oomkilled": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "name": "oomkilled",
+        "namespace": "cv1",
+        "resourceVersion": "2346",
+        "uid": "bee5ddca-23bd-4efc-a6a1-8818ab44b2e1"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "sh",
+              "-c",
+              "x=$(head -c 200000000 /dev/zero | tr \"\\0\" a); sleep 100000"
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "hog",
+            "resources": {
+              "limits": {
+                "memory": "16Mi"
+              },
+              "requests": {
+                "memory": "16Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-zf896",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "nodeName": "cv1-lab-control-plane",
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 1,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-zf896",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "conditions": [
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:16Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodReadyToStartContainers"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "Initialized"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [hog]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "Ready"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [hog]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "ContainersReady"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodScheduled"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "allocatedResources": {
+              "memory": "16Mi"
+            },
+            "containerID": "containerd://91c40f8b718edaffd48547c3dfca9712a535cbeb412d3bdc2c80e1eeee2c2107",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {
+              "terminated": {
+                "containerID": "containerd://91c40f8b718edaffd48547c3dfca9712a535cbeb412d3bdc2c80e1eeee2c2107",
+                "exitCode": 137,
+                "finishedAt": "2026-12-09T02:53:41Z",
+                "reason": "OOMKilled",
+                "startedAt": "2026-12-09T02:53:41Z"
+              }
+            },
+            "name": "hog",
+            "ready": false,
+            "resources": {
+              "limits": {
+                "memory": "16Mi"
+              },
+              "requests": {
+                "memory": "16Mi"
+              }
+            },
+            "restartCount": 4,
+            "started": false,
+            "state": {
+              "waiting": {
+                "message": "back-off 1m20s restarting failed container=hog pod=oomkilled_cv1(bee5ddca-23bd-4efc-a6a1-8818ab44b2e1)",
+                "reason": "CrashLoopBackOff"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 0,
+                "supplementalGroups": [
+                  0,
+                  10
+                ],
+                "uid": 0
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-zf896",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "hostIP": "172.18.0.5",
+        "hostIPs": [
+          {
+            "ip": "172.18.0.5"
+          }
+        ],
+        "observedGeneration": 1,
+        "phase": "Running",
+        "podIP": "10.244.0.73",
+        "podIPs": [
+          {
+            "ip": "10.244.0.73"
+          }
+        ],
+        "qosClass": "Burstable",
+        "startTime": "2026-12-09T02:52:15Z"
+      }
+    },
+    "probes-all": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "name": "probes-all",
+        "namespace": "cv1",
+        "resourceVersion": "2273",
+        "uid": "711ca528-566d-41e4-aeea-5d2661c837f7"
+      },
+      "spec": {
+        "containers": [
+          {
+            "command": [
+              "sleep",
+              "100000"
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "lifecycle": {
+              "preStop": {
+                "exec": {
+                  "command": [
+                    "sh",
+                    "-c",
+                    "sleep 1"
+                  ]
+                }
+              }
+            },
+            "livenessProbe": {
+              "failureThreshold": 3,
+              "grpc": {
+                "port": 9000,
+                "service": "health"
+              },
+              "initialDelaySeconds": 10,
+              "periodSeconds": 10,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "name": "app",
+            "ports": [
+              {
+                "containerPort": 9000,
+                "name": "grpc",
+                "protocol": "TCP"
+              }
+            ],
+            "readinessProbe": {
+              "failureThreshold": 3,
+              "periodSeconds": 5,
+              "successThreshold": 1,
+              "tcpSocket": {
+                "port": "grpc"
+              },
+              "timeoutSeconds": 1
+            },
+            "resources": {},
+            "startupProbe": {
+              "exec": {
+                "command": [
+                  "cat",
+                  "/tmp/started"
+                ]
+              },
+              "failureThreshold": 5,
+              "periodSeconds": 2,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-bkw2b",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "nodeName": "cv1-lab-control-plane",
+        "preemptionPolicy": "PreemptLowerPriority",
+        "priority": 0,
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {},
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 1,
+        "tolerations": [
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "volumes": [
+          {
+            "name": "kube-api-access-bkw2b",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "conditions": [
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:16Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodReadyToStartContainers"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "Initialized"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [app]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "Ready"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "message": "containers with unready status: [app]",
+            "observedGeneration": 1,
+            "reason": "ContainersNotReady",
+            "status": "False",
+            "type": "ContainersReady"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "observedGeneration": 1,
+            "status": "True",
+            "type": "PodScheduled"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "containerID": "containerd://8a60d486a08b48d3bc7aa57c769fe296560141ef5362f4fc0e3cc311efa19f69",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {
+              "terminated": {
+                "containerID": "containerd://8a60d486a08b48d3bc7aa57c769fe296560141ef5362f4fc0e3cc311efa19f69",
+                "exitCode": 137,
+                "finishedAt": "2026-12-09T02:54:00Z",
+                "reason": "Error",
+                "startedAt": "2026-12-09T02:53:46Z"
+              }
+            },
+            "name": "app",
+            "ready": false,
+            "resources": {},
+            "restartCount": 5,
+            "started": false,
+            "state": {
+              "waiting": {
+                "message": "back-off 1m20s restarting failed container=app pod=probes-all_cv1(711ca528-566d-41e4-aeea-5d2661c837f7)",
+                "reason": "CrashLoopBackOff"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 0,
+                "supplementalGroups": [
+                  0,
+                  10
+                ],
+                "uid": 0
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-bkw2b",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "hostIP": "172.18.0.5",
+        "hostIPs": [
+          {
+            "ip": "172.18.0.5"
+          }
+        ],
+        "observedGeneration": 1,
+        "phase": "Running",
+        "podIP": "10.244.0.76",
+        "podIPs": [
+          {
+            "ip": "10.244.0.76"
+          }
+        ],
+        "qosClass": "BestEffort",
+        "startTime": "2026-12-09T02:52:15Z"
+      }
+    },
+    "showcase": {
+      "apiVersion": "v1",
+      "kind": "Pod",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 2,
+        "labels": {
+          "app": "showcase",
+          "workload": "pod"
+        },
+        "name": "showcase",
+        "namespace": "cv1",
+        "resourceVersion": "2128",
+        "uid": "04af135f-ca52-4727-a8d7-edcc46eab1d7"
+      },
+      "spec": {
+        "affinity": {
+          "nodeAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "preference": {
+                  "matchExpressions": [
+                    {
+                      "key": "kubernetes.io/hostname",
+                      "operator": "Exists"
+                    }
+                  ]
+                },
+                "weight": 80
+              }
+            ],
+            "requiredDuringSchedulingIgnoredDuringExecution": {
+              "nodeSelectorTerms": [
+                {
+                  "matchExpressions": [
+                    {
+                      "key": "kubernetes.io/arch",
+                      "operator": "In",
+                      "values": [
+                        "arm64",
+                        "amd64"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "podAntiAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "podAffinityTerm": {
+                  "labelSelector": {
+                    "matchLabels": {
+                      "app": "showcase"
+                    }
+                  },
+                  "topologyKey": "kubernetes.io/hostname"
+                },
+                "weight": 50
+              }
+            ]
+          }
+        },
+        "containers": [
+          {
+            "args": [
+              "echo ok > /www/healthz; exec httpd -f -p 8080 -h /www"
+            ],
+            "command": [
+              "sh",
+              "-c"
+            ],
+            "env": [
+              {
+                "name": "DB_USER",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "username",
+                    "name": "app-db"
+                  }
+                }
+              },
+              {
+                "name": "DB_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "password",
+                    "name": "app-db"
+                  }
+                }
+              },
+              {
+                "name": "DATABASE_URL",
+                "value": "postgres://$(DB_USER)@db:5432/shop"
+              },
+              {
+                "name": "LOG_LEVEL",
+                "value": "debug"
+              },
+              {
+                "name": "LATER",
+                "value": "$(DEFINED_AFTER)"
+              },
+              {
+                "name": "DEFINED_AFTER",
+                "value": "later"
+              },
+              {
+                "name": "ESCAPED",
+                "value": "$$(NOT_A_REFERENCE)"
+              },
+              {
+                "name": "POD_IP",
+                "valueFrom": {
+                  "fieldRef": {
+                    "apiVersion": "v1",
+                    "fieldPath": "status.podIP"
+                  }
+                }
+              },
+              {
+                "name": "POD_NAME",
+                "valueFrom": {
+                  "fieldRef": {
+                    "apiVersion": "v1",
+                    "fieldPath": "metadata.name"
+                  }
+                }
+              },
+              {
+                "name": "GOMAXPROCS",
+                "valueFrom": {
+                  "resourceFieldRef": {
+                    "divisor": "1",
+                    "resource": "limits.cpu"
+                  }
+                }
+              },
+              {
+                "name": "FEATURES",
+                "valueFrom": {
+                  "configMapKeyRef": {
+                    "key": "features",
+                    "name": "flags",
+                    "optional": true
+                  }
+                }
+              },
+              {
+                "name": "SETTINGS",
+                "valueFrom": {
+                  "configMapKeyRef": {
+                    "key": "config.yaml",
+                    "name": "app-settings"
+                  }
+                }
+              }
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "app-config"
+                }
+              },
+              {
+                "configMapRef": {
+                  "name": "flags"
+                },
+                "prefix": "FLAG_"
+              },
+              {
+                "secretRef": {
+                  "name": "absent-secret",
+                  "optional": true
+                }
+              }
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "lifecycle": {
+              "postStart": {
+                "exec": {
+                  "command": [
+                    "sh",
+                    "-c",
+                    "echo started > /www/started"
+                  ]
+                }
+              },
+              "preStop": {
+                "sleep": {
+                  "seconds": 5
+                }
+              }
+            },
+            "livenessProbe": {
+              "failureThreshold": 3,
+              "httpGet": {
+                "path": "/healthz",
+                "port": 8080,
+                "scheme": "HTTP"
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 10,
+              "successThreshold": 1,
+              "timeoutSeconds": 2
+            },
+            "name": "api",
+            "ports": [
+              {
+                "containerPort": 8080,
+                "name": "http",
+                "protocol": "TCP"
+              },
+              {
+                "containerPort": 9090,
+                "name": "metrics",
+                "protocol": "TCP"
+              }
+            ],
+            "readinessProbe": {
+              "failureThreshold": 2,
+              "periodSeconds": 5,
+              "successThreshold": 1,
+              "tcpSocket": {
+                "port": 8080
+              },
+              "timeoutSeconds": 1
+            },
+            "resizePolicy": [
+              {
+                "resourceName": "cpu",
+                "restartPolicy": "NotRequired"
+              },
+              {
+                "resourceName": "memory",
+                "restartPolicy": "RestartContainer"
+              }
+            ],
+            "resources": {
+              "limits": {
+                "cpu": "500m",
+                "memory": "128Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "ephemeral-storage": "100Mi",
+                "memory": "64Mi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "add": [
+                  "NET_BIND_SERVICE"
+                ],
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "readOnlyRootFilesystem": true,
+              "runAsUser": 1001
+            },
+            "startupProbe": {
+              "failureThreshold": 30,
+              "httpGet": {
+                "path": "/healthz",
+                "port": "http",
+                "scheme": "HTTP"
+              },
+              "initialDelaySeconds": 1,
+              "periodSeconds": 2,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/etc/app",
+                "name": "config",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/etc/tls/tls.crt",
+                "name": "tls",
+                "readOnly": true,
+                "subPath": "tls.crt"
+              },
+              {
+                "mountPath": "/www",
+                "name": "www"
+              },
+              {
+                "mountPath": "/tmp",
+                "name": "scratch"
+              },
+              {
+                "mountPath": "/var/log/node",
+                "name": "logs",
+                "readOnly": true
+              },
+              {
+                "mountPath": "/var/lib/data",
+                "name": "data"
+              },
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true
+              }
+            ],
+            "workingDir": "/"
+          },
+          {
+            "command": [
+              "sh",
+              "-c",
+              "while true; do sleep 5; done"
+            ],
+            "env": [
+              {
+                "name": "QUEUE",
+                "value": "jobs"
+              },
+              {
+                "name": "API_URL",
+                "value": "http://localhost:8080"
+              }
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "worker",
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "sh",
+                  "-c",
+                  "test -d /tmp"
+                ]
+              },
+              "failureThreshold": 3,
+              "periodSeconds": 5,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "resources": {
+              "limits": {
+                "memory": "64Mi"
+              },
+              "requests": {
+                "cpu": "50m",
+                "memory": "32Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/tmp",
+                "name": "scratch"
+              },
+              {
+                "mountPath": "/var/lib/data",
+                "name": "data"
+              },
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "dnsPolicy": "ClusterFirst",
+        "enableServiceLinks": true,
+        "ephemeralContainers": [
+          {
+            "command": [
+              "sleep",
+              "100000"
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "debugger",
+            "resources": {},
+            "securityContext": {
+              "capabilities": {
+                "add": [
+                  "SYS_PTRACE"
+                ]
+              }
+            },
+            "targetContainerName": "api",
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File"
+          }
+        ],
+        "initContainers": [
+          {
+            "command": [
+              "sh",
+              "-c",
+              "echo migrating; sleep 3"
+            ],
+            "env": [
+              {
+                "name": "DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "password",
+                    "name": "app-db"
+                  }
+                }
+              }
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "migrate",
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true
+              }
+            ]
+          },
+          {
+            "command": [
+              "sh",
+              "-c",
+              "sleep 100000"
+            ],
+            "image": "busybox:1.37.0",
+            "imagePullPolicy": "IfNotPresent",
+            "name": "proxy",
+            "readinessProbe": {
+              "exec": {
+                "command": [
+                  "true"
+                ]
+              },
+              "failureThreshold": 3,
+              "periodSeconds": 5,
+              "successThreshold": 1,
+              "timeoutSeconds": 1
+            },
+            "resources": {
+              "limits": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restartPolicy": "Always",
+            "securityContext": {
+              "capabilities": {
+                "add": [
+                  "NET_ADMIN"
+                ]
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "nodeName": "cv1-lab-control-plane",
+        "nodeSelector": {
+          "kubernetes.io/os": "linux"
+        },
+        "preemptionPolicy": "Never",
+        "priority": 1000,
+        "priorityClassName": "cv1-high",
+        "restartPolicy": "Always",
+        "schedulerName": "default-scheduler",
+        "securityContext": {
+          "fsGroup": 2000,
+          "runAsGroup": 3000,
+          "runAsNonRoot": true,
+          "runAsUser": 1000,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          },
+          "supplementalGroups": [
+            4000
+          ]
+        },
+        "serviceAccount": "default",
+        "serviceAccountName": "default",
+        "terminationGracePeriodSeconds": 45,
+        "tolerations": [
+          {
+            "effect": "NoSchedule",
+            "key": "dedicated",
+            "operator": "Equal",
+            "value": "shop"
+          },
+          {
+            "effect": "NoExecute",
+            "key": "spot",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/not-ready",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          },
+          {
+            "effect": "NoExecute",
+            "key": "node.kubernetes.io/unreachable",
+            "operator": "Exists",
+            "tolerationSeconds": 300
+          }
+        ],
+        "topologySpreadConstraints": [
+          {
+            "labelSelector": {
+              "matchLabels": {
+                "app": "showcase"
+              }
+            },
+            "maxSkew": 1,
+            "topologyKey": "kubernetes.io/hostname",
+            "whenUnsatisfiable": "ScheduleAnyway"
+          }
+        ],
+        "volumes": [
+          {
+            "configMap": {
+              "defaultMode": 420,
+              "name": "app-config"
+            },
+            "name": "config"
+          },
+          {
+            "name": "tls",
+            "secret": {
+              "defaultMode": 420,
+              "secretName": "api-tls"
+            }
+          },
+          {
+            "emptyDir": {},
+            "name": "www"
+          },
+          {
+            "emptyDir": {
+              "medium": "Memory",
+              "sizeLimit": "64Mi"
+            },
+            "name": "scratch"
+          },
+          {
+            "hostPath": {
+              "path": "/var/log",
+              "type": "Directory"
+            },
+            "name": "logs"
+          },
+          {
+            "name": "data",
+            "persistentVolumeClaim": {
+              "claimName": "data-showcase"
+            }
+          },
+          {
+            "name": "kube-api-access-77c9d",
+            "projected": {
+              "defaultMode": 420,
+              "sources": [
+                {
+                  "serviceAccountToken": {
+                    "expirationSeconds": 3607,
+                    "path": "token"
+                  }
+                },
+                {
+                  "configMap": {
+                    "items": [
+                      {
+                        "key": "ca.crt",
+                        "path": "ca.crt"
+                      }
+                    ],
+                    "name": "kube-root-ca.crt"
+                  }
+                },
+                {
+                  "downwardAPI": {
+                    "items": [
+                      {
+                        "fieldRef": {
+                          "apiVersion": "v1",
+                          "fieldPath": "metadata.namespace"
+                        },
+                        "path": "namespace"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "status": {
+        "conditions": [
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:20Z",
+            "observedGeneration": 2,
+            "status": "True",
+            "type": "PodReadyToStartContainers"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:24Z",
+            "observedGeneration": 2,
+            "status": "True",
+            "type": "Initialized"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:26Z",
+            "observedGeneration": 2,
+            "status": "True",
+            "type": "Ready"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:26Z",
+            "observedGeneration": 2,
+            "status": "True",
+            "type": "ContainersReady"
+          },
+          {
+            "lastProbeTime": null,
+            "lastTransitionTime": "2026-12-09T02:52:19Z",
+            "observedGeneration": 2,
+            "status": "True",
+            "type": "PodScheduled"
+          }
+        ],
+        "containerStatuses": [
+          {
+            "allocatedResources": {
+              "cpu": "100m",
+              "ephemeral-storage": "100Mi",
+              "memory": "64Mi"
+            },
+            "containerID": "containerd://2db3f32a1a73c4fb4476dbf1ac3a42844e59dd4f6e5f4c549d2030504a76b8d4",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {},
+            "name": "api",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "500m",
+                "memory": "128Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "ephemeral-storage": "100Mi",
+                "memory": "64Mi"
+              }
+            },
+            "restartCount": 0,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-12-09T02:52:24Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 3000,
+                "supplementalGroups": [
+                  2000,
+                  3000,
+                  4000
+                ],
+                "uid": 1001
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/etc/app",
+                "name": "config",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              },
+              {
+                "mountPath": "/etc/tls/tls.crt",
+                "name": "tls",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              },
+              {
+                "mountPath": "/www",
+                "name": "www"
+              },
+              {
+                "mountPath": "/tmp",
+                "name": "scratch"
+              },
+              {
+                "mountPath": "/var/log/node",
+                "name": "logs",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              },
+              {
+                "mountPath": "/var/lib/data",
+                "name": "data"
+              },
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          },
+          {
+            "allocatedResources": {
+              "cpu": "50m",
+              "memory": "32Mi"
+            },
+            "containerID": "containerd://cbed8caa16b44242a8d3b3ec81fe7c26ca922cf2f090ce40641450fcb1e03fd0",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {},
+            "name": "worker",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "memory": "64Mi"
+              },
+              "requests": {
+                "cpu": "50m",
+                "memory": "32Mi"
+              }
+            },
+            "restartCount": 0,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-12-09T02:52:24Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 3000,
+                "supplementalGroups": [
+                  2000,
+                  3000,
+                  4000
+                ],
+                "uid": 1000
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/tmp",
+                "name": "scratch"
+              },
+              {
+                "mountPath": "/var/lib/data",
+                "name": "data"
+              },
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "ephemeralContainerStatuses": [
+          {
+            "containerID": "containerd://fbd554aa67c37256af0ae69a607edbba650244970620e2cb842e5d438deea286",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {},
+            "name": "debugger",
+            "ready": false,
+            "resources": {},
+            "restartCount": 0,
+            "state": {
+              "running": {
+                "startedAt": "2026-12-09T02:52:58Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 3000,
+                "supplementalGroups": [
+                  2000,
+                  3000,
+                  4000
+                ],
+                "uid": 1000
+              }
+            }
+          }
+        ],
+        "hostIP": "172.18.0.5",
+        "hostIPs": [
+          {
+            "ip": "172.18.0.5"
+          }
+        ],
+        "initContainerStatuses": [
+          {
+            "allocatedResources": {
+              "cpu": "200m",
+              "memory": "128Mi"
+            },
+            "containerID": "containerd://4ed44beb1f4f974821db307ccafc4ce877fc8f31b859b622b8f1d2d439b35716",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {},
+            "name": "migrate",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "memory": "256Mi"
+              },
+              "requests": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "restartCount": 0,
+            "started": false,
+            "state": {
+              "terminated": {
+                "containerID": "containerd://4ed44beb1f4f974821db307ccafc4ce877fc8f31b859b622b8f1d2d439b35716",
+                "exitCode": 0,
+                "finishedAt": "2026-12-09T02:52:22Z",
+                "reason": "Completed",
+                "startedAt": "2026-12-09T02:52:19Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 3000,
+                "supplementalGroups": [
+                  2000,
+                  3000,
+                  4000
+                ],
+                "uid": 1000
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          },
+          {
+            "allocatedResources": {
+              "cpu": "100m",
+              "memory": "64Mi"
+            },
+            "containerID": "containerd://2dfbc9dba1734657b68b93c53e267448ad23756d7fa4480182164324746d0d31",
+            "image": "docker.io/library/busybox:1.37.0",
+            "imageID": "sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b",
+            "lastState": {},
+            "name": "proxy",
+            "ready": true,
+            "resources": {
+              "limits": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              },
+              "requests": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            },
+            "restartCount": 0,
+            "started": true,
+            "state": {
+              "running": {
+                "startedAt": "2026-12-09T02:52:23Z"
+              }
+            },
+            "user": {
+              "linux": {
+                "gid": 3000,
+                "supplementalGroups": [
+                  2000,
+                  3000,
+                  4000
+                ],
+                "uid": 1000
+              }
+            },
+            "volumeMounts": [
+              {
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "name": "kube-api-access-77c9d",
+                "readOnly": true,
+                "recursiveReadOnly": "Disabled"
+              }
+            ]
+          }
+        ],
+        "observedGeneration": 2,
+        "phase": "Running",
+        "podIP": "10.244.0.80",
+        "podIPs": [
+          {
+            "ip": "10.244.0.80"
+          }
+        ],
+        "qosClass": "Burstable",
+        "startTime": "2026-12-09T02:52:19Z"
+      }
+    }
+  },
+  "controllers": {
+    "Deployment": {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "labels": {
+          "app": "showcase",
+          "workload": "deployment"
+        },
+        "name": "showcase-deploy",
+        "namespace": "cv1",
+        "resourceVersion": "2007",
+        "uid": "e9f9efad-eecd-4149-901c-4e65631db976",
+        "annotations": {
+          "deployment.kubernetes.io/revision": "1"
+        }
+      },
+      "spec": {
+        "progressDeadlineSeconds": 600,
+        "replicas": 1,
+        "revisionHistoryLimit": 10,
+        "selector": {
+          "matchLabels": {
+            "workload": "deployment"
+          }
+        },
+        "strategy": {
+          "rollingUpdate": {
+            "maxSurge": "25%",
+            "maxUnavailable": "25%"
+          },
+          "type": "RollingUpdate"
+        },
+        "template": {
+          "metadata": {
+            "annotations": {
+              "cv1/api-token": "sentinel-annotation-0004",
+              "cv1/owner": "shop"
+            },
+            "labels": {
+              "app": "showcase",
+              "workload": "deployment"
+            }
+          },
+          "spec": {
+            "affinity": {
+              "nodeAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "preference": {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/hostname",
+                          "operator": "Exists"
+                        }
+                      ]
+                    },
+                    "weight": 80
+                  }
+                ],
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                  "nodeSelectorTerms": [
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/arch",
+                          "operator": "In",
+                          "values": [
+                            "arm64",
+                            "amd64"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "podAffinityTerm": {
+                      "labelSelector": {
+                        "matchLabels": {
+                          "app": "showcase"
+                        }
+                      },
+                      "topologyKey": "kubernetes.io/hostname"
+                    },
+                    "weight": 50
+                  }
+                ]
+              }
+            },
+            "containers": [
+              {
+                "args": [
+                  "echo ok > /www/healthz; exec httpd -f -p 8080 -h /www"
+                ],
+                "command": [
+                  "sh",
+                  "-c"
+                ],
+                "env": [
+                  {
+                    "name": "DB_USER",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "username",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": "postgres://$(DB_USER)@db:5432/shop"
+                  },
+                  {
+                    "name": "LOG_LEVEL",
+                    "value": "debug"
+                  },
+                  {
+                    "name": "LATER",
+                    "value": "$(DEFINED_AFTER)"
+                  },
+                  {
+                    "name": "DEFINED_AFTER",
+                    "value": "later"
+                  },
+                  {
+                    "name": "ESCAPED",
+                    "value": "$$(NOT_A_REFERENCE)"
+                  },
+                  {
+                    "name": "POD_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "status.podIP"
+                      }
+                    }
+                  },
+                  {
+                    "name": "POD_NAME",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "metadata.name"
+                      }
+                    }
+                  },
+                  {
+                    "name": "GOMAXPROCS",
+                    "valueFrom": {
+                      "resourceFieldRef": {
+                        "divisor": "1",
+                        "resource": "limits.cpu"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FEATURES",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "features",
+                        "name": "flags",
+                        "optional": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "SETTINGS",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "config.yaml",
+                        "name": "app-settings"
+                      }
+                    }
+                  }
+                ],
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "app-config"
+                    }
+                  },
+                  {
+                    "configMapRef": {
+                      "name": "flags"
+                    },
+                    "prefix": "FLAG_"
+                  },
+                  {
+                    "secretRef": {
+                      "name": "absent-secret",
+                      "optional": true
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "lifecycle": {
+                  "postStart": {
+                    "exec": {
+                      "command": [
+                        "sh",
+                        "-c",
+                        "echo started > /www/started"
+                      ]
+                    }
+                  },
+                  "preStop": {
+                    "sleep": {
+                      "seconds": 5
+                    }
+                  }
+                },
+                "livenessProbe": {
+                  "failureThreshold": 3,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8080,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 10,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 2
+                },
+                "name": "api",
+                "ports": [
+                  {
+                    "containerPort": 8080,
+                    "name": "http",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 9090,
+                    "name": "metrics",
+                    "protocol": "TCP"
+                  }
+                ],
+                "readinessProbe": {
+                  "failureThreshold": 2,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "tcpSocket": {
+                    "port": 8080
+                  },
+                  "timeoutSeconds": 1
+                },
+                "resizePolicy": [
+                  {
+                    "resourceName": "cpu",
+                    "restartPolicy": "NotRequired"
+                  },
+                  {
+                    "resourceName": "memory",
+                    "restartPolicy": "RestartContainer"
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "100m",
+                    "ephemeral-storage": "100Mi",
+                    "memory": "64Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "add": [
+                      "NET_BIND_SERVICE"
+                    ],
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsUser": 1001
+                },
+                "startupProbe": {
+                  "failureThreshold": 30,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": "http",
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 1,
+                  "periodSeconds": 2,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/etc/app",
+                    "name": "config",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/etc/tls/tls.crt",
+                    "name": "tls",
+                    "readOnly": true,
+                    "subPath": "tls.crt"
+                  },
+                  {
+                    "mountPath": "/www",
+                    "name": "www"
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/log/node",
+                    "name": "logs",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ],
+                "workingDir": "/"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "while true; do sleep 5; done"
+                ],
+                "env": [
+                  {
+                    "name": "QUEUE",
+                    "value": "jobs"
+                  },
+                  {
+                    "name": "API_URL",
+                    "value": "http://localhost:8080"
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "worker",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "test -d /tmp"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "memory": "64Mi"
+                  },
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "32Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ]
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "initContainers": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "echo migrating; sleep 3"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "migrate",
+                "resources": {
+                  "limits": {
+                    "memory": "256Mi"
+                  },
+                  "requests": {
+                    "cpu": "200m",
+                    "memory": "128Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 100000"
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "proxy",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "true"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "64Mi"
+                  }
+                },
+                "restartPolicy": "Always",
+                "securityContext": {
+                  "capabilities": {
+                    "add": [
+                      "NET_ADMIN"
+                    ]
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "nodeSelector": {
+              "kubernetes.io/os": "linux"
+            },
+            "priorityClassName": "cv1-high",
+            "restartPolicy": "Always",
+            "schedulerName": "default-scheduler",
+            "securityContext": {
+              "fsGroup": 2000,
+              "runAsGroup": 3000,
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              },
+              "supplementalGroups": [
+                4000
+              ]
+            },
+            "serviceAccount": "default",
+            "serviceAccountName": "default",
+            "terminationGracePeriodSeconds": 45,
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "dedicated",
+                "operator": "Equal",
+                "value": "shop"
+              },
+              {
+                "effect": "NoExecute",
+                "key": "spot",
+                "operator": "Exists",
+                "tolerationSeconds": 300
+              }
+            ],
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "showcase"
+                  }
+                },
+                "maxSkew": 1,
+                "topologyKey": "kubernetes.io/hostname",
+                "whenUnsatisfiable": "ScheduleAnyway"
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "defaultMode": 420,
+                  "name": "app-config"
+                },
+                "name": "config"
+              },
+              {
+                "name": "tls",
+                "secret": {
+                  "defaultMode": 420,
+                  "secretName": "api-tls"
+                }
+              },
+              {
+                "emptyDir": {},
+                "name": "www"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "64Mi"
+                },
+                "name": "scratch"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/log",
+                  "type": "Directory"
+                },
+                "name": "logs"
+              },
+              {
+                "name": "data",
+                "persistentVolumeClaim": {
+                  "claimName": "data-showcase"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "availableReplicas": 1,
+        "conditions": [
+          {
+            "lastTransitionTime": "2026-12-09T02:52:26Z",
+            "lastUpdateTime": "2026-12-09T02:52:26Z",
+            "message": "Deployment has minimum availability.",
+            "reason": "MinimumReplicasAvailable",
+            "status": "True",
+            "type": "Available"
+          },
+          {
+            "lastTransitionTime": "2026-12-09T02:52:15Z",
+            "lastUpdateTime": "2026-12-09T02:52:26Z",
+            "message": "ReplicaSet \"showcase-deploy-547ddd6d8b\" has successfully progressed.",
+            "reason": "NewReplicaSetAvailable",
+            "status": "True",
+            "type": "Progressing"
+          }
+        ],
+        "observedGeneration": 1,
+        "readyReplicas": 1,
+        "replicas": 1,
+        "terminatingReplicas": 0,
+        "updatedReplicas": 1
+      }
+    },
+    "StatefulSet": {
+      "apiVersion": "apps/v1",
+      "kind": "StatefulSet",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "labels": {
+          "app": "showcase",
+          "workload": "statefulset"
+        },
+        "name": "showcase-sts",
+        "namespace": "cv1",
+        "resourceVersion": "2001",
+        "uid": "3725c90b-b626-4ec5-94fe-c93ac5b82b22"
+      },
+      "spec": {
+        "persistentVolumeClaimRetentionPolicy": {
+          "whenDeleted": "Retain",
+          "whenScaled": "Retain"
+        },
+        "podManagementPolicy": "OrderedReady",
+        "replicas": 1,
+        "revisionHistoryLimit": 10,
+        "selector": {
+          "matchLabels": {
+            "workload": "statefulset"
+          }
+        },
+        "serviceName": "showcase-sts",
+        "template": {
+          "metadata": {
+            "annotations": {
+              "cv1/api-token": "sentinel-annotation-0004",
+              "cv1/owner": "shop"
+            },
+            "labels": {
+              "app": "showcase",
+              "workload": "statefulset"
+            }
+          },
+          "spec": {
+            "affinity": {
+              "nodeAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "preference": {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/hostname",
+                          "operator": "Exists"
+                        }
+                      ]
+                    },
+                    "weight": 80
+                  }
+                ],
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                  "nodeSelectorTerms": [
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/arch",
+                          "operator": "In",
+                          "values": [
+                            "arm64",
+                            "amd64"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "podAffinityTerm": {
+                      "labelSelector": {
+                        "matchLabels": {
+                          "app": "showcase"
+                        }
+                      },
+                      "topologyKey": "kubernetes.io/hostname"
+                    },
+                    "weight": 50
+                  }
+                ]
+              }
+            },
+            "containers": [
+              {
+                "args": [
+                  "echo ok > /www/healthz; exec httpd -f -p 8080 -h /www"
+                ],
+                "command": [
+                  "sh",
+                  "-c"
+                ],
+                "env": [
+                  {
+                    "name": "DB_USER",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "username",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": "postgres://$(DB_USER)@db:5432/shop"
+                  },
+                  {
+                    "name": "LOG_LEVEL",
+                    "value": "debug"
+                  },
+                  {
+                    "name": "LATER",
+                    "value": "$(DEFINED_AFTER)"
+                  },
+                  {
+                    "name": "DEFINED_AFTER",
+                    "value": "later"
+                  },
+                  {
+                    "name": "ESCAPED",
+                    "value": "$$(NOT_A_REFERENCE)"
+                  },
+                  {
+                    "name": "POD_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "status.podIP"
+                      }
+                    }
+                  },
+                  {
+                    "name": "POD_NAME",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "metadata.name"
+                      }
+                    }
+                  },
+                  {
+                    "name": "GOMAXPROCS",
+                    "valueFrom": {
+                      "resourceFieldRef": {
+                        "divisor": "1",
+                        "resource": "limits.cpu"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FEATURES",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "features",
+                        "name": "flags",
+                        "optional": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "SETTINGS",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "config.yaml",
+                        "name": "app-settings"
+                      }
+                    }
+                  }
+                ],
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "app-config"
+                    }
+                  },
+                  {
+                    "configMapRef": {
+                      "name": "flags"
+                    },
+                    "prefix": "FLAG_"
+                  },
+                  {
+                    "secretRef": {
+                      "name": "absent-secret",
+                      "optional": true
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "lifecycle": {
+                  "postStart": {
+                    "exec": {
+                      "command": [
+                        "sh",
+                        "-c",
+                        "echo started > /www/started"
+                      ]
+                    }
+                  },
+                  "preStop": {
+                    "sleep": {
+                      "seconds": 5
+                    }
+                  }
+                },
+                "livenessProbe": {
+                  "failureThreshold": 3,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8080,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 10,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 2
+                },
+                "name": "api",
+                "ports": [
+                  {
+                    "containerPort": 8080,
+                    "name": "http",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 9090,
+                    "name": "metrics",
+                    "protocol": "TCP"
+                  }
+                ],
+                "readinessProbe": {
+                  "failureThreshold": 2,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "tcpSocket": {
+                    "port": 8080
+                  },
+                  "timeoutSeconds": 1
+                },
+                "resizePolicy": [
+                  {
+                    "resourceName": "cpu",
+                    "restartPolicy": "NotRequired"
+                  },
+                  {
+                    "resourceName": "memory",
+                    "restartPolicy": "RestartContainer"
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "100m",
+                    "ephemeral-storage": "100Mi",
+                    "memory": "64Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "add": [
+                      "NET_BIND_SERVICE"
+                    ],
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsUser": 1001
+                },
+                "startupProbe": {
+                  "failureThreshold": 30,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": "http",
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 1,
+                  "periodSeconds": 2,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/etc/app",
+                    "name": "config",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/etc/tls/tls.crt",
+                    "name": "tls",
+                    "readOnly": true,
+                    "subPath": "tls.crt"
+                  },
+                  {
+                    "mountPath": "/www",
+                    "name": "www"
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/log/node",
+                    "name": "logs",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ],
+                "workingDir": "/"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "while true; do sleep 5; done"
+                ],
+                "env": [
+                  {
+                    "name": "QUEUE",
+                    "value": "jobs"
+                  },
+                  {
+                    "name": "API_URL",
+                    "value": "http://localhost:8080"
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "worker",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "test -d /tmp"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "memory": "64Mi"
+                  },
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "32Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ]
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "initContainers": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "echo migrating; sleep 3"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "migrate",
+                "resources": {
+                  "limits": {
+                    "memory": "256Mi"
+                  },
+                  "requests": {
+                    "cpu": "200m",
+                    "memory": "128Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 100000"
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "proxy",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "true"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "64Mi"
+                  }
+                },
+                "restartPolicy": "Always",
+                "securityContext": {
+                  "capabilities": {
+                    "add": [
+                      "NET_ADMIN"
+                    ]
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "nodeSelector": {
+              "kubernetes.io/os": "linux"
+            },
+            "priorityClassName": "cv1-high",
+            "restartPolicy": "Always",
+            "schedulerName": "default-scheduler",
+            "securityContext": {
+              "fsGroup": 2000,
+              "runAsGroup": 3000,
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              },
+              "supplementalGroups": [
+                4000
+              ]
+            },
+            "serviceAccount": "default",
+            "serviceAccountName": "default",
+            "terminationGracePeriodSeconds": 45,
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "dedicated",
+                "operator": "Equal",
+                "value": "shop"
+              },
+              {
+                "effect": "NoExecute",
+                "key": "spot",
+                "operator": "Exists",
+                "tolerationSeconds": 300
+              }
+            ],
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "showcase"
+                  }
+                },
+                "maxSkew": 1,
+                "topologyKey": "kubernetes.io/hostname",
+                "whenUnsatisfiable": "ScheduleAnyway"
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "defaultMode": 420,
+                  "name": "app-config"
+                },
+                "name": "config"
+              },
+              {
+                "name": "tls",
+                "secret": {
+                  "defaultMode": 420,
+                  "secretName": "api-tls"
+                }
+              },
+              {
+                "emptyDir": {},
+                "name": "www"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "64Mi"
+                },
+                "name": "scratch"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/log",
+                  "type": "Directory"
+                },
+                "name": "logs"
+              }
+            ]
+          }
+        },
+        "updateStrategy": {
+          "rollingUpdate": {
+            "maxUnavailable": 1,
+            "partition": 0
+          },
+          "type": "RollingUpdate"
+        },
+        "volumeClaimTemplates": [
+          {
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {
+              "name": "data"
+            },
+            "spec": {
+              "accessModes": [
+                "ReadWriteOnce"
+              ],
+              "resources": {
+                "requests": {
+                  "storage": "1Gi"
+                }
+              },
+              "storageClassName": "standard",
+              "volumeMode": "Filesystem"
+            },
+            "status": {
+              "phase": "Pending"
+            }
+          }
+        ]
+      },
+      "status": {
+        "availableReplicas": 1,
+        "collisionCount": 0,
+        "currentReplicas": 1,
+        "currentRevision": "showcase-sts-6fcd758d75",
+        "observedGeneration": 1,
+        "readyReplicas": 1,
+        "replicas": 1,
+        "updateRevision": "showcase-sts-6fcd758d75",
+        "updatedReplicas": 1
+      }
+    },
+    "DaemonSet": {
+      "apiVersion": "apps/v1",
+      "kind": "DaemonSet",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "labels": {
+          "app": "showcase",
+          "workload": "daemonset"
+        },
+        "name": "showcase-ds",
+        "namespace": "cv1",
+        "resourceVersion": "1991",
+        "uid": "e9dd563e-3e69-4332-86c2-77faeabb9700",
+        "annotations": {
+          "deprecated.daemonset.template.generation": "1"
+        }
+      },
+      "spec": {
+        "revisionHistoryLimit": 10,
+        "selector": {
+          "matchLabels": {
+            "workload": "daemonset"
+          }
+        },
+        "template": {
+          "metadata": {
+            "annotations": {
+              "cv1/api-token": "sentinel-annotation-0004",
+              "cv1/owner": "shop"
+            },
+            "labels": {
+              "app": "showcase",
+              "workload": "daemonset"
+            }
+          },
+          "spec": {
+            "affinity": {
+              "nodeAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "preference": {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/hostname",
+                          "operator": "Exists"
+                        }
+                      ]
+                    },
+                    "weight": 80
+                  }
+                ],
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                  "nodeSelectorTerms": [
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/arch",
+                          "operator": "In",
+                          "values": [
+                            "arm64",
+                            "amd64"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "podAffinityTerm": {
+                      "labelSelector": {
+                        "matchLabels": {
+                          "app": "showcase"
+                        }
+                      },
+                      "topologyKey": "kubernetes.io/hostname"
+                    },
+                    "weight": 50
+                  }
+                ]
+              }
+            },
+            "containers": [
+              {
+                "args": [
+                  "echo ok > /www/healthz; exec httpd -f -p 8080 -h /www"
+                ],
+                "command": [
+                  "sh",
+                  "-c"
+                ],
+                "env": [
+                  {
+                    "name": "DB_USER",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "username",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": "postgres://$(DB_USER)@db:5432/shop"
+                  },
+                  {
+                    "name": "LOG_LEVEL",
+                    "value": "debug"
+                  },
+                  {
+                    "name": "LATER",
+                    "value": "$(DEFINED_AFTER)"
+                  },
+                  {
+                    "name": "DEFINED_AFTER",
+                    "value": "later"
+                  },
+                  {
+                    "name": "ESCAPED",
+                    "value": "$$(NOT_A_REFERENCE)"
+                  },
+                  {
+                    "name": "POD_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "status.podIP"
+                      }
+                    }
+                  },
+                  {
+                    "name": "POD_NAME",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "metadata.name"
+                      }
+                    }
+                  },
+                  {
+                    "name": "GOMAXPROCS",
+                    "valueFrom": {
+                      "resourceFieldRef": {
+                        "divisor": "1",
+                        "resource": "limits.cpu"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FEATURES",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "features",
+                        "name": "flags",
+                        "optional": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "SETTINGS",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "config.yaml",
+                        "name": "app-settings"
+                      }
+                    }
+                  }
+                ],
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "app-config"
+                    }
+                  },
+                  {
+                    "configMapRef": {
+                      "name": "flags"
+                    },
+                    "prefix": "FLAG_"
+                  },
+                  {
+                    "secretRef": {
+                      "name": "absent-secret",
+                      "optional": true
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "lifecycle": {
+                  "postStart": {
+                    "exec": {
+                      "command": [
+                        "sh",
+                        "-c",
+                        "echo started > /www/started"
+                      ]
+                    }
+                  },
+                  "preStop": {
+                    "sleep": {
+                      "seconds": 5
+                    }
+                  }
+                },
+                "livenessProbe": {
+                  "failureThreshold": 3,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8080,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 10,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 2
+                },
+                "name": "api",
+                "ports": [
+                  {
+                    "containerPort": 8080,
+                    "name": "http",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 9090,
+                    "name": "metrics",
+                    "protocol": "TCP"
+                  }
+                ],
+                "readinessProbe": {
+                  "failureThreshold": 2,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "tcpSocket": {
+                    "port": 8080
+                  },
+                  "timeoutSeconds": 1
+                },
+                "resizePolicy": [
+                  {
+                    "resourceName": "cpu",
+                    "restartPolicy": "NotRequired"
+                  },
+                  {
+                    "resourceName": "memory",
+                    "restartPolicy": "RestartContainer"
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "100m",
+                    "ephemeral-storage": "100Mi",
+                    "memory": "64Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "add": [
+                      "NET_BIND_SERVICE"
+                    ],
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsUser": 1001
+                },
+                "startupProbe": {
+                  "failureThreshold": 30,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": "http",
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 1,
+                  "periodSeconds": 2,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/etc/app",
+                    "name": "config",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/etc/tls/tls.crt",
+                    "name": "tls",
+                    "readOnly": true,
+                    "subPath": "tls.crt"
+                  },
+                  {
+                    "mountPath": "/www",
+                    "name": "www"
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/log/node",
+                    "name": "logs",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ],
+                "workingDir": "/"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "while true; do sleep 5; done"
+                ],
+                "env": [
+                  {
+                    "name": "QUEUE",
+                    "value": "jobs"
+                  },
+                  {
+                    "name": "API_URL",
+                    "value": "http://localhost:8080"
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "worker",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "test -d /tmp"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "memory": "64Mi"
+                  },
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "32Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ]
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "initContainers": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "echo migrating; sleep 3"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "migrate",
+                "resources": {
+                  "limits": {
+                    "memory": "256Mi"
+                  },
+                  "requests": {
+                    "cpu": "200m",
+                    "memory": "128Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 100000"
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "proxy",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "true"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "64Mi"
+                  }
+                },
+                "restartPolicy": "Always",
+                "securityContext": {
+                  "capabilities": {
+                    "add": [
+                      "NET_ADMIN"
+                    ]
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "nodeSelector": {
+              "kubernetes.io/os": "linux"
+            },
+            "priorityClassName": "cv1-high",
+            "restartPolicy": "Always",
+            "schedulerName": "default-scheduler",
+            "securityContext": {
+              "fsGroup": 2000,
+              "runAsGroup": 3000,
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              },
+              "supplementalGroups": [
+                4000
+              ]
+            },
+            "serviceAccount": "default",
+            "serviceAccountName": "default",
+            "terminationGracePeriodSeconds": 45,
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "dedicated",
+                "operator": "Equal",
+                "value": "shop"
+              },
+              {
+                "effect": "NoExecute",
+                "key": "spot",
+                "operator": "Exists",
+                "tolerationSeconds": 300
+              }
+            ],
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "showcase"
+                  }
+                },
+                "maxSkew": 1,
+                "topologyKey": "kubernetes.io/hostname",
+                "whenUnsatisfiable": "ScheduleAnyway"
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "defaultMode": 420,
+                  "name": "app-config"
+                },
+                "name": "config"
+              },
+              {
+                "name": "tls",
+                "secret": {
+                  "defaultMode": 420,
+                  "secretName": "api-tls"
+                }
+              },
+              {
+                "emptyDir": {},
+                "name": "www"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "64Mi"
+                },
+                "name": "scratch"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/log",
+                  "type": "Directory"
+                },
+                "name": "logs"
+              },
+              {
+                "name": "data",
+                "persistentVolumeClaim": {
+                  "claimName": "data-showcase"
+                }
+              }
+            ]
+          }
+        },
+        "updateStrategy": {
+          "rollingUpdate": {
+            "maxSurge": 0,
+            "maxUnavailable": 1
+          },
+          "type": "RollingUpdate"
+        }
+      },
+      "status": {
+        "currentNumberScheduled": 1,
+        "desiredNumberScheduled": 1,
+        "numberAvailable": 1,
+        "numberMisscheduled": 0,
+        "numberReady": 1,
+        "observedGeneration": 1,
+        "updatedNumberScheduled": 1
+      }
+    },
+    "ReplicaSet": {
+      "apiVersion": "apps/v1",
+      "kind": "ReplicaSet",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "labels": {
+          "app": "showcase",
+          "workload": "replicaset"
+        },
+        "name": "showcase-rs",
+        "namespace": "cv1",
+        "resourceVersion": "1989",
+        "uid": "c1a6e43e-758a-4078-b341-7f185df5a86f"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "workload": "replicaset"
+          }
+        },
+        "template": {
+          "metadata": {
+            "annotations": {
+              "cv1/api-token": "sentinel-annotation-0004",
+              "cv1/owner": "shop"
+            },
+            "labels": {
+              "app": "showcase",
+              "workload": "replicaset"
+            }
+          },
+          "spec": {
+            "affinity": {
+              "nodeAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "preference": {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/hostname",
+                          "operator": "Exists"
+                        }
+                      ]
+                    },
+                    "weight": 80
+                  }
+                ],
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                  "nodeSelectorTerms": [
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/arch",
+                          "operator": "In",
+                          "values": [
+                            "arm64",
+                            "amd64"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "podAffinityTerm": {
+                      "labelSelector": {
+                        "matchLabels": {
+                          "app": "showcase"
+                        }
+                      },
+                      "topologyKey": "kubernetes.io/hostname"
+                    },
+                    "weight": 50
+                  }
+                ]
+              }
+            },
+            "containers": [
+              {
+                "args": [
+                  "echo ok > /www/healthz; exec httpd -f -p 8080 -h /www"
+                ],
+                "command": [
+                  "sh",
+                  "-c"
+                ],
+                "env": [
+                  {
+                    "name": "DB_USER",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "username",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": "postgres://$(DB_USER)@db:5432/shop"
+                  },
+                  {
+                    "name": "LOG_LEVEL",
+                    "value": "debug"
+                  },
+                  {
+                    "name": "LATER",
+                    "value": "$(DEFINED_AFTER)"
+                  },
+                  {
+                    "name": "DEFINED_AFTER",
+                    "value": "later"
+                  },
+                  {
+                    "name": "ESCAPED",
+                    "value": "$$(NOT_A_REFERENCE)"
+                  },
+                  {
+                    "name": "POD_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "status.podIP"
+                      }
+                    }
+                  },
+                  {
+                    "name": "POD_NAME",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "metadata.name"
+                      }
+                    }
+                  },
+                  {
+                    "name": "GOMAXPROCS",
+                    "valueFrom": {
+                      "resourceFieldRef": {
+                        "divisor": "1",
+                        "resource": "limits.cpu"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FEATURES",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "features",
+                        "name": "flags",
+                        "optional": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "SETTINGS",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "config.yaml",
+                        "name": "app-settings"
+                      }
+                    }
+                  }
+                ],
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "app-config"
+                    }
+                  },
+                  {
+                    "configMapRef": {
+                      "name": "flags"
+                    },
+                    "prefix": "FLAG_"
+                  },
+                  {
+                    "secretRef": {
+                      "name": "absent-secret",
+                      "optional": true
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "lifecycle": {
+                  "postStart": {
+                    "exec": {
+                      "command": [
+                        "sh",
+                        "-c",
+                        "echo started > /www/started"
+                      ]
+                    }
+                  },
+                  "preStop": {
+                    "sleep": {
+                      "seconds": 5
+                    }
+                  }
+                },
+                "livenessProbe": {
+                  "failureThreshold": 3,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8080,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 10,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 2
+                },
+                "name": "api",
+                "ports": [
+                  {
+                    "containerPort": 8080,
+                    "name": "http",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 9090,
+                    "name": "metrics",
+                    "protocol": "TCP"
+                  }
+                ],
+                "readinessProbe": {
+                  "failureThreshold": 2,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "tcpSocket": {
+                    "port": 8080
+                  },
+                  "timeoutSeconds": 1
+                },
+                "resizePolicy": [
+                  {
+                    "resourceName": "cpu",
+                    "restartPolicy": "NotRequired"
+                  },
+                  {
+                    "resourceName": "memory",
+                    "restartPolicy": "RestartContainer"
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "100m",
+                    "ephemeral-storage": "100Mi",
+                    "memory": "64Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "add": [
+                      "NET_BIND_SERVICE"
+                    ],
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsUser": 1001
+                },
+                "startupProbe": {
+                  "failureThreshold": 30,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": "http",
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 1,
+                  "periodSeconds": 2,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/etc/app",
+                    "name": "config",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/etc/tls/tls.crt",
+                    "name": "tls",
+                    "readOnly": true,
+                    "subPath": "tls.crt"
+                  },
+                  {
+                    "mountPath": "/www",
+                    "name": "www"
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/log/node",
+                    "name": "logs",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ],
+                "workingDir": "/"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "while true; do sleep 5; done"
+                ],
+                "env": [
+                  {
+                    "name": "QUEUE",
+                    "value": "jobs"
+                  },
+                  {
+                    "name": "API_URL",
+                    "value": "http://localhost:8080"
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "worker",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "test -d /tmp"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "memory": "64Mi"
+                  },
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "32Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ]
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "initContainers": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "echo migrating; sleep 3"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "migrate",
+                "resources": {
+                  "limits": {
+                    "memory": "256Mi"
+                  },
+                  "requests": {
+                    "cpu": "200m",
+                    "memory": "128Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 100000"
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "proxy",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "true"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "64Mi"
+                  }
+                },
+                "restartPolicy": "Always",
+                "securityContext": {
+                  "capabilities": {
+                    "add": [
+                      "NET_ADMIN"
+                    ]
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "nodeSelector": {
+              "kubernetes.io/os": "linux"
+            },
+            "priorityClassName": "cv1-high",
+            "restartPolicy": "Always",
+            "schedulerName": "default-scheduler",
+            "securityContext": {
+              "fsGroup": 2000,
+              "runAsGroup": 3000,
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              },
+              "supplementalGroups": [
+                4000
+              ]
+            },
+            "serviceAccount": "default",
+            "serviceAccountName": "default",
+            "terminationGracePeriodSeconds": 45,
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "dedicated",
+                "operator": "Equal",
+                "value": "shop"
+              },
+              {
+                "effect": "NoExecute",
+                "key": "spot",
+                "operator": "Exists",
+                "tolerationSeconds": 300
+              }
+            ],
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "showcase"
+                  }
+                },
+                "maxSkew": 1,
+                "topologyKey": "kubernetes.io/hostname",
+                "whenUnsatisfiable": "ScheduleAnyway"
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "defaultMode": 420,
+                  "name": "app-config"
+                },
+                "name": "config"
+              },
+              {
+                "name": "tls",
+                "secret": {
+                  "defaultMode": 420,
+                  "secretName": "api-tls"
+                }
+              },
+              {
+                "emptyDir": {},
+                "name": "www"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "64Mi"
+                },
+                "name": "scratch"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/log",
+                  "type": "Directory"
+                },
+                "name": "logs"
+              },
+              {
+                "name": "data",
+                "persistentVolumeClaim": {
+                  "claimName": "data-showcase"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "availableReplicas": 1,
+        "fullyLabeledReplicas": 1,
+        "observedGeneration": 1,
+        "readyReplicas": 1,
+        "replicas": 1,
+        "terminatingReplicas": 0
+      }
+    },
+    "Job": {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "labels": {
+          "app": "showcase",
+          "workload": "job"
+        },
+        "name": "showcase-job",
+        "namespace": "cv1",
+        "resourceVersion": "2169",
+        "uid": "e54b61ef-c6f7-4be6-88b8-222faa7bca4a"
+      },
+      "spec": {
+        "backoffLimit": 0,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "e54b61ef-c6f7-4be6-88b8-222faa7bca4a"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "showcase",
+              "batch.kubernetes.io/controller-uid": "e54b61ef-c6f7-4be6-88b8-222faa7bca4a",
+              "batch.kubernetes.io/job-name": "showcase-job",
+              "controller-uid": "e54b61ef-c6f7-4be6-88b8-222faa7bca4a",
+              "job-name": "showcase-job",
+              "workload": "job"
+            }
+          },
+          "spec": {
+            "affinity": {
+              "nodeAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "preference": {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/hostname",
+                          "operator": "Exists"
+                        }
+                      ]
+                    },
+                    "weight": 80
+                  }
+                ],
+                "requiredDuringSchedulingIgnoredDuringExecution": {
+                  "nodeSelectorTerms": [
+                    {
+                      "matchExpressions": [
+                        {
+                          "key": "kubernetes.io/arch",
+                          "operator": "In",
+                          "values": [
+                            "arm64",
+                            "amd64"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              "podAntiAffinity": {
+                "preferredDuringSchedulingIgnoredDuringExecution": [
+                  {
+                    "podAffinityTerm": {
+                      "labelSelector": {
+                        "matchLabels": {
+                          "app": "showcase"
+                        }
+                      },
+                      "topologyKey": "kubernetes.io/hostname"
+                    },
+                    "weight": 50
+                  }
+                ]
+              }
+            },
+            "containers": [
+              {
+                "args": [
+                  "echo ok"
+                ],
+                "command": [
+                  "sh",
+                  "-c"
+                ],
+                "env": [
+                  {
+                    "name": "DB_USER",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "username",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DB_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": "postgres://$(DB_USER)@db:5432/shop"
+                  },
+                  {
+                    "name": "LOG_LEVEL",
+                    "value": "debug"
+                  },
+                  {
+                    "name": "LATER",
+                    "value": "$(DEFINED_AFTER)"
+                  },
+                  {
+                    "name": "DEFINED_AFTER",
+                    "value": "later"
+                  },
+                  {
+                    "name": "ESCAPED",
+                    "value": "$$(NOT_A_REFERENCE)"
+                  },
+                  {
+                    "name": "POD_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "status.podIP"
+                      }
+                    }
+                  },
+                  {
+                    "name": "POD_NAME",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "apiVersion": "v1",
+                        "fieldPath": "metadata.name"
+                      }
+                    }
+                  },
+                  {
+                    "name": "GOMAXPROCS",
+                    "valueFrom": {
+                      "resourceFieldRef": {
+                        "divisor": "1",
+                        "resource": "limits.cpu"
+                      }
+                    }
+                  },
+                  {
+                    "name": "FEATURES",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "features",
+                        "name": "flags",
+                        "optional": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "SETTINGS",
+                    "valueFrom": {
+                      "configMapKeyRef": {
+                        "key": "config.yaml",
+                        "name": "app-settings"
+                      }
+                    }
+                  }
+                ],
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "app-config"
+                    }
+                  },
+                  {
+                    "configMapRef": {
+                      "name": "flags"
+                    },
+                    "prefix": "FLAG_"
+                  },
+                  {
+                    "secretRef": {
+                      "name": "absent-secret",
+                      "optional": true
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "lifecycle": {
+                  "postStart": {
+                    "exec": {
+                      "command": [
+                        "sh",
+                        "-c",
+                        "echo started > /www/started"
+                      ]
+                    }
+                  },
+                  "preStop": {
+                    "sleep": {
+                      "seconds": 5
+                    }
+                  }
+                },
+                "livenessProbe": {
+                  "failureThreshold": 3,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": 8080,
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 5,
+                  "periodSeconds": 10,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 2
+                },
+                "name": "api",
+                "ports": [
+                  {
+                    "containerPort": 8080,
+                    "name": "http",
+                    "protocol": "TCP"
+                  },
+                  {
+                    "containerPort": 9090,
+                    "name": "metrics",
+                    "protocol": "TCP"
+                  }
+                ],
+                "readinessProbe": {
+                  "failureThreshold": 2,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "tcpSocket": {
+                    "port": 8080
+                  },
+                  "timeoutSeconds": 1
+                },
+                "resizePolicy": [
+                  {
+                    "resourceName": "cpu",
+                    "restartPolicy": "NotRequired"
+                  },
+                  {
+                    "resourceName": "memory",
+                    "restartPolicy": "RestartContainer"
+                  }
+                ],
+                "resources": {
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "128Mi"
+                  },
+                  "requests": {
+                    "cpu": "100m",
+                    "ephemeral-storage": "100Mi",
+                    "memory": "64Mi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "capabilities": {
+                    "add": [
+                      "NET_BIND_SERVICE"
+                    ],
+                    "drop": [
+                      "ALL"
+                    ]
+                  },
+                  "readOnlyRootFilesystem": true,
+                  "runAsUser": 1001
+                },
+                "startupProbe": {
+                  "failureThreshold": 30,
+                  "httpGet": {
+                    "path": "/healthz",
+                    "port": "http",
+                    "scheme": "HTTP"
+                  },
+                  "initialDelaySeconds": 1,
+                  "periodSeconds": 2,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/etc/app",
+                    "name": "config",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/etc/tls/tls.crt",
+                    "name": "tls",
+                    "readOnly": true,
+                    "subPath": "tls.crt"
+                  },
+                  {
+                    "mountPath": "/www",
+                    "name": "www"
+                  },
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/log/node",
+                    "name": "logs",
+                    "readOnly": true
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ],
+                "workingDir": "/"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "echo work"
+                ],
+                "env": [
+                  {
+                    "name": "QUEUE",
+                    "value": "jobs"
+                  },
+                  {
+                    "name": "API_URL",
+                    "value": "http://localhost:8080"
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "worker",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "test -d /tmp"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "memory": "64Mi"
+                  },
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "32Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "volumeMounts": [
+                  {
+                    "mountPath": "/tmp",
+                    "name": "scratch"
+                  },
+                  {
+                    "mountPath": "/var/lib/data",
+                    "name": "data"
+                  }
+                ]
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "initContainers": [
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "echo migrating; sleep 3"
+                ],
+                "env": [
+                  {
+                    "name": "DATABASE_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "key": "password",
+                        "name": "app-db"
+                      }
+                    }
+                  }
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "migrate",
+                "resources": {
+                  "limits": {
+                    "memory": "256Mi"
+                  },
+                  "requests": {
+                    "cpu": "200m",
+                    "memory": "128Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              },
+              {
+                "command": [
+                  "sh",
+                  "-c",
+                  "sleep 100000"
+                ],
+                "image": "busybox:1.37.0",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "proxy",
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "true"
+                    ]
+                  },
+                  "failureThreshold": 3,
+                  "periodSeconds": 5,
+                  "successThreshold": 1,
+                  "timeoutSeconds": 1
+                },
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "64Mi"
+                  }
+                },
+                "restartPolicy": "Always",
+                "securityContext": {
+                  "capabilities": {
+                    "add": [
+                      "NET_ADMIN"
+                    ]
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "nodeSelector": {
+              "kubernetes.io/os": "linux"
+            },
+            "priorityClassName": "cv1-high",
+            "restartPolicy": "OnFailure",
+            "schedulerName": "default-scheduler",
+            "securityContext": {
+              "fsGroup": 2000,
+              "runAsGroup": 3000,
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              },
+              "supplementalGroups": [
+                4000
+              ]
+            },
+            "serviceAccount": "default",
+            "serviceAccountName": "default",
+            "terminationGracePeriodSeconds": 45,
+            "tolerations": [
+              {
+                "effect": "NoSchedule",
+                "key": "dedicated",
+                "operator": "Equal",
+                "value": "shop"
+              },
+              {
+                "effect": "NoExecute",
+                "key": "spot",
+                "operator": "Exists",
+                "tolerationSeconds": 300
+              }
+            ],
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "showcase"
+                  }
+                },
+                "maxSkew": 1,
+                "topologyKey": "kubernetes.io/hostname",
+                "whenUnsatisfiable": "ScheduleAnyway"
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "defaultMode": 420,
+                  "name": "app-config"
+                },
+                "name": "config"
+              },
+              {
+                "name": "tls",
+                "secret": {
+                  "defaultMode": 420,
+                  "secretName": "api-tls"
+                }
+              },
+              {
+                "emptyDir": {},
+                "name": "www"
+              },
+              {
+                "emptyDir": {
+                  "medium": "Memory",
+                  "sizeLimit": "64Mi"
+                },
+                "name": "scratch"
+              },
+              {
+                "hostPath": {
+                  "path": "/var/log",
+                  "type": "Directory"
+                },
+                "name": "logs"
+              },
+              {
+                "name": "data",
+                "persistentVolumeClaim": {
+                  "claimName": "data-showcase"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "status": {
+        "completionTime": "2026-12-09T02:53:17Z",
+        "conditions": [
+          {
+            "lastProbeTime": "2026-12-09T02:53:17Z",
+            "lastTransitionTime": "2026-12-09T02:53:17Z",
+            "message": "Reached expected number of succeeded pods",
+            "reason": "CompletionsReached",
+            "status": "True",
+            "type": "SuccessCriteriaMet"
+          },
+          {
+            "lastProbeTime": "2026-12-09T02:53:17Z",
+            "lastTransitionTime": "2026-12-09T02:53:17Z",
+            "message": "Reached expected number of succeeded pods",
+            "reason": "CompletionsReached",
+            "status": "True",
+            "type": "Complete"
+          }
+        ],
+        "ready": 0,
+        "startTime": "2026-12-09T02:52:15Z",
+        "succeeded": 1,
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    "CronJob": {
+      "apiVersion": "batch/v1",
+      "kind": "CronJob",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "generation": 1,
+        "labels": {
+          "app": "showcase",
+          "workload": "cronjob"
+        },
+        "name": "showcase-cron",
+        "namespace": "cv1",
+        "resourceVersion": "1768",
+        "uid": "af9a5d3a-34c5-4335-8cf5-658d9f4707b9"
+      },
+      "spec": {
+        "concurrencyPolicy": "Allow",
+        "failedJobsHistoryLimit": 1,
+        "jobTemplate": {
+          "metadata": {},
+          "spec": {
+            "template": {
+              "metadata": {
+                "labels": {
+                  "app": "showcase",
+                  "workload": "cronjob"
+                }
+              },
+              "spec": {
+                "affinity": {
+                  "nodeAffinity": {
+                    "preferredDuringSchedulingIgnoredDuringExecution": [
+                      {
+                        "preference": {
+                          "matchExpressions": [
+                            {
+                              "key": "kubernetes.io/hostname",
+                              "operator": "Exists"
+                            }
+                          ]
+                        },
+                        "weight": 80
+                      }
+                    ],
+                    "requiredDuringSchedulingIgnoredDuringExecution": {
+                      "nodeSelectorTerms": [
+                        {
+                          "matchExpressions": [
+                            {
+                              "key": "kubernetes.io/arch",
+                              "operator": "In",
+                              "values": [
+                                "arm64",
+                                "amd64"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "podAntiAffinity": {
+                    "preferredDuringSchedulingIgnoredDuringExecution": [
+                      {
+                        "podAffinityTerm": {
+                          "labelSelector": {
+                            "matchLabels": {
+                              "app": "showcase"
+                            }
+                          },
+                          "topologyKey": "kubernetes.io/hostname"
+                        },
+                        "weight": 50
+                      }
+                    ]
+                  }
+                },
+                "containers": [
+                  {
+                    "args": [
+                      "echo ok"
+                    ],
+                    "command": [
+                      "sh",
+                      "-c"
+                    ],
+                    "env": [
+                      {
+                        "name": "DB_USER",
+                        "valueFrom": {
+                          "secretKeyRef": {
+                            "key": "username",
+                            "name": "app-db"
+                          }
+                        }
+                      },
+                      {
+                        "name": "DB_PASSWORD",
+                        "valueFrom": {
+                          "secretKeyRef": {
+                            "key": "password",
+                            "name": "app-db"
+                          }
+                        }
+                      },
+                      {
+                        "name": "DATABASE_URL",
+                        "value": "postgres://$(DB_USER)@db:5432/shop"
+                      },
+                      {
+                        "name": "LOG_LEVEL",
+                        "value": "debug"
+                      },
+                      {
+                        "name": "LATER",
+                        "value": "$(DEFINED_AFTER)"
+                      },
+                      {
+                        "name": "DEFINED_AFTER",
+                        "value": "later"
+                      },
+                      {
+                        "name": "ESCAPED",
+                        "value": "$$(NOT_A_REFERENCE)"
+                      },
+                      {
+                        "name": "POD_IP",
+                        "valueFrom": {
+                          "fieldRef": {
+                            "apiVersion": "v1",
+                            "fieldPath": "status.podIP"
+                          }
+                        }
+                      },
+                      {
+                        "name": "POD_NAME",
+                        "valueFrom": {
+                          "fieldRef": {
+                            "apiVersion": "v1",
+                            "fieldPath": "metadata.name"
+                          }
+                        }
+                      },
+                      {
+                        "name": "GOMAXPROCS",
+                        "valueFrom": {
+                          "resourceFieldRef": {
+                            "divisor": "1",
+                            "resource": "limits.cpu"
+                          }
+                        }
+                      },
+                      {
+                        "name": "FEATURES",
+                        "valueFrom": {
+                          "configMapKeyRef": {
+                            "key": "features",
+                            "name": "flags",
+                            "optional": true
+                          }
+                        }
+                      },
+                      {
+                        "name": "SETTINGS",
+                        "valueFrom": {
+                          "configMapKeyRef": {
+                            "key": "config.yaml",
+                            "name": "app-settings"
+                          }
+                        }
+                      }
+                    ],
+                    "envFrom": [
+                      {
+                        "configMapRef": {
+                          "name": "app-config"
+                        }
+                      },
+                      {
+                        "configMapRef": {
+                          "name": "flags"
+                        },
+                        "prefix": "FLAG_"
+                      },
+                      {
+                        "secretRef": {
+                          "name": "absent-secret",
+                          "optional": true
+                        }
+                      }
+                    ],
+                    "image": "busybox:1.37.0",
+                    "imagePullPolicy": "IfNotPresent",
+                    "lifecycle": {
+                      "postStart": {
+                        "exec": {
+                          "command": [
+                            "sh",
+                            "-c",
+                            "echo started > /www/started"
+                          ]
+                        }
+                      },
+                      "preStop": {
+                        "sleep": {
+                          "seconds": 5
+                        }
+                      }
+                    },
+                    "livenessProbe": {
+                      "failureThreshold": 3,
+                      "httpGet": {
+                        "path": "/healthz",
+                        "port": 8080,
+                        "scheme": "HTTP"
+                      },
+                      "initialDelaySeconds": 5,
+                      "periodSeconds": 10,
+                      "successThreshold": 1,
+                      "timeoutSeconds": 2
+                    },
+                    "name": "api",
+                    "ports": [
+                      {
+                        "containerPort": 8080,
+                        "name": "http",
+                        "protocol": "TCP"
+                      },
+                      {
+                        "containerPort": 9090,
+                        "name": "metrics",
+                        "protocol": "TCP"
+                      }
+                    ],
+                    "readinessProbe": {
+                      "failureThreshold": 2,
+                      "periodSeconds": 5,
+                      "successThreshold": 1,
+                      "tcpSocket": {
+                        "port": 8080
+                      },
+                      "timeoutSeconds": 1
+                    },
+                    "resizePolicy": [
+                      {
+                        "resourceName": "cpu",
+                        "restartPolicy": "NotRequired"
+                      },
+                      {
+                        "resourceName": "memory",
+                        "restartPolicy": "RestartContainer"
+                      }
+                    ],
+                    "resources": {
+                      "limits": {
+                        "cpu": "500m",
+                        "memory": "128Mi"
+                      },
+                      "requests": {
+                        "cpu": "100m",
+                        "ephemeral-storage": "100Mi",
+                        "memory": "64Mi"
+                      }
+                    },
+                    "securityContext": {
+                      "allowPrivilegeEscalation": false,
+                      "capabilities": {
+                        "add": [
+                          "NET_BIND_SERVICE"
+                        ],
+                        "drop": [
+                          "ALL"
+                        ]
+                      },
+                      "readOnlyRootFilesystem": true,
+                      "runAsUser": 1001
+                    },
+                    "startupProbe": {
+                      "failureThreshold": 30,
+                      "httpGet": {
+                        "path": "/healthz",
+                        "port": "http",
+                        "scheme": "HTTP"
+                      },
+                      "initialDelaySeconds": 1,
+                      "periodSeconds": 2,
+                      "successThreshold": 1,
+                      "timeoutSeconds": 1
+                    },
+                    "terminationMessagePath": "/dev/termination-log",
+                    "terminationMessagePolicy": "File",
+                    "volumeMounts": [
+                      {
+                        "mountPath": "/etc/app",
+                        "name": "config",
+                        "readOnly": true
+                      },
+                      {
+                        "mountPath": "/etc/tls/tls.crt",
+                        "name": "tls",
+                        "readOnly": true,
+                        "subPath": "tls.crt"
+                      },
+                      {
+                        "mountPath": "/www",
+                        "name": "www"
+                      },
+                      {
+                        "mountPath": "/tmp",
+                        "name": "scratch"
+                      },
+                      {
+                        "mountPath": "/var/log/node",
+                        "name": "logs",
+                        "readOnly": true
+                      },
+                      {
+                        "mountPath": "/var/lib/data",
+                        "name": "data"
+                      }
+                    ],
+                    "workingDir": "/"
+                  },
+                  {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "echo work"
+                    ],
+                    "env": [
+                      {
+                        "name": "QUEUE",
+                        "value": "jobs"
+                      },
+                      {
+                        "name": "API_URL",
+                        "value": "http://localhost:8080"
+                      }
+                    ],
+                    "image": "busybox:1.37.0",
+                    "imagePullPolicy": "IfNotPresent",
+                    "name": "worker",
+                    "readinessProbe": {
+                      "exec": {
+                        "command": [
+                          "sh",
+                          "-c",
+                          "test -d /tmp"
+                        ]
+                      },
+                      "failureThreshold": 3,
+                      "periodSeconds": 5,
+                      "successThreshold": 1,
+                      "timeoutSeconds": 1
+                    },
+                    "resources": {
+                      "limits": {
+                        "memory": "64Mi"
+                      },
+                      "requests": {
+                        "cpu": "50m",
+                        "memory": "32Mi"
+                      }
+                    },
+                    "terminationMessagePath": "/dev/termination-log",
+                    "terminationMessagePolicy": "File",
+                    "volumeMounts": [
+                      {
+                        "mountPath": "/tmp",
+                        "name": "scratch"
+                      },
+                      {
+                        "mountPath": "/var/lib/data",
+                        "name": "data"
+                      }
+                    ]
+                  }
+                ],
+                "dnsPolicy": "ClusterFirst",
+                "initContainers": [
+                  {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "echo migrating; sleep 3"
+                    ],
+                    "env": [
+                      {
+                        "name": "DATABASE_URL",
+                        "valueFrom": {
+                          "secretKeyRef": {
+                            "key": "password",
+                            "name": "app-db"
+                          }
+                        }
+                      }
+                    ],
+                    "image": "busybox:1.37.0",
+                    "imagePullPolicy": "IfNotPresent",
+                    "name": "migrate",
+                    "resources": {
+                      "limits": {
+                        "memory": "256Mi"
+                      },
+                      "requests": {
+                        "cpu": "200m",
+                        "memory": "128Mi"
+                      }
+                    },
+                    "terminationMessagePath": "/dev/termination-log",
+                    "terminationMessagePolicy": "File"
+                  },
+                  {
+                    "command": [
+                      "sh",
+                      "-c",
+                      "sleep 100000"
+                    ],
+                    "image": "busybox:1.37.0",
+                    "imagePullPolicy": "IfNotPresent",
+                    "name": "proxy",
+                    "readinessProbe": {
+                      "exec": {
+                        "command": [
+                          "true"
+                        ]
+                      },
+                      "failureThreshold": 3,
+                      "periodSeconds": 5,
+                      "successThreshold": 1,
+                      "timeoutSeconds": 1
+                    },
+                    "resources": {
+                      "limits": {
+                        "cpu": "100m",
+                        "memory": "64Mi"
+                      }
+                    },
+                    "restartPolicy": "Always",
+                    "securityContext": {
+                      "capabilities": {
+                        "add": [
+                          "NET_ADMIN"
+                        ]
+                      }
+                    },
+                    "terminationMessagePath": "/dev/termination-log",
+                    "terminationMessagePolicy": "File"
+                  }
+                ],
+                "nodeSelector": {
+                  "kubernetes.io/os": "linux"
+                },
+                "priorityClassName": "cv1-high",
+                "restartPolicy": "OnFailure",
+                "schedulerName": "default-scheduler",
+                "securityContext": {
+                  "fsGroup": 2000,
+                  "runAsGroup": 3000,
+                  "runAsNonRoot": true,
+                  "runAsUser": 1000,
+                  "seccompProfile": {
+                    "type": "RuntimeDefault"
+                  },
+                  "supplementalGroups": [
+                    4000
+                  ]
+                },
+                "serviceAccount": "default",
+                "serviceAccountName": "default",
+                "terminationGracePeriodSeconds": 45,
+                "tolerations": [
+                  {
+                    "effect": "NoSchedule",
+                    "key": "dedicated",
+                    "operator": "Equal",
+                    "value": "shop"
+                  },
+                  {
+                    "effect": "NoExecute",
+                    "key": "spot",
+                    "operator": "Exists",
+                    "tolerationSeconds": 300
+                  }
+                ],
+                "topologySpreadConstraints": [
+                  {
+                    "labelSelector": {
+                      "matchLabels": {
+                        "app": "showcase"
+                      }
+                    },
+                    "maxSkew": 1,
+                    "topologyKey": "kubernetes.io/hostname",
+                    "whenUnsatisfiable": "ScheduleAnyway"
+                  }
+                ],
+                "volumes": [
+                  {
+                    "configMap": {
+                      "defaultMode": 420,
+                      "name": "app-config"
+                    },
+                    "name": "config"
+                  },
+                  {
+                    "name": "tls",
+                    "secret": {
+                      "defaultMode": 420,
+                      "secretName": "api-tls"
+                    }
+                  },
+                  {
+                    "emptyDir": {},
+                    "name": "www"
+                  },
+                  {
+                    "emptyDir": {
+                      "medium": "Memory",
+                      "sizeLimit": "64Mi"
+                    },
+                    "name": "scratch"
+                  },
+                  {
+                    "hostPath": {
+                      "path": "/var/log",
+                      "type": "Directory"
+                    },
+                    "name": "logs"
+                  },
+                  {
+                    "name": "data",
+                    "persistentVolumeClaim": {
+                      "claimName": "data-showcase"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "schedule": "0 3 * * *",
+        "successfulJobsHistoryLimit": 3,
+        "suspend": true
+      },
+      "status": {}
+    }
+  },
+  "configMaps": {
+    "app-config": {
+      "apiVersion": "v1",
+      "data": {
+        "DATABASE_URL": "overridden-by-env",
+        "LOG_LEVEL": "info",
+        "REGION": "eu-west-1"
+      },
+      "kind": "ConfigMap",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:14Z",
+        "name": "app-config",
+        "namespace": "cv1",
+        "resourceVersion": "1707",
+        "uid": "b15b42be-df77-457b-aa96-5ca9b0e79eea"
+      }
+    },
+    "app-settings": {
+      "apiVersion": "v1",
+      "data": {
+        "config.yaml": "server:\n  port: 8080\ncache:\n  ttl: 30s\n  size: 128\nlog:\n  format: json\n"
+      },
+      "kind": "ConfigMap",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "name": "app-settings",
+        "namespace": "cv1",
+        "resourceVersion": "1709",
+        "uid": "37d71f84-7cf9-4ee4-8c39-23d22a677056"
+      }
+    },
+    "flags": {
+      "apiVersion": "v1",
+      "data": {
+        "new-ui": "true"
+      },
+      "kind": "ConfigMap",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:14Z",
+        "name": "flags",
+        "namespace": "cv1",
+        "resourceVersion": "1708",
+        "uid": "982474d7-c3eb-4178-98bd-f869c79de9a8"
+      }
+    },
+    "kube-root-ca.crt": {
+      "apiVersion": "v1",
+      "data": {
+        "ca.crt": "-----BEGIN CERTIFICATE-----\nMIIDBTCCAe2gAwIBAgIIYoku2ui/tlIwDQYJKoZIhvcNAQELBQAwFTETMBEGA1UE\nAxMKa3ViZXJuZXRlczAeFw0yNjEyMDkwMjQyMzlaFw0zNjEyMDYwMjQ3MzlaMBUx\nEzARBgNVBAMTCmt1YmVybmV0ZXMwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK\nAoIBAQC4sHB4UTGNKEhgNJwcuR2roGH6rkpAF9YSn4V/T8o+6rwypg482vfWVNZo\nI152mObqrhmLEnqLiUW+lWja1ZQYrGcxyA3+17imyn62IK4om5BW/vUDk8BLxCFY\nXmnQ0AUbNoWQItk1Gcf8EUq/p14e1DHYUPE17A2gvFpkkKgaHfeygAe6cyffxQIV\nnbwhVlkWO9uSY93l6bFcxznPeBfosErnJQxh9tDqcztr0fywKYLfzBK/w5xVMXnb\nQGzWqpxBTwGc7BEIh8H78HUnbxvRingZWGrbk9F0b09H9Wvol+XXHlgciKrtFLlf\nm11MvLFDB42Et14O5dJlYBd6ECV7AgMBAAGjWTBXMA4GA1UdDwEB/wQEAwICpDAP\nBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBS+e5/RasYThciAUdI5SNTWUCV1RzAV\nBgNVHREEDjAMggprdWJlcm5ldGVzMA0GCSqGSIb3DQEBCwUAA4IBAQCI+t7zS5x5\nCCmVK84CS3xJNKgD5cxfNZKcg9jqmFQBsRnC1xu0CdaFkyPVrW0Q6pDEnCbjiNUS\nK6pVyAbulPu5qd6XLAqMAKXT1X6Mgnt/mAb0wdZ3nZUYQZ+i8Y1yDQqY8sgbz1AP\ngUrTfm/VveUiEmruE8X+F0vENCdic+GlSxRNQd/6/1qeLVq4cE6z787GSgqUeHXR\nrj3TZvsiR3z/Ge4v0BMt82X99NXQw8kIg2n5y8I3c0rz7SPngDF8CPzpDUYMdNgp\nh2K3rm6BuDn/tvTs2kbZmN+VZuPevWLE+0OBKikEFVs/ho+BxQ2z8WBT3uwlL29K\nSPyC2aBKe5go\n-----END CERTIFICATE-----\n"
+      },
+      "kind": "ConfigMap",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:14Z",
+        "name": "kube-root-ca.crt",
+        "namespace": "cv1",
+        "resourceVersion": "1705",
+        "uid": "d09b50b5-7069-47bb-9cc3-6255ee2e0753",
+        "annotations": {
+          "kubernetes.io/description": "Contains a CA bundle that can be used to verify the kube-apiserver when using internal endpoints such as the internal service IP or kubernetes.default.svc. No other usage is guaranteed across distributions of Kubernetes clusters."
+        }
+      }
+    }
+  },
+  "secrets": {
+    "api-tls": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "name": "api-tls",
+        "namespace": "cv1",
+        "resourceVersion": "1711",
+        "uid": "4cd41458-4334-4f30-8741-33fd09950d48"
+      },
+      "type": "Opaque",
+      "data": {
+        "tls.crt": {
+          "size": 25
+        },
+        "tls.key": {
+          "size": 25
+        }
+      }
+    },
+    "app-db": {
+      "apiVersion": "v1",
+      "kind": "Secret",
+      "metadata": {
+        "creationTimestamp": "2026-12-09T02:52:15Z",
+        "name": "app-db",
+        "namespace": "cv1",
+        "resourceVersion": "1710",
+        "uid": "2b410809-72ec-410c-b3bf-f4b0f6543f2c"
+      },
+      "type": "Opaque",
+      "data": {
+        "password": {
+          "size": 22
+        },
+        "username": {
+          "size": 18
+        }
+      }
+    }
+  }
+}
