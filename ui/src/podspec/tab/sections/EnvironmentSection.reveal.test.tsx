@@ -22,6 +22,7 @@ afterEach(cleanup);
 
 const SENTINEL = 'sentinel-secret-7e1b';
 const FORBIDDEN = Object.assign(new Error('forbidden'), { type: 'omniview:resource/forbidden', title: 'Forbidden', status: 403, code: 'FORBIDDEN', detail: 'no access' });
+const UNAUTHORIZED = Object.assign(new Error('unauthorized'), { type: 'omniview:resource/unauthorized', title: 'Unauthorized', status: 401, code: 'UNAUTHORIZED', detail: 'credentials expired' });
 
 const POD = toPodDetail(labPod('showcase'));
 const api = containerNamed(POD.spec, 'api');
@@ -190,6 +191,18 @@ describe('a Secret\'s key', () => {
     await reveal('DB_PASSWORD');
     expect(readSecret).toHaveBeenCalledTimes(2);
     expect(within(rowOf('DB_PASSWORD')).getByRole('textbox', { name: 'DB_PASSWORD' })).toHaveTextContent(SENTINEL);
+  });
+
+  it('is no refusal when the login has expired (the host\'s UNAUTHORIZED, a 401): the key says that it failed, no Secret is locked, and a press after signing in again reads it', async () => {
+    readSecret.mockRejectedValueOnce(UNAUTHORIZED);
+    draw(lab());
+    await reveal('DB_PASSWORD');
+    expect(within(rowOf('DB_PASSWORD')).getByRole('img', { name: 'Couldn’t reveal' })).toBeInTheDocument();
+    expect(within(rowOf('DB_PASSWORD')).getByRole('button', { name: 'Reveal DB_PASSWORD' })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(within(rowOf('DB_USER')).getByRole('button', { name: 'Reveal DB_USER' })).not.toHaveAttribute('aria-disabled', 'true');
+    await reveal('DB_USER');
+    expect(readSecret).toHaveBeenCalledTimes(2);
+    expect(within(rowOf('DB_USER')).getByRole('textbox', { name: 'DB_USER' })).toHaveTextContent(SENTINEL);
   });
 
   it('is the mask and the size and no Reveal where the page cannot name the Secret it read: nothing is offered that the action would refuse', () => {

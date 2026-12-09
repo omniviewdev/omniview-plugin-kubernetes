@@ -392,7 +392,7 @@ func TestSecretValueErrorsCarryNoValue(t *testing.T) {
 		code string
 	}{
 		{"denied", apierrors.NewForbidden(secrets, revealedSecret, errors.New(leak)), "FORBIDDEN"},
-		{"not signed in", apierrors.NewUnauthorized(leak), "FORBIDDEN"},
+		{"not signed in: the host reads UNAUTHORIZED as a login to renew, and FORBIDDEN as a refusal of this Secret", apierrors.NewUnauthorized(leak), "UNAUTHORIZED"},
 		{"the server failed", apierrors.NewInternalError(errors.New(leak)), "UNAVAILABLE"},
 		{"the server is away", apierrors.NewServiceUnavailable(leak), "UNAVAILABLE"},
 		{"a transport failure", errors.New(leak), "UNAVAILABLE"},
