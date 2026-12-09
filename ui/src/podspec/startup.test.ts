@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest';
+
+import { toPodDetail } from '../pod/data/object';
+
+import { startupClock, startupOf } from './startup';
+import { labPod } from './testing';
+
+// How a Pod started, as rows of one timeline on an axis that begins when the Pod was made: a bar for what each init container did, one for each container that runs (open, for it goes on), the moments the platform says it scheduled, initialized and readied the Pod, and,
+// while the Pod is not ready, the moment itself, which the end of the axis is. Pure: the instant is given, never read.
+
+const T0 = Date.UTC(2026, 11, 9, 3, 0, 0);
+const iso = (seconds: number): string => new Date(T0 + seconds * 1_000).toISOString();
+const condition = (type: string, at: number, status = 'True') => ({ type, status, lastTransitionTime: iso(at) });
+
+const podOf = (spec: Record<string, unknown>, status: Record<string, unknown>, metadata: Record<string, unknown> = { creationTimestamp: iso(0) }) => toPodDetail({ metadata: { name: 'probe', namespace: 'cv1', ...metadata }, spec, status });
+const NOW = (seconds: number): number => T0 + seconds * 1_000;
+
+const READY = podOf(
+  { initContainers: [{ name: 'setup' }], containers: [{ name: 'a' }], ephemeralContainers: [{ name: 'debug' }] },
+  {
+    phase: 'Running',
+    conditions: [condition('PodScheduled', 2), condition('Initialized', 9), condition('Ready', 12)],
+    initContainerStatuses: [{ name: 'setup', state: { terminated: { exitCode: 0, reason: 'Completed', startedAt: iso(3), finishedAt: iso(8) } } }],
+    containerStatuses: [{ name: 'a', state: { running: { startedAt: iso(9) } } }],
+    ephemeralContainerStatuses: [{ name: 'debug', state: { running: { startedAt: iso(40) } } }],
+  },
+);
+
+describe('how a Pod that is ready started', () => {
+  const model = startupOf(READY, NOW(600));
+
+  it('has an axis from the moment the Pod was made to the moment it was ready, in seconds, and no line at the moment, for it is over', () => {
+    expect(model).toMatchObject({ unit: 's', domain: [0, 12] });
+    expect(model?.now).toBeUndefined();
+    expect(startupClock(READY)).toBeUndefined();
+  });
+
+  it('is a row for the Pod and one for each init container and each container, in the order they start, and none for a debug container, which is made later', () => {
+    expect(model?.rows.map((row) => row.id)).toEqual(['pod', 'init:setup', 'regular:a']);
+  });
+
+  it('says the Pod as a window from its making to its readiness that ends in the glyph of ready, with the moments the platform says it was scheduled, initialized and ready, and the time it took', () => {
+    expect(model?.rows[0]).toMatchObject({
+      label: 'Pod',
+      value: '12 s',
+      spans: [{ from: 0, to: 12, shape: 'bracket', tone: 'success', label: 'Starting' }],
+      marks: [
+        { at: 2, label: 'PodScheduled 2 s', icon: 'calendar-clock' },
+        { at: 9, label: 'Initialized 9 s', icon: 'check' },
+        { at: 12, label: 'Ready 12 s', icon: 'circle-check', tone: 'success' },
+      ],
+    });
+  });
+
+  it('draws an init container from its start to its end, with the time it took, and a container that runs from its start to the end of the axis, open', () => {
+    const [, setup, container] = model?.rows ?? [];
+    expect(setup).toMatchObject({ label: 'setup', value: '5 s', spans: [{ from: 3, to: 8, label: 'Completed, exit 0' }] });
+    expect(setup?.spans?.[0]?.tone).toBeUndefined();
+    expect(container).toMatchObject({ label: 'a', spans: [{ from: 9, to: 12, open: true, label: 'Running from 9 s' }] });
+    expect(container?.value).toBeUndefined();
+  });
+});
+
+describe('how the Pod of the lab started', () => {
+  it('is the lab\'s own times: scheduled at 4 s, the init container for 3 s, the sidecar from 8 s, the containers from 9 s, ready at 11 s', () => {
+    const model = startupOf(toPodDetail(labPod('showcase')), NOW(600));
+    expect(model?.domain).toEqual([0, 11]);
+    expect(model?.rows.map((row) => row.id)).toEqual(['pod', 'init:migrate', 'init:proxy', 'regular:api', 'regular:worker']);
+    expect(model?.rows.map((row) => row.spans?.[0]?.from)).toEqual([0, 4, 8, 9, 9]);
+  });
+});
+
+describe('an init container that fails', () => {
+  it('is a bar in the tone of an error, which says the exit it ended with', () => {
+    const pod = podOf(
+      { initContainers: [{ name: 'setup' }], containers: [{ name: 'a' }] },
+      {
+        phase: 'Pending',
+        conditions: [condition('PodScheduled', 1)],
+        initContainerStatuses: [{ name: 'setup', state: { terminated: { exitCode: 1, reason: 'Error', startedAt: iso(2), finishedAt: iso(5) } } }],
+        containerStatuses: [{ name: 'a', state: { waiting: { reason: 'PodInitializing' } } }],
+      },
+    );
+    expect(startupOf(pod, NOW(30))?.rows[1]).toMatchObject({ spans: [{ from: 2, to: 5, tone: 'error', label: 'Error, exit 1' }], value: '3 s' });
+  });
+});
+
+describe('a Pod that is not ready', () => {
+  const LIVE = podOf(
+    { containers: [{ name: 'a' }, { name: 'b' }] },
+    {
+      phase: 'Running',
+      conditions: [condition('PodScheduled', 2), condition('Initialized', 3), condition('Ready', 4, 'False')],
+      containerStatuses: [{ name: 'a', state: { running: { startedAt: iso(5) } } }, { name: 'b', state: { waiting: { reason: 'ContainerCreating' } } }],
+    },
+  );
+
+  it('has an axis that ends at the moment, and a line at the moment, named for how long the Pod has been made', () => {
+    const model = startupOf(LIVE, NOW(72));
+    expect(model).toMatchObject({ unit: 's', domain: [0, 72], now: { at: 72, label: 'Now 1 min 12 s', tone: 'info' } });
+    expect(startupClock(LIVE)).toBe(T0);
+  });
+
+  it('says the Pod as a window with no end that a glyph caps, with the moments that have been, and the time since it was made; a condition that is not true is no moment', () => {
+    const [pod] = startupOf(LIVE, NOW(72))?.rows ?? [];
+    expect(pod).toMatchObject({
+      value: '1 min 12 s',
+      spans: [{ from: 0, to: 72, shape: 'bracket', label: 'Not ready' }],
+      marks: [{ at: 2, label: 'PodScheduled 2 s' }, { at: 3, label: 'Initialized 3 s' }],
+    });
+    expect(pod?.spans?.[0]?.tone).toBeUndefined();
+  });
+
+  it('has a container that runs open to the moment, and a container that waits as stripes from the stage before it, named for what it waits in', () => {
+    const [, running, waiting] = startupOf(LIVE, NOW(72))?.rows ?? [];
+    expect(running?.spans).toMatchObject([{ from: 5, to: 72, open: true }]);
+    expect(waiting?.spans).toMatchObject([{ from: 3, to: 72, shape: 'hatch', label: 'Waiting, ContainerCreating' }]);
+  });
+
+  it('has the containers that wait wait from the stage before them: the end of the init container before it, else the moment the Pod was scheduled', () => {
+    const pod = podOf(
+      { initContainers: [{ name: 'first' }, { name: 'second' }], containers: [{ name: 'c' }] },
+      {
+        phase: 'Pending',
+        conditions: [condition('PodScheduled', 2)],
+        initContainerStatuses: [{ name: 'first', state: { terminated: { exitCode: 0, reason: 'Completed', startedAt: iso(3), finishedAt: iso(8) } } }, { name: 'second', state: { waiting: { reason: 'PodInitializing' } } }],
+        containerStatuses: [{ name: 'c', state: { waiting: { reason: 'PodInitializing' } } }],
+      },
+    );
+    const [, , second, container] = startupOf(pod, NOW(20))?.rows ?? [];
+    expect(second?.spans).toMatchObject([{ from: 8, to: 20, shape: 'hatch' }]);
+    expect(container?.spans).toMatchObject([{ from: 8, to: 20, shape: 'hatch' }]);
+  });
+});
+
+describe('the axis of a Pod that has been made for a long time', () => {
+  const LONG = podOf({ containers: [{ name: 'a' }] }, { phase: 'Running', conditions: [condition('PodScheduled', 2), condition('Ready', 4, 'False')], containerStatuses: [{ name: 'a', state: { running: { startedAt: iso(5) } } }] });
+
+  it.each([
+    [299, 's', 299],
+    [300, 'min', 5],
+    [3 * 3_600 - 1, 'min', (3 * 3_600 - 1) / 60],
+    [3 * 3_600, 'h', 3],
+  ] as const)('is, at %d s, in %s: the end of the axis is %d', (seconds, unit, end) => {
+    const model = startupOf(LONG, NOW(seconds));
+    expect(model?.unit).toBe(unit);
+    expect(model?.domain[1]).toBeCloseTo(end, 6);
+  });
+
+  it('puts every row in the unit of the axis, and says the words of a moment in seconds, as every other count of the tab does', () => {
+    const model = startupOf(LONG, NOW(600));
+    expect(model?.rows[0]?.marks?.[0]).toMatchObject({ label: 'PodScheduled 2 s' });
+    expect(model?.rows[0]?.marks?.[0]?.at).toBeCloseTo(2 / 60, 6);
+    expect(model?.rows[1]?.spans?.[0]?.from).toBeCloseTo(5 / 60, 6);
+    expect(model?.now).toMatchObject({ label: 'Now 10 min', at: 10 });
+  });
+});
+
+describe('a Pod that is over', () => {
+  const DONE = podOf(
+    { containers: [{ name: 'job' }] },
+    {
+      phase: 'Succeeded',
+      conditions: [condition('PodScheduled', 1), condition('Ready', 30, 'False')],
+      containerStatuses: [{ name: 'job', state: { terminated: { exitCode: 0, reason: 'Completed', startedAt: iso(2), finishedAt: iso(30) } } }],
+    },
+  );
+
+  it('ends its axis at the last thing it did, and has no line at the moment and no clock, for nothing is waited for', () => {
+    const model = startupOf(DONE, NOW(3_600));
+    expect(model).toMatchObject({ unit: 's', domain: [0, 30], rows: [{ spans: [{ label: 'Succeeded' }] }, { value: '28 s' }] });
+    expect(model?.now).toBeUndefined();
+    expect(startupClock(DONE)).toBeUndefined();
+  });
+});
+
+describe('what the platform says that is no time', () => {
+  it('is not a start: a container that never started has the zero time for its start, which is before the Pod was made', () => {
+    const pod = podOf(
+      { containers: [{ name: 'a' }] },
+      {
+        phase: 'Running',
+        conditions: [condition('PodScheduled', 1)],
+        containerStatuses: [{ name: 'a', state: { terminated: { exitCode: 128, reason: 'ContainerCannotRun', startedAt: '0001-01-01T00:00:00Z', finishedAt: iso(4) } } }],
+      },
+    );
+    expect(startupOf(pod, NOW(20))?.rows[1]?.spans ?? []).toEqual([]);
+  });
+
+  it('is not a Pod to draw when it says no time that it was made', () => {
+    expect(startupOf(podOf({ containers: [{ name: 'a' }] }, { phase: 'Running' }, {}), NOW(20))).toBeUndefined();
+    expect(startupOf(podOf({ containers: [{ name: 'a' }] }, { phase: 'Running' }, { creationTimestamp: 'yesterday' }), NOW(20))).toBeUndefined();
+    expect(startupClock(podOf({ containers: [{ name: 'a' }] }, { phase: 'Running' }, {}))).toBeUndefined();
+  });
+});

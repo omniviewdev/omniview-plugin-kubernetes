@@ -22,9 +22,9 @@ const open = (subject: Parameters<typeof renderTab>[0], over: Parameters<typeof 
 };
 
 describe('the sections of the Pod', () => {
-  it('are the budget of its resources, where it may run, how it is reached, how it is secured and its other settings, in that order', () => {
+  it('are the budget of its resources, where it may run, how it is reached, how it is secured, how it started and its other settings, in that order', () => {
     open(podSubject('showcase'));
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Security', 'Details']);
+    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Security', 'Startup', 'Details']);
   });
 
   it('are those of a template for a workload, and the labels and annotations its Pods are made with after them', () => {
