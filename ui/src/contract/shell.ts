@@ -164,27 +164,51 @@ export type ShellScopePicker = {
 /** A face as the shell draws it: the plugin's (`ShellScopeFace`) and, for the face the host made a control, its picker. A plugin never supplies one: the host copies the members it reads. */
 export type ShellLaneFace = ShellScopeFace & { readonly picker?: ShellScopePicker | undefined };
 
-/** One entry of the window's rail: a place whose sidebar the window can show. The shell knows it by its id, its name and its glyph, and nothing of what stands behind it. */
+/** One entry of the window's rail: a place whose sidebar the window can show. The shell knows it by its id, its name and its mark (an image, else a glyph), and nothing of what stands behind it. */
 export type ShellRailEntry = {
   /** What the host is told when the entry is chosen. */
   readonly id: string;
   /** The entry's accessible name and its tooltip. */
   readonly label: string;
+  /** The glyph that draws while the entry has no image, and when its image cannot be loaded. */
   readonly icon: IconName;
+  /** The entry's own image, a path on the window's origin that the host serves (the plugin's icon). Absent: the entry draws `icon`. */
+  readonly image?: string | undefined;
+  /** What has happened to the place, as a badge on its mark: it is never replaced by one (the plugin that did not load is still drawn as itself). Absent: nothing to say. */
+  readonly status?: StatusRole | undefined;
   /** What is wrong with the place, in a sentence of its own (a plugin that did not load): the tip says it under the name, so the problem is found from the rail by hover, by focus and by a screen reader. */
   readonly problem?: string | undefined;
+  /** The person took the entry off the rail: it is not drawn on the rail, and the rail's overflow menu lists it (where it can be chosen, and put back). It keeps its place in `entries`. Absent: it is on the rail. */
+  readonly hidden?: boolean | undefined;
 };
 
 /**
  * The rail (ch16 R5, ch12 section 4): the 40 px column left of the sidebar, one entry for each place the window can show the sidebar of, in the order they are drawn. Choosing an entry
  * tells the host (`ShellProps.onSelectRail`); the host registers that entry as `current` and the sidebar it hands over with it, and only then is it selected. The rail is one tab stop: the
- * arrows move the focus and select nothing.
+ * arrows move the focus and select nothing. The order is the host's: the shell draws `entries` as they come, and says what the person does with them (`ShellProps.onMoveRail`, `onHideRail`): an entry
+ * dragged before another, or moved with Alt and the arrows, and an entry taken off the rail or put back. The entries that do not fit the column, and those that were taken off it, are in one overflow menu.
  */
 export type ShellRail = {
   /** Names the group of entries. */
   readonly label: string;
+  /** Names the overflow menu that lists the entries that are not on the rail (the button that opens it, and its tip). Absent: "More". */
+  readonly moreLabel?: string | undefined;
   readonly entries: readonly ShellRailEntry[];
   /** The entry whose sidebar is shown, an `id` of `entries`: selected (`aria-current`), and where the tab stop starts. Absent: none is, and the first holds the tab stop. */
+  readonly current?: string | undefined;
+  /** The bottom group (CU7): places that are not plugins, pinned to the bottom of the column, apart from the entries. Absent or with no entries: none. */
+  readonly footer?: ShellRailFooter | undefined;
+};
+
+/**
+ * The rail's bottom group: a named group of its own and one more tab stop, with the keys of the rest. Its entries are chosen through `ShellProps.onSelectRailFooter`, which is told the entry's id among these and not among the plugins'. They have no overflow menu, no
+ * menu of their own and no move: the host decides which are there and in what order, and the column always has room for them (the entries above give way).
+ */
+export type ShellRailFooter = {
+  /** Names the group. */
+  readonly label: string;
+  readonly entries: readonly ShellRailEntry[];
+  /** The entry whose page is on screen: `aria-current`. Absent: none. */
   readonly current?: string | undefined;
 };
 
