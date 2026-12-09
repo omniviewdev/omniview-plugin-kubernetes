@@ -282,3 +282,71 @@ describe('usePodForward: pressing an entry', () => {
     expect(hook.result.current.operation).toMatchObject({ state: 'running', text: 'Forwarding port 9090 of cart-api' });
   });
 });
+
+// The Containers tab has a Forward button on each port of a container: the page's command, asked for one port of one container. It is the entry of that port in the overflow menu, and says what the entry says while the host works.
+describe('usePodForward: the Forward button of one port', () => {
+  it('asks the host in the press itself, for the container\'s port, with the Pod\'s reference and nothing else, as the entry of that port does', () => {
+    const { forward, record, hook } = mount(SEVERAL);
+    forward.mockReturnValue(new Promise(() => undefined));
+    const action = hook.result.current.port('proxy', 9901);
+    expect(action?.disabledReason).toBeUndefined();
+    act(() => {
+      action?.onSelect();
+    });
+    expect(forward).toHaveBeenCalledTimes(1);
+    expect(forward).toHaveBeenCalledWith({ resourceId: 'cart-api', resourceKey: 'k8s:/pods', reference: record.record.reference, remotePort: 9901, protocol: 'TCP' });
+  });
+
+  it('tells the number of one container from the same number of another: the port is of its container', () => {
+    const { hook } = mount(SEVERAL);
+    expect(hook.result.current.port('app', 8080)).toBeDefined();
+    expect(hook.result.current.port('proxy', 8080)).toBeDefined();
+    expect(hook.result.current.port('quiet', 8080)).toBeUndefined();
+  });
+
+  it('is none for what the host does not forward: a UDP or SCTP port, a port the container does not declare, the port of an init or a debug container, a container the Pod does not have', () => {
+    const { hook } = mount({
+      metadata: { name: 'cart-api', namespace: 'checkout' },
+      spec: {
+        containers: [{ name: 'app', ports: [{ name: 'dns', containerPort: 5353, protocol: 'UDP' }, { name: 'sig', containerPort: 9999, protocol: 'SCTP' }, { containerPort: 8080 }] }],
+        initContainers: [{ name: 'init', ports: [{ containerPort: 1111 }] }],
+        ephemeralContainers: [{ name: 'debug', ports: [{ containerPort: 2222 }] }],
+      },
+      status: { phase: 'Running' },
+    });
+    const { port } = hook.result.current;
+    expect(port('app', 5353)).toBeUndefined();
+    expect(port('app', 9999)).toBeUndefined();
+    expect(port('app', 7777)).toBeUndefined();
+    expect(port('init', 1111)).toBeUndefined();
+    expect(port('debug', 2222)).toBeUndefined();
+    expect(port('nowhere', 8080)).toBeUndefined();
+    expect(port('app', 8080)).toBeDefined();
+  });
+
+  it('is none for a Pod that is not running, on a host that gave the page no ports member, and while the Pod is not there: the entries have none either', () => {
+    expect(mount({ ...WEB, status: { phase: 'Pending' } }).hook.result.current.port('app', 8080)).toBeUndefined();
+    const { record } = mount();
+    const bare = renderHook((props: PodForwardInputs) => usePodForward(props), { initialProps: { panel: { logs: { open: vi.fn() } }, record, pod: podDetail(record), name: 'cart-api' } });
+    expect(bare.result.current.port('app', 8080)).toBeUndefined();
+    const none = renderHook((props: PodForwardInputs) => usePodForward(props), { initialProps: { panel: undefined, record, pod: podDetail(record), name: 'cart-api' } });
+    expect(none.result.current.port('app', 8080)).toBeUndefined();
+    expect(mount(WEB, { pod: undefined, record: undefined }).hook.result.current.port('app', 8080)).toBeUndefined();
+  });
+
+  it('says it waits for the host, for every port, while one forward is under way, and can be pressed again once the host has answered', async () => {
+    const { forward, hook } = mount(SEVERAL);
+    const answer = Promise.withResolvers<PortForwardSessionV1>();
+    forward.mockReturnValue(answer.promise);
+    act(() => {
+      hook.result.current.port('app', 8080)?.onSelect();
+    });
+    expect(hook.result.current.port('app', 8080)?.disabledReason).toBe('Waiting for the host to forward port 8080');
+    expect(hook.result.current.port('proxy', 9901)?.disabledReason).toBe('Waiting for the host to forward port 8080');
+    await act(async () => {
+      answer.resolve(session());
+      await answer.promise;
+    });
+    expect(hook.result.current.port('proxy', 9901)?.disabledReason).toBeUndefined();
+  });
+});
