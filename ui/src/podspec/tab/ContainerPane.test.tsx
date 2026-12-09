@@ -359,6 +359,38 @@ describe('the lifecycle of a container', () => {
   });
 });
 
+describe('the moment on the Start of a container', () => {
+  const BEGAN = Date.UTC(2026, 11, 9, 3, 0, 0);
+  const STARTING = { startupProbe: { httpGet: { port: 8080 }, periodSeconds: 2, failureThreshold: 30 } };
+  const running = (started: boolean) => ({ phase: 'Running', containerStatuses: [{ name: 'c', started, state: { running: { startedAt: new Date(BEGAN).toISOString() } } }] });
+  const moment = () => within(section('Lifecycle')).queryByRole('img', { name: /^Now/ });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: BEGAN + 12_000 });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('is a line at the seconds since the current run began, while the container runs and its startup probe has not passed', () => {
+    renderTab(pod(STARTING, running(false)));
+    expect(moment()).toHaveAccessibleName('Now 12 s');
+  });
+
+  it('is not drawn once the container has started, for a container that is not running, or for a template, which runs nothing', () => {
+    renderTab(pod(STARTING, running(true)));
+    expect(moment()).not.toBeInTheDocument();
+    cleanup();
+    renderTab(pod(STARTING, { phase: 'Running', containerStatuses: [{ name: 'c', started: false, state: { waiting: { reason: 'CrashLoopBackOff' } } }] }));
+    expect(moment()).not.toBeInTheDocument();
+    cleanup();
+    renderTab(templateOf({ containers: [{ name: 'c', ...STARTING }] }));
+    expect(moment()).not.toBeInTheDocument();
+  });
+});
+
 describe('the mounts of a container', () => {
   it('are a row for each, in the order of their paths, the root file system first when it cannot be written, and none for the token volume every Pod has', () => {
     renderTab(podSubject('showcase'));
