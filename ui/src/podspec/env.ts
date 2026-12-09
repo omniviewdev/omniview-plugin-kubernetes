@@ -21,7 +21,10 @@ export type ObjectFacts = {
   readonly source: { readonly route: AccessRoute; readonly reference: ResourceReference } | undefined;
   /** The version the record is at (`metadata.resourceVersion`), empty when it says none: a value read for another version is not the one that was shown. */
   readonly version: string;
-  /** When the keys were written, in epoch milliseconds: the last write of any key, and of each key that a manager owns, as the managed fields say. */
+  /**
+   * When the keys may have been written, in epoch milliseconds, as the managed fields say: the stamp of the manager that owns a key is when that manager last changed anything it owns (a key, another key, a label), so it is as late as the key can have been written and no
+   * later, and the API keeps no history of a key to say more. For the object, the latest stamp of any manager that owns a key.
+   */
   readonly written: { readonly all: number | undefined; readonly keys: ReadonlyMap<string, number> };
 };
 
@@ -109,7 +112,7 @@ export type EnvRow = {
   readonly error: boolean;
   /** The definitions this one overrides, the nearest first. */
   readonly shadowed: readonly EnvShadow[];
-  /** The object it is read from was written after the container's current run began, so the container runs with what the object said before. */
+  /** The object it is read from was written after the container's current run began, so the container may run with what the object said before: the stamp of a write is of the owner of the key, and says nothing of which field of it moved. */
   readonly drift: boolean;
 };
 
@@ -240,7 +243,7 @@ function secretMasked(objects: ReferencedObjects, name: string, key: string, siz
     : { kind: 'masked', size, reveal: { kind: 'secret', route: facts.source.route, reference: facts.source.reference, key, version: facts.version } };
 }
 
-/** Whether an object gave a key after the run began: the last write of the key, else of the object. What is not known is not a drift. */
+/** Whether an object may have given a key after the run began: the stamp of the manager that owns the key (as late as the key can have been written), else of the object. What is not known is not a drift. */
 function movedAfter(facts: ObjectFacts | undefined, key: string, startedAt: number | undefined): boolean {
   if (startedAt === undefined || facts === undefined) {
     return false;
@@ -359,7 +362,7 @@ type Definition = {
   readonly source: string;
   readonly value: EnvValue;
   readonly error: boolean;
-  /** The object it is read from was written after the container's run began. */
+  /** The object it is read from was written after the container's run began, so the value may have changed. */
   readonly drift: boolean;
 };
 
@@ -512,7 +515,7 @@ function definitionOf(
 ): Definition {
   const { name, from } = variable;
   const make = (origin: EnvOrigin, id: string, valued: Valued, drift = false): Definition => ({ name, via: 'env', origin, source: id, value: valued.value, error: valued.error, drift });
-  /** A value that is there, read from an object that was written after the run began. */
+  /** A value that is there, read from an object that was written after the run began, so that it may have changed. */
   const moved = (valued: Valued, kind: 'ConfigMap' | 'Secret', objectName: string, key: string): boolean =>
     valued.value.kind !== 'absent' && valued.value.kind !== 'pending' && movedAfter(factsOf(objects, kind, objectName), key, startedAt);
   if (from === undefined) {

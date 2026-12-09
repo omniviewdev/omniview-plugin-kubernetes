@@ -88,8 +88,9 @@ function ownedKeys(fields: Value | undefined): { readonly data: boolean; readonl
 }
 
 /**
- * When the keys of an object were written, from the managers that own them: a manager's entry is stamped when it last changed what it owns, so the last write of a key is the time of the latest entry that owns it, and the last write of the object by any key is
- * the latest of the entries that own any. A manager that only wrote a label or an annotation owns no key and is no write of one. Where no manager says, the object was made no later than its last write, so its creation is the earliest that it can be.
+ * When the keys of an object may have been written, from the managers that own them. A manager's entry is stamped when that manager last changed anything it owns: a key, another key, a label it owns too, or the removal of a field. So the stamp of the latest entry that
+ * owns a key is as late as the key can have been written and no later (a key that no entry stamps after a time was not written after it), and the API keeps no history of a key to say which field of the entry moved the stamp. The last write of the object by any key is the
+ * latest of the entries that own any. A manager that only wrote a label or an annotation owns no key and is no write of one. Where no manager says, the object was made no later than its last write, so its creation is the earliest that it can be.
  */
 function writesOf(metadata: Value | undefined): ObjectFacts['written'] {
   const entries = member(metadata, 'managedFields');
