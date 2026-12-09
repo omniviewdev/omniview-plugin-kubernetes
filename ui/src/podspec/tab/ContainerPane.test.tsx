@@ -197,6 +197,43 @@ describe('a reference to a variable that the platform sets, in the command', () 
   });
 });
 
+describe('a field of the Pod, in the environment of a container of a template', () => {
+  it('is what the template says of it, which every Pod the workload makes is given, and a muted dash for what each Pod is given its own of, with the path it is from beside it', () => {
+    renderTab(
+      templateOf(
+        {
+          containers: [
+            {
+              name: 'c',
+              env: [
+                { name: 'NS', valueFrom: { fieldRef: { fieldPath: 'metadata.namespace' } } },
+                { name: 'APP', valueFrom: { fieldRef: { fieldPath: "metadata.labels['app']" } } },
+                { name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
+                { name: 'URL', value: 'http://$(POD_IP):80/' },
+              ],
+            },
+          ],
+        },
+        { app: 'shop' },
+      ),
+    );
+    const variables = within(screen.getByRole('region', { name: 'Environment variables' }));
+    const rowOf = (name: string): HTMLElement => {
+      const found = variables.getAllByRole('row').find((row) => row.querySelector(`[data-env="${name}"]`) !== null);
+      if (found === undefined) {
+        throw new TypeError(`no row ${name}`);
+      }
+
+      return found;
+    };
+    expect(within(rowOf('NS')).getAllByRole('cell')[1]).toHaveTextContent('cv1');
+    expect(within(rowOf('APP')).getAllByRole('cell')[1]).toHaveTextContent('shop');
+    expect(within(rowOf('POD_IP')).getAllByRole('cell')[1]).not.toHaveTextContent('status.podIP');
+    expect(within(rowOf('POD_IP')).getAllByRole('cell')[2]).toHaveTextContent('status.podIP');
+    expect(rowOf('URL')).toHaveTextContent('http://⟨POD_IP⟩:80/');
+  });
+});
+
 describe('the outline of the panel of a container', () => {
   it('is the container, a heading of level 2, and under it each of its sections, headings of level 3', () => {
     renderTab(podSubject('showcase'));
