@@ -150,7 +150,7 @@ describe('the containers of a Pod, as a matrix of the controls', () => {
 
   it('has the level first and a column for each control, in the order of the checks, one column for a word that both profiles check', () => {
     drawPod();
-    expect(heads()).toEqual(['Containers', 'Level', 'Privileged', 'Capabilities', 'Host port', 'AppArmor', 'SELinux', '/proc', 'Seccomp', 'Probe host', 'Non-root', 'Non-zero UID', 'Escalation', 'Drop ALL']);
+    expect(heads()).toEqual(['Containers', 'Security level', 'Privileged', 'Capabilities', 'Host port', 'AppArmor', 'SELinux', '/proc', 'Seccomp', 'Probe host', 'Non-root', 'Non-zero UID', 'Escalation', 'Drop ALL']);
   });
 
   // Thirteen columns with their names in a line are 991 to 1,003 px wide, more than the panel at 1280 x 800 (728 px) and at 1440 x 900 (880 px): the matrix scrolls (seen in WebKit and in Chromium), the last four columns at the first size and the last two at the second are out
@@ -162,7 +162,7 @@ describe('the containers of a Pod, as a matrix of the controls', () => {
 
   it('says the level a container reaches in the first column, in its word and the state of it: the container that makes the Pod Privileged is named', () => {
     drawPod([{ securityContext: RESTRICTED }, {}, { securityContext: { privileged: true } }]);
-    const level = (row: string) => marks(row, 'Level')[0] as HTMLElement;
+    const level = (row: string) => marks(row, 'Security level')[0] as HTMLElement;
     expect(level('c0')).toHaveAccessibleName('Restricted');
     expect(level('c0')).toHaveAttribute('data-ov-tone', 'success');
     expect(level('c0')).toHaveTextContent('Restricted');

@@ -138,7 +138,8 @@ function ControlsMatrix({ model, containers }: { readonly model: PodSecurity; re
   const rows = [...containers.values()].filter((header) => model.containers.has(header.id));
   const secured = [...model.containers.values()];
   const words = unique([...secured.flatMap((security) => security.baseline), ...secured.flatMap((security) => security.restricted)].map((check) => check.word));
-  const columns: readonly MatrixHeader[] = [{ id: LEVEL_COLUMN, label: 'Level' }, ...words.map((word): MatrixHeader => ({ id: word, label: word }))];
+  // The name of the level's column is the one that is longer than twelve characters, which makes the kit turn every column name upright: the thirteen columns are then as narrow as their marks, where in a line they are 991 to 1,003 px and the panel is 728 to 880.
+  const columns: readonly MatrixHeader[] = [{ id: LEVEL_COLUMN, label: 'Security level' }, ...words.map((word): MatrixHeader => ({ id: word, label: word }))];
   const cell = (row: string, column: string): MatrixMark | readonly MatrixMark[] | null => {
     const security = model.containers.get(row);
     if (security === undefined) {
