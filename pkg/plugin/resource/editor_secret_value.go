@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -26,7 +27,8 @@ import (
 //     names none is refused before anything is read, because the wire cannot require it.
 //   - Only for the version the person was shown, when it says which. The page shows a Secret's size at one version and the action reads the latest, so a value of a newer version could stand beside the size of an older one until the watch catches up; a
 //     request may name the `resourceVersion` it was shown and is then refused for any other. A request that names none reads the latest.
-//   - Errors that say nothing the Secret holds. Every refusal has a fixed text for its class (`editorSafeError`), so what the API server said, which may carry anything, never reaches a person's page or a log.
+//   - Errors that say nothing the Secret holds. Every refusal has a fixed text for its class (`editorSafeError`), so what the API server said, which may carry anything, never reaches a person's page or a log. A login that the cluster does not accept (a 401: an expired token) is UNAUTHORIZED, which the
+//     host reads as a connection to sign in again, and not the FORBIDDEN that `editorSafeError` makes of it for the other actions: FORBIDDEN is a refusal of this Secret, and the page locks Reveal on every key of a Secret that was refused.
 //   - A trail of ids and outcome. The span and the log line name the connection, the Secret and how the call ended; never a value, the key that was asked for or the words of an error.
 //   - A declared hazard. The descriptor is `Dangerous`: the host marks the action, and the MCP relay describes the tool it makes of it as one that is dangerous and asks the person for each call unless the person turned that off.
 const secretValueAction = "kubernetes.secret-value.v1"
@@ -105,6 +107,9 @@ func secretValue(ctx context.Context, client *clients.ClientSet, binding nativeT
 	// A point read that no cache can answer: the API server's own, at the latest revision.
 	secret, err := client.KubeClient.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		if apierrors.IsUnauthorized(err) {
+			return result, resourcev2.NewError("UNAUTHORIZED", "The cluster could not authenticate the request")
+		}
 		return result, err
 	}
 	if string(secret.UID) != *request.Reference.Incarnation || (version != "" && secret.ResourceVersion != version) {
