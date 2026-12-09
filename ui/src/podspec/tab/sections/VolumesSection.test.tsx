@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { podSpecOf, type PodSpecDetail } from '../../object';
 import { labPod } from '../../testing';
 import { volumeUseOf } from '../../volumeUse';
+import { volumesModel } from '../../volumes';
 import { containerHeaders } from '../containerHeaders';
 
 import { matrixCell, matrixOf, renderSection } from './testing';
@@ -34,6 +35,23 @@ describe('the volumes of the lab\'s Pod', () => {
     expect(screen.getByRole('heading', { name: 'Volumes' })).toBeInTheDocument();
     expect(within(table()).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['config', 'tls', 'www', 'scratch', 'logs', 'data']);
     expect(within(table()).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['Volumes', 'api', 'worker']);
+  });
+
+  // The Overview's table of volumes and this matrix say the same facts of the same volumes, and the one model (`volumes.ts`) says both: the rows are its volumes in its order, the count is its count, and the glyph beside a name is the glyph its Type column draws.
+  it('is the volumes of the Overview\'s table, in its order and with its count: the one model says both', () => {
+    draw(SHOWCASE);
+    const overview = volumesModel(SHOWCASE, 'cv1');
+    expect(within(table()).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(overview.rows.filter((row) => row.first).map((row) => row.volume));
+    const count = screen.getByRole('heading', { name: 'Volumes' }).closest('[data-ov-part="lane"]')?.querySelector('[data-ov-part="count-box"]');
+    expect(count).toHaveTextContent(String(overview.count));
+  });
+
+  it('has beside the name of each volume the glyph that the Overview\'s Type column draws for its kind', () => {
+    draw(SHOWCASE);
+    for (const row of volumesModel(SHOWCASE, 'cv1').rows.filter((candidate) => candidate.first)) {
+      const head = within(table()).getAllByRole('rowheader').find((candidate) => candidate.textContent === row.volume);
+      expect(head?.querySelector(`[data-ov-glyph="${row.mark.icon}"]`), row.volume).not.toBeNull();
+    }
   });
 
   it('says each mount as a glyph that says whether the container can write there, and the path beside it, with the words for a screen reader and for the tip', () => {

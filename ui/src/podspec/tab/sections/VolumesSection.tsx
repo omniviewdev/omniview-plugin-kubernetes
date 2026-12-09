@@ -16,7 +16,7 @@ export function VolumesSection({ model, containers }: { readonly model: VolumeUs
   const columns = [...containers.values()].filter((header) => model.containers.includes(header.id));
   const cell = (row: string, column: string): readonly MatrixMark[] | null => model.uses.get(row)?.get(column)?.map(markOf) ?? null;
   return (
-    <SectionCard title="Volumes" pad>
+    <SectionCard title="Volumes" count={rows.length} pad>
       <Matrix label="Volumes mounted by each container" corner="Volumes" rows={rows} columns={columns} cell={cell} />
     </SectionCard>
   );
