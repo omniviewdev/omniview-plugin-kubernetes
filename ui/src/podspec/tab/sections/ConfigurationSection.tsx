@@ -1,6 +1,7 @@
 import { Matrix, SectionCard, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 
 import type { ConfigurationModel, ConfigurationUse } from '../../configuration';
+import { useObjectVisual } from '../../objectVisual';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
@@ -23,6 +24,7 @@ function markOf(use: ConfigurationUse): MatrixMark {
  * The name of an object is a link to its page, with the glyph of its kind; `containers` says the names of the columns, and which of them the Pod has. Nothing where no container reads an object.
  */
 export function ConfigurationSection({ model, containers, resolve }: { readonly model: ConfigurationModel; readonly containers: ReadonlyMap<string, MatrixHeader>; readonly resolve: Resolve }) {
+  const visualOf = useObjectVisual();
   if (model.objects.length === 0) {
     return null;
   }
@@ -30,7 +32,7 @@ export function ConfigurationSection({ model, containers, resolve }: { readonly 
   const rows = model.objects.map((object): MatrixHeader => {
     const { icon, type } = lookOf(object.ref.kind);
     const to = resolve(object.ref);
-    return { id: object.id, label: object.ref.name, ...(to === undefined ? {} : { to }), visual: { type, fallback: icon } };
+    return { id: object.id, label: object.ref.name, ...(to === undefined ? {} : { to }), visual: { visual: visualOf(object.ref.kind, object.ref.name), type, fallback: icon } };
   });
   const columns = [...containers.values()].filter((header) => model.containers.includes(header.id));
   const cell = (row: string, column: string): readonly MatrixMark[] | null => model.objects.find((object) => object.id === row)?.uses.get(column)?.map(markOf) ?? null;

@@ -2,6 +2,7 @@ import { NavList, TabPanel, type LinkTarget } from '@omniviewdev/kit';
 import { useEffect, useId, useMemo } from 'react';
 
 import type { ObjectRef } from '../../kinds/detail/overview';
+import { ObjectVisualProvider } from '../ObjectVisualProvider';
 import { objectReferences } from '../references';
 import { secretReader } from '../reveal';
 import { namespaceOf, specOf, type PodSpecSubject } from '../subject';
@@ -49,13 +50,15 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
         <NavList id={id} label="Container list" groups={switcher.groups} selected={selected} onSelect={choose} />
       </div>
       <div className={styles.panel}>
-        <TabPanel id={id} selected={selected}>
-          {entry === undefined ? null : entry.kind === 'pod' ? (
-            <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} />
-          ) : (
-            <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} readSecret={readSecret} />
-          )}
-        </TabPanel>
+        <ObjectVisualProvider objects={objects}>
+          <TabPanel id={id} selected={selected}>
+            {entry === undefined ? null : entry.kind === 'pod' ? (
+              <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} />
+            ) : (
+              <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} readSecret={readSecret} />
+            )}
+          </TabPanel>
+        </ObjectVisualProvider>
       </div>
     </div>
   );

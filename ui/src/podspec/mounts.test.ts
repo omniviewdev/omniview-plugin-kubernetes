@@ -122,7 +122,7 @@ describe('what a volume of an API object holds, file by file', () => {
 
   it('has the Reveal of a key of a Secret where the page knows the Secret by its incarnation, and the version it read', () => {
     const reference = { address: { provider: 'kubernetes', authority: 'local:a', type: 'k8s:/secrets', scope: [{ dimension: 'namespace', value: 'ns' }], id: 'api-tls' }, incarnation: 'uid-api-tls' };
-    const known: ReferencedObjects = { ...OBJECTS, secrets: { ...OBJECTS.secrets, state: 'ready', objects: new Map([['api-tls', labSecretSizes('api-tls')]]), facts: new Map([['api-tls', { source: { route: { connection: 'kind-a' }, reference }, version: '7', written: { all: undefined, keys: new Map() } }]]) } };
+    const known: ReferencedObjects = { ...OBJECTS, secrets: { ...OBJECTS.secrets, state: 'ready', objects: new Map([['api-tls', labSecretSizes('api-tls')]]), facts: new Map([['api-tls', { source: { route: { connection: 'kind-a' }, reference }, version: '7', written: { all: undefined, keys: new Map() }, addressKey: undefined }]]) } };
     const rows = spec({ volumeMounts: [{ name: 'tls', mountPath: '/etc/tls/tls.key', subPath: 'tls.key' }] }, [{ name: 'tls', secret: { secretName: 'api-tls' } }], known);
     expect(filesOf(rows, '/etc/tls/tls.key')).toEqual([{ origin: secret('api-tls', 'tls.key'), value: { kind: 'masked', size: 25, reveal: { kind: 'secret', route: { connection: 'kind-a' }, reference, key: 'tls.key', version: '7' } } }]);
   });

@@ -26,6 +26,8 @@ export type ObjectFacts = {
    * later, and the API keeps no history of a key to say more. For the object, the latest stamp of any manager that owns a key.
    */
   readonly written: { readonly all: number | undefined; readonly keys: ReadonlyMap<string, number> };
+  /** The record's address key: what names the object to the window's visual store, so a chip that stands for it wears the glyph a pack or a person gave it. */
+  readonly addressKey: string | undefined;
 };
 
 /** What a press of Reveal asks for: the value of an inline variable, which the page holds, or the key of a Secret, which the host reads for the press and for nothing else. */

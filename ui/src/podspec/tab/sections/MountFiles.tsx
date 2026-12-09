@@ -2,6 +2,7 @@ import { MissingValue, ResourceChip } from '@omniviewdev/kit';
 
 import { previewOf } from '../../env';
 import type { MountFile } from '../../mountFiles';
+import { useObjectVisual } from '../../objectVisual';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
@@ -56,6 +57,7 @@ function FileValue({ file, covering }: { readonly file: MountFile; readonly cove
 
 /** Where a file comes from, after its name: the key it is of an object (where the name differs from it), the field of the Pod, the resource of the container; and the object itself where the volume is made of several. */
 function FileOrigin({ file, several, namespace, resolve }: { readonly file: MountFile; readonly several: boolean; readonly namespace: string | undefined; readonly resolve: Resolve }) {
+  const visualOf = useObjectVisual();
   const { origin } = file;
   switch (origin.kind) {
     case 'object': {
@@ -63,7 +65,7 @@ function FileOrigin({ file, several, namespace, resolve }: { readonly file: Moun
       return (
         <>
           {several ? (
-            <ResourceChip kind={origin.object} icon={icon} type={type} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
+            <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
               {origin.name}
             </ResourceChip>
           ) : null}

@@ -36,6 +36,7 @@ const facts = (name: string): ObjectFacts => ({
   source: { route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'local:a', type: 'k8s:/secrets', scope: [{ dimension: 'namespace', value: 'cv1' }], id: name }, incarnation: `uid-${name}` } },
   version: '7',
   written: { all: undefined, keys: new Map() },
+  addressKey: undefined,
 });
 
 const objectsOf = (known: Record<string, ObjectFacts> | undefined): ReferencedObjects => ({

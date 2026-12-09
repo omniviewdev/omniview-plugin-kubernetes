@@ -2,6 +2,7 @@ import { Chip, DataTable, Icon, Popover, QuickFilters, ResourceChip, SearchField
 import { useMemo, type ReactNode } from 'react';
 
 import { filterEnv, sourceObjectOf, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
+import { useObjectVisual } from '../../objectVisual';
 import type { ReadSecret } from '../../reveal';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
@@ -117,6 +118,7 @@ function ValueView({ name, value, origin, onVariable, covering, overridden }: { 
 const DRIFT = 'May have changed after the container started';
 
 function OriginView({ origin, namespace, resolve, drift }: { readonly origin: EnvOrigin; readonly namespace: string | undefined; readonly resolve: Resolve; readonly drift: boolean }) {
+  const visualOf = useObjectVisual();
   switch (origin.kind) {
     case 'inline':
       return null;
@@ -130,7 +132,7 @@ function OriginView({ origin, namespace, resolve, drift }: { readonly origin: En
       const { icon, type } = lookOf(origin.object);
       return (
         <div className={styles.origin}>
-          <ResourceChip kind={origin.object} icon={icon} type={type} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
+          <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
             {origin.name}
           </ResourceChip>
           <span className={styles.originKey}>{origin.key}</span>

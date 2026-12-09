@@ -13,6 +13,7 @@ const facts = (name: string, over: Partial<ObjectFacts> = {}): ObjectFacts => ({
   source: { route, reference: { address: { provider: 'kubernetes', authority: 'local:a', type: 'k8s:/secrets', scope: [{ dimension: 'namespace', value: 'cv1' }], id: name }, incarnation: `uid-${name}` } },
   version: '7',
   written: { all: undefined, keys: new Map() },
+  addressKey: undefined,
   ...over,
 });
 

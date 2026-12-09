@@ -124,6 +124,7 @@ function factsOfRecord(host: HostRecord): ObjectFacts {
       source: incarnation === undefined || incarnation === '' ? undefined : { route: host.route, reference: host.record.reference },
       version: textOf(member(metadata, 'resourceVersion')) ?? '',
       written: writesOf(metadata),
+      addressKey: host.addressKey,
     };
     objectFacts.set(host, facts);
   }
