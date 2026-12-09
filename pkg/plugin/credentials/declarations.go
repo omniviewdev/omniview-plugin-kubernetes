@@ -27,6 +27,11 @@ const (
 	// SlotAccess is the one slot of a connection: the credential that authenticates it. It takes the
 	// canonical bearer type (credential.TypeBearer) and no other.
 	SlotAccess = "access"
+
+	// SlotAccessTitle and SlotAccessDescription are what a person reads on the Credentials page for SlotAccess. They are
+	// presentation only: a host that did not negotiate credential.presentation.v1 is sent the slot without them.
+	SlotAccessTitle       = "Cluster access"
+	SlotAccessDescription = "The bearer token that signs in to this cluster, instead of the user in the kubeconfig."
 )
 
 // EnabledFromEnv reports whether the development switch is on, from getenv (os.Getenv in main).
@@ -48,7 +53,10 @@ func PlaceholderType() string { return pluginid.ID + ".placeholder/v1" }
 // host lists it for a user to enter all the same.
 func Options(enabled bool) credential.PluginOpts {
 	if enabled {
-		return credential.PluginOpts{Slots: []credential.Slot{{Name: SlotAccess, Accepts: []string{credential.TypeBearer}}}}
+		return credential.PluginOpts{Slots: []credential.Slot{{
+			Name: SlotAccess, Accepts: []string{credential.TypeBearer},
+			Title: SlotAccessTitle, Description: SlotAccessDescription,
+		}}}
 	}
 	return credential.PluginOpts{Types: []credential.Type{{
 		ID: PlaceholderType(),
