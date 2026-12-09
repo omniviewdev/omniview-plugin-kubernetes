@@ -69,3 +69,19 @@ describe('a port', () => {
     expect(of({ ports: [{ name: 'broken' }, { containerPort: 81 }] }).map((port) => port.number)).toEqual([81]);
   });
 });
+
+describe('a port that a probe asks of another host', () => {
+  it('is not checked by that probe: it is the port of another Pod, and not this container\'s', () => {
+    const [port] = of({
+      ports: [{ containerPort: 8080 }],
+      startupProbe: { httpGet: { port: 8080 } },
+      livenessProbe: { httpGet: { port: 8080, host: '10.0.0.7' } },
+      readinessProbe: { tcpSocket: { port: 8080, host: 'db.internal' } },
+    });
+    expect(port?.probes).toEqual(['startup']);
+  });
+
+  it('is checked by a probe whose host is empty, which is the Pod\'s own address', () => {
+    expect(of({ ports: [{ containerPort: 8080 }], livenessProbe: { httpGet: { port: 8080, host: '' } } })[0]?.probes).toEqual(['liveness']);
+  });
+});

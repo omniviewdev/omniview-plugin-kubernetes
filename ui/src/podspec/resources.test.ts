@@ -118,7 +118,7 @@ describe('what the Pod holds while it runs', () => {
     expect(calm[0]).toMatchObject({ key: 'cpu', initPeak: undefined, total: 0.3 });
   });
 
-  it('is limited by the sum of the limits when every container that keeps running has one, and open when one has none', () => {
+  it('is limited by the sum of the limits when every container that keeps running has one, and open when one has none: the lab\'s, whose init container asks for what the containers\' limits come to', () => {
     const lab = budgetOf(SHOWCASE);
     expect(lab.find((one) => one.key === 'memory')?.limits).toBe((128 + 64 + 64) * MI);
     expect(lab.find((one) => one.key === 'cpu')?.limits).toBeUndefined();
@@ -142,5 +142,42 @@ describe('what the Pod holds while it runs', () => {
 
   it('is nothing for a Pod that asks for nothing', () => {
     expect(budgetOf(spec({ containers: [{ name: 'c' }] }))).toEqual([]);
+  });
+});
+
+describe('the limit the Pod is held to, as the kubelet sets it on the Pod\'s cgroup', () => {
+  const memory = (value: Record<string, unknown>) => budgetOf(spec(value)).find((one) => one.key === 'memory');
+  const held = (size: string, more: Record<string, unknown> = {}) => ({ ...more, resources: { limits: { memory: size } } });
+
+  it('is the sum of the limits of the containers that keep running when no init container needs more', () => {
+    expect(memory({ initContainers: [{ name: 'migrate', ...held('64Mi') }], containers: [{ name: 'a', ...held('128Mi') }, { name: 'b', ...held('64Mi') }] })?.limits).toBe(192 * MI);
+  });
+
+  it('is the limit of an init container that is above that sum: the Pod has to hold it while it starts', () => {
+    expect(memory({ initContainers: [{ name: 'migrate', ...held('512Mi') }], containers: [{ name: 'a', ...held('128Mi') }, { name: 'b', ...held('64Mi') }] })?.limits).toBe(512 * MI);
+  });
+
+  it('counts an init container with the limits of the sidecars started before it, which keep running beside it', () => {
+    const side = { name: 'side', restartPolicy: 'Always', ...held('64Mi') };
+    expect(memory({ initContainers: [side, { name: 'migrate', ...held('256Mi') }], containers: [{ name: 'a', ...held('128Mi') }] })?.limits).toBe(320 * MI);
+    expect(memory({ initContainers: [{ name: 'migrate', ...held('256Mi') }, side], containers: [{ name: 'a', ...held('128Mi') }] })?.limits).toBe(256 * MI);
+  });
+
+  it('is not set when an init container has none: the kubelet sets no limit on the Pod then, whatever the containers say', () => {
+    const found = memory({ initContainers: [{ name: 'wait-for-db' }], containers: [{ name: 'a', ...held('128Mi') }, { name: 'b', ...held('128Mi') }] });
+    expect(found?.limits).toBeUndefined();
+    expect(found?.valueText).toBe('256 MiB / —');
+  });
+
+  it('is not set when a container has none, and a limit of zero is none', () => {
+    expect(memory({ containers: [{ name: 'a', ...held('128Mi') }, { name: 'b', resources: { requests: { memory: '64Mi' } } }] })?.limits).toBeUndefined();
+    expect(memory({ containers: [{ name: 'a', ...held('128Mi') }, { name: 'b', ...held('0') }] })?.limits).toBeUndefined();
+  });
+
+  it('is the limit the Pod states for itself in the words beside the bar, which hold over what the containers say', () => {
+    const stated = memory({ resources: { limits: { memory: '256Mi' } }, containers: [{ name: 'a', resources: { requests: { memory: '64Mi' } } }] });
+    expect(stated).toMatchObject({ podLimit: 256 * MI, limits: undefined, valueText: '64 MiB / 256 MiB' });
+    const both = memory({ resources: { limits: { memory: '512Mi' } }, containers: [{ name: 'a', ...held('128Mi') }] });
+    expect(both).toMatchObject({ podLimit: 512 * MI, limits: 128 * MI, valueText: '128 MiB / 512 MiB' });
   });
 });

@@ -28,7 +28,7 @@ describe('what a container does when it starts, runs and stops, as the lab\'s co
     const start = part(models, 'start');
     expect(start?.rows.map((candidate) => candidate.id)).toEqual(['postStart', 'startup']);
     expect(start?.domain).toEqual([0, 61]);
-    expect(row(start, 'postStart')).toMatchObject({ label: 'postStart', meta: 'exec sh -c echo started > /www/started', marks: [{ at: 0, label: 'Runs when the container is made' }] });
+    expect(row(start, 'postStart')).toMatchObject({ label: 'postStart', meta: 'exec sh -c echo started > /www/started', marks: [{ at: 0, label: 'postStart' }] });
     expect(row(start, 'startup')).toEqual({
       id: 'startup',
       label: 'Startup',
@@ -75,16 +75,16 @@ describe('what a container does when it starts, runs and stops, as the lab\'s co
     expect(to).toBe(55);
   });
 
-  it('has, on Stop, the hook that runs before the signal, with its length when it sleeps, and the grace period that ends in the kill', () => {
+  it('has, on Stop, the hook that runs before the signal, with its length when it sleeps, and the grace period that ends in the kill, the signal going out when the hook ends', () => {
     const stop = part(models, 'stop');
     expect(stop?.domain).toEqual([0, 45]);
     expect(row(stop, 'preStop')).toEqual({ id: 'preStop', label: 'preStop', meta: 'sleep 5 s', spans: [{ from: 0, to: 5, label: 'Sleeps 5 s' }], value: '5 s' });
+    // The image's own signal is not in the spec, and a Pod of a cluster that does not report it does not say it either: the row names no signal.
     expect(row(stop, 'grace')).toEqual({
       id: 'grace',
       label: 'Grace',
-      meta: 'SIGTERM',
       spans: [{ from: 0, to: 45, label: 'Grace period 45 s', shape: 'bracket' }],
-      marks: [{ at: 0, label: 'SIGTERM' }, { at: 45, label: 'SIGKILL', icon: 'close', tone: 'error' }],
+      marks: [{ at: 5, label: 'Stop signal' }, { at: 45, label: 'SIGKILL', icon: 'close', tone: 'error' }],
       value: '45 s',
     });
   });
@@ -113,8 +113,101 @@ describe('a container with nothing to say of how it lives', () => {
   it('is on a Stop of 30 seconds when the Pod states no grace period, which is the platform\'s', () => {
     const { models } = spec({ lifecycle: { preStop: { exec: { command: ['drain'] } } } });
     expect(part(models, 'stop')?.domain).toEqual([0, 30]);
-    expect(row(part(models, 'stop'), 'preStop')).toMatchObject({ meta: 'exec drain', marks: [{ at: 0, label: 'Runs before the signal' }] });
+    expect(row(part(models, 'stop'), 'preStop')).toMatchObject({ meta: 'exec drain', marks: [{ at: 0, label: 'preStop' }] });
     expect(row(part(models, 'stop'), 'preStop')?.spans).toBeUndefined();
+  });
+});
+
+describe('the moment the signal that stops a container is sent', () => {
+  const stopOf = (container: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+    const { models } = spec(container, more);
+    return part(models, 'stop');
+  };
+  const signalAt = (model: LifecycleModel | undefined) => row(model, 'grace')?.marks?.filter((mark) => mark.label !== 'SIGKILL').map((mark) => mark.at);
+
+  it('is zero for a container with no hook: the Pod is told to stop and the signal goes out at once', () => {
+    expect(signalAt(stopOf({}, { terminationGracePeriodSeconds: 60 }))).toEqual([0]);
+  });
+
+  it('is the end of a hook that sleeps: the kubelet sends the signal after the hook, and the grace period counts from before it', () => {
+    const stop = stopOf({ lifecycle: { preStop: { sleep: { seconds: 8 } } } }, { terminationGracePeriodSeconds: 60 });
+    expect(signalAt(stop)).toEqual([8]);
+    expect(row(stop, 'grace')?.spans).toEqual([{ from: 0, to: 60, label: 'Grace period 1 min', shape: 'bracket' }]);
+  });
+
+  it('is never after the kill: a hook that sleeps for longer than the grace period is cut off by it', () => {
+    expect(signalAt(stopOf({ lifecycle: { preStop: { sleep: { seconds: 90 } } } }, { terminationGracePeriodSeconds: 20 }))).toEqual([20]);
+  });
+
+  it('is not drawn for a hook whose length the spec does not say, a command or a request: the mark would say a moment nobody knows', () => {
+    for (const preStop of [{ exec: { command: ['drain'] } }, { httpGet: { port: 8080, path: '/stop' } }]) {
+      const stop = stopOf({ lifecycle: { preStop } }, { terminationGracePeriodSeconds: 60 });
+      expect(signalAt(stop)).toEqual([]);
+      expect(row(stop, 'grace')?.marks).toEqual([{ at: 60, label: 'SIGKILL', icon: 'close', tone: 'error' }]);
+    }
+  });
+
+  it('is not drawn for a hook that sleeps without saying for how long', () => {
+    expect(signalAt(stopOf({ lifecycle: { preStop: { sleep: {} } } }, { terminationGracePeriodSeconds: 60 }))).toEqual([]);
+  });
+
+  it('has no hook when the Pod gives no grace: the kubelet does not run a hook it has no time for', () => {
+    const stop = stopOf({ lifecycle: { preStop: { sleep: { seconds: 5 } } } }, { terminationGracePeriodSeconds: 0 });
+    expect(stop?.rows.map((candidate) => candidate.id)).toEqual(['grace']);
+    expect(row(stop, 'grace')?.value).toBe('0 s');
+  });
+});
+
+describe('the signal that stops a container', () => {
+  const decoded = podSpecOf({ containers: [{ name: 'c', lifecycle: { preStop: { sleep: { seconds: 2 } } } }, { name: 'plain' }] });
+  const stopWith = (name: string, stopSignal: string | undefined) => part(lifecycleOf(containerNamed(decoded, name), decoded, stopSignal === undefined ? {} : { stopSignal }), 'stop');
+
+  it('is the one the Pod\'s status says for a container whose spec names none, which is the image\'s own (nginx stops on SIGQUIT)', () => {
+    const stop = stopWith('c', 'SIGQUIT');
+    expect(row(stop, 'grace')).toMatchObject({ meta: 'SIGQUIT', marks: [{ at: 2, label: 'SIGQUIT' }, { label: 'SIGKILL' }] });
+  });
+
+  it('is a reason for a Stop of its own when it is not SIGTERM, and none when it is, which every container has', () => {
+    expect(stopWith('plain', 'SIGQUIT')?.rows.map((candidate) => [candidate.id, candidate.meta])).toEqual([['grace', 'SIGQUIT']]);
+    expect(stopWith('plain', 'SIGTERM')).toBeUndefined();
+    expect(stopWith('plain', undefined)).toBeUndefined();
+  });
+
+  it('is the container\'s own when the spec names one, whatever the status says', () => {
+    const named = podSpecOf({ containers: [{ name: 'c', lifecycle: { stopSignal: 'SIGUSR1' } }] });
+    const stop = part(lifecycleOf(containerNamed(named, 'c'), named, { stopSignal: 'SIGQUIT' }), 'stop');
+    expect(row(stop, 'grace')).toMatchObject({ meta: 'SIGUSR1', marks: [{ label: 'SIGUSR1' }, { label: 'SIGKILL' }] });
+  });
+
+  it('is not said where nothing says it: a row that names no signal, and a mark that says what it is', () => {
+    const stop = stopWith('c', undefined);
+    expect(row(stop, 'grace')?.meta).toBeUndefined();
+    expect(row(stop, 'grace')?.marks?.[0]).toMatchObject({ at: 2, label: 'Stop signal' });
+  });
+});
+
+describe('what a failed liveness probe does', () => {
+  const probe = { livenessProbe: { exec: { command: ['true'] } } };
+  const outcome = (container: Record<string, unknown>, more: Record<string, unknown> = {}) => row(part(spec({ ...probe, ...container }, more).models, 'run'), 'liveness')?.marks?.[0];
+
+  it('is a restart for a Pod that restarts its containers: the policy it has when it says none, Always, and OnFailure', () => {
+    for (const restartPolicy of [undefined, 'Always', 'OnFailure']) {
+      expect(outcome({}, restartPolicy === undefined ? {} : { restartPolicy })).toMatchObject({ label: 'Container restarted', icon: 'rotate-cw' });
+    }
+  });
+
+  it('is a kill, with nothing to restart the container after it, for a Pod that never restarts one: the Pods of a Job', () => {
+    expect(outcome({}, { restartPolicy: 'Never' })).toMatchObject({ at: 30, label: 'Container killed', icon: 'close', tone: 'error' });
+  });
+
+  it('is the container\'s own restart policy over the Pod\'s, where the container has one', () => {
+    expect(outcome({ restartPolicy: 'Always' }, { restartPolicy: 'Never' })).toMatchObject({ label: 'Container restarted' });
+    expect(outcome({ restartPolicy: 'Never' }, { restartPolicy: 'Always' })).toMatchObject({ label: 'Container killed' });
+  });
+
+  it('does not change what a failed readiness probe does, which takes a container out of service whether or not the Pod restarts it', () => {
+    const { models } = spec({ readinessProbe: { exec: { command: ['true'] } } }, { restartPolicy: 'Never' });
+    expect(row(part(models, 'run'), 'readiness')?.marks?.[0]).toMatchObject({ label: 'Out of service' });
   });
 });
 

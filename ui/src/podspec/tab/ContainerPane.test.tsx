@@ -292,7 +292,7 @@ describe('the lifecycle of a container', () => {
     expect(lifecycle.getAllByRole('group').map(nameOf)).toEqual(['Start', 'Run', 'Stop']);
     expect(rowsOf('Start')).toEqual([expect.stringMatching(/^postStart, exec sh -c/), expect.stringMatching(/^Startup, GET :http 8080 \/healthz/)]);
     expect(rowsOf('Run')).toEqual([expect.stringMatching(/^Liveness, GET :8080 \/healthz/), expect.stringMatching(/^Readiness, TCP :8080/)]);
-    expect(rowsOf('Stop')).toEqual([expect.stringMatching(/^preStop, sleep 5 s/), expect.stringMatching(/^Grace, SIGTERM/)]);
+    expect(rowsOf('Stop')).toEqual([expect.stringMatching(/^preStop, sleep 5 s/), expect.stringMatching(/^Grace: Grace period 45 s; Stop signal; SIGKILL/)]);
   });
 
   it('says what a probe does when it fails and how long that takes, in the words of its row', () => {

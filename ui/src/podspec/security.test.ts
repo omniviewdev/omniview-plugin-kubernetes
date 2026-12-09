@@ -167,3 +167,33 @@ describe('a Pod that runs on Windows', () => {
     expect(containers.get('regular:c')?.level).toBe('baseline');
   });
 });
+
+describe('a container that runs as a HostProcess', () => {
+  const hostProcess = (value: boolean, rest: Record<string, unknown> = {}) => podSecurity(spec({ hostNetwork: true, ...rest, containers: [{ name: 'c', securityContext: { windowsOptions: { hostProcess: value } } }] }));
+
+  it('fails the check of Baseline whatever the Pod says of its OS, as the server\'s admission visits every container and the OS of a Pod is optional', () => {
+    const { containers, failed } = hostProcess(true);
+    const found = containers.get('regular:c');
+    expect(checkOf(found?.baseline ?? [], 'host-process')).toMatchObject({ passed: false, value: 'true', level: 'baseline' });
+    expect(found?.level).toBe('privileged');
+    expect(failed.baseline).toContain('hostProcess');
+  });
+
+  it('has the tile of the check, passed, for a container that says it is not one, and none for a Linux container that says nothing of it', () => {
+    expect(checkOf(hostProcess(false).containers.get('regular:c')?.baseline ?? [], 'host-process')).toMatchObject({ passed: true, value: 'false' });
+    expect(checkOf(podSecurity(spec({ containers: [{ name: 'c' }] })).containers.get('regular:c')?.baseline ?? [], 'host-process')).toBeUndefined();
+  });
+});
+
+describe('what the Pod\'s own tiles say of the values it sets', () => {
+  it('is that they are the Pod\'s own: a value is inherited only where a container takes it, and the Pod takes it from nobody', () => {
+    const { pod } = podSecurity(SHOWCASE);
+    expect(pod.filter((check) => ['non-root-pod', 'user-pod', 'seccomp-pod'].includes(check.id)).map((check) => [check.id, check.inherited])).toEqual([['non-root-pod', false], ['user-pod', false], ['seccomp-pod', false]]);
+    expect(podSecurity(SHOWCASE).containers.get('regular:api')?.restricted.find((check) => check.id === 'non-root')?.inherited).toBe(true);
+  });
+
+  it('names each container beside its level, so that a Pod that is Privileged says which container makes it so', () => {
+    const { containers } = podSecurity(SHOWCASE);
+    expect([...containers.values()].map((one) => [one.name, one.level])).toEqual([['migrate', 'baseline'], ['proxy', 'privileged'], ['api', 'restricted'], ['worker', 'baseline'], ['debugger', 'privileged']]);
+  });
+});
