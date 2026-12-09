@@ -123,8 +123,9 @@ func startObserved(t *testing.T, h *credentialtest.Harness) (*Bearer, *observedS
 }
 
 func TestTheDeclarationsAreWhatTheSDKAcceptsAndWhatTheHostAttachesSourcesFor(t *testing.T) {
-	assert.Equal(t, credential.PluginOpts{Slots: []credential.Slot{{Name: "access", Accepts: []string{"core.bearer/v1"}}}}, Options(true),
-		"on: the slot, which takes the canonical bearer type, and nothing else")
+	assert.Equal(t, credential.PluginOpts{Slots: []credential.Slot{{
+		Name: "access", Accepts: []string{"core.bearer/v1"}, Title: "Cluster access", Description: SlotAccessDescription,
+	}}}, Options(true), "on: the slot, which takes the canonical bearer type, and nothing else")
 
 	off := Options(false)
 	assert.Empty(t, off.Slots, "off: no slot, so that the host reads no bindings and attaches no source")
