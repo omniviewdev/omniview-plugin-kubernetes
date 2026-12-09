@@ -24,6 +24,7 @@
 - 2026-12-09: the review of the PR (the lead's `plugin-review.md`, head `65f8fffb`) answered. Host: re-vendored from `origin/main` `5b120ea9c` after #1022 merged (`1dfc6ea40f`); `pnpm run typecheck` and `pnpm test` passed on it before any change. Red tests first (`5b313f1b58`, the models; `061268915d`, the views), then the models (`bc8e0bbe50`) and the views (`0ddaa51d87`).
 - 2026-12-09: ran in `ui/` after the last commit: `pnpm run typecheck` (passes), `pnpm run lint` (0 errors; the 3 warnings of `discovered/page.tsx` as before), `pnpm test` (217 files, 6,977 tests), `pnpm run test:scripts` (44 tests), `pnpm run build`.
 - 2026-12-09: CodeRabbit was asked for with `@coderabbitai review` and answered "Review skipped: 113 files exceed the limit of 100": it did not review, there is no comment to answer, and there will be none (AGENTS rule 16).
+- 2026-12-09: the screenshots in `docs/status/CV1-k8s/` were retaken on `origin/main` `5b120ea9c` (all twelve, WebKit, dark, 1440 × 900) and `pod-container`, `pod-entry` and `statefulset-container` added in Chromium at 1280 × 800 (`*-chromium-1280x800.png`).
 
 ## Dev tools
 
