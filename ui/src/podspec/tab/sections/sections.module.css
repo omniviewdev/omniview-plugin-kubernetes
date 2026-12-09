@@ -41,9 +41,19 @@
   min-width: 0;
 }
 
-.meterRow > :first-child {
+.meterRow > :nth-child(2) {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* The name of a bar: a fixed column, so that the bars of one section start and end at one place. */
+.meterLabel {
+  flex: none;
+  width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ov-fg-muted);
 }
 
 .restart {
@@ -63,10 +73,20 @@
 
 .port {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ov-spacing-8);
   min-height: var(--ov-control-height);
   min-width: 0;
+}
+
+.port > * {
+  flex: 0 0 auto;
+}
+
+.port > .portName,
+.port > .portContainer {
+  flex: 0 1 auto;
 }
 
 .portNumber {
@@ -189,7 +209,8 @@
 
 .weight {
   display: inline-flex;
-  width: 56px;
+  flex: none;
+  width: 96px;
 }
 
 .notice {

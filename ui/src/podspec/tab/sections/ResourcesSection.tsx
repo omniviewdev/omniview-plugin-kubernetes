@@ -27,6 +27,9 @@ function MeterOf({ resource, max, width }: { readonly resource: ContainerResourc
   const marks: readonly MeterMark[] = limit === undefined ? [] : [{ at: limit, label: `Limit ${quantityText(unit, limit)}` }];
   return (
     <div className={styles.meterRow} data-resource={resource.key}>
+      <span className={styles.meterLabel} data-ov-prose="data">
+        {label}
+      </span>
       <Meter label={label} max={max} parts={parts} marks={marks} end={limit === undefined ? 'open' : 'closed'} valueText={valueText} valueWidth={width} />
       {resource.restart ? (
         <span className={styles.restart}>

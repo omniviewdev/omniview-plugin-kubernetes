@@ -18,7 +18,14 @@ function BudgetMeter({ budget }: { readonly budget: Budget }) {
     ...(budget.initPeak === undefined ? [] : [{ at: budget.initPeak, label: `Init peak ${words(budget.initPeak)}`, tone: 'warning' as const }]),
   ];
   const max = Math.max(budget.total, budget.limits ?? 0, budget.podLimit ?? 0, budget.initPeak ?? 0);
-  return <Meter label={budget.label} max={max} parts={parts} marks={marks} size="tall" valueText={budget.valueText} valueWidth={18} />;
+  return (
+    <div className={styles.meterRow}>
+      <span className={styles.meterLabel} data-ov-prose="data">
+        {budget.label}
+      </span>
+      <Meter label={budget.label} max={max} parts={parts} marks={marks} size="tall" valueText={budget.valueText} valueWidth={18} />
+    </div>
+  );
 }
 
 /**

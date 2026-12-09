@@ -62,7 +62,7 @@ const columnsOf = (resolve: Resolve): ReadonlyArray<DataTableColumn<MountRow>> =
   },
   { id: 'type', header: 'Type', fit: 'fixed', width: 120, cell: (row) => <VolumeTypeCell row={row.row} /> },
   { id: 'source', header: 'Source', fit: 'flex', text: (row) => [sourceRun(row.row)], cell: (row) => <VolumeSourceCell row={row.row} resolve={resolve} /> },
-  { id: 'access', header: 'Access', fit: 'fixed', width: 136, cell: (row) => <Access access={row.access} /> },
+  { id: 'access', header: 'Access', fit: 'fixed', width: 168, cell: (row) => <Access access={row.access} /> },
 ];
 
 /** What a container mounts, a row for each path in the order of the paths: what it is of, and whether it can be written. The same volumes and cells as the Overview's table of volumes. Nothing for a container that mounts none. */
