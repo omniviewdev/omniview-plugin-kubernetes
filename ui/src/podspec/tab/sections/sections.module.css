@@ -369,11 +369,12 @@
   gap: var(--ov-spacing-8);
 }
 
-/* The chips of the sources keep to the width they are given: what does not fit is a +N chip. */
+/* The chips of the sources keep to the width they are given: a name that does not fit is cut in the middle, and what does not fit after it is a +N chip. The column of a tree is as wide as its widest cell, so this is what keeps the names of the paths their room. */
 .mountSource {
   display: flex;
-  flex: 0 1 320px;
+  flex: 0 1 224px;
   min-inline-size: 0;
+  max-inline-size: 224px;
 }
 
 .mountAccess {

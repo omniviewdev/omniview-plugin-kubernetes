@@ -55,10 +55,10 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
   const { listed, namespace, environment } = models;
   const { spec: container, status, state } = listed;
   const live = subject.mode === 'pod' ? actions : undefined;
-  // Resources and ports share a row where the panel has the room, and each table, tree and matrix has a row of its own: what a section is wide for is said here, and the grid does the rest at any width of the panel.
+  // What a section is wide for is said here, and the grid does the rest at any width of the panel: the resources and how it runs take the room they need, and each table of ports with their buttons, each tree, table and matrix has a row of its own.
   const sections: readonly SectionGridSection[] = [
     { id: 'resources', content: <ResourcesSection model={models.resources} scales={models.scales} qos={models.qos} /> },
-    { id: 'ports', content: <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} /> },
+    { id: 'ports', content: <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} />, span: 'full' },
     { id: 'lifecycle', content: <LifecycleSection model={models.lifecycle} waitingSince={models.waitingSince} />, span: 'full' },
     { id: 'environment', content: <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />, span: 'full' },
     { id: 'mounts', content: <MountsSection model={models.mounts} resolve={resolve} namespace={namespace} container={name} readSecret={readSecret} />, span: 'full' },

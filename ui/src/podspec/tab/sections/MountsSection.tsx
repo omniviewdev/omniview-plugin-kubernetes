@@ -58,6 +58,15 @@ function Type({ row }: { readonly row: MountRow }) {
   );
 }
 
+/** What the volume of a mount is of, as the Overview's table says it, in a box that keeps to a width: a name that is longer is cut in the middle, so that the name of the path keeps its room. */
+function Source({ row, resolve }: { readonly row: MountRow; readonly resolve: Resolve }) {
+  return (
+    <span className={styles.mountSource}>
+      <VolumeSourceCell row={row.row} resolve={resolve} />
+    </span>
+  );
+}
+
 /** The line of a mount whose path a tree cannot say: the line of the tree without its nesting, with the same parts in the same order. */
 function Line({ row, path, resolve }: { readonly row: MountRow; readonly path: string; readonly resolve: Resolve }) {
   return (
@@ -66,9 +75,7 @@ function Line({ row, path, resolve }: { readonly row: MountRow; readonly path: s
         <MiddleEllipsis path>{path}</MiddleEllipsis>
       </span>
       <Type row={row} />
-      <span className={styles.mountSource}>
-        <VolumeSourceCell row={row.row} resolve={resolve} />
-      </span>
+      <Source row={row} resolve={resolve} />
       <span className={styles.mountAccess}>
         <Access access={row.access} />
       </span>
@@ -120,7 +127,7 @@ export function MountsSection({
           rows={mounts.map(({ row, path }): PathTreeRow => ({
             path,
             type: <Type row={row} />,
-            cells: { source: <VolumeSourceCell row={row.row} resolve={resolve} />, access: <Access access={row.access} /> },
+            cells: { source: <Source row={row} resolve={resolve} />, access: <Access access={row.access} /> },
             ...(row.row.volume === '' ? {} : { tip: `Volume ${row.row.volume}` }),
             ...(row.files === undefined || row.files.length === 0 || hasMountsUnder(mounts, path) ? {} : { details: <MountFiles files={row.files} resolve={resolve} namespace={namespace} covering={covering} /> }),
           }))}
