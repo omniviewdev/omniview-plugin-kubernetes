@@ -3,6 +3,7 @@ import { SensitiveValue } from '@omniviewdev/kit';
 import { kindFailure } from '../../../kinds/state';
 import type { EnvValue, Reveal } from '../../env';
 import { revealKeyOf, type ReadSecret } from '../../reveal';
+import { useRevision } from '../useRevision';
 
 /** What a read for a press resolves to, or is ended by: the part hands it a signal that lives for as long as the value is shown. */
 type Ask = (signal: AbortSignal) => Promise<string>;
@@ -54,14 +55,15 @@ export type CoveredValueProps = {
 
 /**
  * The value of a variable that stays covered until a person asks for it: a Secret's key (the mask and its size) or an inline value whose name says it is a credential (the mask alone). It is the kit's `SensitiveValue`: Reveal asks once for a press, the
- * value lives in the part and nowhere else, and it is covered again on Hide and whenever anything it was read for changes, which is every input of the read (`revealKeyOf`). A Secret the cluster does not let the person read says so as the reason of a
- * Reveal that does nothing, and not as a failure.
+ * value lives in the part and nowhere else, and it is covered again on Hide and whenever anything it was read for changes, which is every input of the read (`revealKeyOf`; for an inline value its text is compared, by `useRevision`, since the key can hold
+ * no part of it). A Secret the cluster does not let the person read says so as the reason of a Reveal that does nothing, and not as a failure.
  */
 export function CoveredValue({ name, value, container, readSecret, overridden, refused, onRefused }: CoveredValueProps) {
   const reveal = overridden ? undefined : value.reveal;
+  const revision = useRevision(reveal?.kind === 'inline' ? reveal.text : undefined);
   const secret = reveal?.kind === 'secret' ? reveal.reference.address.id : undefined;
   const denied = secret !== undefined && refused.has(secret);
-  const key = reveal === undefined ? JSON.stringify(['covered', container, name]) : revealKeyOf(reveal, name, container);
+  const key = reveal === undefined ? JSON.stringify(['covered', container, name]) : revealKeyOf(reveal, name, container, revision);
   return (
     <SensitiveValue
       label={name}

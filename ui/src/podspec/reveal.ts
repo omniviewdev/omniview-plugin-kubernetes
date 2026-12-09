@@ -41,25 +41,16 @@ export function secretReader(pluginID: string): ReadSecret {
   };
 }
 
-/** A fingerprint of a text, to tell one value from another: it says a value changed and nothing of what it is. */
-function fingerprintOf(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let at = 0; at < text.length; at += 1) {
-    hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
-  }
-
-  return `${String(text.length)}:${(hash >>> 0).toString(16)}`;
-}
-
 /**
  * What a value was read for, as the one key under which it is shown: every input of the read, so that a value read for one thing is never shown for another. For a Secret's key: the connection, the namespace, the name and the incarnation of the Secret
- * (all in its reference), the key, the version, and the container and the variable the row is of. For an inline value: the value itself (as a fingerprint, so that a record that says another value covers it) and the variable and the container. The parts are told
- * apart by their place and not by how they run together.
+ * (all in its reference), the key, the version, and the container and the variable the row is of. For an inline value: the variable and the container, and `revision`, how many times its text has changed (`useRevision`, which compares the texts). The key
+ * holds nothing of an inline value, not a part of it, a digest of it or its length: two values can have one digest, and a value that was read for one text must not stay shown for another. A Secret's key has no revision: all that it was read for is in its key.
+ * The parts are told apart by their place and not by how they run together.
  */
-export function revealKeyOf(reveal: Reveal, variable: string, container: string): string {
+export function revealKeyOf(reveal: Reveal, variable: string, container: string, revision: number): string {
   return JSON.stringify(
     reveal.kind === 'inline'
-      ? ['inline', container, variable, fingerprintOf(reveal.text)]
+      ? ['inline', container, variable, revision]
       : ['secret', container, variable, reveal.route.connection, reveal.reference, reveal.key, reveal.version],
   );
 }
