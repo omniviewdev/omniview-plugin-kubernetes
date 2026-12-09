@@ -101,6 +101,40 @@ describe('the rows of the environment', () => {
   });
 });
 
+describe('a reference to another variable', () => {
+  it('says what the variable comes to, in place of the reference, as the button that shows that variable alone', () => {
+    const onVariable = vi.fn();
+    draw(modelOf({ env: [{ name: 'HOST', value: 'db' }, { name: 'URL', value: 'http://$(HOST):80/' }] }), { onVariable });
+    const url = rowOf('URL');
+    expect(url).toHaveTextContent('http://db:80/');
+    expect(url).not.toHaveTextContent('$(HOST)');
+    fireEvent.click(within(url).getByRole('button', { name: /HOST/ }));
+    expect(onVariable).toHaveBeenCalledWith('HOST');
+  });
+
+  it('says what a field of the Pod comes to, through the variable that holds it', () => {
+    draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }), { filter: { source: null, query: 'POD_IP' } });
+    expect(rowOf('POD_IP')).toHaveTextContent(/\d+\.\d+\.\d+\.\d+/);
+  });
+
+  it('is the variable\'s name where what it comes to is not known (a Secret\'s key, which is not in the page), and still the button that shows it', () => {
+    draw(modelOf({ env: [{ name: 'DB_USER', valueFrom: { secretKeyRef: { name: 'app-db', key: 'username' } } }, { name: 'URL', value: 'postgres://$(DB_USER)@db' }] }, LAB));
+    const url = rowOf('URL');
+    expect(url).toHaveTextContent('postgres://⟨DB_USER⟩@db');
+    expect(within(url).getByRole('button', { name: 'DB_USER' })).toBeInTheDocument();
+  });
+});
+
+describe('a field that only a Pod answers, in the template of a workload', () => {
+  it('has no value of its own, in a muted dash that says it is each Pod\'s, and the path in the column it is from', () => {
+    draw(modelOf({ env: [{ name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } }] }));
+    const [, value, from] = within(rowOf('POD_IP')).getAllByRole('cell');
+    expect(within(value as HTMLElement).getByRole('img', { name: /Per Pod/ })).toBeInTheDocument();
+    expect(value).not.toHaveTextContent('status.podIP');
+    expect(from).toHaveTextContent('status.podIP');
+  });
+});
+
 describe('a Secret in the environment', () => {
   it('is the mask and the size of the value, and the value is nowhere in the page', () => {
     const { container } = draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }));
