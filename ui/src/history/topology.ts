@@ -23,8 +23,6 @@ export type Scene = {
   readonly edges: readonly GraphEdge[];
   readonly kinds: Readonly<Record<string, GraphKind>>;
   readonly centreId: string;
-  /** How many rings there are around the centre: at least one. */
-  readonly steps: number;
   readonly centreUnobserved: boolean;
 };
 
@@ -99,7 +97,6 @@ export function sceneOf(read: GraphHistoryNeighbourhood, kindName: (type: string
     edges,
     kinds,
     centreId: centre?.id ?? '',
-    steps: nodes.reduce((most, node) => Math.max(most, Math.abs(node.depth)), 1),
     centreUnobserved: centre?.unobserved === true,
   };
 }

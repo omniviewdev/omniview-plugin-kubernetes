@@ -8,16 +8,17 @@ import { TopologyGuide } from './guides';
 import styles from './history.module.css';
 import { kindNameOf } from './kindNames';
 import { topologyBanner, topologyCounts, topologyMarks } from './marks';
-import { BannerView, Marks, OpenInGraph, Starting } from './parts';
+import { BannerView, Clearing, Marks, NotLive, OpenInGraph, Waiting } from './parts';
 import type { Followed } from './recording';
 import { lastKnown } from './topology';
-import { useTopology, type Topology } from './useTopology';
-import { TOPOLOGY } from './words';
+import { DEPTH, useTopology, type Topology } from './useTopology';
+import { MARKS, TOPOLOGY } from './words';
 
-// The Topology tab of an object's page: the resources around it and the relationships between them, drawn on the kit's canvas, with a small time strip under it to look at the past. The graph is live (it follows the history every thirty
-// seconds, and the strip says so with its live mark) or as of an instant, and the one banner over the tab is that instant with the way back. What makes the graph less than the whole truth is a mark and not a sentence (a half-filled dot for what
-// was not observed, the plus of a count that was cut, the hatching of a time nobody watched), and a resource the history could not see at that time is drawn as the last state it was seen in, never as present. The words of each mark are its
-// tip and the rows of the guide at the end of the toolbar.
+// The Topology tab of an object's page: the resources around it and the relationships between them, drawn on the kit's canvas, with a small time strip under it to look at the past. The graph is live (it is read again when the host says the history
+// changed, and on no other cause, and the strip says so with its live mark) or as of an instant, and the one banner over the tab is that instant with the way back. The canvas lays the graph out in rings, and keeps the places of what stays when it is
+// read again: nothing here asks it to lay out or fit again for a refresh. What makes the graph less than the whole truth is a mark and not a sentence (a half-filled dot for what was not observed, the plus of a count that was cut, the hatching of a time
+// nobody watched, the kit's stale mark for a tab the host does not tell of changes), and a resource the history could not see at that time is drawn as the last state it was seen in, never as present. The words of each mark are its tip and the rows of
+// the guide at the end of the toolbar.
 
 export type TopologyTabProps = {
   readonly history: HistoryHostV1;
@@ -51,7 +52,7 @@ function Canvas({ topology, name, time, early, selected, view, onSelect, onView 
   }
 
   if (graph.kind === 'starting') {
-    return <Starting />;
+    return <Waiting mark={MARKS.starting} />;
   }
 
   if (graph.kind === 'failed') {
@@ -77,8 +78,9 @@ function Canvas({ topology, name, time, early, selected, view, onSelect, onView 
       nouns={{ node: TOPOLOGY.nodes, edge: TOPOLOGY.edges }}
       centreId={scene.centreId}
       selectedId={selected}
-      steps={scene.steps}
-      fit={`${topology.at}:${String(scene.nodes.length)}`}
+      layout="rings"
+      steps={DEPTH}
+      fit={String(DEPTH)}
       legend={LEGEND}
       view={view}
       onSelect={onSelect}
@@ -87,7 +89,7 @@ function Canvas({ topology, name, time, early, selected, view, onSelect, onView 
   );
 }
 
-export function TopologyTab({ history, reference, followed, name, historyStart }: TopologyTabProps) {
+function TopologyBody({ history, reference, followed, name, historyStart }: TopologyTabProps) {
   const topology = useTopology({ history, reference, historyStart, kindName: kindNameOf });
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const [view, setView] = useState<GraphView>('graph');
@@ -108,6 +110,7 @@ export function TopologyTab({ history, reference, followed, name, historyStart }
   return (
     <div className={styles.tab}>
       <div className={styles.toolbar}>
+        <NotLive history={history} />
         <Marks marks={topologyMarks(topology, followed, banner)} />
         <div className={styles.actions}>
           <OpenInGraph onOpen={open} failure={failure} />
@@ -152,4 +155,12 @@ export function TopologyTab({ history, reference, followed, name, historyStart }
       )}
     </div>
   );
+}
+
+/**
+ * The Topology tab. While the host is clearing the connection's history nothing is read from it and the tab says so, with the glyph and the word the Graph page uses; the body that reads is another component, so that it begins its reads when the
+ * clearing ends, and not before.
+ */
+export function TopologyTab(props: TopologyTabProps) {
+  return props.followed.state === 'clearing' ? <Clearing guide={<TopologyGuide />} /> : <TopologyBody {...props} />;
 }

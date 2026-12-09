@@ -25,6 +25,7 @@
 - 2026-12-09: ran in `ui/` after the last commit: `pnpm run typecheck` (passes), `pnpm run lint` (0 errors; the 3 warnings of `discovered/page.tsx` as before), `pnpm test` (217 files, 6,977 tests), `pnpm run test:scripts` (44 tests), `pnpm run build`.
 - 2026-12-09: CodeRabbit was asked for with `@coderabbitai review` and answered "Review skipped: 113 files exceed the limit of 100": it did not review, there is no comment to answer, and there will be none (AGENTS rule 16).
 - 2026-12-09: the screenshots in `docs/status/CV1-k8s/` were retaken on `origin/main` `5b120ea9c` (all twelve, WebKit, dark, 1440 × 900) and `pod-container`, `pod-entry` and `statefulset-container` added in Chromium at 1280 × 800 (`*-chromium-1280x800.png`).
+- 2026-12-09: merged `origin/feature/ui-next` (conflicts: `ui/pnpm-lock.yaml`, `ui/src/contract/page.ts`, `ui/src/kinds/nodes/shell.test.tsx`, `ui/vendor/HOST_COMMIT`, `ui/vendor/omniviewdev-kit-0.7.4.tgz`). The vendor set was regenerated with `hack/vendor-host.sh` from a clean detached `origin/main` `9188a5801` (both sides had vendored different commits), not hand-merged; the Node shell test keeps the kit chip selector (`[data-ov-tone]`). In `ui/`: `typecheck`, `lint` (0 errors, the same 3 warnings), `test` (221 files, 7,028 tests), `test:scripts` (44) and `build` pass.
 
 ## Dev tools
 

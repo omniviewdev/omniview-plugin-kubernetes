@@ -1,10 +1,11 @@
 import { createHistoryDouble, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { isValidElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, DetailSource } from '../contract/v1';
 
-import { CONFIG_MAP, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, infoOf, recordedOf, referenceOf } from './testing';
+import { CONFIG_MAP, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, at, infoOf, recordedOf, referenceOf } from './testing';
 import { useHistoryTabs } from './useHistoryTabs';
 
 // What an object's page offers of the history. The handle is the runtime's test double: it answers what the test says, when it says it. What is under test is when a tab is offered (a handle, a view, an object, and the host saying it follows
@@ -26,6 +27,12 @@ function mount(over: Partial<Mounted> = {}) {
 }
 
 const tabIds = (source: DetailSource): readonly string[] | undefined => source.view?.extraTabs?.map((tab) => tab.id);
+
+/** The key of the element that draws a tab: a tab that is drawn again with another key is another tab, with nothing of what the first held. */
+function keyOf(source: DetailSource, id: string): string | undefined {
+  const tab = source.view?.tabs[id];
+  return tab?.kind === 'custom' && isValidElement(tab.content) ? (tab.content.key ?? undefined) : undefined;
+}
 
 /** The host says what it records: the first `info` read is answered. */
 async function know(history: HistoryDouble, info: HistoryInfoV1) {
@@ -137,5 +144,58 @@ describe('when a page offers the history\'s tabs', () => {
 
     expect(tabIds(result.current)).toBeUndefined();
     expect(second.readsOf('info')).toHaveLength(1);
+  });
+
+  it('offers none on a handle that cannot tell a page of changes (one from before the calls that do), and reads nothing from it: there is no timer to fall back on', () => {
+    const history = createHistoryDouble();
+    const older = { ...history.host };
+    Reflect.deleteProperty(older, 'onChange');
+    const props = { history: older, source: sourceOf() };
+
+    const { result } = mount(props);
+
+    expect(result.current).toBe(props.source);
+    expect(history.reads()).toHaveLength(0);
+  });
+
+  it('asks the host what it records again when it says that changed, and for nothing else however long the page stays', async () => {
+    vi.useFakeTimers();
+    try {
+      const history = createHistoryDouble();
+      mount({ history: history.host });
+      await know(history, infoOf([recordedOf(POD)]));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+      });
+      expect(history.readsOf('info')).toHaveLength(1);
+      act(() => {
+        history.change({ recording: true });
+      });
+
+      expect(history.readsOf('info')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('makes each tab another one when the history was cleared, so that what it drew of what was deleted is dropped at once, and still offers it while the history is being cleared', async () => {
+    const history = createHistoryDouble();
+    const { result } = mount({ history: history.host });
+    await know(history, infoOf([recordedOf(POD)]));
+    const before = { history: keyOf(result.current, 'history'), topology: keyOf(result.current, 'topology') };
+    act(() => {
+      history.change({ recording: true });
+    });
+
+    const types = [recordedOf(POD, { state: 'starting' })];
+    await act(async () => {
+      history.readsOf('info')[1]?.answer(infoOf(types, { recording: { connected: true, environment: false, cleared: at('2026-12-05T10:00:00Z'), clearing: true, types, unrecordedRelationships: [] } }));
+      await Promise.resolve();
+    });
+
+    expect(tabIds(result.current)).toEqual(['history', 'topology']);
+    expect(keyOf(result.current, 'history')).not.toBe(before.history);
+    expect(keyOf(result.current, 'topology')).not.toBe(before.topology);
   });
 });
