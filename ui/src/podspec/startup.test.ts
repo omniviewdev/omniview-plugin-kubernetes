@@ -85,6 +85,71 @@ describe('an init container that fails', () => {
   });
 });
 
+describe('a container that crash-loops', () => {
+  // The shape of the lab's `crashloop` Pod: `boom` is in the back-off between two runs (`CrashLoopBackOff`), and the run that ended is its `lastState`. At 1,200 s the run that ended was the one from 600 s to 660 s.
+  const looping = (lastState: Record<string, unknown> | undefined) =>
+    podOf(
+      { containers: [{ name: 'ok' }, { name: 'boom' }] },
+      {
+        phase: 'Running',
+        conditions: [condition('PodScheduled', 2), condition('Initialized', 3), condition('Ready', 4, 'False')],
+        containerStatuses: [
+          { name: 'ok', state: { running: { startedAt: iso(5) } } },
+          { name: 'boom', restartCount: 140, state: { waiting: { reason: 'CrashLoopBackOff' } }, ...(lastState === undefined ? {} : { lastState }) },
+        ],
+      },
+    );
+  const RAN = { terminated: { exitCode: 3, reason: 'Error', startedAt: iso(600), finishedAt: iso(660) } };
+
+  it('draws the run that ended, in the tone of an error with its exit, and waits from where that run ended and not from the stage before it, which a crash loop left long ago', () => {
+    const model = startupOf(looping(RAN), NOW(1_200));
+    expect(model?.unit).toBe('min');
+    expect(model?.rows[2]?.spans).toMatchObject([
+      { from: 10, to: 11, tone: 'error', label: 'Error, exit 3' },
+      { from: 11, to: 20, shape: 'hatch', label: 'Waiting, CrashLoopBackOff' },
+    ]);
+    expect(model?.rows[2]?.spans).toHaveLength(2);
+  });
+
+  it('says how long the run that ended took, as a container that ended says it', () => {
+    expect(startupOf(looping(RAN), NOW(1_200))?.rows[2]?.value).toBe('1 min');
+  });
+
+  it('draws no run for one that never started (the zero time is no start, as a StartError leaves it), and still waits from where it ended', () => {
+    const never = { terminated: { exitCode: 128, reason: 'StartError', startedAt: '0001-01-01T00:00:00Z', finishedAt: iso(660) } };
+    const row = startupOf(looping(never), NOW(1_200))?.rows[2];
+    expect(row?.spans).toMatchObject([{ from: 11, to: 20, shape: 'hatch', label: 'Waiting, CrashLoopBackOff' }]);
+    expect(row?.spans).toHaveLength(1);
+    expect(row?.value).toBeUndefined();
+  });
+
+  it('waits from the stage before it when nothing of it ended', () => {
+    expect(startupOf(looping(undefined), NOW(1_200))?.rows[2]?.spans).toMatchObject([{ from: 3 / 60, to: 20, shape: 'hatch' }]);
+  });
+
+  it('has an axis that reaches the end of the run when the moment is before it, so that nothing is drawn past the end, and no stripes where nothing waits', () => {
+    const model = startupOf(looping(RAN), NOW(630));
+    expect(model?.domain).toEqual([0, 11]);
+    expect(model?.rows[2]?.spans).toMatchObject([{ from: 10, to: 11 }]);
+    expect(model?.rows[2]?.spans).toHaveLength(1);
+  });
+
+  it('is the same for an init container in its back-off: its run, then its wait, and the container behind it waits from the stage as it did', () => {
+    const pod = podOf(
+      { initContainers: [{ name: 'setup' }], containers: [{ name: 'c' }] },
+      {
+        phase: 'Pending',
+        conditions: [condition('PodScheduled', 2)],
+        initContainerStatuses: [{ name: 'setup', restartCount: 9, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: RAN }],
+        containerStatuses: [{ name: 'c', state: { waiting: { reason: 'PodInitializing' } } }],
+      },
+    );
+    const [, setup, container] = startupOf(pod, NOW(1_200))?.rows ?? [];
+    expect(setup?.spans).toMatchObject([{ from: 10, to: 11, tone: 'error', label: 'Error, exit 3' }, { from: 11, to: 20, shape: 'hatch', label: 'Waiting, CrashLoopBackOff' }]);
+    expect(container?.spans).toMatchObject([{ from: 2 / 60, to: 20, shape: 'hatch', label: 'Waiting, PodInitializing' }]);
+  });
+});
+
 describe('a Pod that is not ready', () => {
   const LIVE = podOf(
     { containers: [{ name: 'a' }, { name: 'b' }] },
