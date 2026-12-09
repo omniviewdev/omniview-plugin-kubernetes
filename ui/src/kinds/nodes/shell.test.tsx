@@ -82,7 +82,8 @@ describe('Node shell: the confirmation, every time', () => {
     mount();
     press('Node shell');
     const dialog = screen.getByRole('dialog', { name: 'Open a shell on kind-worker?' });
-    expect(within(dialog).getByText('Privileged')).toHaveAttribute('data-ov-tone', 'warning');
+    // The kit's chip holds its words in a span of its own, so the tone is on the chip that holds them.
+    expect(within(dialog).getByText('Privileged').closest('[data-ov-tone]')).toHaveAttribute('data-ov-tone', 'warning');
     expect(within(dialog).getByText('Host PID · Host network')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     expect(open).not.toHaveBeenCalled();
