@@ -88,7 +88,11 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
       <Stack gap={12}>
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {[organization?.sentence, filing?.sentence, identities?.sentence].map((sentence) => (sentence === undefined ? null : <OrganizationNotice key={sentence} sentence={sentence} />))}
-        {row.reason === undefined ? null : <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status">{row.reason}</Notice>}
+        {row.reason === undefined ? null : (
+          <Notice tone={toneOf(row.role) ?? 'info'} title={row.word} live="status" actions={row.credentialRefused === true && connections.openCredentials !== undefined ? <Button size="compact" icon="key-round" onClick={connections.openCredentials}>Credentials</Button> : undefined}>
+            {row.reason}
+          </Notice>
+        )}
         <SectionCard title="Connection" pad>
           <KeyValue rows={facts} />
         </SectionCard>

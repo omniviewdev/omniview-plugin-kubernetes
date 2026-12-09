@@ -36,6 +36,16 @@ const row = (key: string, state: ConnectionStateV1, over: Partial<ConnectionRow>
 
 const STATES = Object.keys(WORDS) as ConnectionStateV1[];
 
+describe('a connection the host refused on its credential', () => {
+  it('is a row that says so, and is offered a retry and never the sign-in: signing in does not end it', () => {
+    const [refused, plain] = rowsOf([connectionOf('north', 'failed', { reason: 'Its credential is not valid for this server.', credentialRefused: true }), connectionOf('south', 'failed')]);
+
+    expect(refused).toMatchObject({ state: 'failed', reason: 'Its credential is not valid for this server.', credentialRefused: true });
+    expect(plain).not.toHaveProperty('credentialRefused');
+    expect(primaryOf(refused!).label).toBe('Retry');
+  });
+});
+
 describe('the facts line of the home page', () => {
   it('says how many connections there are and how they stand, and leaves out every part that is zero but the count: a start under way, a stopped connection and a failure other than a sign-in are all not connected', () => {
     const all = ['connected', 'connected', 'unauthorized', 'connecting', 'disconnected', 'failed'].map((state, index) => row(`c${String(index)}`, state as ConnectionStateV1));

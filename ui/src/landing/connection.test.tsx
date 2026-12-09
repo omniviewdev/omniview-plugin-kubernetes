@@ -44,8 +44,8 @@ const LABELS = { 'kubeconfig.cluster': 'north-cluster', 'kubernetes.server': 'ht
 const north = (state: Parameters<typeof connectionOf>[1] = 'connected', over: Partial<ConnectionV1> = {}) => connectionOf('north', state, { labels: LABELS, ...over });
 
 /** The page for the connection the route names, over a host that has `rename` when `renames` and gives the page the members it is told to; `draw` draws it again for another route, as the host does when only the parameters change (it keeps the page). */
-function mount(view: ConnectionsViewV1, params: Record<string, string> = { id: 'north' }, members: Partial<CustomPageContextV1> = {}, renames = false) {
-  const host = hostOf(view, renames);
+function mount(view: ConnectionsViewV1, params: Record<string, string> = { id: 'north' }, members: Partial<CustomPageContextV1> = {}, renames = false, credentials = false) {
+  const host = hostOf(view, renames, credentials);
   const page = (route: Record<string, string>) => (
     <LinkProvider handler={links}>
       <MenuHost>
@@ -162,6 +162,34 @@ describe('the settings of one connection', () => {
       expect(verb).toHaveBeenCalledTimes(1);
       expect(verb.mock.calls[0]?.[0]).toBe('north');
     }
+  });
+
+  // The host refused to start the connection on its credential (`credentialRefused`): it says why, as a failure and not a sign-in, and offers the Credentials page where the credential is dealt with, in the notice of the connection and in the answer to a start that failed.
+  it('says why the host refused a connection on its credential, offers the Credentials page for it, and never the sign-in: the notice of the connection and the answer to a start that failed both have it', async () => {
+    const refused = north('failed', { reason: 'Its credential is not valid for this server.', credentialRefused: true });
+    const { connect, openCredentials } = mount(viewOf(refused), { id: 'north' }, {}, false, true);
+    expect(screen.getByText('Its credential is not valid for this server.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    fireEvent.click(within(screen.getByText('Its credential is not valid for this server.').closest('[role]') as HTMLElement).getByRole('button', { name: 'Credentials' }));
+    expect(openCredentials).toHaveBeenCalledTimes(1);
+
+    connect.mockResolvedValueOnce({ ok: false, reason: 'Its credential is not valid for this server.' });
+    fireEvent.click(button('Retry'));
+    expect(await screen.findByText("Couldn't connect north.")).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Credentials' })).toHaveLength(2);
+    fireEvent.click(within(screen.getByText("Couldn't connect north.").closest('[role]') as HTMLElement).getByRole('button', { name: 'Credentials' }));
+    expect(openCredentials).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers no Credentials page for a failure that is no refusal of the credential, or where the host has none', async () => {
+    mount(viewOf(north('failed', { reason: 'The connection did not start.' })), { id: 'north' }, {}, false, true);
+    expect(screen.queryByRole('button', { name: 'Credentials' })).toBeNull();
+    cleanup();
+    const { connect } = mount(viewOf(north('failed', { reason: 'Its credential is not valid for this server.', credentialRefused: true })));
+    connect.mockResolvedValueOnce({ ok: false, reason: 'Its credential is not valid for this server.' });
+    fireEvent.click(button('Retry'));
+    expect(await screen.findByText("Couldn't connect north.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Credentials' })).toBeNull();
   });
 
   it('offers the plugin\'s Settings beside the verbs for a certificate that is not trusted, where the mock sends the person, and for no other state', () => {
