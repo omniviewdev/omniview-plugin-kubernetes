@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import type { PanelHostV1 } from '../../contract/v1';
 import { podDefinition } from '../../kinds/pods/definition';
+import type { PaneAction } from '../../podspec/tab/actions';
 import type { PodDetail } from '../data/object';
 
 // The Forward port entries of a Pod's header (PF3). The mock puts `port-forward` in the menu of a Pod's header (MOCK k8s-resource.js:560, `LAYOUT.Pod`: menu ['port-forward', 'debug', 'events', 'copy'], labelled 'Forward port…'
@@ -69,6 +70,8 @@ export type PodForwardInputs = {
 export type PodForwardCommand = {
   readonly entries: readonly PageHeaderMenuItem[];
   readonly operation?: PageOperation | undefined;
+  /** The Forward button of one port of one container, as the Containers tab draws it beside the port: the entry of that port, which says what the entry says while the host works. None for a port the host cannot forward (not TCP, not of a regular container, not declared), for a Pod that does not run, and where the host offers no forwarding. */
+  readonly port: (container: string, port: number) => PaneAction | undefined;
 };
 
 /** The label of one port: its number, and its name when it has one. An entry acts when it is pressed, so it has no ellipsis. */
@@ -127,15 +130,27 @@ export function usePodForward({ panel, record, pod, name }: PodForwardInputs): P
   const declared = pod === undefined || pod.status.phase !== 'Running' ? [] : declaredTcpPorts(pod);
   const several = (pod?.spec.containers?.length ?? 0) > 1;
   const unavailable = forwarding.kind === 'running' ? `Waiting for the host to forward port ${String(forwarding.port)}` : false;
+  const forwardable = ports === undefined || record === undefined ? undefined : { ports, record };
   const entries: readonly PageHeaderMenuItem[] =
-    ports === undefined || record === undefined
+    forwardable === undefined
       ? []
       : entriesOf(declared, several, unavailable, (port) => {
-        void start(ports, record, port);
+        void start(forwardable.ports, forwardable.record, port);
       });
+  const port = (container: string, number: number): PaneAction | undefined => {
+    const found = declared.find((candidate) => candidate.container === container && candidate.port === number);
+    return forwardable === undefined || found === undefined
+      ? undefined
+      : {
+        onSelect: () => {
+          void start(forwardable.ports, forwardable.record, found);
+        },
+        ...(unavailable === false ? {} : { disabledReason: unavailable }),
+      };
+  };
 
   if (forwarding.kind === 'idle') {
-    return { entries };
+    return { entries, port };
   }
 
   const title = `Forward port ${String(forwarding.port)} of ${name}`;
@@ -150,5 +165,5 @@ export function usePodForward({ panel, record, pod, name }: PodForwardInputs): P
           setForwarding(IDLE);
         },
       };
-  return { entries, operation };
+  return { entries, operation, port };
 }
