@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { action, actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import { action, actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What a container's panel says of it. The panel is a header (what it is, what state it is in, what it runs, and the buttons that act on it) and the sections that have something to say: its resources as bars, its ports, its lifecycle as
 // timelines, its environment, its mounts, how it is secured, how it runs. A section the spec says nothing for is not there. The environment is its own test (`EnvironmentSection.test.tsx`).
@@ -467,14 +467,16 @@ describe('the mounts of a container', () => {
 
 describe('how a container is secured', () => {
   const restricted = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } };
+  const table = () => matrixOf('Controls of c');
 
-  it('is a tile for each check of the Baseline profile and of the Restricted one, each in the row of its profile, and each says whether it was passed', () => {
-    renderTab(pod({ securityContext: { privileged: true } }));
+  it('is the picture the Pod\'s entry draws: the tiles of the Pod under the profile each belongs to, and a matrix of the controls with the container\'s row alone', () => {
+    renderTab(pod({ securityContext: { privileged: true } }, { phase: 'Running' }, { hostNetwork: true }));
     const baseline = within(within(section('Security')).getByRole('list', { name: 'Baseline' }));
-    expect(baseline.getByText('Privileged').closest('li')).toHaveAttribute('data-state', 'failed');
-    expect(baseline.getByText('Host port').closest('li')).toHaveAttribute('data-state', 'passed');
-    const strict = within(within(section('Security')).getByRole('list', { name: 'Restricted' }));
-    expect(strict.getByText('Escalation').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(baseline.getByText('Host namespaces').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(baseline.getByText('Host path').closest('li')).toHaveAttribute('data-state', 'passed');
+    expect(within(table()).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['c']);
+    expect(within(matrixCell(table(), 'c', 'Privileged')).getByRole('img')).toHaveAccessibleName('Privileged, Baseline, failed, On');
+    expect(within(matrixCell(table(), 'c', 'Escalation')).getByRole('img')).toHaveAccessibleName('Escalation, Restricted, failed, Unset');
   });
 
   it('says the level of the container: the worst of what it fails', () => {
@@ -489,13 +491,10 @@ describe('how a container is secured', () => {
     expect(level()).toBe('Baseline, 2 of 3');
   });
 
-  it('puts the value a check was judged on in its tip, and marks a value the Pod sets for all its containers', () => {
-    const { container } = renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
-    const tile = within(section('Security')).getByText('Non-root').closest('li');
-    expect(tile).toHaveAttribute('data-state', 'passed');
-    expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('Pod'));
-    expect(tile?.querySelector('[data-ov-glyph="arrow-up"]')).not.toBeNull();
-    expect(container.querySelector('[data-check="escalation"] [data-ov-glyph="arrow-up"]')).toBeNull();
+  it('says the value a check was judged on in the words of its mark, and that a value is the one the Pod sets for all its containers', () => {
+    renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
+    expect(within(matrixCell(table(), 'c', 'Non-root')).getByRole('img')).toHaveAccessibleName('Non-root, Restricted, passed, true, Set on the Pod');
+    expect(within(matrixCell(table(), 'c', 'Escalation')).getByRole('img')).toHaveAccessibleName('Escalation, Restricted, passed, false');
   });
 
   it('says the capabilities it adds and drops, whether its root file system can be written, and who it runs as', () => {

@@ -28,7 +28,7 @@ import { PlacementSection } from './PlacementSection';
 import { PortsSection } from './PortsSection';
 import { ResourcesSection } from './ResourcesSection';
 import { RuntimeSection } from './RuntimeSection';
-import { PodSecuritySection, SecuritySection } from './SecuritySection';
+import { SecuritySection } from './SecuritySection';
 import { StartupSection } from './StartupSection';
 import { TagsSection } from './TagsSection';
 import { layOutTables, renderSection, resolve } from './testing';
@@ -52,7 +52,7 @@ describe('no sentence', () => {
     const { spec } = POD;
     const api = containerNamed(spec, 'api');
     const status = POD.status.containerStatuses?.find((one) => one.name === 'api');
-    const security = podSecurity(spec).containers.get(entryIdOf('regular', 'api'));
+    const security = podSecurity(spec);
     const { container } = renderSection(
       <>
         <ResourcesSection model={resourcesOf(api)} scales={scalesOf(spec)} qos={qosOfSubject(subject)} />
@@ -60,7 +60,7 @@ describe('no sentence', () => {
         <LifecycleSection model={lifecycleOf(api, spec)} />
         <EnvironmentSection model={envModel({ container: api, spec, pod: POD, objects: OBJECTS })} resolve={resolve} namespace="cv1" filter={{ source: null, query: '' }} onFilter={() => undefined} onVariable={() => undefined} />
         <MountsSection model={mountsOf(spec, api, 'regular', 'cv1')} resolve={resolve} />
-        {security === undefined ? null : <SecuritySection model={security} />}
+        <SecuritySection model={security} containers={containerHeaders(subject)} entry={entryIdOf('regular', 'api')} />
         <RuntimeSection model={runtimeFacts(api, status)} />
       </>,
     );
@@ -80,7 +80,7 @@ describe('no sentence', () => {
         <NetworkSection facts={facts} ports={ports} />
         <ConfigurationSection model={configurationOf(spec, 'cv1')} containers={containerHeaders(subject)} resolve={resolve} />
         {volumes === undefined ? null : <VolumesSection model={volumes} containers={containerHeaders(subject)} />}
-        <PodSecuritySection model={podSecurity(spec)} containers={containerHeaders(subject)} />
+        <SecuritySection model={podSecurity(spec)} containers={containerHeaders(subject)} />
         <StartupSection pod={POD} />
         <DetailsSection facts={facts} resolve={resolve} />
         <TagsSection title="Labels" tags={templateTags({ mode: 'template', spec, labels: { workload: 'deployment' }, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined }).labels} />
