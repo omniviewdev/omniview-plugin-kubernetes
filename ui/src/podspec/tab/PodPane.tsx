@@ -14,6 +14,7 @@ import { DetailsSection } from './sections/DetailsSection';
 import { NetworkSection, type PodPort } from './sections/NetworkSection';
 import { PlacementSection } from './sections/PlacementSection';
 import { PodSecuritySection } from './sections/SecuritySection';
+import { StartupSection } from './sections/StartupSection';
 import { TagsSection } from './sections/TagsSection';
 import styles from './tab.module.css';
 
@@ -45,6 +46,7 @@ export function PodPane({ subject, resolve, actions, onSelect }: PodPaneProps) {
       <PlacementSection model={placementOf(spec, pod)} resolve={resolve} />
       <NetworkSection facts={facts} ports={ports} forward={live === undefined ? undefined : (container, port) => live.forward(container, port)} />
       {(containerCountOf(spec) ?? 0) === 0 ? null : <PodSecuritySection model={podSecurity(spec)} onSelect={onSelect} />}
+      {pod === undefined ? null : <StartupSection pod={pod} />}
       <DetailsSection facts={facts} resolve={resolve} />
       <TagsSection title="Labels" tags={tags.labels} />
       <TagsSection title="Annotations" tags={tags.annotations} />
