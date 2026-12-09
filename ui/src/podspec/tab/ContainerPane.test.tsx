@@ -394,14 +394,13 @@ describe('the moment on the Start of a container', () => {
 describe('the mounts of a container', () => {
   it('are a row for each, in the order of their paths, the root file system first when it cannot be written, and none for the token volume every Pod has', () => {
     renderTab(podSubject('showcase'));
-    const rows = within(within(section('Mounts')).getByRole('region', { name: 'Mounts' })).getAllByRole('row').slice(1);
-    const paths = rows.map((row) => (within(row).getAllByRole('cell')[0]?.textContent ?? '').split(/[\s›]/u)[0]);
-    expect(paths).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
+    const mounts = within(section('Mounts')).getByRole('list', { name: 'Mounts' });
+    expect([...mounts.querySelectorAll('[data-mount]')].map((mount) => mount.getAttribute('data-mount'))).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
   });
 
   it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only', () => {
     const { container } = renderTab(podSubject('showcase'));
-    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('tr') ?? null;
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('[data-ov-part="row"]') ?? null;
     expect(within(rowOf('/etc/app') as HTMLElement).getByRole('link', { name: /app-config/ })).toHaveAttribute('href', '#/configmap?namespace=cv1&name=app-config');
     expect(rowOf('/etc/app')).toHaveTextContent(/Read only/i);
     expect(rowOf('/www')).toHaveTextContent(/Read and write|Read-write/i);
@@ -423,7 +422,7 @@ describe('the mounts of a container', () => {
         { phase: 'Running' },
       ),
     );
-    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('tr') ?? null;
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('[data-ov-part="row"]') ?? null;
     expect(rowOf('/dev/xvdb')).toHaveTextContent('Device');
     expect(rowOf('/mnt')?.querySelector('[data-ov-tip="Bidirectional propagation"]')).not.toBeNull();
   });
