@@ -20,10 +20,12 @@ import (
 // no activity record).
 //
 // What it holds to:
-//   - One key. The input is `{ key }` and nothing else; the answer is `{ key, size, encoding, value }` for that key. The other keys of the Secret are read with it (the API serves a Secret whole) and leave with the call.
+//   - One key. The input is `{ key }` (and the `resourceVersion` the person was shown, below) and nothing else; the answer is `{ key, size, encoding, value }` for that key. The other keys of the Secret are read with it (the API serves a Secret whole) and leave with the call.
 //   - Live. It is a point read of the API server for each call: not the informer cache a source fills, which holds Secrets whole, and not a copy of an earlier answer. Two presses are two reads.
 //   - Only for the Secret the person was shown. The request must name its incarnation (the UID in the record the page read), and a Secret that is another incarnation (deleted and made again under its name) is refused. A request that
 //     names none is refused before anything is read, because the wire cannot require it.
+//   - Only for the version the person was shown, when it says which. The page shows a Secret's size at one version and the action reads the latest, so a value of a newer version could stand beside the size of an older one until the watch catches up; a
+//     request may name the `resourceVersion` it was shown and is then refused for any other. A request that names none reads the latest.
 //   - Errors that say nothing the Secret holds. Every refusal has a fixed text for its class (`editorSafeError`), so what the API server said, which may carry anything, never reaches a person's page or a log.
 //   - A trail of ids and outcome. The span and the log line name the connection, the Secret and how the call ended; never a value, the key that was asked for or the words of an error.
 //   - A declared hazard. The descriptor is `Dangerous`: the host marks the action, and the MCP relay describes the tool it makes of it as one that is dangerous and asks the person for each call unless the person turned that off.
@@ -40,8 +42,11 @@ func secretValueDescriptor() resourcev2.ActionDescriptor {
 		Scope:       resourcev2.ActionScopeInstance,
 		Dangerous:   true,
 		ParamsSchema: &resourcev2.Schema{
-			Properties: map[string]resourcev2.SchemaProperty{"key": {Type: resourcev2.SchemaString, Description: "The key of the entry of the Secret's data to read."}},
-			Required:   []string{"key"},
+			Properties: map[string]resourcev2.SchemaProperty{
+				"key":             {Type: resourcev2.SchemaString, Description: "The key of the entry of the Secret's data to read."},
+				"resourceVersion": {Type: resourcev2.SchemaString, Description: "The version of the Secret the person was shown: the value is handed out only for it."},
+			},
+			Required: []string{"key"},
 		},
 		OutputSchema: &resourcev2.Schema{
 			Properties: map[string]resourcev2.SchemaProperty{
@@ -55,17 +60,29 @@ func secretValueDescriptor() resourcev2.ActionDescriptor {
 	}
 }
 
-// secretValueKey is the key a request names: the one member of its input, and a name the API accepts for a key of a Secret's data (it validates them with the same rule). Anything else is refused whole, and not read as far as it goes.
-func secretValueKey(input resourcev2.Value) (string, error) {
-	invalid := resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: the input is its key")
-	if input.Kind != "map" || len(input.Map) != 1 {
-		return "", invalid
+// secretValueInput is what a request asks for: the one key, and the version of the Secret it was shown, which it may leave out. The key is a name the API accepts for a key of a Secret's data (it validates them with the same rule), and a version is a
+// non-empty string. Any member besides these two is refused, and so is anything that is not an object: a request is refused whole, and not read as far as it goes.
+func secretValueInput(input resourcev2.Value) (key, version string, err error) {
+	invalid := resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: the input is its key and, optionally, the version it was shown")
+	if input.Kind != "map" {
+		return "", "", invalid
 	}
-	key, ok := input.Map["key"]
-	if !ok || key.Kind != "string" || len(validation.IsConfigMapKey(key.String)) != 0 {
-		return "", invalid
+	for member := range input.Map {
+		if member != "key" && member != "resourceVersion" {
+			return "", "", invalid
+		}
 	}
-	return key.String, nil
+	named, ok := input.Map["key"]
+	if !ok || named.Kind != "string" || len(validation.IsConfigMapKey(named.String)) != 0 {
+		return "", "", invalid
+	}
+	if shown, given := input.Map["resourceVersion"]; given {
+		if shown.Kind != "string" || shown.String == "" {
+			return "", "", invalid
+		}
+		version = shown.String
+	}
+	return named.String, version, nil
 }
 
 // secretValue reads the one key. It runs after `editorAction` has admitted the call: the action is declared for this type, the client exists and the target is one object of one namespace.
@@ -77,7 +94,7 @@ func secretValue(ctx context.Context, client *clients.ClientSet, binding nativeT
 	if name == "" {
 		return result, resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: it needs the Secret's name")
 	}
-	key, err := secretValueKey(request.Input)
+	key, version, err := secretValueInput(request.Input)
 	if err != nil {
 		return result, err
 	}
@@ -90,7 +107,7 @@ func secretValue(ctx context.Context, client *clients.ClientSet, binding nativeT
 	if err != nil {
 		return result, err
 	}
-	if string(secret.UID) != *request.Reference.Incarnation {
+	if string(secret.UID) != *request.Reference.Incarnation || (version != "" && secret.ResourceVersion != version) {
 		return result, resourcev2.NewError("CONFLICT", "Secret changed")
 	}
 	value, found := secret.Data[key]
