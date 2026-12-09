@@ -62,12 +62,12 @@ describe('a Secret\'s key that a person may ask to see', () => {
 });
 
 describe('an inline value whose name says it is a credential', () => {
-  it.each(['DB_PASSWORD', 'API_KEY', 'api-key', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'PGPASSWD', 'SERVICE_CREDENTIALS', 'PRIVATE_KEY', 'DB_PASS', 'PASS', 'smtp-pass', 'DOCKER_AUTH_CONFIG', 'GPG_PASSPHRASE'])('is masked by default: %s has the mask, and the value only to ask for', (name) => {
+  it.each(['DB_PASSWORD', 'API_KEY', 'api-key', 'AWS_SECRET_ACCESS_KEY', 'GITHUB_TOKEN', 'PGPASSWD', 'SERVICE_CREDENTIALS', 'PRIVATE_KEY', 'DB_PASS', 'PASS', 'smtp-pass', 'DOCKER_AUTH_CONFIG', 'GPG_PASSPHRASE', 'MYSQL_PWD', 'DB_PWD', 'db-pwd', 'ENCRYPTION_KEY', 'SIGNING_KEY', 'JWT_KEY', 'SSH_KEY', 'MASTER_KEY', 'masterkey'])('is masked by default: %s has the mask, and the value only to ask for', (name) => {
     const model = envOf({ env: [{ name, value: 'sentinel-inline-9c41' }] });
     expect(rowOf(model, name)?.value).toEqual({ kind: 'masked', size: undefined, reveal: { kind: 'inline', text: 'sentinel-inline-9c41' } });
   });
 
-  it.each(['LOG_LEVEL', 'DATABASE_URL', 'KEYCLOAK_URL', 'COMPASS', 'PASSENGER', 'REGION', 'BYPASS', 'SSL_PASSTHROUGH', 'AUTH_CONFIG_FILE'])('is not one that a name that only holds a part of a word of it makes: %s is text', (name) => {
+  it.each(['LOG_LEVEL', 'DATABASE_URL', 'KEYCLOAK_URL', 'COMPASS', 'PASSENGER', 'REGION', 'BYPASS', 'SSL_PASSTHROUGH', 'AUTH_CONFIG_FILE', 'OLDPWD', 'TURKEY', 'HOCKEY_STICK'])('is not one that a name that only holds a part of a word of it makes: %s is text', (name) => {
     expect(rowOf(envOf({ env: [{ name, value: 'sentinel-inline-9c41' }] }), name)?.value).toMatchObject({ kind: 'text' });
   });
 
