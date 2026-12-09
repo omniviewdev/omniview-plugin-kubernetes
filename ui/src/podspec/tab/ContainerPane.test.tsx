@@ -1,0 +1,434 @@
+import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { action, actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+
+// What a container's panel says of it. The panel is a header (what it is, what state it is in, what it runs, and the buttons that act on it) and the sections that have something to say: its resources as bars, its ports, its lifecycle as
+// timelines, its environment, its mounts, how it is secured, how it runs. A section the spec says nothing for is not there. The environment is its own test (`EnvironmentSection.test.tsx`).
+vi.mock('../useReferencedObjects', () => ({ useReferencedObjects: vi.fn() }));
+
+layOutTables();
+
+beforeEach(() => {
+  answerObjects();
+});
+
+afterEach(cleanup);
+
+/** A Pod of one container, as one thing a test says of it. */
+const pod = (container: Record<string, unknown>, status: Record<string, unknown> = { phase: 'Running' }, spec: Record<string, unknown> = {}) => podOf({ containers: [{ name: 'c', ...container }], ...spec }, status);
+const nameOf = (element: Element) => element.getAttribute('aria-label') ?? '';
+
+describe('the sections of a container', () => {
+  it('are its resources, ports, lifecycle, environment, mounts, security and how it runs, in that order', () => {
+    renderTab(podSubject('showcase'));
+    expect(sectionTitles()).toEqual(['Resources', 'Ports', 'Lifecycle', 'Environment', 'Mounts', 'Security', 'Runtime']);
+  });
+
+  it('are only those the container has something to say for', () => {
+    renderTab(podSubject('showcase'));
+    choose(/worker/);
+    expect(sectionTitles()).toEqual(['Resources', 'Lifecycle', 'Environment', 'Mounts', 'Security', 'Runtime']);
+    cleanup();
+    renderTab(templateOf({ containers: [{ name: 'bare', image: 'busybox:1.37.0' }] }));
+    expect(sectionTitles()).toEqual(['Security']);
+  });
+});
+
+describe('the header of a container', () => {
+  it('says the container, the state it is in, and that it is ready', () => {
+    renderTab(podSubject('showcase'));
+    const header = within(screen.getByRole('group', { name: 'api container' }));
+    expect(header.getByRole('heading', { level: 2, name: 'api' })).toBeInTheDocument();
+    expect(header.getByText('Running')).toBeInTheDocument();
+    expect(header.getByText('Ready')).toBeInTheDocument();
+  });
+
+  it('says that a container is not ready, in words, and says no readiness for the containers that have none: an init container and a debug container', () => {
+    renderTab(podSubject('crashloop'));
+    expect(within(screen.getByRole('group', { name: 'boom container' })).getByText('Not ready')).toBeInTheDocument();
+    cleanup();
+    renderTab(podSubject('showcase'));
+    choose(/migrate/);
+    expect(within(screen.getByRole('group', { name: 'migrate container' })).queryByText(/ready/i)).not.toBeInTheDocument();
+  });
+
+  it('says how often it restarted and why, with the last exit in the tip, and says nothing for a container that never restarted', () => {
+    renderTab(podSubject('crashloop'));
+    const restarts = within(screen.getByRole('group', { name: 'boom container' })).getByText(/^4 · Error/);
+    expect(restarts.closest('[data-ov-tip]')).toHaveAttribute('data-ov-tip', expect.stringContaining('Last exit code 3'));
+    cleanup();
+    const { container } = renderTab(podSubject('showcase'));
+    expect(container.querySelector('[data-ov-glyph="rotate-cw"]')).toBeNull();
+  });
+
+  it('says the state a container waits in, in the platform\'s word, and a container that was killed for its memory says so', () => {
+    renderTab(podSubject('oomkilled'));
+    const header = within(screen.getByRole('group', { name: 'hog container' }));
+    expect(header.getByText('CrashLoopBackOff')).toBeInTheDocument();
+    expect(header.getByText(/OOMKilled/).closest('[data-ov-tip]')).toHaveAttribute('data-ov-tip', expect.stringContaining('137'));
+  });
+
+  it('says what a debug container works in, and marks a sidecar', () => {
+    renderTab(podSubject('showcase'));
+    choose(/debugger/);
+    expect(within(screen.getByRole('group', { name: 'debugger container' })).getByText('→ api')).toBeInTheDocument();
+    choose(/proxy/);
+    expect(within(screen.getByRole('group', { name: 'proxy container' })).getByText('Sidecar')).toBeInTheDocument();
+  });
+
+  it('says nothing of state, readiness or restarts for a template: it runs nothing', () => {
+    renderTab(templateSubject());
+    const header = within(screen.getByRole('group', { name: 'api container' }));
+    expect(header.queryByText(/Running|Ready|Not ready/)).not.toBeInTheDocument();
+    expect(header.queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+describe('the image of a container', () => {
+  it('is its repository and its tag, and the digest the platform resolved the tag to, with the whole digest in its tip', () => {
+    renderTab(podSubject('showcase'));
+    const header = within(screen.getByRole('group', { name: 'api container' }));
+    expect(header.getByText('busybox')).toBeInTheDocument();
+    expect(header.getByText('1.37.0')).toBeInTheDocument();
+    const digest = header.getByText(/^@sha256:ad4f…c67b$/);
+    expect(digest.closest('[data-ov-tip]')).toHaveAttribute('data-ov-tip', expect.stringContaining('sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b'));
+    expect(header.queryByRole('img', { name: 'Pinned by digest' })).not.toBeInTheDocument();
+  });
+
+  it('has its registry before the repository, and says it is pinned when the spec names a digest', () => {
+    const digest = `sha256:${'ab'.repeat(32)}`;
+    renderTab(pod({ image: `ghcr.io/acme/api:1.42.0@${digest}` }));
+    const header = within(screen.getByRole('group', { name: 'c container' }));
+    expect(header.getByText('ghcr.io')).toBeInTheDocument();
+    expect(header.getByText('acme/api')).toBeInTheDocument();
+    expect(header.getByText('@sha256:abab…abab')).toBeInTheDocument();
+    expect(header.getByRole('img', { name: 'Pinned by digest' })).toBeInTheDocument();
+  });
+
+  it('says the pull policy only when it is not the one the platform gives that image', () => {
+    renderTab(pod({ image: 'busybox:1.37.0', imagePullPolicy: 'Always' }));
+    expect(within(screen.getByRole('group', { name: 'c container' })).getByRole('img', { name: 'Pull Always' })).toBeInTheDocument();
+    cleanup();
+    renderTab(pod({ image: 'busybox:1.37.0', imagePullPolicy: 'IfNotPresent' }));
+    expect(within(screen.getByRole('group', { name: 'c container' })).queryByRole('img', { name: /^Pull/ })).not.toBeInTheDocument();
+    cleanup();
+    renderTab(pod({ image: 'busybox:latest', imagePullPolicy: 'Always' }));
+    expect(within(screen.getByRole('group', { name: 'c container' })).queryByRole('img', { name: /^Pull/ })).not.toBeInTheDocument();
+  });
+
+  it('has a way to copy the digest that says it copied only when the clipboard took it', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    renderTab(podSubject('showcase'));
+    const copy = within(screen.getByRole('group', { name: 'api container' })).getByRole('button', { name: 'Copy digest' });
+    expect(copy.querySelector('[data-ov-glyph="check"]')).toBeNull();
+    fireEvent.click(copy);
+    await vi.waitFor(() => {
+      expect(copy.querySelector('[data-ov-glyph="check"]')).not.toBeNull();
+    });
+    expect(writeText).toHaveBeenCalledWith('sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b');
+  });
+});
+
+describe('the command of a container', () => {
+  it('is its arguments in order, each of its own, with the flag of an argument apart from its value', () => {
+    renderTab(pod({ command: ['/app/server'], args: ['--port=8080', '-v', 'serve'] }));
+    const command = within(screen.getByRole('group', { name: 'c container' })).getByRole('group', { name: 'Command' });
+    expect([...command.querySelectorAll('[data-arg]')].map((arg) => arg.textContent)).toEqual(['/app/server', '--port=8080', '-v', 'serve']);
+    expect(within(command).getByText('--port')).toHaveAttribute('data-flag');
+  });
+
+  it('says its working directory when it has one', () => {
+    renderTab(pod({ command: ['x'], workingDir: '/app' }));
+    expect(within(screen.getByRole('group', { name: 'c container' })).getByText('/app')).toBeInTheDocument();
+  });
+
+  it('is a dash named for what it is, with the image as the reason, when the container sets none', () => {
+    renderTab(pod({ image: 'busybox:1.37.0' }));
+    expect(within(screen.getByRole('group', { name: 'c container' })).getByRole('img', { name: 'No command: Image default' })).toBeInTheDocument();
+  });
+
+  it('draws a reference to a variable that is defined as a token that names it, and one that is not defined yet as the text it is', () => {
+    renderTab(pod({ command: ['run', '--db=$(DB_URL)', '--late=$(LATER)'], env: [{ name: 'DB_URL', value: 'x' }, { name: 'AFTER', value: 'y' }] }));
+    const command = within(screen.getByRole('group', { name: 'c container' })).getByRole('group', { name: 'Command' });
+    expect(command.getByRole('button', { name: 'DB_URL' })).toBeInTheDocument();
+    expect(command.getByText('$(LATER)')).toBeInTheDocument();
+    expect(command.queryByRole('button', { name: 'LATER' })).not.toBeInTheDocument();
+  });
+
+  it('is the filter of the environment on the variable a token names, when the token is pressed', () => {
+    renderTab(pod({ command: ['--db=$(DB_URL)'], env: [{ name: 'DB_URL', value: 'x' }, { name: 'OTHER', value: 'y' }] }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'c container' })).getByRole('button', { name: 'DB_URL' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('DB_URL');
+    expect(within(screen.getByRole('region', { name: 'Environment variables' })).getAllByRole('row')).toHaveLength(2);
+  });
+});
+
+describe('the buttons of a container', () => {
+  it('are Logs, which any container that ran has, and Shell, which a container has: each is pressed for its own container', () => {
+    const actions = actionsOf();
+    renderTab(podSubject('showcase'), { actions });
+    const header = within(screen.getByRole('group', { name: 'api container' }));
+    fireEvent.click(header.getByRole('button', { name: 'Logs' }));
+    expect(actions.logs).toHaveBeenCalledWith('api');
+    const logs = actions.logs.mock.results[0]?.value;
+    expect(logs?.onSelect).toHaveBeenCalledTimes(1);
+    fireEvent.click(header.getByRole('button', { name: 'Shell' }));
+    expect(actions.shell).toHaveBeenCalledWith('api');
+    expect(actions.shell.mock.results[0]?.value?.onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('say why they cannot be pressed, and do nothing, when the Pod\'s own commands say so', () => {
+    const logs = action({ disabledReason: 'This container has not started' });
+    const shell = action({ disabledReason: 'A shell needs a running container' });
+    renderTab(podSubject('showcase'), { actions: actionsOf({ logs: () => logs, shell: () => shell }) });
+    const header = within(screen.getByRole('group', { name: 'api container' }));
+    const button = header.getByRole('button', { name: 'Logs' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAccessibleDescription('This container has not started');
+    fireEvent.click(button);
+    fireEvent.click(header.getByRole('button', { name: 'Shell' }));
+    expect(logs.onSelect).not.toHaveBeenCalled();
+    expect(shell.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('have no Shell for a container that no shell opens in, and a template has neither button', () => {
+    renderTab(podSubject('showcase'), { actions: actionsOf({ shell: (name) => (name === 'api' ? action() : undefined) }) });
+    choose(/migrate/);
+    const header = within(screen.getByRole('group', { name: 'migrate container' }));
+    expect(header.getByRole('button', { name: 'Logs' })).toBeInTheDocument();
+    expect(header.queryByRole('button', { name: 'Shell' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the resources of a container', () => {
+  it('are one bar for each: what the container asks for, the bound it is held to, and the two amounts beside it', () => {
+    renderTab(podSubject('showcase'));
+    const resources = within(section('Resources'));
+    expect(resources.getByRole('img', { name: 'CPU, 100 mCPU / 500 mCPU: Request 100 mCPU; Limit 500 mCPU' })).toBeInTheDocument();
+    expect(resources.getByRole('img', { name: 'Memory, 64 MiB / 128 MiB: Request 64 MiB; Limit 128 MiB' })).toBeInTheDocument();
+    expect(resources.getByRole('img', { name: 'Storage, 100 MiB / —: Request 100 MiB' })).toBeInTheDocument();
+  });
+
+  it('has an open end for what is held to no limit, and a hatched fill for a request the spec does not state, which is the limit', () => {
+    renderTab(podSubject('showcase'));
+    expect(section('Resources').querySelectorAll('[data-ov-end="open"]')).toHaveLength(1);
+    cleanup();
+    renderTab(pod({ resources: { limits: { memory: '64Mi' } } }));
+    const bar = within(section('Resources')).getByRole('img', { name: /^Memory/ });
+    expect(bar).toHaveAccessibleName(expect.stringContaining('Request from the limit 64 MiB'));
+    expect(bar.querySelector('[data-ov-hatch="true"]')).not.toBeNull();
+  });
+
+  it('are drawn on one scale for all the containers of the Pod, so that the bars of two containers compare', () => {
+    renderTab(podSubject('showcase'));
+    const share = () => (section('Resources').querySelector('[data-resource="cpu"] [data-ov-part="part"]') as HTMLElement).style.getPropertyValue('--_size');
+    expect(share()).toBe('20');
+    choose(/worker/);
+    expect(share()).toBe('10');
+  });
+
+  it('says that a change of a resource restarts the container, where the spec says so', () => {
+    const { container } = renderTab(pod({ resources: { requests: { memory: '64Mi' } }, resizePolicy: [{ resourceName: 'memory', restartPolicy: 'RestartContainer' }] }));
+    expect(container.querySelector('[data-resource="memory"] [data-ov-glyph="rotate-cw"]')).not.toBeNull();
+  });
+
+  it('says the class of the Pod beside them', () => {
+    renderTab(podSubject('showcase'));
+    expect(within(section('Resources')).getByText('Burstable')).toBeInTheDocument();
+  });
+});
+
+describe('the ports of a container', () => {
+  it('are each a number, a protocol and a name, with the probes that check it', () => {
+    renderTab(podSubject('showcase'));
+    const [http, metrics] = within(within(section('Ports')).getByRole('list', { name: 'Ports' })).getAllByRole('listitem');
+    expect(http).toHaveTextContent('8080');
+    expect(http).toHaveTextContent('TCP');
+    expect(http).toHaveTextContent('http');
+    for (const probe of ['Startup', 'Liveness', 'Readiness']) {
+      expect(within(http as HTMLElement).getByText(probe)).toBeInTheDocument();
+    }
+
+    expect(metrics).toHaveTextContent('9090');
+    expect(within(metrics as HTMLElement).queryByText(/Startup|Liveness|Readiness/)).not.toBeInTheDocument();
+  });
+
+  it('have the Forward of the Pod, pressed for its container and its port, and none for a port that cannot be forwarded', () => {
+    const forward = action();
+    const actions = actionsOf({ forward: (_container, port) => (port === 9090 ? undefined : forward) });
+    renderTab(podSubject('showcase'), { actions });
+    const items = within(within(section('Ports')).getByRole('list', { name: 'Ports' })).getAllByRole('listitem');
+    fireEvent.click(within(items[0] as HTMLElement).getByRole('button', { name: 'Forward' }));
+    expect(actions.forward).toHaveBeenCalledWith('api', 8080);
+    expect(forward.onSelect).toHaveBeenCalledTimes(1);
+    expect(within(items[1] as HTMLElement).queryByRole('button', { name: 'Forward' })).not.toBeInTheDocument();
+  });
+
+  it('say why Forward cannot be pressed now, and have none in a template', () => {
+    renderTab(podSubject('showcase'), { actions: actionsOf({ forward: () => action({ disabledReason: 'Waiting for the host to forward port 8080' }) }) });
+    expect(within(section('Ports')).getAllByRole('button', { name: 'Forward' })[0]).toHaveAttribute('aria-disabled', 'true');
+    cleanup();
+    renderTab(templateSubject());
+    expect(within(section('Ports')).queryByRole('button', { name: 'Forward' })).not.toBeInTheDocument();
+  });
+
+  it('mark a port that another container of the Pod declares, and a port that is open on the node', () => {
+    renderTab(podOf({ containers: [{ name: 'a', ports: [{ containerPort: 8080 }, { containerPort: 53, protocol: 'UDP', hostPort: 5353 }] }, { name: 'b', ports: [{ containerPort: 8080 }] }] }, { phase: 'Running' }));
+    const [clash, open] = within(section('Ports')).getAllByRole('listitem');
+    expect(within(clash as HTMLElement).getByText('Duplicate')).toBeInTheDocument();
+    expect(within(open as HTMLElement).getByText('Node 5353')).toBeInTheDocument();
+    expect(within(open as HTMLElement).queryByRole('button', { name: 'Forward' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the lifecycle of a container', () => {
+  it('is a timeline for how it starts, one for how it runs and one for how it stops, with the rows that the spec has', () => {
+    renderTab(podSubject('showcase'));
+    const lifecycle = within(section('Lifecycle'));
+    const rowsOf = (name: string) => within(lifecycle.getByRole('group', { name })).getAllByRole('img').map(nameOf);
+    expect(lifecycle.getAllByRole('group').map(nameOf)).toEqual(['Start', 'Run', 'Stop']);
+    expect(rowsOf('Start')).toEqual([expect.stringMatching(/^postStart, exec sh -c/), expect.stringMatching(/^Startup, GET :http 8080 \/healthz/)]);
+    expect(rowsOf('Run')).toEqual([expect.stringMatching(/^Liveness, GET :8080 \/healthz/), expect.stringMatching(/^Readiness, TCP :8080/)]);
+    expect(rowsOf('Stop')).toEqual([expect.stringMatching(/^preStop, sleep 5 s/), expect.stringMatching(/^Grace, SIGTERM/)]);
+  });
+
+  it('says what a probe does when it fails and how long that takes, in the words of its row', () => {
+    renderTab(podSubject('showcase'));
+    const [startup] = within(within(section('Lifecycle')).getByRole('group', { name: 'Start' })).getAllByRole('img').slice(1);
+    expect(startup).toHaveAccessibleName(expect.stringContaining('Fails after 30 checks, 1 min'));
+    expect(startup).toHaveAccessibleName(expect.stringContaining('Container killed'));
+  });
+
+  it('is only the timelines the container has rows for, and no section for a container with no probe, no hook and the default grace', () => {
+    renderTab(pod({ readinessProbe: { httpGet: { port: 80 } } }));
+    expect(within(section('Lifecycle')).getAllByRole('group').map(nameOf)).toEqual(['Run']);
+    cleanup();
+    renderTab(pod({}));
+    expect(sectionTitles()).not.toContain('Lifecycle');
+  });
+});
+
+describe('the mounts of a container', () => {
+  it('are a row for each, in the order of their paths, the root file system first when it cannot be written, and none for the token volume every Pod has', () => {
+    renderTab(podSubject('showcase'));
+    const rows = within(within(section('Mounts')).getByRole('region', { name: 'Mounts' })).getAllByRole('row').slice(1);
+    const paths = rows.map((row) => (within(row).getAllByRole('cell')[0]?.textContent ?? '').split(/[\s›]/u)[0]);
+    expect(paths).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
+  });
+
+  it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only', () => {
+    const { container } = renderTab(podSubject('showcase'));
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('tr') ?? null;
+    expect(within(rowOf('/etc/app') as HTMLElement).getByRole('link', { name: /app-config/ })).toHaveAttribute('href', '#/configmap?namespace=cv1&name=app-config');
+    expect(rowOf('/etc/app')).toHaveTextContent(/Read only/i);
+    expect(rowOf('/www')).toHaveTextContent(/Read and write|Read-write/i);
+  });
+
+  it('mark a path inside a volume that the platform never updates while the container runs', () => {
+    const { container } = renderTab(podSubject('showcase'));
+    expect(container.querySelector('[data-mount="/etc/tls/tls.crt"] [data-ov-tip="Not updated while running"]')).not.toBeNull();
+    expect(container.querySelector('[data-mount="/etc/app"] [data-ov-tip="Not updated while running"]')).toBeNull();
+  });
+
+  it('say a device a container uses, and a propagation that reaches the node', () => {
+    const { container } = renderTab(
+      podOf(
+        {
+          containers: [{ name: 'c', volumeDevices: [{ name: 'raw', devicePath: '/dev/xvdb' }], volumeMounts: [{ name: 'host', mountPath: '/mnt', mountPropagation: 'Bidirectional' }] }],
+          volumes: [{ name: 'raw', persistentVolumeClaim: { claimName: 'raw-block' } }, { name: 'host', hostPath: { path: '/mnt' } }],
+        },
+        { phase: 'Running' },
+      ),
+    );
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('tr') ?? null;
+    expect(rowOf('/dev/xvdb')).toHaveTextContent('Device');
+    expect(rowOf('/mnt')?.querySelector('[data-ov-tip="Bidirectional propagation"]')).not.toBeNull();
+  });
+});
+
+describe('how a container is secured', () => {
+  const restricted = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } };
+
+  it('is a tile for each check of the Baseline profile and of the Restricted one, each in the row of its profile, and each says whether it was passed', () => {
+    renderTab(pod({ securityContext: { privileged: true } }));
+    const baseline = within(within(section('Security')).getByRole('list', { name: 'Baseline' }));
+    expect(baseline.getByText('Privileged').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(baseline.getByText('Host port').closest('li')).toHaveAttribute('data-state', 'passed');
+    const strict = within(within(section('Security')).getByRole('list', { name: 'Restricted' }));
+    expect(strict.getByText('Escalation').closest('li')).toHaveAttribute('data-state', 'failed');
+  });
+
+  it('says the level of the container: the worst of what it fails', () => {
+    const level = () => section('Security').querySelector('[data-level]')?.getAttribute('data-level');
+    renderTab(pod({ securityContext: { privileged: true } }));
+    expect(level()).toBe('privileged');
+    cleanup();
+    renderTab(pod({ securityContext: restricted }));
+    expect(level()).toBe('restricted');
+    cleanup();
+    renderTab(pod({}));
+    expect(level()).toBe('baseline');
+  });
+
+  it('puts the value a check was judged on in its tip, and marks a value the Pod sets for all its containers', () => {
+    const { container } = renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
+    const tile = within(section('Security')).getByText('Non-root').closest('li');
+    expect(tile).toHaveAttribute('data-state', 'passed');
+    expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('Pod'));
+    expect(tile?.querySelector('[data-ov-glyph="arrow-up"]')).not.toBeNull();
+    expect(container.querySelector('[data-check="escalation"] [data-ov-glyph="arrow-up"]')).toBeNull();
+  });
+
+  it('says the capabilities it adds and drops, whether its root file system can be written, and who it runs as', () => {
+    renderTab(podSubject('showcase'));
+    const security = within(section('Security'));
+    expect(security.getByText('NET_BIND_SERVICE')).toBeInTheDocument();
+    expect(security.getByText('ALL')).toBeInTheDocument();
+    expect(security.getByText('Read only')).toBeInTheDocument();
+    expect(security.getByText('UID 1001')).toBeInTheDocument();
+    expect(security.getByText('fsGroup 2000')).toBeInTheDocument();
+  });
+
+  it('draws what no profile judges with no verdict: its root file system and its identity are facts, not checks', () => {
+    renderTab(podSubject('showcase'));
+    const security = within(section('Security'));
+    expect(security.getByText('Read only').closest('li')).not.toHaveAttribute('data-state');
+    expect(security.getByText('UID 1001').closest('li')).not.toHaveAttribute('data-state');
+  });
+});
+
+describe('how a container runs', () => {
+  it('is the user the runtime started it as, and the settings of it that are not the defaults', () => {
+    renderTab(pod({ tty: true, stdin: true, terminationMessagePolicy: 'FallbackToLogsOnError' }, { phase: 'Running', containerStatuses: [{ name: 'c', user: { linux: { uid: 1001, gid: 3000 } } }] }));
+    const runtime = within(section('Runtime'));
+    for (const word of ['Runs as', 'TTY', 'Stdin', 'Termination policy']) {
+      expect(runtime.getByText(word)).toBeInTheDocument();
+    }
+
+    expect(runtime.getByText('UID 1001 · GID 3000')).toBeInTheDocument();
+  });
+
+  it('is not there for a container that runs as every container does', () => {
+    renderTab(pod({ image: 'busybox:1.37.0' }));
+    expect(sectionTitles()).not.toContain('Runtime');
+  });
+});
+
+describe('no sentence', () => {
+  it.each([
+    ['a Pod', () => podSubject('showcase')],
+    ['a Pod that fails', () => podSubject('crashloop')],
+    ['a Pod whose container was killed', () => podSubject('oomkilled')],
+    ['a Pod whose image cannot be pulled', () => podSubject('imagepull')],
+    ['a Pod whose probes are all set', () => podSubject('probes-all')],
+    ['the template of a workload', () => templateSubject()],
+  ] as const)('stands on any container of %s', (_what, subject) => {
+    const { container } = renderTab(subject(), { actions: actionsOf() });
+    for (const tab of screen.getAllByRole('tab').slice(1)) {
+      choose(nameOf(tab));
+      noProse(container);
+    }
+  });
+});
