@@ -181,3 +181,11 @@ describe('the limit the Pod is held to, as the kubelet sets it on the Pod\'s cgr
     expect(both).toMatchObject({ podLimit: 512 * MI, limits: 128 * MI, valueText: '128 MiB / 512 MiB' });
   });
 });
+
+describe('the scales and the budget of a spec', () => {
+  it('are worked out once for a spec: the panel of each container draws its bars on the scales of the Pod, and a spec that is the same has the answer that is the same', () => {
+    expect(scalesOf(SHOWCASE)).toBe(scalesOf(SHOWCASE));
+    expect(budgetOf(SHOWCASE)).toBe(budgetOf(SHOWCASE));
+    expect(scalesOf(spec({ containers: [{ name: 'c', resources: { requests: { cpu: '1' } } }] }))).not.toBe(scalesOf(spec({ containers: [{ name: 'c', resources: { requests: { cpu: '1' } } }] })));
+  });
+});

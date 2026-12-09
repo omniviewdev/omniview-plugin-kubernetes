@@ -58,6 +58,12 @@ describe('the mounts of a container', () => {
     expect(rowOf(container, '/mnt')?.querySelector('[data-ov-tip="Bidirectional propagation"]')).not.toBeNull();
   });
 
+  it('say a mark of a path as an image that has a name, which a screen reader reads where the glyph is not', () => {
+    const { container } = draw({ volumeDevices: [{ name: 'raw', devicePath: '/dev/xvdb' }], volumeMounts: [{ name: 'tls', mountPath: '/etc/tls/tls.crt', subPath: 'tls.crt' }, { name: 'host', mountPath: '/mnt', mountPropagation: 'Bidirectional' }] });
+    expect(within(rowOf(container, '/etc/tls/tls.crt') as HTMLElement).getByRole('img', { name: 'Not updated while running' })).toBeInTheDocument();
+    expect(within(rowOf(container, '/mnt') as HTMLElement).getByRole('img', { name: 'Bidirectional propagation' })).toBeInTheDocument();
+  });
+
   it('are not there for a container that mounts nothing', () => {
     const { container } = draw({});
     expect(container).toBeEmptyDOMElement();

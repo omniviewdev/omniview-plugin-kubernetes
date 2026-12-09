@@ -80,6 +80,9 @@ describe('the rows of the environment', () => {
     expect(shadow?.querySelector('[data-shadowed]')).not.toBeNull();
     expect(shadow).toHaveTextContent('info');
     expect(shadow?.querySelector('[data-ov-tip="Overridden by env"]')).not.toBeNull();
+    // A screen reader reads two rows of one name, and says which of them is the one that is overridden.
+    expect(within(shadow as HTMLElement).getByText('Overridden by env')).toBeInTheDocument();
+    expect(within(winner as HTMLElement).queryByText(/Overridden/)).not.toBeInTheDocument();
   });
 
   it('is from the object a variable is read from, as a link to it with the key, and says nothing for an inline value', () => {
@@ -158,14 +161,39 @@ describe('a reference to another variable', () => {
   });
 });
 
+describe('a reference to a variable that the platform sets', () => {
+  it('is the text it is, with no button and without the mark of a name that is not defined: the kubelet reads it, and the page cannot', () => {
+    draw(modelOf({ env: [{ name: 'URL', value: 'http://$(KUBERNETES_SERVICE_HOST):$(KUBERNETES_SERVICE_PORT)/$(NOWHERE)' }] }));
+    const row = rowOf('URL');
+    expect(row).toHaveTextContent('http://$(KUBERNETES_SERVICE_HOST):$(KUBERNETES_SERVICE_PORT)/$(NOWHERE)');
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+    expect(row.querySelectorAll('[data-ov-tip="Not defined before this value"]')).toHaveLength(1);
+    expect(within(row).getByText('$(NOWHERE)')).toHaveAttribute('data-ov-tip', 'Not defined before this value');
+  });
+});
+
 describe('a value of several lines', () => {
-  it('is its first line, with the number of lines in a badge and the whole text in its tip', () => {
-    draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }));
+  const settings = () => envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB });
+
+  it('is its first line, with the number of lines on a button that is named for the variable', () => {
+    draw(settings());
     const row = rowOf('SETTINGS');
-    expect(row).toHaveTextContent('↵ 7');
-    const whole = row.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip') ?? '';
-    expect(whole.split('\n').slice(0, 2)).toEqual(['server:', '  port: 8080']);
-    expect(row.querySelector('[data-ov-tip]')?.textContent).toBe('↵ 7');
+    const more = within(row).getByRole('button', { name: 'SETTINGS' });
+    expect(more).toHaveTextContent('↵ 7');
+    expect(more).toHaveAccessibleDescription('7 lines');
+  });
+
+  it('opens the rest of the value in a panel that a keyboard reaches, which is a stop of the Tab order and not a tip', () => {
+    draw(settings());
+    fireEvent.click(within(rowOf('SETTINGS')).getByRole('button', { name: 'SETTINGS' }));
+    const panel = screen.getByRole('dialog', { name: 'SETTINGS' });
+    expect(panel.textContent?.split('\n').slice(0, 2)).toEqual(['server:', '  port: 8080']);
+  });
+
+  it('holds a text that is bounded: a value of many lines is not drawn whole', () => {
+    draw(modelOf({ env: [{ name: 'BIG', value: `${'x'.repeat(1500)}\n${'y'.repeat(1500)}` }] }));
+    fireEvent.click(within(rowOf('BIG')).getByRole('button', { name: 'BIG' }));
+    expect(screen.getByRole('dialog', { name: 'BIG' }).textContent).toHaveLength(2000);
   });
 });
 
@@ -202,10 +230,63 @@ describe('the filter', () => {
     expect(screen.queryByRole('group', { name: 'Source' })).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox')).toBeInTheDocument();
   });
+
+  it('has the one variable a reference was pressed for, and not those whose names or values hold its name; typing gives the query back to the person', () => {
+    const onFilter = vi.fn();
+    draw(model, { onFilter, filter: { source: null, query: 'DB_USER', name: 'DB_USER' } });
+    expect(rows().map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DB_USER']);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'DB_USERS' } });
+    expect(onFilter.mock.lastCall?.[0]).toStrictEqual({ source: null, query: 'DB_USERS' });
+  });
+
+  it('keeps in the rows of a source the rows it gave a definition that was overridden: the ConfigMap of three variables shows three, and says three', () => {
+    draw(model);
+    const strip = within(screen.getByRole('group', { name: 'Source' }));
+    expect(strip.getByRole('button', { name: /^app-config/ })).toHaveTextContent('3');
+    fireEvent.click(strip.getByRole('button', { name: /^app-config/ }));
+    const winners = rows().filter((row) => row.querySelector('[data-shadowed]') === null);
+    expect(winners.map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DATABASE_URL', 'LOG_LEVEL', 'REGION']);
+  });
 });
 
 describe('a container with no variable', () => {
   it('is not there', () => {
+    const { container } = draw(modelOf({}));
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('a container whose variables all come from objects that are not there, may not be read, or are being read', () => {
+  const only = (kind: 'configMapRef' | 'secretRef', optional?: boolean) => ({ envFrom: [{ [kind]: { name: 'wanted', ...(optional === undefined ? {} : { optional }) } }] });
+  const chipOf = () => screen.getByText('wanted').closest('[data-ov-part="chip"]');
+
+  it('has the section, with the object that is not there as a chip of the state it is in and no row: the reason the container does not start is on the page', () => {
+    draw(modelOf(only('configMapRef')));
+    expect(screen.getByRole('heading', { name: 'Environment' })).toBeInTheDocument();
+    expect(chipOf()).toHaveAttribute('data-ov-tone', 'error');
+    expect(chipOf()).toHaveAttribute('data-ov-tip', 'ConfigMap wanted not found');
+    expect(chipOf()?.querySelector('[data-ov-glyph="triangle-alert"]')).not.toBeNull();
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('has the object that the person may not read as a chip of the warning it is, and the section does not move when it can be', () => {
+    draw(modelOf(only('secretRef'), { configMaps: NONE.configMaps, secrets: { state: 'denied' } }));
+    expect(chipOf()).toHaveAttribute('data-ov-tone', 'warning');
+    expect(chipOf()).toHaveAttribute('data-ov-tip', 'Secret wanted not read');
+  });
+
+  it('is there while the keys are being read, so that what is under it does not move when they arrive', () => {
+    draw(modelOf(only('configMapRef'), { configMaps: { state: 'loading' }, secrets: NONE.secrets }));
+    expect(screen.getByRole('heading', { name: 'Environment' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Environment variables' })).toBeInTheDocument();
+  });
+
+  it('is nothing to say of an object the container may do without: no section, no chip of a state', () => {
+    const { container } = draw(modelOf(only('configMapRef', true)));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('is not there for a container that reads no object and defines no variable', () => {
     const { container } = draw(modelOf({}));
     expect(container).toBeEmptyDOMElement();
   });

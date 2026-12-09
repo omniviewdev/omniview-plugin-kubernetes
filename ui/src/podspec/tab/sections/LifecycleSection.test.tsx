@@ -57,4 +57,14 @@ describe('the lifecycle of a container', () => {
     expect(ticks.slice(0, -1).every((tick) => /^\d+$/.test(tick))).toBe(true);
     expect(ticks.at(-1)).toMatch(/^\d+ s$/);
   });
+
+  it('names each timeline with a word of its own where it begins, so that three axes are not read as one chart', () => {
+    const { container } = renderSection(<LifecycleSection model={model(FULL)} />);
+    expect(screen.getAllByText(/^(Start|Run|Stop)$/).map((word) => word.textContent)).toEqual(['Start', 'Run', 'Stop']);
+    for (const phase of ['start', 'run', 'stop']) {
+      const group = container.querySelector(`[data-phase="${phase}"]`);
+      expect(group?.querySelector('[role="group"]')).not.toBeNull();
+      expect(group?.querySelectorAll('[data-phase-name]')).toHaveLength(1);
+    }
+  });
 });

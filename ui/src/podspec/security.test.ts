@@ -197,3 +197,10 @@ describe('what the Pod\'s own tiles say of the values it sets', () => {
     expect([...containers.values()].map((one) => [one.name, one.level])).toEqual([['migrate', 'baseline'], ['proxy', 'privileged'], ['api', 'restricted'], ['worker', 'baseline'], ['debugger', 'privileged']]);
   });
 });
+
+describe('the standards of a spec', () => {
+  it('are worked out once for a spec: the panel of each container asks for them, and a spec that is the same has the answer that is the same', () => {
+    expect(podSecurity(SHOWCASE)).toBe(podSecurity(SHOWCASE));
+    expect(podSecurity(spec({ containers: [{ name: 'c' }] }))).not.toBe(podSecurity(spec({ containers: [{ name: 'c' }] })));
+  });
+});

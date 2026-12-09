@@ -118,16 +118,21 @@ describe('the image of a container', () => {
     expect(within(screen.getByRole('group', { name: 'c container' })).queryByRole('img', { name: /^Pull/ })).not.toBeInTheDocument();
   });
 
-  it('has a way to copy the digest that says it copied only when the clipboard took it', async () => {
+  it('has a way to copy the digest that says it copied only when the clipboard took it, to the eye and to a screen reader', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     renderTab(podSubject('showcase'));
-    const copy = within(screen.getByRole('group', { name: 'api container' })).getByRole('button', { name: 'Copy digest' });
+    const header = screen.getByRole('group', { name: 'api container' });
+    const copy = within(header).getByRole('button', { name: 'Copy digest' });
+    const live = header.querySelector('[data-live="copy"]');
+    expect(live).toHaveAttribute('role', 'status');
+    expect(live).toBeEmptyDOMElement();
     expect(copy.querySelector('[data-ov-glyph="check"]')).toBeNull();
     fireEvent.click(copy);
     await vi.waitFor(() => {
       expect(copy.querySelector('[data-ov-glyph="check"]')).not.toBeNull();
     });
+    expect(live).toHaveTextContent('Copied');
     expect(writeText).toHaveBeenCalledWith('sha256:ad4f11f7c85f87c0a6d6c0fe492ad53f9cdcff6e8c88b881360c70eff701c67b');
   });
 });
@@ -163,6 +168,49 @@ describe('the command of a container', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'c container' })).getByRole('button', { name: 'DB_URL' }));
     expect(screen.getByRole('searchbox')).toHaveValue('DB_URL');
     expect(within(screen.getByRole('region', { name: 'Environment variables' })).getAllByRole('row')).toHaveLength(2);
+  });
+
+  it('shows that variable alone when a reference to it is pressed in a value: not the variables whose names or values hold its name', () => {
+    renderTab(podSubject('showcase'));
+    const table = within(screen.getByRole('region', { name: 'Environment variables' }));
+    fireEvent.click(table.getAllByRole('button', { name: 'DB_USER' })[0] as HTMLElement);
+    expect(screen.getByRole('searchbox')).toHaveValue('DB_USER');
+    expect(table.getAllByRole('row').slice(1).map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DB_USER']);
+  });
+
+  it('gives the filter back to the search when the person types after a reference was pressed', () => {
+    renderTab(pod({ command: ['--db=$(DB_URL)'], env: [{ name: 'DB_URL', value: 'x' }, { name: 'DB_URL2', value: 'y' }, { name: 'OTHER', value: 'z' }] }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'c container' })).getByRole('button', { name: 'DB_URL' }));
+    expect(within(screen.getByRole('region', { name: 'Environment variables' })).getAllByRole('row')).toHaveLength(2);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'DB_URL' } });
+    expect(within(screen.getByRole('region', { name: 'Environment variables' })).getAllByRole('row')).toHaveLength(3);
+  });
+});
+
+describe('a reference to a variable that the platform sets, in the command', () => {
+  it('is the text it is: no button, since no row is for it, and not the mark of a name that is not defined', () => {
+    renderTab(pod({ command: ['run', '--host=$(KUBERNETES_SERVICE_HOST)', '--late=$(LATER)'], env: [{ name: 'AFTER', value: 'y' }] }));
+    const command = within(within(screen.getByRole('group', { name: 'c container' })).getByRole('group', { name: 'Command' }));
+    expect(command.getByText('$(KUBERNETES_SERVICE_HOST)')).not.toHaveAttribute('data-literal');
+    expect(command.queryByRole('button', { name: 'KUBERNETES_SERVICE_HOST' })).not.toBeInTheDocument();
+    expect(command.getByText('$(LATER)')).toHaveAttribute('data-literal');
+  });
+});
+
+describe('the outline of the panel of a container', () => {
+  it('is the container, a heading of level 2, and under it each of its sections, headings of level 3', () => {
+    renderTab(podSubject('showcase'));
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(panel.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(['api']);
+    expect(panel.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Resources', 'Ports', 'Lifecycle', 'Environment', 'Mounts', 'Security', 'Runtime']);
+  });
+});
+
+describe('a container whose only variables are from an object that is not there', () => {
+  it('has the section of the environment, and in it the object as the chip that says what is wrong: the reason it does not start is on the page', () => {
+    renderTab(pod({ envFrom: [{ configMapRef: { name: 'gone' } }] }));
+    expect(sectionTitles()).toContain('Environment');
+    expect(within(section('Environment')).getByText('gone').closest('[data-ov-part="chip"]')).toHaveAttribute('data-ov-tone', 'error');
   });
 });
 

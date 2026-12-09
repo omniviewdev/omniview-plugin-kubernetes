@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
@@ -216,6 +216,31 @@ describe('what the Pods of a template are made with', () => {
     open(podSubject('showcase'));
     expect(screen.queryByRole('heading', { name: 'Labels' })).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Annotations' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the outline of the Pod\'s panel', () => {
+  it('is its sections, each a heading of level 2 under the page, and none under them', () => {
+    open(podSubject('showcase'));
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(panel.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual(sectionTitles());
+    expect(panel.queryAllByRole('heading', { level: 3 })).toEqual([]);
+  });
+});
+
+describe('the containers beside the level of the Pod', () => {
+  it('say which container makes the Pod Privileged, and take the person to that container when pressed', () => {
+    open(podSubject('showcase'));
+    const security = within(section('Security'));
+    expect(security.getByRole('button', { name: 'api · Restricted' })).toBeInTheDocument();
+    fireEvent.click(security.getByRole('button', { name: 'proxy · Privileged' }));
+    expect(screen.getByRole('tab', { selected: true })).toHaveAccessibleName(/^Init containers: Step 2: proxy/);
+    expect(screen.getByRole('heading', { level: 2, name: 'proxy' })).toBeInTheDocument();
+  });
+
+  it('are those of a template too, which has the same sections as a Pod', () => {
+    open(templateSubject());
+    expect(within(section('Security')).getAllByRole('button').map((chip) => chip.textContent)).toEqual(expect.arrayContaining(['api · Restricted']));
   });
 });
 

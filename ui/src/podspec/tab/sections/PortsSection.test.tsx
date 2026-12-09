@@ -99,4 +99,14 @@ describe('the ports of a Pod', () => {
     expect(forward).toHaveBeenCalledWith('c1', 9090);
     expect(press.onSelect).toHaveBeenCalledTimes(1);
   });
+
+  it('has the container of a port as a chip with the glyph of a container, which no one reads as one more word of the port\'s own name', () => {
+    const spec = specOf([{ ports: [{ containerPort: 8080, name: 'http' }] }]);
+    const ports = (spec.containers ?? []).flatMap((container) => portsOf(container, spec).map((port) => ({ container: container.name, port })));
+    renderSection(<NetworkSection facts={[]} ports={ports} />);
+    const chip = within(items()[0] as HTMLElement).getByText('c0').closest('[data-ov-part="chip"]');
+    expect(chip).not.toBeNull();
+    expect(chip?.querySelector('[data-ov-glyph="box"]')).not.toBeNull();
+    expect(within(items()[0] as HTMLElement).getByText('http').closest('[data-ov-part="chip"]')).toBeNull();
+  });
 });

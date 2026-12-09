@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useReferencedObjects } from '../useReferencedObjects';
@@ -129,6 +129,39 @@ describe('the choice', () => {
     choose(/gone/);
     view.update({ subject: podOf({ containers: [{ name: 'app' }] }, { phase: 'Running' }) });
     expect(selected()).toMatch(/^Containers: app/);
+  });
+});
+
+describe('the entry the tab opens on', () => {
+  // A container that crash-loops is `running` between two crashes; the entry the tab opened on is the person's place, and a change of state is not a reason to take it away.
+  const RUNNING = { ready: true, state: { running: { startedAt: '2026-12-08T10:00:00Z' } } };
+  const FAILING = { ready: false, state: { waiting: { reason: 'CrashLoopBackOff' } } };
+  const pair = (boom: Record<string, unknown>) =>
+    podOf({ containers: [{ name: 'ok', env: [{ name: 'A', value: '1' }] }, { name: 'boom', env: [{ name: 'A', value: '1' }, { name: 'B', value: '2' }] }] }, { phase: 'Running', containerStatuses: [{ name: 'ok', ...RUNNING }, { name: 'boom', ...boom }] });
+
+  it('is kept when the container that is failing runs between two crashes: the pane does not go back to the first container, and what was typed in it is still there', () => {
+    const view = renderTab(pair(FAILING));
+    expect(selected()).toBe('Containers: boom, CrashLoopBackOff');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'B' } });
+    view.update({ subject: pair(RUNNING) });
+    expect(selected()).toBe('Containers: boom, Running');
+    expect(screen.getByRole('searchbox')).toHaveValue('B');
+    view.update({ subject: pair(FAILING) });
+    expect(selected()).toBe('Containers: boom, CrashLoopBackOff');
+  });
+
+  it('is kept when a container starts to fail while the first one is read: the pane is not taken from the person', () => {
+    const view = renderTab(pair(RUNNING));
+    expect(selected()).toBe('Containers: ok, Running');
+    view.update({ subject: pair(FAILING) });
+    expect(selected()).toBe('Containers: ok, Running');
+  });
+
+  it('is another entry for another page, which opens on its own first failing container', () => {
+    renderTab(pair(FAILING));
+    cleanup();
+    renderTab(pair(RUNNING));
+    expect(selected()).toBe('Containers: ok, Running');
   });
 });
 
