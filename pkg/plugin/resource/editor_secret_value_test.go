@@ -244,6 +244,49 @@ func TestSecretValueNeedsTheIncarnationOfTheSecretThePersonSaw(t *testing.T) {
 	assert.NoError(t, err, "the incarnation that was shown is the one that is read")
 }
 
+// The page shows a Secret at a version: its size, and the key it asked for. The action reads the latest, so a value of a newer version could be shown beside the size of an older one until the watch catches up. A request may say the version it
+// was shown, and the value is then handed out only for that version; a request that says none is not refused (a caller that reads the latest wants the latest).
+func TestSecretValueHandsOutTheVersionThePersonSawWhenItIsGiven(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		version any
+		code    string
+	}{
+		{"the version that was shown", "7", ""},
+		{"a newer one than the page has: the value would stand beside the size of an older Secret", "6", "CONFLICT"},
+		{"an older one", "8", "CONFLICT"},
+		{"not a version", "", "INVALID_REQUEST"},
+		{"not a string", int64(7), "INVALID_REQUEST"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, typedClient := typed(revealable())
+			request := revealRequest(t, "password")
+			request.Input = editorTestValue(t, map[string]any{"key": "password", "resourceVersion": test.version})
+			result, err := reveal(t, client, request)
+			if test.code == "" {
+				require.NoError(t, err)
+				assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("sentinel-password-7f3a9c")), result.Map["value"].String)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, test.code, resourcev2.ErrorCode(err))
+			assert.Empty(t, result.Kind, "no value is handed back with a refusal")
+			requireNone(t, "the error", []byte(fmt.Sprintf("%v %+v", err, err)), everyValueOfTheSecret())
+			if test.code == "INVALID_REQUEST" {
+				assert.Zero(t, apiCalls(typedClient), "a version that is none is refused before anything is read")
+			}
+		})
+	}
+
+	registrations, _ := secretsRegistrations(t)
+	for _, descriptor := range registrations[secretsToken].Actions {
+		if descriptor.ID == secretValueID {
+			assert.Equal(t, resourcev2.SchemaString, descriptor.ParamsSchema.Properties["resourceVersion"].Type)
+			assert.Equal(t, []string{"key"}, descriptor.ParamsSchema.Required, "the version is a precondition a caller may add, never one it must")
+		}
+	}
+}
+
 func TestSecretValueReadsTheClusterEveryTimeAndKeepsNothing(t *testing.T) {
 	client, typedClient := typed(revealable())
 	registrations, _ := secretsRegistrations(t)
