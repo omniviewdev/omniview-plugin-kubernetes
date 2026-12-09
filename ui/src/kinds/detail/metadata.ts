@@ -12,13 +12,19 @@ export type TagModel = {
 export const MASK = '••••••••';
 
 /**
- * A value that can hold a credential is protected: the last applied configuration of any object, and a key that names a secret, a token, a password, a credential or a key (K19.2, K59). The
- * words of a key are separated by a hyphen, an underscore, a dot or nothing (`api-key`, `api_key`, `api.key`, `apikey`), so each spelling is protected.
+ * A name that says what it holds is a credential: a secret, a token, a password, a credential or a key (K19.2, K59). The words of a name are separated by a hyphen, an underscore, a dot or nothing (`api-key`, `api_key`, `api.key`, `apikey`), so each
+ * spelling says it. The one rule of what a key or a name protects: an annotation's value, and an inline variable's value (the Containers tab covers it until a person asks for it).
  */
-const PROTECTED_ANNOTATION = /^kubectl\.kubernetes\.io\/last-applied-configuration$|secret|token|pass(?:word|wd)|credential|(?:api|private|access)[-_.]?key/i;
+const CREDENTIAL_NAME = /secret|token|pass(?:word|wd)|credential|(?:api|private|access)[-_.]?key/i;
+
+/** A value that can hold a credential is protected: the last applied configuration of any object, and a key that names one. */
+const PROTECTED_ANNOTATION = new RegExp(`^kubectl\\.kubernetes\\.io/last-applied-configuration$|${CREDENTIAL_NAME.source}`, 'i');
 
 /** Whether the value of the annotation of this key is protected: it is never in the data of a page that shows annotations, nor in a variable that reads one. */
 export const isProtectedAnnotation = (key: string): boolean => PROTECTED_ANNOTATION.test(key);
+
+/** Whether a name says that what it holds is a credential, which a page covers until a person asks for it. */
+export const looksLikeCredential = (name: string): boolean => CREDENTIAL_NAME.test(name);
 
 /** Annotations the cluster keeps for itself: bookkeeping of controllers, the last applied configuration. They sort last, so a short list shows everything and a long one reaches them behind "Show all". */
 const NOISY_ANNOTATION: readonly RegExp[] = [

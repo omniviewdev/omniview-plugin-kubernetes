@@ -71,7 +71,7 @@ describe('the answer', () => {
     ['no value', { value: undefined }],
     ['a value that is no text', { value: 7 }],
   ])('is refused for %s, with an error that says nothing of what it held', async (_what, over) => {
-    call.mockResolvedValue(runtime.jsonToValue({ key: 'password', size: 1, encoding: 'base64', value: encoded, ...over }));
+    call.mockResolvedValue(runtime.jsonToValue(Object.fromEntries(Object.entries({ key: 'password', size: 1, encoding: 'base64', value: encoded, ...over }).filter(([, member]) => member !== undefined))));
     const failure = await secretReader('kubernetes')(TARGET, new AbortController().signal).then(
       () => undefined,
       (error: unknown) => error,

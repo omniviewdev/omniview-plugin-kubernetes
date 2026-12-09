@@ -1,3 +1,4 @@
+import type { ContainerStatusDetail } from '../../pod/data/object';
 import { entryIdOf, type ContainerKind } from '../containers';
 import { envModel, platformSets, type EnvModel, type ReferencedObjects } from '../env';
 import { runtimeFacts, type FactRow } from '../facts';
@@ -31,6 +32,12 @@ export type PaneModels = {
   readonly runtime: readonly FactRow[];
 };
 
+/** When the container's current run began, as epoch milliseconds: what the platform says of a container that is running, and nothing for a template and for a container that is not (a restart is another run). */
+const startedAtOf = (status: ContainerStatusDetail | undefined): number | undefined => {
+  const at = Date.parse(status?.state?.running?.startedAt ?? '');
+  return Number.isNaN(at) ? undefined : at;
+};
+
 /** The models of the container of this kind and name, or none when the subject has no such container (it is gone). */
 export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name: string, objects: ReferencedObjects): PaneModels | undefined {
   const listed = listedOf(subject, kind).find(({ spec: candidate }) => candidate.name === name);
@@ -41,7 +48,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
   const { spec: container, status } = listed;
   const spec = specOf(subject);
   const namespace = namespaceOf(subject);
-  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects });
+  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects, startedAt: startedAtOf(status) });
   return {
     listed,
     namespace,

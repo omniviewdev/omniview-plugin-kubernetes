@@ -83,7 +83,7 @@ describe('an inline value whose name says it is a credential', () => {
 
   it('is not what a value of another name from a field, a resource or an object is: those are not inline', () => {
     const model = envOf({ env: [{ name: 'API_TOKEN', valueFrom: { fieldRef: { fieldPath: 'metadata.name' } } }] });
-    expect(rowOf(model, 'API_TOKEN')?.value).toMatchObject({ kind: 'resolved' });
+    expect(rowOf(model, 'API_TOKEN')?.value).toMatchObject({ kind: 'path', text: 'metadata.name' });
   });
 
   it('is not searched by its value, and is by its name: the mask says nothing a query could find', () => {

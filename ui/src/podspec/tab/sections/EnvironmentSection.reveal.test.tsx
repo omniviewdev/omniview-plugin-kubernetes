@@ -163,7 +163,8 @@ describe('a Secret\'s key', () => {
     await reveal('DB_PASSWORD');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search variables' }), { target: { value: SENTINEL } });
     expect(within(table()).queryAllByRole('row')).toHaveLength(1);
-    expect(page()).not.toContain(SENTINEL);
+    // the field that was typed in holds the query, which is the person's own; the table holds no value
+    expect(table().innerHTML).not.toContain(SENTINEL);
   });
 
   it('says why, instead of that it failed, to a person who may not read the Secret: a lock, the reason, and no second call', async () => {

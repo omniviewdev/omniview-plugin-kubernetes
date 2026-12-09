@@ -1,13 +1,12 @@
 import { Chip, DataTable, Icon, MissingValue, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
-import { useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
-
-import { MASK } from '../../../kinds/detail/metadata';
 import { filterEnv, sourceObjectOf, type AbsentReason, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
-import { bytesText } from '../../quantity';
+import type { ReadSecret } from '../../reveal';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
+import { CoveredValue, type CoveredValueProps } from './CoveredValue';
 import styles from './sections.module.css';
 
 /** The variable a person asked for by pressing a reference to it: the row of it flashes once for each time it is asked. */
@@ -128,16 +127,17 @@ function Segments({ name, value, onVariable }: { readonly name: string; readonly
   );
 }
 
-function ValueView({ name, value, origin, onVariable }: { readonly name: string; readonly value: EnvValue; readonly origin: EnvOrigin; readonly onVariable: (name: string) => void }) {
+/** What a row needs to cover its value: the container it is of, what reads a Secret's key, and the Secrets the cluster has refused so far. */
+type Covering = Pick<CoveredValueProps, 'container' | 'readSecret' | 'refused' | 'onRefused'>;
+
+function ValueView({ name, value, origin, onVariable, covering, overridden }: { readonly name: string; readonly value: EnvValue; readonly origin: EnvOrigin; readonly onVariable: (name: string) => void; readonly covering: Covering; readonly overridden: boolean }) {
   switch (value.kind) {
     case 'text':
       return <div className={styles.envValue} data-ov-prose="data"><Segments name={name} value={value} onVariable={onVariable} /></div>;
     case 'masked':
       return (
         <div className={styles.envValue} data-ov-prose="data">
-          <Icon name="key-round" size={12} />
-          <span className={styles.mask}>{MASK}</span>
-          {value.size === undefined ? null : <span className={styles.muted}>{bytesText(value.size) ?? ''}</span>}
+          <CoveredValue name={name} value={value} overridden={overridden} {...covering} />
         </div>
       );
     case 'resolved':
@@ -150,7 +150,10 @@ function ValueView({ name, value, origin, onVariable }: { readonly name: string;
   }
 }
 
-function OriginView({ origin, namespace, resolve }: { readonly origin: EnvOrigin; readonly namespace: string | undefined; readonly resolve: Resolve }) {
+/** The mark of a value that an object gave after the container's run began: the container runs with what the object said before. */
+const DRIFT = 'Changed after the container started';
+
+function OriginView({ origin, namespace, resolve, drift }: { readonly origin: EnvOrigin; readonly namespace: string | undefined; readonly resolve: Resolve; readonly drift: boolean }) {
   switch (origin.kind) {
     case 'inline':
       return null;
@@ -168,6 +171,11 @@ function OriginView({ origin, namespace, resolve }: { readonly origin: EnvOrigin
             {origin.name}
           </ResourceChip>
           <span className={styles.originKey}>{origin.key}</span>
+          {drift ? (
+            <span className={styles.markWarning} role="img" aria-label={DRIFT} {...tip(DRIFT)}>
+              <Icon name="history" size={12} />
+            </span>
+          ) : null}
         </div>
       );
     }
@@ -180,9 +188,15 @@ function linesOf(rows: readonly EnvRow[]): readonly Line[] {
 
 const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : `$(${segment.name})`)).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
 
-type ColumnsInput = { readonly resolve: Resolve; readonly namespace: string | undefined; readonly onVariable: (name: string) => void; readonly flash: EnvFlash | undefined };
+type ColumnsInput = {
+  readonly resolve: Resolve;
+  readonly namespace: string | undefined;
+  readonly onVariable: (name: string) => void;
+  readonly flash: EnvFlash | undefined;
+  readonly covering: Covering;
+};
 
-function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): ReadonlyArray<DataTableColumn<Line>> {
+function columnsOf({ resolve, namespace, onVariable, flash, covering }: ColumnsInput): ReadonlyArray<DataTableColumn<Line>> {
   return [
     {
       id: 'name',
@@ -222,10 +236,10 @@ function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): Rea
       text: (line) => [{ text: textOf(valueOf(line)).split('\n', 1)[0] ?? '', font: 'mono' }],
       cell: (line) =>
         line.shadow === undefined ? (
-          <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
+          <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} covering={covering} overridden={false} />
         ) : (
           <div className={styles.shadow}>
-            <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
+            <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} covering={covering} overridden />
           </div>
         ),
     },
@@ -237,7 +251,7 @@ function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): Rea
         const origin = originOf(line);
         return [{ text: origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '', font: 'mono' }];
       },
-      cell: (line) => <OriginView origin={originOf(line)} namespace={namespace} resolve={resolve} />,
+      cell: (line) => <OriginView origin={originOf(line)} namespace={namespace} resolve={resolve} drift={line.shadow === undefined && line.row.drift} />,
     },
   ];
 }
@@ -254,30 +268,43 @@ function Problem({ source }: { readonly source: EnvSource }) {
 }
 
 /**
- * The variables a container runs with, one row for each name, sorted by name; a definition that a later one overrides is a row under the one that wins. The values of a Secret are never here: the row has the mask and the size. A search field
- * and, where the variables come from more than one source, a filter for each source narrow the rows; the filter is the caller's (`filter`), so that a reference to a variable in the command line can set it. `onVariable` is called with the name
- * of a variable that a reference in a value names; `flash` marks the row of the variable the caller asked for. A container whose variables are all from objects that are not there, that the person may not read or that are being read has the section too,
- * with each such object as a chip of its state: the reason it does not start is on the page, and the section does not appear when the keys arrive.
+ * The variables a container runs with, one row for each name, sorted by name; a definition that a later one overrides is a row under the one that wins. The values of a Secret are never here: the row has the mask and the size, and a Reveal that asks the host
+ * for one key when it is pressed; an inline value whose name says it is a credential is covered too (`CoveredValue`). A value that an object gave after the container started has a mark. A search field and, where the variables come from more than one
+ * source, a filter for each source narrow the rows; the filter is the caller's (`filter`), so that a reference to a variable in the command line can set it. `onVariable` is called with the name of a variable that a reference in a value names; `flash` marks the
+ * row of the variable the caller asked for. A container whose variables are all from objects that are not there, that the person may not read or that are being read has the section too, with each such object as a chip of its state: the reason it does not
+ * start is on the page, and the section does not appear when the keys arrive.
  */
 export function EnvironmentSection({
   model,
   resolve,
   namespace,
+  container,
   filter,
   onFilter,
   onVariable,
   flash,
+  readSecret,
 }: {
   readonly model: EnvModel;
   readonly resolve: Resolve;
   /** Where the objects the variables name live. */
   readonly namespace: string | undefined;
+  /** The container the variables are of: a part of what a revealed value was read for. */
+  readonly container: string;
   readonly filter: EnvFilter;
   readonly onFilter: (next: EnvFilter) => void;
   readonly onVariable: (name: string) => void;
   readonly flash?: EnvFlash | undefined;
+  /** What reads the value of a Secret's key when Reveal is pressed. Absent: a Secret's row is the mask and the size. */
+  readonly readSecret?: ReadSecret | undefined;
 }) {
-  const columns = useMemo(() => columnsOf({ resolve, namespace, onVariable, flash }), [resolve, namespace, onVariable, flash]);
+  // A Secret that the cluster refuses to let the person read is refused for every one of its keys, so the refusal is the section's and not one row's.
+  const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
+  const onRefused = useCallback((secret: string) => {
+    setRefused((current) => (current.has(secret) ? current : new Set(current).add(secret)));
+  }, []);
+  const covering = useMemo<Covering>(() => ({ container, readSecret, refused, onRefused }), [container, readSecret, refused, onRefused]);
+  const columns = useMemo(() => columnsOf({ resolve, namespace, onVariable, flash, covering }), [resolve, namespace, onVariable, flash, covering]);
   const filtered = useMemo(() => filterEnv(model, filter), [model, filter]);
   const lines = useMemo(() => linesOf(filtered.rows), [filtered]);
   if (model.count === 0 && !model.sources.some((source) => source.tone !== undefined || source.count === undefined)) {

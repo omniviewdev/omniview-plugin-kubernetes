@@ -313,10 +313,6 @@
   text-underline-offset: 3px;
 }
 
-.mask {
-  letter-spacing: 0.05em;
-}
-
 .placeholder {
   display: inline-block;
   width: 96px;

@@ -42,6 +42,7 @@ function Held({ model, probe = {} }: { readonly model: EnvModel; readonly probe?
       model={model}
       resolve={resolve}
       namespace="cv1"
+      container="api"
       filter={filter}
       onFilter={(next) => {
         probe.onFilter?.(next);

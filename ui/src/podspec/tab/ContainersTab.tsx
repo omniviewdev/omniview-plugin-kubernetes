@@ -1,8 +1,9 @@
 import { NavList, TabPanel, type LinkTarget } from '@omniviewdev/kit';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useMemo } from 'react';
 
 import type { ObjectRef } from '../../kinds/detail/overview';
 import { envReferences } from '../env';
+import { secretReader } from '../reveal';
 import { namespaceOf, specOf, type PodSpecSubject } from '../subject';
 import { resolveSelection, switcherOf } from '../switcher';
 import { useReferencedObjects } from '../useReferencedObjects';
@@ -40,6 +41,8 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
   }, [chosen, selected, choose]);
   const entry = switcher.entries.find((candidate) => candidate.id === selected);
   const objects = useReferencedObjects({ pluginID: page.plugin, connectionID: page.connection, namespace: namespaceOf(subject), names: envReferences(specOf(subject)) });
+  // What a press of Reveal asks, for the plugin the page is of: the host's one-shot call, which keeps nothing of the answer.
+  const readSecret = useMemo(() => secretReader(page.plugin), [page.plugin]);
   return (
     <div className={styles.tab}>
       <div className={styles.list}>
@@ -50,7 +53,7 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
           {entry === undefined ? null : entry.kind === 'pod' ? (
             <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} onSelect={choose} />
           ) : (
-            <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} />
+            <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} readSecret={readSecret} />
           )}
         </TabPanel>
       </div>

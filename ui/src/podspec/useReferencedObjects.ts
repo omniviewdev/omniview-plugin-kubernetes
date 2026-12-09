@@ -6,7 +6,7 @@ import { secretDefinition } from '../kinds/secrets/definition';
 import { readKindState, type KindState } from '../kinds/state';
 import { FIRST_SET } from '../kinds/useKindRows';
 
-import type { ReferencedObjects } from './env';
+import type { ObjectFacts, ReferencedObjects } from './env';
 
 // The ConfigMaps and the Secrets the containers of a Pod or a template name, read for the Environment of the Containers tab. The page of one object reads it by its namespace and its name (`kinds/detail/useKindObject.ts`); this reads many of one kind by
 // their namespace and their names, `name oneOf [...]`, through the same fenced hooks of the runtime: the catalog, the target the catalog's dimensions resolve, then the collection of its source view, live where the cluster serves updates. A kind that no
@@ -73,6 +73,63 @@ function keysOfSecret(host: HostRecord): ReadonlyMap<string, number | undefined>
   return keys;
 }
 
+const textOf = (value: Value | undefined): string | undefined => (value?.kind === 'string' || value?.kind === 'timestamp' ? value.value : undefined);
+
+/** A time as epoch milliseconds, or nothing for a text that is no time. */
+function timeOf(value: Value | undefined): number | undefined {
+  const at = Date.parse(textOf(value) ?? '');
+  return Number.isNaN(at) ? undefined : at;
+}
+
+/** The keys a manager of the object owns, from the managed fields it keeps: the names under `f:data` and `f:binaryData` (`f:password` is the key `password`), and whether it owns the data at all. */
+function ownedKeys(fields: Value | undefined): { readonly data: boolean; readonly keys: readonly string[] } {
+  const parts = [member(fields, 'f:data'), member(fields, 'f:binaryData')].filter((part): part is Extract<Value, { readonly kind: 'map' }> => part?.kind === 'map');
+  return { data: parts.length > 0, keys: parts.flatMap((part) => Object.keys(part.value).flatMap((name) => (name.startsWith('f:') ? [name.slice(2)] : []))) };
+}
+
+/**
+ * When the keys of an object were written, from the managers that own them: a manager's entry is stamped when it last changed what it owns, so the last write of a key is the time of the latest entry that owns it, and the last write of the object by any key is
+ * the latest of the entries that own any. A manager that only wrote a label or an annotation owns no key and is no write of one. Where no manager says, the object was made no later than its last write, so its creation is the earliest that it can be.
+ */
+function writesOf(metadata: Value | undefined): ObjectFacts['written'] {
+  const entries = member(metadata, 'managedFields');
+  const keys = new Map<string, number>();
+  let all = timeOf(member(metadata, 'creationTimestamp'));
+  for (const entry of entries?.kind === 'list' ? entries.value : []) {
+    const at = timeOf(member(entry, 'time'));
+    const owned = ownedKeys(member(entry, 'fieldsV1'));
+    if (at === undefined || !owned.data) {
+      continue;
+    }
+
+    all = Math.max(all ?? at, at);
+    for (const key of owned.keys) {
+      keys.set(key, Math.max(keys.get(key) ?? at, at));
+    }
+  }
+
+  return { all, keys };
+}
+
+/** What the page knows of an object besides its keys: the record it read (what names it to the host, when the record has an incarnation), the version it is at, and when its keys were written. Decoded once for each record object. */
+const objectFacts = new WeakMap<HostRecord, ObjectFacts>();
+
+function factsOfRecord(host: HostRecord): ObjectFacts {
+  let facts = objectFacts.get(host);
+  if (facts === undefined) {
+    const metadata = member(host.record.body, 'metadata');
+    const { incarnation } = host.record.reference;
+    facts = {
+      source: incarnation === undefined || incarnation === '' ? undefined : { route: host.route, reference: host.record.reference },
+      version: textOf(member(metadata, 'resourceVersion')) ?? '',
+      written: writesOf(metadata),
+    };
+    objectFacts.set(host, facts);
+  }
+
+  return facts;
+}
+
 type Outcome = 'loading' | 'denied' | 'failed' | 'ready';
 
 function outcomeOf(state: KindState): Outcome {
@@ -135,18 +192,23 @@ function useNamed(type: string, { pluginID, connectionID, namespace }: Omit<UseR
   return useMemo(() => ({ outcome, records: held }), [outcome, held]);
 }
 
-/** The records that are the objects asked for, by name: of the namespace, and each name once. */
-function wanted<O>(read: Read, namespace: string | undefined, names: readonly string[], keysOf: (host: HostRecord) => O): ReadonlyMap<string, O> {
+/** The records that are the objects asked for, by name: of the namespace, and each name once, with what the page knows of each besides its keys. */
+function wanted<O>(read: Read, namespace: string | undefined, names: readonly string[], keysOf: (host: HostRecord) => O): { readonly objects: ReadonlyMap<string, O>; readonly facts: ReadonlyMap<string, ObjectFacts> } {
   const asked = new Set(names);
-  return new Map(
-    read.records.flatMap((host): ReadonlyArray<readonly [string, O]> => {
-      const { address } = host.record.reference;
-      return asked.has(address.id) && address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace) ? [[address.id, keysOf(host)]] : [];
-    }),
-  );
+  const objects = new Map<string, O>();
+  const facts = new Map<string, ObjectFacts>();
+  for (const host of read.records) {
+    const { address } = host.record.reference;
+    if (asked.has(address.id) && address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace)) {
+      objects.set(address.id, keysOf(host));
+      facts.set(address.id, factsOfRecord(host));
+    }
+  }
+
+  return { objects, facts };
 }
 
-type Objects<O> = { readonly state: 'loading' | 'denied' | 'failed' } | { readonly state: 'ready'; readonly objects: ReadonlyMap<string, O> };
+type Objects<O> = { readonly state: 'loading' | 'denied' | 'failed' } | { readonly state: 'ready'; readonly objects: ReadonlyMap<string, O>; readonly facts?: ReadonlyMap<string, ObjectFacts> };
 
 /** What a kind's read says of its objects: nothing is asked of a kind with no name, so it is ready with none. */
 function objectsOf<O>(read: Read, namespace: string | undefined, names: readonly string[], keysOf: (host: HostRecord) => O): Objects<O> {
@@ -154,7 +216,7 @@ function objectsOf<O>(read: Read, namespace: string | undefined, names: readonly
     return { state: 'ready', objects: new Map() };
   }
 
-  return read.outcome === 'ready' ? { state: 'ready', objects: wanted(read, namespace, names, keysOf) } : { state: read.outcome };
+  return read.outcome === 'ready' ? { state: 'ready', ...wanted(read, namespace, names, keysOf) } : { state: read.outcome };
 }
 
 /**

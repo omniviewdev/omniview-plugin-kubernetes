@@ -6,6 +6,7 @@ import type { ObjectRef } from '../../kinds/detail/overview';
 import { PART_CATEGORY } from '../../pod/overview/model';
 import type { ContainerKind } from '../containers';
 import type { EnvFilter, ReferencedObjects } from '../env';
+import type { ReadSecret } from '../reveal';
 import type { PodSpecSubject } from '../subject';
 
 import type { PodPaneActions } from './actions';
@@ -33,11 +34,13 @@ export type ContainerPaneProps = {
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
   /** What the buttons press. A template runs nothing, so it has none whatever it is given. */
   readonly actions?: PodPaneActions | undefined;
+  /** What reads the value of a Secret's key when Reveal is pressed on a variable that reads it. Absent: those rows are the mask and the size. */
+  readonly readSecret?: ReadSecret | undefined;
 };
 
 const NO_FILTER: EnvFilter = { source: null, query: '' };
 
-export function ContainerPane({ subject, kind, name, objects, resolve, actions }: ContainerPaneProps) {
+export function ContainerPane({ subject, kind, name, objects, resolve, actions, readSecret }: ContainerPaneProps) {
   const [filter, setFilter] = useState<EnvFilter>(NO_FILTER);
   const [flash, setFlash] = useState<EnvFlash | undefined>(undefined);
   // A reference to a variable, wherever it stands (the command line, a value), shows that variable alone and marks its row.
@@ -72,7 +75,7 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions }
         <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} />
       </div>
       <LifecycleSection model={models.lifecycle} />
-      <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} />
+      <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />
       <MountsSection model={models.mounts} resolve={resolve} />
       <div className={styles.pair}>
         {models.security === undefined ? null : <SecuritySection model={models.security} />}
