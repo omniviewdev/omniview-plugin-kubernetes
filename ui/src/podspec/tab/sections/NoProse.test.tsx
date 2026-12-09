@@ -52,7 +52,7 @@ describe('no sentence', () => {
         <ResourcesSection model={resourcesOf(api)} scales={scalesOf(spec)} qos={qosOfSubject(subject)} />
         <PortsSection model={portsOf(api, spec)} />
         <LifecycleSection model={lifecycleOf(api, spec)} />
-        <EnvironmentSection model={envModel({ container: api, pod: POD, objects: OBJECTS })} resolve={resolve} namespace="cv1" filter={{ source: null, query: '' }} onFilter={() => undefined} onVariable={() => undefined} />
+        <EnvironmentSection model={envModel({ container: api, spec, pod: POD, objects: OBJECTS })} resolve={resolve} namespace="cv1" filter={{ source: null, query: '' }} onFilter={() => undefined} onVariable={() => undefined} />
         <MountsSection model={mountsOf(spec, api, 'regular', 'cv1')} resolve={resolve} />
         {security === undefined ? null : <SecuritySection model={security} />}
         <RuntimeSection model={runtimeFacts(api, status)} />

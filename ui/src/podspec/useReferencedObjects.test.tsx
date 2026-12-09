@@ -225,7 +225,7 @@ describe('what the model makes of them', () => {
       },
     });
     const objects = render({ configMaps: ['app-config', 'flags', 'app-settings'], secrets: ['app-db', 'absent-secret'] }, { namespace: 'cv1' }).result.current;
-    const model = envModel({ container: containerNamed(spec, 'api'), pod: undefined, objects });
+    const model = envModel({ container: containerNamed(spec, 'api'), spec, pod: undefined, objects });
     expect(model.pending).toBe(false);
     expect(model.rows.find((row) => row.name === 'DB_PASSWORD')?.value).toEqual({ kind: 'masked', size: 22 });
     expect(model.sources.find((source) => source.id === 'secret:absent-secret')).toMatchObject({ count: 0, tone: undefined });

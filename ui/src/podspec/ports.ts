@@ -38,7 +38,16 @@ function checks(action: ProbeAction | undefined, port: ContainerPort): boolean {
     return action.port === port.containerPort;
   }
 
-  return (action.kind === 'httpGet' || action.kind === 'tcpSocket') && (action.port === port.containerPort || (typeof action.port === 'string' && action.port === port.name));
+  if (action.kind !== 'httpGet' && action.kind !== 'tcpSocket') {
+    return false;
+  }
+
+  // A host that is named is another Pod's address, so the port it asks is not this container's; none, or an empty one, is the Pod's own.
+  if (action.host !== undefined && action.host !== '') {
+    return false;
+  }
+
+  return action.port === port.containerPort || (typeof action.port === 'string' && action.port === port.name);
 }
 
 const keyOf = (port: ContainerPort): string => `${port.protocol ?? 'TCP'}:${String(port.containerPort)}`;

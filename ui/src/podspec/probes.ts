@@ -108,21 +108,21 @@ function probeRow(id: string, label: string, probe: Probe, ports: readonly Conta
   };
 }
 
-/** The row of a hook: a sleep has a length and is a bar; any other handler is one that has none the spec states, so it is a mark where it starts. */
-function hookRow(id: string, label: string, action: ProbeAction, ports: readonly ContainerPort[], where: string): TimelineRow {
+/** The row of a hook: a sleep has a length and is a bar; any other handler is one that has none the spec states, so it is a mark where it starts, named for the hook. */
+function hookRow(id: string, label: string, action: ProbeAction, ports: readonly ContainerPort[]): TimelineRow {
   const meta = actionText(action, ports);
   if (action.kind === 'sleep' && action.seconds !== undefined) {
     return { id, label, meta, spans: [{ from: 0, to: action.seconds, label: `Sleeps ${spanText(action.seconds)}` }], value: spanText(action.seconds) };
   }
 
-  return { id, label, meta, marks: [{ at: 0, label: where }] };
+  return { id, label, meta, marks: [{ at: 0, label }] };
 }
 
 // --- the three timelines ----------------------------------------------------------------------------------------------------------------------------------------------
 
 function startOf(container: ContainerSpec, since: number | undefined): LifecycleModel | undefined {
   const { startupProbe, lifecycle } = container;
-  const hook = lifecycle?.postStart === undefined ? undefined : hookRow('postStart', 'postStart', lifecycle.postStart, container.ports, 'Runs when the container is made');
+  const hook = lifecycle?.postStart === undefined ? undefined : hookRow('postStart', 'postStart', lifecycle.postStart, container.ports);
   const startup = startupProbe === undefined ? undefined : probeRow('startup', 'Startup', startupProbe, container.ports, KILLS, true);
   const rows = [hook, startup].filter((row): row is TimelineRow => row !== undefined);
   if (rows.length === 0) {
@@ -141,9 +141,11 @@ function startOf(container: ContainerSpec, since: number | undefined): Lifecycle
   return { id: 'start', label: 'Start', domain: [0, Math.max(end, 1)], rows, ...(since === undefined ? {} : { now: { at: since, label: 'Now', tone: 'info' as const } }) };
 }
 
-function runOf(container: ContainerSpec): LifecycleModel | undefined {
+/** What the kubelet does when the liveness probe fails: it kills the container, and the Pod's restart policy (the container's own, where it has one) decides whether a new one is made. A Pod that never restarts leaves it killed. */
+function runOf(container: ContainerSpec, spec: PodSpecDetail): LifecycleModel | undefined {
+  const liveness = (container.restartPolicy ?? spec.restartPolicy) === 'Never' ? KILLS : RESTARTS;
   const probes: ReadonlyArray<readonly [Probe | undefined, string, string, Outcome]> = [
-    [container.livenessProbe, 'liveness', 'Liveness', RESTARTS],
+    [container.livenessProbe, 'liveness', 'Liveness', liveness],
     [container.readinessProbe, 'readiness', 'Readiness', OUT_OF_SERVICE],
   ];
   const rows: TimelineRow[] = [];
@@ -161,23 +163,34 @@ function runOf(container: ContainerSpec): LifecycleModel | undefined {
   return rows.length === 0 ? undefined : { id: 'run', label: 'Run', domain: [0, Math.max(end, 1)], rows };
 }
 
-function stopOf(container: ContainerSpec, spec: PodSpecDetail): LifecycleModel | undefined {
-  const { preStop, stopSignal } = container.lifecycle ?? {};
+/** The signal a container is stopped with when its spec names none. It is not drawn as a thing to say: every container has it. */
+const DEFAULT_SIGNAL = 'SIGTERM';
+
+/**
+ * The grace period: the countdown begins before the hook runs, the hook has to end before the signal is sent, and the container is killed when the countdown ends. The kubelet runs no hook for a Pod that is given no time. The signal is the one the spec names,
+ * else the one the Pod's status says (the image's own: nginx stops on SIGQUIT); a template, and a cluster that does not report it, say none, and the row names none.
+ */
+function stopOf(container: ContainerSpec, spec: PodSpecDetail, reported: string | undefined): LifecycleModel | undefined {
+  const { stopSignal } = container.lifecycle ?? {};
   const grace = spec.terminationGracePeriodSeconds;
-  if (preStop === undefined && stopSignal === undefined && (grace === undefined || grace === DEFAULT_GRACE)) {
+  const seconds = grace ?? DEFAULT_GRACE;
+  const hook = seconds > 0 ? container.lifecycle?.preStop : undefined;
+  const signal = stopSignal ?? reported;
+  if (hook === undefined && stopSignal === undefined && (reported === undefined || reported === DEFAULT_SIGNAL) && seconds === DEFAULT_GRACE) {
     return undefined;
   }
 
-  const seconds = grace ?? DEFAULT_GRACE;
-  const signal = stopSignal ?? 'SIGTERM';
+  // The signal goes out when the hook ends: at once with no hook, when a hook that sleeps wakes, and at a moment nobody knows for any other hook, which gets no mark. It never goes out after the kill.
+  const sleeps = hook?.kind === 'sleep' ? hook.seconds : undefined;
+  const signalAt = hook === undefined ? 0 : sleeps === undefined ? undefined : Math.min(sleeps, seconds);
   const rows: TimelineRow[] = [
-    ...(preStop === undefined ? [] : [hookRow('preStop', 'preStop', preStop, container.ports, 'Runs before the signal')]),
+    ...(hook === undefined ? [] : [hookRow('preStop', 'preStop', hook, container.ports)]),
     {
       id: 'grace',
       label: 'Grace',
-      meta: signal,
+      ...(signal === undefined ? {} : { meta: signal }),
       spans: [{ from: 0, to: seconds, label: `Grace period ${spanText(seconds)}`, shape: 'bracket' }],
-      marks: [{ at: 0, label: signal }, { at: seconds, label: 'SIGKILL', icon: 'close', tone: 'error' }],
+      marks: [...(signalAt === undefined ? [] : [{ at: signalAt, label: signal ?? 'Stop signal' }]), { at: seconds, label: 'SIGKILL', icon: 'close' as const, tone: 'error' as const }],
       value: spanText(seconds),
     },
   ];
@@ -186,8 +199,13 @@ function stopOf(container: ContainerSpec, spec: PodSpecDetail): LifecycleModel |
 
 /**
  * What a container does when it starts, runs and stops, as the timelines that have something to say: the hook that runs when it is made and the startup probe, the liveness and the readiness probes, the hook that runs before the signal
- * and the grace period it is given. A container with no probe, no hook and the default grace period has none. `sinceCreated` is the seconds since a container that has not started was made, which draws a line at the moment on Start.
+ * and the grace period it is given. A container with no probe, no hook and the default grace period has none. `sinceCreated` is the seconds since a container that has not started was made, which draws a line at the moment on Start. `stopSignal` is
+ * the signal the Pod's status reports for the container.
  */
-export function lifecycleOf(container: ContainerSpec, spec: PodSpecDetail, { sinceCreated }: { readonly sinceCreated?: number } = {}): readonly LifecycleModel[] {
-  return [startOf(container, sinceCreated), runOf(container), stopOf(container, spec)].filter((model): model is LifecycleModel => model !== undefined);
+export function lifecycleOf(
+  container: ContainerSpec,
+  spec: PodSpecDetail,
+  { sinceCreated, stopSignal }: { readonly sinceCreated?: number | undefined; readonly stopSignal?: string | undefined } = {},
+): readonly LifecycleModel[] {
+  return [startOf(container, sinceCreated), runOf(container, spec), stopOf(container, spec, stopSignal)].filter((model): model is LifecycleModel => model !== undefined);
 }

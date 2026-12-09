@@ -28,6 +28,8 @@ export type ContainerStatusDetail = {
   readonly imageID?: string;
   readonly ready?: boolean;
   readonly started?: boolean;
+  /** The signal the container is stopped with, as the kubelet reports it (the spec's, or the image's own); absent on a cluster that does not report it. */
+  readonly stopSignal?: string;
   readonly restartCount?: number;
   readonly state?: ContainerStateDetail;
   readonly lastState?: ContainerStateDetail;
@@ -137,6 +139,7 @@ function containerStatus(source: Json): ContainerStatusDetail {
     imageID: text(source.imageID),
     ready: flag(source.ready),
     started: flag(source.started),
+    stopSignal: text(source.stopSignal),
     restartCount: count(source.restartCount),
     state: state(source.state),
     lastState: state(source.lastState),

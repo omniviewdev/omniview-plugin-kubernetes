@@ -60,7 +60,7 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions }
   const spec = specOf(subject);
   const pod = subject.mode === 'pod' ? subject.pod : undefined;
   const live = subject.mode === 'pod' ? actions : undefined;
-  const environment = envModel({ container, pod, objects });
+  const environment = envModel({ container, spec, pod, objects });
   const security = podSecurity(spec).containers.get(entryIdOf(kind, name));
   const namespace = namespaceOf(subject);
   return (
@@ -80,7 +80,7 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions }
         <ResourcesSection model={resourcesOf(container)} scales={scalesOf(spec)} qos={qosOfSubject(subject)} />
         <PortsSection model={portsOf(container, spec)} forward={live === undefined ? undefined : (port) => live.forward(name, port)} />
       </div>
-      <LifecycleSection model={lifecycleOf(container, spec)} />
+      <LifecycleSection model={lifecycleOf(container, spec, { stopSignal: status?.stopSignal })} />
       <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} />
       <MountsSection model={mountsOf(spec, container, kind, namespace)} resolve={resolve} />
       <div className={styles.pair}>

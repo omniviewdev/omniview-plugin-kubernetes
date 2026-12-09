@@ -26,7 +26,10 @@ const LAB: ReferencedObjects = {
 };
 const NONE: ReferencedObjects = { configMaps: { state: 'ready', objects: new Map() }, secrets: { state: 'ready', objects: new Map() } };
 
-const modelOf = (container: Record<string, unknown>, objects: ReferencedObjects = NONE): EnvModel => envModel({ container: containerNamed(podSpecOf({ containers: [{ name: 'c', ...container }] }), 'c'), pod: undefined, objects });
+const modelOf = (container: Record<string, unknown>, objects: ReferencedObjects = NONE): EnvModel => {
+  const spec = podSpecOf({ containers: [{ name: 'c', ...container }] });
+  return envModel({ container: containerNamed(spec, 'c'), spec, pod: undefined, objects });
+};
 const OPEN: EnvFilter = { source: null, query: '' };
 
 type Probe = { readonly onFilter?: (filter: EnvFilter) => void; readonly onVariable?: (name: string) => void; readonly filter?: EnvFilter };
@@ -62,7 +65,7 @@ const rowOf = (name: string): HTMLElement => {
 };
 
 describe('the rows of the environment', () => {
-  const model = envModel({ container: api, pod: POD, objects: LAB });
+  const model = envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB });
 
   it('are one for each name, sorted by name, and the count of them is in the title', () => {
     draw(model);
@@ -96,7 +99,7 @@ describe('the rows of the environment', () => {
 
 describe('a Secret in the environment', () => {
   it('is the mask and the size of the value, and the value is nowhere in the page', () => {
-    const { container } = draw(envModel({ container: api, pod: POD, objects: LAB }));
+    const { container } = draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }));
     expect(rowOf('DB_USER')).toHaveTextContent('••••••••');
     expect(rowOf('DB_USER')).toHaveTextContent('18 B');
     expect(rowOf('DB_PASSWORD')).toHaveTextContent('22 B');
@@ -104,7 +107,7 @@ describe('a Secret in the environment', () => {
   });
 
   it('is not found by a query for what its value might be: the mask says nothing a query could find', () => {
-    draw(envModel({ container: api, pod: POD, objects: LAB }), { filter: { source: null, query: '••••' } });
+    draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }), { filter: { source: null, query: '••••' } });
     expect(screen.queryAllByRole('row')).toHaveLength(1);
   });
 });
@@ -157,7 +160,7 @@ describe('a reference to another variable', () => {
 
 describe('a value of several lines', () => {
   it('is its first line, with the number of lines in a badge and the whole text in its tip', () => {
-    draw(envModel({ container: api, pod: POD, objects: LAB }));
+    draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }));
     const row = rowOf('SETTINGS');
     expect(row).toHaveTextContent('↵ 7');
     const whole = row.querySelector('[data-ov-tip]')?.getAttribute('data-ov-tip') ?? '';
@@ -167,7 +170,7 @@ describe('a value of several lines', () => {
 });
 
 describe('the filter', () => {
-  const model = envModel({ container: api, pod: POD, objects: LAB });
+  const model = envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB });
 
   it('has a search field that narrows the rows by their names and by the values drawn, and says how many it found', () => {
     const onFilter = vi.fn();

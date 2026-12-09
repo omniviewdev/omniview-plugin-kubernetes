@@ -213,13 +213,13 @@ export type Budget = {
   readonly overhead: number | undefined;
   /** What the Pod asks of the node: the greater of what the containers that keep running come to and the init peak, and the overhead; or the request the Pod states for itself. */
   readonly total: number;
-  /** The sum of the limits of the containers that keep running, when every one of them has one. Absent when one has none: the Pod is held to nothing. */
+  /** The limit the kubelet sets on the Pod's cgroup: the greater of the sum of the limits of the containers that keep running and the peak of the limits of the init containers, when every container and every init container has one. Absent when one has none: the Pod is held to nothing. */
   readonly limits: number | undefined;
   /** An init container with the sidecars started before it, when that is above what the containers that keep running come to. */
   readonly initPeak: number | undefined;
   readonly podRequest: number | undefined;
   readonly podLimit: number | undefined;
-  /** `total / limits`. */
+  /** `total / limit`, the limit being the one the Pod states for itself, else `limits`. */
   readonly valueText: string;
 };
 
@@ -255,23 +255,36 @@ export function budgetOf(spec: PodSpecDetail): readonly Budget[] {
         sum += request;
       }
 
-      if (limit === undefined) {
+      limitSum += limit ?? 0;
+      // A container has a limit when it is not zero: the kubelet counts none and zero alike. An init container is judged below, by what runs beside it.
+      if (kind === 'regular' && (limit ?? 0) === 0) {
         everyLimit = false;
-      } else {
-        limitSum += limit;
       }
     }
 
     let sidecars = 0;
     let peak = 0;
+    let sidecarLimits = 0;
+    let initLimitPeak = 0;
     for (const { container } of containers.filter(({ kind }) => kind === 'init')) {
       const request = whole(container.requests[key]) ?? whole(container.limits[key]) ?? 0;
-      if (container.restartPolicy === 'Always') {
+      const own = whole(container.limits[key]) ?? 0;
+      const sidecar = container.restartPolicy === 'Always';
+      if (sidecar) {
         sidecars += request;
+        sidecarLimits += own;
         peak = Math.max(peak, sidecars);
       } else {
         peak = Math.max(peak, sidecars + request);
       }
+
+      // What the kubelet counts for an init container's limit (`AggregateContainerLimits`): its own and those of the sidecars started before it, or for a sidecar those of the sidecars so far. None at all: the Pod has no limit.
+      const cumulative = sidecar ? sidecarLimits : own + sidecarLimits;
+      if (cumulative === 0) {
+        everyLimit = false;
+      }
+
+      initLimitPeak = Math.max(initLimitPeak, cumulative);
     }
 
     const overhead = whole(spec.overhead[key]);
@@ -282,7 +295,8 @@ export function budgetOf(spec: PodSpecDetail): readonly Budget[] {
       return [];
     }
 
-    const limits = running.length > 0 && everyLimit && limitSum > 0 ? amountOf(key, limitSum) : undefined;
+    const limits = running.length > 0 && everyLimit && limitSum > 0 ? amountOf(key, Math.max(limitSum, initLimitPeak)) : undefined;
+    const bound = podLimit === undefined ? limits : amountOf(key, podLimit);
     return [
       {
         key,
@@ -295,7 +309,7 @@ export function budgetOf(spec: PodSpecDetail): readonly Budget[] {
         initPeak: peak > sum ? amountOf(key, peak) : undefined,
         podRequest: podRequest === undefined ? undefined : amountOf(key, podRequest),
         podLimit: podLimit === undefined ? undefined : amountOf(key, podLimit),
-        valueText: `${quantityText(unit, amountOf(key, total))} / ${limits === undefined ? '\u2014' : quantityText(unit, limits)}`,
+        valueText: `${quantityText(unit, amountOf(key, total))} / ${bound === undefined ? '\u2014' : quantityText(unit, bound)}`,
       },
     ];
   });

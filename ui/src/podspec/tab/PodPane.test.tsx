@@ -41,7 +41,7 @@ describe('the sections of the Pod', () => {
 describe('the budget of the resources', () => {
   const BUDGET = podOf(
     {
-      initContainers: [{ name: 'setup', resources: { requests: { cpu: '1' } } }],
+      initContainers: [{ name: 'setup', resources: { requests: { cpu: '1' }, limits: { cpu: '1' } } }],
       containers: [
         { name: 'a', resources: { requests: { cpu: '250m' }, limits: { cpu: '1' } } },
         { name: 'b', resources: { requests: { cpu: '250m' }, limits: { cpu: '500m' } } },

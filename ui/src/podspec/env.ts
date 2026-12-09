@@ -1,6 +1,8 @@
+import { isProtectedAnnotation, MASK } from '../kinds/detail/metadata';
 import type { PodDetail } from '../pod/data/object';
 
-import type { ContainerSpec, EnvFromSource, EnvVar, PodSpecDetail } from './object';
+import { tokensOf } from './command';
+import type { ContainerSpec, EnvFromSource, EnvVar, EnvVarSource, PodSpecDetail } from './object';
 import { quantityOf } from './quantity';
 
 // The environment of a container as the kubelet makes it: the variables of `envFrom` in the order it lists them, then those of `env`, a later definition of a name winning over an earlier one. One name is one row, and the definitions it
@@ -29,8 +31,11 @@ export type EnvOrigin =
   | { readonly kind: 'resource'; readonly resource: string }
   | { readonly kind: 'file'; readonly volume: string; readonly path: string; readonly key: string };
 
-/** A part of a value that is text, or a reference to a variable: one that is defined before the value is, or one that is not (the platform leaves it as written). */
-export type EnvSegment = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'ref'; readonly name: string; readonly defined: boolean };
+/**
+ * A part of a value that is text, or a reference to a variable: one that is defined before the value is, one the platform may set (a service's, which the page cannot see: the kubelet reads it, so it is neither a variable here nor left as written),
+ * or one that is neither (the platform leaves it as written).
+ */
+export type EnvSegment = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'ref'; readonly name: string; readonly defined: boolean; readonly platform: boolean };
 
 export type AbsentReason =
   /** The spec says the value may be missing. */
@@ -72,6 +77,8 @@ export type EnvRow = {
   readonly origin: EnvOrigin;
   /** The id of the source it is from, one of the model's `sources`. */
   readonly source: string;
+  /** Every source it is in: the one it is from, and each one whose definition it overrides. A source's count and its filter are of these. */
+  readonly sources: readonly string[];
   readonly value: EnvValue;
   /** The container will not start: a required object or key is not there. */
   readonly error: boolean;
@@ -83,7 +90,7 @@ export type EnvSource = {
   /** `configMap:<name>`, `secret:<name>`, `inline`, `pod` or `file`. */
   readonly id: string;
   readonly label: string;
-  /** The rows that are from it, or undefined while they are not known. */
+  /** The rows it is in, as the one that wins or as one it overrides, or undefined while they are not known. */
   readonly count: number | undefined;
   readonly tone: 'error' | 'warning' | undefined;
 };
@@ -98,6 +105,8 @@ export type EnvModel = {
 
 export type EnvInput = {
   readonly container: ContainerSpec;
+  /** The spec the container is of: where a resource of another container is, and whether the Pod links services. */
+  readonly spec: PodSpecDetail;
   /** The Pod the container runs in, which answers the fields; none for the template of a workload. */
   readonly pod: PodDetail | undefined;
   readonly objects: ReferencedObjects;
@@ -114,54 +123,32 @@ export function sourceObjectOf(id: string): { readonly object: 'ConfigMap' | 'Se
 
 // --- names and values ----------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** What the platform accepts as the name of a variable: a letter, a dot, a hyphen or an underscore, then those and digits. */
-const VALID_NAME = /^[-._a-zA-Z][-._a-zA-Z0-9]*$/;
+/** The variables the platform sets for every container whatever the Pod says: those of the master service (`kubernetes`), which the kubelet adds even where service links are off. */
+const MASTER_SERVICE = /^KUBERNETES_(?:SERVICE_(?:HOST|PORT|PORT_HTTPS)|PORT(?:_\d+_(?:TCP|UDP|SCTP)(?:_(?:PROTO|PORT|ADDR))?)?)$/;
+
+/** The variables the platform sets for each service of the namespace while the Pod links services: `<SERVICE>_SERVICE_HOST`, `<SERVICE>_SERVICE_PORT` and `<SERVICE>_SERVICE_PORT_<PORT>`. Which services there are is not in the Pod. */
+const SERVICE_LINK = /^[A-Z0-9_]+_SERVICE_(?:HOST|PORT)(?:_[A-Z0-9_]+)?$/;
+
+/** Whether the platform may set a variable of this name for a container of the spec, which the page cannot see: a reference to it is read by the kubelet, and is not one the container defines. */
+export function platformSets(name: string, spec: PodSpecDetail): boolean {
+  return MASTER_SERVICE.test(name) || (spec.enableServiceLinks !== false && SERVICE_LINK.test(name));
+}
 
 /** The lines of a value: the line a trailing newline ends is not a line of its own. */
 const linesOf = (value: string): number => (value === '' ? 1 : value.replace(/\n$/, '').split('\n').length);
 
 const textValue = (segments: readonly EnvSegment[], raw: string): EnvValue => ({ kind: 'text', segments, lines: linesOf(raw) });
 
-/** `$(NAME)` is the variable, `$$` is a `$`, and anything else that starts with a `$` is itself, as the kubelet reads a value. */
-function segmentsOf(value: string, defined: ReadonlySet<string>): readonly EnvSegment[] {
-  const segments: EnvSegment[] = [];
-  let run = '';
-  const flush = (): void => {
-    if (run !== '') {
-      segments.push({ kind: 'text', text: run });
-      run = '';
-    }
-  };
-  for (let at = 0; at < value.length; at += 1) {
-    const here = value.charAt(at);
-    if (here !== '$' || at + 1 >= value.length) {
-      run += here;
-      continue;
+/** `$(NAME)` is the variable, `$$` is a `$`, and anything else that starts with a `$` is itself, as the kubelet reads a value: the syntax is the command line's own (`tokensOf`). */
+function segmentsOf(value: string, defined: ReadonlySet<string>, spec: PodSpecDetail): readonly EnvSegment[] {
+  return tokensOf(value).map((part): EnvSegment => {
+    if (part.kind === 'text') {
+      return part;
     }
 
-    const next = value.charAt(at + 1);
-    if (next === '$') {
-      run += '$';
-      at += 1;
-    } else if (next === '(') {
-      const close = value.indexOf(')', at + 2);
-      if (close === -1) {
-        run += '$(';
-        at += 1;
-      } else {
-        flush();
-        const name = value.slice(at + 2, close);
-        segments.push({ kind: 'ref', name, defined: defined.has(name) });
-        at = close;
-      }
-    } else {
-      run += `$${next}`;
-      at += 1;
-    }
-  }
-
-  flush();
-  return segments;
+    const known = defined.has(part.name);
+    return { kind: 'ref', name: part.name, defined: known, platform: !known && platformSets(part.name, spec) };
+  });
 }
 
 const absent = (reason: AbsentReason): EnvValue => ({ kind: 'absent', reason });
@@ -223,6 +210,9 @@ const entriesText = (entries: Readonly<Record<string, string>>): string =>
 
 const addresses = (list: ReadonlyArray<{ readonly ip?: string }> | undefined): string => (list ?? []).flatMap((address) => (address.ip === undefined ? [] : [address.ip])).join(',');
 
+/** The annotations as the downward API writes them, a line each: the value of a protected annotation (K19.2) is the mask, as on every page of the plugin. */
+const annotationsText = (annotations: Readonly<Record<string, string>>): string => entriesText(Object.fromEntries(Object.entries(annotations).map(([key, value]) => [key, isProtectedAnnotation(key) ? MASK : value])));
+
 /** The value of a field of the Pod, which is empty while the Pod has not been given it. */
 function fieldOf(pod: PodDetail, path: string): string | undefined {
   const quoted = LABEL_FIELD.exec(path);
@@ -240,7 +230,7 @@ function fieldOf(pod: PodDetail, path: string): string | undefined {
     case 'metadata.labels':
       return entriesText(pod.metadata.labels);
     case 'metadata.annotations':
-      return entriesText(pod.metadata.annotations);
+      return annotationsText(pod.metadata.annotations);
     case 'spec.nodeName':
       return pod.spec.nodeName;
     case 'spec.serviceAccountName':
@@ -263,6 +253,12 @@ function fieldValue(pod: PodDetail | undefined, path: string): EnvValue {
     return { kind: 'path', text: path };
   }
 
+  // A protected annotation has no value in the data: the row says it is there, and the mask is all it shows.
+  const [, kind, key = ''] = LABEL_FIELD.exec(path) ?? [];
+  if (kind === 'annotations' && isProtectedAnnotation(key) && (pod.metadata.annotations[key] ?? '') !== '') {
+    return { kind: 'masked', size: undefined };
+  }
+
   const found = fieldOf(pod, path);
   return found === undefined || found === '' ? absent('unassigned') : { kind: 'resolved', text: found };
 }
@@ -271,12 +267,20 @@ function fieldValue(pod: PodDetail | undefined, path: string): EnvValue {
 const ALLOCATABLE = 'Node allocatable';
 
 /**
- * The quantity of the container divided by the divisor and rounded up, in the unit of the divisor, as the kubelet does: the processor in thousandths of a core, everything else in whole units. A limit that is not set is what the node can give;
- * a request that is not set is nothing.
+ * The quantity of a container divided by the divisor and rounded up, in the unit of the divisor, as the kubelet does: the processor in thousandths of a core, everything else in whole units. The container is the one the reference names, else the one it is
+ * in (an init container may be named). A limit that is not set is what the node can give; a request that is not set is the limit, which the API server gives every Pod made from a template, and nothing where there is none.
  */
-function resourceValue(container: ContainerSpec, resource: string, divisor: string | undefined): EnvValue {
-  const [kind = '', name = ''] = resource.split('.', 2);
-  const set = (kind === 'limits' ? container.limits : container.requests)[name];
+function resourceValue(spec: PodSpecDetail, container: ContainerSpec, from: Extract<EnvVarSource, { readonly kind: 'resourceFieldRef' }>): EnvValue {
+  const { resource, divisor, containerName } = from;
+  const dot = resource.indexOf('.');
+  const named = containerName === undefined || containerName === '' ? container : [...(spec.initContainers ?? []), ...(spec.containers ?? [])].find((candidate) => candidate.name === containerName);
+  if (dot < 0 || named === undefined) {
+    return { kind: 'path', text: resource };
+  }
+
+  const kind = resource.slice(0, dot);
+  const name = resource.slice(dot + 1);
+  const set = kind === 'limits' ? named.limits[name] : (named.requests[name] ?? named.limits[name]);
   if (set === undefined) {
     return { kind: 'resolved', text: kind === 'limits' ? ALLOCATABLE : '0' };
   }
@@ -316,7 +320,10 @@ const FIXED: Readonly<Record<string, string>> = { inline: 'Inline', pod: 'Pod', 
 /** What a source is called: the name of its object, or the word of the kind of source it is. */
 const labelOfSource = (id: string): string => FIXED[id] ?? sourceObjectOf(id)?.name ?? id;
 
-export function envModel({ container, pod, objects }: EnvInput): EnvModel {
+/** A definition that sets nothing: an optional reference to an object or a key that is not there, which the kubelet skips before it sets the name. */
+const skipped = (definition: Definition): boolean => definition.value.kind === 'absent' && definition.value.reason === 'optional';
+
+export function envModel({ container, spec, pod, objects }: EnvInput): EnvModel {
   const states = new Map<string, SourceState>();
   const definitions: Definition[] = [];
   const defined = new Set<string>();
@@ -349,7 +356,7 @@ export function envModel({ container, pod, objects }: EnvInput): EnvModel {
     definitions.push(definition);
   };
 
-  // `envFrom`, in the order it lists its objects: every key of an object is a variable, each name after the prefix, and a name the platform does not accept is left out.
+  // `envFrom`, in the order it lists its objects: every key of an object is a variable, each name after the prefix, as the kubelet exports it.
   for (const entry of container.envFrom) {
     const { kind, name, optional } = entry.ref;
     const id = ids[kind](name);
@@ -358,10 +365,6 @@ export function envModel({ container, pod, objects }: EnvInput): EnvModel {
     if (looked.state === 'found') {
       for (const [key, value] of looked.keys) {
         const variable = `${entry.prefix ?? ''}${key}`;
-        if (!VALID_NAME.test(variable)) {
-          continue;
-        }
-
         defined.add(variable);
         definitions.push({ name: variable, via: 'envFrom', origin: { kind: 'object', object: kind === 'configMap' ? 'ConfigMap' : 'Secret', name, key }, source: id, value, error: false });
       }
@@ -385,28 +388,38 @@ export function envModel({ container, pod, objects }: EnvInput): EnvModel {
     }
   }
 
-  // `env`: each variable in order, and each sees the variables that were defined before it.
+  // `env`: each variable in order, and each sees the variables that were defined before it. A variable that sets nothing defines no name.
   for (const variable of container.env) {
-    define(definitionOf(variable, container, pod, objects, defined, source));
-    defined.add(variable.name);
+    const definition = definitionOf(variable, container, spec, pod, objects, defined, source);
+    define(definition);
+    if (!skipped(definition)) {
+      defined.add(variable.name);
+    }
   }
 
-  // One name is one row: the last definition wins, and each one it overrides is kept under it, the nearest first.
+  // One name is one row: the last definition wins, and each one it overrides is kept under it, the nearest first. A definition that sets nothing is not the one that wins, and the one it follows is not overridden by it.
   const winners = new Map<string, { winner: Definition; shadowed: EnvShadow[] }>();
   for (const definition of definitions) {
     const entry = winners.get(definition.name);
     if (entry === undefined) {
       winners.set(definition.name, { winner: definition, shadowed: [] });
-    } else {
-      entry.shadowed.unshift({ origin: entry.winner.origin, source: entry.winner.source, value: entry.winner.value, overriddenBy: definition.via });
+    } else if (!skipped(definition)) {
+      if (!skipped(entry.winner)) {
+        entry.shadowed.unshift({ origin: entry.winner.origin, source: entry.winner.source, value: entry.winner.value, overriddenBy: definition.via });
+      }
+
       entry.winner = definition;
     }
   }
 
   const counts = new Map<string, number>();
   const rows = [...winners.entries()].map(([name, { winner, shadowed }]): EnvRow => {
-    counts.set(winner.source, (counts.get(winner.source) ?? 0) + 1);
-    return { name, origin: winner.origin, source: winner.source, value: winner.value, error: winner.error, shadowed };
+    const sources = [...new Set([winner.source, ...shadowed.map((shadow) => shadow.source)])];
+    for (const id of sources) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+
+    return { name, origin: winner.origin, source: winner.source, sources, value: winner.value, error: winner.error, shadowed };
   });
   rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
@@ -425,6 +438,7 @@ export function envModel({ container, pod, objects }: EnvInput): EnvModel {
 function definitionOf(
   variable: EnvVar,
   container: ContainerSpec,
+  spec: PodSpecDetail,
   pod: PodDetail | undefined,
   objects: ReferencedObjects,
   defined: ReadonlySet<string>,
@@ -434,14 +448,14 @@ function definitionOf(
   const make = (origin: EnvOrigin, id: string, valued: Valued): Definition => ({ name, via: 'env', origin, source: id, value: valued.value, error: valued.error });
   if (from === undefined) {
     const raw = variable.value ?? '';
-    return make({ kind: 'inline' }, 'inline', { value: textValue(raw === '' ? [] : segmentsOf(raw, defined), raw), error: false });
+    return make({ kind: 'inline' }, 'inline', { value: textValue(raw === '' ? [] : segmentsOf(raw, defined, spec), raw), error: false });
   }
 
   switch (from.kind) {
     case 'fieldRef':
       return make({ kind: 'field', path: from.fieldPath }, 'pod', { value: fieldValue(pod, from.fieldPath), error: false });
     case 'resourceFieldRef':
-      return make({ kind: 'resource', resource: from.resource }, 'pod', { value: resourceValue(container, from.resource, from.divisor), error: false });
+      return make({ kind: 'resource', resource: from.resource }, 'pod', { value: resourceValue(spec, container, from), error: false });
     case 'fileKeyRef':
       return make({ kind: 'file', volume: from.volumeName, path: from.path, key: from.key }, 'file', { value: absent('unread'), error: false });
     case 'configMapKeyRef': {
@@ -491,6 +505,8 @@ export type EnvFilter = {
   /** The id of a source, or null for every source. */
   readonly source: string | null;
   readonly query: string;
+  /** The one variable a reference was pressed for: the rows are the row of that name alone, whatever the query says. The person typing a query sets none. */
+  readonly name?: string | undefined;
 };
 
 export type EnvFiltered = {
@@ -515,14 +531,21 @@ function shownText(value: EnvValue): string {
   }
 }
 
-/** The rows that match a query, by their names and by the values that are drawn, in any case; and how many each source has among them. */
-export function filterEnv(model: EnvModel, { source, query }: EnvFilter): EnvFiltered {
+/** The rows that match a query, by their names and by the values that are drawn, in any case, or the one named row; and how many each source is in among them, as the one that wins or as one it overrides. */
+export function filterEnv(model: EnvModel, { source, query, name }: EnvFilter): EnvFiltered {
   const needle = query.trim().toLowerCase();
-  const matching = needle === '' ? model.rows : model.rows.filter((row) => row.name.toLowerCase().includes(needle) || shownText(row.value).toLowerCase().includes(needle));
+  const matching =
+    name !== undefined
+      ? model.rows.filter((row) => row.name === name)
+      : needle === ''
+        ? model.rows
+        : model.rows.filter((row) => row.name.toLowerCase().includes(needle) || shownText(row.value).toLowerCase().includes(needle));
   const counts = new Map<string, number>(model.sources.map((each) => [each.id, 0]));
   for (const row of matching) {
-    counts.set(row.source, (counts.get(row.source) ?? 0) + 1);
+    for (const id of row.sources) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
   }
 
-  return { rows: source === null ? matching : matching.filter((row) => row.source === source), total: matching.length, counts };
+  return { rows: source === null ? matching : matching.filter((row) => row.sources.includes(source)), total: matching.length, counts };
 }

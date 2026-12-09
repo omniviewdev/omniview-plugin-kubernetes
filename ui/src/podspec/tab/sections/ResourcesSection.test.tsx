@@ -73,7 +73,7 @@ describe('the budget of a Pod', () => {
       { resources: { requests: { cpu: '250m' }, limits: { cpu: '1' } } },
       { resources: { requests: { cpu: '250m' }, limits: { cpu: '500m' } } },
     ],
-    { initContainers: [{ name: 'setup', resources: { requests: { cpu: '1' } } }], overhead: { cpu: '100m' } },
+    { initContainers: [{ name: 'setup', resources: { requests: { cpu: '1' }, limits: { cpu: '1' } } }], overhead: { cpu: '100m' } },
   );
 
   it('is one tall bar for each resource: the request of each container with its name, the overhead, the limits, and the peak of the start', () => {

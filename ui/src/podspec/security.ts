@@ -33,6 +33,7 @@ export type IdentityFact = {
 };
 
 export type ContainerSecurity = {
+  readonly name: string;
   readonly level: Level;
   /** The tiles of the Baseline row, and of the Restricted row. */
   readonly baseline: readonly Check[];
@@ -145,7 +146,8 @@ function baselineChecks(container: ContainerSpec, spec: PodSpecDetail, windows: 
     make({ id: 'proc-mount-baseline', name: 'procMount', level: 'baseline', word: '/proc' }, proc === undefined || proc === 'Default' || spec.hostUsers === false, proc ?? 'Default'),
     make({ id: 'seccomp-baseline', name: 'seccompProfile', level: 'baseline', word: 'Seccomp' }, seccomp.value !== 'Unconfined', text(seccomp.value), seccomp.inherited),
     make({ id: 'probe-host', name: 'probe or lifecycle host', level: 'baseline', word: 'Probe host' }, hosts.length === 0, hosts[0] ?? 'None'),
-    ...(windows ? [make({ id: 'host-process', name: 'hostProcess', level: 'baseline', word: 'Host process' }, hostProcess.value !== true, text(hostProcess.value), hostProcess.inherited)] : []),
+    // The server's check of HostProcess visits every container, whatever the OS the Pod names (it is optional): a container that says it is one has the tile on Linux too.
+    ...(windows || hostProcess.value !== undefined ? [make({ id: 'host-process', name: 'hostProcess', level: 'baseline', word: 'Host process' }, hostProcess.value !== true, text(hostProcess.value), hostProcess.inherited)] : []),
   ];
 }
 
@@ -208,14 +210,14 @@ function podChecks(spec: PodSpecDetail, windows: boolean): readonly Check[] {
     make({ id: 'sysctls', name: 'forbidden sysctls', level: 'baseline', word: 'Sysctls' }, unsafe.length === 0, unsafe.length > 0 ? unsafe.join(', ') : (pod?.sysctls ?? []).length === 0 ? 'None' : (pod?.sysctls ?? []).map((sysctl) => sysctl.name).join(', ')),
     make({ id: 'volume-types', name: 'restricted volume types', level: 'restricted', word: 'Volume types' }, restrictedKinds.length === 0, restrictedKinds.length === 0 ? 'Allowed' : restrictedKinds.join(', ')),
     // The values the Pod sets for all its containers, each in a tile of its own once it is set.
-    ...(pod?.runAsNonRoot === undefined ? [] : [make({ id: 'non-root-pod', name: 'runAsNonRoot != true', level: 'restricted', word: 'Non-root' }, spec.hostUsers === false || pod.runAsNonRoot, String(pod.runAsNonRoot), true)]),
-    ...(pod?.runAsUser === undefined ? [] : [make({ id: 'user-pod', name: 'runAsUser=0', level: 'restricted', word: 'Non-zero UID' }, spec.hostUsers === false || pod.runAsUser !== 0, String(pod.runAsUser), true)]),
+    ...(pod?.runAsNonRoot === undefined ? [] : [make({ id: 'non-root-pod', name: 'runAsNonRoot != true', level: 'restricted', word: 'Non-root' }, spec.hostUsers === false || pod.runAsNonRoot, String(pod.runAsNonRoot))]),
+    ...(pod?.runAsUser === undefined ? [] : [make({ id: 'user-pod', name: 'runAsUser=0', level: 'restricted', word: 'Non-zero UID' }, spec.hostUsers === false || pod.runAsUser !== 0, String(pod.runAsUser))]),
     ...(seccomp === undefined
       ? []
-      : [make({ id: 'seccomp-pod', name: 'seccompProfile', level: seccomp === 'Unconfined' ? 'baseline' : 'restricted', word: 'Seccomp' }, !windows && PROFILES.includes(seccomp), seccomp, true)]),
-    ...(apparmor === undefined ? [] : [make({ id: 'apparmor-pod', name: 'forbidden AppArmor profile', level: 'baseline', word: 'AppArmor' }, PROFILES.includes(apparmor), apparmor, true)]),
-    ...(selinux === undefined ? [] : [make({ id: 'selinux-pod', name: 'seLinuxOptions', level: 'baseline', word: 'SELinux' }, selinux.passed, selinux.value, true)]),
-    ...(pod?.windowsOptions?.hostProcess === undefined ? [] : [make({ id: 'host-process-pod', name: 'hostProcess', level: 'baseline', word: 'Host process' }, !pod.windowsOptions.hostProcess, String(pod.windowsOptions.hostProcess), true)]),
+      : [make({ id: 'seccomp-pod', name: 'seccompProfile', level: seccomp === 'Unconfined' ? 'baseline' : 'restricted', word: 'Seccomp' }, !windows && PROFILES.includes(seccomp), seccomp)]),
+    ...(apparmor === undefined ? [] : [make({ id: 'apparmor-pod', name: 'forbidden AppArmor profile', level: 'baseline', word: 'AppArmor' }, PROFILES.includes(apparmor), apparmor)]),
+    ...(selinux === undefined ? [] : [make({ id: 'selinux-pod', name: 'seLinuxOptions', level: 'baseline', word: 'SELinux' }, selinux.passed, selinux.value)]),
+    ...(pod?.windowsOptions?.hostProcess === undefined ? [] : [make({ id: 'host-process-pod', name: 'hostProcess', level: 'baseline', word: 'Host process' }, !pod.windowsOptions.hostProcess, String(pod.windowsOptions.hostProcess))]),
   ];
 }
 
@@ -234,6 +236,7 @@ export function podSecurity(spec: PodSpecDetail): PodSecurity {
       const restricted = restrictedChecks(container, spec, windows);
       all.push(...baseline, ...restricted);
       containers.set(entryIdOf(kind, container.name), {
+        name: container.name,
         level: levelOf([...baseline, ...restricted]),
         baseline,
         restricted,
