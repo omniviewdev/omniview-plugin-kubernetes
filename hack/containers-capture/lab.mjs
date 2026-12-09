@@ -220,7 +220,7 @@ add({
 });
 add({ apiVersion: 'v1', kind: 'Secret', metadata: meta(RELEASE, releaseLabels), type: 'Opaque', stringData: { 'admin-user': 'admin', 'admin-password': 'sentinel-grafana-password-0005', 'ldap-toml': 'sentinel-ldap-0006' } });
 
-const sidecar = (name, folder, extra = []) => ({
+const sidecar = (name, folder, volume, extra = []) => ({
   name,
   image: 'quay.io/kiwigrid/k8s-sidecar:2.14.3',
   imagePullPolicy: 'IfNotPresent',
@@ -228,6 +228,7 @@ const sidecar = (name, folder, extra = []) => ({
   env: [{ name: 'METHOD', value: 'WATCH' }, { name: 'LABEL', value: 'grafana_dashboard' }, { name: 'FOLDER', value: folder }, { name: 'RESOURCE', value: 'both' }, { name: 'NAMESPACE', value: 'ALL' }, ...extra],
   resources: { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '100m', memory: '128Mi' } },
   securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } },
+  volumeMounts: [{ name: volume, mountPath: folder }],
 });
 
 add({
@@ -250,8 +251,8 @@ add({
         securityContext: { fsGroup: 472, runAsGroup: 472, runAsNonRoot: true, runAsUser: 472 },
         enableServiceLinks: true,
         containers: [
-          sidecar('grafana-sc-dashboard', '/tmp/dashboards', [{ name: 'REQ_USERNAME', valueFrom: { secretKeyRef: { name: RELEASE, key: 'admin-user' } } }]),
-          sidecar('grafana-sc-datasources', '/etc/grafana/provisioning/datasources'),
+          sidecar('grafana-sc-dashboard', '/tmp/dashboards', 'sc-dashboard-volume', [{ name: 'REQ_USERNAME', valueFrom: { secretKeyRef: { name: RELEASE, key: 'admin-user' } } }]),
+          sidecar('grafana-sc-datasources', '/etc/grafana/provisioning/datasources', 'sc-datasources-volume'),
           {
             name: 'grafana',
             image: 'docker.io/grafana/grafana:13.3.0-distroless',
