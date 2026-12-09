@@ -31,8 +31,8 @@ import { RuntimeSection } from './RuntimeSection';
 import { PodSecuritySection, SecuritySection } from './SecuritySection';
 import { StartupSection } from './StartupSection';
 import { TagsSection } from './TagsSection';
-import { VolumesSection } from './VolumesSection';
 import { layOutTables, renderSection, resolve } from './testing';
+import { VolumesSection } from './VolumesSection';
 
 // The sections are pictures, not paragraphs: on the lab's real Pod, drawn whole, no text node of any section is a sentence.
 

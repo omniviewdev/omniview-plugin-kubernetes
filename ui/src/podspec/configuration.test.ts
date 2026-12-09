@@ -42,7 +42,7 @@ describe('what the containers of the lab\'s Pod read', () => {
 });
 
 describe('the other ways a container reads an object', () => {
-  const model = (spec: Record<string, unknown>, namespace: string | undefined = 'ns') => configurationOf(podSpecOf(spec), namespace);
+  const model = (spec: Record<string, unknown>) => configurationOf(podSpecOf(spec), 'ns');
 
   it('is the Secret a Pod pulls its images with, for every container: each pulls one', () => {
     const { objects, containers } = model({ imagePullSecrets: [{ name: 'registry' }], initContainers: [{ name: 'i' }], containers: [{ name: 'a' }, { name: 'b' }], ephemeralContainers: [{ name: 'd' }] });
@@ -74,7 +74,7 @@ describe('the other ways a container reads an object', () => {
   });
 
   it('has no namespace for the objects of a spec that says none', () => {
-    const { objects } = model({ containers: [{ name: 'a', envFrom: [{ configMapRef: { name: 'app' } }] }] }, undefined);
+    const { objects } = configurationOf(podSpecOf({ containers: [{ name: 'a', envFrom: [{ configMapRef: { name: 'app' } }] }] }), undefined);
     expect(objects[0]?.ref).toEqual({ kind: 'ConfigMap', name: 'app', namespace: undefined });
   });
 

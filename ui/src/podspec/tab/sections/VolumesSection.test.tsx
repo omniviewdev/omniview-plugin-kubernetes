@@ -6,8 +6,8 @@ import { labPod } from '../../testing';
 import { volumeUseOf } from '../../volumeUse';
 import { containerHeaders } from '../containerHeaders';
 
-import { VolumesSection } from './VolumesSection';
 import { matrixCell, matrixOf, renderSection } from './testing';
+import { VolumesSection } from './VolumesSection';
 
 // The volumes of a Pod whose containers share them, as a matrix of the volumes by the containers: for each pair, a mark for each place the container mounts the volume, a lock where it can only read and a pencil where it can write, with the path beside it.
 
