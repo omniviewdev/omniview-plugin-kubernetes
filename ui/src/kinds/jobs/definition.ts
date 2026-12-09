@@ -1,11 +1,11 @@
-import { workloadLogs } from '../../logs/workload/command';
+import { workloadActions } from '../../forward/workload';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
 import { spanText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
-import { jobCommands, jobOverview, jobPodCounts } from './detail';
+import { jobCommands, jobOverview, jobPodCounts, jobRunningCounts } from './detail';
 import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
 
 // The Job definition, as the mock's `PRINTER.Job` has it (MOCK k8s-resource-definitions.js:769-774; ch17 K60.3): after the name, Status, Completions, Duration and Age. The wide set (Images, Owner),
@@ -95,6 +95,9 @@ function durationCell({ startedAt, finishedAt }: JobRow, now: number): Cell {
     : { kind: 'text', text: spanText((finishedAt - startedAt) / 1000) };
 }
 
+/** The reader of the Pod template of a Job: the Containers tab reads it, and so does Forward port, which keeps what it read for each record, so that a template is read once. */
+const readTemplate = templateReader();
+
 export const jobDefinition: KindDefinition<JobRow> = {
   identity,
   type: typeOf(identity),
@@ -156,9 +159,10 @@ export const jobDefinition: KindDefinition<JobRow> = {
     page: 'job',
     identity: ['namespace', 'name'],
     overview: jobOverview,
-    podTemplate: templateReader(),
+    podTemplate: readTemplate,
     commands: jobCommands,
-    // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`).
-    useActions: (input) => workloadLogs(jobDefinition, jobPodCounts, input),
+    // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of its pods that run
+    // (`../../forward/workload`): the pods a finished Job made have logs to read and nothing to forward to.
+    useActions: workloadActions({ kind: () => jobDefinition, podCounts: jobPodCounts, running: jobRunningCounts, template: readTemplate }),
   },
 };

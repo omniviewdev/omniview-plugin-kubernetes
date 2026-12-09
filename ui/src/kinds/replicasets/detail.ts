@@ -75,7 +75,7 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a ReplicaSet's header (K59). Logs is the page's to do (`../../logs/workload`); the menu is offered unavailable (`../detail/commands.ts`). The detail page supplies the Delete action. */
+/** The commands of a ReplicaSet's header (K59). Logs and Forward port are the page's to do (`../../logs/workload`, `../../forward/workload`); the rest of the menu is offered unavailable (`../detail/commands.ts`). The detail page supplies the Delete action. */
 export function replicaSetCommands(): KindCommands {
   return {
     primary: { id: 'logs', label: 'Logs' },

@@ -1,4 +1,4 @@
-import type { IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
+import type { IconName, KindTileTone, MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
 import { typeVisualKey, type HostRecord, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
 import type { ReactNode } from 'react';
 
@@ -162,7 +162,7 @@ export type KindMenuItem = KindCommand & { readonly disabledReason?: string | un
 
 /**
  * The commands of an object's header in the one order the design allows and the mock's order for the kind (MOCK k8s-resource.js `LAYOUT`; K59): the primary one, at most two secondaries, the danger one,
- * then the items of the overflow menu. A kind's page offers them as the kit's pattern for a command that cannot be used yet (a reason, no action), except those the kind has `KindActions` for.
+ * then the items of the overflow menu. A kind's page offers them as the kit's pattern for a command that cannot be used yet (a reason, no action), except those the kind has `KindActions` for (the items of the menu: `KindPageActions.menu`).
  */
 export type KindCommands = {
   readonly primary?: KindCommand;
@@ -171,11 +171,22 @@ export type KindCommands = {
   readonly menu?: readonly KindMenuItem[];
 };
 
-/** What the commands that have a backend do, by command id: what runs, or why it cannot. */
-export type KindActions = Readonly<Record<string, { readonly onSelect: () => void; readonly disabledReason?: string | undefined }>>;
+/**
+ * What the commands that have a backend do, by command id: what runs, or why it cannot and, for a button that acts on one of several targets, the targets (the kit's `PageHeaderCommand.menu`: the button then opens them, and its own `onSelect` is
+ * what it does without them).
+ */
+export type KindActions = Readonly<Record<string, { readonly onSelect: () => void; readonly disabledReason?: string | undefined; readonly menu?: readonly MenuItem[] | undefined }>>;
 
-/** What a kind's hook of real commands answers: the actions, the dialog they ask in (drawn inside the Details card: the page has no place of its own for one) and the operation a failed one leaves. */
-export type KindPageActions = { readonly actions: KindActions; readonly dialog?: ReactNode; readonly operation?: PageOperation };
+/**
+ * What a kind's hook of real commands answers: the actions, the entries it makes for items of the layout's overflow menu, the dialog the actions ask in (drawn inside the Details card: the page has no place of its own for one) and the operation a
+ * failed one leaves. `menu` is by the id of the layout's item and replaces the unavailable item the layout makes for it with what the hook gives: an entry that runs, or one that opens a submenu. An id the hook gives no entry for keeps its unavailable item.
+ */
+export type KindPageActions = {
+  readonly actions: KindActions;
+  readonly menu?: Readonly<Record<string, readonly PageHeaderMenuItem[]>>;
+  readonly dialog?: ReactNode;
+  readonly operation?: PageOperation;
+};
 
 /**
  * What the page tells that hook: the page's id, the object's name, the window's panel, the plugin's per-connection settings where the host has them and the connection the page is read in, and the object's record only while it is the

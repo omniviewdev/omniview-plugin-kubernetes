@@ -120,10 +120,18 @@ func resolveBackingPod(ctx context.Context, clientset kubernetes.Interface, name
 	return candidates[0].name, nil
 }
 
-// resolveServiceTargetPort maps a service port to the container targetPort
-// using the service's spec.ports array. If no matching port is found or
-// targetPort is absent, the original port is returned.
-func resolveServiceTargetPort(servicePorts []resourcev2.Value, remotePort int32) int32 {
+// containerPort is the container port a workload forward reaches: a number, or the name of a containerPort that only the pod that backs
+// the forward can turn into a number.
+type containerPort struct {
+	number int32
+	name   string
+}
+
+// resolveServiceTargetPort maps a service port to the container port it
+// reaches using the service's spec.ports array. A named targetPort is returned
+// by name, as kubectl looks it up in the pod. If no matching port is found or
+// targetPort is absent, the service port is the container port, as kubectl does.
+func resolveServiceTargetPort(servicePorts []resourcev2.Value, remotePort int32) containerPort {
 	for _, entry := range servicePorts {
 		if entry.Kind != "map" {
 			continue
@@ -132,13 +140,44 @@ func resolveServiceTargetPort(servicePorts []resourcev2.Value, remotePort int32)
 		if !ok || port != remotePort {
 			continue
 		}
-		if target, ok := nativePort(entry.Map["targetPort"]); ok {
-			return target
+		target := entry.Map["targetPort"]
+		if target.Kind == "string" && target.String != "" {
+			return containerPort{name: target.String}
 		}
-		// Named target ports still require pod spec resolution.
-		return remotePort
+		if number, ok := nativePort(target); ok {
+			return containerPort{number: number}
+		}
+		return containerPort{number: remotePort}
 	}
-	return remotePort
+	return containerPort{number: remotePort}
+}
+
+// portOnPod returns the number of the container port on pod. A numbered port is its own number; a named one is the TCP containerPort of
+// that name in the pod's containers, and a pod without it is an error, not the service port, which would reach whatever else listens on it.
+func portOnPod(pod *corev1.Pod, target containerPort) (int32, error) {
+	if target.name == "" {
+		return target.number, nil
+	}
+	for _, container := range pod.Spec.Containers {
+		for _, port := range container.Ports {
+			if port.Name == target.name && (port.Protocol == "" || port.Protocol == corev1.ProtocolTCP) {
+				return port.ContainerPort, nil
+			}
+		}
+	}
+	return 0, resourcev2.NewError("NOT_FOUND", fmt.Sprintf("pod %q has no TCP container port named %q", pod.Name, target.name))
+}
+
+// resolvePodPort is portOnPod for the pod that is named podName, which it reads only when the port is named.
+func resolvePodPort(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, target containerPort) (int32, error) {
+	if target.name == "" {
+		return target.number, nil
+	}
+	pod, err := clientset.CoreV1().Pods(namespace).Get(ctx, podName, metav1.GetOptions{})
+	if err != nil {
+		return 0, err
+	}
+	return portOnPod(pod, target)
 }
 
 func nativePort(value resourcev2.Value) (int32, bool) {
