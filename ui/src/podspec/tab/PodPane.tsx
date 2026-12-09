@@ -48,7 +48,7 @@ export function PodPane({ subject, resolve, actions }: PodPaneProps) {
   const ports: readonly PodPort[] = [spec.initContainers, spec.containers, spec.ephemeralContainers].flatMap((containers) =>
     (containers ?? []).flatMap((container) => portsOf(container, spec).map((port) => ({ container: container.name, port }))),
   );
-  // What a section is wide for is said here: the small ones (the budget, where the Pod may run, how it is reached, its settings and its tags) share a row where the panel has the room, and each matrix and each timeline has a row of its own.
+  // What a section is wide for is said here: the small ones (the budget, where the Pod may run, how it is reached, its settings and its selector) share a row where the panel has the room, and each matrix, each timeline and each list of tags (a key and a value that run long) has a row of its own.
   const sections: readonly SectionGridSection[] = [
     { id: 'budget', content: <BudgetSection model={budgetOf(spec)} qos={qosOfSubject(subject)} /> },
     { id: 'placement', content: <PlacementSection model={placementOf(spec, pod)} resolve={resolve} /> },
@@ -59,8 +59,8 @@ export function PodPane({ subject, resolve, actions }: PodPaneProps) {
     { id: 'startup', content: pod === undefined ? null : <StartupSection pod={pod} />, span: 'full' },
     { id: 'details', content: <DetailsSection facts={facts} resolve={resolve} /> },
     { id: 'selector', content: subject.mode === 'template' ? <SelectorSection selector={subject.selector} /> : null },
-    { id: 'labels', content: <TagsSection title="Labels" tags={tags.labels} /> },
-    { id: 'annotations', content: <TagsSection title="Annotations" tags={tags.annotations} /> },
+    { id: 'labels', content: <TagsSection title="Labels" tags={tags.labels} />, span: 'full' },
+    { id: 'annotations', content: <TagsSection title="Annotations" tags={tags.annotations} />, span: 'full' },
   ];
   return (
     <div className={styles.pane}>
