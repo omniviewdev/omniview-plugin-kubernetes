@@ -101,6 +101,13 @@ describe('a Pod that is not ready', () => {
     expect(startupClock(LIVE)).toBe(T0);
   });
 
+  it('has an axis that reaches the last thing the Pod did when the moment is before it (the clocks of two machines differ), so that nothing is drawn past the end', () => {
+    const model = startupOf(LIVE, NOW(3));
+    expect(model?.domain).toEqual([0, 5]);
+    expect(model?.rows[1]?.spans).toMatchObject([{ from: 5, to: 5, open: true }]);
+    expect(model?.now).toMatchObject({ at: 5, label: 'Now 5 s' });
+  });
+
   it('says the Pod as a window with no end that a glyph caps, with the moments that have been, and the time since it was made; a condition that is not true is no moment', () => {
     const [pod] = startupOf(LIVE, NOW(72))?.rows ?? [];
     expect(pod).toMatchObject({
