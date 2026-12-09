@@ -1,15 +1,14 @@
 import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type ResourceType } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import type { ShellCount } from '../contract/shell';
 import { KINDS, kindsOnScreen } from '../kinds';
 import { kindFailure } from '../kinds/state';
 
-import { sidebarCount, sumCounts, type SidebarCounts } from './count';
-import { countScopes, storeOf, type CountJob } from './countStores';
+import { sidebarCount, type SidebarCounts } from './count';
+import { answerOf, countScopes, storeOf, type CountJob } from './countStores';
 import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts, type OpenCounts } from './openCounts';
 import { ALL_NAMESPACES, isNamespaced, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
-import type { CountStore } from './store';
+import type { CountSnapshot, CountStore } from './store';
 
 // The counts of the sidebar's entries, read through the runtime's own hooks: a count is a page of one of the kind (`useResources` with `pageSize: 1`, no collection), which the plugin's backend answers with
 // the page's count (`sourcePage.count`: exact, an estimate, or unknown) and keeps 30 s, at most four at a time. The runtime has no hook that reads a number of kinds, and a hook cannot run in a loop (the number
@@ -81,10 +80,10 @@ function entriesOf(plugin: string, route: AccessRoute, catalog: readonly Resourc
 
 /**
  * What an entry draws: the open list's count when it has one (`null` too: a source that cannot count), and otherwise the sidebar's own answer. A list that is open and pending says nothing, so the answer the sidebar had stays on screen.
- * The answer is the sum of its parts when every one is read. While one is not (a choice of several namespaces whose parts were never read), it is the number a list of that very choice said when it went, if there is one: it is
- * kept under the list's own key (`seed`), and the parts are read in the meantime.
+ * The answer is the sum of its parts when every one is read. While one is not (a choice of several namespaces whose parts were never read), or when a list of that very choice went after some part was read, it is the number
+ * that list said when it went, if there is one: it is kept under the list's own key (`seed`), and the parts are read in the meantime (`answerOf`).
  */
-function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: ReadonlyMap<string, ShellCount | null>): SidebarCounts {
+function countsOf(entries: readonly CountEntry[], lists: OpenCounts, snapshot: Pick<CountSnapshot<CountJob>, 'answers' | 'at'>): SidebarCounts {
   if (entries.length === 0) {
     return NO_COUNTS;
   }
@@ -95,8 +94,7 @@ function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: Re
       return [entry.page, listed];
     }
 
-    const parts = entry.jobs.map((job) => answers.get(job.key));
-    return [entry.page, parts.includes(undefined) ? (answers.get(entry.live) ?? null) : sumCounts(parts)];
+    return [entry.page, answerOf(snapshot, entry.live, entry.jobs.map((job) => job.key)) ?? null];
   }));
 }
 
@@ -191,5 +189,5 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
   useCountSlot(store, 3, plugin);
 
   const answers = useSyncExternalStore(store.subscribe, () => store.getSnapshot().answers);
-  return useMemo(() => countsOf(entries, lists, answers), [entries, lists, answers]);
+  return useMemo(() => countsOf(entries, lists, { answers, at: store.getSnapshot().at }), [entries, lists, answers, store]);
 }

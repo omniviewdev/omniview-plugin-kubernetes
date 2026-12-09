@@ -1175,6 +1175,31 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBe(2);
   });
 
+  it('draws the number a list of several namespaces said when it closes, and not the sum of parts the sidebar read before the list opened: the list\'s is the newer', () => {
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
+    drainWith(holding({ a: 1, b: 2 }));
+    expect(shown(result.current, 'pods')).toBe(3);
+
+    let withdraw: () => void;
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+      withdraw = publishOpenCount(openKey('kubernetes', 'kind-a', PODS?.type ?? '', oneOf('a', 'b')), 12).withdraw;
+    });
+    expect(shown(result.current, 'pods')).toBe(12);
+
+    act(() => {
+      withdraw();
+    });
+    expect(shown(result.current, 'pods')).toBe(12);
+
+    // The parts are read again when they are due, and then they are the newer answer.
+    act(() => {
+      vi.advanceTimersByTime(REFRESH_MS);
+    });
+    drainWith(holding({ a: 4, b: 5 }));
+    expect(shown(result.current, 'pods')).toBe(9);
+  });
+
   it('keeps no number of a list above the cap when it closes: nothing reads that choice, and the number would never be read again', () => {
     const above = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => `ns-${String(index)}`);
     const { withdraw } = publishOpenCount(openKey('kubernetes', 'kind-a', PODS?.type ?? '', oneOf(...above)), 5);
@@ -1267,6 +1292,24 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       expect(shown(result.current, 'pods')).toBe(9);
       expect(fake.pending(isCount)).toEqual([]);
       expect(fake.counts()).toHaveLength(reads);
+    });
+
+    it('draws nothing, from its first render, for an answer older than MAX_ANSWER_AGE_MS when the sidebar is mounted again: the old number is not drawn and then blanked', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const first = mount({ open: ['workloads'] });
+      fake.drain();
+      first.unmount();
+      vi.advanceTimersByTime(MAX_ANSWER_AGE_MS);
+
+      const drawn: Array<ReturnType<typeof shown>> = [];
+      renderHook(() => {
+        const counts = useSidebarCounts(input({ open: ['workloads'] }));
+        drawn.push(shown(counts, 'pods'));
+        return counts;
+      });
+
+      expect(drawn.length).toBeGreaterThan(0);
+      expect(drawn).not.toContain(9);
     });
 
     it('keeps the number a list said while no sidebar was mounted, and draws it when one is mounted again', () => {

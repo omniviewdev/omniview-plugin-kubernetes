@@ -1,9 +1,11 @@
 import type { AccessRoute, QueryScope } from '@omniviewdev/runtime/ui/v1';
 
+import type { ShellCount } from '../contract/shell';
+
 import { sumCounts } from './count';
 import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts } from './openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, namespacesOf, scopeOfKey, type NamespaceScope } from './scope';
-import { createCountStore, type CountStore } from './store';
+import { createCountStore, type CountSnapshot, type CountStore } from './store';
 
 // What a sidebar of a plugin keeps beside what it draws: the scheduler of its counts and its answers. They outlive the sidebar's own mounts (a rail switch unmounts it and mounts it again), so a sidebar that comes back
 // draws what it had, and they are held here, apart from the hook that draws them, so that code that only wants to know a number (a prefetch deciding whether a list is too big to read ahead) need not import the sidebar.
@@ -21,6 +23,29 @@ export function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
   const namespaces = namespacesOf(scope);
   return namespaces.length === 0 ? [ALL_NAMESPACES] : namespaces.length > MAX_NAMESPACE_READS ? []
     : namespaces.map<NamespaceScope>((namespace) => ({ kind: 'oneOf', namespaces: [namespace] }));
+}
+
+/**
+ * What the sidebar's answers say of one entry: the sum of its parts when every one is read, else the number a list of that very choice said when it went (`seed`, under `live`), else `undefined`. A part that is `null` makes the sum `null`.
+ * When the list's number is newer than some part, it is the answer: a part the sidebar read before the list opened is not the count after the list went, whatever the parts add up to. The sum is drawn again when every part is read again.
+ * The one place that says it, for what the sidebar draws and for what a prefetch knows.
+ */
+export function answerOf(snapshot: Pick<CountSnapshot<CountJob>, 'answers' | 'at'> | undefined, live: string, parts: readonly string[]): ShellCount | null | undefined {
+  const answers = snapshot?.answers;
+  const own = answers?.get(live);
+  const read = parts.map((part) => answers?.get(part));
+  if (read.includes(undefined)) {
+    return own;
+  }
+
+  if (own !== undefined && !parts.includes(live)) {
+    const listed = snapshot?.at(live) ?? -Infinity;
+    if (parts.some((part) => (snapshot?.at(part) ?? Infinity) < listed)) {
+      return own;
+    }
+  }
+
+  return sumCounts(read);
 }
 
 const stores = new Map<string, { readonly store: CountStore<CountJob>; readonly stop: () => void }>();
@@ -76,10 +101,9 @@ export function forgetSidebarCounts(): void {
 export function lastCount(plugin: string, connection: string, kind: { readonly type: string; readonly namespaced: boolean }, scope: NamespaceScope): number | undefined {
   const counted = kind.namespaced ? scope : ALL_NAMESPACES;
   const live = openKey(plugin, connection, kind.type, counted);
-  const answers = stores.get(plugin)?.store.getSnapshot().answers;
+  const snapshot = stores.get(plugin)?.store.getSnapshot();
   const listed = getOpenCounts().get(live);
-  const parts = countScopes(counted).map((part) => answers?.get(openKey(plugin, connection, kind.type, part)));
-  // As the sidebar draws it (`countsOf`): the open list's number when it has one, else the sum of the parts when every one is read, else the number a list of this very choice said when it went.
-  const count = listed !== undefined ? listed : parts.includes(undefined) ? answers?.get(live) : sumCounts(parts);
+  // As the sidebar draws it (`countsOf`): the open list's number when it has one, else the sum of the parts when every one is read, else the number a list of this very choice said when it went if that is newer than a part.
+  const count = listed !== undefined ? listed : answerOf(snapshot, live, countScopes(counted).map((part) => openKey(plugin, connection, kind.type, part)));
   return count === undefined || count === null ? undefined : typeof count === 'number' ? count : count.value;
 }

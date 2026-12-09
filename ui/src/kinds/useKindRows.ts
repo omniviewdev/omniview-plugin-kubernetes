@@ -1,5 +1,5 @@
 import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView } from '@omniviewdev/runtime/ui/v1';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { ListFilterSource } from '../contract/page';
 import type { ResourceDeleteTargetV1 } from '../contract/v1';
@@ -10,6 +10,7 @@ import { resourceDeleteTarget } from './delete';
 import { sortRows } from './sort';
 import { kindReadFailure, readKindState, type KindFailure, type KindState } from './state';
 import { useKindFilterEvidence, type FilterEvidence } from './useKindFilterEvidence';
+import { allowWide, refuseWide, wideAttemptOf } from './wideRefusals';
 
 export const PLUGIN_ID = 'kubernetes';
 
@@ -170,7 +171,7 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
   }, [choice, namespaced]);
   // A choice above the cap is read as every namespace (`readPlan`), which a person who may list in some namespaces and not in the cluster is refused: nine namespaces would be refused what eight are given. The page then reads the namespaces chosen on
   // their own, one source more, opened only after that refusal. `attempt` says for which attempt, a choice in a connection, it does; a refusal of the namespaces read on their own is final for the attempt, and another choice or connection is another one.
-  const attempt = JSON.stringify([pluginID, route.connection, kind.type, choice]);
+  const attempt = wideAttemptOf(pluginID, route.connection, kind.type, choice);
   const widened = plans.wide.keep !== undefined;
   const narrowed = widened && narrowedFor === attempt;
   const plan = narrowed ? plans.narrow : plans.wide;
@@ -324,10 +325,18 @@ export function useKindRows<TRow extends KindRow>(
     if (!filterList || !fallBack) return;
     let current = true;
     queueMicrotask(() => {
-      if (current) setNarrowFor(attempt);
+      if (current) {
+        refuseWide(attempt);
+        setNarrowFor(attempt);
+      }
     });
     return () => { current = false; };
   }, [filterList, fallBack, attempt]);
+  // The cluster gave the wide read: a read ahead of this list may read it again.
+  const given = filterList && widened && !narrowed && snapshot !== undefined && !fallBack;
+  useEffect(() => {
+    if (given) allowWide(attempt);
+  }, [given, attempt]);
   if (!filterList && fallBack) setNarrowFor(attempt);
 
   const { connect, retry: retryConnection } = readiness;

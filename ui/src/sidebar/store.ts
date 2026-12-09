@@ -34,11 +34,13 @@ export type CountSnapshot<TJob extends Keyed> = {
   readonly slots: ReadonlyArray<TJob | undefined>;
   /** What the last read of each key said: a number, an approximate number, or `null` (it draws nothing). A read that failed, or was refused, says `null`. */
   readonly answers: ReadonlyMap<string, ShellCount | null>;
+  /** When the answer of a key was recorded, in the store's clock; undefined for a key with none. One function for every snapshot, which reads what the store holds now: ask it of the answers of the same snapshot. */
+  readonly at: (key: string) => number | undefined;
 };
 
 export type CountStore<TJob extends Keyed> = {
   subscribe: (listener: () => void) => () => void;
-  /** The same object until a slot changes hands or an answer is recorded. */
+  /** The same object until a slot changes hands or an answer is recorded or forgotten. It holds no answer older than MAX_ANSWER_AGE_MS, whether or not the store has planned since: what is drawn is what is kept. */
   getSnapshot: () => CountSnapshot<TJob>;
   /** Replaces what is wanted. */
   want: (jobs: readonly TJob[]) => void;
@@ -62,18 +64,46 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
   const answeredAt = new Map<string, number>();
   /** The keys whose last read was refused: they fall due only when they have left the wish. */
   const refused = new Set<string>();
-  let snapshot: CountSnapshot<TJob> = { slots, answers };
+  /** The earliest time an answer can be older than MAX_ANSWER_AGE_MS. An answer that is dropped does not move it: it is only a time to look again. */
+  let expiry = Infinity;
+  const timeOf = (key: string): number | undefined => answeredAt.get(key);
+  let snapshot: CountSnapshot<TJob> = { slots, answers, at: timeOf };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
   /** Tells the listeners, if a slot or an answer is not what the snapshot holds. */
   function publish(): void {
     if (snapshot.slots !== slots || snapshot.answers !== answers) {
-      snapshot = { slots, answers };
+      snapshot = { slots, answers, at: timeOf };
       for (const listener of [...listeners]) {
         listener();
       }
     }
+  }
+
+  /** Forgets the answers older than MAX_ANSWER_AGE_MS. It does not tell the listeners. */
+  function forgetOld(current: number): void {
+    if (current < expiry) {
+      return;
+    }
+
+    const old = [...answeredAt].filter(([, answered]) => answered + MAX_ANSWER_AGE_MS <= current).map(([key]) => key);
+    if (old.length > 0) {
+      for (const key of old) {
+        answeredAt.delete(key);
+      }
+
+      answers = new Map([...answers].filter(([key]) => !old.includes(key)));
+    }
+
+    expiry = Math.min(Infinity, ...[...answeredAt.values()].map((answered) => answered + MAX_ANSWER_AGE_MS));
+  }
+
+  /** Records the time of an answer. */
+  function stamp(key: string): void {
+    const current = now();
+    answeredAt.set(key, current);
+    expiry = Math.min(expiry, current + MAX_ANSWER_AGE_MS);
   }
 
   function stop(): void {
@@ -128,14 +158,7 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
       slots = next;
     }
 
-    const old = [...answeredAt].filter(([, answered]) => answered + MAX_ANSWER_AGE_MS <= at).map(([key]) => key);
-    if (old.length > 0) {
-      for (const key of old) {
-        answeredAt.delete(key);
-      }
-
-      answers = new Map([...answers].filter(([key]) => !old.includes(key)));
-    }
+    forgetOld(at);
 
     stop();
     if (soonest !== Infinity) {
@@ -155,7 +178,7 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
 
     slots = slots.map((job, index) => (index === slot ? undefined : job));
     answers = new Map(answers).set(key, count);
-    answeredAt.set(key, now());
+    stamp(key);
     if (refusal) {
       refused.add(key);
     }
@@ -172,7 +195,15 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
       };
     },
 
-    getSnapshot: () => snapshot,
+    getSnapshot() {
+      // Answers that have grown old since the store planned are not part of the snapshot: a sidebar that is mounted again would draw one for a render, and blank it when its effect plans. Nobody is told, since nobody has to redraw: whoever reads next sees it.
+      forgetOld(now());
+      if (snapshot.answers !== answers) {
+        snapshot = { slots, answers, at: timeOf };
+      }
+
+      return snapshot;
+    },
 
     want(jobs) {
       const unique = new Map<string, TJob>();
@@ -197,7 +228,7 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
 
     seed(key, count) {
       answers = new Map(answers).set(key, count);
-      answeredAt.set(key, now());
+      stamp(key);
       refused.delete(key);
       plan();
       publish();

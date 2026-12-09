@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { forgetSidebarCounts, lastCount, storeOf } from './countStores';
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
@@ -38,15 +38,48 @@ describe('lastCount', () => {
   });
 
   it('says the sum of the namespaces chosen when every one is known, and the number of a list of that very choice when one is not', () => {
-    const store = storeOf('kubernetes');
-    store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['checkout'] }), 1_500);
-    expect(known(pods, few)).toBeUndefined();
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    try {
+      const store = storeOf('kubernetes');
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['checkout'] }), 1_500);
+      expect(known(pods, few)).toBeUndefined();
 
-    store.seed(keyOf(pods.type, few), 900);
-    expect(known(pods, few)).toBe(900);
+      vi.advanceTimersByTime(1_000);
+      store.seed(keyOf(pods.type, few), 900);
+      expect(known(pods, few)).toBe(900);
 
-    store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['shop'] }), 700);
-    expect(known(pods, few)).toBe(2_200);
+      // Both parts are read after the list went: the sum is the newer answer.
+      vi.advanceTimersByTime(1_000);
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['checkout'] }), 1_500);
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['shop'] }), 700);
+      expect(known(pods, few)).toBe(2_200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says the number of a list of several namespaces that went after the parts were read, and the sum of the parts once they are read again', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    try {
+      const store = storeOf('kubernetes');
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['checkout'] }), 1);
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['shop'] }), 2);
+      expect(known(pods, few)).toBe(3);
+
+      vi.advanceTimersByTime(1_000);
+      store.seed(keyOf(pods.type, few), 12);
+      expect(known(pods, few)).toBe(12);
+
+      vi.advanceTimersByTime(1_000);
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['shop'] }), 5);
+      expect(known(pods, few)).toBe(12);
+      store.seed(keyOf(pods.type, { kind: 'oneOf', namespaces: ['checkout'] }), 4);
+      expect(known(pods, few)).toBe(9);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('counts a kind that lives in no namespace the same in any choice, and takes an estimate for its number', () => {

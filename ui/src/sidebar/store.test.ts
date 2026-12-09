@@ -481,6 +481,32 @@ describe('want: the wish is replaced, and what it no longer names is dropped', (
     expect(answers(store)).toEqual({});
   });
 
+  it('does not say an answer older than MAX_ANSWER_AGE_MS, even before it has planned again: what is drawn is what is kept', () => {
+    let now = 0;
+    const store = create(() => now);
+    store.want(jobs('a'));
+    store.settle(0, 'a', 1);
+    store.want([]);
+
+    now = MAX_ANSWER_AGE_MS - 1;
+    expect(answers(store)).toEqual({ a: 1 });
+
+    now = MAX_ANSWER_AGE_MS;
+    expect(answers(store)).toEqual({});
+  });
+
+  it('tells the age of an answer, so that the newer of two can be drawn', () => {
+    let now = 0;
+    const store = create(() => now);
+    store.want(jobs('a'));
+    store.settle(0, 'a', 1);
+    now = 5;
+    store.seed('b', 2);
+
+    const { at } = store.getSnapshot();
+    expect([at('a'), at('b'), at('c')]).toEqual([0, 5, undefined]);
+  });
+
   it('has no answer for a key whose read was dropped, so the key is due again at once when it is wanted again', () => {
     const store = create();
     store.want(jobs('a', 'b', 'c', 'd'));
