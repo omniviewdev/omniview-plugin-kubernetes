@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { LinkProvider } from '@omniviewdev/kit';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -10,6 +13,7 @@ import type { ReadSecret } from '../../reveal';
 import { containerNamed, labConfigMapData, labPod, labSecretSizes } from '../../testing';
 
 import { EnvironmentSection } from './EnvironmentSection';
+import styles from './sections.module.css';
 import { handler, layOutTables, renderSection, resolve } from './testing';
 
 // A value that a person asks to see, in the rows of the environment: a Secret's key, whose value the backend sends to nobody until a press, and an inline value whose name says it is a credential, which the Pod's own record holds. Both are covered
@@ -305,5 +309,52 @@ describe('a value that may have moved after its container started', () => {
   it('has none for a value that was written before the container started', () => {
     draw(model(before));
     expect(within(rowOf('REGION')).queryByRole('img', { name: /after the container started/ })).not.toBeInTheDocument();
+  });
+});
+
+// The table of the environment places its rows by the height of a plain one (24 px) and puts a row that is taller where it is not: the rows of a long list drift as it scrolls (the kit says so in `DataTable.module.css`). The part that covers a value is 24 px high,
+// and the padding of its cell (4 px above and below) makes its row 32 px. The kit gives that padding back to a cell whose child is a button, and here the button is in the part, which is in the plugin's wrapper, so the wrapper gives it back: a rule of the plugin's
+// stylesheet (the one layer a plugin may style in) written for the attribute the kit gives its part. The glyph that leads a name stands in a line of the code face, which Chromium makes 16.75 px for 16: a row of 24.75 where the table says 24 puts the rows out of place
+// by 3 px at each step of the window, so the glyph is a box of its own, as the kit makes its own. jsdom has no layout, so this holds the stylesheet to the markup; the heights are the browser's to check (docs/status/CV2-k8s.md).
+describe('a row of the environment is as high as the table says', () => {
+  /** The rules of the plugin's stylesheet for these sections: each a selector, written for the elements of this page (the class names of a CSS module are hashed), and what it declares. */
+  const rulesOf = (): ReadonlyArray<{ readonly selector: string; readonly declarations: string }> => {
+    const css = readFileSync(path.join(import.meta.dirname, 'sections.module.css'), 'utf8').replaceAll(/\/\*[\s\S]*?\*\//gu, '');
+    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector = '', declarations = '']) => ({
+      selector: selector.trim().replaceAll(/\.([A-Za-z][\w-]*)/gu, (_whole, name: string) => `.${styles[name] ?? name}`),
+      declarations,
+    }));
+  };
+  const GIVES_BACK = /margin-block:\s*calc\(\s*-1\s*\*\s*var\(--ov-row-pad\)\s*\)/u;
+  const givesBack = (element: Element | null | undefined): boolean => rulesOf().some(({ selector, declarations }) => element?.matches(selector) === true && GIVES_BACK.test(declarations));
+  const holdingThePart = (name: string): Element | null | undefined => rowOf(name).querySelector('[data-ov-part="sensitive-value"]')?.parentElement;
+
+  it('has the padding of its cell given back by what holds the part, covered and shown, so that the row is as high as the table says', async () => {
+    draw(modelOf({ env: [{ name: 'API_TOKEN', value: SENTINEL }] }));
+    expect(holdingThePart('API_TOKEN')).not.toBeNull();
+    expect(givesBack(holdingThePart('API_TOKEN'))).toBe(true);
+    await reveal('API_TOKEN');
+    expect(within(rowOf('API_TOKEN')).getByRole('textbox', { name: 'API_TOKEN' })).toBeInTheDocument();
+    expect(givesBack(holdingThePart('API_TOKEN'))).toBe(true);
+  });
+
+  it('is the same for a key of a Secret, with its size', () => {
+    draw(lab());
+    expect(holdingThePart('DB_PASSWORD')).not.toBeNull();
+    expect(givesBack(holdingThePart('DB_PASSWORD'))).toBe(true);
+  });
+
+  it('gives nothing back for a value that is text: its line is as high as the row already', () => {
+    draw(modelOf({ env: [{ name: 'REGION', value: 'eu-west-1' }] }));
+    const text = within(rowOf('REGION')).getByText('eu-west-1').closest('[data-ov-prose="data"]');
+    expect(text).not.toBeNull();
+    expect(givesBack(text)).toBe(false);
+  });
+
+  it('has the glyph that leads its name in a box of its own, whose line the face of the name cannot make taller', () => {
+    draw(modelOf({ env: [{ name: 'REGION', value: 'eu-west-1' }] }));
+    const glyph = rowOf('REGION').querySelector('[data-env] > span:first-child');
+    expect(glyph).not.toBeNull();
+    expect(rulesOf().some(({ selector, declarations }) => glyph?.matches(selector) === true && /display:\s*flex/u.test(declarations))).toBe(true);
   });
 });
