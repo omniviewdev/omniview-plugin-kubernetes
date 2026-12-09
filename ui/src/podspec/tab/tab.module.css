@@ -30,6 +30,12 @@
   min-inline-size: 0;
 }
 
+/* The matrices of the Pod are the kit's: where the panel is narrower than their columns a matrix scrolls across in a region of its own, and the region is `overflow-x: auto`, which makes it scroll up and down too, so that a classic scrollbar across, which takes the height
+   of the last row, makes a scrollbar up and down appear and the row is cut. The kit has no part to say that a matrix scrolls across only: this is said by the attribute the kit gives its region (held to the kit's markup by `PodPane.test.tsx`). */
+.pane [data-ov-part="matrix"] {
+  overflow-y: hidden;
+}
+
 /* Two sections that sit side by side where the pane has the room for both, one over the other where it has not: a section that says nothing is not there, and the one that is left has the whole row. */
 .pair {
   display: grid;
