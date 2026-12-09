@@ -248,6 +248,15 @@ describe('what the read says of each object besides its keys', () => {
     expect(seen('secrets', 'app-db')?.source?.reference.incarnation).toBe('uid-app-db');
   });
 
+  it('is the address key of the record, which names the object to the window\'s visual store, for a Secret and for a ConfigMap', () => {
+    const secret = hostRecord({ metadata: { name: 'app-db', namespace: 'checkout' }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS);
+    const configMap = hostRecord({ metadata: { name: 'app-config', namespace: 'checkout' }, data: { REGION: 'eu' } }, 'row:configmap:app-config', CONFIG_MAPS);
+    answer({ records: { [SECRETS]: [secret], [CONFIG_MAPS]: [configMap] } });
+    expect(seen('secrets', 'app-db')?.addressKey).toBe(secret.addressKey);
+    expect(seen('configMaps', 'app-config')?.addressKey).toBe(configMap.addressKey);
+    expect(secret.addressKey).not.toBe('');
+  });
+
   it('names no Secret when the record has no incarnation, and has no version for a record that says none: a reveal would be refused, so none is offered', () => {
     const record = hostRecord({ metadata: { name: 'app-db', namespace: 'checkout' }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS);
     answer({ records: { [SECRETS]: [record] } });

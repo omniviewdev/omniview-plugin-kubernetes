@@ -1,3 +1,5 @@
+import type { MatrixHeader } from '@omniviewdev/kit';
+
 import type { ContainerStatusDetail } from '../../pod/data/object';
 import { entryIdOf, type ContainerKind } from '../containers';
 import { envModel, platformSets, type EnvModel, type ReferencedObjects } from '../env';
@@ -6,9 +8,11 @@ import { mountsOf, type MountsModel } from '../mounts';
 import { portsOf, type PortRow } from '../ports';
 import { lifecycleOf, type LifecycleModel } from '../probes';
 import { qosOfSubject, resourcesOf, scalesOf, type ContainerResource, type Qos } from '../resources';
-import { podSecurity, type ContainerSecurity } from '../security';
-import { namespaceOf, specOf, type PodSpecSubject } from '../subject';
+import { podSecurity, type PodSecurity } from '../security';
+import { namespaceOf, referentOf, specOf, type PodSpecSubject } from '../subject';
 import { listedOf, type Listed } from '../switcher';
+
+import { containerHeaders } from './containerHeaders';
 
 // What the panel of one container draws, made for a subject, a container and the objects its environment reads: once for them, and not for each render. A key typed in the search of the environment, the tick of a clock and a read of the objects again draw
 // the panel again, and none of them reads the spec again. Pure and time-free.
@@ -30,7 +34,11 @@ export type PaneModels = {
   /** When the current run of the container began, while it is running and has not started (its startup probe has not passed): the moment that Start has a line at, counted by the clock of the section. Not a clock: the instant. */
   readonly waitingSince: number | undefined;
   readonly mounts: MountsModel;
-  readonly security: ContainerSecurity | undefined;
+  /** How the Pod is secured, whose containers hold this one's, and the containers as the names of its matrix: the section of the container is the Pod's picture with this container's row alone. */
+  readonly security: PodSecurity;
+  readonly containers: ReadonlyMap<string, MatrixHeader>;
+  /** The id of this container's entry in the tab: its row of the matrix of the controls. */
+  readonly entry: string;
   readonly runtime: readonly FactRow[];
 };
 
@@ -50,7 +58,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
   const { spec: container, status } = listed;
   const spec = specOf(subject);
   const namespace = namespaceOf(subject);
-  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects, startedAt: startedAtOf(status) });
+  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, template: subject.mode === 'template' ? subject : undefined, objects, startedAt: startedAtOf(status) });
   return {
     listed,
     namespace,
@@ -63,8 +71,10 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
     ports: portsOf(container, spec),
     lifecycle: lifecycleOf(container, spec, { stopSignal: status?.stopSignal }),
     waitingSince: status?.started === false ? startedAtOf(status) : undefined,
-    mounts: mountsOf(spec, container, kind, namespace),
-    security: podSecurity(spec).containers.get(entryIdOf(kind, name)),
+    mounts: mountsOf(spec, container, kind, namespace, { objects, referent: referentOf(subject) }),
+    security: podSecurity(spec),
+    containers: containerHeaders(subject),
+    entry: entryIdOf(kind, name),
     runtime: runtimeFacts(container, status),
   };
 }

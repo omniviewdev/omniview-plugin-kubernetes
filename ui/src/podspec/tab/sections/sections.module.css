@@ -71,57 +71,62 @@
 
 /* --- ports ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
 
+/* A list of ports is one grid and each row takes its six cells from it (a subgrid), so the columns line up down the list and a row never wraps: it is as tall as another at any width. The name gives way at its end, the chips are one row that gives way to a +N, and the end
+   cell is as wide as a Forward when the list has one (and nothing when it has none, so a template's list does not hold a column empty). */
 .ports {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 16px 5ch max-content fit-content(12rem) minmax(0, 1fr) max-content;
+  column-gap: var(--ov-spacing-8);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.ports[data-end="none"] {
+  grid-template-columns: 16px 5ch max-content fit-content(12rem) minmax(0, 1fr);
+}
+
+.ports[data-end="none"] .portEnd {
+  display: none;
+}
+
 .port {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: var(--ov-spacing-8);
   min-height: var(--ov-control-height);
   min-width: 0;
 }
 
-.port > * {
-  flex: 0 0 auto;
-}
-
-.port > .portName,
-.port > .portContainer {
-  flex: 0 1 auto;
+.portGlyph {
+  display: inline-flex;
 }
 
 .portNumber {
-  min-width: 5ch;
   font-family: var(--ov-font-code);
   font-variant-ligatures: none;
   font-variant-numeric: tabular-nums;
 }
 
+.portProtocol {
+  display: inline-flex;
+}
+
 .portName {
-  color: var(--ov-fg-muted);
   min-width: 0;
+  color: var(--ov-fg-muted);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.portContainer {
+.portMore {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .portEnd {
-  margin-inline-start: auto;
-  flex: none;
+  display: inline-flex;
+  justify-content: flex-end;
 }
 
 /* --- tiles ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
@@ -227,19 +232,13 @@
 
 /* --- environment ------------------------------------------------------------------------------------------------------------------------------------------------------ */
 
+/* What is above the table of the environment where an object is wrong (not there, not readable): a chip of the state it is in. The search and the filter are on the heading's line. */
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--ov-spacing-8);
   padding: var(--ov-spacing-8) var(--ov-spacing-12);
-}
-
-.search {
-  flex: 0 1 240px;
-  min-width: 160px;
-  margin-inline-start: auto;
 }
 
 .envName {
@@ -367,30 +366,30 @@
 
 /* --- mounts ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
 
-/* The kind of a volume before its path: one width for every kind, so that the paths of a tree start at one place whatever each volume is of. */
-.mountKind {
+/* What stands after the name of a mount, in one line: the kind of volume, the path inside it that is mounted, the marks. */
+.mountType {
   display: inline-flex;
-  align-items: center;
-  inline-size: 96px;
-}
-
-/* What is at the end of the line of a mount, in one line: the sub path, the marks, the sources and the access. */
-.mountTrail {
-  display: flex;
+  flex: none;
   align-items: center;
   gap: var(--ov-spacing-8);
-  min-width: 0;
 }
 
-/* The chips of the sources keep to the width they are given: what does not fit is a +N chip. */
-.mountSources {
+/* The chips of the sources keep to the width they are given: a name that does not fit is cut in the middle, and what does not fit after it is a +N chip. The column of a tree is as wide as its widest cell, so this is what keeps the names of the paths their room. */
+.mountSource {
   display: flex;
-  min-width: 0;
-  max-inline-size: 320px;
+  flex: 0 1 224px;
+  min-inline-size: 0;
+  max-inline-size: 224px;
+}
+
+.mountAccess {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
 }
 
 /* The lines of mounts at paths that a tree cannot say (a Windows path, `C:\data`): the line of the kit's tree without its nesting, so that the two look alike. A line is as high as a row of a list at the density in force, with the hover of a row; the words
-   of a line stand on one baseline, so it is set from the top with the row's own padding, a pixel given back at the bottom as the tree does. The kind leads, the path takes what is left and gives way in the middle, and the trail is at the end. */
+   of a line stand on one baseline, so it is set from the top with the row's own padding, a pixel given back at the bottom as the tree does. The path takes what is left and gives way in the middle; the rest is what a line of the tree has after its name. */
 .mountLines {
   margin: 0;
   padding: 0;
@@ -404,6 +403,7 @@
   display: flex;
   box-sizing: border-box;
   align-items: baseline;
+  gap: var(--ov-spacing-8);
   min-block-size: var(--ov-row-height);
   padding-block: var(--ov-row-pad) calc(var(--ov-row-pad) - 1px);
   padding-inline: var(--ov-spacing-8);
@@ -413,26 +413,11 @@
   background-color: var(--ov-hover-row);
 }
 
-.mountLead {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  align-self: center;
-  margin-inline-end: var(--ov-spacing-4);
-}
-
 .mountPath {
-  flex: 1 1 auto;
-  min-inline-size: 0;
+  flex: 1 1 0;
+  min-inline-size: 8rem;
   font-family: var(--ov-font-code);
   font-variant-ligatures: none;
-}
-
-.mountEnd {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  margin-inline-start: var(--ov-spacing-8);
 }
 
 /* The path inside the volume that is mounted: quiet, in the code face, and whole. */
@@ -446,6 +431,53 @@
 .markWarning {
   flex: none;
   color: var(--ov-warning-fg);
+}
+
+/* --- the files of a mount, under its line when it is opened ------------------------------------------------------------------------------------------------------------ */
+
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-4);
+  min-inline-size: 0;
+}
+
+.fileHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.filePath {
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+  font-weight: 600;
+}
+
+/* What a file holds, as it is: in the code face, with its lines and its spaces, wrapped where a line is longer than the box. */
+.fileText {
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--ov-spacing-6) var(--ov-spacing-8);
+  border-radius: var(--ov-radius-control);
+  background: var(--ov-bg-inline);
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* --- what a screen reader reads and the page does not draw ------------------------------------------------------------------------------------------------------------ */

@@ -15,7 +15,7 @@ import type { ObjectFacts, ReferencedObjects } from './env';
 // The plugin's backend sends no value of a Secret (`pkg/plugin/resource/resourcers/projection.go`): its `data` is one `{ size }` for each key. What this reads of a Secret is each key and that size, and it reads no other member of an entry, so that what a
 // backend should send by mistake reaches no row: the size is the one number it keeps.
 
-/** The names a template reads, by kind (`envReferences`). */
+/** The names a template reads, by kind (`objectReferences`). */
 export type ReferencedNames = {
   readonly configMaps: readonly string[];
   readonly secrets: readonly string[];
@@ -124,6 +124,7 @@ function factsOfRecord(host: HostRecord): ObjectFacts {
       source: incarnation === undefined || incarnation === '' ? undefined : { route: host.route, reference: host.record.reference },
       version: textOf(member(metadata, 'resourceVersion')) ?? '',
       written: writesOf(metadata),
+      addressKey: host.addressKey,
     };
     objectFacts.set(host, facts);
   }

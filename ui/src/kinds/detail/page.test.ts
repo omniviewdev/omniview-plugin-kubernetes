@@ -12,7 +12,7 @@ import type { DetailedKind } from './useKindDetailPage';
 // read from, the tabs) and its one data hook, from a kind's definition.
 
 const EMPTY: KindOverview = { state: undefined, createdAt: undefined, summary: [], details: [], conditions: [], labels: [], annotations: [] };
-const TEMPLATE: TemplateSubject = { mode: 'template', spec: podSpecOf({}), labels: {}, annotations: {}, namespace: undefined };
+const TEMPLATE: TemplateSubject = { mode: 'template', spec: podSpecOf({}), labels: {}, annotations: {}, namespace: undefined, addressKey: undefined, selector: undefined };
 
 const kindOf = (kind: string, page: string, identity: KindDetail['identity']): DetailedKind => ({
   kind,

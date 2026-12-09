@@ -1,13 +1,16 @@
-import { Chip, DataTable, Icon, MissingValue, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Chip, DataTable, Icon, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { useMemo, type ReactNode } from 'react';
 
-import { filterEnv, sourceObjectOf, type AbsentReason, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
+import { filterEnv, sourceObjectOf, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
+import { useObjectVisual } from '../../objectVisual';
 import type { ReadSecret } from '../../reveal';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
 import { CoveredValue, type CoveredValueProps } from './CoveredValue';
 import styles from './sections.module.css';
+import { useRefusedSecrets } from './useRefusedSecrets';
+import { Absent } from './Values';
 
 /** The variable a person asked for by pressing a reference to it: the row of it flashes once for each time it is asked. */
 export type EnvFlash = { readonly name: string; readonly serial: number };
@@ -36,49 +39,6 @@ function glyphOf(origin: EnvOrigin): IconName {
   }
 }
 
-/** Why a value is not there, as the tip says it. */
-function absentTip(reason: AbsentReason, origin: EnvOrigin): string {
-  const object = origin.kind === 'object' ? `${origin.object} ${origin.name}` : '';
-  switch (reason) {
-    case 'optional':
-      return 'Optional, absent';
-    case 'no-object':
-      return `${object} not found`;
-    case 'no-key':
-      return origin.kind === 'object' ? `${object} has no key ${origin.key}` : 'No key';
-    case 'denied':
-      return `No access to ${object}`;
-    case 'unread':
-      return 'Not read';
-    case 'unassigned':
-      return 'Not assigned';
-  }
-}
-
-/** A value that is not there: an optional one is a muted dash, one the container cannot start without is an error, one the person may not read is a lock. */
-function Absent({ reason, origin }: { readonly reason: AbsentReason; readonly origin: EnvOrigin }) {
-  const said = absentTip(reason, origin);
-  switch (reason) {
-    case 'optional':
-    case 'unread':
-    case 'unassigned':
-      return <MissingValue name={reason === 'optional' ? 'Optional' : reason === 'unread' ? 'Not read' : 'Not assigned'} reason={said} />;
-    case 'denied':
-      return (
-        <span role="img" aria-label={said} {...tip(said)}>
-          <Icon name="lock" size={16} />
-        </span>
-      );
-    case 'no-object':
-    case 'no-key':
-      return (
-        <span className={styles.error} role="img" aria-label={said} {...tip(said)}>
-          <Icon name="triangle-alert" size={16} />
-        </span>
-      );
-  }
-}
-
 /**
  * The first line of a value that has several, each reference to another variable a button named for it, the references that are not defined before the value as the text they are, and the references that the platform sets as plain text: the kubelet reads
  * them, and the page cannot. The rest of a value that has several lines is behind a button that a keyboard reaches, in a panel that holds a bounded text.
@@ -89,10 +49,16 @@ function Segments({ name, value, onVariable }: { readonly name: string; readonly
   let cut = false;
   for (const [index, segment] of value.segments.entries()) {
     if (segment.kind === 'ref') {
-      whole += `$(${segment.name})`;
+      whole += segment.resolved ?? `$(${segment.name})`;
       if (!cut) {
+        const [first = ''] = (segment.resolved ?? '').split('\n', 1);
         nodes.push(
-          segment.defined ? (
+          segment.defined && segment.resolved !== undefined ? (
+            // What the variable holds, where it is known, in the place of the reference; the button is still the one that shows that variable alone, and its tip is the reference.
+            <button key={index} type="button" className={styles.token} aria-label={`${segment.name}: ${first}`} data-token={segment.name} onClick={() => { onVariable(segment.name); }} {...tip(`$(${segment.name})`)}>
+              {first}
+            </button>
+          ) : segment.defined ? (
             <button key={index} type="button" className={styles.token} aria-label={segment.name} data-token={segment.name} onClick={() => { onVariable(segment.name); }}>
               {`\u27e8${segment.name}\u27e9`}
             </button>
@@ -104,6 +70,7 @@ function Segments({ name, value, onVariable }: { readonly name: string; readonly
             </span>
           ),
         );
+        cut = segment.resolved !== undefined && first !== segment.resolved;
       }
     } else {
       whole += segment.text;
@@ -151,6 +118,7 @@ function ValueView({ name, value, origin, onVariable, covering, overridden }: { 
 const DRIFT = 'May have changed after the container started';
 
 function OriginView({ origin, namespace, resolve, drift }: { readonly origin: EnvOrigin; readonly namespace: string | undefined; readonly resolve: Resolve; readonly drift: boolean }) {
+  const visualOf = useObjectVisual();
   switch (origin.kind) {
     case 'inline':
       return null;
@@ -164,7 +132,7 @@ function OriginView({ origin, namespace, resolve, drift }: { readonly origin: En
       const { icon, type } = lookOf(origin.object);
       return (
         <div className={styles.origin}>
-          <ResourceChip kind={origin.object} icon={icon} type={type} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
+          <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
             {origin.name}
           </ResourceChip>
           <span className={styles.originKey}>{origin.key}</span>
@@ -183,7 +151,7 @@ function linesOf(rows: readonly EnvRow[]): readonly Line[] {
   return rows.flatMap((row): Line[] => [{ key: row.name, row }, ...row.shadowed.map((shadow, index): Line => ({ key: `${row.name}:${String(index)}`, row, shadow }))]);
 }
 
-const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : `$(${segment.name})`)).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
+const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
 
 type ColumnsInput = {
   readonly resolve: Resolve;
@@ -292,11 +260,7 @@ export function EnvironmentSection({
   /** What reads the value of a Secret's key when Reveal is pressed. Absent: a Secret's row is the mask and the size. */
   readonly readSecret?: ReadSecret | undefined;
 }) {
-  // A Secret that the cluster refuses to let the person read is refused for every one of its keys, so the refusal is the section's and not one row's.
-  const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
-  const onRefused = useCallback((secret: string) => {
-    setRefused((current) => (current.has(secret) ? current : new Set(current).add(secret)));
-  }, []);
+  const { refused, onRefused } = useRefusedSecrets();
   const covering = useMemo<Covering>(() => ({ container, readSecret, refused, onRefused }), [container, readSecret, refused, onRefused]);
   const columns = useMemo(() => columnsOf({ resolve, namespace, onVariable, flash, covering }), [resolve, namespace, onVariable, flash, covering]);
   const filtered = useMemo(() => filterEnv(model, filter), [model, filter]);
@@ -308,24 +272,33 @@ export function EnvironmentSection({
   const problems = model.sources.filter((source) => source.tone !== undefined && (source.count ?? 0) === 0);
   const listed = model.sources.filter((source) => !problems.includes(source));
   return (
-    <SectionCard title="Environment" level={3} {...(model.count === 0 ? {} : { meta: String(model.count) })}>
-      <div className={styles.toolbar}>
-        {listed.length > 1 ? (
-          <QuickFilters
-            label="Source"
-            total={filtered.total}
-            filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
-            selected={filter.source}
-            onSelect={(source) => { onFilter({ ...filter, source }); }}
-          />
-        ) : null}
-        {problems.map((source) => (
-          <Problem key={source.id} source={source} />
-        ))}
-        <div className={styles.search}>
-          <SearchField label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+    <SectionCard
+      title="Environment"
+      level={3}
+      {...(model.count === 0 ? {} : { count: model.count })}
+      actions={
+        <>
+          <SearchField size="row" label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+          {listed.length > 1 ? (
+            <QuickFilters
+              compact
+              label="Source"
+              total={filtered.total}
+              filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
+              selected={filter.source}
+              onSelect={(source) => { onFilter({ ...filter, source }); }}
+            />
+          ) : null}
+        </>
+      }
+    >
+      {problems.length === 0 ? null : (
+        <div className={styles.toolbar}>
+          {problems.map((source) => (
+            <Problem key={source.id} source={source} />
+          ))}
         </div>
-      </div>
+      )}
       <DataTable label="Environment variables" rows={lines} getRowKey={(line) => line.key} columns={columns} pending={model.pending} maxHeight={420} />
     </SectionCard>
   );

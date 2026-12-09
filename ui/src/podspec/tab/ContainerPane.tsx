@@ -1,13 +1,12 @@
-import type { LinkTarget } from '@omniviewdev/kit';
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { SectionGrid, type LinkTarget, type SectionGridSection } from '@omniviewdev/kit';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ObjectRef } from '../../kinds/detail/overview';
-import { PART_CATEGORY } from '../../pod/overview/model';
 import type { ContainerKind } from '../containers';
 import type { EnvFilter, ReferencedObjects } from '../env';
 import type { ReadSecret } from '../reveal';
 import type { PodSpecSubject } from '../subject';
+import { containerVisualKey } from '../visual';
 
 import type { PodPaneActions } from './actions';
 import { ContainerHeader } from './ContainerHeader';
@@ -56,6 +55,16 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
   const { listed, namespace, environment } = models;
   const { spec: container, status, state } = listed;
   const live = subject.mode === 'pod' ? actions : undefined;
+  // What a section is wide for is said here, and the grid does the rest at any width of the panel: the resources and the ports share a row where the panel has the room, and how it runs, each tree, table and matrix has a row of its own.
+  const sections: readonly SectionGridSection[] = [
+    { id: 'resources', content: <ResourcesSection model={models.resources} scales={models.scales} qos={models.qos} /> },
+    { id: 'ports', content: <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} /> },
+    { id: 'lifecycle', content: <LifecycleSection model={models.lifecycle} waitingSince={models.waitingSince} />, span: 'full' },
+    { id: 'environment', content: <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />, span: 'full' },
+    { id: 'mounts', content: <MountsSection model={models.mounts} resolve={resolve} namespace={namespace} container={name} readSecret={readSecret} />, span: 'full' },
+    { id: 'security', content: <SecuritySection model={models.security} containers={models.containers} entry={models.entry} level={3} />, span: 'full' },
+    { id: 'runtime', content: <RuntimeSection model={models.runtime} /> },
+  ];
   return (
     <div className={styles.pane}>
       <ContainerHeader
@@ -63,24 +72,14 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
         container={container}
         status={status}
         state={state}
-        visual={subject.mode === 'pod' && subject.addressKey !== undefined ? resourceVisualKey(subject.addressKey, [PART_CATEGORY[kind], name]) : undefined}
+        visual={containerVisualKey(subject.addressKey, kind, name)}
         variables={models.variables}
         platform={models.platform}
         onVariable={onVariable}
         logs={live?.logs(name)}
         shell={kind === 'regular' ? live?.shell(name) : undefined}
       />
-      <div className={styles.pair}>
-        <ResourcesSection model={models.resources} scales={models.scales} qos={models.qos} />
-        <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} />
-      </div>
-      <LifecycleSection model={models.lifecycle} waitingSince={models.waitingSince} />
-      <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />
-      <MountsSection model={models.mounts} resolve={resolve} />
-      <div className={styles.pair}>
-        {models.security === undefined ? null : <SecuritySection model={models.security} />}
-        <RuntimeSection model={models.runtime} />
-      </div>
+      <SectionGrid sections={sections} />
     </div>
   );
 }

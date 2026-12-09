@@ -71,7 +71,7 @@ describe('the rows of the environment', () => {
   it('are one for each name, sorted by name, and the count of them is in the title', () => {
     draw(model);
     expect(rows().filter((row) => row.querySelector('[data-shadowed]') === null).map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(model.rows.map((row) => row.name));
-    expect(screen.getByRole('heading', { name: 'Environment' }).closest('[data-ov-part="section-card"]')).toHaveTextContent(String(model.count));
+    expect(screen.getByRole('heading', { name: 'Environment' }).closest('[data-ov-part="lane"]')?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(model.count));
   });
 
   it('has a definition that a later one overrides as a row of its own under the one that wins, struck, with the list that overrides it in its tip', () => {
@@ -98,6 +98,40 @@ describe('the rows of the environment', () => {
     expect(rowOf('POD_NAME')).toHaveTextContent('showcase');
     expect(rowOf('POD_NAME')).toHaveTextContent('metadata.name');
     expect(rowOf('GOMAXPROCS')).toHaveTextContent('limits.cpu');
+  });
+});
+
+describe('a reference to another variable', () => {
+  it('says what the variable comes to, in place of the reference, as the button that shows that variable alone', () => {
+    const onVariable = vi.fn();
+    draw(modelOf({ env: [{ name: 'HOST', value: 'db' }, { name: 'URL', value: 'http://$(HOST):80/' }] }), { onVariable });
+    const url = rowOf('URL');
+    expect(url).toHaveTextContent('http://db:80/');
+    expect(url).not.toHaveTextContent('$(HOST)');
+    fireEvent.click(within(url).getByRole('button', { name: /HOST/ }));
+    expect(onVariable).toHaveBeenCalledWith('HOST');
+  });
+
+  it('says what a field of the Pod comes to, through the variable that holds it', () => {
+    draw(envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB }), { filter: { source: null, query: 'POD_IP' } });
+    expect(rowOf('POD_IP')).toHaveTextContent(/\d+\.\d+\.\d+\.\d+/);
+  });
+
+  it('is the variable\'s name where what it comes to is not known (a Secret\'s key, which is not in the page), and still the button that shows it', () => {
+    draw(modelOf({ env: [{ name: 'DB_USER', valueFrom: { secretKeyRef: { name: 'app-db', key: 'username' } } }, { name: 'URL', value: 'postgres://$(DB_USER)@db' }] }, LAB));
+    const url = rowOf('URL');
+    expect(url).toHaveTextContent('postgres://⟨DB_USER⟩@db');
+    expect(within(url).getByRole('button', { name: 'DB_USER' })).toBeInTheDocument();
+  });
+});
+
+describe('a field that only a Pod answers, in the template of a workload', () => {
+  it('has no value of its own, in a muted dash that says it is each Pod\'s, and the path in the column it is from', () => {
+    draw(modelOf({ env: [{ name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } }] }));
+    const [, value, from] = within(rowOf('POD_IP')).getAllByRole('cell');
+    expect(within(value as HTMLElement).getByRole('img', { name: /Per Pod/ })).toBeInTheDocument();
+    expect(value).not.toHaveTextContent('status.podIP');
+    expect(from).toHaveTextContent('status.podIP');
   });
 });
 
@@ -148,10 +182,10 @@ describe('a value that is not there', () => {
 describe('a reference to another variable', () => {
   const model = modelOf({ env: [{ name: 'DB_USER', value: 'app' }, { name: 'URL', value: 'postgres://$(DB_USER)@$(LATER)/shop' }, { name: 'LATER', value: 'x' }] });
 
-  it('is a button named for the variable when it is defined before the value, which asks for it', () => {
+  it('is a button named for the variable and for what it holds when it is defined before the value, which asks for it', () => {
     const onVariable = vi.fn();
     draw(model, { onVariable });
-    fireEvent.click(within(rowOf('URL')).getByRole('button', { name: 'DB_USER' }));
+    fireEvent.click(within(rowOf('URL')).getByRole('button', { name: 'DB_USER: app' }));
     expect(onVariable).toHaveBeenCalledWith('DB_USER');
   });
 
@@ -209,26 +243,45 @@ describe('the filter', () => {
     expect(rows().map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['REGION']);
   });
 
-  it('has a filter for each source where there is more than one, with how many rows each has, and All', () => {
+  const face = (name: RegExp | string) => screen.getByRole('button', { name });
+  const entries = () => within(screen.getByRole('menu')).getAllByRole('menuitemradio');
+  const choose = (from: RegExp | string, entry: string) => {
+    fireEvent.click(face(from), { detail: 1 });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: entry }));
+  };
+
+  it('is on the heading line of the section, in the lane with its title and its count: the search field and one button for the filter, and no strip of chips above the table', () => {
     draw(model);
-    const strip = within(screen.getByRole('group', { name: 'Source' }));
-    expect(strip.getByRole('button', { name: /^All/ })).toHaveTextContent(String(model.count));
-    const source = model.sources[0]!;
-    expect(strip.getByRole('button', { name: new RegExp(source.label) })).toHaveTextContent(String(source.count));
+    const lane = screen.getByRole('heading', { name: 'Environment' }).closest('[data-ov-part="lane"]') as HTMLElement;
+    expect(within(lane).getByRole('searchbox', { name: 'Search variables' })).toBeInTheDocument();
+    expect(within(lane).getByRole('button', { name: `Source: All ${String(model.count)}` })).toBeInTheDocument();
+    expect(lane.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(model.count));
+    expect(screen.queryByRole('group', { name: 'Source' })).not.toBeInTheDocument();
   });
 
-  it('narrows the rows to a source when its filter is chosen, and back when All is', () => {
+  it('has a filter for each source where there is more than one, with how many rows each has, and All, in the menu of its button', () => {
     draw(model);
-    const strip = within(screen.getByRole('group', { name: 'Source' }));
-    fireEvent.click(strip.getByRole('button', { name: /^app-db/ }));
+    fireEvent.click(face(/^Source: All/), { detail: 1 });
+    expect(entries()[0]).toHaveAttribute('aria-label', 'All');
+    expect(entries()[0]?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(model.count));
+    const source = model.sources[0]!;
+    const entry = entries().find((candidate) => candidate.getAttribute('aria-label') === source.label);
+    expect(entry?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(source.count));
+  });
+
+  it('narrows the rows to a source when its filter is chosen, says that a filter is in force on the face of the button, and back when All is', () => {
+    draw(model);
+    choose(/^Source: All/, 'app-db');
     expect(rows().map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DB_PASSWORD', 'DB_USER']);
-    fireEvent.click(strip.getByRole('button', { name: /^All/ }));
+    expect(face(/^Source: app-db/)).toHaveAttribute('data-ov-narrowing', 'true');
+    choose(/^Source: app-db/, 'All');
     expect(rows().length).toBeGreaterThan(2);
+    expect(face(/^Source: All/)).not.toHaveAttribute('data-ov-narrowing');
   });
 
   it('has no filter for the sources where there is one, and the search field still', () => {
     draw(modelOf({ env: [{ name: 'A', value: '1' }] }));
-    expect(screen.queryByRole('group', { name: 'Source' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Source:/ })).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox')).toBeInTheDocument();
   });
 
@@ -242,9 +295,9 @@ describe('the filter', () => {
 
   it('keeps in the rows of a source the rows it gave a definition that was overridden: the ConfigMap of three variables shows three, and says three', () => {
     draw(model);
-    const strip = within(screen.getByRole('group', { name: 'Source' }));
-    expect(strip.getByRole('button', { name: /^app-config/ })).toHaveTextContent('3');
-    fireEvent.click(strip.getByRole('button', { name: /^app-config/ }));
+    fireEvent.click(face(/^Source: All/), { detail: 1 });
+    expect(entries().find((entry) => entry.getAttribute('aria-label') === 'app-config')?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent('3');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'app-config' }));
     const winners = rows().filter((row) => row.querySelector('[data-shadowed]') === null);
     expect(winners.map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DATABASE_URL', 'LOG_LEVEL', 'REGION']);
   });

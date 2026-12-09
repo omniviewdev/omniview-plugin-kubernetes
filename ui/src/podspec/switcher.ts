@@ -1,14 +1,14 @@
 import type { NavListGroup, NavListItem } from '@omniviewdev/kit';
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 
 import { podStatusWord } from '../kinds/pods/status';
 import { stateRole, type StateRole } from '../kinds/status';
 import type { ContainerStatusDetail } from '../pod/data/object';
-import { containersOf, containerStateOf, PART_CATEGORY } from '../pod/overview/model';
+import { containersOf, containerStateOf } from '../pod/overview/model';
 
 import { CONTAINER_KIND_TITLES, entryIdOf, type ContainerKind, type ContainerState } from './containers';
 import type { ContainerSpec } from './object';
 import { specOf, type PodSpecSubject } from './subject';
+import { containerVisualKey, objectVisualKey } from './visual';
 
 // The list that switches the Containers tab: the Pod, or for a workload its template, first; then the init containers, numbered and joined; then the containers; then the debug containers, each with a glyph of the state it is in. The tab opens on
 // the first container that is failing, and on the first container otherwise. Pure and time-free.
@@ -49,8 +49,9 @@ export function listedOf(subject: PodSpecSubject, kind: ContainerKind): readonly
   return (specs ?? []).map((container) => ({ spec: container, status: undefined, state: undefined }));
 }
 
-function visualOf(subject: PodSpecSubject, parts?: readonly [string, string]): NavListItem['visual'] {
-  return subject.mode === 'pod' && subject.addressKey !== undefined ? { visual: resourceVisualKey(subject.addressKey, parts), fallback: 'box' } : { fallback: 'box' };
+/** The glyph of an entry: the visual the window's store holds for the key, once the page has read the object, and the generic container before. */
+function visualOf(visual: string | undefined): NavListItem['visual'] {
+  return visual === undefined ? { fallback: 'box' } : { visual, fallback: 'box' };
 }
 
 /** A state as an entry draws it: the glyph of its role and the platform's word. Work that waits to start (a Pending Pod or container) is drawn with the clock, work under way with the loader (design 13 SR1). */
@@ -65,7 +66,7 @@ export function switcherOf(subject: PodSpecSubject): Switcher {
   const lead: NavListItem = {
     id: POD_ENTRY,
     label: subject.mode === 'pod' ? 'Pod' : 'Template',
-    visual: visualOf(subject),
+    visual: visualOf(objectVisualKey(subject.addressKey)),
     ...(podWord === undefined || podRole === undefined ? {} : { status: statusOf(podRole, podWord) }),
   };
   const listed = KINDS.map((kind) => [kind, listedOf(subject, kind)] as const);
@@ -84,7 +85,7 @@ export function switcherOf(subject: PodSpecSubject): Switcher {
               id: entryIdOf(kind, spec.name),
               label: spec.name,
               ...(kind === 'ephemeral' && spec.targetContainerName !== undefined ? { detail: `\u2192 ${spec.targetContainerName}` } : {}),
-              visual: visualOf(subject, [PART_CATEGORY[kind], spec.name]),
+              visual: visualOf(containerVisualKey(subject.addressKey, kind, spec.name)),
               ...(state === undefined ? {} : { status: statusOf(state.role, state.word) }),
               ...(kind === 'init' && spec.restartPolicy === 'Always' ? { marks: [{ icon: 'repeat' as const, label: 'Sidecar' }] } : {}),
             })),

@@ -1,12 +1,13 @@
 import type { MenuItem } from '@omniviewdev/kit';
-import { resourceVisualKey, type HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import { logsCommand, NO_PANEL, type LogsCommand } from '../../logs/command';
 import { CONTAINER_KIND_TITLES, type ContainerKind } from '../../podspec/containers';
 import type { PaneAction } from '../../podspec/tab/actions';
+import { containerVisualKey } from '../../podspec/visual';
 import type { ContainerStatusDetail, PodDetail } from '../data/object';
-import { containersOf, containerStateOf, PART_CATEGORY } from '../overview/model';
+import { containersOf, containerStateOf } from '../overview/model';
 
 import { CONTAINER_NOT_STARTED, hasRun, logsUnavailable } from './availability';
 import { podLogTarget } from './target';
@@ -64,7 +65,7 @@ function logsMenu(pod: PodDetail, addressKey: string, open: (container?: string)
           id: `logs:${kind}:${name}`,
           label: name,
           icon: 'box',
-          visual: { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kind], name]) },
+          visual: { visual: containerVisualKey(addressKey, kind, name) },
           ...(state === undefined ? {} : { metadata: state }),
           ...(ran ? {} : { disabled: CONTAINER_NOT_STARTED }),
           onSelect: () => {

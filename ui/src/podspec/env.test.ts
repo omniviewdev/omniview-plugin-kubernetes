@@ -4,7 +4,7 @@ import { MASK } from '../kinds/detail/metadata';
 import { toPodDetail, type PodDetail } from '../pod/data/object';
 
 import { tokensOf } from './command';
-import { envModel, envReferences, filterEnv, type EnvModel, type ReferencedObjects } from './env';
+import { envModel, filterEnv, type EnvInput, type EnvModel, type ReferencedObjects } from './env';
 import { podSpecOf } from './object';
 import { containerNamed, labConfigMapData, labPod, labSecretSizes } from './testing';
 
@@ -21,10 +21,14 @@ const LAB: ReferencedObjects = {
 const NONE: ReferencedObjects = { configMaps: { state: 'ready', objects: new Map() }, secrets: { state: 'ready', objects: new Map() } };
 
 /** The model of a container of one, in a spec of its own: what a test says of one thing, and nothing else. `more` is the rest of the spec. */
-const envOf = (container: Record<string, unknown>, objects: ReferencedObjects = NONE, over: { readonly pod?: PodDetail; readonly more?: Record<string, unknown> } = {}): EnvModel => {
+const envOf = (
+  container: Record<string, unknown>,
+  objects: ReferencedObjects = NONE,
+  over: { readonly pod?: PodDetail; readonly template?: EnvInput['template']; readonly more?: Record<string, unknown> } = {},
+): EnvModel => {
   const { containers: others = [], ...rest } = over.more ?? {};
   const spec = podSpecOf({ ...rest, containers: [{ name: 'c', ...container }, ...(others as readonly unknown[])] });
-  return envModel({ container: containerNamed(spec, 'c'), spec, pod: over.pod, objects });
+  return envModel({ container: containerNamed(spec, 'c'), spec, pod: over.pod, template: over.template, objects });
 };
 const rowOf = (model: EnvModel, name: string) => model.rows.find((row) => row.name === name);
 const text = (value: string) => ({ kind: 'text', text: value });
@@ -127,7 +131,7 @@ describe('the precedence of the definitions of a name', () => {
     expect(rowOf(model, 'X')?.value).toEqual({
       kind: 'text',
       segments: [
-        { kind: 'ref', name: 'A', defined: true, platform: false },
+        { kind: 'ref', name: 'A', defined: true, platform: false, resolved: '1' },
         text('/'),
         { kind: 'ref', name: 'Y', defined: false, platform: false },
         text('/'),
@@ -135,6 +139,67 @@ describe('the precedence of the definitions of a name', () => {
       ],
       lines: 1,
     });
+  });
+});
+
+describe('the references of a value to the variables before it, resolved in place', () => {
+  const objects = configMaps({ first: { A: '1', MULTI: 'one\ntwo' } });
+  const refs = (value: unknown) => (value as { readonly segments: ReadonlyArray<{ readonly kind: string; readonly resolved?: string }> }).segments.filter((segment) => segment.kind === 'ref').map((segment) => segment.resolved);
+  const pod = toPodDetail({ metadata: { name: 'p', namespace: 'ns' }, spec: { containers: [] }, status: { podIP: '10.1.2.3' } });
+
+  it('say what the variable they name holds where it is known: an inline value, a key of a ConfigMap, a field of the Pod, a resource of the container', () => {
+    const model = envOf(
+      {
+        resources: { limits: { memory: '128Mi' } },
+        envFrom: [{ configMapRef: { name: 'first' } }],
+        env: [
+          { name: 'HOST', value: 'db' },
+          { name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
+          { name: 'MEM', valueFrom: { resourceFieldRef: { resource: 'limits.memory', divisor: '1Mi' } } },
+          { name: 'URL', value: 'http://$(HOST):$(A)/$(POD_IP)/$(MEM)' },
+        ],
+      },
+      objects,
+      { pod },
+    );
+    expect(refs(rowOf(model, 'URL')?.value)).toEqual(['db', '1', '10.1.2.3', '128']);
+  });
+
+  it('say it through the variables that refer in turn: a value is what it comes to, and the next value sees that', () => {
+    const model = envOf({ env: [{ name: 'A', value: 'a' }, { name: 'B', value: '$(A)-b' }, { name: 'C', value: '[$(B)]' }] });
+    expect(refs(rowOf(model, 'C')?.value)).toEqual(['a-b']);
+  });
+
+  it('are left as references where the variable is a key of a Secret, whose value is not in the page, and so is every value that refers to a value that refers to one', () => {
+    const model = envOf({ env: [{ name: 'DB_USER', valueFrom: { secretKeyRef: { name: 'app-db', key: 'username' } } }, { name: 'URL', value: 'postgres://$(DB_USER)@db' }, { name: 'DSN', value: '$(URL)/shop' }] }, {
+      ...NONE,
+      secrets: { state: 'ready', objects: new Map([['app-db', new Map([['username', 18]])]]) },
+    });
+    expect(refs(rowOf(model, 'URL')?.value)).toEqual([undefined]);
+    expect(rowOf(model, 'URL')?.value).toMatchObject({ segments: [text('postgres://'), { kind: 'ref', name: 'DB_USER', defined: true, resolved: undefined }, text('@db')] });
+    expect(refs(rowOf(model, 'DSN')?.value)).toEqual([undefined]);
+  });
+
+  it('are left as references where the variable is a field that only a Pod can answer, in a template', () => {
+    const model = envOf({ env: [{ name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } }, { name: 'URL', value: 'http://$(POD_IP):3000/' }] }, NONE, { template: { namespace: 'ns', labels: {}, annotations: {} } });
+    expect(refs(rowOf(model, 'URL')?.value)).toEqual([undefined]);
+    expect(rowOf(model, 'URL')?.value).toMatchObject({ segments: [text('http://'), { kind: 'ref', name: 'POD_IP', defined: true }, text(':3000/')] });
+  });
+
+  it('are resolved in a template from what the template says', () => {
+    const model = envOf({ env: [{ name: 'NS', valueFrom: { fieldRef: { fieldPath: 'metadata.namespace' } } }, { name: 'URL', value: 'http://svc.$(NS).svc:80' }] }, NONE, { template: { namespace: 'shop', labels: {}, annotations: {} } });
+    expect(refs(rowOf(model, 'URL')?.value)).toEqual(['shop']);
+  });
+
+  it('are found by a search for what they come to, and are searched as they stand where they come to nothing known', () => {
+    const model = envOf({ env: [{ name: 'HOST', value: 'db' }, { name: 'URL', value: 'http://$(HOST):80' }, { name: 'OTHER', value: 'x$(LATER)' }] });
+    expect(filterEnv(model, { source: null, query: 'http://db' }).rows.map((row) => row.name)).toEqual(['URL']);
+    expect(filterEnv(model, { source: null, query: '$(LATER)' }).rows.map((row) => row.name)).toEqual(['OTHER']);
+  });
+
+  it('count the lines of what the value comes to, so a reference to a value of several lines makes one of several', () => {
+    const model = envOf({ envFrom: [{ configMapRef: { name: 'first' } }], env: [{ name: 'COPY', value: 'a=$(MULTI)' }] }, objects);
+    expect(rowOf(model, 'COPY')?.value).toMatchObject({ kind: 'text', lines: 2 });
   });
 });
 
@@ -193,7 +258,7 @@ describe('a reference in a value to a variable that the platform sets', () => {
   });
 
   it('is the container\'s own variable when the container defines the name, which wins over the platform\'s', () => {
-    expect(ref({}, '$(KUBERNETES_SERVICE_HOST)', [{ name: 'KUBERNETES_SERVICE_HOST', value: 'mine' }])).toEqual([{ kind: 'ref', name: 'KUBERNETES_SERVICE_HOST', defined: true, platform: false }]);
+    expect(ref({}, '$(KUBERNETES_SERVICE_HOST)', [{ name: 'KUBERNETES_SERVICE_HOST', value: 'mine' }])).toEqual([{ kind: 'ref', name: 'KUBERNETES_SERVICE_HOST', defined: true, platform: false, resolved: 'mine' }]);
   });
 });
 
@@ -294,10 +359,22 @@ describe('the fields of a Pod and the resources of a container', () => {
     ]);
   });
 
-  it('are the path itself for the template of a workload, which has no Pod to answer', () => {
-    const model = envOf(fields);
-    expect(rowOf(model, 'NODE')?.value).toEqual({ kind: 'path', text: 'spec.nodeName' });
-    expect(rowOf(model, 'APP')?.value).toEqual({ kind: 'path', text: "metadata.labels['app']" });
+  it('are answered for the template of a workload from what the template says, which every Pod it makes is given, and are each Pod\'s own, with no value, for the rest: the template has no Pod to answer', () => {
+    const model = envOf(fields, NONE, { template: { namespace: 'ns', labels: { app: 'shop' }, annotations: {} } });
+    expect(model.rows.filter((row) => row.origin.kind === 'field').map((row) => [row.name, row.value])).toEqual([
+      ['ABSENT_LABEL', { kind: 'absent', reason: 'per-pod' }],
+      ['APP', { kind: 'resolved', text: 'shop' }],
+      ['IP', { kind: 'absent', reason: 'per-pod' }],
+      ['NODE', { kind: 'absent', reason: 'per-pod' }],
+      ['NS', { kind: 'resolved', text: 'ns' }],
+    ]);
+  });
+
+  it('are the same quantities for a template as for a Pod: they are of the container\'s own resources', () => {
+    const model = envOf(fields, NONE, { template: { namespace: 'ns', labels: {}, annotations: {} } });
+    expect(rowOf(model, 'CPU_M')?.value).toEqual({ kind: 'resolved', text: '250' });
+    expect(rowOf(model, 'MEM_MI')?.value).toEqual({ kind: 'resolved', text: '128' });
+    expect(rowOf(model, 'CPU_LIMIT')?.value).toEqual({ kind: 'resolved', text: 'Node allocatable' });
   });
 
   it('are a field of a Pod that has not been given it yet: no value, which is not a zero', () => {
@@ -396,25 +473,6 @@ describe('the variables read from a file of a volume', () => {
     const model = envOf({ env: [{ name: 'F', valueFrom: { fileKeyRef: { volumeName: 'config', path: 'env', key: 'K', optional: true } } }] });
     expect(rowOf(model, 'F')).toMatchObject({ origin: { kind: 'file', volume: 'config', path: 'env', key: 'K' }, source: 'file', value: { kind: 'absent', reason: 'unread' }, error: false });
     expect(model.sources.at(-1)).toMatchObject({ id: 'file', label: 'File', count: 1 });
-  });
-});
-
-describe('what a template reads', () => {
-  it('is the name of every ConfigMap and Secret that any of its containers reads a variable from, each once and in order', () => {
-    const template = podSpecOf({
-      initContainers: [{ name: 'i', env: [{ name: 'A', valueFrom: { secretKeyRef: { name: 'z-secret', key: 'k' } } }] }],
-      containers: [
-        { name: 'a', envFrom: [{ configMapRef: { name: 'b-map' } }, { secretRef: { name: 'a-secret' } }], env: [{ name: 'B', valueFrom: { configMapKeyRef: { name: 'a-map', key: 'k' } } }] },
-        { name: 'b', envFrom: [{ configMapRef: { name: 'b-map' } }], env: [{ name: 'C', value: 'inline' }] },
-      ],
-      ephemeralContainers: [{ name: 'e', env: [{ name: 'D', valueFrom: { secretKeyRef: { name: 'a-secret', key: 'k' } } }] }],
-    });
-    expect(envReferences(template)).toEqual({ configMaps: ['a-map', 'b-map'], secrets: ['a-secret', 'z-secret'] });
-  });
-
-  it('is nothing for a template that reads no object', () => {
-    expect(envReferences(podSpecOf({ containers: [{ name: 'a', env: [{ name: 'X', value: '1' }] }] }))).toEqual({ configMaps: [], secrets: [] });
-    expect(envReferences(podSpecOf({}))).toEqual({ configMaps: [], secrets: [] });
   });
 });
 

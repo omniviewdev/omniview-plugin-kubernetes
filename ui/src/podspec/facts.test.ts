@@ -18,6 +18,8 @@ const templateSubject = (spec: Record<string, unknown>, more: Partial<Extract<Po
   labels: {},
   annotations: {},
   namespace: 'shop',
+  addressKey: undefined,
+  selector: undefined,
   ...more,
 });
 const factOf = (subject: PodSpecSubject, id: string) => podFacts(subject).find((fact) => fact.id === id);

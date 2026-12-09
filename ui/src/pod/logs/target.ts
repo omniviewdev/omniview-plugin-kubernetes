@@ -1,11 +1,11 @@
-import { resourceVisualKey, type HostRecord, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v1';
 
 import type { LogSourceSelectionV1, LogTargetV1, RouteV1 } from '../../contract/v1';
 import { PROVIDER } from '../../kinds/definition';
 import { podDefinition } from '../../kinds/pods/definition';
 import { openLogs } from '../../logs/session';
 import type { ContainerKind } from '../../podspec/containers';
-import { PART_CATEGORY } from '../overview/model';
+import { containerVisualKey } from '../../podspec/visual';
 
 // What the plugin hands the host to open the logs of one Pod: a target descriptor (the panel handle's `LogTargetV1`, owner decision A20) and nothing else. The host owns the tab, the card, the
 // words of the state and the lifecycle of the session; the plugin says what is read and how to start reading it. The descriptor is plain data and one function, so a registry and a picker can later
@@ -39,7 +39,7 @@ const pinned = (container: string): LogSourceSelectionV1 => ({ rules: [{ where: 
 export function podSourceVisual(addressKey: string, kinds: ReadonlyMap<string, ContainerKind> | undefined): NonNullable<LogSessionOpenRequest['sourceVisual']> {
   return ({ labels }) => {
     const container = labels.container;
-    return container === undefined || container === '' ? undefined : { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kinds?.get(container) ?? 'regular'], container]) };
+    return container === undefined || container === '' ? undefined : { visual: containerVisualKey(addressKey, kinds?.get(container) ?? 'regular', container) };
   };
 }
 

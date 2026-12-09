@@ -1,5 +1,4 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 
 import { createdAt } from '../../kinds/fields';
 import { podIP, podNode, podReady, podRestarts } from '../../kinds/pods/fields';
@@ -31,9 +30,6 @@ export type DetailRow = {
   /** An address or an identifier: the code face. */
   readonly mono: boolean;
 };
-
-/** The part category the backend gives each kind of container: a container's visual key is the Pod's with `#<category>/<name>`. */
-export const PART_CATEGORY: Readonly<Record<ContainerKind, 'container' | 'initContainer' | 'ephemeralContainer'>> = { regular: 'container', init: 'initContainer', ephemeral: 'ephemeralContainer' };
 
 export type ConditionRow = {
   readonly key: string;
@@ -179,8 +175,7 @@ export function containersOf(pod: PodDetail, kind: ContainerKind): ReadonlyArray
 
 function containerRows(kind: ContainerKind, pod: PodDetail, addressKey: string | undefined): readonly ContainerRow[] {
   return containersOf(pod, kind).map(({ spec, status }) => ({
-    ...containerRowOf(spec, kind),
-    ...(addressKey === undefined ? {} : { visual: resourceVisualKey(addressKey, [PART_CATEGORY[kind], spec.name]) }),
+    ...containerRowOf(spec, kind, addressKey),
     state: containerStateOf(status?.state, pod.status.phase),
     ready: kind === 'regular' && status?.ready !== undefined ? status.ready : undefined,
     restarts: restartsOf(status),

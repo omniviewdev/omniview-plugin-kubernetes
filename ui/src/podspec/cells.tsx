@@ -18,6 +18,7 @@ import type { ObjectRef } from '../kinds/detail/overview';
 import styles from './cells.module.css';
 import type { ContainerKind, ContainerRow, ContainerState } from './containers';
 import { chromeOf } from './measure';
+import { useObjectVisual, type ObjectVisualOf } from './objectVisual';
 import type { VolumeRow, VolumeSource } from './volumes';
 
 // What the cells of the tables of a template draw: the containers' and the volumes'. `sections.tsx` chooses the cell for a column; this file decides how it is drawn, from the kit's atoms.
@@ -115,7 +116,7 @@ export function VolumeTypeCell({ row }: { readonly row: VolumeRow }) {
 }
 
 /** What the row draws for one thing a source says: a chip for a thing (a link when the plugin has a page for its kind), muted text for a fact, which is not a thing. */
-function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
+function sourceItem(source: VolumeSource, resolve: Resolve, visualOf: ObjectVisualOf): ChipRowItem {
   if (source.as === 'fact') {
     return {
       key: source.key,
@@ -136,7 +137,7 @@ function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
     label: source.text,
     chrome: chromeOf(source),
     node: (
-      <ResourceChip kind={source.kind} icon={source.icon} type={source.type} cut={source.cut} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} tip={source.tip}>
+      <ResourceChip kind={source.kind} icon={source.icon} type={source.type} visual={source.ref === undefined ? undefined : visualOf(source.ref.kind, source.ref.name)} cut={source.cut} mono={source.mono} to={source.ref === undefined ? undefined : resolve(source.ref)} tip={source.tip}>
         {source.text}
       </ResourceChip>
     ),
@@ -148,6 +149,7 @@ function sourceItem(source: VolumeSource, resolve: Resolve): ChipRowItem {
  * uses, and plain text when it has none) and muted text for its facts. Each keeps the width it has, and what the column has no room for is a `+N` chip that lists the rest. A volume whose source says nothing is a dash.
  */
 export function VolumeSourceCell({ row, resolve }: { readonly row: VolumeRow; readonly resolve: Resolve }) {
+  const visualOf = useObjectVisual();
   if (!row.first) {
     return null;
   }
@@ -156,7 +158,7 @@ export function VolumeSourceCell({ row, resolve }: { readonly row: VolumeRow; re
     return <MissingValue name="No source" />;
   }
 
-  return <ChipRow items={row.sources.map((source) => sourceItem(source, resolve))} />;
+  return <ChipRow items={row.sources.map((source) => sourceItem(source, resolve, visualOf))} />;
 }
 
 /** The container that mounts the volume here. An init or a debug container says so in the tip of its name. */

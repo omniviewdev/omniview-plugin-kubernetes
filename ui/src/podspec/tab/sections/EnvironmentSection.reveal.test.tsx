@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { LinkProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ const facts = (name: string, version = '7', uid = `uid-${name}`): ObjectFacts =>
   source: { route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'local:a', type: 'k8s:/secrets', scope: [{ dimension: 'namespace', value: 'cv1' }], id: name }, incarnation: uid } },
   version,
   written: { all: undefined, keys: new Map() },
+  addressKey: undefined,
 });
 
 const objectsOf = (known: Record<string, ObjectFacts> | undefined): ReferencedObjects => ({
@@ -67,7 +68,7 @@ beforeEach(() => {
 const draw = (model: EnvModel, over: { readonly read?: ReadSecret | undefined; readonly filter?: EnvFilter; readonly container?: string } = {}) => {
   const props = { read: readSecret, ...over };
   const view = renderSection(<Held model={model} {...props} />);
-  return { ...view, again: (next: EnvModel) => { view.rerender(<LinkProvider handler={handler}><Held model={next} {...props} /></LinkProvider>); } };
+  return { ...view, again: (next: EnvModel) => { view.rerender(<LinkProvider handler={handler}><MenuHost><Held model={next} {...props} /></MenuHost></LinkProvider>); } };
 };
 
 const table = () => screen.getByRole('region', { name: 'Environment variables' });
@@ -159,7 +160,7 @@ describe('a Secret\'s key', () => {
   it('is covered again for another container, whatever else is the same', async () => {
     const view = draw(lab(), { container: 'api' });
     await reveal('DB_PASSWORD');
-    view.rerender(<LinkProvider handler={handler}><Held model={lab()} read={readSecret} container="worker" /></LinkProvider>);
+    view.rerender(<LinkProvider handler={handler}><MenuHost><Held model={lab()} read={readSecret} container="worker" /></MenuHost></LinkProvider>);
     expect(page()).not.toContain(SENTINEL);
   });
 

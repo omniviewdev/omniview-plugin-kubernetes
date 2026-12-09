@@ -110,3 +110,41 @@ describe('the ports of a Pod', () => {
     expect(within(items()[0] as HTMLElement).getByText('http').closest('[data-ov-shape="static"]')).toBeNull();
   });
 });
+
+// A port's row never wraps: it is the same cells in the same places on every row (the glyph, the number, the protocol, the name, what says more of it, and the end), so a row is as tall as another at any width, and a Forward is at the end whether the row has one or not.
+// What says more of it is one row of chips of the kit's, which gives way to a `+N` when the cell is short, so the end keeps its place. Whether the row's height holds is the real surface's to say; the structure that holds it is here.
+describe('the rows of ports', () => {
+  const cells = (item: HTMLElement) => [...item.children].map((cell) => cell.getAttribute('data-cell'));
+
+  it('are the same cells in the same order on every row, with or without a name, chips or a Forward', () => {
+    const press = action();
+    renderSection(
+      <PortsSection
+        model={model({
+          ports: [{ containerPort: 8080, name: 'http' }, { containerPort: 9090 }, { containerPort: 53, protocol: 'UDP', hostPort: 5353 }],
+          livenessProbe: { httpGet: { port: 'http' } },
+        })}
+        forward={(port) => (port === 8080 ? press : undefined)}
+      />,
+    );
+    for (const item of items()) {
+      expect(cells(item)).toEqual(['glyph', 'number', 'protocol', 'name', 'more', 'end']);
+    }
+  });
+
+  it('keep a Forward in the end cell, and the chips in one row of their own that is not the end', () => {
+    renderSection(<PortsSection model={model({ ports: [{ containerPort: 8080, name: 'http' }], livenessProbe: { httpGet: { port: 'http' } }, readinessProbe: { tcpSocket: { port: 8080 } } })} forward={() => action()} />);
+    const [row] = items();
+    const end = row!.querySelector('[data-cell="end"]');
+    const more = row!.querySelector('[data-cell="more"]');
+    expect(within(end as HTMLElement).getByRole('button', { name: 'Forward' })).toBeInTheDocument();
+    expect(more?.querySelector('[data-ov-part="chip-row"]')).not.toBeNull();
+    expect(within(more as HTMLElement).queryByRole('button', { name: 'Forward' })).not.toBeInTheDocument();
+  });
+
+  it('name the container of a port in the chips where the list is of more than one', () => {
+    renderSection(<NetworkSection facts={[]} ports={[{ container: 'c0', port: model({ ports: [{ containerPort: 8080 }] })[0]! }]} />);
+    const [row] = items();
+    expect(row!.querySelector('[data-cell="more"]')).toHaveTextContent('c0');
+  });
+});

@@ -15,7 +15,7 @@ import { matrixCell, matrixOf, renderSection, resolve } from './testing';
 afterEach(cleanup);
 
 const draw = (spec: PodSpecDetail) =>
-  renderSection(<ConfigurationSection model={configurationOf(spec, 'cv1')} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1' })} resolve={resolve} />);
+  renderSection(<ConfigurationSection model={configurationOf(spec, 'cv1')} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined })} resolve={resolve} />);
 
 const table = () => matrixOf('Objects read by each container');
 const marks = (row: string, column: string) => within(matrixCell(table(), row, column)).getAllByRole('img');

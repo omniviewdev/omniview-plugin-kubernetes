@@ -3,7 +3,8 @@
 //   KUBECONFIG=<the cluster's kubeconfig> node hack/containers-capture/lab.mjs | kubectl apply -f -
 //   kubectl -n cv1 debug showcase --image=busybox:1.37.0 --target=api -c debugger -- sleep 100000     # the debug container (an ephemeral container cannot be applied)
 //
-// It reads and writes no cluster by itself. The images are busybox:1.37.0 only (load it into a kind node with `docker save --platform linux/arm64 busybox:1.37.0`, then `kind load image-archive`).
+// It reads and writes no cluster by itself. The images are busybox:1.37.0 only (load it into a kind node with `docker save --platform linux/arm64 busybox:1.37.0`, then `kind load image-archive`); the release of the chart at the end of
+// the lab (CV3) runs it under the names of its images: `docker tag busybox:1.37.0 docker.io/grafana/grafana:13.3.0-distroless`, the same for `quay.io/kiwigrid/k8s-sidecar:2.14.3`, and save the three names in one archive.
 // The Secrets hold synthetic values that carry the word `sentinel`, so a page that shows one is found by searching its text.
 
 const NAMESPACE = 'cv1';
@@ -202,5 +203,110 @@ add(
     ],
   }),
 );
+
+// A release of a Helm chart as a person installs one (CV3): the Deployment `omniview-metrics-grafana` of an application and two sidecars, each image a project the visual packs know or one they do not, ConfigMaps and a Secret that
+// are mounted by key and whole, a downward API volume, and the references that a page resolves (a field of the Pod, a limit of the container, a `$(NAME)` of an earlier variable). The images are busybox under the names of the charts' (see
+// the header): the containers run `httpd` and `sleep`.
+const RELEASE = 'omniview-metrics-grafana';
+const releaseLabels = { 'app.kubernetes.io/instance': 'omniview-metrics', 'app.kubernetes.io/name': 'grafana' };
+
+add({ apiVersion: 'v1', kind: 'ServiceAccount', metadata: meta(RELEASE, { ...releaseLabels, 'app.kubernetes.io/version': '13.3.0', 'helm.sh/chart': 'grafana-14.3.1' }) });
+add({ apiVersion: 'v1', kind: 'ConfigMap', metadata: meta(RELEASE, releaseLabels), data: { 'grafana.ini': '[analytics]\ncheck_for_updates = true\n[server]\ndomain = \'\'\n[paths]\ndata = /var/lib/grafana/\nlogs = /var/log/grafana\n' } });
+add({
+  apiVersion: 'v1',
+  kind: 'ConfigMap',
+  metadata: meta(`${RELEASE}-config-dashboards`, releaseLabels),
+  data: { 'provider.yaml': 'apiVersion: 1\nproviders:\n- name: sidecarProvider\n  orgId: 1\n  type: file\n  options:\n    path: /tmp/dashboards\n' },
+});
+add({ apiVersion: 'v1', kind: 'Secret', metadata: meta(RELEASE, releaseLabels), type: 'Opaque', stringData: { 'admin-user': 'admin', 'admin-password': 'sentinel-grafana-password-0005', 'ldap-toml': 'sentinel-ldap-0006' } });
+
+const sidecar = (name, folder, volume, extra = []) => ({
+  name,
+  image: 'quay.io/kiwigrid/k8s-sidecar:2.14.3',
+  imagePullPolicy: 'IfNotPresent',
+  command: ['sh', '-c', 'sleep 100000'],
+  env: [{ name: 'METHOD', value: 'WATCH' }, { name: 'LABEL', value: 'grafana_dashboard' }, { name: 'FOLDER', value: folder }, { name: 'RESOURCE', value: 'both' }, { name: 'NAMESPACE', value: 'ALL' }, ...extra],
+  resources: { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '100m', memory: '128Mi' } },
+  securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } },
+  volumeMounts: [{ name: volume, mountPath: folder }],
+});
+
+add({
+  apiVersion: 'apps/v1',
+  kind: 'Deployment',
+  metadata: meta(RELEASE, { ...releaseLabels, 'app.kubernetes.io/version': '13.3.0', 'helm.sh/chart': 'grafana-14.3.1' }),
+  spec: {
+    replicas: 1,
+    revisionHistoryLimit: 10,
+    selector: { matchLabels: releaseLabels },
+    strategy: { type: 'RollingUpdate' },
+    template: {
+      metadata: {
+        labels: { ...releaseLabels, 'app.kubernetes.io/version': '13.3.0', 'helm.sh/chart': 'grafana-14.3.1' },
+        annotations: { 'checksum/config': 'adf8963b7cf258f850535cfcbb663717b9aba328a48955dd800658a957c06ea0', 'checksum/secret': 'sentinel-checksum-0007', 'kubectl.kubernetes.io/default-container': 'grafana' },
+      },
+      spec: {
+        serviceAccountName: RELEASE,
+        automountServiceAccountToken: true,
+        securityContext: { fsGroup: 472, runAsGroup: 472, runAsNonRoot: true, runAsUser: 472 },
+        enableServiceLinks: true,
+        containers: [
+          sidecar('grafana-sc-dashboard', '/tmp/dashboards', 'sc-dashboard-volume', [{ name: 'REQ_USERNAME', valueFrom: { secretKeyRef: { name: RELEASE, key: 'admin-user' } } }]),
+          sidecar('grafana-sc-datasources', '/etc/grafana/provisioning/datasources', 'sc-datasources-volume'),
+          {
+            name: 'grafana',
+            image: 'docker.io/grafana/grafana:13.3.0-distroless',
+            imagePullPolicy: 'IfNotPresent',
+            command: ['sh', '-c', 'mkdir -p /tmp/www/api; echo ok > /tmp/www/api/health; exec httpd -f -p 3000 -h /tmp/www'],
+            args: ['--config=$(GF_PATHS_CONFIG)'],
+            ports: [{ name: 'grafana', containerPort: 3000, protocol: 'TCP' }, { name: 'gossip-tcp', containerPort: 9094, protocol: 'TCP' }, { name: 'gossip-udp', containerPort: 9094, protocol: 'UDP' }, { name: 'profiling', containerPort: 6060, protocol: 'TCP' }],
+            env: [
+              { name: 'GF_SECURITY_ADMIN_USER', valueFrom: { secretKeyRef: { name: RELEASE, key: 'admin-user' } } },
+              { name: 'GF_SECURITY_ADMIN_PASSWORD', valueFrom: { secretKeyRef: { name: RELEASE, key: 'admin-password' } } },
+              { name: 'GF_PATHS_DATA', value: '/var/lib/grafana/' },
+              { name: 'GF_PATHS_LOGS', value: '/var/log/grafana' },
+              { name: 'GF_PATHS_PLUGINS', value: '/var/lib/grafana/plugins' },
+              { name: 'GF_PATHS_PROVISIONING', value: '/etc/grafana/provisioning' },
+              { name: 'GF_PATHS_CONFIG', value: '/etc/grafana/grafana.ini' },
+              { name: 'GF_UNIFIED_STORAGE_INDEX_PATH', value: '/var/lib/grafana-search/bleve' },
+              { name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
+              { name: 'POD_NAMESPACE', valueFrom: { fieldRef: { fieldPath: 'metadata.namespace' } } },
+              { name: 'GF_SERVER_ROOT_URL', value: 'http://$(POD_IP):3000/' },
+              { name: 'GF_PATHS_DASHBOARDS', value: '$(GF_PATHS_PROVISIONING)/dashboards' },
+              { name: 'GOMEMLIMIT', valueFrom: { resourceFieldRef: { resource: 'limits.memory', divisor: '1Mi' } } },
+              { name: 'GOMAXPROCS', valueFrom: { resourceFieldRef: { resource: 'limits.cpu', divisor: '1' } } },
+            ],
+            resources: { requests: { cpu: '50m', memory: '128Mi' }, limits: { cpu: '500m', memory: '512Mi' } },
+            livenessProbe: { httpGet: { path: '/api/health', port: 'grafana' }, initialDelaySeconds: 3, timeoutSeconds: 30, failureThreshold: 10 },
+            readinessProbe: { httpGet: { path: '/api/health', port: 'grafana' }, periodSeconds: 5 },
+            securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' }, readOnlyRootFilesystem: true },
+            volumeMounts: [
+              { name: 'config', mountPath: '/etc/grafana/grafana.ini', subPath: 'grafana.ini' },
+              { name: 'storage', mountPath: '/var/lib/grafana' },
+              { name: 'search', mountPath: '/var/lib/grafana-search' },
+              { name: 'sc-dashboard-volume', mountPath: '/tmp/dashboards' },
+              { name: 'sc-dashboard-provider', mountPath: '/etc/grafana/provisioning/dashboards/sc-dashboardproviders.yaml', subPath: 'provider.yaml' },
+              { name: 'sc-datasources-volume', mountPath: '/etc/grafana/provisioning/datasources' },
+              { name: 'credentials', mountPath: '/etc/grafana/credentials', readOnly: true },
+              { name: 'podinfo', mountPath: '/etc/podinfo', readOnly: true },
+              { name: 'tmp', mountPath: '/tmp' },
+            ],
+          },
+        ],
+        volumes: [
+          { name: 'config', configMap: { name: RELEASE } },
+          { name: 'sc-dashboard-volume', emptyDir: {} },
+          { name: 'sc-dashboard-provider', configMap: { name: `${RELEASE}-config-dashboards` } },
+          { name: 'sc-datasources-volume', emptyDir: {} },
+          { name: 'credentials', secret: { secretName: RELEASE, items: [{ key: 'admin-user', path: 'user' }, { key: 'admin-password', path: 'password' }] } },
+          { name: 'podinfo', downwardAPI: { items: [{ path: 'labels', fieldRef: { fieldPath: 'metadata.labels' } }, { path: 'cpu_limit', resourceFieldRef: { containerName: 'grafana', resource: 'limits.cpu', divisor: '1m' } }] } },
+          { name: 'storage', emptyDir: {} },
+          { name: 'search', emptyDir: {} },
+          { name: 'tmp', emptyDir: {} },
+        ],
+      },
+    },
+  },
+});
 
 process.stdout.write(`${JSON.stringify({ apiVersion: 'v1', kind: 'List', items: objects }, null, 2)}\n`);

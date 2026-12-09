@@ -155,9 +155,6 @@ func TestWorkloadPrimaryImageFollowsTheTemplateDefaultContainer(t *testing.T) {
 	if primary, _ := factString(t, derived.Facts, PrimaryImage); primary != "docker.io/grafana/grafana" {
 		t.Fatalf("primary image = %q", primary)
 	}
-	if derived.Parts != nil {
-		t.Fatal("only Pods have container parts")
-	}
 	deployment["spec"].(map[string]any)["template"].(map[string]any)["metadata"] = map[string]any{"annotations": map[string]any{defaultContainerAnnotation: "migrate"}}
 	derived = derive(t, "apps", "deployments", "Deployment", object(t, deployment))
 	if _, ok := derived.Facts[PrimaryImage]; ok {
@@ -187,6 +184,64 @@ func TestWorkloadPrimaryImageFollowsTheTemplateDefaultContainer(t *testing.T) {
 	derived = derive(t, "", "pods", "Pod", object(t, selected))
 	if primary, _ := factString(t, derived.Facts, PrimaryImage); primary != repository {
 		t.Fatalf("default container image = %q", primary)
+	}
+}
+
+// The containers of a workload's template are parts of the workload, the way a Pod's containers are parts of the Pod: the visual rules that give a container of a Pod the logo of its image give the same
+// container of the Deployment that makes the Pod the same logo, and a rule a person writes for a part applies to both. Only the template's own lists are parts: a template has no debug containers.
+func TestWorkloadTemplateContainersAreParts(t *testing.T) {
+	spec := mixedPod()["spec"].(map[string]any)
+	template := map[string]any{"spec": map[string]any{"containers": spec["containers"], "initContainers": spec["initContainers"]}}
+	want := map[[2]string]string{
+		{CategoryContainer, "app"}:         "docker.io/grafana/grafana",
+		{CategoryContainer, "sidecar"}:     "quay.io/kiwigrid/k8s-sidecar",
+		{CategoryInitContainer, "migrate"}: "docker.io/library/busybox",
+	}
+	workload := func(apiVersion, kind string, body map[string]any) *unstructured.Unstructured {
+		return object(t, map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": map[string]any{"name": "grafana", "namespace": "observability", "uid": "uid"}, "spec": body})
+	}
+	cases := []struct {
+		group, resource, kind string
+		object                *unstructured.Unstructured
+	}{
+		{"apps", "deployments", "Deployment", workload("apps/v1", "Deployment", map[string]any{"template": template})},
+		{"apps", "statefulsets", "StatefulSet", workload("apps/v1", "StatefulSet", map[string]any{"template": template})},
+		{"apps", "daemonsets", "DaemonSet", workload("apps/v1", "DaemonSet", map[string]any{"template": template})},
+		{"apps", "replicasets", "ReplicaSet", workload("apps/v1", "ReplicaSet", map[string]any{"template": template})},
+		{"", "replicationcontrollers", "ReplicationController", workload("v1", "ReplicationController", map[string]any{"template": template})},
+		{"batch", "jobs", "Job", workload("batch/v1", "Job", map[string]any{"template": template})},
+		{"batch", "cronjobs", "CronJob", workload("batch/v1", "CronJob", map[string]any{"jobTemplate": map[string]any{"spec": map[string]any{"template": template}}})},
+	}
+	for _, c := range cases {
+		t.Run(c.kind, func(t *testing.T) {
+			derived := derive(t, c.group, c.resource, c.kind, c.object)
+			if len(derived.Parts) != len(want) {
+				t.Fatalf("parts = %+v", derived.Parts)
+			}
+			for _, part := range derived.Parts {
+				if image, _ := factString(t, part.Facts, Image); image != want[[2]string{part.Category, part.Name}] {
+					t.Errorf("part %s/%s image = %q", part.Category, part.Name, image)
+				}
+			}
+		})
+	}
+}
+
+// A workload keeps the history of its images in `images`, as changes; its parts name the image of each container for the visual rules and nothing else, so no history is kept of them (they would restate it on every version).
+func TestWorkloadPartImageIsShownAndNeverKept(t *testing.T) {
+	for _, c := range [][2]string{{"apps", "deployments"}, {"apps", "statefulsets"}, {"apps", "daemonsets"}, {"apps", "replicasets"}, {"batch", "jobs"}, {"batch", "cronjobs"}} {
+		var found *resource.FactField
+		for _, field := range Fields(c[0], c[1]) {
+			if field.Name == Image {
+				found = &field
+			}
+		}
+		if found == nil {
+			t.Fatalf("%s/%s declares no %s fact for the images of its parts", c[0], c[1], Image)
+		}
+		if found.Tracking() != resource.FactTrackNone {
+			t.Errorf("%s/%s keeps the image of its parts: %s", c[0], c[1], found.Tracking())
+		}
 	}
 }
 

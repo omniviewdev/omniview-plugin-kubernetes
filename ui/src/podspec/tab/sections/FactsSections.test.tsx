@@ -76,7 +76,7 @@ describe('the other settings of a Pod', () => {
 });
 
 describe('what the Pods of a template are made with', () => {
-  const tags = templateTags({ mode: 'template', spec: detailSpec(subjectOf({})), labels: { workload: 'deployment' }, annotations: { 'cv1/api-token': 'sentinel-token', 'cv1/note': 'plain' }, namespace: 'cv1' });
+  const tags = templateTags({ mode: 'template', spec: detailSpec(subjectOf({})), labels: { workload: 'deployment' }, annotations: { 'cv1/api-token': 'sentinel-token', 'cv1/note': 'plain' }, namespace: 'cv1', addressKey: undefined, selector: undefined });
 
   it('are its labels and its annotations, with the value of an annotation that can hold a credential never in the page', () => {
     const { container } = renderSection(

@@ -5,91 +5,30 @@ import { entryIdOf } from '../../containers';
 import { podSecurity } from '../../security';
 import { containerHeaders } from '../containerHeaders';
 
-import { PodSecuritySection, SecuritySection } from './SecuritySection';
-import { containerOf, matrixCell, matrixOf, renderSection, specOf } from './testing';
+import { SecuritySection } from './SecuritySection';
+import { matrixCell, matrixOf, renderSection, specOf } from './testing';
 
-// How a container is secured: a tile for each check of Baseline and of Restricted, each says whether it was passed and the value it was judged on, and the level the container reaches, on a scale of three; what no profile judges is a fact with no verdict. The
-// Pod as a whole has the same level, and its containers are the rows of a matrix of the controls.
+// How a Pod is secured, and how one of its containers is: one picture for both. The level it reaches on a scale of three, a tile for each check of the Pod as a whole under the profile it belongs to, and a matrix of the controls whose rows are the Pod's
+// containers (the Pod's section) or the one container (a container's section), the level each reaches and a mark for each check of each control. What no profile judges (the capabilities, the root file system, who it runs as) is a fact of a container, under its matrix.
 
 afterEach(cleanup);
 
 const RESTRICTED = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } };
 
-const draw = (container: Record<string, unknown>, rest: Record<string, unknown> = {}) => {
-  const { spec, container: one } = containerOf(container, rest);
-  const model = podSecurity(spec).containers.get(entryIdOf('regular', one.name));
-  if (model === undefined) {
-    throw new TypeError('no model');
-  }
-
-  return renderSection(<SecuritySection model={model} />);
-};
-
-/** The Pod's section, for the containers a test says (each named by its position) and what it says of the Pod. */
-const drawPod = (containers: ReadonlyArray<Record<string, unknown>> = [{}], rest: Record<string, unknown> = {}) => {
+/** The section for the containers a test says (each named by its position, `c0`, `c1`) and what it says of the Pod: the Pod's, or the one of the container at `of`. */
+const drawSection = (containers: ReadonlyArray<Record<string, unknown>>, rest: Record<string, unknown>, of: number | undefined) => {
   const spec = specOf(containers, rest);
-  return renderSection(<PodSecuritySection model={podSecurity(spec)} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1' })} />);
+  const subject = { mode: 'template' as const, spec, labels: {}, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined };
+  return renderSection(<SecuritySection model={podSecurity(spec)} containers={containerHeaders(subject)} entry={of === undefined ? undefined : entryIdOf('regular', `c${String(of)}`)} />);
 };
+
+/** The Pod's section. */
+const drawPod = (containers: ReadonlyArray<Record<string, unknown>> = [{}], rest: Record<string, unknown> = {}) => drawSection(containers, rest, undefined);
+
+/** The section of the first container, with the containers that stand beside it in the Pod. */
+const drawContainer = (container: Record<string, unknown>, rest: Record<string, unknown> = {}, beside: ReadonlyArray<Record<string, unknown>> = []) => drawSection([container, ...beside], rest, 0);
 
 const meter = () => screen.getByRole('meter', { name: 'Security level' });
-
-describe('how a container is secured', () => {
-  it('is a tile for each check of Baseline and of Restricted, each in the row of its profile, and each says whether it was passed', () => {
-    draw({ securityContext: { privileged: true } });
-    const baseline = within(screen.getByRole('list', { name: 'Baseline' }));
-    expect(baseline.getByText('Privileged').closest('li')).toHaveAttribute('data-state', 'failed');
-    expect(baseline.getByText('Host port').closest('li')).toHaveAttribute('data-state', 'passed');
-    expect(within(screen.getByRole('list', { name: 'Restricted' })).getByText('Escalation').closest('li')).toHaveAttribute('data-state', 'failed');
-  });
-
-  it('says the level of the container on a scale of three, in its word: the worst of what it fails', () => {
-    draw({ securityContext: { privileged: true } });
-    expect(meter()).toHaveAttribute('aria-valuetext', 'Privileged, 1 of 3');
-    cleanup();
-    draw({ securityContext: RESTRICTED });
-    expect(meter()).toHaveAttribute('aria-valuetext', 'Restricted, 3 of 3');
-    cleanup();
-    draw({});
-    expect(meter()).toHaveAttribute('aria-valuetext', 'Baseline, 2 of 3');
-  });
-
-  it('draws the pips of the level in the state of it: an error for Privileged, a warning for Baseline, a success for Restricted', () => {
-    draw({ securityContext: { privileged: true } });
-    expect(meter()).toHaveAttribute('data-ov-tone', 'error');
-    cleanup();
-    draw({});
-    expect(meter()).toHaveAttribute('data-ov-tone', 'warning');
-    cleanup();
-    draw({ securityContext: RESTRICTED });
-    expect(meter()).toHaveAttribute('data-ov-tone', 'success');
-  });
-
-  it('puts the value a check was judged on in its tip, and marks a value the Pod sets for all its containers', () => {
-    const { container } = draw({ securityContext: { allowPrivilegeEscalation: false } }, { securityContext: { runAsNonRoot: true } });
-    const tile = screen.getByText('Non-root').closest('li');
-    expect(tile).toHaveAttribute('data-state', 'passed');
-    expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('Pod'));
-    expect(tile?.querySelector('[data-ov-glyph="arrow-up"]')).not.toBeNull();
-    expect(container.querySelector('[data-check="escalation"] [data-ov-glyph="arrow-up"]')).toBeNull();
-  });
-
-  it('says the capabilities it adds and drops, whether its root file system can be written, and who it runs as, with no verdict', () => {
-    draw({ securityContext: { capabilities: { add: ['NET_BIND_SERVICE'], drop: ['ALL'] }, readOnlyRootFilesystem: true, runAsUser: 1001 } }, { securityContext: { fsGroup: 2000 } });
-    for (const word of ['NET_BIND_SERVICE', 'ALL', 'Read only', 'UID 1001', 'fsGroup 2000']) {
-      expect(screen.getByText(word)).toBeInTheDocument();
-      expect(screen.getByText(word).closest('li')).not.toHaveAttribute('data-state');
-    }
-
-    expect(screen.getByRole('list', { name: 'Capabilities' })).toBeInTheDocument();
-  });
-
-  it('says a root file system that can be written, and has no row of capabilities or of identity where it has none', () => {
-    draw({});
-    expect(screen.getByText('Writable')).toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Capabilities' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('list', { name: 'Identity' })).not.toBeInTheDocument();
-  });
-});
 
 describe('how the Pod as a whole is secured', () => {
   it('is a tile for each check of the Pod, under the profile it belongs to, and each says whether it was passed', () => {
@@ -100,12 +39,26 @@ describe('how the Pod as a whole is secured', () => {
     expect(within(screen.getByRole('list', { name: 'Restricted' })).getByText('Volume types').closest('li')).toHaveAttribute('data-state', 'failed');
   });
 
-  it('says the level of the Pod on the same scale: the worst of its containers and of itself', () => {
+  it('says the level of the Pod on a scale of three, in its word: the worst of its containers and of itself', () => {
     drawPod([{}], { hostNetwork: true });
     expect(meter()).toHaveAttribute('aria-valuetext', 'Privileged, 1 of 3');
     cleanup();
     drawPod([{ securityContext: RESTRICTED }]);
     expect(meter()).toHaveAttribute('aria-valuetext', 'Restricted, 3 of 3');
+    expect(meter()).toHaveAttribute('data-ov-tone', 'success');
+    cleanup();
+    drawPod([{}]);
+    expect(meter()).toHaveAttribute('aria-valuetext', 'Baseline, 2 of 3');
+  });
+
+  it('draws the pips of the level in the state of it: an error for Privileged, a warning for Baseline, a success for Restricted', () => {
+    drawPod([{ securityContext: { privileged: true } }]);
+    expect(meter()).toHaveAttribute('data-ov-tone', 'error');
+    cleanup();
+    drawPod([{}]);
+    expect(meter()).toHaveAttribute('data-ov-tone', 'warning');
+    cleanup();
+    drawPod([{ securityContext: RESTRICTED }]);
     expect(meter()).toHaveAttribute('data-ov-tone', 'success');
   });
 
@@ -115,25 +68,158 @@ describe('how the Pod as a whole is secured', () => {
     expect(tile).toHaveAttribute('data-state', 'failed');
     expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('hostNetwork, hostPID'));
   });
+
+  it('has the facts of a container nowhere: they are the container\'s, and the Pod\'s section says the Pod', () => {
+    drawPod([{ securityContext: { readOnlyRootFilesystem: true, capabilities: { add: ['NET_BIND_SERVICE'] }, runAsUser: 1001 } }]);
+    for (const name of ['Capabilities', 'Root FS', 'Identity']) {
+      expect(screen.queryByRole('list', { name })).not.toBeInTheDocument();
+    }
+  });
+});
+
+describe('how a container is secured', () => {
+  const table = () => matrixOf('Controls of c0');
+  const heads = () => within(table()).getAllByRole('columnheader').map((head) => head.textContent);
+  const marks = (column: string) => within(matrixCell(table(), 'c0', column)).getAllByRole('img');
+
+  it('is the picture of the Pod: the tiles of the Pod under the profile each belongs to, and a matrix of the controls', () => {
+    drawContainer({}, { hostNetwork: true, volumes: [{ name: 'host', hostPath: { path: '/mnt' } }] });
+    const baseline = within(screen.getByRole('list', { name: 'Baseline' }));
+    expect(baseline.getByText('Host namespaces').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(baseline.getByText('Host path').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(within(screen.getByRole('list', { name: 'Restricted' })).getByText('Volume types').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(table()).toHaveAttribute('data-ov-vertical', 'true');
+  });
+
+  it('is the same tiles, the same columns and the same marks as the Pod\'s section says for a Pod of the one container', () => {
+    const spec = { securityContext: { privileged: true, allowPrivilegeEscalation: false } };
+    const rest = { securityContext: { runAsNonRoot: true }, hostNetwork: true };
+    const read = () => ({
+      tiles: [...screen.getAllByRole('list')].map((list) => `${list.getAttribute('aria-label') ?? ''}: ${list.textContent ?? ''}`),
+      columns: within(screen.getByRole('table')).getAllByRole('columnheader').map((head) => head.textContent),
+      cells: within(screen.getByRole('table')).getAllByRole('cell').map((cell) => within(cell).queryAllByRole('img').map((mark) => mark.getAttribute('aria-label'))),
+    });
+    drawPod([spec], rest);
+    const pod = read();
+    cleanup();
+    drawContainer(spec, rest);
+    const container = read();
+    expect(container.columns).toEqual(pod.columns);
+    expect(container.cells).toEqual(pod.cells);
+    // The container has the lists of its facts after the Pod's tiles: the tiles that are the Pod's come first and are the same.
+    expect(container.tiles.slice(0, pod.tiles.length)).toEqual(pod.tiles);
+  });
+
+  it('has the container\'s row alone, whatever else the Pod runs', () => {
+    drawContainer({}, {}, [{ securityContext: { privileged: true } }, { securityContext: RESTRICTED }]);
+    expect(within(table()).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['c0']);
+  });
+
+  it('has the level of the container first, in its word and the state of it, and its names upright', () => {
+    drawContainer({ securityContext: RESTRICTED });
+    expect(heads()[0]).toBe('Containers');
+    expect(heads()[1]).toBe('Security level');
+    expect(marks('Security level')[0]).toHaveAccessibleName('Restricted');
+    expect(marks('Security level')[0]).toHaveAttribute('data-ov-tone', 'success');
+    expect(table()).toHaveAttribute('data-ov-vertical', 'true');
+  });
+
+  it('says the level of the container on the scale of three, and not the Pod\'s: the container that is Restricted in a Pod that is Privileged says Restricted', () => {
+    drawContainer({ securityContext: RESTRICTED }, {}, [{ securityContext: { privileged: true } }]);
+    expect(meter()).toHaveAttribute('aria-valuetext', 'Restricted, 3 of 3');
+    expect(meter()).toHaveAttribute('data-ov-tone', 'success');
+    cleanup();
+    drawContainer({ securityContext: { privileged: true } });
+    expect(meter()).toHaveAttribute('aria-valuetext', 'Privileged, 1 of 3');
+    expect(meter()).toHaveAttribute('data-ov-tone', 'error');
+    cleanup();
+    drawContainer({});
+    expect(meter()).toHaveAttribute('aria-valuetext', 'Baseline, 2 of 3');
+    expect(meter()).toHaveAttribute('data-ov-tone', 'warning');
+  });
+
+  it('has, for a control, a mark of each state: passed, failed at Baseline and failed at Restricted, each a glyph in a tone, with the value it was judged on in its words', () => {
+    drawContainer({ securityContext: { privileged: true } });
+    const [failed] = marks('Privileged');
+    expect(failed).toHaveAccessibleName('Privileged, Baseline, failed, On');
+    expect(failed.querySelector('[data-ov-glyph]')?.getAttribute('data-ov-glyph')).toBe('close');
+    expect(failed).toHaveAttribute('data-ov-tone', 'error');
+    const [passed] = marks('Host port');
+    expect(passed).toHaveAccessibleName('Host port, Baseline, passed, None');
+    expect(passed).toHaveAttribute('data-ov-tone', 'success');
+    const [strict] = marks('Escalation');
+    expect(strict).toHaveAccessibleName('Escalation, Restricted, failed, Unset');
+    expect(strict).toHaveAttribute('data-ov-tone', 'warning');
+  });
+
+  it('says that a value is the Pod\'s in the words of its mark', () => {
+    drawContainer({ securityContext: { allowPrivilegeEscalation: false } }, { securityContext: { runAsNonRoot: true } });
+    expect(marks('Non-root')[0]).toHaveAccessibleName('Non-root, Restricted, passed, true, Set on the Pod');
+    expect(marks('Escalation')[0]).toHaveAccessibleName('Escalation, Restricted, passed, false');
+  });
+
+  it('has the columns of its own checks alone: a control that only another container of the Pod has is not a column of it', () => {
+    drawContainer({}, {}, [{ securityContext: { windowsOptions: { hostProcess: false } } }]);
+    expect(heads()).not.toContain('Host process');
+    cleanup();
+    drawContainer({ securityContext: { windowsOptions: { hostProcess: false } } });
+    expect(heads()).toContain('Host process');
+  });
+
+  it('has nothing to press: the name of the container is not a button, and the matrix chooses nothing', () => {
+    drawContainer({});
+    expect(within(table()).queryAllByRole('button')).toEqual([]);
+    expect(within(table()).queryAllByRole('link')).toEqual([]);
+  });
+
+  it('says the capabilities it adds and drops, whether its root file system can be written, and who it runs as, with no verdict', () => {
+    drawContainer({ securityContext: { capabilities: { add: ['NET_BIND_SERVICE'], drop: ['ALL'] }, readOnlyRootFilesystem: true, runAsUser: 1001 } }, { securityContext: { fsGroup: 2000 } });
+    for (const word of ['NET_BIND_SERVICE', 'ALL', 'Read only', 'UID 1001', 'fsGroup 2000']) {
+      expect(screen.getByText(word)).toBeInTheDocument();
+      expect(screen.getByText(word).closest('li')).not.toHaveAttribute('data-state');
+    }
+
+    expect(screen.getByRole('list', { name: 'Capabilities' })).toBeInTheDocument();
+  });
+
+  it('says a root file system that can be written, and has no row of capabilities or of identity where it has none', () => {
+    drawContainer({});
+    expect(screen.getByText('Writable')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Capabilities' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Identity' })).not.toBeInTheDocument();
+  });
+
+  it('has its facts under the matrix of its controls', () => {
+    drawContainer({ securityContext: { readOnlyRootFilesystem: true } });
+    const root = screen.getByRole('list', { name: 'Root FS' });
+    expect(table().compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });
 
 describe('what a tile says in words', () => {
-  it('is, to a screen reader, whether the check was passed and the value it was judged on, and that the Pod set it: a glyph and a tip are not read', () => {
-    draw({ securityContext: { privileged: true, allowPrivilegeEscalation: false } }, { securityContext: { runAsNonRoot: true } });
+  it('is, to a screen reader, whether the check was passed and the value it was judged on: a glyph and a tip are not read', () => {
+    drawPod([{}], { hostNetwork: true, securityContext: { runAsNonRoot: true } });
     const baseline = within(screen.getByRole('list', { name: 'Baseline' }));
     const strict = within(screen.getByRole('list', { name: 'Restricted' }));
-    expect(baseline.getByText('Privileged').closest('li')).toHaveTextContent('Privileged, failed, On');
-    expect(baseline.getByText('Host port').closest('li')).toHaveTextContent('Host port, passed, None');
-    expect(strict.getByText('Escalation').closest('li')).toHaveTextContent('Escalation, passed, false');
-    expect(strict.getByText('Non-root').closest('li')).toHaveTextContent('Non-root, passed, true, Set on the Pod');
+    expect(baseline.getByText('Host namespaces').closest('li')).toHaveTextContent('Host namespaces, failed, hostNetwork');
+    expect(baseline.getByText('Host path').closest('li')).toHaveTextContent('Host path, passed, None');
+    expect(strict.getByText('Non-root').closest('li')).toHaveTextContent('Non-root, passed, true');
   });
 
   it('is said by a text that is not drawn, so that the tile is a word and a glyph to the eye and the tip keeps the value', () => {
-    draw({ securityContext: { privileged: true } });
-    const tile = screen.getByText('Privileged', { selector: 'li > span' }).closest('li') as HTMLElement;
-    expect(tile).toHaveAttribute('data-ov-tip', 'On');
-    const spoken = tile.querySelector('[data-spoken]');
-    expect(spoken).toHaveTextContent(', failed, On');
+    drawPod([{}], { hostNetwork: true });
+    const tile = screen.getByText('Host namespaces', { selector: 'li > span' }).closest('li') as HTMLElement;
+    expect(tile).toHaveAttribute('data-ov-tip', 'hostNetwork');
+    expect(tile.querySelector('[data-spoken]')).toHaveTextContent(', failed, hostNetwork');
+  });
+
+  it('has the values the Pod sets in the tiles of its own, with no arrow and no word of being the Pod\'s: an arrow says that a container takes a value from the Pod', () => {
+    drawPod([{}], { securityContext: { runAsNonRoot: true, runAsUser: 1000 } });
+    const tile = screen.getByText('Non-root', { selector: 'li > span' }).closest('li') as HTMLElement;
+    expect(tile.querySelector('[data-ov-glyph="arrow-up"]')).toBeNull();
+    expect(tile).toHaveAttribute('data-ov-tip', 'true');
+    expect(tile).toHaveTextContent('Non-root, passed, true');
+    expect(tile).not.toHaveTextContent('Set on the Pod');
   });
 });
 
@@ -209,16 +295,5 @@ describe('the containers of a Pod, as a matrix of the controls', () => {
     drawPod([{}, {}]);
     expect(within(table()).queryAllByRole('button')).toEqual([]);
     expect(within(table()).queryAllByRole('link')).toEqual([]);
-  });
-});
-
-describe('the values the Pod sets, in the tiles of its own', () => {
-  it('have no arrow and no word of being the Pod\'s: they are the Pod\'s, and an arrow says that a container takes a value from the Pod', () => {
-    drawPod([{}], { securityContext: { runAsNonRoot: true, runAsUser: 1000 } });
-    const tile = screen.getByText('Non-root', { selector: 'li > span' }).closest('li') as HTMLElement;
-    expect(tile.querySelector('[data-ov-glyph="arrow-up"]')).toBeNull();
-    expect(tile).toHaveAttribute('data-ov-tip', 'true');
-    expect(tile).toHaveTextContent('Non-root, passed, true');
-    expect(tile).not.toHaveTextContent('Set on the Pod');
   });
 });

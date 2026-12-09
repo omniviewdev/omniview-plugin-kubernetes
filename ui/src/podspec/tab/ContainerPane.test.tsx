@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { action, actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import { action, actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What a container's panel says of it. The panel is a header (what it is, what state it is in, what it runs, and the buttons that act on it) and the sections that have something to say: its resources as bars, its ports, its lifecycle as
 // timelines, its environment, its mounts, how it is secured, how it runs. A section the spec says nothing for is not there. The environment is its own test (`EnvironmentSection.test.tsx`).
@@ -194,6 +194,43 @@ describe('a reference to a variable that the platform sets, in the command', () 
     expect(command.getByText('$(KUBERNETES_SERVICE_HOST)')).not.toHaveAttribute('data-literal');
     expect(command.queryByRole('button', { name: 'KUBERNETES_SERVICE_HOST' })).not.toBeInTheDocument();
     expect(command.getByText('$(LATER)')).toHaveAttribute('data-literal');
+  });
+});
+
+describe('a field of the Pod, in the environment of a container of a template', () => {
+  it('is what the template says of it, which every Pod the workload makes is given, and a muted dash for what each Pod is given its own of, with the path it is from beside it', () => {
+    renderTab(
+      templateOf(
+        {
+          containers: [
+            {
+              name: 'c',
+              env: [
+                { name: 'NS', valueFrom: { fieldRef: { fieldPath: 'metadata.namespace' } } },
+                { name: 'APP', valueFrom: { fieldRef: { fieldPath: "metadata.labels['app']" } } },
+                { name: 'POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
+                { name: 'URL', value: 'http://$(POD_IP):80/' },
+              ],
+            },
+          ],
+        },
+        { app: 'shop' },
+      ),
+    );
+    const variables = within(screen.getByRole('region', { name: 'Environment variables' }));
+    const rowOf = (name: string): HTMLElement => {
+      const found = variables.getAllByRole('row').find((row) => row.querySelector(`[data-env="${name}"]`) !== null);
+      if (found === undefined) {
+        throw new TypeError(`no row ${name}`);
+      }
+
+      return found;
+    };
+    expect(within(rowOf('NS')).getAllByRole('cell')[1]).toHaveTextContent('cv1');
+    expect(within(rowOf('APP')).getAllByRole('cell')[1]).toHaveTextContent('shop');
+    expect(within(rowOf('POD_IP')).getAllByRole('cell')[1]).not.toHaveTextContent('status.podIP');
+    expect(within(rowOf('POD_IP')).getAllByRole('cell')[2]).toHaveTextContent('status.podIP');
+    expect(rowOf('URL')).toHaveTextContent('http://⟨POD_IP⟩:80/');
   });
 });
 
@@ -398,12 +435,21 @@ describe('the mounts of a container', () => {
     expect([...mounts.querySelectorAll('[data-mount]')].map((mount) => mount.getAttribute('data-mount'))).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
   });
 
-  it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only', () => {
+  it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only, in the kit\'s access chip', () => {
     const { container } = renderTab(podSubject('showcase'));
-    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('[data-ov-part="row"]') ?? null;
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest<HTMLElement>('[data-ov-part="row"]') ?? null;
     expect(within(rowOf('/etc/app') as HTMLElement).getByRole('link', { name: /app-config/ })).toHaveAttribute('href', '#/configmap?namespace=cv1&name=app-config');
-    expect(rowOf('/etc/app')).toHaveTextContent(/Read only/i);
-    expect(rowOf('/www')).toHaveTextContent(/Read and write|Read-write/i);
+    expect(within(rowOf('/etc/app') as HTMLElement).getByRole('img', { name: 'Read-only' })).toBeInTheDocument();
+    expect(within(rowOf('/www') as HTMLElement).getByRole('img', { name: 'Read and write' })).toBeInTheDocument();
+  });
+
+  it('open to the keys of an object that the tab read, with what is in them: the ConfigMap of a volume, which the Overview\'s table of volumes cannot say', () => {
+    const { container } = renderTab(podSubject('showcase'));
+    const row = container.querySelector('[data-mount="/etc/app"]')?.closest('[data-ov-part="row"]');
+    fireEvent.click(row?.querySelector('[data-ov-part="toggle"]') as HTMLElement);
+    const files = within(row?.closest('li')?.querySelector('[data-ov-part="details"]') as HTMLElement).getAllByRole('listitem');
+    expect(files.map((file) => file.getAttribute('data-file'))).toEqual(['DATABASE_URL', 'LOG_LEVEL', 'REGION']);
+    expect(files[2]).toHaveTextContent('eu-west-1');
   });
 
   it('mark a path inside a volume that the platform never updates while the container runs', () => {
@@ -430,14 +476,16 @@ describe('the mounts of a container', () => {
 
 describe('how a container is secured', () => {
   const restricted = { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } };
+  const table = () => matrixOf('Controls of c');
 
-  it('is a tile for each check of the Baseline profile and of the Restricted one, each in the row of its profile, and each says whether it was passed', () => {
-    renderTab(pod({ securityContext: { privileged: true } }));
+  it('is the picture the Pod\'s entry draws: the tiles of the Pod under the profile each belongs to, and a matrix of the controls with the container\'s row alone', () => {
+    renderTab(pod({ securityContext: { privileged: true } }, { phase: 'Running' }, { hostNetwork: true }));
     const baseline = within(within(section('Security')).getByRole('list', { name: 'Baseline' }));
-    expect(baseline.getByText('Privileged').closest('li')).toHaveAttribute('data-state', 'failed');
-    expect(baseline.getByText('Host port').closest('li')).toHaveAttribute('data-state', 'passed');
-    const strict = within(within(section('Security')).getByRole('list', { name: 'Restricted' }));
-    expect(strict.getByText('Escalation').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(baseline.getByText('Host namespaces').closest('li')).toHaveAttribute('data-state', 'failed');
+    expect(baseline.getByText('Host path').closest('li')).toHaveAttribute('data-state', 'passed');
+    expect(within(table()).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['c']);
+    expect(within(matrixCell(table(), 'c', 'Privileged')).getByRole('img')).toHaveAccessibleName('Privileged, Baseline, failed, On');
+    expect(within(matrixCell(table(), 'c', 'Escalation')).getByRole('img')).toHaveAccessibleName('Escalation, Restricted, failed, Unset');
   });
 
   it('says the level of the container: the worst of what it fails', () => {
@@ -452,13 +500,10 @@ describe('how a container is secured', () => {
     expect(level()).toBe('Baseline, 2 of 3');
   });
 
-  it('puts the value a check was judged on in its tip, and marks a value the Pod sets for all its containers', () => {
-    const { container } = renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
-    const tile = within(section('Security')).getByText('Non-root').closest('li');
-    expect(tile).toHaveAttribute('data-state', 'passed');
-    expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('Pod'));
-    expect(tile?.querySelector('[data-ov-glyph="arrow-up"]')).not.toBeNull();
-    expect(container.querySelector('[data-check="escalation"] [data-ov-glyph="arrow-up"]')).toBeNull();
+  it('says the value a check was judged on in the words of its mark, and that a value is the one the Pod sets for all its containers', () => {
+    renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
+    expect(within(matrixCell(table(), 'c', 'Non-root')).getByRole('img')).toHaveAccessibleName('Non-root, Restricted, passed, true, Set on the Pod');
+    expect(within(matrixCell(table(), 'c', 'Escalation')).getByRole('img')).toHaveAccessibleName('Escalation, Restricted, passed, false');
   });
 
   it('says the capabilities it adds and drops, whether its root file system can be written, and who it runs as', () => {

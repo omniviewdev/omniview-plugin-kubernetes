@@ -51,8 +51,6 @@ const (
 	kindsPack   = "kubernetes-kinds.json"
 	releaseType = "helm:releases"
 	anyType     = "*"
-	// podType is the only type whose observations carry container parts.
-	podType = "k8s:/pods"
 )
 
 var (
@@ -62,6 +60,8 @@ var (
 	// The facts the host derives for every observation.
 	hostDerived = []string{"name", "type", "labels", "namespace"}
 	partKinds   = []string{facts.CategoryContainer, facts.CategoryInitContainer, facts.CategoryEphemeralContainer}
+	// The facts a part carries: what a rule of a part may test.
+	partFacts = []string{facts.Image}
 	// kindIdentity is how a UI kind definition names its group and resource.
 	kindIdentity = regexp.MustCompile(`const identity = \{\s*group: '([^']*)',\s*version: '[^']*',\s*resource: '([^']*)'`)
 )
@@ -308,8 +308,11 @@ func checkRules(t *testing.T, p pack, assets map[string]string, used map[string]
 		require.True(t, validTypePattern(r.Target.Type), "%s: type target %q", r.ID, r.Target.Type)
 		if r.Part != "" {
 			require.Contains(t, partKinds, r.Part, r.ID)
-			require.Equal(t, podType, r.Target.Type, "%s: container parts belong to Pods", r.ID)
+			require.Equal(t, anyType, r.Target.Type, "%s: the containers of a Pod and of the workloads that make Pods are parts, so a rule of a part is for every type", r.ID)
 			require.Nil(t, r.Propagate, "%s: parts do not propagate", r.ID)
+			for _, s := range r.When {
+				require.Contains(t, partFacts, s.Field, "%s: a part carries %v and not %s: the rule would never match", r.ID, partFacts, s.Field)
+			}
 		}
 		require.LessOrEqual(t, len(r.When), maxSelectors, r.ID)
 		declared := factsOf(t, r.Target.Type)

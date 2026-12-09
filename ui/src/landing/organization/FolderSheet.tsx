@@ -25,7 +25,7 @@ type Listed = { readonly id: string; readonly title: string; readonly meta?: str
 /** A group of the preview: its name with the count of everything in it, and the first of its rows. */
 function Group({ title, label, rows }: { readonly title: string; readonly label: string; readonly rows: readonly Listed[] }) {
   return (
-    <Disclosure title={title} meta={String(rows.length)} level={4} defaultOpen>
+    <Disclosure title={title} count={rows.length} level={4} defaultOpen>
       <Stack gap={8}>
         <ListRows label={label} rows={rows.slice(0, SHOWN)} />
         {rows.length > SHOWN ? <Text as="p" tone="muted">{`+${String(rows.length - SHOWN)}`}</Text> : null}
@@ -139,7 +139,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
             <ValuePicker label="Connections in the folder" searchable options={options} value={[...members].filter((key) => listed.has(key))} onValueChange={(keys) => { setFailure(undefined); setMembers(new Set([...gone, ...keys])); }} />
           </Field>
           {gone.length === 0 ? null : (
-            <Disclosure title="Unavailable connections" meta={String(gone.length)} defaultOpen>
+            <Disclosure title="Unavailable connections" count={gone.length} defaultOpen>
               <ListRows
                 label="Unavailable connections"
                 rows={gone.map((key) => ({
@@ -151,7 +151,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
               />
             </Disclosure>
           )}
-          <Disclosure title="Automatic rules" meta={rules.length === 0 ? 'None' : String(rules.length)} defaultOpen>
+          <Disclosure title="Automatic rules" count={rules.length} defaultOpen>
             <Stack gap={8}>
               {folder.rules === undefined ? <Notice tone="warning">{REFUSED.locked}</Notice> : null}
               {rules.map((item, at) => {

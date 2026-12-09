@@ -1,5 +1,5 @@
 import type { MenuItem, PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
-import { extensionRootOf, resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PanelHostV1 } from '../../contract/v1';
@@ -7,8 +7,8 @@ import type { LocatedObject } from '../../extensions/object';
 import { podDefinition } from '../../kinds/pods/definition';
 import { CONTAINER_KIND_TITLES } from '../../podspec/containers';
 import type { PaneAction } from '../../podspec/tab/actions';
+import { containerVisualKey } from '../../podspec/visual';
 import { podDetail } from '../data/object';
-import { PART_CATEGORY } from '../overview/model';
 
 import { shellContainers, type RunningContainer } from './containers';
 
@@ -104,7 +104,7 @@ export function usePodShell(
                   id: `shell:${container}`,
                   label: container,
                   icon: 'box',
-                  ...(addressKey === undefined ? {} : { visual: { visual: resourceVisualKey(addressKey, [PART_CATEGORY.regular, container]) } }),
+                  ...(addressKey === undefined ? {} : { visual: { visual: containerVisualKey(addressKey, 'regular', container) } }),
                   ...(state === undefined ? {} : { metadata: state }),
                   ...(reason === undefined ? {} : { disabled: reason }),
                   onSelect: () => {

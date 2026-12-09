@@ -2,6 +2,7 @@ import type { StateRole } from '../kinds/status';
 
 import type { ContainerSpec, PodSpecDetail } from './object';
 import { resourcesText } from './quantity';
+import { containerVisualKey } from './visual';
 
 // The containers of a template, as plain data: what each runs, what it exposes and what it asks for. A Pod's page adds what the platform says of each one now (its state, readiness and restarts: `pod/overview/model.ts`); a workload's template runs
 // nothing, so its rows have none of them and its table has no columns for them (`sections.tsx`).
@@ -33,7 +34,7 @@ export type ContainerState = {
 export type ContainerRow = {
   readonly key: string;
   readonly kind: ContainerKind;
-  /** The key of the container's visual in the window's store: the Pod's with the container's part. Absent until the page has read the Pod, and for a template. */
+  /** The key of the container's visual in the window's store: its object's, the Pod's or the workload's, with the container's part. Absent until the page has read the object. */
   readonly visual?: string | undefined;
   readonly name: string;
   readonly image: string | undefined;
@@ -58,12 +59,14 @@ export function imageTail(image: string | undefined): number {
 const portText = (port: ContainerSpec['ports'][number]): string[] =>
   port.containerPort === undefined ? [] : [`${port.name === undefined || port.name === '' ? '' : `${port.name} `}${port.containerPort}/${port.protocol ?? 'TCP'}`];
 
-/** The row a container's spec makes: what it runs, what it exposes and what it asks for, and nothing of how it is doing. */
-export function containerRowOf(spec: ContainerSpec, kind: ContainerKind): ContainerRow {
+/** The row a container's spec makes: what it runs, what it exposes and what it asks for, and nothing of how it is doing. `addressKey` is that of the object that holds the container, once the page has read it. */
+export function containerRowOf(spec: ContainerSpec, kind: ContainerKind, addressKey?: string): ContainerRow {
   const ports = spec.ports.flatMap(portText).join(', ');
+  const visual = containerVisualKey(addressKey, kind, spec.name);
   return {
     key: `${kind}:${spec.name}`,
     kind,
+    ...(visual === undefined ? {} : { visual }),
     name: spec.name,
     image: spec.image === undefined || spec.image === '' ? undefined : spec.image,
     imageTail: imageTail(spec.image),
@@ -76,6 +79,6 @@ export function containerRowOf(spec: ContainerSpec, kind: ContainerKind): Contai
 }
 
 /** The rows of a template's containers of one kind, in the spec's order. */
-export function containerRowsOf(specs: readonly ContainerSpec[] | undefined, kind: ContainerKind): readonly ContainerRow[] {
-  return (specs ?? []).map((spec) => containerRowOf(spec, kind));
+export function containerRowsOf(specs: readonly ContainerSpec[] | undefined, kind: ContainerKind, addressKey?: string): readonly ContainerRow[] {
+  return (specs ?? []).map((spec) => containerRowOf(spec, kind, addressKey));
 }

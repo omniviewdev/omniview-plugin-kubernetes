@@ -2103,7 +2103,7 @@ describe('the cards of the home page', () => {
   };
   const headings = () => screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
   const card = (title: string) => screen.getByRole('heading', { level: 2, name: title }).closest<HTMLElement>('[data-ov-part="section-card"]') as HTMLElement;
-  const count = (title: string) => card(title).querySelector('[data-ov-part="meta"]')?.textContent;
+  const count = (title: string) => card(title).querySelector('[data-ov-part="count-box"]')?.textContent;
   const listed = (title: string) => within(within(card(title)).getByRole('region', { name: title })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('button')[0]?.textContent);
 
   it('draws the mock\'s cards in its order, each with how many connections it holds and the first of them: all of them (pinned first, then the recent, then by name; eight), a folder each (five; by hand and by its rules, not what is kept for a connection that is not listed) and the saved views (five); a folder with none says why', async () => {

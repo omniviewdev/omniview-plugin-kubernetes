@@ -88,7 +88,7 @@ export const jobOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt,
-    template: podSpecModel(spec.template, metadata.namespace),
+    template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
     summary: summaryOf(row, detail),
     details: facts(
       textFact('completions', 'Completions', row.completions === undefined ? undefined : completionsText(row.completions)),
