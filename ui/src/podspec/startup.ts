@@ -100,7 +100,9 @@ export function startupOf(pod: PodDetail, now: number): StartupModel | undefined
   const { created, moment, scheduled, initialized, ready, over } = facts;
   const runs = KINDS.map((kind) => containersOf(pod, kind).map(({ spec, status }) => ({ kind, name: spec.name, status, run: runOf(status, moment) })));
   const known = [created, ...runs.flat().flatMap(({ run }) => (run === undefined ? [] : [run.start, ...(run.end === undefined ? [] : [run.end])])), ...(pod.status.conditions ?? []).flatMap((condition) => moment(condition.lastTransitionTime) ?? [])];
-  const end = Math.max(created + 1_000, ready ?? (over ? Math.max(...known) : now));
+  // The moment is the browser's and the times are the kubelet's: where the first is behind the second, the axis reaches the last thing the Pod did, so that nothing is drawn past its end.
+  const latest = Math.max(...known);
+  const end = Math.max(created + 1_000, ready ?? (over ? latest : Math.max(now, latest)));
   const seconds = (at: number): number => Math.max(0, (at - created) / 1_000);
   const { unit, size } = unitOf(seconds(end));
   const place = (at: number): number => seconds(at) / size;
