@@ -1,4 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
+import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
@@ -126,6 +127,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
     page: 'cronjob',
     identity: ['namespace', 'name'],
     overview: cronJobOverview,
+    podTemplate: templateReader('jobTemplate'),
     commands: cronJobCommands,
   },
 };

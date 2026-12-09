@@ -40,14 +40,13 @@ describe('the list of a Pod', () => {
   });
 
   it('draws work that waits to start with the clock, and work under way with the loader: a Pending Pod and a Pending container are queued, a container being created is not', () => {
-    const pending = toPodDetail({
-      spec: { containers: [{ name: 'waits' }, { name: 'starts' }] },
-      status: { phase: 'Pending', containerStatuses: [{ name: 'starts', state: { waiting: { reason: 'ContainerCreating' } } }] },
-    });
-    const subject: PodSpecSubject = { mode: 'pod', pod: pending, addressKey: undefined };
-    expect(itemOf(subject, 'pod')?.status).toEqual({ role: 'progress', label: 'Pending', queued: true });
-    expect(itemOf(subject, 'regular:waits')?.status).toEqual({ role: 'progress', label: 'Pending', queued: true });
-    expect(itemOf(subject, 'regular:starts')?.status).toEqual({ role: 'progress', label: 'ContainerCreating', queued: false });
+    const podOf = (body: unknown): PodSpecSubject => ({ mode: 'pod', pod: toPodDetail(body), addressKey: undefined });
+    const waiting = podOf({ spec: { containers: [{ name: 'waits' }] }, status: { phase: 'Pending' } });
+    expect(itemOf(waiting, 'pod')?.status).toEqual({ role: 'progress', label: 'Pending', queued: true });
+    expect(itemOf(waiting, 'regular:waits')?.status).toEqual({ role: 'progress', label: 'Pending', queued: true });
+    const creating = podOf({ spec: { containers: [{ name: 'starts' }] }, status: { phase: 'Pending', containerStatuses: [{ name: 'starts', state: { waiting: { reason: 'ContainerCreating' } } }] } });
+    expect(itemOf(creating, 'pod')?.status).toEqual({ role: 'progress', label: 'ContainerCreating', queued: false });
+    expect(itemOf(creating, 'regular:starts')?.status).toEqual({ role: 'progress', label: 'ContainerCreating', queued: false });
   });
 
   it('marks a sidecar, which is an init container that keeps running, and says which container a debug container works in', () => {

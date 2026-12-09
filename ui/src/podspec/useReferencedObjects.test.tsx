@@ -34,6 +34,9 @@ const SECRETS = 'k8s:/secrets';
 const configMap = (name: string, data: Record<string, string>, namespace = 'checkout') => hostRecord({ metadata: { name, namespace }, data }, `row:cm:${namespace}/${name}`, CONFIG_MAPS);
 const secret = (name: string, data: Record<string, unknown>, namespace = 'checkout') => hostRecord({ metadata: { name, namespace }, data }, `row:secret:${namespace}/${name}`, SECRETS);
 
+// An error as the Wails transport and the host deliver it: the host's complete error envelope (what `parseAppError` reads).
+const FORBIDDEN = { type: 'omniview:resource/forbidden', title: 'x', status: 403, detail: 'no access' };
+
 type Answers = {
   readonly phase?: string;
   readonly types?: readonly string[];
@@ -180,7 +183,7 @@ describe('what the objects come to', () => {
   });
 
   it('is denied for the kind that the cluster refuses and read for the other: a person who may read ConfigMaps and not Secrets has the one and not the other', () => {
-    answer({ records: { [CONFIG_MAPS]: [configMap('app-config', { LOG: 'debug' })] }, errors: { [SECRETS]: { status: 403, code: 'FORBIDDEN' } } });
+    answer({ records: { [CONFIG_MAPS]: [configMap('app-config', { LOG: 'debug' })] }, errors: { [SECRETS]: FORBIDDEN } });
     const { configMaps, secrets } = render().result.current;
     expect(configMaps.state).toBe('ready');
     expect(secrets).toEqual({ state: 'denied' });

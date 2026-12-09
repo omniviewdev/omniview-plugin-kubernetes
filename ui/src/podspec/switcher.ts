@@ -2,7 +2,7 @@ import type { NavListGroup, NavListItem } from '@omniviewdev/kit';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 
 import { podStatusWord } from '../kinds/pods/status';
-import { stateRole } from '../kinds/status';
+import { stateRole, type StateRole } from '../kinds/status';
 import type { ContainerStatusDetail } from '../pod/data/object';
 import { containersOf, containerStateOf, PART_CATEGORY } from '../pod/overview/model';
 
@@ -53,6 +53,11 @@ function visualOf(subject: PodSpecSubject, parts?: readonly [string, string]): N
   return subject.mode === 'pod' && subject.addressKey !== undefined ? { visual: resourceVisualKey(subject.addressKey, parts), fallback: 'box' } : { fallback: 'box' };
 }
 
+/** A state as an entry draws it: the glyph of its role and the platform's word. Work that waits to start (a Pending Pod or container) is drawn with the clock, work under way with the loader (design 13 SR1). */
+function statusOf(role: StateRole, word: string): NonNullable<NavListItem['status']> {
+  return role === 'progress' ? { role, label: word, queued: word === 'Pending' } : { role, label: word };
+}
+
 /** The list of a Pod or of a template, and the entry the tab opens on. */
 export function switcherOf(subject: PodSpecSubject): Switcher {
   const podWord = subject.mode === 'pod' ? podStatusWord(subject.pod) : undefined;
@@ -61,7 +66,7 @@ export function switcherOf(subject: PodSpecSubject): Switcher {
     id: POD_ENTRY,
     label: subject.mode === 'pod' ? 'Pod' : 'Template',
     visual: visualOf(subject),
-    ...(podWord === undefined || podRole === undefined ? {} : { status: { role: podRole, label: podWord } }),
+    ...(podWord === undefined || podRole === undefined ? {} : { status: statusOf(podRole, podWord) }),
   };
   const listed = KINDS.map((kind) => [kind, listedOf(subject, kind)] as const);
   const entries: SwitcherEntry[] = [{ id: POD_ENTRY, kind: 'pod', name: lead.label }, ...listed.flatMap(([kind, containers]) => containers.map(({ spec }): SwitcherEntry => ({ id: entryIdOf(kind, spec.name), kind, name: spec.name })))];
@@ -80,7 +85,7 @@ export function switcherOf(subject: PodSpecSubject): Switcher {
               label: spec.name,
               ...(kind === 'ephemeral' && spec.targetContainerName !== undefined ? { detail: `\u2192 ${spec.targetContainerName}` } : {}),
               visual: visualOf(subject, [PART_CATEGORY[kind], spec.name]),
-              ...(state === undefined ? {} : { status: { role: state.role, label: state.word } }),
+              ...(state === undefined ? {} : { status: statusOf(state.role, state.word) }),
               ...(kind === 'init' && spec.restartPolicy === 'Always' ? { marks: [{ icon: 'repeat' as const, label: 'Sidecar' }] } : {}),
             })),
           },

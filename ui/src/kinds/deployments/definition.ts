@@ -5,6 +5,7 @@ import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
@@ -110,6 +111,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     page: 'deployment',
     identity: ['namespace', 'name'],
     overview: deploymentOverview,
+    podTemplate: templateReader(),
     commands: deploymentCommands,
     // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`).
     useActions: (input) => workloadLogs(deploymentDefinition, deploymentPodCounts, input),

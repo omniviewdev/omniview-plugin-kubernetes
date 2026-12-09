@@ -27,3 +27,9 @@ export const specOf = (subject: PodSpecSubject): PodSpecDetail => (subject.mode 
 
 /** The namespace the objects the Pod's spec names are in: its own. */
 export const namespaceOf = (subject: PodSpecSubject): string | undefined => (subject.mode === 'pod' ? subject.pod.metadata.namespace : subject.namespace);
+
+/** How many containers a spec lists, of every kind: the number on the Containers tab. A spec that holds none of the three lists says no number, which a zero would say wrongly. */
+export function containerCountOf(spec: PodSpecDetail): number | undefined {
+  const lists = [spec.initContainers, spec.containers, spec.ephemeralContainers];
+  return lists.every((list) => list === undefined) ? undefined : lists.reduce((sum, list) => sum + (list?.length ?? 0), 0);
+}
