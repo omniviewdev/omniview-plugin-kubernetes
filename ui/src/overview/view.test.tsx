@@ -308,6 +308,7 @@ describe('Cluster', () => {
     const { container } = render(<div>{rows[2]?.value}</div>);
 
     expect(container.querySelector('[data-ov-role="progress"]')).toHaveTextContent('Loading');
+    expect(container.querySelector('[data-ov-part="pending"] [data-ov-role="progress"]')).not.toBeNull();
   });
 
   it('says a stale value is stale, and when it was read, kept current: `https://10.0.0.1:6443 · last read 4 min ago`', () => {

@@ -61,11 +61,35 @@ function reserveFence(): boolean {
   return true;
 }
 
+// A digest is a pure function of its descriptor, so a settled one is kept for every mount of the window: a page that opens again meets its identities in its first render and starts no job.
+// Only a digest that succeeded is kept. The least recently used goes first.
+const MAX_DIGESTS = 512;
+const digests = new Map<string, string>();
+
+function cachedDigest(descriptor: string): string | undefined {
+  const digest = digests.get(descriptor);
+  if (digest !== undefined) {
+    digests.delete(descriptor);
+    digests.set(descriptor, digest);
+  }
+  return digest;
+}
+
+function rememberDigest(descriptor: string, digest: string): void {
+  digests.delete(descriptor);
+  digests.set(descriptor, digest);
+  if (digests.size > MAX_DIGESTS) digests.delete(digests.keys().next().value!);
+}
+
 async function digestIdentity(descriptor: string): Promise<string | null> {
+  const known = cachedDigest(descriptor);
+  if (known !== undefined) return known;
   try {
     const bytes = new TextEncoder().encode(descriptor);
     const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
-    return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    rememberDigest(descriptor, hex);
+    return hex;
   } catch {
     return null;
   }
@@ -85,12 +109,13 @@ function useIdentityDigest(descriptor: string | undefined) {
       if (job.current === current) setResult({ descriptor, digest });
     });
   }, []);
+  const known = descriptor === undefined ? undefined : cachedDigest(descriptor);
   useLayoutEffect(() => {
-    if (descriptor === undefined) return;
+    if (descriptor === undefined || known !== undefined) return;
     start(descriptor);
     return () => { job.current = undefined; };
-  }, [descriptor, start]);
-  const digest = result?.descriptor === descriptor ? result?.digest : undefined;
+  }, [descriptor, known, start]);
+  const digest = known ?? (result?.descriptor === descriptor ? result?.digest : undefined);
   const retry = useCallback(() => {
     if (descriptor === undefined || digest !== null) return;
     setResult(undefined);
@@ -209,10 +234,10 @@ export function useKindFilterEvidence({
   }, [route, connection]);
   const unboundRefusal = revoked && connection !== 'lost' && (context === undefined || target === undefined);
   useLayoutEffect(() => {
-    // An unbound refusal knows the kind and requested scope, not the whole connection.
+    // An unbound refusal knows the kind and requested scope, not the whole connection. A cached digest has no job: the proof then takes it from the cache.
     const job = scopeJob.current;
-    if (unboundRefusal && route !== undefined && job?.descriptor === attempt) {
-      fenceWhenHashed(attempt, job.promise, (hash) => retireAttempt(attemptKey(route, kindType, hash)));
+    if (unboundRefusal && route !== undefined) {
+      fenceWhenHashed(attempt, job?.descriptor === attempt ? job.promise : undefined, (hash) => retireAttempt(attemptKey(route, kindType, hash)));
     }
   }, [unboundRefusal, route, kindType, attempt, scopeJob]);
   useLayoutEffect(() => {

@@ -15,7 +15,7 @@ import type { PodRow } from './pods/row';
 import { kindFilterListSource } from './source';
 import { hostRecord } from './testing';
 import { useKindPage } from './useKindPage';
-import { useKindRows, type KindView } from './useKindRows';
+import { useKindRows, useKindSource, type KindView } from './useKindRows';
 
 // `useKindRows` is the seam: it must drive the same fenced read chain the old screens use (catalog -> resolved target -> collection source
 // view), unchanged, and add the first explicit page beside the collection (docs/ui-next/status/1a.2.md, "E10: the mechanism").
@@ -82,6 +82,8 @@ type Answer = {
   /** Null models cached rows before this observer has attached to the source. */
   readonly source?: Record<string, unknown> | null;
   readonly fetching?: boolean;
+  /** The rows are the retained view's, shown while the query reads again. */
+  readonly placeholder?: boolean;
   readonly live?: boolean;
   readonly syncing?: boolean;
   readonly synced?: boolean;
@@ -103,7 +105,7 @@ function answer({
   phase = 'connected', message, types = [podType], catalogError = null,
   target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, catalogRevision = 'epoch-a/catalog',
   collection, viewGeneration, readableSnapshot = true, enumeration, collectionError = null, count,
-  source, fetching = false, live = false, syncing = false, synced = live, current = true, deleteScope = [],
+  source, fetching = false, placeholder = false, live = false, syncing = false, synced = live, current = true, deleteScope = [],
   page, nextCursor, pageError = null, pageCount = { kind: 'unknown' },
 }: Answer = {}) {
   readiness.mockReturnValue({ phase, message, connect, retry } as never);
@@ -136,6 +138,7 @@ function answer({
         } : undefined,
         error: collectionError,
         isFetching: fetching,
+        isPlaceholderData: placeholder,
         isSuccess: collection !== undefined && collectionError === null,
         refetch: refetchCollection,
       },
@@ -238,6 +241,69 @@ describe('the read chain: the old table\'s arguments, unchanged', () => {
 
     const pageCalls = resources.mock.calls.filter(([options]) => options.collection !== true);
     expect(pageCalls.at(-1)?.[0]).toMatchObject({ collection: false, request: undefined });
+  });
+});
+
+describe('useKindSource: the read chain on its own', () => {
+  const source = () => renderHook(() => useKindSource(podDefinition, { connectionID: 'kind-a' }));
+
+  it('asks the runtime the same questions as the list does, so that both name the same keys', () => {
+    answer({ types: [{ type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] }] });
+    render();
+    const listCalls = [readiness.mock.calls, resourceTypes.mock.calls, resolvedTarget.mock.calls, resources.mock.calls];
+    vi.clearAllMocks();
+
+    source();
+
+    expect([readiness.mock.calls, resourceTypes.mock.calls, resolvedTarget.mock.calls, resources.mock.calls]).toEqual(listCalls);
+  });
+
+  it('says what it read, and never connects, retries or refetches by itself', () => {
+    answer({ collection: [pod('a')], viewGeneration: 'G0', live: true });
+
+    const { result } = source();
+
+    expect(result.current).toMatchObject({ readiness: { phase: 'connected' }, served: { type: 'k8s:/pods' }, live: true, namespaced: true });
+    expect(result.current.admission?.targetId).toBe('target-1');
+    expect(result.current.collection.resources.data?.records).toHaveLength(1);
+    expect(connect).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    expect(refetchCollection).not.toHaveBeenCalled();
+    expect(refetchTarget).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing of the runtime without a connection', () => {
+    answer();
+
+    renderHook(() => useKindSource(podDefinition, { connectionID: undefined }));
+
+    expect(readiness).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+    expect(resourceTypes).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
+  });
+});
+
+describe('a remount that finds its rows retained', () => {
+  const evidence = (pluginID: string) => {
+    const frames: string[] = [];
+    const hook = renderHook(() => {
+      const view = useKindRows(podDefinition, { pluginID, connectionID: 'kind-a', filterList: true });
+      frames.push(`${view.filtering.received}:${String(view.rows.length)}`);
+      return view;
+    });
+    return { frames, ...hook };
+  };
+
+  it('draws the snapshot and its rows in its first render once the identities were digested by an earlier mount', async () => {
+    answer({ collection: [pod('a'), pod('b')], viewGeneration: 'G0', enumeration: 'exhausted' });
+    const first = evidence('first-frame');
+    expect(first.frames[0]).toBe('none:0');
+    await waitFor(() => expect(first.result.current.filtering.received).toBe('snapshot'));
+    first.unmount();
+
+    const again = evidence('first-frame');
+
+    expect(again.frames[0]).toBe('snapshot:2');
+    expect(again.result.current).toMatchObject({ complete: true, refreshing: false });
   });
 });
 
@@ -1118,6 +1184,18 @@ describe('the states', () => {
     const { result } = render();
 
     expect(result.current).toMatchObject({ live: true, refreshing: true });
+  });
+
+  it('is not refreshing while retained rows are revalidated: the rows were not asked for again by a person, and nothing is behind them to wait for', () => {
+    answer({ collection: [pod('a')], live: true, fetching: true, placeholder: true });
+
+    expect(render().result.current.refreshing).toBe(false);
+  });
+
+  it('is still refreshing when the source resynchronises behind retained rows', () => {
+    answer({ collection: [pod('a')], live: true, fetching: true, placeholder: true, syncing: true });
+
+    expect(render().result.current.refreshing).toBe(true);
   });
 
   it('is not refreshing while the first set is still loading', () => {

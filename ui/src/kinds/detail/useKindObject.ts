@@ -61,10 +61,10 @@ function isTheObject({ record }: HostRecord, inNamespace: boolean, namespace: st
 }
 
 /**
- * One object of a connection, read through the runtime's fenced hooks only: the catalog, the resolved target of that one object, then the collection of its source view, live when the type
- * advertises it. The collection is the object's own complete snapshot, so an object that is not in it is not there (`empty`), and one that leaves it later is gone.
+ * The read chain of the page of one object and nothing else: readiness, the catalog, the resolved target of that one object, then the collection of its source view. It never connects and judges nothing, so what the page
+ * reads and what is read ahead of it name the same keys by construction. `useKindObject` is the page that judges what this reads.
  */
-export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
+export function useKindObjectSource(kind: { readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions) {
   const inNamespace = kind.detail.identity.length === 2;
   const reading = connectionID !== undefined && name !== '' && (!inNamespace || (namespace !== undefined && namespace !== ''));
   const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
@@ -82,17 +82,27 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     scope,
     enabled: served !== undefined && reading,
   });
+  const admission = target.data;
   const request =
-    !reading || !served || target.data === undefined
+    !reading || !served || admission === undefined
       ? undefined
       : {
-          targetId: target.data.targetId,
-          request: { target: target.data.target, pageSize: FIRST_SET },
+          targetId: admission.targetId,
+          request: { target: admission.target, pageSize: FIRST_SET },
         };
   const live =
     served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
 
   const collection = useResources({ pluginID, request, collection: true, live });
+  return { inNamespace, reading, readiness, resourceTypes, served, live, target, admission, collection };
+}
+
+/**
+ * One object of a connection, read through the runtime's fenced hooks only: the catalog, the resolved target of that one object, then the collection of its source view, live when the type
+ * advertises it. The collection is the object's own complete snapshot, so an object that is not in it is not there (`empty`), and one that leaves it later is gone.
+ */
+export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
+  const { inNamespace, reading, readiness, resourceTypes, served, target, collection } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
   const everything = collection.resources.data;
   const connected = readiness.phase === 'connected';
   const records = connected ? everything?.records : undefined;
@@ -137,7 +147,8 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     [connected, catalogFailed, targetFailed, retryConnection, refetchCatalog, refetchTarget, refetchCollection],
   );
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
-  const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
+  // A record kept from a view the page left is read again once more (`placeholderData`): that is not a refresh. A source that resynchronises behind it is.
+  const refreshing = complete && ((collection.resources.isFetching && !collection.resources.isPlaceholderData) || collection.isSyncing);
   const acquired = target.data;
   const snapshot = collection.acquired?.page;
   // A receipt from another publication cannot authorize the displayed record.

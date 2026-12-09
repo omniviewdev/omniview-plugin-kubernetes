@@ -1,4 +1,4 @@
-import { Button, EmptyState, Notice, PageHeader, Stack, Text, ViewFrame } from '@omniviewdev/kit';
+import { Button, EmptyState, Notice, PageHeader, Pending, Stack, Text, ViewFrame } from '@omniviewdev/kit';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
@@ -97,7 +97,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         ) : null}
         {view.loaded ? null : (
           <Text as="p" tone="muted">
-            {READING_WORDS}
+            <Pending>{READING_WORDS}</Pending>
           </Text>
         )}
         {view.loaded && !view.failed && rows.length === 0 ? <EmptyState icon="server" title={NONE_TITLE} hint="" action={settingsAction(settings)} /> : null}

@@ -30,6 +30,7 @@ import { persistentVolumeClaimDefinition } from './persistentvolumeclaims/defini
 import { persistentVolumeDefinition } from './persistentvolumes/definition';
 import { podDisruptionBudgetDefinition } from './poddisruptionbudgets/definition';
 import { podDefinition } from './pods/definition';
+import { usePrefetchKind, usePrefetchObject } from './prefetch';
 import { replicaSetDefinition } from './replicasets/definition';
 import { resourceQuotaDefinition } from './resourcequotas/definition';
 import { roleBindingDefinition } from './rolebindings/definition';
@@ -129,7 +130,7 @@ export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget |
  */
 export function kindPages(): Readonly<Record<string, PageV1>> {
   return Object.fromEntries([
-    ...KINDS.map((kind): [string, PageV1] => [kind.page, listPage(kind, detailTarget)]),
-    ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, detailPage(kind, detailTarget, WORKLOADS.includes(kind))]),
+    ...KINDS.map((kind): [string, PageV1] => [kind.page, { ...listPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchKind(kind, context); } }]),
+    ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, { ...detailPage(kind, detailTarget, WORKLOADS.includes(kind)), usePrefetch: (context) => { usePrefetchObject(kind, context); } }]),
   ]);
 }

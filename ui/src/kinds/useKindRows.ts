@@ -1,5 +1,5 @@
 import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView } from '@omniviewdev/runtime/ui/v1';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { ListFilterSource } from '../contract/page';
 import type { ResourceDeleteTargetV1 } from '../contract/v1';
@@ -10,6 +10,7 @@ import { resourceDeleteTarget } from './delete';
 import { sortRows } from './sort';
 import { kindReadFailure, readKindState, type KindFailure, type KindState } from './state';
 import { useKindFilterEvidence, type FilterEvidence } from './useKindFilterEvidence';
+import { allowWide, refuseWide, wideAttemptOf } from './wideRefusals';
 
 export const PLUGIN_ID = 'kubernetes';
 
@@ -136,6 +137,53 @@ export async function settled(operation: () => Promise<unknown>): Promise<void> 
   }
 }
 
+export type KindSourceOptions = {
+  /** The id the plugin is installed under; `PLUGIN_ID` when absent. */
+  readonly pluginID?: string;
+  /** The connection to read. Absent: nothing is read. */
+  readonly connectionID: string | undefined;
+  /** The namespaces to read (`UseKindRowsOptions.scope`); every namespace when absent. */
+  readonly scope?: NamespaceScope;
+  /** The attempt (`attempt` of the result) whose read the owner has narrowed to the namespaces chosen, after a refusal of the wide one. Absent: the wide plan. */
+  readonly narrowedFor?: string | undefined;
+  /** Resolve the target and read no collection and no first set: for a read ahead of a list too big to be worth reading (`prefetch.ts`). A list never sets it. */
+  readonly targetOnly?: boolean;
+};
+
+/**
+ * The read chain of a list and nothing else: the connection's readiness, the catalog, the resolved target of the kind's type, the collection of its source view and the first set beside it. It judges no authority,
+ * keeps no fallback state and never connects, so what a list reads and what is read ahead of it name the same keys by construction. `useKindRows` is the list that judges what this reads.
+ */
+export function useKindSource(kind: { readonly type: string }, { pluginID = PLUGIN_ID, connectionID, scope = ALL_NAMESPACES, narrowedFor, targetOnly = false }: KindSourceOptions) {
+  const reading = connectionID !== undefined;
+  const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
+  const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
+  const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
+  const served = resourceTypes.data?.find((type) => type.type === kind.type);
+  // What the kind's catalog entry says is read off it before the plan below: the compiler keeps a hand-written `useMemo` only when what it depends on is not used again after it.
+  const live = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
+  const namespaced = served === undefined ? undefined : isNamespaced(served);
+  // The scope is held by its key: the host may hand a new object that says the same choice, and a target that is asked for another array reads again.
+  const choice = scopeKey(scope);
+  const plans = useMemo(() => {
+    const chosen = scopeOfKey(choice);
+    return { wide: readPlan(chosen, namespaced === true), narrow: narrowPlan(chosen) };
+  }, [choice, namespaced]);
+  // A choice above the cap is read as every namespace (`readPlan`), which a person who may list in some namespaces and not in the cluster is refused: nine namespaces would be refused what eight are given. The page then reads the namespaces chosen on
+  // their own, one source more, opened only after that refusal. `attempt` says for which attempt, a choice in a connection, it does; a refusal of the namespaces read on their own is final for the attempt, and another choice or connection is another one.
+  const attempt = wideAttemptOf(pluginID, route.connection, kind.type, choice);
+  const widened = plans.wide.keep !== undefined;
+  const narrowed = widened && narrowedFor === attempt;
+  const plan = narrowed ? plans.narrow : plans.wide;
+  const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, scope: plan.constraint, enabled: served !== undefined });
+  const admission = target.data;
+  const request = admission === undefined || targetOnly ? undefined : { targetId: admission.targetId, request: { target: admission.target, pageSize: FIRST_SET } };
+
+  const collection = useResources({ pluginID, request, collection: true, live });
+  const firstSet = useResources({ pluginID, request: collection.resources.data === undefined ? request : undefined, collection: false });
+  return { readiness, resourceTypes, served, live, namespaced, choice, attempt, widened, narrowed, plan, target, admission, collection, firstSet };
+}
+
 /**
  * The objects of a kind in a connection, read through the runtime's fenced hooks only: the catalog, the resolved target of the kind's type, then the collection of
  * its source view (live when the type advertises `sourceUpdates`), exactly as the old table reads them.
@@ -152,34 +200,10 @@ export function useKindRows<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES, filterList = false, allowDelete = false }: UseKindRowsOptions,
 ): KindReadView<TRow> {
-  const reading = connectionID !== undefined;
-  const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
-  const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
-  const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
-  const served = resourceTypes.data?.find((type) => type.type === kind.type);
-  // What the kind's catalog entry says is read off it before the plan below: the compiler keeps a hand-written `useMemo` only when what it depends on is not used again after it.
-  const live = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
-  const namespaced = served === undefined ? undefined : isNamespaced(served);
-  // The scope is held by its key: the host may hand a new object that says the same choice, and a target that is asked for another array reads again.
-  const choice = scopeKey(scope);
-  const plans = useMemo(() => {
-    const chosen = scopeOfKey(choice);
-    return { wide: readPlan(chosen, namespaced === true), narrow: narrowPlan(chosen) };
-  }, [choice, namespaced]);
-  // A choice above the cap is read as every namespace (`readPlan`), which a person who may list in some namespaces and not in the cluster is refused: nine namespaces would be refused what eight are given. The page then reads the namespaces chosen on
-  // their own, one source more, opened only after that refusal. `narrowFor` says for which attempt, a choice in a connection, it does; a refusal of the namespaces read on their own is final for the attempt, and another choice or connection is another one.
-  const attempt = JSON.stringify([pluginID, route.connection, kind.type, choice]);
+  // The attempt whose wide read the cluster refused, which the page then reads on the namespaces chosen alone.
   const [narrowFor, setNarrowFor] = useState<string | undefined>(undefined);
-  const widened = plans.wide.keep !== undefined;
-  const narrowed = widened && narrowFor === attempt;
-  const plan = narrowed ? plans.narrow : plans.wide;
-  const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, scope: plan.constraint, enabled: served !== undefined });
-  const admission = target.data;
-  const request = admission === undefined ? undefined : { targetId: admission.targetId, request: { target: admission.target, pageSize: FIRST_SET } };
-
-  const collection = useResources({ pluginID, request, collection: true, live });
+  const { readiness, resourceTypes, served, namespaced, choice, attempt, widened, narrowed, plan, target, admission, collection, firstSet } = useKindSource(kind, { pluginID, connectionID, scope, narrowedFor: narrowFor });
   const everything = collection.resources.data;
-  const firstSet = useResources({ pluginID, request: everything === undefined ? request : undefined, collection: false });
 
   const connected = readiness.phase === 'connected';
   const admitted = connected && served !== undefined ? admission : undefined;
@@ -301,10 +325,18 @@ export function useKindRows<TRow extends KindRow>(
     if (!filterList || !fallBack) return;
     let current = true;
     queueMicrotask(() => {
-      if (current) setNarrowFor(attempt);
+      if (current) {
+        refuseWide(attempt);
+        setNarrowFor(attempt);
+      }
     });
     return () => { current = false; };
   }, [filterList, fallBack, attempt]);
+  // The cluster gave the wide read: a read ahead of this list may read it again.
+  const given = filterList && widened && !narrowed && snapshot !== undefined && !fallBack;
+  useEffect(() => {
+    if (given) allowWide(attempt);
+  }, [given, attempt]);
   if (!filterList && fallBack) setNarrowFor(attempt);
 
   const { connect, retry: retryConnection } = readiness;
@@ -340,7 +372,8 @@ export function useKindRows<TRow extends KindRow>(
   );
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
 
-  const refreshing = complete && (collection.resources.isFetching || collection.isSyncing);
+  // Rows kept from a view the page left are read again once more (`placeholderData`): that is not a refresh. A source that resynchronises behind them is.
+  const refreshing = complete && ((collection.resources.isFetching && !collection.resources.isPlaceholderData) || collection.isSyncing);
   const acquired = target.data;
   const capabilities = served?.capabilities;
   // Only a readable list may be acted on (deleted from): a stale one is on screen to be read.

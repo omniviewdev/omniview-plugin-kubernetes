@@ -210,6 +210,12 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     }
   });
 
+  it('has a read ahead on every list page and every page of one object, which the host mounts while a person shows intent to open it', () => {
+    for (const [id, page] of Object.entries(kindPages())) {
+      expect(page.kind === 'filter-list' || page.kind === 'detail' ? page.usePrefetch : undefined, id).toBeTypeOf('function');
+    }
+  });
+
   it("has a page of one object for the nine kinds of the first batch, the ReplicaSet and the Secret, PersistentVolume, PersistentVolumeClaim, ServiceAccount and StorageClass, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
     expect(
       KINDS.filter((kind) => kind.detail?.overview !== undefined).map((kind) => kind.kind),

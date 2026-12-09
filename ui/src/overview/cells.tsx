@@ -1,4 +1,4 @@
-import { Icon, Link, MissingValue, Status, useAge, type AgeFormatter } from '@omniviewdev/kit';
+import { Icon, Link, MissingValue, Pending, Status, useAge, type AgeFormatter } from '@omniviewdev/kit';
 
 import { spanSince } from '../kinds/fields';
 import type { StateRole } from '../kinds/status';
@@ -66,7 +66,11 @@ export function ValueCell({ value }: { readonly value: Value }) {
         </>
       );
     case 'loading':
-      return <Status role="progress">Loading</Status>;
+      return (
+        <Pending>
+          <Status role="progress">Loading</Status>
+        </Pending>
+      );
     case 'words':
       return value.text;
   }

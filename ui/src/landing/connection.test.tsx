@@ -134,6 +134,7 @@ describe('the settings of one connection', () => {
       host.set({ loaded: false, failed: false, connections: [] });
     });
     expect(screen.getByText('Reading connections…')).toBeInTheDocument();
+    expect(screen.getByText('Reading connections…').closest('[data-ov-part="pending"]')).not.toBeNull();
     act(() => {
       host.set({ loaded: true, failed: true, connections: [] });
     });

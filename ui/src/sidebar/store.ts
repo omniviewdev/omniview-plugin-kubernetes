@@ -7,7 +7,8 @@ import type { ShellCount } from '../contract/shell';
 //   - What is wanted is a list of jobs in row order (the order of the sidebar). A job is due when it has no answer or its answer is older than REFRESH_MS.
 //   - At most SLOTS jobs are being read at once. `settle` records an answer and frees the slot, and the next due job of the list takes it.
 //   - `want` replaces the list. A job that is no longer wanted is dropped from its slot, which cancels its read (the slot's hook stops asking for it); the same list again changes nothing and tells nobody.
-//   - The answers of jobs that are no longer wanted are kept for the interval, so a group that is opened again within it asks for nothing, and are forgotten after it.
+//   - The answers of jobs that are no longer wanted are kept for MAX_ANSWER_AGE_MS: a group that is opened again within REFRESH_MS asks for nothing, one that is opened again after it asks again and draws the old number meanwhile, and a sidebar that
+//     is mounted again draws what it had. They are forgotten after that.
 //   - A refusal is final until the user asks again: a read the user may not make (`refuse`) is never due by the clock, since a 403 asked again every minute is noise in a cluster's audit log for exactly the users who
 //     get one. The wish forgets it, at once, as soon as it no longer names the kind: so the kind is asked once more when its group is opened again, when the connection or the scope changed, or when its list was
 //     visited, and not otherwise.
@@ -22,6 +23,9 @@ export const SLOTS = 4;
  */
 export const REFRESH_MS = 60_000;
 
+/** How long the answer of a job that is no longer wanted is kept, and drawn, before it is forgotten. The number of a kind is not blanked while it is read again, however long its group was closed or its sidebar was gone, within this time. */
+export const MAX_ANSWER_AGE_MS = 600_000;
+
 /** What the store needs of a job: the key that says which read it is. It carries what the slot's read asks for beside it. */
 export type Keyed = { readonly key: string };
 
@@ -30,22 +34,26 @@ export type CountSnapshot<TJob extends Keyed> = {
   readonly slots: ReadonlyArray<TJob | undefined>;
   /** What the last read of each key said: a number, an approximate number, or `null` (it draws nothing). A read that failed, or was refused, says `null`. */
   readonly answers: ReadonlyMap<string, ShellCount | null>;
+  /** When the answer of a key was recorded, in the store's clock; undefined for a key with none. One function for every snapshot, which reads what the store holds now: ask it of the answers of the same snapshot. */
+  readonly at: (key: string) => number | undefined;
 };
 
 export type CountStore<TJob extends Keyed> = {
   subscribe: (listener: () => void) => () => void;
-  /** The same object until a slot changes hands or an answer is recorded. */
+  /** The same object until a slot changes hands or an answer is recorded or forgotten. It holds no answer older than MAX_ANSWER_AGE_MS, whether or not the store has planned since: what is drawn is what is kept. */
   getSnapshot: () => CountSnapshot<TJob>;
   /** Replaces what is wanted. */
   want: (jobs: readonly TJob[]) => void;
-  /** Retires cached answers and in-flight reads when a list takes over their count. */
-  discard: (keys: ReadonlySet<string>) => void;
+  /** Retires the in-flight reads of `keys` and stops wanting them, when a list takes over their count. The answers they have are kept: the sidebar goes on drawing them while the list has no number to say. */
+  cancel: (keys: ReadonlySet<string>) => void;
+  /** Records a number for `key` that was not read: the count a list that went had said. It is as old as now, so `key` is not read again before REFRESH_MS, and what the sidebar draws does not blank. */
+  seed: (key: string, count: ShellCount) => void;
   /** The read of `key` in `slot` has answered. Ignored when `key` is not what that slot reads: the slot was handed on, or the read is the one of a store that has since been reset. */
   settle: (slot: number, key: string, count: ShellCount | null) => void;
   /** The read of `key` in `slot` was refused (the user may not make it): as `settle` with no count, and the key is not asked for again while the wish goes on naming it. It is asked for again when the wish drops it and names it again. */
   refuse: (slot: number, key: string) => void;
-  /** Forgets everything: what is wanted, what the slots read, what was answered. For a connection that is not the one the answers were read from. */
-  reset: () => void;
+  /** Forgets what is wanted, what the slots read and what was answered, of the keys `owns` says (every key when it is not given). For a connection that is not the one the answers were read from. */
+  reset: (owns?: (key: string) => boolean) => void;
 };
 
 export function createCountStore<TJob extends Keyed>(now: () => number): CountStore<TJob> {
@@ -53,21 +61,49 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
   let slots: ReadonlyArray<TJob | undefined> = Array.from({ length: SLOTS }, () => undefined);
   let answers: ReadonlyMap<string, ShellCount | null> = new Map();
   /** When each answer was recorded. */
-  let answeredAt = new Map<string, number>();
+  const answeredAt = new Map<string, number>();
   /** The keys whose last read was refused: they fall due only when they have left the wish. */
   const refused = new Set<string>();
-  let snapshot: CountSnapshot<TJob> = { slots, answers };
+  /** The earliest time an answer can be older than MAX_ANSWER_AGE_MS. An answer that is dropped does not move it: it is only a time to look again. */
+  let expiry = Infinity;
+  const timeOf = (key: string): number | undefined => answeredAt.get(key);
+  let snapshot: CountSnapshot<TJob> = { slots, answers, at: timeOf };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
   /** Tells the listeners, if a slot or an answer is not what the snapshot holds. */
   function publish(): void {
     if (snapshot.slots !== slots || snapshot.answers !== answers) {
-      snapshot = { slots, answers };
+      snapshot = { slots, answers, at: timeOf };
       for (const listener of [...listeners]) {
         listener();
       }
     }
+  }
+
+  /** Forgets the answers older than MAX_ANSWER_AGE_MS. It does not tell the listeners. */
+  function forgetOld(current: number): void {
+    if (current < expiry) {
+      return;
+    }
+
+    const old = [...answeredAt].filter(([, answered]) => answered + MAX_ANSWER_AGE_MS <= current).map(([key]) => key);
+    if (old.length > 0) {
+      for (const key of old) {
+        answeredAt.delete(key);
+      }
+
+      answers = new Map([...answers].filter(([key]) => !old.includes(key)));
+    }
+
+    expiry = Math.min(Infinity, ...[...answeredAt.values()].map((answered) => answered + MAX_ANSWER_AGE_MS));
+  }
+
+  /** Records the time of an answer. */
+  function stamp(key: string): void {
+    const current = now();
+    answeredAt.set(key, current);
+    expiry = Math.min(expiry, current + MAX_ANSWER_AGE_MS);
   }
 
   function stop(): void {
@@ -78,8 +114,8 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
   }
 
   /**
-   * Makes the slots what the wish and the clock say: a job that is not wanted leaves its slot, and the free slots take the jobs that are due, in the order of the wish. Forgets the answers that are old and no
-   * longer wanted, and the refusals that are no longer wanted at once. Sets the timer for the earliest answer that will fall due. It does not tell the listeners; `publish` does.
+   * Makes the slots what the wish and the clock say: a job that is not wanted leaves its slot, and the free slots take the jobs that are due, in the order of the wish. Forgets the answers older than MAX_ANSWER_AGE_MS, and
+   * the refusals that are no longer wanted at once. Sets the timer for the earliest answer that will fall due. It does not tell the listeners; `publish` does.
    */
   function plan(): void {
     const at = now();
@@ -122,14 +158,7 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
       slots = next;
     }
 
-    const old = [...answeredAt].filter(([key, answered]) => !keys.has(key) && answered + REFRESH_MS <= at).map(([key]) => key);
-    if (old.length > 0) {
-      for (const key of old) {
-        answeredAt.delete(key);
-      }
-
-      answers = new Map([...answers].filter(([key]) => !old.includes(key)));
-    }
+    forgetOld(at);
 
     stop();
     if (soonest !== Infinity) {
@@ -149,7 +178,7 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
 
     slots = slots.map((job, index) => (index === slot ? undefined : job));
     answers = new Map(answers).set(key, count);
-    answeredAt.set(key, now());
+    stamp(key);
     if (refusal) {
       refused.add(key);
     }
@@ -166,7 +195,15 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
       };
     },
 
-    getSnapshot: () => snapshot,
+    getSnapshot() {
+      // Answers that have grown old since the store planned are not part of the snapshot: a sidebar that is mounted again would draw one for a render, and blank it when its effect plans. Nobody is told, since nobody has to redraw: whoever reads next sees it.
+      forgetOld(now());
+      if (snapshot.answers !== answers) {
+        snapshot = { slots, answers, at: timeOf };
+      }
+
+      return snapshot;
+    },
 
     want(jobs) {
       const unique = new Map<string, TJob>();
@@ -181,22 +218,19 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
       publish();
     },
 
-    discard(keys) {
-      let next: Map<string, ShellCount | null> | undefined;
-      for (const key of keys) {
-        if (answeredAt.delete(key)) {
-          refused.delete(key);
-          next ??= new Map(answers);
-          next.delete(key);
-        }
-      }
-      if (next !== undefined) {
-        answers = next;
-      }
+    cancel(keys) {
       if (wanted.some((job) => keys.has(job.key))) {
         wanted = wanted.filter((job) => !keys.has(job.key));
         plan();
+        publish();
       }
+    },
+
+    seed(key, count) {
+      answers = new Map(answers).set(key, count);
+      stamp(key);
+      refused.delete(key);
+      plan();
       publish();
     },
 
@@ -208,19 +242,30 @@ export function createCountStore<TJob extends Keyed>(now: () => number): CountSt
       answer(slot, key, null, true);
     },
 
-    reset() {
+    reset(owns = () => true) {
       stop();
-      wanted = [];
-      answeredAt = new Map();
-      refused.clear();
-      if (slots.some((job) => job !== undefined)) {
-        slots = Array.from({ length: SLOTS }, () => undefined);
+      wanted = wanted.filter((job) => !owns(job.key));
+      for (const key of [...answeredAt.keys()]) {
+        if (owns(key)) {
+          answeredAt.delete(key);
+        }
       }
 
-      if (answers.size > 0) {
-        answers = new Map();
+      for (const key of [...refused]) {
+        if (owns(key)) {
+          refused.delete(key);
+        }
       }
 
+      if (slots.some((job) => job !== undefined && owns(job.key))) {
+        slots = slots.map((job) => (job !== undefined && owns(job.key) ? undefined : job));
+      }
+
+      if ([...answers.keys()].some(owns)) {
+        answers = new Map([...answers].filter(([key]) => !owns(key)));
+      }
+
+      plan();
       publish();
     },
   };

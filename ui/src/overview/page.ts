@@ -1,6 +1,7 @@
 import type { OverviewPageV1 } from '../contract/v1';
 
 import { OVERVIEW_TILE } from './entry';
+import { usePrefetchOverview } from './prefetch';
 import { useOverviewPage } from './useOverviewPage';
 
 // The cluster overview as the plugin contributes it (`contributionV1.pages.overview`): the page a connection opens on (`home`) and its first entry in the sidebar. It is the mock's Overview (`k8s-cluster.js`): the
@@ -15,4 +16,5 @@ export const overviewPage = {
     tabs: [{ id: 'overview', label: 'Overview' }],
   },
   usePage: useOverviewPage,
+  usePrefetch: usePrefetchOverview,
 } satisfies OverviewPageV1;

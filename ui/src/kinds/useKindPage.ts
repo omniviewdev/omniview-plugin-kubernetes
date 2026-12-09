@@ -49,8 +49,9 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 // 1a.7 removes in favour of an explicit Connect (plan D4).
 //
 // A page that is open says how many objects its kind has to the sidebar (`sidebar/openCounts.ts`), which draws that number for the kind and reads no page of one for it (Q2): the count is the list's own, live,
-// from the very source it lists. It is the number of the rows once the whole set is here, and until then the count the first page says it holds (exact, an estimate, or none). It says it for the namespaces the page reads, so that it answers the sidebar's
-// count of those and of no others; a kind that lives in no namespace reads the same in any choice. The page takes it back when it goes.
+// from the very source it lists. It is the number of the rows once the whole set is here, and until then the count the first page says it holds (exact or an estimate). While it has no number (it is loading, or the first page says none) it is pending, and the sidebar
+// goes on drawing the number it has; it says no count (`null`) only for a list the user may not read. It says it for the namespaces the page reads, so that it answers the sidebar's
+// count of those and of no others; a kind that lives in no namespace reads the same in any choice. The page takes it back when it goes, and leaves the sidebar the number it had said.
 //
 // The namespaces are what the person chose (`ContextV1.scope`, the same in every tab of the connection): none, for a host that predates the choice, is every namespace.
 export function useKindPage<TRow extends KindRow>(
@@ -81,6 +82,7 @@ export function useKindPage<TRow extends KindRow>(
   }, [state.kind, connect]);
 
   const connectionId = chosen?.id;
+  const refused = access === 'denied';
   const exhaustive = enumeration === 'exhausted';
   const countKind = !authorized ? undefined : exhaustive ? 'exact' : view.firstCount?.kind;
   const countValue = !authorized ? undefined : exhaustive ? String(view.rows.length) : view.firstCount?.value;
@@ -103,13 +105,14 @@ export function useKindPage<TRow extends KindRow>(
       return;
     }
 
-    const count = sidebarCount(countKind === undefined ? undefined : { kind: countKind, value: countValue });
+    // Pending (`undefined`) until the list has a number: a list that is loading is not a source that cannot count, and the sidebar keeps the number it has. `null` is a read the user may not make.
+    const count = refused ? null : (sidebarCount(countKind === undefined ? undefined : { kind: countKind, value: countValue }) ?? undefined);
     if (publication.current === undefined) {
       publication.current = publishOpenCount(listed, count);
     } else {
       publication.current.update(count);
     }
-  }, [listed, countKind, countValue]);
+  }, [listed, countKind, countValue, refused]);
 
   const frame = kindFrame(kind, connection, scope);
   if (chosen === undefined) {
