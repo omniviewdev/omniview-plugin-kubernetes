@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { followedOf } from './recording';
-import { CONFIG_MAP, DEPLOYMENT, POD, infoOf, recordedOf } from './testing';
+import { clearedOf, followedOf } from './recording';
+import { CONFIG_MAP, DEPLOYMENT, POD, at, infoOf, recordedOf } from './testing';
 
 // What the host says it records decides whether a tab is offered: a kind it follows, and no other.
 
@@ -29,5 +29,16 @@ describe('which kinds the host follows', () => {
     const info = infoOf([recordedOf(CONFIG_MAP, { details: 'sensitive' })], { recording: { connected: false, environment: true, types: [recordedOf(CONFIG_MAP, { details: 'sensitive' })], unrecordedRelationships: [] } });
 
     expect(followedOf(info, CONFIG_MAP)).toMatchObject({ details: 'sensitive', connected: false });
+  });
+
+  it('says a kind is being cleared whatever state the host lists it in while it says the connection\'s history is, and when the history was cleared', () => {
+    const types = [recordedOf(POD, { state: 'starting' })];
+    const cleared = at('2026-12-05T10:00:00Z');
+    const clearing = infoOf(types, { recording: { connected: true, environment: false, cleared, clearing: true, types, unrecordedRelationships: [] } });
+
+    expect(followedOf(clearing, POD)).toMatchObject({ state: 'clearing', connected: true });
+    expect(clearedOf(clearing)).toBe(cleared);
+    expect(followedOf(infoOf(types), POD)).toMatchObject({ state: 'starting' });
+    expect(clearedOf(infoOf(types))).toBe('');
   });
 });
