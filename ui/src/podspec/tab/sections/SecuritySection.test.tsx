@@ -28,7 +28,7 @@ const draw = (container: Record<string, unknown>, rest: Record<string, unknown> 
 /** The Pod's section, for the containers a test says (each named by its position) and what it says of the Pod. */
 const drawPod = (containers: ReadonlyArray<Record<string, unknown>> = [{}], rest: Record<string, unknown> = {}) => {
   const spec = specOf(containers, rest);
-  return renderSection(<PodSecuritySection model={podSecurity(spec)} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1' })} />);
+  return renderSection(<PodSecuritySection model={podSecurity(spec)} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined })} />);
 };
 
 const meter = () => screen.getByRole('meter', { name: 'Security level' });

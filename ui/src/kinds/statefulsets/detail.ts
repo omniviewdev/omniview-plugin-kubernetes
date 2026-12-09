@@ -88,7 +88,7 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
-    template: podSpecModel(spec.template, metadata.namespace),
+    template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
     summary: summaryOf(row, detail),
     details: facts(
       refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service }),

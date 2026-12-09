@@ -19,7 +19,7 @@ const draw = (spec: PodSpecDetail) => {
     throw new TypeError('no volumes to draw');
   }
 
-  return renderSection(<VolumesSection model={model} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1' })} />);
+  return renderSection(<VolumesSection model={model} containers={containerHeaders({ mode: 'template', spec, labels: {}, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined })} />);
 };
 
 const table = () => matrixOf('Volumes mounted by each container');

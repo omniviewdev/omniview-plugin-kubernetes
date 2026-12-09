@@ -92,6 +92,14 @@ var (
 	podFields = []resource.FactField{
 		{Name: Image, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of a container part's image, normalized and without tag or digest."},
 	}
+	// The containers of a workload's template are parts of the workload, as a
+	// Pod's are of the Pod, so that the visual rules that give a container its
+	// image's logo give it wherever it is drawn. The workload's own images are
+	// tracked as changes (workloadFields), so its parts restate them and keep
+	// nothing.
+	templatePartFields = []resource.FactField{
+		{Name: Image, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Repository of a container part's image of the Pod template, normalized and without tag or digest."},
+	}
 	// Secrets are sensitive (see History), so nothing but their identity and
 	// relationships is kept; the type is shown.
 	secretFields = []resource.FactField{
@@ -114,13 +122,16 @@ var (
 func Fields(group, resourceName string) []resource.FactField {
 	key := groupResource{group, resourceName}
 	fields := slices.Clone(nativeFields)
-	if _, workload := podTemplates[key]; workload {
+	_, workload := podTemplates[key]
+	if workload {
 		fields = append(fields, workloadFields...)
 	}
-	switch key {
-	case pods:
+	switch {
+	case key == pods:
 		fields = append(fields, podFields...)
-	case secrets:
+	case workload:
+		fields = append(fields, templatePartFields...)
+	case key == secrets:
 		fields = append(fields, secretFields...)
 	}
 	if status, ok := statusKinds[key]; ok {
@@ -146,7 +157,7 @@ type Native struct {
 	fields      []resource.FactField
 	template    []string
 	workload    bool
-	pod, secret bool
+	secret      bool
 	status      statusFunc // nil for a kind that declares no status facts
 	kinds       *Kinds
 }
@@ -159,7 +170,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	return &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		pod: key == pods, secret: key == secrets, status: statusKinds[key].derive, kinds: kinds,
+		secret: key == secrets, status: statusKinds[key].derive, kinds: kinds,
 	}
 }
 
@@ -208,9 +219,7 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 		if containers, _ := spec["containers"].([]any); len(containers) <= maxContainers {
 			workloadImages(containers, defaultName, facts)
 		}
-		if n.pod {
-			derived.Parts = podParts(spec)
-		}
+		derived.Parts = podParts(spec)
 	}
 	if n.status != nil {
 		n.status(object.Object, facts)
@@ -354,7 +363,8 @@ func workloadImages(containers []any, defaultName string, facts map[string]resou
 	}
 }
 
-// podParts lists a Pod's containers of every category, each with its image.
+// podParts lists the containers of a Pod, or of the template of a workload, of
+// every category, each with its image.
 func podParts(spec map[string]any) []resource.DerivedPart {
 	var lists [len(podCategories)][]any
 	count := 0

@@ -1,13 +1,12 @@
 import type { LinkTarget } from '@omniviewdev/kit';
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ObjectRef } from '../../kinds/detail/overview';
-import { PART_CATEGORY } from '../../pod/overview/model';
 import type { ContainerKind } from '../containers';
 import type { EnvFilter, ReferencedObjects } from '../env';
 import type { ReadSecret } from '../reveal';
 import type { PodSpecSubject } from '../subject';
+import { containerVisualKey } from '../visual';
 
 import type { PodPaneActions } from './actions';
 import { ContainerHeader } from './ContainerHeader';
@@ -63,7 +62,7 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
         container={container}
         status={status}
         state={state}
-        visual={subject.mode === 'pod' && subject.addressKey !== undefined ? resourceVisualKey(subject.addressKey, [PART_CATEGORY[kind], name]) : undefined}
+        visual={containerVisualKey(subject.addressKey, kind, name)}
         variables={models.variables}
         platform={models.platform}
         onVariable={onVariable}

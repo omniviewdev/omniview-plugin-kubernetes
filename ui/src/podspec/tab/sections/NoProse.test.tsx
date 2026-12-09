@@ -83,7 +83,7 @@ describe('no sentence', () => {
         <PodSecuritySection model={podSecurity(spec)} containers={containerHeaders(subject)} />
         <StartupSection pod={POD} />
         <DetailsSection facts={facts} resolve={resolve} />
-        <TagsSection title="Labels" tags={templateTags({ mode: 'template', spec, labels: { workload: 'deployment' }, annotations: {}, namespace: 'cv1' }).labels} />
+        <TagsSection title="Labels" tags={templateTags({ mode: 'template', spec, labels: { workload: 'deployment' }, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined }).labels} />
       </>,
     );
     expect(container.textContent).not.toBe('');

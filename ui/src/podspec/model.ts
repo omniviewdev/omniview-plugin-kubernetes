@@ -13,12 +13,12 @@ export type PodSpecModel = {
   readonly volumes: VolumesModel;
 };
 
-/** The tables of a workload's template: `namespace` is where the objects its volumes name live, which is the workload's own. */
-export function podSpecModel(spec: PodSpecDetail, namespace: string | undefined): PodSpecModel {
+/** The tables of a workload's template: `namespace` is where the objects its volumes name live, which is the workload's own, and `addressKey` is its address once the page has read it, which its containers' visuals are keyed by. */
+export function podSpecModel(spec: PodSpecDetail, namespace: string | undefined, addressKey?: string): PodSpecModel {
   return {
-    containers: containerRowsOf(spec.containers, 'regular'),
-    initContainers: containerRowsOf(spec.initContainers, 'init'),
-    debugContainers: containerRowsOf(spec.ephemeralContainers, 'ephemeral'),
+    containers: containerRowsOf(spec.containers, 'regular', addressKey),
+    initContainers: containerRowsOf(spec.initContainers, 'init', addressKey),
+    debugContainers: containerRowsOf(spec.ephemeralContainers, 'ephemeral', addressKey),
     volumes: volumesModel(spec, namespace),
   };
 }

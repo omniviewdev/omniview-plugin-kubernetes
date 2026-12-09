@@ -3,9 +3,9 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
 import type { TemplateSubject } from '../../podspec/subject';
 import { bodyOf, isObject, type Json } from '../object';
 
-import { detailMeta, strings, templateSpecOf } from './object';
+import { detailMeta, selectorOf, strings, templateSpecOf } from './object';
 
-// What a workload says of the Pods it makes, as the Containers tab reads it (`KindDetail.podTemplate`): the template of its spec, the labels and annotations its Pods are made with, and the namespace they are made in. Every workload
+// What a workload says of the Pods it makes, as the Containers tab reads it (`KindDetail.podTemplate`): the template of its spec, the labels and annotations its Pods are made with, the namespace they are made in, the selector its controller finds them by, and the key of its visual. Every workload
 // keeps the template in `spec.template`, and a CronJob keeps it one level down, in the spec of the Jobs it makes (`spec.jobTemplate.spec.template`).
 
 /** Where the object that holds `template` is: the workload's own `spec`, or for a CronJob the `spec` of its `jobTemplate`. */
@@ -26,6 +26,8 @@ function subjectOf(host: HostRecord, where: TemplateIn): TemplateSubject {
     labels: strings(made.labels),
     annotations: strings(made.annotations),
     namespace: detailMeta(metadata).namespace,
+    addressKey: host.addressKey,
+    selector: selectorOf(isObject(owner) ? owner.selector : undefined),
   };
 }
 

@@ -26,7 +26,7 @@ describe('the number of containers of a spec', () => {
 
 describe('the spec and the namespace of a subject', () => {
   const pod: PodSpecSubject = { mode: 'pod', pod: toPodDetail(labPod('showcase')), addressKey: undefined };
-  const template: PodSpecSubject = { mode: 'template', spec: podSpecOf(labTemplate('Deployment')), labels: {}, annotations: {}, namespace: 'cv1' };
+  const template: PodSpecSubject = { mode: 'template', spec: podSpecOf(labTemplate('Deployment')), labels: {}, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined };
 
   it('are the Pod\'s own for a Pod and the template\'s for a workload', () => {
     expect(specOf(pod).containers?.map((container) => container.name)).toEqual(['api', 'worker']);

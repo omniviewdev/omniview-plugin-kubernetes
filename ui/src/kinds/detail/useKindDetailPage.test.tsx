@@ -460,7 +460,7 @@ describe('useKindDetailPage: the commands that do something', () => {
 });
 
 describe('useKindDetailPage: the Containers tab', () => {
-  const template: TemplateSubject = { mode: 'template', spec: podSpecOf({ initContainers: [{ name: 'setup' }], containers: [{ name: 'app' }, { name: 'sidecar' }] }), labels: {}, annotations: {}, namespace: 'checkout' };
+  const template: TemplateSubject = { mode: 'template', spec: podSpecOf({ initContainers: [{ name: 'setup' }], containers: [{ name: 'app' }, { name: 'sidecar' }] }), labels: {}, annotations: {}, namespace: 'checkout', addressKey: undefined, selector: undefined };
   const readTemplate = vi.fn(() => template);
   const WITH = { ...DEPLOYMENT, detail: { ...DEPLOYMENT.detail, podTemplate: readTemplate } } as DetailedKind;
 

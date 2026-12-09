@@ -12,7 +12,7 @@ import { labPod, labTemplate } from './testing';
 // container that is failing, and on the first container otherwise.
 
 const podSubject = (name: Parameters<typeof labPod>[0]): PodSubject => ({ mode: 'pod', pod: toPodDetail(labPod(name)), addressKey: 'address:x' });
-const template: PodSpecSubject = { mode: 'template', spec: podSpecOf(labTemplate('Deployment')), labels: {}, annotations: {}, namespace: 'cv1' };
+const template: PodSpecSubject = { mode: 'template', spec: podSpecOf(labTemplate('Deployment')), labels: {}, annotations: {}, namespace: 'cv1', addressKey: undefined, selector: undefined };
 const groupsOf = (subject: PodSpecSubject) => switcherOf(subject).groups.map((group) => [group.id, group.label, group.order, group.items.map((item) => item.id)]);
 const itemOf = (subject: PodSpecSubject, id: string) => switcherOf(subject).groups.flatMap((group) => group.items).find((item) => item.id === id);
 
@@ -99,7 +99,7 @@ describe('the list of a template', () => {
   });
 
   it('is only the template when it has no container', () => {
-    const empty: PodSpecSubject = { mode: 'template', spec: podSpecOf({}), labels: {}, annotations: {}, namespace: undefined };
+    const empty: PodSpecSubject = { mode: 'template', spec: podSpecOf({}), labels: {}, annotations: {}, namespace: undefined, addressKey: undefined, selector: undefined };
     expect(groupsOf(empty)).toEqual([['lead', undefined, undefined, ['pod']]]);
     expect(switcherOf(empty).initial).toBe('pod');
   });

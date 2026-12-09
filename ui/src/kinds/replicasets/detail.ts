@@ -61,7 +61,7 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
-    template: podSpecModel(spec.template, metadata.namespace),
+    template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
     summary: summaryOf(row),
     details: facts(
       refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
