@@ -1,3 +1,4 @@
+import type { ContainerStatusDetail } from '../../pod/data/object';
 import { entryIdOf, type ContainerKind } from '../containers';
 import { envModel, platformSets, type EnvModel, type ReferencedObjects } from '../env';
 import { runtimeFacts, type FactRow } from '../facts';
@@ -26,9 +27,17 @@ export type PaneModels = {
   readonly qos: { readonly qos: Qos; readonly derived: boolean };
   readonly ports: readonly PortRow[];
   readonly lifecycle: readonly LifecycleModel[];
+  /** When the current run of the container began, while it is running and has not started (its startup probe has not passed): the moment that Start has a line at, counted by the clock of the section. Not a clock: the instant. */
+  readonly waitingSince: number | undefined;
   readonly mounts: MountsModel;
   readonly security: ContainerSecurity | undefined;
   readonly runtime: readonly FactRow[];
+};
+
+/** When the container's current run began, as epoch milliseconds: what the platform says of a container that is running, and nothing for a template and for a container that is not (a restart is another run). */
+const startedAtOf = (status: ContainerStatusDetail | undefined): number | undefined => {
+  const at = Date.parse(status?.state?.running?.startedAt ?? '');
+  return Number.isNaN(at) ? undefined : at;
 };
 
 /** The models of the container of this kind and name, or none when the subject has no such container (it is gone). */
@@ -41,7 +50,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
   const { spec: container, status } = listed;
   const spec = specOf(subject);
   const namespace = namespaceOf(subject);
-  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects });
+  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects, startedAt: startedAtOf(status) });
   return {
     listed,
     namespace,
@@ -53,6 +62,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
     qos: qosOfSubject(subject),
     ports: portsOf(container, spec),
     lifecycle: lifecycleOf(container, spec, { stopSignal: status?.stopSignal }),
+    waitingSince: status?.started === false ? startedAtOf(status) : undefined,
     mounts: mountsOf(spec, container, kind, namespace),
     security: podSecurity(spec).containers.get(entryIdOf(kind, name)),
     runtime: runtimeFacts(container, status),

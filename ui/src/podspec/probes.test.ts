@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { podSpecOf, type ContainerPort, type ProbeAction } from './object';
-import { actionText, lifecycleOf, spanText, type LifecycleModel } from './probes';
+import { actionText, lifecycleOf, nowMark, spanText, type LifecycleModel } from './probes';
 import { containerNamed, labPod } from './testing';
 
 // The probes and the hooks of a container as rows on three timelines, Start, Run and Stop, each on its own axis in seconds: what the kubelet does and when, from the numbers of the spec and nothing else. A row says the handler, a wait
@@ -228,15 +228,10 @@ describe('the numbers of a probe that the spec does not state', () => {
   });
 });
 
-describe('the now line of a container that has not started', () => {
-  it('stands at the seconds since it was made, on Start only, and only when Start has something to wait for', () => {
-    const decoded = podSpecOf(labPod('showcase').spec);
-    const models = lifecycleOf(containerNamed(decoded, 'api'), decoded, { sinceCreated: 12 });
-    expect(part(models, 'start')?.now).toEqual({ at: 12, label: 'Now', tone: 'info' });
-    expect(part(models, 'run')?.now).toBeUndefined();
-    expect(part(lifecycleOf(containerNamed(decoded, 'api'), decoded), 'start')?.now).toBeUndefined();
-    const bare = podSpecOf({ containers: [{ name: 'c', livenessProbe: { exec: { command: ['true'] } } }] });
-    expect(lifecycleOf(containerNamed(bare, 'c'), bare, { sinceCreated: 12 }).map((model) => model.id)).toEqual(['run']);
+describe('the line of the moment on Start', () => {
+  it('stands at the seconds since the run began, named for them in words', () => {
+    expect(nowMark(12)).toEqual({ at: 12, label: 'Now 12 s', tone: 'info' });
+    expect(nowMark(72)).toEqual({ at: 72, label: 'Now 1 min 12 s', tone: 'info' });
   });
 });
 

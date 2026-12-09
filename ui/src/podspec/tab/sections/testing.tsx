@@ -1,5 +1,5 @@
 import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
-import { render, type RenderResult } from '@testing-library/react';
+import { act, render, within, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
 
@@ -38,3 +38,28 @@ export const containerOf = (container: Record<string, unknown>, rest: Record<str
 export const podOf = (spec: Record<string, unknown>, status: Record<string, unknown> = {}, metadata: Record<string, unknown> = {}) => toPodDetail({ metadata: { name: 'probe', namespace: 'cv1', ...metadata }, spec, status });
 
 export const action = (over: Partial<PaneAction> = {}): PaneAction => ({ onSelect: vi.fn(), ...over });
+
+/** The table of a matrix, by its name (the kit draws a region and a table of the one name). */
+export const matrixOf = (name: string): HTMLElement => within(document.body).getByRole('table', { name });
+
+/** The cell where a row of a matrix meets a column of it, by the names of both: its cells are the columns after the corner, left to right. */
+export function matrixCell(table: HTMLElement, row: string, column: string): HTMLElement {
+  const columns = within(table).getAllByRole('columnheader').slice(1).map((head) => head.textContent);
+  const header = within(table).getAllByRole('rowheader').find((candidate) => candidate.textContent === row);
+  const line = header?.closest('tr');
+  const cell = line === null || line === undefined ? undefined : within(line).getAllByRole('cell')[columns.indexOf(column)];
+  if (cell === undefined) {
+    throw new TypeError(`no cell of ${row} and ${column}`);
+  }
+
+  return cell;
+}
+
+/** Lets seconds pass as they do: a second at a time, and the page draws between two of them, since a clock arms its next reading only after the page has drawn the last. Fake timers must be on. */
+export function pass(seconds: number): void {
+  for (let at = 0; at < seconds; at += 1) {
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+  }
+}

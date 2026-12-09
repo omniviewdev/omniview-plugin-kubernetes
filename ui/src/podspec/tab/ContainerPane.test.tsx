@@ -359,17 +359,48 @@ describe('the lifecycle of a container', () => {
   });
 });
 
+describe('the moment on the Start of a container', () => {
+  const BEGAN = Date.UTC(2026, 11, 9, 3, 0, 0);
+  const STARTING = { startupProbe: { httpGet: { port: 8080 }, periodSeconds: 2, failureThreshold: 30 } };
+  const running = (started: boolean) => ({ phase: 'Running', containerStatuses: [{ name: 'c', started, state: { running: { startedAt: new Date(BEGAN).toISOString() } } }] });
+  const moment = () => within(section('Lifecycle')).queryByRole('img', { name: /^Now/ });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: BEGAN + 12_000 });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('is a line at the seconds since the current run began, while the container runs and its startup probe has not passed', () => {
+    renderTab(pod(STARTING, running(false)));
+    expect(moment()).toHaveAccessibleName('Now 12 s');
+  });
+
+  it('is not drawn once the container has started, for a container that is not running, or for a template, which runs nothing', () => {
+    renderTab(pod(STARTING, running(true)));
+    expect(moment()).not.toBeInTheDocument();
+    cleanup();
+    renderTab(pod(STARTING, { phase: 'Running', containerStatuses: [{ name: 'c', started: false, state: { waiting: { reason: 'CrashLoopBackOff' } } }] }));
+    expect(moment()).not.toBeInTheDocument();
+    cleanup();
+    renderTab(templateOf({ containers: [{ name: 'c', ...STARTING }] }));
+    expect(moment()).not.toBeInTheDocument();
+  });
+});
+
 describe('the mounts of a container', () => {
   it('are a row for each, in the order of their paths, the root file system first when it cannot be written, and none for the token volume every Pod has', () => {
     renderTab(podSubject('showcase'));
-    const rows = within(within(section('Mounts')).getByRole('region', { name: 'Mounts' })).getAllByRole('row').slice(1);
-    const paths = rows.map((row) => (within(row).getAllByRole('cell')[0]?.textContent ?? '').split(/[\s›]/u)[0]);
-    expect(paths).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
+    const mounts = within(section('Mounts')).getByRole('list', { name: 'Mounts' });
+    expect([...mounts.querySelectorAll('[data-mount]')].map((mount) => mount.getAttribute('data-mount'))).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
   });
 
   it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only', () => {
     const { container } = renderTab(podSubject('showcase'));
-    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('tr') ?? null;
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('[data-ov-part="row"]') ?? null;
     expect(within(rowOf('/etc/app') as HTMLElement).getByRole('link', { name: /app-config/ })).toHaveAttribute('href', '#/configmap?namespace=cv1&name=app-config');
     expect(rowOf('/etc/app')).toHaveTextContent(/Read only/i);
     expect(rowOf('/www')).toHaveTextContent(/Read and write|Read-write/i);
@@ -391,7 +422,7 @@ describe('the mounts of a container', () => {
         { phase: 'Running' },
       ),
     );
-    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('tr') ?? null;
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('[data-ov-part="row"]') ?? null;
     expect(rowOf('/dev/xvdb')).toHaveTextContent('Device');
     expect(rowOf('/mnt')?.querySelector('[data-ov-tip="Bidirectional propagation"]')).not.toBeNull();
   });
@@ -410,15 +441,15 @@ describe('how a container is secured', () => {
   });
 
   it('says the level of the container: the worst of what it fails', () => {
-    const level = () => section('Security').querySelector('[data-level]')?.getAttribute('data-level');
+    const level = () => within(section('Security')).getByRole('meter', { name: 'Security level' }).getAttribute('aria-valuetext');
     renderTab(pod({ securityContext: { privileged: true } }));
-    expect(level()).toBe('privileged');
+    expect(level()).toBe('Privileged, 1 of 3');
     cleanup();
     renderTab(pod({ securityContext: restricted }));
-    expect(level()).toBe('restricted');
+    expect(level()).toBe('Restricted, 3 of 3');
     cleanup();
     renderTab(pod({}));
-    expect(level()).toBe('baseline');
+    expect(level()).toBe('Baseline, 2 of 3');
   });
 
   it('puts the value a check was judged on in its tip, and marks a value the Pod sets for all its containers', () => {

@@ -1,7 +1,11 @@
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import styles from './tab.module.css';
+import { actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What the first entry of the list says: the Pod as a whole, or for a workload its template. Each section is a picture of one thing the spec says and no section is there for a spec that says nothing of it: the budget of the Pod's resources, where it
 // may run, how it is reached, how it is secured, what it is made with. Every section has the same shape for a Pod and for a template: the subject decides what is in it.
@@ -22,14 +26,14 @@ const open = (subject: Parameters<typeof renderTab>[0], over: Parameters<typeof 
 };
 
 describe('the sections of the Pod', () => {
-  it('are the budget of its resources, where it may run, how it is reached, how it is secured and its other settings, in that order', () => {
+  it('are the budget of its resources, where it may run, how it is reached, what its containers read and mount, how it is secured, how it started and its other settings, in that order', () => {
     open(podSubject('showcase'));
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Security', 'Details']);
+    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Startup', 'Details']);
   });
 
   it('are those of a template for a workload, and the labels and annotations its Pods are made with after them', () => {
     open(templateSubject());
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Security', 'Details', 'Labels', 'Annotations']);
+    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Details', 'Labels', 'Annotations']);
   });
 
   it('are only those that have something to say: a Pod that says nothing of its resources, its place and its network has its security alone', () => {
@@ -168,11 +172,12 @@ describe('how the Pod is secured', () => {
   });
 
   it('says the level the Pod is at, the worst of what its containers and it say', () => {
+    const level = () => within(section('Security')).getByRole('meter', { name: 'Security level' }).getAttribute('aria-valuetext');
     open(podSubject('showcase'));
-    expect(section('Security').querySelector('[data-level]')).toHaveAttribute('data-level', 'privileged');
+    expect(level()).toBe('Privileged, 1 of 3');
     cleanup();
     open(podOf({ containers: [{ name: 'a', securityContext: { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } } }] }, { phase: 'Running' }));
-    expect(section('Security').querySelector('[data-level]')).toHaveAttribute('data-level', 'restricted');
+    expect(level()).toBe('Restricted, 3 of 3');
   });
 
   it('has the tile of a host namespace the Pod shares failed, with the namespaces it shares in its tip', () => {
@@ -180,6 +185,35 @@ describe('how the Pod is secured', () => {
     const tile = within(section('Security')).getByText('Host namespaces').closest('li');
     expect(tile).toHaveAttribute('data-state', 'failed');
     expect(tile).toHaveAttribute('data-ov-tip', expect.stringContaining('hostNetwork, hostPID'));
+  });
+});
+
+describe('what the containers of the Pod share', () => {
+  const DATA = [{ name: 'data', emptyDir: {} }];
+  const mounting = (name: string) => ({ name, volumeMounts: [{ name: 'data', mountPath: '/data' }] });
+
+  it('is the objects they read, by container, where one container reads one, and not where none does', () => {
+    open(podOf({ containers: [{ name: 'a', envFrom: [{ configMapRef: { name: 'app' } }] }, { name: 'b' }] }, { phase: 'Running' }));
+    expect(sectionTitles()).toContain('Configuration');
+    expect(within(matrixOf('Objects read by each container')).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['Objects', 'a']);
+    cleanup();
+    open(podOf({ containers: [{ name: 'a' }, { name: 'b' }] }, { phase: 'Running' }));
+    expect(sectionTitles()).not.toContain('Configuration');
+  });
+
+  it('is the volumes they mount, by container, where two containers mount volumes, and not where one does: its own Mounts say it', () => {
+    open(podOf({ volumes: DATA, containers: [mounting('a'), mounting('b')] }, { phase: 'Running' }));
+    expect(sectionTitles()).toContain('Volumes');
+    expect(within(matrixCell(matrixOf('Volumes mounted by each container'), 'data', 'b')).getByRole('img')).toHaveAccessibleName('/data, Read and write');
+    cleanup();
+    open(podOf({ volumes: DATA, containers: [mounting('a'), { name: 'b' }] }, { phase: 'Running' }));
+    expect(sectionTitles()).not.toContain('Volumes');
+  });
+
+  it('is those of a template, which reads and mounts what its Pods will', () => {
+    open(templateSubject());
+    expect(within(matrixOf('Objects read by each container')).getAllByRole('rowheader').map((head) => head.textContent)).toEqual(['app-config', 'app-settings', 'flags', 'absent-secret', 'api-tls', 'app-db']);
+    expect(within(matrixOf('Volumes mounted by each container')).getAllByRole('columnheader').map((head) => head.textContent)).toEqual(['Volumes', 'api', 'worker']);
   });
 });
 
@@ -229,18 +263,40 @@ describe('the outline of the Pod\'s panel', () => {
 });
 
 describe('the containers beside the level of the Pod', () => {
-  it('say which container makes the Pod Privileged, and take the person to that container when pressed', () => {
+  const level = (table: HTMLElement, name: string) => within(matrixCell(table, name, 'Security level')).getByRole('img');
+
+  it('are the rows of a matrix of the controls, with the level each reaches first: the container that makes the Pod Privileged is named', () => {
     open(podSubject('showcase'));
-    const security = within(section('Security'));
-    expect(security.getByRole('button', { name: 'api · Restricted' })).toBeInTheDocument();
-    fireEvent.click(security.getByRole('button', { name: 'proxy · Privileged' }));
-    expect(screen.getByRole('tab', { selected: true })).toHaveAccessibleName(/^Init containers: Step 2: proxy/);
-    expect(screen.getByRole('heading', { level: 2, name: 'proxy' })).toBeInTheDocument();
+    const table = matrixOf('Controls of each container');
+    expect(level(table, 'api')).toHaveAccessibleName('Restricted');
+    expect(level(table, 'proxy')).toHaveAccessibleName('Privileged');
+    expect(level(table, 'proxy')).toHaveAttribute('data-ov-tone', 'error');
+    expect(within(section('Security')).queryAllByRole('button')).toEqual([]);
   });
 
   it('are those of a template too, which has the same sections as a Pod', () => {
     open(templateSubject());
-    expect(within(section('Security')).getAllByRole('button').map((chip) => chip.textContent)).toEqual(expect.arrayContaining(['api · Restricted']));
+    expect(level(matrixOf('Controls of each container'), 'api')).toHaveAccessibleName('Restricted');
+  });
+});
+
+// The matrices of the Pod are the kit's, and a matrix scrolls across in a region of its own where the panel is narrower than its columns. The region is `overflow-x: auto`, which makes it scroll up and down too: a classic scrollbar across takes the height of the last
+// row, the region is then taller than it is, and a scrollbar up and down appears and cuts that row (seen in WebKit with the panel at 480 px, where the Security matrix is 572 px wide). The kit has no part to say that a matrix scrolls across only: the plugin's stylesheet
+// (the one layer a plugin may style in) says it by the attribute the kit gives its region, and this holds the stylesheet to the kit's markup.
+describe('the matrices of the Pod, where the panel is narrower than their columns', () => {
+  /** The rules of the pane's stylesheet: each a selector, written for the elements of this page (the class names of a CSS module are hashed), and what it declares. */
+  const rules = (): ReadonlyArray<{ readonly selector: string; readonly declarations: string }> => {
+    const css = readFileSync(path.join(import.meta.dirname, 'tab.module.css'), 'utf8').replaceAll(/\/\*[\s\S]*?\*\//gu, '');
+    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector = '', declarations = '']) => ({
+      selector: selector.trim().replaceAll(/\.([A-Za-z][\w-]*)/gu, (_whole, name: string) => `.${styles[name] ?? name}`),
+      declarations,
+    }));
+  };
+
+  it.each(['Controls of each container', 'Objects read by each container', 'Volumes mounted by each container'])('%s scrolls across and not up and down', (name) => {
+    open(podSubject('showcase'));
+    const region = screen.getByRole('region', { name });
+    expect(rules().some(({ selector, declarations }) => region.matches(selector) && /overflow-y:\s*hidden/u.test(declarations))).toBe(true);
   });
 });
 

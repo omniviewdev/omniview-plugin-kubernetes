@@ -1,0 +1,159 @@
+package resource
+
+import (
+	"context"
+	"encoding/base64"
+	"time"
+
+	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/zap"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// secretValueAction is the one deliberate read of a Secret's value (SEC1, "Reveal"). No read of the plugin sends one: a list, a page, a Get, the result of a mutation and a live source all send each key's name and size.
+// This action sends the value of ONE key of ONE Secret to the person who pressed Reveal, and the host answers it to the caller that asked and to nothing else (`callAction` in `ui/v1`: no query cache, no notification,
+// no activity record).
+//
+// What it holds to:
+//   - One key. The input is `{ key }` (and the `resourceVersion` the person was shown, below) and nothing else; the answer is `{ key, size, encoding, value }` for that key. The other keys of the Secret are read with it (the API serves a Secret whole) and leave with the call.
+//   - Live. It is a point read of the API server for each call: not the informer cache a source fills, which holds Secrets whole, and not a copy of an earlier answer. Two presses are two reads.
+//   - Only for the Secret the person was shown. The request must name its incarnation (the UID in the record the page read), and a Secret that is another incarnation (deleted and made again under its name) is refused. A request that
+//     names none is refused before anything is read, because the wire cannot require it.
+//   - Only for the version the person was shown, when it says which. The page shows a Secret's size at one version and the action reads the latest, so a value of a newer version could stand beside the size of an older one until the watch catches up; a
+//     request may name the `resourceVersion` it was shown and is then refused for any other. A request that names none reads the latest.
+//   - Errors that say nothing the Secret holds. Every refusal has a fixed text for its class (`editorSafeError`), so what the API server said, which may carry anything, never reaches a person's page or a log. A login that the cluster does not accept (a 401: an expired token) is UNAUTHORIZED, which the
+//     host reads as a connection to sign in again, and not the FORBIDDEN that `editorSafeError` makes of it for the other actions: FORBIDDEN is a refusal of this Secret, and the page locks Reveal on every key of a Secret that was refused.
+//   - A trail of ids and outcome. The span and the log line name the connection, the Secret and how the call ended; never a value, the key that was asked for or the words of an error.
+//   - A declared hazard. The descriptor is `Dangerous`: the host marks the action, and the MCP relay describes the tool it makes of it as one that is dangerous and asks the person for each call unless the person turned that off.
+const secretValueAction = "kubernetes.secret-value.v1"
+
+// secretValueEncoding is how the bytes of a value travel: a Secret's data is bytes, and bytes that are not text must arrive whole. The page decodes them, and shows what is text as text.
+const secretValueEncoding = "base64"
+
+func secretValueDescriptor() resourcev2.ActionDescriptor {
+	return resourcev2.ActionDescriptor{
+		ID:          secretValueAction,
+		Label:       "Reveal value",
+		Description: "Reads the value of one key of this Secret. It hands out a credential: run it only for a person who asked to see that value.",
+		Scope:       resourcev2.ActionScopeInstance,
+		Dangerous:   true,
+		ParamsSchema: &resourcev2.Schema{
+			Properties: map[string]resourcev2.SchemaProperty{
+				"key":             {Type: resourcev2.SchemaString, Description: "The key of the entry of the Secret's data to read."},
+				"resourceVersion": {Type: resourcev2.SchemaString, Description: "The version of the Secret the person was shown: the value is handed out only for it."},
+			},
+			Required: []string{"key"},
+		},
+		OutputSchema: &resourcev2.Schema{
+			Properties: map[string]resourcev2.SchemaProperty{
+				"key":      {Type: resourcev2.SchemaString},
+				"size":     {Type: resourcev2.SchemaInteger, Description: "The size of the value in bytes."},
+				"encoding": {Type: resourcev2.SchemaString, Enum: []string{secretValueEncoding}},
+				"value":    {Type: resourcev2.SchemaString, Description: "The bytes of the value, as the encoding says."},
+			},
+			Required: []string{"key", "size", "encoding", "value"},
+		},
+	}
+}
+
+// secretValueInput is what a request asks for: the one key, and the version of the Secret it was shown, which it may leave out. The key is a name the API accepts for a key of a Secret's data (it validates them with the same rule), and a version is a
+// non-empty string. Any member besides these two is refused, and so is anything that is not an object: a request is refused whole, and not read as far as it goes.
+func secretValueInput(input resourcev2.Value) (key, version string, err error) {
+	invalid := resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: the input is its key and, optionally, the version it was shown")
+	if input.Kind != "map" {
+		return "", "", invalid
+	}
+	for member := range input.Map {
+		if member != "key" && member != "resourceVersion" {
+			return "", "", invalid
+		}
+	}
+	named, ok := input.Map["key"]
+	if !ok || named.Kind != "string" || len(validation.IsConfigMapKey(named.String)) != 0 {
+		return "", "", invalid
+	}
+	if shown, given := input.Map["resourceVersion"]; given {
+		if shown.Kind != "string" || shown.String == "" {
+			return "", "", invalid
+		}
+		version = shown.String
+	}
+	return named.String, version, nil
+}
+
+// secretValue reads the one key. It runs after `editorAction` has admitted the call: the action is declared for this type, the client exists and the target is one object of one namespace.
+func secretValue(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest, namespace string) (result resourcev2.Value, err error) {
+	name := request.Reference.Address.ID
+	ctx, call := startSecretReveal(ctx, request.Route.Connection, binding.Descriptor.Type, namespace, name)
+	defer func() { call.end(err) }()
+
+	if name == "" {
+		return result, resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: it needs the Secret's name")
+	}
+	key, version, err := secretValueInput(request.Input)
+	if err != nil {
+		return result, err
+	}
+	// The wire cannot require an incarnation, so the action does: a Secret deleted and made again under the same name is another Secret, and the page that shows the old one has not been shown the new one.
+	if request.Reference.Incarnation == nil || *request.Reference.Incarnation == "" {
+		return result, resourcev2.NewError("INVALID_REQUEST", "Reveal needs the incarnation of the Secret the person was shown")
+	}
+	// A point read that no cache can answer: the API server's own, at the latest revision.
+	secret, err := client.KubeClient.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		if apierrors.IsUnauthorized(err) {
+			return result, resourcev2.NewError("UNAUTHORIZED", "The cluster could not authenticate the request")
+		}
+		return result, err
+	}
+	if string(secret.UID) != *request.Reference.Incarnation || (version != "" && secret.ResourceVersion != version) {
+		return result, resourcev2.NewError("CONFLICT", "Secret changed")
+	}
+	value, found := secret.Data[key]
+	if !found {
+		return result, resourcev2.NewError("NOT_FOUND", "The Secret has no such key")
+	}
+	return resourcev2.ValueFromNative(map[string]any{
+		"key":      key,
+		"size":     int64(len(value)),
+		"encoding": secretValueEncoding,
+		"value":    base64.StdEncoding.EncodeToString(value),
+	})
+}
+
+// secretRevealCall is the trail of one reveal: the connection and the Secret it asked for, how long it took, and how it ended. It holds no value, no key and no text of an error.
+type secretRevealCall struct {
+	span      trace.Span
+	startedAt time.Time
+	fields    []any
+}
+
+func startSecretReveal(ctx context.Context, connection, resourceType, namespace, id string) (context.Context, *secretRevealCall) {
+	ctx, span := diag.Tracer().Start(ctx, "kubernetes.secret.reveal")
+	span.SetAttributes(
+		attribute.String("connection", connection),
+		attribute.String("resource.type", resourceType),
+		attribute.String("resource.namespace", namespace),
+		attribute.String("resource.id", id),
+	)
+	return ctx, &secretRevealCall{
+		span:      span,
+		startedAt: time.Now(),
+		fields:    []any{"connection", connection, "resource_type", resourceType, "namespace", namespace, "resource_id", id},
+	}
+}
+
+// end closes the span with the class of the outcome and writes the one line a reveal leaves, at the level an operator sees: that a Secret's value was read is a fact to be able to say.
+func (c *secretRevealCall) end(err error) {
+	elapsed := time.Since(c.startedAt)
+	c.span.SetAttributes(attribute.Int64("duration_ms", elapsed.Milliseconds()))
+	class := diag.EndSpan(c.span, err, false)
+	fields := append(c.fields, "duration_ms", elapsed.Milliseconds())
+	zap.S().Named("native").Infow("kubernetes secret value read", append(fields, class.LogFields()...)...)
+}

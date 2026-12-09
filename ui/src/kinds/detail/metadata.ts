@@ -12,13 +12,22 @@ export type TagModel = {
 export const MASK = '••••••••';
 
 /**
- * A value that can hold a credential is protected: the last applied configuration of any object, and a key that names a secret, a token, a password, a credential or a key (K19.2, K59). The
- * words of a key are separated by a hyphen, an underscore, a dot or nothing (`api-key`, `api_key`, `api.key`, `apikey`), so each spelling is protected.
+ * A name that says what it holds is a credential: a secret, a token, a password or a passphrase, a credential or a key (K19.2, K59). The words of a name are separated by a hyphen, an underscore, a dot or nothing (`api-key`, `api_key`, `api.key`, `apikey`),
+ * so each spelling says it, and a key is one of an API, a private one, an access one, an encryption one, a signing one, a token's (`jwt`), an ssh one or a master one. Two words are told only by where they stand, because each is also a part of other words: a
+ * bare `pass` or `pwd` is a word of a name between separators or at an end of it (`DB_PASS`, `MYSQL_PWD`, `smtp-pass`, never `COMPASS`, `BYPASS` or `OLDPWD`), and a name that ends in `auth config` holds the credentials of a registry (`DOCKER_AUTH_CONFIG`, never
+ * `AUTH_CONFIG_FILE`, a path). A slash is a separator too, since the key of an annotation is a prefix and a name. The one rule of what a key or a name protects: an annotation's value, and an inline variable's value (the Containers tab covers it until a person
+ * asks for it). `pod/overview/model.ts` holds the same rule for the Pod page, and `metadata.test.ts` holds the two to the same answers.
  */
-const PROTECTED_ANNOTATION = /^kubectl\.kubernetes\.io\/last-applied-configuration$|secret|token|pass(?:word|wd)|credential|(?:api|private|access)[-_.]?key/i;
+const CREDENTIAL_NAME = /secret|token|pass(?:word|wd|phrase)|(?:^|[-_./])(?:pass|pwd)(?:$|[-_./])|credential|(?:api|private|access|encryption|signing|jwt|ssh|master)[-_.]?key|(?:^|[-_./])auth[-_.]?config$/i;
+
+/** A value that can hold a credential is protected: the last applied configuration of any object, and a key that names one. */
+const PROTECTED_ANNOTATION = new RegExp(`^kubectl\\.kubernetes\\.io/last-applied-configuration$|${CREDENTIAL_NAME.source}`, 'i');
 
 /** Whether the value of the annotation of this key is protected: it is never in the data of a page that shows annotations, nor in a variable that reads one. */
 export const isProtectedAnnotation = (key: string): boolean => PROTECTED_ANNOTATION.test(key);
+
+/** Whether a name says that what it holds is a credential, which a page covers until a person asks for it. */
+export const looksLikeCredential = (name: string): boolean => CREDENTIAL_NAME.test(name);
 
 /** Annotations the cluster keeps for itself: bookkeeping of controllers, the last applied configuration. They sort last, so a short list shows everything and a long one reaches them behind "Show all". */
 const NOISY_ANNOTATION: readonly RegExp[] = [

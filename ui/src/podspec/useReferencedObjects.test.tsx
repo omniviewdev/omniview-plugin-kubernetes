@@ -231,3 +231,77 @@ describe('what the model makes of them', () => {
     expect(model.sources.find((source) => source.id === 'secret:absent-secret')).toMatchObject({ count: 0, tone: undefined });
   });
 });
+
+describe('what the read says of each object besides its keys', () => {
+  const ISO = (text: string) => Date.parse(text);
+  const owned = (...keys: string[]) => ({ 'f:data': { '.': {}, ...Object.fromEntries(keys.map((key) => [`f:${key}`, {}])) } });
+  const named = (host: HostRecord, uid: string | undefined): HostRecord => ({ ...host, record: { ...host.record, reference: { ...host.record.reference, ...(uid === undefined ? {} : { incarnation: uid }) } } });
+  const seen = (kind: 'configMaps' | 'secrets', name: string, over: { readonly namespace?: string; readonly names?: ReferencedNames } = {}) => {
+    const read = render(over.names ?? NAMES, { namespace: over.namespace ?? 'checkout' }).result.current[kind];
+    return read.state === 'ready' ? read.facts?.get(name) : undefined;
+  };
+
+  it('is where the record was read and the reference it has, which names the Secret to the host with its incarnation, and the version it is at', () => {
+    const record = named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout', resourceVersion: '7' }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS), 'uid-app-db');
+    answer({ records: { [SECRETS]: [record] } });
+    expect(seen('secrets', 'app-db')).toMatchObject({ source: { route: record.route, reference: record.record.reference }, version: '7' });
+    expect(seen('secrets', 'app-db')?.source?.reference.incarnation).toBe('uid-app-db');
+  });
+
+  it('names no Secret when the record has no incarnation, and has no version for a record that says none: a reveal would be refused, so none is offered', () => {
+    const record = hostRecord({ metadata: { name: 'app-db', namespace: 'checkout' }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS);
+    answer({ records: { [SECRETS]: [record] } });
+    expect(seen('secrets', 'app-db')).toMatchObject({ source: undefined, version: '' });
+  });
+
+  it('is when the keys were written, from the managers that own them: the last write of each key, and of the object by any key', () => {
+    const managedFields = [
+      { manager: 'kubectl-client-side-apply', operation: 'Update', time: '2026-12-09T08:00:00Z', fieldsV1: { ...owned('password', 'username'), 'f:metadata': { 'f:annotations': {} } } },
+      { manager: 'kubectl-edit', operation: 'Update', time: '2026-12-09T11:00:00Z', fieldsV1: owned('password') },
+      { manager: 'labeler', operation: 'Update', time: '2026-12-09T12:00:00Z', fieldsV1: { 'f:metadata': { 'f:labels': { 'f:team': {} } } } },
+    ];
+    answer({ records: { [SECRETS]: [named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout', managedFields }, data: { password: { size: 22 }, username: { size: 18 } } }, 'row:secret:app-db', SECRETS), 'uid')] } });
+    const { written } = seen('secrets', 'app-db') ?? {};
+    expect(written?.keys.get('password')).toBe(ISO('2026-12-09T11:00:00Z'));
+    expect(written?.keys.get('username')).toBe(ISO('2026-12-09T08:00:00Z'));
+    // a manager that only wrote a label is not a write of the keys
+    expect(written?.all).toBe(ISO('2026-12-09T11:00:00Z'));
+  });
+
+  it('stamps a key with the time its manager last changed anything it owns, so a label that the same manager owns moves the stamp of its keys: the stamp is as late as the key can have been written, and no later', () => {
+    // one manager owns the key and a label, and its last write was of the label alone (a release that changed nothing else): the entry says that something it owns changed then, and not which
+    const managedFields = [{ manager: 'helm', operation: 'Update', time: '2026-12-09T12:00:00Z', fieldsV1: { ...owned('password'), 'f:metadata': { 'f:labels': { 'f:team': {} } } } }];
+    answer({ records: { [SECRETS]: [named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout', managedFields }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS), 'uid')] } });
+    const { written } = seen('secrets', 'app-db') ?? {};
+    expect(written?.keys.get('password')).toBe(ISO('2026-12-09T12:00:00Z'));
+    expect(written?.all).toBe(ISO('2026-12-09T12:00:00Z'));
+  });
+
+  it('reads the keys of a ConfigMap the same way, and its binary keys too', () => {
+    const managedFields = [{ manager: 'kubectl-edit', operation: 'Update', time: '2026-12-09T09:30:00Z', fieldsV1: { 'f:data': { 'f:LOG': {} }, 'f:binaryData': { 'f:logo': {} } } }];
+    answer({ records: { [CONFIG_MAPS]: [hostRecord({ metadata: { name: 'app-config', namespace: 'checkout', managedFields }, data: { LOG: 'debug' } }, 'row:cm', CONFIG_MAPS)] } });
+    const { written } = seen('configMaps', 'app-config') ?? {};
+    expect(written?.keys.get('LOG')).toBe(ISO('2026-12-09T09:30:00Z'));
+    expect(written?.keys.get('logo')).toBe(ISO('2026-12-09T09:30:00Z'));
+    expect(written?.all).toBe(ISO('2026-12-09T09:30:00Z'));
+  });
+
+  it('is at the earliest when the object was made, where no manager says what it wrote: a write is never before the object', () => {
+    answer({ records: { [SECRETS]: [named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout', creationTimestamp: '2026-12-09T10:30:00Z' }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS), 'uid')] } });
+    const { written } = seen('secrets', 'app-db') ?? {};
+    expect(written?.all).toBe(ISO('2026-12-09T10:30:00Z'));
+    expect(written?.keys.size).toBe(0);
+  });
+
+  it('says nothing of when it was written when the record does not say', () => {
+    answer({ records: { [SECRETS]: [named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout' }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS), 'uid')] } });
+    expect(seen('secrets', 'app-db')?.written).toEqual({ all: undefined, keys: new Map() });
+  });
+
+  it('has no value of a Secret in anything it says of it', () => {
+    const managedFields = [{ manager: 'kubectl-edit', operation: 'Update', time: '2026-12-09T11:00:00Z', fieldsV1: owned('password') }];
+    answer({ records: { [SECRETS]: [named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout', managedFields }, data: { password: 'c2VudGluZWw=', token: { size: 7, value: 'sentinel-value' } } }, 'row:secret:app-db', SECRETS), 'uid')] } });
+    const found = seen('secrets', 'app-db');
+    expect(JSON.stringify(found === undefined ? {} : { ...found, written: { all: found.written.all, keys: [...found.written.keys] } })).not.toMatch(/sentinel|c2VudGluZWw/);
+  });
+});

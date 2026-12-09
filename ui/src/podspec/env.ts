@@ -1,4 +1,6 @@
-import { isProtectedAnnotation, MASK } from '../kinds/detail/metadata';
+import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v1';
+
+import { isProtectedAnnotation, looksLikeCredential, MASK } from '../kinds/detail/metadata';
 import type { PodDetail } from '../pod/data/object';
 
 import { tokensOf } from './command';
@@ -7,12 +9,38 @@ import { quantityOf } from './quantity';
 
 // The environment of a container as the kubelet makes it: the variables of `envFrom` in the order it lists them, then those of `env`, a later definition of a name winning over an earlier one. One name is one row, and the definitions it
 // overrides stay under it. A value is read as it stands where it is evaluated: a `$(NAME)` in it is a reference to a variable defined before it, `$$` is a `$`. A Secret's value is not here and never was: the model is given the keys of a Secret
-// and the size of each, which is all the plugin's backend sends, so the row has the key, the size and the mask. Every object a row reads is the cluster's, and while it is being read, denied to the person or not there, the row says so, in that
-// order of care: a muted dash where the spec says the value may be missing, an error where it does not. Pure and time-free.
+// and the size of each, which is all the plugin's backend sends, so the row has the key, the size and the mask, and, when the page knows the Secret by its incarnation, what a press of Reveal asks the host for. An inline value whose name says it is
+// a credential is masked too, with no size, and is held for a press only: the Pod's own record holds it. Every object a row reads is the cluster's, and while it is being read, denied to the person or not there, the row says so, in that
+// order of care: a muted dash where the spec says the value may be missing, an error where it does not. A value that an object gave after the container's run began is a drift. Pure and time-free.
 
 // --- what the rows are read from -----------------------------------------------------------------------------------------------------------------------------------------
 
-type Read<O> = { readonly state: 'loading' | 'denied' | 'failed' } | { readonly state: 'ready'; readonly objects: ReadonlyMap<string, O> };
+/** What the page knows of an object it read, besides its keys. */
+export type ObjectFacts = {
+  /** Where the record was read and the reference it has, incarnation included: what names the object to the host when a value of it is asked for. Absent when the record has no incarnation, because the action refuses a request without one. */
+  readonly source: { readonly route: AccessRoute; readonly reference: ResourceReference } | undefined;
+  /** The version the record is at (`metadata.resourceVersion`), empty when it says none: a value read for another version is not the one that was shown. */
+  readonly version: string;
+  /**
+   * When the keys may have been written, in epoch milliseconds, as the managed fields say: the stamp of the manager that owns a key is when that manager last changed anything it owns (a key, another key, a label), so it is as late as the key can have been written and no
+   * later, and the API keeps no history of a key to say more. For the object, the latest stamp of any manager that owns a key.
+   */
+  readonly written: { readonly all: number | undefined; readonly keys: ReadonlyMap<string, number> };
+};
+
+/** What a press of Reveal asks for: the value of an inline variable, which the page holds, or the key of a Secret, which the host reads for the press and for nothing else. */
+export type Reveal =
+  | { readonly kind: 'inline'; readonly text: string }
+  | { readonly kind: 'secret'; readonly route: AccessRoute; readonly reference: ResourceReference; readonly key: string; readonly version: string };
+
+type Read<O> =
+  | { readonly state: 'loading' | 'denied' | 'failed' }
+  | {
+    readonly state: 'ready';
+    readonly objects: ReadonlyMap<string, O>;
+    /** What the page knows of each object by its name, besides its keys; an object that is not in it is known by its keys alone. */
+    readonly facts?: ReadonlyMap<string, ObjectFacts>;
+  };
 
 /**
  * The ConfigMaps and the Secrets the environment reads, by name: a ConfigMap as each key with its text, a Secret as each key with its size (the size is the only thing of a Secret's value that the plugin's backend sends). Each kind is read
@@ -54,8 +82,8 @@ export type AbsentReason =
 export type EnvValue =
   /** A value that is text: its segments, and its number of lines for the badge that opens the rest of a value that has several. */
   | { readonly kind: 'text'; readonly segments: readonly EnvSegment[]; readonly lines: number }
-  /** A Secret's value: never in the data. The size, when the Secret says one. */
-  | { readonly kind: 'masked'; readonly size: number | undefined }
+  /** A value that is covered until a person asks for it: a Secret's key, whose value is not in the data (its size, when the Secret says one) or an inline value whose name says it is a credential (no size: the page holds it). What a press of Reveal asks for, when it can. */
+  | { readonly kind: 'masked'; readonly size: number | undefined; readonly reveal?: Reveal }
   /** A field of the Pod or a resource of the container, as the kubelet resolves it. */
   | { readonly kind: 'resolved'; readonly text: string }
   /** The field of a template, which has no Pod to answer: the path itself. */
@@ -84,6 +112,8 @@ export type EnvRow = {
   readonly error: boolean;
   /** The definitions this one overrides, the nearest first. */
   readonly shadowed: readonly EnvShadow[];
+  /** The object it is read from was written after the container's current run began, so the container may run with what the object said before: the stamp of a write is of the owner of the key, and says nothing of which field of it moved. */
+  readonly drift: boolean;
 };
 
 export type EnvSource = {
@@ -110,6 +140,8 @@ export type EnvInput = {
   /** The Pod the container runs in, which answers the fields; none for the template of a workload. */
   readonly pod: PodDetail | undefined;
   readonly objects: ReferencedObjects;
+  /** When the container's current run began, in epoch milliseconds: what a value that an object gave after it is a drift against. Absent for a template and for a container that is not running. */
+  readonly startedAt?: number | undefined;
 };
 
 /** The object a source is of, when it is one. */
@@ -184,7 +216,7 @@ function keyValue<V>(looked: Looked<ReadonlyMap<string, V>>, key: string, option
   }
 }
 
-/** Every key of an object a whole list of `envFrom` reads, each with the value it has: the text of a ConfigMap's key, the size of a Secret's. */
+/** Every key of an object a whole list of `envFrom` reads, each with the value it has: the text of a ConfigMap's key, the size of a Secret's with what a press of Reveal asks for. */
 function envFromKeys(kind: 'configMap' | 'secret', name: string, objects: ReferencedObjects): { readonly state: 'pending' | 'denied' | 'failed' | 'missing' } | { readonly state: 'found'; readonly keys: ReadonlyArray<readonly [string, EnvValue]> } {
   if (kind === 'configMap') {
     const looked = look(objects.configMaps, name);
@@ -192,11 +224,37 @@ function envFromKeys(kind: 'configMap' | 'secret', name: string, objects: Refere
   }
 
   const looked = look(objects.secrets, name);
-  return looked.state === 'found' ? { state: 'found', keys: [...looked.object].map(([key, size]) => [key, secretSize(size)] as const) } : looked;
+  return looked.state === 'found' ? { state: 'found', keys: [...looked.object].map(([key, size]) => [key, secretMasked(objects, name, key, size)] as const) } : looked;
 }
 
 const configMapText = (value: string | undefined): EnvValue => textValue(value === undefined || value === '' ? [] : [{ kind: 'text', text: value }], value ?? '');
-const secretSize = (size: number | undefined): EnvValue => ({ kind: 'masked', size });
+
+/** What the page knows of an object besides its keys. */
+const factsOf = (objects: ReferencedObjects, kind: 'ConfigMap' | 'Secret', name: string): ObjectFacts | undefined => {
+  const read = kind === 'ConfigMap' ? objects.configMaps : objects.secrets;
+  return read.state === 'ready' ? read.facts?.get(name) : undefined;
+};
+
+/** A Secret's key while it is covered: its size, and what a press of Reveal asks the host for when the page knows the Secret by its incarnation (the action refuses a request without one, so none is offered without). */
+function secretMasked(objects: ReferencedObjects, name: string, key: string, size: number | undefined): EnvValue {
+  const facts = factsOf(objects, 'Secret', name);
+  return facts?.source === undefined
+    ? { kind: 'masked', size }
+    : { kind: 'masked', size, reveal: { kind: 'secret', route: facts.source.route, reference: facts.source.reference, key, version: facts.version } };
+}
+
+/** Whether an object may have given a key after the run began: the stamp of the manager that owns the key (as late as the key can have been written), else of the object. What is not known is not a drift. */
+function movedAfter(facts: ObjectFacts | undefined, key: string, startedAt: number | undefined): boolean {
+  if (startedAt === undefined || facts === undefined) {
+    return false;
+  }
+
+  const at = facts.written.keys.get(key) ?? facts.written.all;
+  return at !== undefined && at > startedAt;
+}
+
+/** A value that a later definition overrides is not what the container runs with: what a press of Reveal would ask for is not kept with it. */
+const covered = (value: EnvValue): EnvValue => (value.kind === 'masked' ? { kind: 'masked', size: value.size } : value);
 
 // --- the fields of the Pod and the resources of the container -----------------------------------------------------------------------------------------------------------
 
@@ -304,6 +362,8 @@ type Definition = {
   readonly source: string;
   readonly value: EnvValue;
   readonly error: boolean;
+  /** The object it is read from was written after the container's run began, so the value may have changed. */
+  readonly drift: boolean;
 };
 
 type SourceState = {
@@ -323,7 +383,7 @@ const labelOfSource = (id: string): string => FIXED[id] ?? sourceObjectOf(id)?.n
 /** A definition that sets nothing: an optional reference to an object or a key that is not there, which the kubelet skips before it sets the name. */
 const skipped = (definition: Definition): boolean => definition.value.kind === 'absent' && definition.value.reason === 'optional';
 
-export function envModel({ container, spec, pod, objects }: EnvInput): EnvModel {
+export function envModel({ container, spec, pod, objects, startedAt }: EnvInput): EnvModel {
   const states = new Map<string, SourceState>();
   const definitions: Definition[] = [];
   const defined = new Set<string>();
@@ -366,7 +426,15 @@ export function envModel({ container, spec, pod, objects }: EnvInput): EnvModel 
       for (const [key, value] of looked.keys) {
         const variable = `${entry.prefix ?? ''}${key}`;
         defined.add(variable);
-        definitions.push({ name: variable, via: 'envFrom', origin: { kind: 'object', object: kind === 'configMap' ? 'ConfigMap' : 'Secret', name, key }, source: id, value, error: false });
+        definitions.push({
+          name: variable,
+          via: 'envFrom',
+          origin: { kind: 'object', object: kind === 'configMap' ? 'ConfigMap' : 'Secret', name, key },
+          source: id,
+          value,
+          error: false,
+          drift: movedAfter(factsOf(objects, kind === 'configMap' ? 'ConfigMap' : 'Secret', name), key, startedAt),
+        });
       }
 
       continue;
@@ -390,7 +458,7 @@ export function envModel({ container, spec, pod, objects }: EnvInput): EnvModel 
 
   // `env`: each variable in order, and each sees the variables that were defined before it. A variable that sets nothing defines no name.
   for (const variable of container.env) {
-    const definition = definitionOf(variable, container, spec, pod, objects, defined, source);
+    const definition = definitionOf(variable, container, spec, pod, objects, defined, source, startedAt);
     define(definition);
     if (!skipped(definition)) {
       defined.add(variable.name);
@@ -405,7 +473,7 @@ export function envModel({ container, spec, pod, objects }: EnvInput): EnvModel 
       winners.set(definition.name, { winner: definition, shadowed: [] });
     } else if (!skipped(definition)) {
       if (!skipped(entry.winner)) {
-        entry.shadowed.unshift({ origin: entry.winner.origin, source: entry.winner.source, value: entry.winner.value, overriddenBy: definition.via });
+        entry.shadowed.unshift({ origin: entry.winner.origin, source: entry.winner.source, value: covered(entry.winner.value), overriddenBy: definition.via });
       }
 
       entry.winner = definition;
@@ -419,7 +487,7 @@ export function envModel({ container, spec, pod, objects }: EnvInput): EnvModel 
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
 
-    return { name, origin: winner.origin, source: winner.source, sources, value: winner.value, error: winner.error, shadowed };
+    return { name, origin: winner.origin, source: winner.source, sources, value: winner.value, error: winner.error, shadowed, drift: winner.drift };
   });
   rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
@@ -443,12 +511,18 @@ function definitionOf(
   objects: ReferencedObjects,
   defined: ReadonlySet<string>,
   source: (id: string) => SourceState,
+  startedAt: number | undefined,
 ): Definition {
   const { name, from } = variable;
-  const make = (origin: EnvOrigin, id: string, valued: Valued): Definition => ({ name, via: 'env', origin, source: id, value: valued.value, error: valued.error });
+  const make = (origin: EnvOrigin, id: string, valued: Valued, drift = false): Definition => ({ name, via: 'env', origin, source: id, value: valued.value, error: valued.error, drift });
+  /** A value that is there, read from an object that was written after the run began, so that it may have changed. */
+  const moved = (valued: Valued, kind: 'ConfigMap' | 'Secret', objectName: string, key: string): boolean =>
+    valued.value.kind !== 'absent' && valued.value.kind !== 'pending' && movedAfter(factsOf(objects, kind, objectName), key, startedAt);
   if (from === undefined) {
     const raw = variable.value ?? '';
-    return make({ kind: 'inline' }, 'inline', { value: textValue(raw === '' ? [] : segmentsOf(raw, defined, spec), raw), error: false });
+    // A value whose name says it is a credential is covered, with no size: the Pod's record holds it, and the page draws it only for a press.
+    const value: EnvValue = raw !== '' && looksLikeCredential(name) ? { kind: 'masked', size: undefined, reveal: { kind: 'inline', text: raw } } : textValue(raw === '' ? [] : segmentsOf(raw, defined, spec), raw);
+    return make({ kind: 'inline' }, 'inline', { value, error: false });
   }
 
   switch (from.kind) {
@@ -461,13 +535,15 @@ function definitionOf(
     case 'configMapKeyRef': {
       const id = ids.configMap(from.name);
       source(id);
-      return make({ kind: 'object', object: 'ConfigMap', name: from.name, key: from.key }, id, keyValue(look(objects.configMaps, from.name), from.key, from.optional, configMapText));
+      const valued = keyValue(look(objects.configMaps, from.name), from.key, from.optional, configMapText);
+      return make({ kind: 'object', object: 'ConfigMap', name: from.name, key: from.key }, id, valued, moved(valued, 'ConfigMap', from.name, from.key));
     }
 
     case 'secretKeyRef': {
       const id = ids.secret(from.name);
       source(id);
-      return make({ kind: 'object', object: 'Secret', name: from.name, key: from.key }, id, keyValue<number | undefined>(look(objects.secrets, from.name), from.key, from.optional, secretSize));
+      const valued = keyValue<number | undefined>(look(objects.secrets, from.name), from.key, from.optional, (size) => secretMasked(objects, from.name, from.key, size));
+      return make({ kind: 'object', object: 'Secret', name: from.name, key: from.key }, id, valued, moved(valued, 'Secret', from.name, from.key));
     }
   }
 }

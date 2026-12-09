@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { expectNoProse } from '../../../contract/prose';
 import { toPodDetail } from '../../../pod/data/object';
+import { configurationOf } from '../../configuration';
 import { entryIdOf } from '../../containers';
 import { envModel, type ReferencedObjects } from '../../env';
 import { podFacts, runtimeFacts, templateTags } from '../../facts';
@@ -13,8 +14,11 @@ import { budgetOf, qosOfSubject, resourcesOf, scalesOf } from '../../resources';
 import { placementOf } from '../../scheduling';
 import { podSecurity } from '../../security';
 import { containerNamed, labConfigMapData, labPod, labSecretSizes } from '../../testing';
+import { volumeUseOf } from '../../volumeUse';
+import { containerHeaders } from '../containerHeaders';
 
 import { BudgetSection } from './BudgetSection';
+import { ConfigurationSection } from './ConfigurationSection';
 import { DetailsSection } from './DetailsSection';
 import { EnvironmentSection } from './EnvironmentSection';
 import { LifecycleSection } from './LifecycleSection';
@@ -25,8 +29,10 @@ import { PortsSection } from './PortsSection';
 import { ResourcesSection } from './ResourcesSection';
 import { RuntimeSection } from './RuntimeSection';
 import { PodSecuritySection, SecuritySection } from './SecuritySection';
+import { StartupSection } from './StartupSection';
 import { TagsSection } from './TagsSection';
 import { layOutTables, renderSection, resolve } from './testing';
+import { VolumesSection } from './VolumesSection';
 
 // The sections are pictures, not paragraphs: on the lab's real Pod, drawn whole, no text node of any section is a sentence.
 
@@ -64,6 +70,7 @@ describe('no sentence', () => {
 
   it('stands on the sections of the Pod', () => {
     const { spec } = POD;
+    const volumes = volumeUseOf(spec, 'cv1');
     const ports = [...(spec.containers ?? [])].flatMap((one) => portsOf(one, spec).map((port) => ({ container: one.name, port })));
     const facts = podFacts(subject);
     const { container } = renderSection(
@@ -71,7 +78,10 @@ describe('no sentence', () => {
         <BudgetSection model={budgetOf(spec)} qos={qosOfSubject(subject)} />
         <PlacementSection model={placementOf(spec, POD)} resolve={resolve} />
         <NetworkSection facts={facts} ports={ports} />
-        <PodSecuritySection model={podSecurity(spec)} />
+        <ConfigurationSection model={configurationOf(spec, 'cv1')} containers={containerHeaders(subject)} resolve={resolve} />
+        {volumes === undefined ? null : <VolumesSection model={volumes} containers={containerHeaders(subject)} />}
+        <PodSecuritySection model={podSecurity(spec)} containers={containerHeaders(subject)} />
+        <StartupSection pod={POD} />
         <DetailsSection facts={facts} resolve={resolve} />
         <TagsSection title="Labels" tags={templateTags({ mode: 'template', spec, labels: { workload: 'deployment' }, annotations: {}, namespace: 'cv1' }).labels} />
       </>,

@@ -48,9 +48,41 @@ describe('annotations: a value that can hold a credential is not in the data at 
     'example.io/db_password',
     'example.io/db_passwd',
     'example.io/service_credentials',
+    // a bare `pass` is a word of a name where a separator stands before it and after it (or an end of the name), and a name that ends in `auth config` holds one: the credentials of a registry
+    'example.io/db_pass',
+    'example.io/db-pass',
+    'example.io/pass',
+    'example.io/docker_auth_config',
+    'example.io/gpg-passphrase',
+    // `pwd` is the other short word of a password (`MYSQL_PWD`), told by where it stands as `pass` is; and a key is one of encryption, signing, a token's (jwt), ssh and master, besides an API's, a private one and an access one
+    'example.io/mysql_pwd',
+    'example.io/db-pwd',
+    'example.io/pwd',
+    'example.io/encryption-key',
+    'example.io/signing_key',
+    'example.io/jwt.key',
+    'example.io/jwtkey',
+    'example.io/ssh-key',
+    'example.io/master_key',
     'kubectl.kubernetes.io/last-applied-configuration',
   ];
-  const ordinary = ['example.io/author', 'example.io/owner-team', 'example.io/monkey-business', 'example.io/keyboard', 'example.io/description', 'kubernetes.io/change-cause'];
+  const ordinary = [
+    'example.io/author',
+    'example.io/owner-team',
+    'example.io/monkey-business',
+    'example.io/keyboard',
+    'example.io/description',
+    'kubernetes.io/change-cause',
+    // `pass` inside a word is no `pass` word of a name
+    'example.io/compass',
+    'example.io/bypass-cache',
+    'example.io/ssl-passthrough',
+    'example.io/auth-config-file',
+    // `pwd` inside a word is no `pwd` word of a name, and the other words of a key are no key of a credential
+    'example.io/oldpwd',
+    'example.io/turkey',
+    'example.io/hockey-stick',
+  ];
   const models = annotationModels(pairs(...credentials, ...ordinary));
 
   it('protects each key that names a credential, and the last applied configuration of any object, whatever separates the words of the name', () => {
@@ -109,6 +141,14 @@ describe('the same answers as the Pod page', () => {
     'example.io/api-key',
     'example.io/author',
     'example.io/db_password',
+    'example.io/db_pass',
+    'example.io/docker_auth_config',
+    'example.io/mysql_pwd',
+    'example.io/jwt-key',
+    'example.io/ssh.key',
+    'example.io/master-key',
+    'example.io/oldpwd',
+    'example.io/compass',
     'zeta.example.io/note',
     'alpha.example.io/note',
   );

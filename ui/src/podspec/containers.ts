@@ -1,6 +1,6 @@
 import type { StateRole } from '../kinds/status';
 
-import type { ContainerSpec } from './object';
+import type { ContainerSpec, PodSpecDetail } from './object';
 import { resourcesText } from './quantity';
 
 // The containers of a template, as plain data: what each runs, what it exposes and what it asks for. A Pod's page adds what the platform says of each one now (its state, readiness and restarts: `pod/overview/model.ts`); a workload's template runs
@@ -10,6 +10,12 @@ export type ContainerKind = 'regular' | 'init' | 'ephemeral';
 
 /** What names a container's entry in the Containers tab: its kind and its name, which the spec keeps unique among the containers of one kind. */
 export const entryIdOf = (kind: ContainerKind, name: string): string => `${kind}:${name}`;
+
+/** The containers of a spec in the order of the list of the tab (the init containers, the containers, the debug containers), each with the id of its entry. */
+export function entriesOf(spec: PodSpecDetail): ReadonlyArray<{ readonly id: string; readonly kind: ContainerKind; readonly container: ContainerSpec }> {
+  const lists: ReadonlyArray<readonly [ContainerKind, readonly ContainerSpec[] | undefined]> = [['init', spec.initContainers], ['regular', spec.containers], ['ephemeral', spec.ephemeralContainers]];
+  return lists.flatMap(([kind, containers]) => (containers ?? []).map((container) => ({ id: entryIdOf(kind, container.name), kind, container })));
+}
 
 /** What each kind of container is called where the containers are listed: the title of its section of the Overview, and of its group in the menu of the Logs button. */
 export const CONTAINER_KIND_TITLES: Readonly<Record<ContainerKind, string>> = { regular: 'Containers', init: 'Init containers', ephemeral: 'Debug containers' };
