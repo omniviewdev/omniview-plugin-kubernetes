@@ -153,6 +153,13 @@ describe('the containers of a Pod, as a matrix of the controls', () => {
     expect(heads()).toEqual(['Containers', 'Level', 'Privileged', 'Capabilities', 'Host port', 'AppArmor', 'SELinux', '/proc', 'Seccomp', 'Probe host', 'Non-root', 'Non-zero UID', 'Escalation', 'Drop ALL']);
   });
 
+  // Thirteen columns with their names in a line are 991 to 1,003 px wide, more than the panel at 1280 x 800 (728 px) and at 1440 x 900 (880 px): the matrix scrolls (seen in WebKit and in Chromium), the last four columns at the first size and the last two at the second are out
+  // of sight, and with classic scrollbars the one that scrolls takes the height of the last row. The kit turns every column name upright when one of them is longer than twelve characters, so that the columns are as narrow as their marks: the level's own is the one that is.
+  it('has the names of its columns upright, so that the thirteen columns are as narrow as their marks and fit the panel', () => {
+    drawPod();
+    expect(table()).toHaveAttribute('data-ov-vertical', 'true');
+  });
+
   it('says the level a container reaches in the first column, in its word and the state of it: the container that makes the Pod Privileged is named', () => {
     drawPod([{ securityContext: RESTRICTED }, {}, { securityContext: { privileged: true } }]);
     const level = (row: string) => marks(row, 'Level')[0] as HTMLElement;
