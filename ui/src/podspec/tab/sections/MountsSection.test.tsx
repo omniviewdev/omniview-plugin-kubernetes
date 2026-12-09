@@ -93,3 +93,65 @@ describe('the mounts of a container', () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+// A tree holds absolute paths with slashes, and says every path as one (`PathTree` would say `/C:\data` of `C:\data`, as a path from the root). A Windows container mounts at `C:\data` and at `\\.\pipe\name`, and the API accepts both: such a path is said as it was
+// written, in a line of its own that has the same cells as a line of the tree, and where one of the paths of the container is such a path none is in a tree, since a tree would have to say the others differently from the way they are said there.
+describe('the mounts of a container that has a path that is not an absolute path with slashes', () => {
+  const WINDOWS = [
+    { name: 'scratch', mountPath: 'C:\\data\\logs' },
+    { name: 'config', mountPath: 'C:\\data\\config', readOnly: true, subPath: 'cfg' },
+    { name: 'tls', mountPath: '\\\\.\\pipe\\docker_engine', readOnly: true },
+  ];
+  const lineOf = (root: Element, path: string): HTMLElement => {
+    const line = [...root.querySelectorAll('[data-mount]')].find((mount) => mount.getAttribute('data-mount') === path)?.closest('li');
+    if (!(line instanceof HTMLElement)) {
+      throw new TypeError(`no line of ${path}`);
+    }
+
+    return line;
+  };
+
+  it('say each path as it was written, and not as a path from the root: no tree is drawn', () => {
+    const { container } = draw({ volumeMounts: WINDOWS });
+    for (const path of ['C:\\data\\logs', 'C:\\data\\config', '\\\\.\\pipe\\docker_engine']) {
+      expect(within(list()).getByText(path)).toBeInTheDocument();
+    }
+
+    expect(list()).not.toHaveTextContent('/C:');
+    expect(list()).not.toHaveTextContent('/\\\\');
+    expect(container.querySelector('[data-ov-part="path-tree"]')).toBeNull();
+  });
+
+  it('are a line for each path, in the order of the paths, in a list that is named as the tree is', () => {
+    const { container } = draw({ volumeMounts: WINDOWS });
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(3);
+    expect([...container.querySelectorAll('[data-mount]')].map((mount) => mount.getAttribute('data-mount'))).toEqual(['C:\\data\\config', 'C:\\data\\logs', '\\\\.\\pipe\\docker_engine']);
+    expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
+  it('say on each line what a line of the tree says, in its order: the kind of volume, the path, and after it the path inside the volume, what the volume is of and whether it can be written', () => {
+    const { container } = draw({ volumeMounts: WINDOWS });
+    const [kind, path, end] = Array.from(lineOf(container, 'C:\\data\\config').children) as [HTMLElement, HTMLElement, HTMLElement];
+    expect(kind).toHaveTextContent('ConfigMap');
+    expect(path).toHaveTextContent('C:\\data\\config');
+    expect(within(end).getByRole('link', { name: /app-config/ })).toHaveAttribute('href', '#/configmap?namespace=cv1&name=app-config');
+    expect(end.querySelector('[data-ov-tip="Sub path cfg"]')).toHaveTextContent('cfg');
+    expect(end).toHaveTextContent('Read only');
+    const [logsKind, , logsEnd] = Array.from(lineOf(container, 'C:\\data\\logs').children) as [HTMLElement, HTMLElement, HTMLElement];
+    expect(logsKind).toHaveTextContent('EmptyDir');
+    expect(logsEnd).toHaveTextContent('Read and write');
+  });
+
+  it('are lines for every path of the container where one of them is not a path with slashes: the others are said as they were written too', () => {
+    const { container } = draw({ volumeMounts: [{ name: 'scratch', mountPath: '/tmp' }, { name: 'config', mountPath: '/etc/app' }, { name: 'tls', mountPath: 'C:\\data' }] });
+    expect(container.querySelector('[data-ov-part="path-tree"]')).toBeNull();
+    for (const path of ['/etc/app', '/tmp', 'C:\\data']) {
+      expect(within(list()).getByText(path)).toBeInTheDocument();
+    }
+  });
+
+  it('are a tree for a container whose paths all have slashes, as they were', () => {
+    const { container } = draw({ volumeMounts: [{ name: 'scratch', mountPath: '/tmp' }, { name: 'config', mountPath: '/etc/app' }] });
+    expect(container.querySelector('[data-ov-part="path-tree"]')).not.toBeNull();
+  });
+});
