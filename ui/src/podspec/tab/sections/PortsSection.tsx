@@ -1,4 +1,4 @@
-import { Button, Chip, Icon, SectionCard } from '@omniviewdev/kit';
+import { Button, Chip, ChipRow, Icon, MiddleEllipsis, SectionCard, type ChipRowItem } from '@omniviewdev/kit';
 
 import type { PortProbe, PortRow } from '../../ports';
 import type { PaneAction } from '../actions';
@@ -24,45 +24,58 @@ function Forward({ action }: { readonly action: PaneAction }) {
   );
 }
 
-/** A list of ports: each its number, its protocol and its name, with what says more of it: the probes that check it, another container that declares it, the port it is open on at the node, and a Forward. */
+/** What the chips of a port say, each with its words for the `+N` that lists the ones the cell has no room for: the container, the probes, a duplicate, the port on the node. A chip is 14 px of edge, and 30 with its glyph. */
+function moreOf({ port, container }: PortItem): readonly ChipRowItem[] {
+  const hostTip = port.hostPort === undefined ? '' : `Open on the node at ${port.hostIP === undefined || port.hostIP === '' ? '' : `${port.hostIP}:`}${String(port.hostPort)}`;
+  return [
+    ...(container === undefined
+      ? []
+      : [{ key: 'container', label: container, chrome: 30, node: <Chip size="small" tone="muted" icon="box">{container}</Chip> }]),
+    ...port.probes.map((probe): ChipRowItem => ({ key: probe, label: PROBE_WORDS[probe], chrome: 30, node: <Chip size="small" icon="activity">{PROBE_WORDS[probe]}</Chip> })),
+    ...(port.duplicate
+      ? [{ key: 'duplicate', label: 'Duplicate', chrome: 30, node: <Chip size="small" tone="error" icon="triangle-alert" tip="Declared by another container">Duplicate</Chip> }]
+      : []),
+    ...(port.hostPort === undefined
+      ? []
+      : [{ key: 'node', label: `Node ${String(port.hostPort)}`, chrome: 30, node: <Chip size="small" tone="warning" icon="server" tip={hostTip}>{`Node ${String(port.hostPort)}`}</Chip> }]),
+  ];
+}
+
+/**
+ * A list of ports: each its number, its protocol and its name, with what says more of it: the probes that check it, another container that declares it, the port it is open on at the node, and a Forward. A row never wraps, so every row is as tall as another at any width:
+ * the rows are one grid, each of the same six cells (`data-cell`) in the same columns, whether it has a name, chips or a Forward. The name is cut at the end where the column is short, the chips are one row of the kit's that gives way to a `+N`, and the end cell keeps the width of a
+ * Forward in every row of the list, where one has it.
+ */
 export function PortList({ ports }: { readonly ports: readonly PortItem[] }) {
+  const end = ports.some(({ forward }) => forward !== undefined);
   return (
-    <ul className={styles.ports} aria-label="Ports">
-      {ports.map(({ port, container, forward }) => (
-        <li key={`${container ?? ''}:${port.key}`} className={styles.port} data-port={port.number}>
-          <Icon name="network" size={16} />
-          <span className={styles.portNumber}>{port.number}</span>
-          <Chip size="small">{port.protocol}</Chip>
-          {port.name === undefined ? null : <span className={styles.portName}>{port.name}</span>}
-          {container === undefined ? null : (
-            <span className={styles.portContainer}>
-              <Chip size="small" tone="muted" icon="box">
-                {container}
-              </Chip>
+    <ul className={styles.ports} aria-label="Ports" data-end={end ? 'forward' : 'none'}>
+      {ports.map((item) => {
+        const { port, container, forward } = item;
+        const more = moreOf(item);
+        return (
+          <li key={`${container ?? ''}:${port.key}`} className={styles.port} data-port={port.number}>
+            <span className={styles.portGlyph} data-cell="glyph">
+              <Icon name="network" size={16} />
             </span>
-          )}
-          {port.probes.map((probe) => (
-            <Chip key={probe} size="small" icon="activity">
-              {PROBE_WORDS[probe]}
-            </Chip>
-          ))}
-          {port.duplicate ? (
-            <Chip size="small" tone="error" icon="triangle-alert" tip="Declared by another container">
-              Duplicate
-            </Chip>
-          ) : null}
-          {port.hostPort === undefined ? null : (
-            <Chip size="small" tone="warning" icon="server" tip={`Open on the node at ${port.hostIP === undefined || port.hostIP === '' ? '' : `${port.hostIP}:`}${String(port.hostPort)}`}>
-              {`Node ${String(port.hostPort)}`}
-            </Chip>
-          )}
-          {forward === undefined ? null : (
-            <span className={styles.portEnd}>
-              <Forward action={forward} />
+            <span className={styles.portNumber} data-cell="number">
+              {port.number}
             </span>
-          )}
-        </li>
-      ))}
+            <span className={styles.portProtocol} data-cell="protocol">
+              <Chip size="small">{port.protocol}</Chip>
+            </span>
+            <span className={styles.portName} data-cell="name">
+              {port.name === undefined ? null : <MiddleEllipsis>{port.name}</MiddleEllipsis>}
+            </span>
+            <span className={styles.portMore} data-cell="more">
+              {more.length === 0 ? null : <ChipRow items={more} />}
+            </span>
+            <span className={styles.portEnd} data-cell="end">
+              {forward === undefined ? null : <Forward action={forward} />}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

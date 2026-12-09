@@ -71,57 +71,62 @@
 
 /* --- ports ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
 
+/* A list of ports is one grid and each row takes its six cells from it (a subgrid), so the columns line up down the list and a row never wraps: it is as tall as another at any width. The name gives way at its end, the chips are one row that gives way to a +N, and the end
+   cell is as wide as a Forward when the list has one (and nothing when it has none, so a template's list does not hold a column empty). */
 .ports {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 16px 5ch max-content fit-content(12rem) minmax(0, 1fr) max-content;
+  column-gap: var(--ov-spacing-8);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.ports[data-end="none"] {
+  grid-template-columns: 16px 5ch max-content fit-content(12rem) minmax(0, 1fr);
+}
+
+.ports[data-end="none"] .portEnd {
+  display: none;
+}
+
 .port {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: var(--ov-spacing-8);
   min-height: var(--ov-control-height);
   min-width: 0;
 }
 
-.port > * {
-  flex: 0 0 auto;
-}
-
-.port > .portName,
-.port > .portContainer {
-  flex: 0 1 auto;
+.portGlyph {
+  display: inline-flex;
 }
 
 .portNumber {
-  min-width: 5ch;
   font-family: var(--ov-font-code);
   font-variant-ligatures: none;
   font-variant-numeric: tabular-nums;
 }
 
+.portProtocol {
+  display: inline-flex;
+}
+
 .portName {
-  color: var(--ov-fg-muted);
   min-width: 0;
+  color: var(--ov-fg-muted);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.portContainer {
+.portMore {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .portEnd {
-  margin-inline-start: auto;
-  flex: none;
+  display: inline-flex;
+  justify-content: flex-end;
 }
 
 /* --- tiles ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
