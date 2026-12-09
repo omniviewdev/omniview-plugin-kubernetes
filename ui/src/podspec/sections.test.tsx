@@ -1,4 +1,5 @@
 import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -27,6 +28,28 @@ const template = {
 
 const sectionsOf = (status: boolean): readonly DetailSection[] => podSpecSections(podSpecModel(podSpecOf(template), 'checkout'), { resolve: detailTarget, status });
 const idsOf = (section: DetailSection | undefined) => (section?.kind === 'table' ? section.columns.map((column: { readonly id: string }) => column.id) : []);
+
+describe('the rows of the tables of a template', () => {
+  it('carry the key of the visual of each container, the part of the workload the window\'s store resolves (the logo of its image), once the page has read the workload, as the rows of a Pod do', () => {
+    const model = podSpecModel(podSpecOf(template), 'checkout', 'address:deploy');
+    expect(model.containers.map((row) => row.visual)).toEqual([resourceVisualKey('address:deploy', ['container', 'app'])]);
+    expect(model.initContainers.map((row) => row.visual)).toEqual([resourceVisualKey('address:deploy', ['initContainer', 'setup'])]);
+  });
+
+  it('have no key before then: the generic container', () => {
+    expect(podSpecModel(podSpecOf(template), 'checkout').containers.map((row) => row.visual)).toEqual([undefined]);
+  });
+
+  it('are made with the address of the record the page of a workload reads, by every kind that makes Pods', () => {
+    const of = (kind: string, spec: unknown) => ({ apiVersion: 'apps/v1', kind, metadata: { name: 'orders', namespace: 'checkout', labels: {}, annotations: {} }, spec, status: {} });
+    const deployment = hostRecord(of('Deployment', { replicas: 1, selector: {}, template: { spec: template } }), 'deployment:orders', 'k8s:apps/deployments');
+    expect(deploymentOverview(deployment).template?.containers.map((row) => row.visual)).toEqual([resourceVisualKey(deployment.addressKey, ['container', 'app'])]);
+    const set = hostRecord(of('StatefulSet', { replicas: 1, selector: {}, template: { spec: template } }), 'statefulset:orders', 'k8s:apps/statefulsets');
+    expect(statefulSetOverview(set).template?.initContainers.map((row) => row.visual)).toEqual([resourceVisualKey(set.addressKey, ['initContainer', 'setup'])]);
+    const cron = hostRecord(of('CronJob', { schedule: '0 * * * *', jobTemplate: { spec: { template: { spec: template } } } }), 'cronjob:orders', 'k8s:batch/cronjobs');
+    expect(cronJobOverview(cron).template?.containers.map((row) => row.visual)).toEqual([resourceVisualKey(cron.addressKey, ['container', 'app'])]);
+  });
+});
 
 describe('the sections of a template', () => {
   it('are the containers, the init containers and the volumes, in the order of the design, and none for what the template does not have', () => {

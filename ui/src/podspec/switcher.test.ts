@@ -87,6 +87,13 @@ describe('the list of a template', () => {
     expect(itemOf(template, 'regular:api')?.visual).toEqual({ fallback: 'box' });
   });
 
+  it('draws each container as the part of the workload the window\'s store has a visual for, as it does for a Pod, and the workload\'s own visual for the template, which stands for its Pods, once the page has read the workload', () => {
+    const addressed: PodSpecSubject = { ...template, addressKey: 'address:deploy' };
+    expect(itemOf(addressed, 'pod')?.visual).toEqual({ visual: resourceVisualKey('address:deploy'), fallback: 'box' });
+    expect(itemOf(addressed, 'regular:api')?.visual).toEqual({ visual: resourceVisualKey('address:deploy', ['container', 'api']), fallback: 'box' });
+    expect(itemOf(addressed, 'init:migrate')?.visual).toEqual({ visual: resourceVisualKey('address:deploy', ['initContainer', 'migrate']), fallback: 'box' });
+  });
+
   it('still marks a sidecar, which a template says by the restart policy of the container', () => {
     expect(itemOf(template, 'init:proxy')?.marks).toEqual([{ icon: 'repeat', label: 'Sidecar' }]);
   });

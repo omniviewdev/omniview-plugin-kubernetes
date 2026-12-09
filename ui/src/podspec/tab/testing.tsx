@@ -1,4 +1,4 @@
-import { LinkProvider } from '@omniviewdev/kit';
+import { LinkProvider, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { vi, type Mock } from 'vitest';
 
@@ -30,13 +30,21 @@ export const podOf = (spec: Record<string, unknown>, status: Record<string, unkn
   addressKey: undefined,
 });
 
-/** A spec as the template of a workload. */
-export const templateOf = (spec: Record<string, unknown>, labels: Record<string, string> = {}, annotations: Record<string, string> = {}): ContainersTabProps['subject'] => ({
+/** A spec as the template of a workload: its labels and annotations, the key of its visual in the window's store once the page has read it, and the selector its controller finds the Pods by. */
+export const templateOf = (
+  spec: Record<string, unknown>,
+  labels: Record<string, string> = {},
+  annotations: Record<string, string> = {},
+  addressKey: string | undefined = undefined,
+  selector: Extract<ContainersTabProps['subject'], { readonly mode: 'template' }>['selector'] = undefined,
+): ContainersTabProps['subject'] => ({
   mode: 'template',
   spec: toPodDetail({ spec }).spec,
   labels,
   annotations,
   namespace: 'cv1',
+  addressKey,
+  selector,
 });
 
 /** The ConfigMaps and the Secrets of the lab as the plugin's backend sends them, every one read. */
@@ -81,13 +89,18 @@ export function actionsOf(over: Partial<PodPaneActions> = {}): SpiedActions {
   };
 }
 
-export function renderTab(subject: ContainersTabProps['subject'], over: Partial<ContainersTabProps> = {}) {
-  const props: ContainersTabProps = { subject, resolve: detailTarget, page: pageOf(subject), ...over };
-  const tree = (current: ContainersTabProps) => (
-    <LinkProvider handler={handler}>
-      <ContainersTab {...current} />
-    </LinkProvider>
-  );
+/** The tab drawn as the window draws it: with the visuals its store holds, when a test says it holds some (without a source a glyph draws what it falls back to). */
+export function renderTab(subject: ContainersTabProps['subject'], over: Partial<ContainersTabProps> & { readonly visuals?: VisualSource } = {}) {
+  const { visuals, ...given } = over;
+  const props: ContainersTabProps = { subject, resolve: detailTarget, page: pageOf(subject), ...given };
+  const tree = (current: ContainersTabProps) => {
+    const tab = (
+      <LinkProvider handler={handler}>
+        <ContainersTab {...current} />
+      </LinkProvider>
+    );
+    return visuals === undefined ? tab : <VisualSourceProvider source={visuals}>{tab}</VisualSourceProvider>;
+  };
   const view = render(tree(props));
   return { ...view, props, update: (next: Partial<ContainersTabProps>) => { view.rerender(tree({ ...props, ...next })); } };
 }
