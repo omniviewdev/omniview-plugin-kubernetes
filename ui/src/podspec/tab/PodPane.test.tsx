@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import styles from './tab.module.css';
-import { actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, rulesOf, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import { actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What the first entry of the list says: the Pod as a whole, or for a workload its template. Each section is a picture of one thing the spec says and no section is there for a spec that says nothing of it: the budget of the Pod's resources, where it
 // may run, how it is reached, how it is secured, what it is made with. Every section has the same shape for a Pod and for a template: the subject decides what is in it.
@@ -283,7 +284,14 @@ describe('the containers beside the level of the Pod', () => {
 // row, the region is then taller than it is, and a scrollbar up and down appears and cuts that row (seen in WebKit with the panel at 480 px, where the Security matrix is 572 px wide). The kit has no part to say that a matrix scrolls across only: the plugin's stylesheet
 // (the one layer a plugin may style in) says it by the attribute the kit gives its region, and this holds the stylesheet to the kit's markup.
 describe('the matrices of the Pod, where the panel is narrower than their columns', () => {
-  const rules = () => rulesOf(path.join(import.meta.dirname, 'tab.module.css'), styles);
+  /** The rules of the pane's stylesheet: each a selector, written for the elements of this page (the class names of a CSS module are hashed), and what it declares. */
+  const rules = (): ReadonlyArray<{ readonly selector: string; readonly declarations: string }> => {
+    const css = readFileSync(path.join(import.meta.dirname, 'tab.module.css'), 'utf8').replaceAll(/\/\*[\s\S]*?\*\//gu, '');
+    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector = '', declarations = '']) => ({
+      selector: selector.trim().replaceAll(/\.([A-Za-z][\w-]*)/gu, (_whole, name: string) => `.${styles[name] ?? name}`),
+      declarations,
+    }));
+  };
 
   it.each(['Controls of each container', 'Objects read by each container', 'Volumes mounted by each container'])('%s scrolls across and not up and down', (name) => {
     open(podSubject('showcase'));
