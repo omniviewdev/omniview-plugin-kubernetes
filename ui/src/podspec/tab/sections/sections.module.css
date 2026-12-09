@@ -396,29 +396,11 @@
   overflow-wrap: anywhere;
 }
 
-/* --- lifecycle: each timeline is a group, with a gap above it and its word in the empty cell of its axis ----------------------------------------------------------------- */
+/* --- lifecycle: each timeline is a group, with a gap above it; its word is the timeline's own caption ------------------------------------------------------------------- */
 
 .phases {
   display: flex;
   flex-direction: column;
   gap: var(--ov-spacing-16);
   min-width: 0;
-}
-
-.phase {
-  position: relative;
-  min-width: 0;
-}
-
-.phaseName {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 0;
-  display: flex;
-  align-items: center;
-  min-block-size: var(--ov-row-height);
-  color: var(--ov-fg);
-  font-size: var(--ov-fs-13);
-  font-weight: 600;
-  line-height: var(--ov-lh-16);
 }

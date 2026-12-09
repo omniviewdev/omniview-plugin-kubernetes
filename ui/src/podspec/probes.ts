@@ -11,8 +11,6 @@ export type LifecycleModel = {
   /** Seconds, from zero. */
   readonly domain: readonly [number, number];
   readonly rows: readonly TimelineRow[];
-  /** A line at the moment, while the container has not started. */
-  readonly now?: TimelineMark;
 };
 
 /** The numbers the platform gives a probe that states none, and the grace period of a Pod that states none. */
@@ -120,7 +118,7 @@ function hookRow(id: string, label: string, action: ProbeAction, ports: readonly
 
 // --- the three timelines ----------------------------------------------------------------------------------------------------------------------------------------------
 
-function startOf(container: ContainerSpec, since: number | undefined): LifecycleModel | undefined {
+function startOf(container: ContainerSpec): LifecycleModel | undefined {
   const { startupProbe, lifecycle } = container;
   const hook = lifecycle?.postStart === undefined ? undefined : hookRow('postStart', 'postStart', lifecycle.postStart, container.ports);
   const startup = startupProbe === undefined ? undefined : probeRow('startup', 'Startup', startupProbe, container.ports, KILLS, true);
@@ -138,7 +136,7 @@ function startOf(container: ContainerSpec, since: number | undefined): Lifecycle
     end = Math.max(end, lifecycle.postStart.seconds ?? 0);
   }
 
-  return { id: 'start', label: 'Start', domain: [0, Math.max(end, 1)], rows, ...(since === undefined ? {} : { now: { at: since, label: 'Now', tone: 'info' as const } }) };
+  return { id: 'start', label: 'Start', domain: [0, Math.max(end, 1)], rows };
 }
 
 /** What the kubelet does when the liveness probe fails: it kills the container, and the Pod's restart policy (the container's own, where it has one) decides whether a new one is made. A Pod that never restarts leaves it killed. */
@@ -198,14 +196,17 @@ function stopOf(container: ContainerSpec, spec: PodSpecDetail, reported: string 
 }
 
 /**
- * What a container does when it starts, runs and stops, as the timelines that have something to say: the hook that runs when it is made and the startup probe, the liveness and the readiness probes, the hook that runs before the signal
- * and the grace period it is given. A container with no probe, no hook and the default grace period has none. `sinceCreated` is the seconds since a container that has not started was made, which draws a line at the moment on Start. `stopSignal` is
- * the signal the Pod's status reports for the container.
+ * The line at the moment on Start, for a container whose current run began `elapsed` seconds ago and has not passed its startup yet: where it is in the window the timeline draws. It is the view's to draw, with a clock of its own, so that the
+ * model stays time-free.
  */
-export function lifecycleOf(
-  container: ContainerSpec,
-  spec: PodSpecDetail,
-  { sinceCreated, stopSignal }: { readonly sinceCreated?: number | undefined; readonly stopSignal?: string | undefined } = {},
-): readonly LifecycleModel[] {
-  return [startOf(container, sinceCreated), runOf(container, spec), stopOf(container, spec, stopSignal)].filter((model): model is LifecycleModel => model !== undefined);
+export function nowMark(elapsed: number): TimelineMark {
+  return { at: elapsed, label: `Now ${spanText(elapsed)}`, tone: 'info' };
+}
+
+/**
+ * What a container does when it starts, runs and stops, as the timelines that have something to say: the hook that runs when it is made and the startup probe, the liveness and the readiness probes, the hook that runs before the signal
+ * and the grace period it is given. A container with no probe, no hook and the default grace period has none. `stopSignal` is the signal the Pod's status reports for the container.
+ */
+export function lifecycleOf(container: ContainerSpec, spec: PodSpecDetail, { stopSignal }: { readonly stopSignal?: string | undefined } = {}): readonly LifecycleModel[] {
+  return [startOf(container), runOf(container, spec), stopOf(container, spec, stopSignal)].filter((model): model is LifecycleModel => model !== undefined);
 }

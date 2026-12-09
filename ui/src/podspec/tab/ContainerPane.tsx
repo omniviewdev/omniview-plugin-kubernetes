@@ -74,7 +74,7 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
         <ResourcesSection model={models.resources} scales={models.scales} qos={models.qos} />
         <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} />
       </div>
-      <LifecycleSection model={models.lifecycle} />
+      <LifecycleSection model={models.lifecycle} waitingSince={models.waitingSince} />
       <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />
       <MountsSection model={models.mounts} resolve={resolve} />
       <div className={styles.pair}>

@@ -27,6 +27,8 @@ export type PaneModels = {
   readonly qos: { readonly qos: Qos; readonly derived: boolean };
   readonly ports: readonly PortRow[];
   readonly lifecycle: readonly LifecycleModel[];
+  /** When the current run of the container began, while it is running and has not started (its startup probe has not passed): the moment that Start has a line at, counted by the clock of the section. Not a clock: the instant. */
+  readonly waitingSince: number | undefined;
   readonly mounts: MountsModel;
   readonly security: ContainerSecurity | undefined;
   readonly runtime: readonly FactRow[];
@@ -60,6 +62,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
     qos: qosOfSubject(subject),
     ports: portsOf(container, spec),
     lifecycle: lifecycleOf(container, spec, { stopSignal: status?.stopSignal }),
+    waitingSince: status?.started === false ? startedAtOf(status) : undefined,
     mounts: mountsOf(spec, container, kind, namespace),
     security: podSecurity(spec).containers.get(entryIdOf(kind, name)),
     runtime: runtimeFacts(container, status),
