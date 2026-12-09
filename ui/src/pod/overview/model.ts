@@ -222,10 +222,11 @@ function conditionRows(conditions: readonly PodCondition[] | undefined): readonl
 
 /**
  * A value that can hold a credential is protected: the last applied configuration of any object, and a key that names a secret, a token, a password or a passphrase, a credential or a key (K19.2, K59). The words of a key are separated by a hyphen, an underscore,
- * a dot or nothing (`api-key`, `api_key`, `api.key`, `apikey`), so each spelling is protected. A bare `pass` is a word of a key between separators or at an end of it (`db_pass`, never `compass`), a key that ends in `auth config` holds the credentials of a
- * registry, and a slash is a separator (the key is a prefix and a name): the rule of `kinds/detail/metadata.ts`, which `metadata.test.ts` holds this one to.
+ * a dot or nothing (`api-key`, `api_key`, `api.key`, `apikey`), so each spelling is protected, and a key is one of an API, a private one, an access one, an encryption one, a signing one, a token's (`jwt`), an ssh one or a master one. A bare `pass` or `pwd` is a
+ * word of a key between separators or at an end of it (`db_pass`, `mysql_pwd`, never `compass` or `oldpwd`), a key that ends in `auth config` holds the credentials of a registry, and a slash is a separator (the key is a prefix and a name): the rule of
+ * `kinds/detail/metadata.ts`, which `metadata.test.ts` holds this one to.
  */
-const PROTECTED_ANNOTATION = /^kubectl\.kubernetes\.io\/last-applied-configuration$|secret|token|pass(?:word|wd|phrase)|(?:^|[-_./])pass(?:$|[-_./])|credential|(?:api|private|access)[-_.]?key|(?:^|[-_./])auth[-_.]?config$/i;
+const PROTECTED_ANNOTATION = /^kubectl\.kubernetes\.io\/last-applied-configuration$|secret|token|pass(?:word|wd|phrase)|(?:^|[-_./])(?:pass|pwd)(?:$|[-_./])|credential|(?:api|private|access|encryption|signing|jwt|ssh|master)[-_.]?key|(?:^|[-_./])auth[-_.]?config$/i;
 
 /** Annotations the cluster keeps for itself: bookkeeping of controllers, the last applied configuration. They sort last, so a short list shows everything and a long one reaches them behind "Show all". */
 const NOISY_ANNOTATION: readonly RegExp[] = [
