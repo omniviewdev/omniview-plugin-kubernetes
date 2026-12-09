@@ -2,6 +2,7 @@ import type { SelectorDetail } from '../kinds/detail/text';
 import type { PodDetail } from '../pod/data/object';
 
 import type { PodSpecDetail, StringMap } from './object';
+import type { Referent } from './resolve';
 
 // What the Containers tab is of: a Pod, which holds a spec and what the platform says of it now, or the template of a workload, which holds only what its author wrote. Every model and every view of the tab reads one of the two
 // and never asks what kind of object it is.
@@ -31,6 +32,10 @@ export type TemplateSubject = {
 export type PodSpecSubject = PodSubject | TemplateSubject;
 
 export const specOf = (subject: PodSpecSubject): PodSpecDetail => (subject.mode === 'pod' ? subject.pod.spec : subject.spec);
+
+/** What a reference to a field of the Pod is read against: the Pod, which answers every field it holds, or the template of a workload, which answers the fields every Pod it makes is given. */
+export const referentOf = (subject: PodSpecSubject): Referent =>
+  subject.mode === 'pod' ? { mode: 'pod', pod: subject.pod } : { mode: 'template', spec: subject.spec, namespace: subject.namespace, labels: subject.labels, annotations: subject.annotations };
 
 /** The namespace the objects the Pod's spec names are in: its own. */
 export const namespaceOf = (subject: PodSpecSubject): string | undefined => (subject.mode === 'pod' ? subject.pod.metadata.namespace : subject.namespace);

@@ -1,13 +1,14 @@
-import { Chip, DataTable, Icon, MissingValue, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { Chip, DataTable, Icon, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { useMemo, type ReactNode } from 'react';
 
-import { filterEnv, sourceObjectOf, type AbsentReason, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
+import { filterEnv, sourceObjectOf, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
 import type { ReadSecret } from '../../reveal';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
 
 import { CoveredValue, type CoveredValueProps } from './CoveredValue';
 import styles from './sections.module.css';
+import { Absent, useRefusedSecrets } from './Values';
 
 /** The variable a person asked for by pressing a reference to it: the row of it flashes once for each time it is asked. */
 export type EnvFlash = { readonly name: string; readonly serial: number };
@@ -33,55 +34,6 @@ function glyphOf(origin: EnvOrigin): IconName {
       return 'file-cog';
     case 'object':
       return lookOf(origin.object).icon;
-  }
-}
-
-/** Why a value is not there, as the tip says it. */
-function absentTip(reason: AbsentReason, origin: EnvOrigin): string {
-  const object = origin.kind === 'object' ? `${origin.object} ${origin.name}` : '';
-  switch (reason) {
-    case 'optional':
-      return 'Optional, absent';
-    case 'no-object':
-      return `${object} not found`;
-    case 'no-key':
-      return origin.kind === 'object' ? `${object} has no key ${origin.key}` : 'No key';
-    case 'denied':
-      return `No access to ${object}`;
-    case 'unread':
-      return 'Not read';
-    case 'unassigned':
-      return 'Not assigned';
-    case 'per-pod':
-      return 'Set for each Pod';
-  }
-}
-
-/** What a muted dash is named for, for a screen reader: the reasons a value is not there that are no fault. */
-const ABSENT_NAMES = { optional: 'Optional', unread: 'Not read', unassigned: 'Not assigned', 'per-pod': 'Per Pod' } as const;
-
-/** A value that is not there: an optional one is a muted dash, as is one each Pod is given its own of, one the container cannot start without is an error, one the person may not read is a lock. */
-function Absent({ reason, origin }: { readonly reason: AbsentReason; readonly origin: EnvOrigin }) {
-  const said = absentTip(reason, origin);
-  switch (reason) {
-    case 'optional':
-    case 'unread':
-    case 'unassigned':
-    case 'per-pod':
-      return <MissingValue name={ABSENT_NAMES[reason]} reason={said} />;
-    case 'denied':
-      return (
-        <span role="img" aria-label={said} {...tip(said)}>
-          <Icon name="lock" size={16} />
-        </span>
-      );
-    case 'no-object':
-    case 'no-key':
-      return (
-        <span className={styles.error} role="img" aria-label={said} {...tip(said)}>
-          <Icon name="triangle-alert" size={16} />
-        </span>
-      );
   }
 }
 
@@ -305,11 +257,7 @@ export function EnvironmentSection({
   /** What reads the value of a Secret's key when Reveal is pressed. Absent: a Secret's row is the mask and the size. */
   readonly readSecret?: ReadSecret | undefined;
 }) {
-  // A Secret that the cluster refuses to let the person read is refused for every one of its keys, so the refusal is the section's and not one row's.
-  const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
-  const onRefused = useCallback((secret: string) => {
-    setRefused((current) => (current.has(secret) ? current : new Set(current).add(secret)));
-  }, []);
+  const { refused, onRefused } = useRefusedSecrets();
   const covering = useMemo<Covering>(() => ({ container, readSecret, refused, onRefused }), [container, readSecret, refused, onRefused]);
   const columns = useMemo(() => columnsOf({ resolve, namespace, onVariable, flash, covering }), [resolve, namespace, onVariable, flash, covering]);
   const filtered = useMemo(() => filterEnv(model, filter), [model, filter]);
@@ -321,24 +269,33 @@ export function EnvironmentSection({
   const problems = model.sources.filter((source) => source.tone !== undefined && (source.count ?? 0) === 0);
   const listed = model.sources.filter((source) => !problems.includes(source));
   return (
-    <SectionCard title="Environment" level={3} {...(model.count === 0 ? {} : { meta: String(model.count) })}>
-      <div className={styles.toolbar}>
-        {listed.length > 1 ? (
-          <QuickFilters
-            label="Source"
-            total={filtered.total}
-            filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
-            selected={filter.source}
-            onSelect={(source) => { onFilter({ ...filter, source }); }}
-          />
-        ) : null}
-        {problems.map((source) => (
-          <Problem key={source.id} source={source} />
-        ))}
-        <div className={styles.search}>
-          <SearchField label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+    <SectionCard
+      title="Environment"
+      level={3}
+      {...(model.count === 0 ? {} : { count: model.count })}
+      actions={
+        <>
+          <SearchField size="row" label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+          {listed.length > 1 ? (
+            <QuickFilters
+              compact
+              label="Source"
+              total={filtered.total}
+              filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
+              selected={filter.source}
+              onSelect={(source) => { onFilter({ ...filter, source }); }}
+            />
+          ) : null}
+        </>
+      }
+    >
+      {problems.length === 0 ? null : (
+        <div className={styles.toolbar}>
+          {problems.map((source) => (
+            <Problem key={source.id} source={source} />
+          ))}
         </div>
-      </div>
+      )}
       <DataTable label="Environment variables" rows={lines} getRowKey={(line) => line.key} columns={columns} pending={model.pending} maxHeight={420} />
     </SectionCard>
   );

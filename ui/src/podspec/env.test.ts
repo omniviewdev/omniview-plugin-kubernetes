@@ -4,7 +4,7 @@ import { MASK } from '../kinds/detail/metadata';
 import { toPodDetail, type PodDetail } from '../pod/data/object';
 
 import { tokensOf } from './command';
-import { envModel, envReferences, filterEnv, type EnvInput, type EnvModel, type ReferencedObjects } from './env';
+import { envModel, filterEnv, type EnvInput, type EnvModel, type ReferencedObjects } from './env';
 import { podSpecOf } from './object';
 import { containerNamed, labConfigMapData, labPod, labSecretSizes } from './testing';
 
@@ -473,25 +473,6 @@ describe('the variables read from a file of a volume', () => {
     const model = envOf({ env: [{ name: 'F', valueFrom: { fileKeyRef: { volumeName: 'config', path: 'env', key: 'K', optional: true } } }] });
     expect(rowOf(model, 'F')).toMatchObject({ origin: { kind: 'file', volume: 'config', path: 'env', key: 'K' }, source: 'file', value: { kind: 'absent', reason: 'unread' }, error: false });
     expect(model.sources.at(-1)).toMatchObject({ id: 'file', label: 'File', count: 1 });
-  });
-});
-
-describe('what a template reads', () => {
-  it('is the name of every ConfigMap and Secret that any of its containers reads a variable from, each once and in order', () => {
-    const template = podSpecOf({
-      initContainers: [{ name: 'i', env: [{ name: 'A', valueFrom: { secretKeyRef: { name: 'z-secret', key: 'k' } } }] }],
-      containers: [
-        { name: 'a', envFrom: [{ configMapRef: { name: 'b-map' } }, { secretRef: { name: 'a-secret' } }], env: [{ name: 'B', valueFrom: { configMapKeyRef: { name: 'a-map', key: 'k' } } }] },
-        { name: 'b', envFrom: [{ configMapRef: { name: 'b-map' } }], env: [{ name: 'C', value: 'inline' }] },
-      ],
-      ephemeralContainers: [{ name: 'e', env: [{ name: 'D', valueFrom: { secretKeyRef: { name: 'a-secret', key: 'k' } } }] }],
-    });
-    expect(envReferences(template)).toEqual({ configMaps: ['a-map', 'b-map'], secrets: ['a-secret', 'z-secret'] });
-  });
-
-  it('is nothing for a template that reads no object', () => {
-    expect(envReferences(podSpecOf({ containers: [{ name: 'a', env: [{ name: 'X', value: '1' }] }] }))).toEqual({ configMaps: [], secrets: [] });
-    expect(envReferences(podSpecOf({}))).toEqual({ configMaps: [], secrets: [] });
   });
 });
 

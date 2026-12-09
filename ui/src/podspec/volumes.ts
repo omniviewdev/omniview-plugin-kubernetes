@@ -176,13 +176,14 @@ export function markOf(volume: VolumeSpec): VolumeMark {
   }
 }
 
-const own = (source: Readonly<Record<string, unknown>>, key: string): string | undefined => {
+/** The text a source holds under a key, or nothing when it holds none or an empty one. */
+export const own = (source: Readonly<Record<string, unknown>>, key: string): string | undefined => {
   const value = source[key];
   return typeof value === 'string' && value !== '' ? value : undefined;
 };
 
 /** A value as the object it is, with its fields as they come: anything that is not an object has none. */
-const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {});
+export const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {});
 
 const chip = (key: string, text: string, more: Partial<Omit<VolumeSource, 'key' | 'as' | 'text'>> = {}): VolumeSource => ({ key, as: 'chip', text, mono: false, ...more });
 const fact = (key: string, text: string, more: Partial<Omit<VolumeSource, 'key' | 'as' | 'text'>> = {}): VolumeSource => ({ key, as: 'fact', text, mono: false, ...more });
@@ -321,7 +322,7 @@ const TOKEN_VOLUME = /^kube-api-access-/;
  * The token volume every Pod gets from its service account: a projected volume with that name that carries the account's token. It says nothing about this Pod, so it is not listed. A volume
  * that only has the name (a ConfigMap a person called `kube-api-access-settings`) is one of the Pod's own, and is listed with its mounts.
  */
-const isTokenVolume = (volume: VolumeSpec): boolean =>
+export const isTokenVolume = (volume: VolumeSpec): boolean =>
   TOKEN_VOLUME.test(volume.name) && volume.kind === 'projected' && Array.isArray(volume.source.sources) && volume.source.sources.some((entry) => 'serviceAccountToken' in fieldsOf(entry));
 
 /** The rows of the Volumes table. `namespace` is where the objects the volumes name live: the template's own. */

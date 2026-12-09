@@ -59,7 +59,7 @@ describe('no sentence', () => {
         <PortsSection model={portsOf(api, spec)} />
         <LifecycleSection model={lifecycleOf(api, spec)} />
         <EnvironmentSection model={envModel({ container: api, spec, pod: POD, objects: OBJECTS })} resolve={resolve} namespace="cv1" filter={{ source: null, query: '' }} onFilter={() => undefined} onVariable={() => undefined} />
-        <MountsSection model={mountsOf(spec, api, 'regular', 'cv1')} resolve={resolve} />
+        <MountsSection model={mountsOf(spec, api, 'regular', 'cv1', { objects: OBJECTS, referent: { mode: 'pod', pod: POD } })} resolve={resolve} namespace="cv1" container="api" />
         <SecuritySection model={security} containers={containerHeaders(subject)} entry={entryIdOf('regular', 'api')} />
         <RuntimeSection model={runtimeFacts(api, status)} />
       </>,

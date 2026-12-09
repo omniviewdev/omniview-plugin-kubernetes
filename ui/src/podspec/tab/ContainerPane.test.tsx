@@ -435,12 +435,21 @@ describe('the mounts of a container', () => {
     expect([...mounts.querySelectorAll('[data-mount]')].map((mount) => mount.getAttribute('data-mount'))).toEqual(['/', '/etc/app', '/etc/tls/tls.crt', '/tmp', '/var/lib/data', '/var/log/node', '/www']);
   });
 
-  it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only', () => {
+  it('say what each is of, as the Overview\'s table of volumes does: a link to the object a volume reads, and whether it is read-only, in the kit\'s access chip', () => {
     const { container } = renderTab(podSubject('showcase'));
-    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest('[data-ov-part="row"]') ?? null;
+    const rowOf = (path: string) => container.querySelector(`[data-mount="${path}"]`)?.closest<HTMLElement>('[data-ov-part="row"]') ?? null;
     expect(within(rowOf('/etc/app') as HTMLElement).getByRole('link', { name: /app-config/ })).toHaveAttribute('href', '#/configmap?namespace=cv1&name=app-config');
-    expect(rowOf('/etc/app')).toHaveTextContent(/Read only/i);
-    expect(rowOf('/www')).toHaveTextContent(/Read and write|Read-write/i);
+    expect(within(rowOf('/etc/app') as HTMLElement).getByRole('img', { name: 'Read-only' })).toBeInTheDocument();
+    expect(within(rowOf('/www') as HTMLElement).getByRole('img', { name: 'Read and write' })).toBeInTheDocument();
+  });
+
+  it('open to the keys of an object that the tab read, with what is in them: the ConfigMap of a volume, which the Overview\'s table of volumes cannot say', () => {
+    const { container } = renderTab(podSubject('showcase'));
+    const row = container.querySelector('[data-mount="/etc/app"]')?.closest('[data-ov-part="row"]');
+    fireEvent.click(row?.querySelector('[data-ov-part="toggle"]') as HTMLElement);
+    const files = within(row?.closest('li')?.querySelector('[data-ov-part="details"]') as HTMLElement).getAllByRole('listitem');
+    expect(files.map((file) => file.getAttribute('data-file'))).toEqual(['DATABASE_URL', 'LOG_LEVEL', 'REGION']);
+    expect(files[2]).toHaveTextContent('eu-west-1');
   });
 
   it('mark a path inside a volume that the platform never updates while the container runs', () => {

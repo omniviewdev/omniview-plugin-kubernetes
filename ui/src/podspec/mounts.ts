@@ -1,9 +1,10 @@
 import type { ContainerKind } from './containers';
+import { filesOf, type MountFile, type MountReading } from './mountFiles';
 import type { ContainerSpec, PodSpecDetail } from './object';
 import { markOf, sourcesOf, volumesModel, type VolumeRow } from './volumes';
 
 // The mounts of one container, as the Overview's table of volumes says them (the same model, `volumes.ts`: the kind of each volume, what its source names, whether it is read-only) filtered to the container and sorted by path, with
-// what the table does not say of a mount: the root file system, a device, a path inside a volume that is never updated, a propagation that reaches the node, a read-only that is recursive.
+// what the table does not say of a mount: the root file system, a device, a path inside a volume that is never updated, a propagation that reaches the node, a read-only that is recursive, and the files that a volume of an API object holds (`mountFiles.ts`).
 
 export type MountMark = {
   readonly id: 'static' | 'bidirectional' | 'recursive';
@@ -19,6 +20,8 @@ export type MountRow = {
   readonly row: VolumeRow;
   readonly access: MountAccess;
   readonly marks: readonly MountMark[];
+  /** The files the mount holds, for a volume of an API object: its keys and what is in them. None for a volume that holds none of the API's, and for the root file system and a device. */
+  readonly files: readonly MountFile[] | undefined;
 };
 
 export type MountsModel = { readonly rows: readonly MountRow[] };
@@ -45,6 +48,7 @@ function rootRow(container: ContainerSpec, kind: ContainerKind): MountRow {
     key: 'root',
     access: 'read-only',
     marks: [],
+    files: undefined,
     row: {
       key: 'root',
       volume: '',
@@ -56,16 +60,20 @@ function rootRow(container: ContainerSpec, kind: ContainerKind): MountRow {
   };
 }
 
-/** The mounts of a container, in the order of their paths, the root file system first. `namespace` is where the objects the volumes name live. */
-export function mountsOf(spec: PodSpecDetail, container: ContainerSpec, kind: ContainerKind, namespace: string | undefined): MountsModel {
+/** The mounts of a container, in the order of their paths, the root file system first. `namespace` is where the objects the volumes name live, and `reading` what the files of a volume are read against. */
+export function mountsOf(spec: PodSpecDetail, container: ContainerSpec, kind: ContainerKind, namespace: string | undefined, reading: MountReading): MountsModel {
   const mounted = volumesModel(spec, namespace).rows.filter((row) => row.mount?.container === container.name && row.mount.kind === kind);
-  const mounts: readonly MountRow[] = mounted.map((row) => ({
-    key: row.key,
-    // A row of a volume mounted more than once says its volume on each: this table is of one container, so each row stands alone.
-    row: { ...row, first: true },
-    access: row.mount?.readOnly === true ? 'read-only' : 'read-write',
-    marks: marksOf(row),
-  }));
+  const mounts: readonly MountRow[] = mounted.map((row) => {
+    const volume = spec.volumes.find((candidate) => candidate.name === row.volume);
+    return {
+      key: row.key,
+      // A row of a volume mounted more than once says its volume on each: this table is of one container, so each row stands alone.
+      row: { ...row, first: true },
+      access: row.mount?.readOnly === true ? 'read-only' : 'read-write',
+      marks: marksOf(row),
+      files: volume === undefined ? undefined : filesOf(volume, row.mount?.subPath, spec, container, reading),
+    };
+  });
   const devices = container.devices.flatMap((device): MountRow[] => {
     const volume = spec.volumes.find((candidate) => candidate.name === device.name);
     return volume === undefined
@@ -75,6 +83,7 @@ export function mountsOf(spec: PodSpecDetail, container: ContainerSpec, kind: Co
           key: `device:${device.name}:${device.devicePath}`,
           access: 'device',
           marks: [],
+          files: undefined,
           row: {
             key: `device:${device.name}:${device.devicePath}`,
             volume: volume.name,

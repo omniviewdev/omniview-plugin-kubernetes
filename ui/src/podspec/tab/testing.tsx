@@ -1,4 +1,4 @@
-import { LinkProvider, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { vi, type Mock } from 'vitest';
 
@@ -96,7 +96,9 @@ export function renderTab(subject: ContainersTabProps['subject'], over: Partial<
   const tree = (current: ContainersTabProps) => {
     const tab = (
       <LinkProvider handler={handler}>
-        <ContainersTab {...current} />
+        <MenuHost>
+          <ContainersTab {...current} />
+        </MenuHost>
       </LinkProvider>
     );
     return visuals === undefined ? tab : <VisualSourceProvider source={visuals}>{tab}</VisualSourceProvider>;

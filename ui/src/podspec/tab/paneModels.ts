@@ -9,7 +9,7 @@ import { portsOf, type PortRow } from '../ports';
 import { lifecycleOf, type LifecycleModel } from '../probes';
 import { qosOfSubject, resourcesOf, scalesOf, type ContainerResource, type Qos } from '../resources';
 import { podSecurity, type PodSecurity } from '../security';
-import { namespaceOf, specOf, type PodSpecSubject } from '../subject';
+import { namespaceOf, referentOf, specOf, type PodSpecSubject } from '../subject';
 import { listedOf, type Listed } from '../switcher';
 
 import { containerHeaders } from './containerHeaders';
@@ -71,7 +71,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
     ports: portsOf(container, spec),
     lifecycle: lifecycleOf(container, spec, { stopSignal: status?.stopSignal }),
     waitingSince: status?.started === false ? startedAtOf(status) : undefined,
-    mounts: mountsOf(spec, container, kind, namespace),
+    mounts: mountsOf(spec, container, kind, namespace, { objects, referent: referentOf(subject) }),
     security: podSecurity(spec),
     containers: containerHeaders(subject),
     entry: entryIdOf(kind, name),

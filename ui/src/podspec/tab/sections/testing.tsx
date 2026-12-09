@@ -1,4 +1,4 @@
-import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
 import { act, render, within, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -22,7 +22,7 @@ export function layOutTables(): void {
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: function get(this: HTMLElement) { return this.getAttribute('role') === 'region' ? 900 : 0; } });
 }
 
-export const renderSection = (element: ReactElement): RenderResult => render(<LinkProvider handler={handler}>{element}</LinkProvider>);
+export const renderSection = (element: ReactElement): RenderResult => render(<LinkProvider handler={handler}><MenuHost>{element}</MenuHost></LinkProvider>);
 
 /** A spec with the containers a test says, each named by its position (`c0`, `c1`). */
 export const specOf = (containers: ReadonlyArray<Record<string, unknown>>, rest: Record<string, unknown> = {}): PodSpecDetail =>

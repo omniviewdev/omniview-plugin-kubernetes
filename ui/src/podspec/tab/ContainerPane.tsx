@@ -61,7 +61,7 @@ export function ContainerPane({ subject, kind, name, objects, resolve, actions, 
     { id: 'ports', content: <PortsSection model={models.ports} forward={live === undefined ? undefined : (port) => live.forward(name, port)} /> },
     { id: 'lifecycle', content: <LifecycleSection model={models.lifecycle} waitingSince={models.waitingSince} />, span: 'full' },
     { id: 'environment', content: <EnvironmentSection model={environment} resolve={resolve} namespace={namespace} container={name} filter={filter} onFilter={setFilter} onVariable={onVariable} flash={flash} readSecret={readSecret} />, span: 'full' },
-    { id: 'mounts', content: <MountsSection model={models.mounts} resolve={resolve} />, span: 'full' },
+    { id: 'mounts', content: <MountsSection model={models.mounts} resolve={resolve} namespace={namespace} container={name} readSecret={readSecret} />, span: 'full' },
     { id: 'security', content: <SecuritySection model={models.security} containers={models.containers} entry={models.entry} level={3} />, span: 'full' },
     { id: 'runtime', content: <RuntimeSection model={models.runtime} /> },
   ];

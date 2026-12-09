@@ -3,7 +3,7 @@ import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v1'
 import { looksLikeCredential } from '../kinds/detail/metadata';
 import type { PodDetail } from '../pod/data/object';
 
-import type { ContainerSpec, EnvFromSource, EnvVar, PodSpecDetail, StringMap } from './object';
+import type { ContainerSpec, EnvVar, PodSpecDetail, StringMap } from './object';
 import { expand, resolveField, resolveResource, type Answer, type Referent, type Scope } from './resolve';
 
 // The environment of a container as the kubelet makes it: the variables of `envFrom` in the order it lists them, then those of `env`, a later definition of a name winning over an earlier one. One name is one row, and the definitions it
@@ -177,7 +177,7 @@ export function platformSets(name: string, spec: PodSpecDetail): boolean {
 const linesOf = (value: string): number => (value === '' ? 1 : value.replace(/\n$/, '').split('\n').length);
 
 /** What a value says where it is drawn: its text, with each reference to a variable that is known as what the variable holds, and each that is not as it was written. */
-const previewOf = (segments: readonly EnvSegment[]): string => segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('');
+export const previewOf = (segments: readonly EnvSegment[]): string => segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('');
 
 const textValue = (segments: readonly EnvSegment[]): EnvValue => ({ kind: 'text', segments, lines: linesOf(previewOf(segments)) });
 
@@ -223,7 +223,7 @@ function knownText(value: EnvValue): string | undefined {
 }
 
 /** What a reference to a field or a resource comes to, as the row says it. */
-function answered(answer: Answer, path: string): EnvValue {
+export function answered(answer: Answer, path: string): EnvValue {
   switch (answer.kind) {
     case 'text':
       return { kind: 'resolved', text: answer.text };
@@ -238,13 +238,13 @@ function answered(answer: Answer, path: string): EnvValue {
   }
 }
 
-const absent = (reason: AbsentReason): EnvValue => ({ kind: 'absent', reason });
+export const absent = (reason: AbsentReason): EnvValue => ({ kind: 'absent', reason });
 
 // --- the objects a variable reads --------------------------------------------------------------------------------------------------------------------------------------
 
-type Looked<O> = { readonly state: 'pending' | 'denied' | 'failed' | 'missing' } | { readonly state: 'found'; readonly object: O };
+export type Looked<O> = { readonly state: 'pending' | 'denied' | 'failed' | 'missing' } | { readonly state: 'found'; readonly object: O };
 
-function look<O>(read: Read<O>, name: string): Looked<O> {
+export function look<O>(read: Read<O>, name: string): Looked<O> {
   if (read.state === 'ready') {
     const object = read.objects.get(name);
     return object === undefined ? { state: 'missing' } : { state: 'found', object };
@@ -253,10 +253,10 @@ function look<O>(read: Read<O>, name: string): Looked<O> {
   return { state: read.state === 'loading' ? 'pending' : read.state };
 }
 
-type Valued = { readonly value: EnvValue; readonly error: boolean };
+export type Valued = { readonly value: EnvValue; readonly error: boolean };
 
 /** The value of one key of an object, or why it is not there: an object or a key that the spec requires and is not there is an error, one it marks optional is not. */
-function keyValue<V>(looked: Looked<ReadonlyMap<string, V>>, key: string, optional: boolean | undefined, found: (value: V | undefined) => EnvValue): Valued {
+export function keyValue<V>(looked: Looked<ReadonlyMap<string, V>>, key: string, optional: boolean | undefined, found: (value: V | undefined) => EnvValue): Valued {
   switch (looked.state) {
     case 'pending':
       return { value: { kind: 'pending' }, error: false };
@@ -282,7 +282,7 @@ function envFromKeys(kind: 'configMap' | 'secret', name: string, objects: Refere
   return looked.state === 'found' ? { state: 'found', keys: [...looked.object].map(([key, size]) => [key, secretMasked(objects, name, key, size)] as const) } : looked;
 }
 
-const configMapText = (value: string | undefined): EnvValue => textValue(value === undefined || value === '' ? [] : [{ kind: 'text', text: value }]);
+export const configMapText = (value: string | undefined): EnvValue => textValue(value === undefined || value === '' ? [] : [{ kind: 'text', text: value }]);
 
 /** What the page knows of an object besides its keys. */
 const factsOf = (objects: ReferencedObjects, kind: 'ConfigMap' | 'Secret', name: string): ObjectFacts | undefined => {
@@ -291,7 +291,7 @@ const factsOf = (objects: ReferencedObjects, kind: 'ConfigMap' | 'Secret', name:
 };
 
 /** A Secret's key while it is covered: its size, and what a press of Reveal asks the host for when the page knows the Secret by its incarnation (the action refuses a request without one, so none is offered without). */
-function secretMasked(objects: ReferencedObjects, name: string, key: string, size: number | undefined): EnvValue {
+export function secretMasked(objects: ReferencedObjects, name: string, key: string, size: number | undefined): EnvValue {
   const facts = factsOf(objects, 'Secret', name);
   return facts?.source === undefined
     ? { kind: 'masked', size }
@@ -506,33 +506,6 @@ function definitionOf(
       return make({ kind: 'object', object: 'Secret', name: from.name, key: from.key }, id, valued, moved(valued, 'Secret', from.name, from.key));
     }
   }
-}
-
-// --- the objects a template reads ------------------------------------------------------------------------------------------------------------------------------------
-
-/** The name of every ConfigMap and Secret that any container of a template reads a variable from, each once, in the order of their names: what the page reads to fill the rows. */
-export function envReferences(spec: PodSpecDetail): { readonly configMaps: readonly string[]; readonly secrets: readonly string[] } {
-  const configMaps = new Set<string>();
-  const secrets = new Set<string>();
-  const containers = [...(spec.initContainers ?? []), ...(spec.containers ?? []), ...(spec.ephemeralContainers ?? [])];
-  const fromEntries = (entries: readonly EnvFromSource[]): void => {
-    for (const { ref } of entries) {
-      (ref.kind === 'configMap' ? configMaps : secrets).add(ref.name);
-    }
-  };
-  for (const container of containers) {
-    fromEntries(container.envFrom);
-    for (const { from } of container.env) {
-      if (from?.kind === 'configMapKeyRef') {
-        configMaps.add(from.name);
-      } else if (from?.kind === 'secretKeyRef') {
-        secrets.add(from.name);
-      }
-    }
-  }
-
-  const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  return { configMaps: [...configMaps].sort(byName), secrets: [...secrets].sort(byName) };
 }
 
 // --- the filter ------------------------------------------------------------------------------------------------------------------------------------------------------------------
