@@ -1,0 +1,21 @@
+import { SectionCard } from '@omniviewdev/kit';
+
+import type { FactRow } from '../../facts';
+import type { Resolve } from '../../sections';
+
+import { Facts } from './Facts';
+
+const NOWHERE: Resolve = () => undefined;
+
+/** How a container runs, where it is not as every container does: the user the runtime started it as and the settings that are not the defaults. Nothing when everything is. */
+export function RuntimeSection({ model }: { readonly model: readonly FactRow[] }) {
+  if (model.length === 0) {
+    return null;
+  }
+
+  return (
+    <SectionCard title="Runtime" pad>
+      <Facts facts={model} resolve={NOWHERE} />
+    </SectionCard>
+  );
+}

@@ -1,0 +1,286 @@
+import { Chip, DataTable, Icon, MissingValue, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { useMemo, type ReactNode } from 'react';
+
+
+import { MASK } from '../../../kinds/detail/metadata';
+import { filterEnv, type AbsentReason, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvValue } from '../../env';
+import { bytesText } from '../../quantity';
+import type { Resolve } from '../../sections';
+import { lookOf } from '../../volumes';
+
+import styles from './sections.module.css';
+
+/** The variable a person asked for by pressing a reference to it: the row of it flashes once for each time it is asked. */
+export type EnvFlash = { readonly name: string; readonly serial: number };
+
+/** One line of the table: a variable, or a definition of it that a later one overrides, which is a line of its own under the winner. */
+type Line = { readonly key: string; readonly row: EnvRow; readonly shadow?: EnvShadow };
+
+/** The longest a value's whole text is in a tip. */
+const TIP_LIMIT = 2000;
+
+const originOf = ({ row, shadow }: Line): EnvOrigin => shadow?.origin ?? row.origin;
+const valueOf = ({ row, shadow }: Line): EnvValue => shadow?.value ?? row.value;
+
+function glyphOf(origin: EnvOrigin): IconName {
+  switch (origin.kind) {
+    case 'inline':
+      return 'pencil';
+    case 'field':
+      return 'arrow-down-to-line';
+    case 'resource':
+      return 'gauge';
+    case 'file':
+      return 'file-cog';
+    case 'object':
+      return lookOf(origin.object).icon;
+  }
+}
+
+/** Why a value is not there, as the tip says it. */
+function absentTip(reason: AbsentReason, origin: EnvOrigin): string {
+  const object = origin.kind === 'object' ? `${origin.object} ${origin.name}` : '';
+  switch (reason) {
+    case 'optional':
+      return 'Optional, absent';
+    case 'no-object':
+      return `${object} not found`;
+    case 'no-key':
+      return origin.kind === 'object' ? `${object} has no key ${origin.key}` : 'No key';
+    case 'denied':
+      return `No access to ${object}`;
+    case 'unread':
+      return 'Not read';
+    case 'unassigned':
+      return 'Not assigned';
+  }
+}
+
+/** A value that is not there: an optional one is a muted dash, one the container cannot start without is an error, one the person may not read is a lock. */
+function Absent({ reason, origin }: { readonly reason: AbsentReason; readonly origin: EnvOrigin }) {
+  const said = absentTip(reason, origin);
+  switch (reason) {
+    case 'optional':
+    case 'unread':
+    case 'unassigned':
+      return <MissingValue name={reason === 'optional' ? 'Optional' : reason === 'unread' ? 'Not read' : 'Not assigned'} reason={said} />;
+    case 'denied':
+      return (
+        <span role="img" aria-label={said} {...tip(said)}>
+          <Icon name="lock" size={16} />
+        </span>
+      );
+    case 'no-object':
+    case 'no-key':
+      return (
+        <span className={styles.error} role="img" aria-label={said} {...tip(said)}>
+          <Icon name="triangle-alert" size={16} />
+        </span>
+      );
+  }
+}
+
+/** The first line of a value that has several, each reference to another variable a button named for it, and the references that are not defined before the value as the text they are. */
+function Segments({ value, onVariable }: { readonly value: Extract<EnvValue, { readonly kind: 'text' }>; readonly onVariable: (name: string) => void }) {
+  const nodes: ReactNode[] = [];
+  let whole = '';
+  let cut = false;
+  for (const [index, segment] of value.segments.entries()) {
+    if (segment.kind === 'ref') {
+      whole += `$(${segment.name})`;
+      if (!cut) {
+        nodes.push(
+          segment.defined ? (
+            <button key={index} type="button" className={styles.token} aria-label={segment.name} data-token={segment.name} onClick={() => { onVariable(segment.name); }}>
+              {`\u27e8${segment.name}\u27e9`}
+            </button>
+          ) : (
+            <span key={index} className={styles.literal} {...tip('Not defined before this value')}>
+              {`$(${segment.name})`}
+            </span>
+          ),
+        );
+      }
+    } else {
+      whole += segment.text;
+      if (!cut) {
+        const [first = ''] = segment.text.split('\n', 1);
+        nodes.push(<span key={index}>{first}</span>);
+        cut = first !== segment.text;
+      }
+    }
+  }
+
+  return (
+    <>
+      <span className={styles.envText}>{nodes}</span>
+      {value.lines > 1 ? (
+        <Chip size="small" tip={whole.slice(0, TIP_LIMIT)}>
+          {`\u21b5 ${String(value.lines)}`}
+        </Chip>
+      ) : null}
+    </>
+  );
+}
+
+function ValueView({ value, origin, onVariable }: { readonly value: EnvValue; readonly origin: EnvOrigin; readonly onVariable: (name: string) => void }) {
+  switch (value.kind) {
+    case 'text':
+      return <div className={styles.envValue}><Segments value={value} onVariable={onVariable} /></div>;
+    case 'masked':
+      return (
+        <div className={styles.envValue}>
+          <Icon name="key-round" size={12} />
+          <span className={styles.mask}>{MASK}</span>
+          {value.size === undefined ? null : <span className={styles.muted}>{bytesText(value.size) ?? ''}</span>}
+        </div>
+      );
+    case 'resolved':
+    case 'path':
+      return <div className={styles.envValue}><span className={styles.envText} {...tip(value.text)}>{value.text}</span></div>;
+    case 'pending':
+      return <span className={styles.placeholder} role="img" aria-label="Loading" />;
+    case 'absent':
+      return <Absent reason={value.reason} origin={origin} />;
+  }
+}
+
+function OriginView({ origin, namespace, resolve }: { readonly origin: EnvOrigin; readonly namespace: string | undefined; readonly resolve: Resolve }) {
+  switch (origin.kind) {
+    case 'inline':
+      return null;
+    case 'field':
+      return <span className={styles.originKey}>{origin.path}</span>;
+    case 'resource':
+      return <span className={styles.originKey}>{origin.resource}</span>;
+    case 'file':
+      return <span className={styles.originKey}>{`${origin.volume} \u00b7 ${origin.key}`}</span>;
+    case 'object': {
+      const { icon, type } = lookOf(origin.object);
+      return (
+        <div className={styles.origin}>
+          <ResourceChip kind={origin.object} icon={icon} type={type} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
+            {origin.name}
+          </ResourceChip>
+          <span className={styles.originKey}>{origin.key}</span>
+        </div>
+      );
+    }
+  }
+}
+
+function linesOf(rows: readonly EnvRow[]): readonly Line[] {
+  return rows.flatMap((row): Line[] => [{ key: row.name, row }, ...row.shadowed.map((shadow, index): Line => ({ key: `${row.name}:${String(index)}`, row, shadow }))]);
+}
+
+const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : `$(${segment.name})`)).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
+
+type ColumnsInput = { readonly resolve: Resolve; readonly namespace: string | undefined; readonly onVariable: (name: string) => void; readonly flash: EnvFlash | undefined };
+
+function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): ReadonlyArray<DataTableColumn<Line>> {
+  return [
+    {
+      id: 'name',
+      header: 'Name',
+      fit: 'id',
+      lead: 22,
+      text: (line) => [{ text: line.shadow === undefined ? line.row.name : `\u21b3 ${line.row.name}`, font: 'mono' }],
+      cell: (line) => {
+        const { row, shadow } = line;
+        const flashing = shadow === undefined && flash?.name === row.name;
+        const glyph = <Icon name={glyphOf(originOf(line))} size={16} />;
+        return (
+          <div className={styles.envName} data-env={row.name} data-shadowed={shadow === undefined ? undefined : ''}>
+            {shadow === undefined ? (
+              <span className={row.error ? styles.error : undefined}>{glyph}</span>
+            ) : (
+              <span className={styles.shadowLead} aria-hidden="true">
+                {'\u21b3'}
+              </span>
+            )}
+            <span key={flashing ? flash?.serial : 'still'} className={shadow === undefined ? (flashing ? styles.flash : undefined) : styles.shadow} {...(shadow === undefined ? {} : tip(`Overridden by ${shadow.overriddenBy}`))}>
+              {row.name}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      id: 'value',
+      header: 'Value',
+      fit: 'flex',
+      text: (line) => [{ text: textOf(valueOf(line)).split('\n', 1)[0] ?? '', font: 'mono' }],
+      cell: (line) =>
+        line.shadow === undefined ? (
+          <ValueView value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
+        ) : (
+          <div className={styles.shadow}>
+            <ValueView value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
+          </div>
+        ),
+    },
+    {
+      id: 'origin',
+      header: 'From',
+      fit: 'flex',
+      text: (line) => {
+        const origin = originOf(line);
+        return [{ text: origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '', font: 'mono' }];
+      },
+      cell: (line) => <OriginView origin={originOf(line)} namespace={namespace} resolve={resolve} />,
+    },
+  ];
+}
+
+/**
+ * The variables a container runs with, one row for each name, sorted by name; a definition that a later one overrides is a row under the one that wins. The values of a Secret are never here: the row has the mask and the size. A search field
+ * and, where the variables come from more than one source, a filter for each source narrow the rows; the filter is the caller's (`filter`), so that a reference to a variable in the command line can set it. `onVariable` is called with the name
+ * of a variable that a reference in a value names; `flash` marks the row of the variable the caller asked for.
+ */
+export function EnvironmentSection({
+  model,
+  resolve,
+  namespace,
+  filter,
+  onFilter,
+  onVariable,
+  flash,
+}: {
+  readonly model: EnvModel;
+  readonly resolve: Resolve;
+  /** Where the objects the variables name live. */
+  readonly namespace: string | undefined;
+  readonly filter: EnvFilter;
+  readonly onFilter: (next: EnvFilter) => void;
+  readonly onVariable: (name: string) => void;
+  readonly flash?: EnvFlash | undefined;
+}) {
+  const columns = useMemo(() => columnsOf({ resolve, namespace, onVariable, flash }), [resolve, namespace, onVariable, flash]);
+  const filtered = useMemo(() => filterEnv(model, filter), [model, filter]);
+  const lines = useMemo(() => linesOf(filtered.rows), [filtered]);
+  if (model.count === 0) {
+    return null;
+  }
+
+  return (
+    <SectionCard title="Environment" meta={String(model.count)}>
+      <div className={styles.toolbar}>
+        {model.sources.length > 1 ? (
+          <QuickFilters
+            label="Source"
+            total={filtered.total}
+            filters={model.sources.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
+            selected={filter.source}
+            onSelect={(source) => { onFilter({ ...filter, source }); }}
+          />
+        ) : (
+          <span />
+        )}
+        <div className={styles.search}>
+          <SearchField label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ ...filter, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+        </div>
+      </div>
+      <DataTable label="Environment variables" rows={lines} getRowKey={(line) => line.key} columns={columns} pending={model.pending && lines.length === 0} maxHeight={420} />
+    </SectionCard>
+  );
+}
