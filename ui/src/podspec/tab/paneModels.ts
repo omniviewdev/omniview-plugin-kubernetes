@@ -50,7 +50,7 @@ export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name:
   const { spec: container, status } = listed;
   const spec = specOf(subject);
   const namespace = namespaceOf(subject);
-  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects, startedAt: startedAtOf(status) });
+  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, template: subject.mode === 'template' ? subject : undefined, objects, startedAt: startedAtOf(status) });
   return {
     listed,
     namespace,

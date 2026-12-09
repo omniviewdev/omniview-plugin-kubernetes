@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { MASK } from '../kinds/detail/metadata';
 import { toPodDetail } from '../pod/data/object';
 
-import { containerNamed } from './testing';
 import { podSpecOf } from './object';
 import { expand, resolveField, resolveResource, type Referent } from './resolve';
+import { containerNamed } from './testing';
 
 // Where a spec refers to something the platform fills in (a field of the Pod, a limit of the container, the value of another variable), the page says what the reference comes to wherever the spec's own words can say it, and says what it cannot know in
 // the one way it cannot: a Pod that has not been given the field, a template whose Pods will each have their own. The answers are one module's, so every place that refers (the environment, the files of a downward API volume) says the same.

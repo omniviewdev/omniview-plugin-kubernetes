@@ -182,10 +182,10 @@ describe('a value that is not there', () => {
 describe('a reference to another variable', () => {
   const model = modelOf({ env: [{ name: 'DB_USER', value: 'app' }, { name: 'URL', value: 'postgres://$(DB_USER)@$(LATER)/shop' }, { name: 'LATER', value: 'x' }] });
 
-  it('is a button named for the variable when it is defined before the value, which asks for it', () => {
+  it('is a button named for the variable and for what it holds when it is defined before the value, which asks for it', () => {
     const onVariable = vi.fn();
     draw(model, { onVariable });
-    fireEvent.click(within(rowOf('URL')).getByRole('button', { name: 'DB_USER' }));
+    fireEvent.click(within(rowOf('URL')).getByRole('button', { name: 'DB_USER: app' }));
     expect(onVariable).toHaveBeenCalledWith('DB_USER');
   });
 

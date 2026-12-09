@@ -258,7 +258,7 @@ describe('a reference in a value to a variable that the platform sets', () => {
   });
 
   it('is the container\'s own variable when the container defines the name, which wins over the platform\'s', () => {
-    expect(ref({}, '$(KUBERNETES_SERVICE_HOST)', [{ name: 'KUBERNETES_SERVICE_HOST', value: 'mine' }])).toEqual([{ kind: 'ref', name: 'KUBERNETES_SERVICE_HOST', defined: true, platform: false }]);
+    expect(ref({}, '$(KUBERNETES_SERVICE_HOST)', [{ name: 'KUBERNETES_SERVICE_HOST', value: 'mine' }])).toEqual([{ kind: 'ref', name: 'KUBERNETES_SERVICE_HOST', defined: true, platform: false, resolved: 'mine' }]);
   });
 });
 

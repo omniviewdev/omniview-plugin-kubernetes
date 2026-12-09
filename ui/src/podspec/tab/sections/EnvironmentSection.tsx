@@ -52,17 +52,23 @@ function absentTip(reason: AbsentReason, origin: EnvOrigin): string {
       return 'Not read';
     case 'unassigned':
       return 'Not assigned';
+    case 'per-pod':
+      return 'Set for each Pod';
   }
 }
 
-/** A value that is not there: an optional one is a muted dash, one the container cannot start without is an error, one the person may not read is a lock. */
+/** What a muted dash is named for, for a screen reader: the reasons a value is not there that are no fault. */
+const ABSENT_NAMES = { optional: 'Optional', unread: 'Not read', unassigned: 'Not assigned', 'per-pod': 'Per Pod' } as const;
+
+/** A value that is not there: an optional one is a muted dash, as is one each Pod is given its own of, one the container cannot start without is an error, one the person may not read is a lock. */
 function Absent({ reason, origin }: { readonly reason: AbsentReason; readonly origin: EnvOrigin }) {
   const said = absentTip(reason, origin);
   switch (reason) {
     case 'optional':
     case 'unread':
     case 'unassigned':
-      return <MissingValue name={reason === 'optional' ? 'Optional' : reason === 'unread' ? 'Not read' : 'Not assigned'} reason={said} />;
+    case 'per-pod':
+      return <MissingValue name={ABSENT_NAMES[reason]} reason={said} />;
     case 'denied':
       return (
         <span role="img" aria-label={said} {...tip(said)}>
@@ -89,10 +95,16 @@ function Segments({ name, value, onVariable }: { readonly name: string; readonly
   let cut = false;
   for (const [index, segment] of value.segments.entries()) {
     if (segment.kind === 'ref') {
-      whole += `$(${segment.name})`;
+      whole += segment.resolved ?? `$(${segment.name})`;
       if (!cut) {
+        const [first = ''] = (segment.resolved ?? '').split('\n', 1);
         nodes.push(
-          segment.defined ? (
+          segment.defined && segment.resolved !== undefined ? (
+            // What the variable holds, where it is known, in the place of the reference; the button is still the one that shows that variable alone, and its tip is the reference.
+            <button key={index} type="button" className={styles.token} aria-label={`${segment.name}: ${first}`} data-token={segment.name} onClick={() => { onVariable(segment.name); }} {...tip(`$(${segment.name})`)}>
+              {first}
+            </button>
+          ) : segment.defined ? (
             <button key={index} type="button" className={styles.token} aria-label={segment.name} data-token={segment.name} onClick={() => { onVariable(segment.name); }}>
               {`\u27e8${segment.name}\u27e9`}
             </button>
@@ -104,6 +116,7 @@ function Segments({ name, value, onVariable }: { readonly name: string; readonly
             </span>
           ),
         );
+        cut = segment.resolved !== undefined && first !== segment.resolved;
       }
     } else {
       whole += segment.text;
@@ -183,7 +196,7 @@ function linesOf(rows: readonly EnvRow[]): readonly Line[] {
   return rows.flatMap((row): Line[] => [{ key: row.name, row }, ...row.shadowed.map((shadow, index): Line => ({ key: `${row.name}:${String(index)}`, row, shadow }))]);
 }
 
-const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : `$(${segment.name})`)).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
+const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
 
 type ColumnsInput = {
   readonly resolve: Resolve;

@@ -1,17 +1,17 @@
 import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v1';
 
-import { isProtectedAnnotation, looksLikeCredential, MASK } from '../kinds/detail/metadata';
+import { looksLikeCredential } from '../kinds/detail/metadata';
 import type { PodDetail } from '../pod/data/object';
 
-import { tokensOf } from './command';
-import type { ContainerSpec, EnvFromSource, EnvVar, EnvVarSource, PodSpecDetail } from './object';
-import { quantityOf } from './quantity';
+import type { ContainerSpec, EnvFromSource, EnvVar, PodSpecDetail, StringMap } from './object';
+import { expand, resolveField, resolveResource, type Answer, type Referent, type Scope } from './resolve';
 
 // The environment of a container as the kubelet makes it: the variables of `envFrom` in the order it lists them, then those of `env`, a later definition of a name winning over an earlier one. One name is one row, and the definitions it
 // overrides stay under it. A value is read as it stands where it is evaluated: a `$(NAME)` in it is a reference to a variable defined before it, `$$` is a `$`. A Secret's value is not here and never was: the model is given the keys of a Secret
 // and the size of each, which is all the plugin's backend sends, so the row has the key, the size and the mask, and, when the page knows the Secret by its incarnation, what a press of Reveal asks the host for. An inline value whose name says it is
 // a credential is masked too, with no size, and is held for a press only: the Pod's own record holds it. Every object a row reads is the cluster's, and while it is being read, denied to the person or not there, the row says so, in that
-// order of care: a muted dash where the spec says the value may be missing, an error where it does not. A value that an object gave after the container's run began is a drift. Pure and time-free.
+// order of care: a muted dash where the spec says the value may be missing, an error where it does not. A value that an object gave after the container's run began is a drift. What a reference comes to (a field of the Pod, a resource of the container, a `$(NAME)`
+// of an earlier variable) is `resolve.ts`'s: a value says what its references come to where that is known. Pure and time-free.
 
 // --- what the rows are read from -----------------------------------------------------------------------------------------------------------------------------------------
 
@@ -63,7 +63,10 @@ export type EnvOrigin =
  * A part of a value that is text, or a reference to a variable: one that is defined before the value is, one the platform may set (a service's, which the page cannot see: the kubelet reads it, so it is neither a variable here nor left as written),
  * or one that is neither (the platform leaves it as written).
  */
-export type EnvSegment = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'ref'; readonly name: string; readonly defined: boolean; readonly platform: boolean };
+export type EnvSegment =
+  | { readonly kind: 'text'; readonly text: string }
+  /** `resolved` is what the variable holds, where it is known: a Secret's key, a field only a Pod answers and a credential are not, and a reference to one stays a reference. */
+  | { readonly kind: 'ref'; readonly name: string; readonly defined: boolean; readonly platform: boolean; readonly resolved?: string | undefined };
 
 export type AbsentReason =
   /** The spec says the value may be missing. */
@@ -77,7 +80,9 @@ export type AbsentReason =
   /** The read failed, or the value is one that this page cannot read (a file of a volume). */
   | 'unread'
   /** The Pod has not been given the field. */
-  | 'unassigned';
+  | 'unassigned'
+  /** A field that each Pod the workload makes is given its own, which the template cannot say. */
+  | 'per-pod';
 
 export type EnvValue =
   /** A value that is text: its segments, and its number of lines for the badge that opens the rest of a value that has several. */
@@ -86,7 +91,7 @@ export type EnvValue =
   | { readonly kind: 'masked'; readonly size: number | undefined; readonly reveal?: Reveal }
   /** A field of the Pod or a resource of the container, as the kubelet resolves it. */
   | { readonly kind: 'resolved'; readonly text: string }
-  /** The field of a template, which has no Pod to answer: the path itself. */
+  /** A reference the page cannot read (a resource of the wrong form): the path itself. */
   | { readonly kind: 'path'; readonly text: string }
   | { readonly kind: 'pending' }
   | { readonly kind: 'absent'; readonly reason: AbsentReason };
@@ -139,6 +144,8 @@ export type EnvInput = {
   readonly spec: PodSpecDetail;
   /** The Pod the container runs in, which answers the fields; none for the template of a workload. */
   readonly pod: PodDetail | undefined;
+  /** What the template of a workload says that every Pod it makes is given, which answers those fields where there is no Pod. */
+  readonly template?: { readonly namespace: string | undefined; readonly labels: StringMap; readonly annotations: StringMap } | undefined;
   readonly objects: ReferencedObjects;
   /** When the container's current run began, in epoch milliseconds: what a value that an object gave after it is a drift against. Absent for a template and for a container that is not running. */
   readonly startedAt?: number | undefined;
@@ -169,18 +176,66 @@ export function platformSets(name: string, spec: PodSpecDetail): boolean {
 /** The lines of a value: the line a trailing newline ends is not a line of its own. */
 const linesOf = (value: string): number => (value === '' ? 1 : value.replace(/\n$/, '').split('\n').length);
 
-const textValue = (segments: readonly EnvSegment[], raw: string): EnvValue => ({ kind: 'text', segments, lines: linesOf(raw) });
+/** What a value says where it is drawn: its text, with each reference to a variable that is known as what the variable holds, and each that is not as it was written. */
+const previewOf = (segments: readonly EnvSegment[]): string => segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('');
 
-/** `$(NAME)` is the variable, `$$` is a `$`, and anything else that starts with a `$` is itself, as the kubelet reads a value: the syntax is the command line's own (`tokensOf`). */
-function segmentsOf(value: string, defined: ReadonlySet<string>, spec: PodSpecDetail): readonly EnvSegment[] {
-  return tokensOf(value).map((part): EnvSegment => {
-    if (part.kind === 'text') {
-      return part;
+const textValue = (segments: readonly EnvSegment[]): EnvValue => ({ kind: 'text', segments, lines: linesOf(previewOf(segments)) });
+
+/**
+ * A value as the kubelet expands it (`resolve.ts`): each reference to a variable defined before it says what the variable holds, where that is known; one the platform may set after all (a service's) is not defined here and not left as written either, as the kubelet reads it.
+ */
+function segmentsOf(value: string, scope: Scope, spec: PodSpecDetail): readonly EnvSegment[] {
+  return expand(value, scope, (name) => platformSets(name, spec)).parts.map((part): EnvSegment =>
+    part.kind === 'text' ? part : { kind: 'ref', name: part.name, defined: part.defined, platform: !part.defined && platformSets(part.name, spec), resolved: part.resolved },
+  );
+}
+
+/**
+ * What a value holds as far as a later reference to it can say: the text of a value whose references are all known or left as they were written, and none for what is not known (a Secret's key, a credential, a field a template cannot answer, a service's variable).
+ * A name that is defined with no value known is still defined, so a reference to it is not left as written.
+ */
+function knownText(value: EnvValue): string | undefined {
+  switch (value.kind) {
+    case 'text': {
+      let text = '';
+      for (const segment of value.segments) {
+        if (segment.kind === 'text') {
+          text += segment.text;
+        } else if (segment.defined || segment.platform) {
+          if (segment.resolved === undefined) {
+            return undefined;
+          }
+
+          text += segment.resolved;
+        } else {
+          text += `$(${segment.name})`;
+        }
+      }
+
+      return text;
     }
 
-    const known = defined.has(part.name);
-    return { kind: 'ref', name: part.name, defined: known, platform: !known && platformSets(part.name, spec) };
-  });
+    case 'resolved':
+      return value.text;
+    default:
+      return undefined;
+  }
+}
+
+/** What a reference to a field or a resource comes to, as the row says it. */
+function answered(answer: Answer, path: string): EnvValue {
+  switch (answer.kind) {
+    case 'text':
+      return { kind: 'resolved', text: answer.text };
+    case 'masked':
+      return { kind: 'masked', size: undefined };
+    case 'unassigned':
+      return { kind: 'absent', reason: 'unassigned' };
+    case 'per-pod':
+      return { kind: 'absent', reason: 'per-pod' };
+    case 'unknown':
+      return { kind: 'path', text: path };
+  }
 }
 
 const absent = (reason: AbsentReason): EnvValue => ({ kind: 'absent', reason });
@@ -227,7 +282,7 @@ function envFromKeys(kind: 'configMap' | 'secret', name: string, objects: Refere
   return looked.state === 'found' ? { state: 'found', keys: [...looked.object].map(([key, size]) => [key, secretMasked(objects, name, key, size)] as const) } : looked;
 }
 
-const configMapText = (value: string | undefined): EnvValue => textValue(value === undefined || value === '' ? [] : [{ kind: 'text', text: value }], value ?? '');
+const configMapText = (value: string | undefined): EnvValue => textValue(value === undefined || value === '' ? [] : [{ kind: 'text', text: value }]);
 
 /** What the page knows of an object besides its keys. */
 const factsOf = (objects: ReferencedObjects, kind: 'ConfigMap' | 'Secret', name: string): ObjectFacts | undefined => {
@@ -255,103 +310,6 @@ function movedAfter(facts: ObjectFacts | undefined, key: string, startedAt: numb
 
 /** A value that a later definition overrides is not what the container runs with: what a press of Reveal would ask for is not kept with it. */
 const covered = (value: EnvValue): EnvValue => (value.kind === 'masked' ? { kind: 'masked', size: value.size } : value);
-
-// --- the fields of the Pod and the resources of the container -----------------------------------------------------------------------------------------------------------
-
-const LABEL_FIELD = /^metadata\.(labels|annotations)\['(.*)'\]$/;
-
-const entriesText = (entries: Readonly<Record<string, string>>): string =>
-  Object.entries(entries)
-    .sort(([a], [b]) => (a < b ? -1 : 1))
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-    .join('\n');
-
-const addresses = (list: ReadonlyArray<{ readonly ip?: string }> | undefined): string => (list ?? []).flatMap((address) => (address.ip === undefined ? [] : [address.ip])).join(',');
-
-/** The annotations as the downward API writes them, a line each: the value of a protected annotation (K19.2) is the mask, as on every page of the plugin. */
-const annotationsText = (annotations: Readonly<Record<string, string>>): string => entriesText(Object.fromEntries(Object.entries(annotations).map(([key, value]) => [key, isProtectedAnnotation(key) ? MASK : value])));
-
-/** The value of a field of the Pod, which is empty while the Pod has not been given it. */
-function fieldOf(pod: PodDetail, path: string): string | undefined {
-  const quoted = LABEL_FIELD.exec(path);
-  if (quoted !== null) {
-    return (quoted[1] === 'labels' ? pod.metadata.labels : pod.metadata.annotations)[quoted[2] ?? ''];
-  }
-
-  switch (path) {
-    case 'metadata.name':
-      return pod.metadata.name;
-    case 'metadata.namespace':
-      return pod.metadata.namespace;
-    case 'metadata.uid':
-      return pod.metadata.uid;
-    case 'metadata.labels':
-      return entriesText(pod.metadata.labels);
-    case 'metadata.annotations':
-      return annotationsText(pod.metadata.annotations);
-    case 'spec.nodeName':
-      return pod.spec.nodeName;
-    case 'spec.serviceAccountName':
-      return pod.spec.serviceAccountName;
-    case 'status.hostIP':
-      return pod.status.hostIP;
-    case 'status.hostIPs':
-      return addresses(pod.status.hostIPs);
-    case 'status.podIP':
-      return pod.status.podIP;
-    case 'status.podIPs':
-      return addresses(pod.status.podIPs);
-    default:
-      return undefined;
-  }
-}
-
-function fieldValue(pod: PodDetail | undefined, path: string): EnvValue {
-  if (pod === undefined) {
-    return { kind: 'path', text: path };
-  }
-
-  // A protected annotation has no value in the data: the row says it is there, and the mask is all it shows.
-  const [, kind, key = ''] = LABEL_FIELD.exec(path) ?? [];
-  if (kind === 'annotations' && isProtectedAnnotation(key) && (pod.metadata.annotations[key] ?? '') !== '') {
-    return { kind: 'masked', size: undefined };
-  }
-
-  const found = fieldOf(pod, path);
-  return found === undefined || found === '' ? absent('unassigned') : { kind: 'resolved', text: found };
-}
-
-/** What the platform fills in for a limit that the container does not set: whatever the node can give. */
-const ALLOCATABLE = 'Node allocatable';
-
-/**
- * The quantity of a container divided by the divisor and rounded up, in the unit of the divisor, as the kubelet does: the processor in thousandths of a core, everything else in whole units. The container is the one the reference names, else the one it is
- * in (an init container may be named). A limit that is not set is what the node can give; a request that is not set is the limit, which the API server gives every Pod made from a template, and nothing where there is none.
- */
-function resourceValue(spec: PodSpecDetail, container: ContainerSpec, from: Extract<EnvVarSource, { readonly kind: 'resourceFieldRef' }>): EnvValue {
-  const { resource, divisor, containerName } = from;
-  const dot = resource.indexOf('.');
-  const named = containerName === undefined || containerName === '' ? container : [...(spec.initContainers ?? []), ...(spec.containers ?? [])].find((candidate) => candidate.name === containerName);
-  if (dot < 0 || named === undefined) {
-    return { kind: 'path', text: resource };
-  }
-
-  const kind = resource.slice(0, dot);
-  const name = resource.slice(dot + 1);
-  const set = kind === 'limits' ? named.limits[name] : (named.requests[name] ?? named.limits[name]);
-  if (set === undefined) {
-    return { kind: 'resolved', text: kind === 'limits' ? ALLOCATABLE : '0' };
-  }
-
-  const amount = quantityOf(set);
-  const per = quantityOf(divisor ?? '1');
-  if (amount === undefined || per === undefined || per === 0) {
-    return { kind: 'path', text: resource };
-  }
-
-  const scale = name === 'cpu' ? 1000 : 1;
-  return { kind: 'resolved', text: String(Math.ceil(Math.round(amount * scale) / Math.round(per * scale))) };
-}
 
 // --- the model ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -383,10 +341,12 @@ const labelOfSource = (id: string): string => FIXED[id] ?? sourceObjectOf(id)?.n
 /** A definition that sets nothing: an optional reference to an object or a key that is not there, which the kubelet skips before it sets the name. */
 const skipped = (definition: Definition): boolean => definition.value.kind === 'absent' && definition.value.reason === 'optional';
 
-export function envModel({ container, spec, pod, objects, startedAt }: EnvInput): EnvModel {
+export function envModel({ container, spec, pod, template, objects, startedAt }: EnvInput): EnvModel {
   const states = new Map<string, SourceState>();
   const definitions: Definition[] = [];
-  const defined = new Set<string>();
+  // The variables defined so far, with what each holds where that is known: a later value says what its references come to.
+  const scope = new Map<string, string | undefined>();
+  const referent: Referent = pod === undefined ? { mode: 'template', spec, namespace: template?.namespace, labels: template?.labels ?? {}, annotations: template?.annotations ?? {} } : { mode: 'pod', pod };
   let pending = false;
 
   const source = (id: string): SourceState => {
@@ -425,7 +385,7 @@ export function envModel({ container, spec, pod, objects, startedAt }: EnvInput)
     if (looked.state === 'found') {
       for (const [key, value] of looked.keys) {
         const variable = `${entry.prefix ?? ''}${key}`;
-        defined.add(variable);
+        scope.set(variable, knownText(value));
         definitions.push({
           name: variable,
           via: 'envFrom',
@@ -458,10 +418,10 @@ export function envModel({ container, spec, pod, objects, startedAt }: EnvInput)
 
   // `env`: each variable in order, and each sees the variables that were defined before it. A variable that sets nothing defines no name.
   for (const variable of container.env) {
-    const definition = definitionOf(variable, container, spec, pod, objects, defined, source, startedAt);
+    const definition = definitionOf(variable, container, spec, referent, objects, scope, source, startedAt);
     define(definition);
     if (!skipped(definition)) {
-      defined.add(variable.name);
+      scope.set(variable.name, knownText(definition.value));
     }
   }
 
@@ -507,9 +467,9 @@ function definitionOf(
   variable: EnvVar,
   container: ContainerSpec,
   spec: PodSpecDetail,
-  pod: PodDetail | undefined,
+  referent: Referent,
   objects: ReferencedObjects,
-  defined: ReadonlySet<string>,
+  scope: Scope,
   source: (id: string) => SourceState,
   startedAt: number | undefined,
 ): Definition {
@@ -521,15 +481,15 @@ function definitionOf(
   if (from === undefined) {
     const raw = variable.value ?? '';
     // A value whose name says it is a credential is covered, with no size: the Pod's record holds it, and the page draws it only for a press.
-    const value: EnvValue = raw !== '' && looksLikeCredential(name) ? { kind: 'masked', size: undefined, reveal: { kind: 'inline', text: raw } } : textValue(raw === '' ? [] : segmentsOf(raw, defined, spec), raw);
+    const value: EnvValue = raw !== '' && looksLikeCredential(name) ? { kind: 'masked', size: undefined, reveal: { kind: 'inline', text: raw } } : textValue(raw === '' ? [] : segmentsOf(raw, scope, spec));
     return make({ kind: 'inline' }, 'inline', { value, error: false });
   }
 
   switch (from.kind) {
     case 'fieldRef':
-      return make({ kind: 'field', path: from.fieldPath }, 'pod', { value: fieldValue(pod, from.fieldPath), error: false });
+      return make({ kind: 'field', path: from.fieldPath }, 'pod', { value: answered(resolveField(referent, from.fieldPath), from.fieldPath), error: false });
     case 'resourceFieldRef':
-      return make({ kind: 'resource', resource: from.resource }, 'pod', { value: resourceValue(spec, container, from), error: false });
+      return make({ kind: 'resource', resource: from.resource }, 'pod', { value: answered(resolveResource(spec, container, from), from.resource), error: false });
     case 'fileKeyRef':
       return make({ kind: 'file', volume: from.volumeName, path: from.path, key: from.key }, 'file', { value: absent('unread'), error: false });
     case 'configMapKeyRef': {
@@ -594,11 +554,11 @@ export type EnvFiltered = {
   readonly counts: ReadonlyMap<string, number>;
 };
 
-/** What a row says of its value where it is drawn: the first line of a value that has several, the value of a field once the Pod resolves it, and nothing for a mask, which says nothing that a query could find. */
+/** What a row says of its value where it is drawn: the first line of a value that has several, with what each reference in it comes to, the value of a field once it resolves, and nothing for a mask, which says nothing that a query could find. */
 function shownText(value: EnvValue): string {
   switch (value.kind) {
     case 'text':
-      return (value.segments.map((segment) => (segment.kind === 'text' ? segment.text : `$(${segment.name})`)).join('').split('\n', 1)[0]) ?? '';
+      return previewOf(value.segments).split('\n', 1)[0] ?? '';
     case 'resolved':
     case 'path':
       return value.text.split('\n', 1)[0] ?? '';
