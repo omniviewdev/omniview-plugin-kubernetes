@@ -1,4 +1,4 @@
-import { Chip, Icon, PathTree, SectionCard, tip, type PathTreeRow } from '@omniviewdev/kit';
+import { Chip, Icon, MiddleEllipsis, PathTree, SectionCard, tip, type PathTreeRow } from '@omniviewdev/kit';
 
 import { VolumeSourceCell, VolumeTypeCell } from '../../cells';
 import type { MountAccess, MountMark, MountRow, MountsModel } from '../../mounts';
@@ -66,32 +66,60 @@ function Trail({ row, resolve }: { readonly row: MountRow; readonly resolve: Res
 }
 
 /**
+ * The line of a mount whose path a tree cannot say: the line of the tree without its nesting. The kind of volume, the path as it was written, in the code face and giving way in the middle, and at the end of the line what a line of the tree has there: the same
+ * cells, so that a mount is said the same way in either.
+ */
+function Line({ row, path, resolve }: { readonly row: MountRow; readonly path: string; readonly resolve: Resolve }) {
+  return (
+    <li className={styles.mountLine}>
+      <span className={styles.mountLead}>
+        <span className={styles.mountKind}>
+          <VolumeTypeCell row={row.row} />
+        </span>
+      </span>
+      <span className={styles.mountPath}>
+        <MiddleEllipsis path>{path}</MiddleEllipsis>
+      </span>
+      <span className={styles.mountEnd}>
+        <Trail row={row} resolve={resolve} />
+      </span>
+    </li>
+  );
+}
+
+/**
  * What a container mounts, as a tree of the paths in the order of the paths: the kind of volume before each path, and at the end of its line what it is of and whether it can be written. The same volumes and cells as the Overview's table of volumes; a directory
- * that two paths share is a line of its own. Nothing for a container that mounts none.
+ * that two paths share is a line of its own. A tree holds absolute paths with slashes and says every path as one (it would say `/C:\data` of the path `C:\data` of a Windows container, which the API accepts), so a container with a path that is not one has a line
+ * for each path, in the same order, as it was written: with one such path a tree would say the others differently from the way they are said in the lines. Nothing for a container that mounts none.
  */
 export function MountsSection({ model, resolve }: { readonly model: MountsModel; readonly resolve: Resolve }) {
-  const rows = model.rows.flatMap((row): readonly PathTreeRow[] =>
-    row.row.mount === undefined
-      ? []
-      : [
-        {
-          path: row.row.mount.path,
-          lead: (
-            <span className={styles.mountKind}>
-              <VolumeTypeCell row={row.row} />
-            </span>
-          ),
-          trail: <Trail row={row} resolve={resolve} />,
-        },
-      ],
-  );
-  if (rows.length === 0) {
+  const mounts = model.rows.flatMap((row) => (row.row.mount === undefined ? [] : [{ row, path: row.row.mount.path }]));
+  if (mounts.length === 0) {
     return null;
   }
 
   return (
-    <SectionCard title="Mounts" level={3} meta={String(rows.length)}>
-      <PathTree label="Mounts" rows={rows} />
+    <SectionCard title="Mounts" level={3} meta={String(mounts.length)}>
+      {mounts.every(({ path }) => path.startsWith('/')) ? (
+        <PathTree
+          label="Mounts"
+          rows={mounts.map(({ row, path }): PathTreeRow => ({
+            path,
+            lead: (
+              <span className={styles.mountKind}>
+                <VolumeTypeCell row={row.row} />
+              </span>
+            ),
+            trail: <Trail row={row} resolve={resolve} />,
+          }))}
+        />
+      ) : (
+        <ul className={styles.mountLines} aria-label="Mounts">
+          {mounts.map(({ row, path }) => (
+            <Line key={row.key} row={row} path={path} resolve={resolve} />
+          ))}
+        </ul>
+      )}
     </SectionCard>
   );
 }

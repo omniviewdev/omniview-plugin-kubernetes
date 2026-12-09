@@ -378,6 +378,52 @@
   max-inline-size: 320px;
 }
 
+/* The lines of mounts at paths that a tree cannot say (a Windows path, `C:\data`): the line of the kit's tree without its nesting, so that the two look alike. A line is as high as a row of a list at the density in force, with the hover of a row; the words
+   of a line stand on one baseline, so it is set from the top with the row's own padding, a pixel given back at the bottom as the tree does. The kind leads, the path takes what is left and gives way in the middle, and the trail is at the end. */
+.mountLines {
+  margin: 0;
+  padding: 0;
+  color: var(--ov-fg);
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-16);
+  list-style: none;
+}
+
+.mountLine {
+  display: flex;
+  box-sizing: border-box;
+  align-items: baseline;
+  min-block-size: var(--ov-row-height);
+  padding-block: var(--ov-row-pad) calc(var(--ov-row-pad) - 1px);
+  padding-inline: var(--ov-spacing-8);
+}
+
+.mountLine:hover {
+  background-color: var(--ov-hover-row);
+}
+
+.mountLead {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  margin-inline-end: var(--ov-spacing-4);
+}
+
+.mountPath {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.mountEnd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: var(--ov-spacing-8);
+}
+
 /* The path inside the volume that is mounted: quiet, in the code face, and whole. */
 .subPath {
   flex: none;
