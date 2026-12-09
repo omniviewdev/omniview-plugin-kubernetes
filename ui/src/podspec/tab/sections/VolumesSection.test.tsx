@@ -10,7 +10,7 @@ import { containerHeaders } from '../containerHeaders';
 import { matrixCell, matrixOf, renderSection } from './testing';
 import { VolumesSection } from './VolumesSection';
 
-// The volumes of a Pod whose containers share them, as a matrix of the volumes by the containers: for each pair, a mark for each place the container mounts the volume, a lock where it can only read and a pencil where it can write, with the path beside it.
+// The volumes of a Pod whose containers share them, as a matrix of the volumes by the containers: for each pair, a mark for each place the container mounts the volume, a lock where it can only read and a pencil where it can write, with no text: a path is wider than the column it would make, so the words of the mark say it.
 
 afterEach(cleanup);
 
@@ -54,15 +54,15 @@ describe('the volumes of the lab\'s Pod', () => {
     }
   });
 
-  it('says each mount as a glyph that says whether the container can write there, and the path beside it, with the words for a screen reader and for the tip', () => {
+  it('says each mount as a glyph that says whether the container can write there, with the path in the words for a screen reader and for the tip and none drawn, so the columns stay as narrow as their marks', () => {
     draw(SHOWCASE);
     const [readOnly] = marks('config', 'api');
     expect(glyphOf(readOnly as Element)).toBe('lock');
-    expect(readOnly).toHaveTextContent('/etc/app');
+    expect(readOnly).toHaveTextContent('');
     expect(readOnly).toHaveAccessibleName('/etc/app, Read only');
     const [writable] = marks('scratch', 'worker');
     expect(glyphOf(writable as Element)).toBe('pencil');
-    expect(writable).toHaveTextContent('/tmp');
+    expect(writable).toHaveTextContent('');
     expect(writable).toHaveAccessibleName('/tmp, Read and write');
   });
 

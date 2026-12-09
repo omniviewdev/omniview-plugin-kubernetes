@@ -222,12 +222,12 @@ export function ContainerHeader({ kind, container, status, state, visual, variab
         {line === undefined ? (
           <MissingValue name="No command" reason="Image default" />
         ) : (
-          <>
+          <div className={styles.commandLine}>
             <span className={styles.prompt}>
               <Icon name="chevron-right" size={12} />
             </span>
             <Command line={line} variables={variables} platform={platform} onVariable={onVariable} />
-          </>
+          </div>
         )}
         {container.workingDir === undefined || container.workingDir === '' ? null : (
           <Chip size="small" icon="folder" mono>
