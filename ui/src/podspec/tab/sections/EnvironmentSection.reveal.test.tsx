@@ -324,6 +324,15 @@ describe('a row of the environment is as high as the table says', () => {
     }));
   };
 
+  it('has the covered value, covered and shown, as the child of its cell: the kit gives the cell\'s padding back to a part that is its child, and a wrapper in between makes the row 32 px', async () => {
+    draw(lab());
+    const cell = (name: string): Element | null => rowOf(name).querySelector('[data-ov-part="sensitive-value"]')?.parentElement ?? null;
+    expect(cell('DB_PASSWORD')?.tagName).toBe('TD');
+    await reveal('DB_PASSWORD');
+    expect(within(rowOf('DB_PASSWORD')).getByRole('textbox', { name: 'DB_PASSWORD' })).toBeInTheDocument();
+    expect(cell('DB_PASSWORD')?.tagName).toBe('TD');
+  });
+
   it('has the glyph that leads its name in a box of its own, whose line the face of the name cannot make taller', () => {
     draw(modelOf({ env: [{ name: 'REGION', value: 'eu-west-1' }] }));
     const glyph = rowOf('REGION').querySelector('[data-env] > span:first-child');

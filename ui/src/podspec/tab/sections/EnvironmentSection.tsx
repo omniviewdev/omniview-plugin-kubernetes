@@ -135,11 +135,8 @@ function ValueView({ name, value, origin, onVariable, covering, overridden }: { 
     case 'text':
       return <div className={styles.envValue} data-ov-prose="data"><Segments name={name} value={value} onVariable={onVariable} /></div>;
     case 'masked':
-      return (
-        <div className={styles.envValue} data-ov-prose="data">
-          <CoveredValue name={name} value={value} overridden={overridden} {...covering} />
-        </div>
-      );
+      // The part is the cell's own child, with no wrapper: the kit's cell gives back its padding to a part that is its child (`.cell:has(> [data-ov-part='sensitive-value'])`), and a row of the table is 24 px.
+      return <CoveredValue name={name} value={value} overridden={overridden} {...covering} />;
     case 'resolved':
     case 'path':
       return <div className={styles.envValue} data-ov-prose="data"><span className={styles.envText} {...tip(value.text)}>{value.text}</span></div>;
@@ -234,14 +231,11 @@ function columnsOf({ resolve, namespace, onVariable, flash, covering }: ColumnsI
       header: 'Value',
       fit: 'flex',
       text: (line) => [{ text: textOf(valueOf(line)).split('\n', 1)[0] ?? '', font: 'mono' }],
-      cell: (line) =>
-        line.shadow === undefined ? (
-          <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} covering={covering} overridden={false} />
-        ) : (
-          <div className={styles.shadow}>
-            <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} covering={covering} overridden />
-          </div>
-        ),
+      cell: (line) => {
+        const view = <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} covering={covering} overridden={line.shadow !== undefined} />;
+        // A covered value is the cell's own child (see ValueView) and marks its own shadow (`data-shadowed`, `CoveredValue`).
+        return line.shadow === undefined || valueOf(line).kind === 'masked' ? view : <div className={styles.shadow}>{view}</div>;
+      },
     },
     {
       id: 'origin',

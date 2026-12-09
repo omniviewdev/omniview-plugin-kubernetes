@@ -268,6 +268,12 @@
   text-decoration: line-through;
 }
 
+/* An overridden variable's covered value is the cell's own child, which has no wrapper to carry the shadow's colour and line. */
+[data-ov-part='sensitive-value'][data-shadowed] {
+  color: var(--ov-fg-muted);
+  text-decoration: line-through;
+}
+
 .shadowLead {
   flex: none;
   color: var(--ov-fg-muted);
