@@ -241,6 +241,24 @@ describe('an inline value whose name says it is a credential', () => {
     expect(page()).not.toContain('sentinel-next-4410f');
   });
 
+  it('is covered again when the record says another value that a digest of the first could not tell from it: the key is of the change of the text, which is compared', async () => {
+    // the same length and the same 32-bit FNV-1a: the key of an earlier version was made of both, and held the first value shown under the second
+    const view = draw(modelOf({ env: [{ name: 'API_TOKEN', value: '6tt7pubclu7r' }] }));
+    await reveal('API_TOKEN');
+    expect(within(rowOf('API_TOKEN')).getByRole('textbox', { name: 'API_TOKEN' })).toHaveTextContent('6tt7pubclu7r');
+    view.again(modelOf({ env: [{ name: 'API_TOKEN', value: '1o8jv012k2v7' }] }));
+    expect(page()).not.toContain('6tt7pubclu7r');
+    expect(page()).not.toContain('1o8jv012k2v7');
+    expect(within(rowOf('API_TOKEN')).getByRole('button', { name: 'Reveal API_TOKEN' })).toBeInTheDocument();
+  });
+
+  it('stays shown when the record is read again and says the same value: the page is given a Pod again whenever anything of it moves, and that is no change of the value', async () => {
+    const view = draw(modelOf({ env: [{ name: 'API_TOKEN', value: SENTINEL }] }));
+    await reveal('API_TOKEN');
+    view.again(modelOf({ env: [{ name: 'API_TOKEN', value: SENTINEL }, { name: 'REGION', value: 'eu-west-1' }] }));
+    expect(within(rowOf('API_TOKEN')).getByRole('textbox', { name: 'API_TOKEN' })).toHaveTextContent(SENTINEL);
+  });
+
   it('is not found by a search for what it says, and is found by its name', () => {
     draw(inline, { filter: { source: null, query: SENTINEL } });
     expect(within(table()).queryAllByRole('row')).toHaveLength(1);

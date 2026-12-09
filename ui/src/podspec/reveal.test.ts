@@ -107,7 +107,7 @@ describe('a failure', () => {
 });
 
 describe('the key a revealed value is held under', () => {
-  const key = (over: Partial<typeof TARGET> = {}, variable = 'DB_PASSWORD', container = 'api') => revealKeyOf({ ...TARGET, ...over }, variable, container);
+  const key = (over: Partial<typeof TARGET> = {}, variable = 'DB_PASSWORD', container = 'api') => revealKeyOf({ ...TARGET, ...over }, variable, container, 0);
 
   it('is the same for the same read', () => {
     expect(key()).toBe(key());
@@ -133,10 +133,19 @@ describe('the key a revealed value is held under', () => {
     expect(key({}, 'A', 'B:C')).not.toBe(key({}, 'A:B', 'C'));
   });
 
-  it('is another for an inline value that changed, and has nothing of the value that could be read back', () => {
-    const inline = (text: string) => revealKeyOf({ kind: 'inline', text }, 'API_TOKEN', 'api');
-    expect(inline('sentinel-one-0000000')).not.toBe(inline('sentinel-two-0000000'));
-    expect(inline('sentinel-one-0000000')).toBe(inline('sentinel-one-0000000'));
-    expect(inline('sentinel-one-0000000')).not.toMatch(/sentinel/);
+  it('is another for an inline value of another revision, and has nothing of the value that could be read back: not a part of it, a digest of it or its length', () => {
+    const inline = (text: string, revision: number) => revealKeyOf({ kind: 'inline', text }, 'API_TOKEN', 'api', revision);
+    expect(inline('sentinel-one-0000000', 0)).toBe(inline('sentinel-one-0000000', 0));
+    expect(inline('sentinel-one-0000000', 0)).not.toBe(inline('sentinel-one-0000000', 1));
+    // the key is of the revision, which says that the value is not the one it was: it is the same key for any value of the same revision, whatever its length
+    expect(inline('sentinel-one-0000000', 0)).toBe(inline('another-value-of-another-length-1', 0));
+    expect(inline('sentinel-one-0000000', 0)).not.toMatch(/sentinel/);
+  });
+
+  it('is another for an inline value of another variable and of another container', () => {
+    const inline = (variable: string, container: string) => revealKeyOf({ kind: 'inline', text: 'sentinel-one-0000000' }, variable, container, 0);
+    expect(inline('OTHER_TOKEN', 'api')).not.toBe(inline('API_TOKEN', 'api'));
+    expect(inline('API_TOKEN', 'worker')).not.toBe(inline('API_TOKEN', 'api'));
+    expect(inline('A', 'B:C')).not.toBe(inline('A:B', 'C'));
   });
 });
