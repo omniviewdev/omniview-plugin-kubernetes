@@ -95,8 +95,24 @@ describe('the header', () => {
     expect(detailView(OVERVIEW, inputs()).commands).toBeUndefined();
   });
 
-  it('has only the Overview tab', () => {
-    expect(Object.keys(detailView(OVERVIEW, inputs()).tabs)).toEqual(['overview']);
+  it('has only the Overview tab, and no count, when the page gives no Containers tab', () => {
+    const view = detailView(OVERVIEW, inputs());
+    expect(Object.keys(view.tabs)).toEqual(['overview']);
+    expect(view.counts).toBeUndefined();
+  });
+
+  it('has the Containers tab as the plugin\'s own content, after the Overview, with the number of containers on it', () => {
+    const content = <span>containers</span>;
+    const view = detailView(OVERVIEW, inputs({ containers: { content, count: 4 } }));
+    expect(Object.keys(view.tabs)).toEqual(['overview', 'containers']);
+    expect(view.tabs.containers).toEqual({ kind: 'custom', content });
+    expect(view.counts).toEqual({ containers: 4 });
+  });
+
+  it('says no count for a template that holds no list of containers, which a zero would say wrongly', () => {
+    const view = detailView(OVERVIEW, inputs({ containers: { content: <span>containers</span>, count: undefined } }));
+    expect(Object.keys(view.tabs)).toEqual(['overview', 'containers']);
+    expect(view.counts).toBeUndefined();
   });
 });
 

@@ -189,8 +189,9 @@ describe('the Overview', () => {
     expect(overviewOf(view).summary).toEqual([{ value: '1/2', label: 'ready' }, { text: '0 restarts' }]);
   });
 
-  it('is one tab, the Overview, and has the sections that have something to say, in the order of the design', () => {
+  it('is one tab, the Overview, with no count, when the page gives no Containers tab, and has the sections that have something to say, in the order of the design', () => {
     expect(Object.keys(view.tabs)).toEqual(['overview']);
+    expect(view.counts).toBeUndefined();
     const inOrder = (kinds: ReadonlyArray<DetailSection['kind']>) =>
       [...sectionsOf(view)]
         .filter((candidate) => kinds.includes(candidate.kind))
@@ -198,6 +199,15 @@ describe('the Overview', () => {
         .map((candidate) => candidate.id);
     expect(inOrder(['kv', 'table'])).toEqual(['details', 'containers', 'init-containers', 'volumes', 'conditions']);
     expect(inOrder(['tags'])).toEqual(['labels', 'annotations']);
+  });
+
+  it('has the Containers tab as the plugin\'s own content after the Overview, with the number of containers on it, and leaves the Overview as it was', () => {
+    const content = <span>containers</span>;
+    const tabbed = podView(podOverview(podDetail(hostRecord(rich))), { ...inputs, containers: { content, count: 3 } });
+    expect(Object.keys(tabbed.tabs)).toEqual(['overview', 'containers']);
+    expect(tabbed.tabs.containers).toEqual({ kind: 'custom', content });
+    expect(tabbed.counts).toEqual({ containers: 3 });
+    expect(sectionsOf(tabbed).map((candidate) => candidate.id)).toEqual(sectionsOf(view).map((candidate) => candidate.id));
   });
 
   it('puts the labels and annotations in the aside, and the Details card, the containers, the volumes and the conditions in the main column', () => {

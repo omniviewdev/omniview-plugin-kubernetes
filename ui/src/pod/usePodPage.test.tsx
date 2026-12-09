@@ -819,7 +819,7 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
 });
 
 describe('podPage: what it contributes', () => {
-  it('contributes Overview and Editor tabs for a Pod named by its name and namespace', () => {
+  it('contributes Overview, Containers and Editor tabs, in that order, for a Pod named by its name and namespace', () => {
     expect(podPage.kind).toBe('detail');
     expect(podPage.usePage).toBe(usePodPage);
     expect(podPage.definition).toBe(podPageDefinition);
@@ -828,7 +828,7 @@ describe('podPage: what it contributes', () => {
       tile: { icon: 'box', tone: 'blue', type: 'type:kubernetes/k8s:/pods' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
-      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'editor', label: 'Editor', icon: 'code' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'editor', label: 'Editor', icon: 'code' }],
       tabPoints: [podTabs.id],
     });
   });
@@ -836,5 +836,17 @@ describe('podPage: what it contributes', () => {
   it('has a view for every tab it declares: a tab of the definition that the view lacks would show nothing', () => {
     const { view: shown } = mount().result.current.source;
     expect(Object.keys(shown?.tabs ?? {})).toEqual(podPageDefinition.tabs.map((tab) => tab.id));
+  });
+
+  it('puts the number of the Pod\'s containers on the Containers tab, and gives it content of the plugin\'s own', () => {
+    const { view: shown } = mount().result.current.source;
+    expect(shown?.counts).toEqual({ containers: 1 });
+    expect(shown?.tabs.containers?.kind).toBe('custom');
+  });
+
+  it('keeps the Containers tab while a failure comes after the Pod, as it keeps the Overview', () => {
+    usePod.mockReturnValue(view({ state: { kind: 'loaded' }, failure: { kind: 'unreachable' } }));
+    const { view: shown } = mount().result.current.source;
+    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'editor']);
   });
 });

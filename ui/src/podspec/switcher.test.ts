@@ -39,6 +39,17 @@ describe('the list of a Pod', () => {
     expect(itemOf(subject, 'pod')).toMatchObject({ label: 'Pod', status: { role: 'running', label: 'Running' } });
   });
 
+  it('draws work that waits to start with the clock, and work under way with the loader: a Pending Pod and a Pending container are queued, a container being created is not', () => {
+    const pending = toPodDetail({
+      spec: { containers: [{ name: 'waits' }, { name: 'starts' }] },
+      status: { phase: 'Pending', containerStatuses: [{ name: 'starts', state: { waiting: { reason: 'ContainerCreating' } } }] },
+    });
+    const subject: PodSpecSubject = { mode: 'pod', pod: pending, addressKey: undefined };
+    expect(itemOf(subject, 'pod')?.status).toEqual({ role: 'progress', label: 'Pending', queued: true });
+    expect(itemOf(subject, 'regular:waits')?.status).toEqual({ role: 'progress', label: 'Pending', queued: true });
+    expect(itemOf(subject, 'regular:starts')?.status).toEqual({ role: 'progress', label: 'ContainerCreating', queued: false });
+  });
+
   it('marks a sidecar, which is an init container that keeps running, and says which container a debug container works in', () => {
     expect(itemOf(subject, 'init:proxy')?.marks).toEqual([{ icon: 'repeat', label: 'Sidecar' }]);
     expect(itemOf(subject, 'init:migrate')?.marks).toBeUndefined();
