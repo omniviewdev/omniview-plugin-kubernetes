@@ -11,7 +11,6 @@ const SHOWCASE = podSpecOf(labPod('showcase').spec);
 // The API server gives a Pod the requests of the limits that state none; the template of a workload keeps what its author wrote.
 const TEMPLATE = podSpecOf(labTemplate('Deployment'));
 const spec = (value: Record<string, unknown>) => podSpecOf(value);
-const BOTH = { cpu: '100m', memory: '64Mi' };
 const MI = 1024 ** 2;
 
 describe('the QoS class of a Pod', () => {

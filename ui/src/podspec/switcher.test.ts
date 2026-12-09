@@ -4,14 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { toPodDetail } from '../pod/data/object';
 
 import { podSpecOf } from './object';
-import type { PodSpecSubject } from './subject';
+import type { PodSpecSubject, PodSubject } from './subject';
 import { resolveSelection, switcherOf } from './switcher';
 import { labPod, labTemplate } from './testing';
 
 // The list that switches the tab: the Pod, or for a workload its template, first; then the init containers, numbered and joined; then the containers; then the debug containers, each with a glyph of the state it is in. The tab opens on the first
 // container that is failing, and on the first container otherwise.
 
-const podSubject = (name: Parameters<typeof labPod>[0], addressKey: string | undefined = 'address:x'): PodSpecSubject => ({ mode: 'pod', pod: toPodDetail(labPod(name)), addressKey });
+const podSubject = (name: Parameters<typeof labPod>[0]): PodSubject => ({ mode: 'pod', pod: toPodDetail(labPod(name)), addressKey: 'address:x' });
 const template: PodSpecSubject = { mode: 'template', spec: podSpecOf(labTemplate('Deployment')), labels: {}, annotations: {}, namespace: 'cv1' };
 const groupsOf = (subject: PodSpecSubject) => switcherOf(subject).groups.map((group) => [group.id, group.label, group.order, group.items.map((item) => item.id)]);
 const itemOf = (subject: PodSpecSubject, id: string) => switcherOf(subject).groups.flatMap((group) => group.items).find((item) => item.id === id);
@@ -49,7 +49,7 @@ describe('the list of a Pod', () => {
     expect(itemOf(subject, 'regular:api')?.visual).toEqual({ visual: resourceVisualKey('address:x', ['container', 'api']), fallback: 'box' });
     expect(itemOf(subject, 'init:migrate')?.visual).toEqual({ visual: resourceVisualKey('address:x', ['initContainer', 'migrate']), fallback: 'box' });
     expect(itemOf(subject, 'ephemeral:debugger')?.visual).toEqual({ visual: resourceVisualKey('address:x', ['ephemeralContainer', 'debugger']), fallback: 'box' });
-    expect(itemOf(podSubject('showcase', undefined), 'regular:api')?.visual).toEqual({ fallback: 'box' });
+    expect(itemOf({ ...subject, addressKey: undefined }, 'regular:api')?.visual).toEqual({ fallback: 'box' });
   });
 
   it('lists the entries in the order they are drawn', () => {

@@ -1,6 +1,6 @@
 import { valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v1';
 
-import { podSpecOf, type PodSpecDetail } from '../../podspec/object';
+import { podSpecOf, type PodSpecDetail, type Quantities } from '../../podspec/object';
 
 // The part of a Pod that its page reads, and the decoder from a record body (`Value`) to it. A record body is an exact `Value` tree, not a Kubernetes object: `valueToJSON` is
 // the presentation projection (integers become numbers, timestamps stay strings). Anything the object does not hold is absent here, and stays absent downstream: nothing
@@ -23,11 +23,20 @@ export type ContainerStateDetail = {
 export type ContainerStatusDetail = {
   readonly name?: string;
   readonly containerID?: string;
+  /** The image as the runtime named it when it pulled it, and the digest it resolved it to (`sha256:…`, or `repository@sha256:…`). */
+  readonly image?: string;
+  readonly imageID?: string;
   readonly ready?: boolean;
   readonly started?: boolean;
   readonly restartCount?: number;
   readonly state?: ContainerStateDetail;
   readonly lastState?: ContainerStateDetail;
+  /** The user and the groups the runtime started the container with. */
+  readonly user?: { readonly uid?: number; readonly gid?: number; readonly supplementalGroups: readonly number[] };
+  /** What the container is held to now, and what the node set aside for it. */
+  readonly resources?: { readonly requests: Quantities; readonly limits: Quantities };
+  readonly allocatedResources?: Quantities;
+  readonly volumeMounts?: ReadonlyArray<{ readonly name: string; readonly mountPath: string; readonly readOnly?: boolean; readonly recursiveReadOnly?: string }>;
 };
 
 export type PodCondition = {
@@ -55,14 +64,16 @@ export type PodDetail = {
     readonly annotations: Readonly<Record<string, string>>;
     readonly ownerReferences: readonly OwnerReference[];
   };
-  /** What the Pod's template says (its containers and volumes, `../../podspec/object.ts`), and the Node it was scheduled to. */
-  readonly spec: PodSpecDetail & { readonly nodeName?: string };
+  /** What the Pod's template says (its containers and volumes, everything it says of where and how the Pod runs, `../../podspec/object.ts`), and the Node it was scheduled to. */
+  readonly spec: PodSpecDetail;
   readonly status: {
     readonly phase?: string;
     readonly reason?: string;
     readonly podIP?: string;
     readonly podIPs?: ReadonlyArray<{ readonly ip?: string }>;
     readonly hostIP?: string;
+    readonly hostIPs?: ReadonlyArray<{ readonly ip?: string }>;
+    readonly nominatedNodeName?: string;
     readonly qosClass?: string;
     readonly startTime?: string;
     readonly conditions?: readonly PodCondition[];
@@ -109,15 +120,35 @@ function state(value: unknown): ContainerStateDetail | undefined {
   };
 }
 
+/** A list of numbers; the entries that are not numbers are left out. */
+const numbers = (value: unknown): readonly number[] => (Array.isArray(value) ? value.filter((entry): entry is number => typeof entry === 'number') : []);
+
+function containerUser(value: unknown): ContainerStatusDetail['user'] {
+  const linux = isObject(value) && isObject(value.linux) ? value.linux : undefined;
+  return linux === undefined ? undefined : { uid: count(linux.uid), gid: count(linux.gid), supplementalGroups: numbers(linux.supplementalGroups) };
+}
+
 function containerStatus(source: Json): ContainerStatusDetail {
+  const resources = source.resources;
   return {
     name: text(source.name),
     containerID: text(source.containerID),
+    image: text(source.image),
+    imageID: text(source.imageID),
     ready: flag(source.ready),
     started: flag(source.started),
     restartCount: count(source.restartCount),
     state: state(source.state),
     lastState: state(source.lastState),
+    user: containerUser(source.user),
+    resources: isObject(resources) ? { requests: strings(resources.requests), limits: strings(resources.limits) } : undefined,
+    allocatedResources: isObject(source.allocatedResources) ? strings(source.allocatedResources) : undefined,
+    volumeMounts: objects(source.volumeMounts)?.map((mount) => ({
+      name: text(mount.name) ?? '',
+      mountPath: text(mount.mountPath) ?? '',
+      readOnly: flag(mount.readOnly),
+      recursiveReadOnly: text(mount.recursiveReadOnly),
+    })),
   };
 }
 
@@ -152,13 +183,15 @@ export function toPodDetail(value: unknown): PodDetail {
       annotations: strings(meta.annotations),
       ownerReferences: (objects(meta.ownerReferences) ?? []).map(ownerReference),
     },
-    spec: { nodeName: text(specification.nodeName), ...podSpecOf(specification) },
+    spec: podSpecOf(specification),
     status: {
       phase: text(observed.phase),
       reason: text(observed.reason),
       podIP: text(observed.podIP),
       podIPs: objects(observed.podIPs)?.map((address) => ({ ip: text(address.ip) })),
       hostIP: text(observed.hostIP),
+      hostIPs: objects(observed.hostIPs)?.map((address) => ({ ip: text(address.ip) })),
+      nominatedNodeName: text(observed.nominatedNodeName),
       qosClass: text(observed.qosClass),
       startTime: text(observed.startTime),
       conditions: objects(observed.conditions)?.map(condition),

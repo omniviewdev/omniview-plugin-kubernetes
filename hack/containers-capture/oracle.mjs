@@ -97,6 +97,10 @@ const PODS = [
     securityContext: { windowsOptions: { hostProcess: true, runAsUserName: 'NT AUTHORITY\\SYSTEM' } },
     containers: [container({ image: 'mcr.microsoft.com/windows/nanoserver:ltsc2022', command: ['cmd'], securityContext: { windowsOptions: { hostProcess: true, runAsUserName: 'NT AUTHORITY\\SYSTEM' } } })],
   }),
+  pod('pss-userns-restricted-ok', { hostUsers: false, securityContext: { seccompProfile: { type: 'RuntimeDefault' } }, containers: [container({ securityContext: RESTRICTED })] }),
+  pod('pss-userns-run-as-user-zero', { hostUsers: false, securityContext: { seccompProfile: { type: 'RuntimeDefault' } }, containers: [container({ securityContext: { ...RESTRICTED, runAsUser: 0 } })] }),
+  pod('pss-userns-non-root-false', { hostUsers: false, securityContext: { seccompProfile: { type: 'RuntimeDefault' } }, containers: [container({ securityContext: { ...RESTRICTED, runAsNonRoot: false } })] }),
+  pod('pss-userns-pod-run-as-user-zero', { hostUsers: false, securityContext: { runAsUser: 0, seccompProfile: { type: 'RuntimeDefault' } }, containers: [container({ securityContext: RESTRICTED })] }),
   // --- QoS ---
   pod('qos-guaranteed', { containers: [container(resources(BOTH, BOTH))] }),
   pod('qos-burstable', { containers: [container(resources(BOTH))] }),

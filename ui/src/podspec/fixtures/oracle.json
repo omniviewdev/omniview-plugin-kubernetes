@@ -7,11 +7,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:11Z",
+          "creationTimestamp": "2026-12-09T03:18:24Z",
           "generation": 1,
           "name": "pss-restricted-pod-level",
           "namespace": "cv1-oracle-baseline",
-          "uid": "7794c1ea-6fbc-44d1-a252-2ba924121a87"
+          "uid": "3433f9a6-7ad3-40f2-b2fe-38f4e1671010"
         },
         "spec": {
           "containers": [
@@ -37,7 +37,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-bkwvt",
+                  "name": "kube-api-access-5hp4x",
                   "readOnly": true
                 }
               ]
@@ -74,7 +74,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-bkwvt",
+              "name": "kube-api-access-5hp4x",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -133,11 +133,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:11Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-restricted-container-level",
           "namespace": "cv1-oracle-baseline",
-          "uid": "907c6ecb-dbd4-4fa6-89c0-e45190b59f6e"
+          "uid": "d6d19b33-f717-4c05-80e1-3889751c7661"
         },
         "spec": {
           "containers": [
@@ -170,7 +170,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-6q95h",
+                  "name": "kube-api-access-rwhqx",
                   "readOnly": true
                 }
               ]
@@ -202,7 +202,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-6q95h",
+              "name": "kube-api-access-rwhqx",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -261,11 +261,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-defaults",
           "namespace": "cv1-oracle-baseline",
-          "uid": "2b504d60-f626-416e-9591-34b2978abd72"
+          "uid": "779f6ddb-b27b-4002-929f-6378984fc1c3"
         },
         "spec": {
           "containers": [
@@ -283,7 +283,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-sql24",
+                  "name": "kube-api-access-xb69h",
                   "readOnly": true
                 }
               ]
@@ -315,7 +315,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-sql24",
+              "name": "kube-api-access-xb69h",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -376,11 +376,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-privileged",
           "namespace": "cv1-oracle-baseline",
-          "uid": "f00c38d1-8c2e-4c3d-a6b9-b66af4610ec3"
+          "uid": "fd912e5f-152f-40dd-8f13-1742f918f129"
         },
         "spec": {
           "containers": [
@@ -401,7 +401,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-kdrnm",
+                  "name": "kube-api-access-fmfsp",
                   "readOnly": true
                 }
               ]
@@ -433,7 +433,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-kdrnm",
+              "name": "kube-api-access-fmfsp",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -496,11 +496,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-privileged-false",
           "namespace": "cv1-oracle-baseline",
-          "uid": "bb3c13f7-6226-4fc8-bfc5-1c1f6739c59e"
+          "uid": "5be48873-041c-4cf7-97fc-309c7f8f4922"
         },
         "spec": {
           "containers": [
@@ -521,7 +521,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-54lhs",
+                  "name": "kube-api-access-pkjmq",
                   "readOnly": true
                 }
               ]
@@ -553,7 +553,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-54lhs",
+              "name": "kube-api-access-pkjmq",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -614,11 +614,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-host-network",
           "namespace": "cv1-oracle-baseline",
-          "uid": "7821c3f0-fafe-4d99-8734-349f162cfc60"
+          "uid": "e93c3525-80c5-4ac4-871d-9be3f9ebeef5"
         },
         "spec": {
           "containers": [
@@ -636,7 +636,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-66h96",
+                  "name": "kube-api-access-dgm4k",
                   "readOnly": true
                 }
               ]
@@ -669,7 +669,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-66h96",
+              "name": "kube-api-access-dgm4k",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -732,11 +732,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-host-pid",
           "namespace": "cv1-oracle-baseline",
-          "uid": "f7bc698b-3480-4144-8931-5612f27f093e"
+          "uid": "d2a84db4-d0f1-40c9-b248-aa606471f5b9"
         },
         "spec": {
           "containers": [
@@ -754,7 +754,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-ct5bp",
+                  "name": "kube-api-access-djh95",
                   "readOnly": true
                 }
               ]
@@ -787,7 +787,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-ct5bp",
+              "name": "kube-api-access-djh95",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -850,11 +850,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-host-ipc",
           "namespace": "cv1-oracle-baseline",
-          "uid": "ee645ea3-dc03-4143-819f-7374331781d8"
+          "uid": "e9f25cb8-9909-4a64-9676-5dba8e41314c"
         },
         "spec": {
           "containers": [
@@ -872,7 +872,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-dvmqd",
+                  "name": "kube-api-access-mfzsl",
                   "readOnly": true
                 }
               ]
@@ -905,7 +905,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-dvmqd",
+              "name": "kube-api-access-mfzsl",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -968,11 +968,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-host-path",
           "namespace": "cv1-oracle-baseline",
-          "uid": "73bc075a-8325-40fa-a4a3-3cde5522796a"
+          "uid": "cadf89ad-3ee5-4a5a-936b-74bb068abae7"
         },
         "spec": {
           "containers": [
@@ -994,7 +994,7 @@
                 },
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-72f5t",
+                  "name": "kube-api-access-lgwvf",
                   "readOnly": true
                 }
               ]
@@ -1033,7 +1033,7 @@
               "name": "host"
             },
             {
-              "name": "kube-api-access-72f5t",
+              "name": "kube-api-access-lgwvf",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1096,11 +1096,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:25Z",
           "generation": 1,
           "name": "pss-capability-net-admin",
           "namespace": "cv1-oracle-baseline",
-          "uid": "1742a14f-e889-4e19-9e5c-a5e7ede22500"
+          "uid": "dd99da6b-c3ed-42c5-9688-617e8d1688c5"
         },
         "spec": {
           "containers": [
@@ -1125,7 +1125,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-r4xc8",
+                  "name": "kube-api-access-h9k9l",
                   "readOnly": true
                 }
               ]
@@ -1157,7 +1157,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-r4xc8",
+              "name": "kube-api-access-h9k9l",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1220,11 +1220,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-capability-chown",
           "namespace": "cv1-oracle-baseline",
-          "uid": "e7759d90-dabf-471d-a8b9-d9861d2d8c4a"
+          "uid": "76a297d4-af9d-4b24-a04d-d3fb383bbaba"
         },
         "spec": {
           "containers": [
@@ -1249,7 +1249,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-mcchz",
+                  "name": "kube-api-access-zg7t6",
                   "readOnly": true
                 }
               ]
@@ -1281,7 +1281,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-mcchz",
+              "name": "kube-api-access-zg7t6",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1342,11 +1342,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:12Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-capability-sys-admin-with-drop-all",
           "namespace": "cv1-oracle-baseline",
-          "uid": "b6a31f2d-38d0-4743-858e-732568a5d845"
+          "uid": "6f4a4727-c2b1-4e47-afd7-6910d119a7eb"
         },
         "spec": {
           "containers": [
@@ -1375,7 +1375,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-85hbg",
+                  "name": "kube-api-access-9hflh",
                   "readOnly": true
                 }
               ]
@@ -1407,7 +1407,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-85hbg",
+              "name": "kube-api-access-9hflh",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1470,11 +1470,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-seccomp-unconfined",
           "namespace": "cv1-oracle-baseline",
-          "uid": "f278af7b-5187-49fb-8fac-99b58315ba88"
+          "uid": "44f1461e-ca4a-46ca-b2f0-f978a52c7d53"
         },
         "spec": {
           "containers": [
@@ -1497,7 +1497,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-g846x",
+                  "name": "kube-api-access-h42cz",
                   "readOnly": true
                 }
               ]
@@ -1529,7 +1529,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-g846x",
+              "name": "kube-api-access-h42cz",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1592,11 +1592,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-seccomp-localhost",
           "namespace": "cv1-oracle-baseline",
-          "uid": "e8c0f310-b903-427f-9306-715ad1783193"
+          "uid": "d299c99d-f708-45cc-ae25-f6c87b47d184"
         },
         "spec": {
           "containers": [
@@ -1620,7 +1620,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-s2mfm",
+                  "name": "kube-api-access-xp94d",
                   "readOnly": true
                 }
               ]
@@ -1652,7 +1652,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-s2mfm",
+              "name": "kube-api-access-xp94d",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1713,11 +1713,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-apparmor-unconfined",
           "namespace": "cv1-oracle-baseline",
-          "uid": "6706f571-9a96-4632-bf6b-38493ee54988"
+          "uid": "c61e50f6-0e20-4664-9bd0-83a71ef830eb"
         },
         "spec": {
           "containers": [
@@ -1740,7 +1740,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-zgxct",
+                  "name": "kube-api-access-mkjmn",
                   "readOnly": true
                 }
               ]
@@ -1772,7 +1772,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-zgxct",
+              "name": "kube-api-access-mkjmn",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1835,11 +1835,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-selinux-custom-type",
           "namespace": "cv1-oracle-baseline",
-          "uid": "dc0cdc06-39a4-4455-b2a4-a691d2ea9392"
+          "uid": "f20fe82f-02b3-4303-943d-d710619a1701"
         },
         "spec": {
           "containers": [
@@ -1862,7 +1862,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-bpkrs",
+                  "name": "kube-api-access-g586w",
                   "readOnly": true
                 }
               ]
@@ -1894,7 +1894,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-bpkrs",
+              "name": "kube-api-access-g586w",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -1957,11 +1957,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-selinux-user",
           "namespace": "cv1-oracle-baseline",
-          "uid": "13dcc97e-cea2-44e2-9beb-3512e80bfc72"
+          "uid": "e6642089-505a-4784-9644-73d46c67261c"
         },
         "spec": {
           "containers": [
@@ -1984,7 +1984,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-rkgs4",
+                  "name": "kube-api-access-48sb7",
                   "readOnly": true
                 }
               ]
@@ -2016,7 +2016,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-rkgs4",
+              "name": "kube-api-access-48sb7",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2079,11 +2079,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:26Z",
           "generation": 1,
           "name": "pss-host-port",
           "namespace": "cv1-oracle-baseline",
-          "uid": "63aadae5-79db-4f5b-8c93-967ea423bae3"
+          "uid": "6cba7dee-a957-4f7b-bdf9-326c1d9676b7"
         },
         "spec": {
           "containers": [
@@ -2108,7 +2108,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-rlmdl",
+                  "name": "kube-api-access-8q2s9",
                   "readOnly": true
                 }
               ]
@@ -2140,7 +2140,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-rlmdl",
+              "name": "kube-api-access-8q2s9",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2203,11 +2203,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-sysctl-safe",
           "namespace": "cv1-oracle-baseline",
-          "uid": "ba989fd6-f4fc-4a92-a390-3520ad0879ed"
+          "uid": "d50759bc-8a0b-405e-b471-df4e23bc1e99"
         },
         "spec": {
           "containers": [
@@ -2225,7 +2225,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-vg8tq",
+                  "name": "kube-api-access-vnqh8",
                   "readOnly": true
                 }
               ]
@@ -2264,7 +2264,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-vg8tq",
+              "name": "kube-api-access-vnqh8",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2325,11 +2325,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-sysctl-unsafe",
           "namespace": "cv1-oracle-baseline",
-          "uid": "e4c4cb46-e109-4011-9099-91d32c8e8743"
+          "uid": "056231cb-f5ee-4260-b81a-5ad363d03c15"
         },
         "spec": {
           "containers": [
@@ -2347,7 +2347,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-qm5px",
+                  "name": "kube-api-access-5p84r",
                   "readOnly": true
                 }
               ]
@@ -2386,7 +2386,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-qm5px",
+              "name": "kube-api-access-5p84r",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2449,11 +2449,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-run-as-root-user",
           "namespace": "cv1-oracle-baseline",
-          "uid": "254e1585-6ab1-4028-a46e-f768653d97c8"
+          "uid": "40f7fb7a-ef47-41b5-86bf-b6edc3db5529"
         },
         "spec": {
           "containers": [
@@ -2480,7 +2480,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-tf67q",
+                  "name": "kube-api-access-9fgkv",
                   "readOnly": true
                 }
               ]
@@ -2517,7 +2517,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-tf67q",
+              "name": "kube-api-access-9fgkv",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2578,11 +2578,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:13Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-non-root-false",
           "namespace": "cv1-oracle-baseline",
-          "uid": "36ca6707-e577-4756-aaee-d5881ee959c4"
+          "uid": "5be65b2e-7e89-4275-92d7-07bb16df3c46"
         },
         "spec": {
           "containers": [
@@ -2609,7 +2609,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-6fq75",
+                  "name": "kube-api-access-pkhn2",
                   "readOnly": true
                 }
               ]
@@ -2646,7 +2646,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-6fq75",
+              "name": "kube-api-access-pkhn2",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2707,11 +2707,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-escalation-unset",
           "namespace": "cv1-oracle-baseline",
-          "uid": "e1de6334-fe4a-4ebe-896e-6df31e91a2bf"
+          "uid": "643d5f99-67cc-4113-a4d8-3edc1c13a8f6"
         },
         "spec": {
           "containers": [
@@ -2736,7 +2736,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-5lczg",
+                  "name": "kube-api-access-ct9ct",
                   "readOnly": true
                 }
               ]
@@ -2773,7 +2773,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-5lczg",
+              "name": "kube-api-access-ct9ct",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2834,11 +2834,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-drop-not-all",
           "namespace": "cv1-oracle-baseline",
-          "uid": "9d0825f8-383c-4744-b428-3e9f4cb97154"
+          "uid": "f6bca630-8226-484e-83f8-7d29f672c7d1"
         },
         "spec": {
           "containers": [
@@ -2864,7 +2864,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-qgtc7",
+                  "name": "kube-api-access-d52kd",
                   "readOnly": true
                 }
               ]
@@ -2901,7 +2901,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-qgtc7",
+              "name": "kube-api-access-d52kd",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -2962,11 +2962,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-volume-nfs",
           "namespace": "cv1-oracle-baseline",
-          "uid": "800f2bf3-2582-4274-ab6a-90216d4ac3f0"
+          "uid": "7d8f7849-46aa-4e16-bcf9-ea8c6d49a175"
         },
         "spec": {
           "containers": [
@@ -2996,7 +2996,7 @@
                 },
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-dsknh",
+                  "name": "kube-api-access-jz6bc",
                   "readOnly": true
                 }
               ]
@@ -3040,7 +3040,7 @@
               }
             },
             {
-              "name": "kube-api-access-dsknh",
+              "name": "kube-api-access-jz6bc",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3101,11 +3101,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-volume-types-allowed",
           "namespace": "cv1-oracle-baseline",
-          "uid": "5df72bd0-2a28-4540-9989-7e7f81072000"
+          "uid": "930e3f72-7cae-4f15-a3cd-1dc971f52e2d"
         },
         "spec": {
           "containers": [
@@ -3139,7 +3139,7 @@
                 },
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-8v245",
+                  "name": "kube-api-access-2kskx",
                   "readOnly": true
                 }
               ]
@@ -3195,7 +3195,7 @@
               "name": "meta"
             },
             {
-              "name": "kube-api-access-8v245",
+              "name": "kube-api-access-2kskx",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3254,11 +3254,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:27Z",
           "generation": 1,
           "name": "pss-init-privileged",
           "namespace": "cv1-oracle-baseline",
-          "uid": "f9c3d20e-3305-481b-a62e-35d33a96c1b9"
+          "uid": "8621ab4a-7e07-46bb-b455-5761e4b7e83d"
         },
         "spec": {
           "containers": [
@@ -3276,7 +3276,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-q6w7v",
+                  "name": "kube-api-access-txq47",
                   "readOnly": true
                 }
               ]
@@ -3301,7 +3301,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-q6w7v",
+                  "name": "kube-api-access-txq47",
                   "readOnly": true
                 }
               ]
@@ -3331,7 +3331,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-q6w7v",
+              "name": "kube-api-access-txq47",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3394,11 +3394,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-two-containers",
           "namespace": "cv1-oracle-baseline",
-          "uid": "9fa1121e-7638-4a7e-8008-a691cd3c48ac"
+          "uid": "847f3ebe-2adb-46dc-82f3-c3ff6c2bb50c"
         },
         "spec": {
           "containers": [
@@ -3424,7 +3424,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-2flhg",
+                  "name": "kube-api-access-wv848",
                   "readOnly": true
                 }
               ]
@@ -3443,7 +3443,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-2flhg",
+                  "name": "kube-api-access-wv848",
                   "readOnly": true
                 }
               ]
@@ -3480,7 +3480,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-2flhg",
+              "name": "kube-api-access-wv848",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3541,11 +3541,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-probe-host",
           "namespace": "cv1-oracle-baseline",
-          "uid": "d1309cdd-a61a-4dc8-9f02-cd081b32251e"
+          "uid": "5c0e8e28-49a7-49c0-974a-f8fd4e60a8f2"
         },
         "spec": {
           "containers": [
@@ -3575,7 +3575,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-8ds9m",
+                  "name": "kube-api-access-s4bhw",
                   "readOnly": true
                 }
               ]
@@ -3607,7 +3607,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-8ds9m",
+              "name": "kube-api-access-s4bhw",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3670,11 +3670,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-proc-mount-unmasked",
           "namespace": "cv1-oracle-baseline",
-          "uid": "a0296d96-99ad-459e-ac42-3335798d09e4"
+          "uid": "65b2143d-c1eb-4615-936e-02f6c74d9e63"
         },
         "spec": {
           "containers": [
@@ -3695,7 +3695,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-vqtxc",
+                  "name": "kube-api-access-59fxd",
                   "readOnly": true
                 }
               ]
@@ -3728,7 +3728,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-vqtxc",
+              "name": "kube-api-access-59fxd",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3789,11 +3789,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-selinux-container-t",
           "namespace": "cv1-oracle-baseline",
-          "uid": "8db932cd-e2d5-421c-9940-e9caea5a5cc2"
+          "uid": "de304fe9-1d8c-474a-b433-3a1851b72518"
         },
         "spec": {
           "containers": [
@@ -3816,7 +3816,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-gjgpv",
+                  "name": "kube-api-access-nz7g2",
                   "readOnly": true
                 }
               ]
@@ -3848,7 +3848,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-gjgpv",
+              "name": "kube-api-access-nz7g2",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -3909,11 +3909,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:14Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-apparmor-localhost",
           "namespace": "cv1-oracle-baseline",
-          "uid": "88aa36e6-0577-4a1b-bf52-fda78b0c5c63"
+          "uid": "eeb6868d-6025-46c3-a7ff-7a2fbd098795"
         },
         "spec": {
           "containers": [
@@ -3937,7 +3937,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-64nlv",
+                  "name": "kube-api-access-8cg7v",
                   "readOnly": true
                 }
               ]
@@ -3969,7 +3969,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-64nlv",
+              "name": "kube-api-access-8cg7v",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4030,11 +4030,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-seccomp-pod-unconfined",
           "namespace": "cv1-oracle-baseline",
-          "uid": "9789f101-f9b2-4e5b-a3c9-77bb6a4234c9"
+          "uid": "6cf277ad-3491-4eac-aa39-cb3bc2032d7e"
         },
         "spec": {
           "containers": [
@@ -4052,7 +4052,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-wnr7x",
+                  "name": "kube-api-access-f9vdk",
                   "readOnly": true
                 }
               ]
@@ -4088,7 +4088,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-wnr7x",
+              "name": "kube-api-access-f9vdk",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4151,11 +4151,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-host-port-zero",
           "namespace": "cv1-oracle-baseline",
-          "uid": "65ac599d-700c-41e4-86ae-5475129fbea9"
+          "uid": "b3c6c142-2c06-4551-a8c8-7d9fd630f38e"
         },
         "spec": {
           "containers": [
@@ -4179,7 +4179,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-pst4k",
+                  "name": "kube-api-access-cfpl5",
                   "readOnly": true
                 }
               ]
@@ -4211,7 +4211,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-pst4k",
+              "name": "kube-api-access-cfpl5",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4272,11 +4272,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:28Z",
           "generation": 1,
           "name": "pss-lifecycle-host",
           "namespace": "cv1-oracle-baseline",
-          "uid": "baabbf49-5278-41f1-b28c-b93f5f878033"
+          "uid": "17dfc4f6-13f2-46d1-81fd-cc4e407d52c0"
         },
         "spec": {
           "containers": [
@@ -4304,7 +4304,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-4q5xg",
+                  "name": "kube-api-access-ldv9k",
                   "readOnly": true
                 }
               ]
@@ -4336,7 +4336,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-4q5xg",
+              "name": "kube-api-access-ldv9k",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4399,11 +4399,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-tcp-probe-host",
           "namespace": "cv1-oracle-baseline",
-          "uid": "320a2f36-da86-4994-834b-d94b532ba036"
+          "uid": "606bc765-fe26-4fb4-aefd-93db631603fd"
         },
         "spec": {
           "containers": [
@@ -4431,7 +4431,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-bq2gg",
+                  "name": "kube-api-access-hz9zg",
                   "readOnly": true
                 }
               ]
@@ -4463,7 +4463,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-bq2gg",
+              "name": "kube-api-access-hz9zg",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4526,11 +4526,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-run-as-user-pod-zero",
           "namespace": "cv1-oracle-baseline",
-          "uid": "c437bd17-f6f4-4256-968b-18ea42f2f3fe"
+          "uid": "a20d7869-8852-4a43-a1de-06b8052deb4f"
         },
         "spec": {
           "containers": [
@@ -4556,7 +4556,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-w7kjg",
+                  "name": "kube-api-access-ghvr7",
                   "readOnly": true
                 }
               ]
@@ -4594,7 +4594,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-w7kjg",
+              "name": "kube-api-access-ghvr7",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4655,11 +4655,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-non-root-pod-container-unset",
           "namespace": "cv1-oracle-baseline",
-          "uid": "0ba98617-d078-4255-b892-61b1e7694fb0"
+          "uid": "052941e7-a0e2-4226-9285-c9a24da96008"
         },
         "spec": {
           "containers": [
@@ -4685,7 +4685,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-26s7g",
+                  "name": "kube-api-access-jtzdl",
                   "readOnly": true
                 }
               ]
@@ -4723,7 +4723,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-26s7g",
+              "name": "kube-api-access-jtzdl",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4782,11 +4782,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-init-restricted",
           "namespace": "cv1-oracle-baseline",
-          "uid": "8be9eef3-ae75-45d6-8db1-c89e848fdd82"
+          "uid": "d83f40e8-c295-46c0-b903-4ee5e440815e"
         },
         "spec": {
           "containers": [
@@ -4812,7 +4812,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-pr96k",
+                  "name": "kube-api-access-vgcgg",
                   "readOnly": true
                 }
               ]
@@ -4842,7 +4842,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-pr96k",
+                  "name": "kube-api-access-vgcgg",
                   "readOnly": true
                 }
               ]
@@ -4877,7 +4877,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-pr96k",
+              "name": "kube-api-access-vgcgg",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -4936,11 +4936,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-init-not-restricted",
           "namespace": "cv1-oracle-baseline",
-          "uid": "8df0b1f3-e7ce-48ea-9708-274246199040"
+          "uid": "8b39bcf5-a588-4e47-9316-21fe651e93f5"
         },
         "spec": {
           "containers": [
@@ -4966,7 +4966,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-xntjw",
+                  "name": "kube-api-access-tzmtk",
                   "readOnly": true
                 }
               ]
@@ -4988,7 +4988,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-xntjw",
+                  "name": "kube-api-access-tzmtk",
                   "readOnly": true
                 }
               ]
@@ -5023,7 +5023,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-xntjw",
+              "name": "kube-api-access-tzmtk",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5084,11 +5084,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-volume-types-more",
           "namespace": "cv1-oracle-baseline",
-          "uid": "5cf56a5b-b233-42a8-a44b-aaf31df7724d"
+          "uid": "c2c4daf6-738d-4705-b83b-8ea064284ccb"
         },
         "spec": {
           "containers": [
@@ -5126,7 +5126,7 @@
                 },
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-fm5fl",
+                  "name": "kube-api-access-dl2bp",
                   "readOnly": true
                 }
               ]
@@ -5190,7 +5190,7 @@
               }
             },
             {
-              "name": "kube-api-access-fm5fl",
+              "name": "kube-api-access-dl2bp",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5249,11 +5249,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:15Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-windows-defaults",
           "namespace": "cv1-oracle-baseline",
-          "uid": "b81c9ed0-3231-4dc4-b228-930ed96870bf"
+          "uid": "3b16e84d-1e28-4820-a72c-55c93a3cf93f"
         },
         "spec": {
           "containers": [
@@ -5270,7 +5270,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-l8ggc",
+                  "name": "kube-api-access-2lbrs",
                   "readOnly": true
                 }
               ]
@@ -5308,7 +5308,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-l8ggc",
+              "name": "kube-api-access-2lbrs",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5369,11 +5369,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:29Z",
           "generation": 1,
           "name": "pss-windows-host-process",
           "namespace": "cv1-oracle-baseline",
-          "uid": "1f403595-9f7c-43d4-a7f6-3e1442cfcd3c"
+          "uid": "c210e0d7-e7e3-4795-8a66-2b9412d3c3d1"
         },
         "spec": {
           "containers": [
@@ -5390,7 +5390,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-kdg8p",
+                  "name": "kube-api-access-qcxrk",
                   "readOnly": true
                 }
               ]
@@ -5434,7 +5434,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-kdg8p",
+              "name": "kube-api-access-qcxrk",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5497,11 +5497,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:30Z",
           "generation": 1,
           "name": "pss-windows-container-host-process",
           "namespace": "cv1-oracle-baseline",
-          "uid": "90b01c60-e5f1-4032-bff5-91b1d9ff2748"
+          "uid": "cc6349fb-c087-4b09-8a1c-a77f55f4e4a5"
         },
         "spec": {
           "containers": [
@@ -5524,7 +5524,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-hgrb6",
+                  "name": "kube-api-access-8s25c",
                   "readOnly": true
                 }
               ]
@@ -5568,7 +5568,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-hgrb6",
+              "name": "kube-api-access-8s25c",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5626,16 +5626,523 @@
       }
     },
     {
+      "name": "pss-userns-restricted-ok",
+      "object": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+          "creationTimestamp": "2026-12-09T03:18:30Z",
+          "generation": 1,
+          "name": "pss-userns-restricted-ok",
+          "namespace": "cv1-oracle-baseline",
+          "uid": "75afcc6b-b7ad-4aed-9342-d91588934205"
+        },
+        "spec": {
+          "containers": [
+            {
+              "command": [
+                "sleep",
+                "3600"
+              ],
+              "image": "busybox:1.37.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "c",
+              "resources": {},
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                }
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File",
+              "volumeMounts": [
+                {
+                  "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                  "name": "kube-api-access-tlmbb",
+                  "readOnly": true
+                }
+              ]
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "enableServiceLinks": true,
+          "hostUsers": false,
+          "preemptionPolicy": "PreemptLowerPriority",
+          "priority": 0,
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "serviceAccount": "default",
+          "serviceAccountName": "default",
+          "terminationGracePeriodSeconds": 30,
+          "tolerations": [
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/not-ready",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            },
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/unreachable",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            }
+          ],
+          "volumes": [
+            {
+              "name": "kube-api-access-tlmbb",
+              "projected": {
+                "defaultMode": 420,
+                "sources": [
+                  {
+                    "serviceAccountToken": {
+                      "expirationSeconds": 3607,
+                      "path": "token"
+                    }
+                  },
+                  {
+                    "configMap": {
+                      "items": [
+                        {
+                          "key": "ca.crt",
+                          "path": "ca.crt"
+                        }
+                      ],
+                      "name": "kube-root-ca.crt"
+                    }
+                  },
+                  {
+                    "downwardAPI": {
+                      "items": [
+                        {
+                          "fieldRef": {
+                            "apiVersion": "v1",
+                            "fieldPath": "metadata.namespace"
+                          },
+                          "path": "namespace"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "status": {
+          "phase": "Pending",
+          "qosClass": "BestEffort"
+        }
+      },
+      "warn": {
+        "baseline": {
+          "warnings": []
+        },
+        "restricted": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "name": "pss-userns-run-as-user-zero",
+      "object": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+          "creationTimestamp": "2026-12-09T03:18:30Z",
+          "generation": 1,
+          "name": "pss-userns-run-as-user-zero",
+          "namespace": "cv1-oracle-baseline",
+          "uid": "c6bfc208-a013-4e3c-a0dd-2b3028843677"
+        },
+        "spec": {
+          "containers": [
+            {
+              "command": [
+                "sleep",
+                "3600"
+              ],
+              "image": "busybox:1.37.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "c",
+              "resources": {},
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                },
+                "runAsUser": 0
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File",
+              "volumeMounts": [
+                {
+                  "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                  "name": "kube-api-access-bt8ql",
+                  "readOnly": true
+                }
+              ]
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "enableServiceLinks": true,
+          "hostUsers": false,
+          "preemptionPolicy": "PreemptLowerPriority",
+          "priority": 0,
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "serviceAccount": "default",
+          "serviceAccountName": "default",
+          "terminationGracePeriodSeconds": 30,
+          "tolerations": [
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/not-ready",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            },
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/unreachable",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            }
+          ],
+          "volumes": [
+            {
+              "name": "kube-api-access-bt8ql",
+              "projected": {
+                "defaultMode": 420,
+                "sources": [
+                  {
+                    "serviceAccountToken": {
+                      "expirationSeconds": 3607,
+                      "path": "token"
+                    }
+                  },
+                  {
+                    "configMap": {
+                      "items": [
+                        {
+                          "key": "ca.crt",
+                          "path": "ca.crt"
+                        }
+                      ],
+                      "name": "kube-root-ca.crt"
+                    }
+                  },
+                  {
+                    "downwardAPI": {
+                      "items": [
+                        {
+                          "fieldRef": {
+                            "apiVersion": "v1",
+                            "fieldPath": "metadata.namespace"
+                          },
+                          "path": "namespace"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "status": {
+          "phase": "Pending",
+          "qosClass": "BestEffort"
+        }
+      },
+      "warn": {
+        "baseline": {
+          "warnings": []
+        },
+        "restricted": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "name": "pss-userns-non-root-false",
+      "object": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+          "creationTimestamp": "2026-12-09T03:18:30Z",
+          "generation": 1,
+          "name": "pss-userns-non-root-false",
+          "namespace": "cv1-oracle-baseline",
+          "uid": "a2961bd6-d6b7-4246-8edd-ed088f8823ae"
+        },
+        "spec": {
+          "containers": [
+            {
+              "command": [
+                "sleep",
+                "3600"
+              ],
+              "image": "busybox:1.37.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "c",
+              "resources": {},
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                },
+                "runAsNonRoot": false
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File",
+              "volumeMounts": [
+                {
+                  "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                  "name": "kube-api-access-z5m8x",
+                  "readOnly": true
+                }
+              ]
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "enableServiceLinks": true,
+          "hostUsers": false,
+          "preemptionPolicy": "PreemptLowerPriority",
+          "priority": 0,
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "serviceAccount": "default",
+          "serviceAccountName": "default",
+          "terminationGracePeriodSeconds": 30,
+          "tolerations": [
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/not-ready",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            },
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/unreachable",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            }
+          ],
+          "volumes": [
+            {
+              "name": "kube-api-access-z5m8x",
+              "projected": {
+                "defaultMode": 420,
+                "sources": [
+                  {
+                    "serviceAccountToken": {
+                      "expirationSeconds": 3607,
+                      "path": "token"
+                    }
+                  },
+                  {
+                    "configMap": {
+                      "items": [
+                        {
+                          "key": "ca.crt",
+                          "path": "ca.crt"
+                        }
+                      ],
+                      "name": "kube-root-ca.crt"
+                    }
+                  },
+                  {
+                    "downwardAPI": {
+                      "items": [
+                        {
+                          "fieldRef": {
+                            "apiVersion": "v1",
+                            "fieldPath": "metadata.namespace"
+                          },
+                          "path": "namespace"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "status": {
+          "phase": "Pending",
+          "qosClass": "BestEffort"
+        }
+      },
+      "warn": {
+        "baseline": {
+          "warnings": []
+        },
+        "restricted": {
+          "warnings": []
+        }
+      }
+    },
+    {
+      "name": "pss-userns-pod-run-as-user-zero",
+      "object": {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+          "creationTimestamp": "2026-12-09T03:18:30Z",
+          "generation": 1,
+          "name": "pss-userns-pod-run-as-user-zero",
+          "namespace": "cv1-oracle-baseline",
+          "uid": "9d051ebc-10f9-4366-ae51-7d059402fa3e"
+        },
+        "spec": {
+          "containers": [
+            {
+              "command": [
+                "sleep",
+                "3600"
+              ],
+              "image": "busybox:1.37.0",
+              "imagePullPolicy": "IfNotPresent",
+              "name": "c",
+              "resources": {},
+              "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "capabilities": {
+                  "drop": [
+                    "ALL"
+                  ]
+                }
+              },
+              "terminationMessagePath": "/dev/termination-log",
+              "terminationMessagePolicy": "File",
+              "volumeMounts": [
+                {
+                  "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                  "name": "kube-api-access-48wwp",
+                  "readOnly": true
+                }
+              ]
+            }
+          ],
+          "dnsPolicy": "ClusterFirst",
+          "enableServiceLinks": true,
+          "hostUsers": false,
+          "preemptionPolicy": "PreemptLowerPriority",
+          "priority": 0,
+          "restartPolicy": "Always",
+          "schedulerName": "default-scheduler",
+          "securityContext": {
+            "runAsUser": 0,
+            "seccompProfile": {
+              "type": "RuntimeDefault"
+            }
+          },
+          "serviceAccount": "default",
+          "serviceAccountName": "default",
+          "terminationGracePeriodSeconds": 30,
+          "tolerations": [
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/not-ready",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            },
+            {
+              "effect": "NoExecute",
+              "key": "node.kubernetes.io/unreachable",
+              "operator": "Exists",
+              "tolerationSeconds": 300
+            }
+          ],
+          "volumes": [
+            {
+              "name": "kube-api-access-48wwp",
+              "projected": {
+                "defaultMode": 420,
+                "sources": [
+                  {
+                    "serviceAccountToken": {
+                      "expirationSeconds": 3607,
+                      "path": "token"
+                    }
+                  },
+                  {
+                    "configMap": {
+                      "items": [
+                        {
+                          "key": "ca.crt",
+                          "path": "ca.crt"
+                        }
+                      ],
+                      "name": "kube-root-ca.crt"
+                    }
+                  },
+                  {
+                    "downwardAPI": {
+                      "items": [
+                        {
+                          "fieldRef": {
+                            "apiVersion": "v1",
+                            "fieldPath": "metadata.namespace"
+                          },
+                          "path": "namespace"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "status": {
+          "phase": "Pending",
+          "qosClass": "BestEffort"
+        }
+      },
+      "warn": {
+        "baseline": {
+          "warnings": []
+        },
+        "restricted": {
+          "warnings": []
+        }
+      }
+    },
+    {
       "name": "qos-guaranteed",
       "object": {
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:30Z",
           "generation": 1,
           "name": "qos-guaranteed",
           "namespace": "cv1-oracle-baseline",
-          "uid": "dde3c691-1212-4535-807c-5ce8b3129b49"
+          "uid": "01145517-e68d-4813-8e3e-1460c3e8a5cb"
         },
         "spec": {
           "containers": [
@@ -5662,7 +6169,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-xqb5q",
+                  "name": "kube-api-access-mjhks",
                   "readOnly": true
                 }
               ]
@@ -5694,7 +6201,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-xqb5q",
+              "name": "kube-api-access-mjhks",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5755,11 +6262,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:30Z",
           "generation": 1,
           "name": "qos-burstable",
           "namespace": "cv1-oracle-baseline",
-          "uid": "0db527cf-c1e4-43cc-8b1e-7ee86d5d4cef"
+          "uid": "fae967f9-b30b-4782-b426-8c1695f8781b"
         },
         "spec": {
           "containers": [
@@ -5782,7 +6289,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-s2bh5",
+                  "name": "kube-api-access-5psmp",
                   "readOnly": true
                 }
               ]
@@ -5814,7 +6321,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-s2bh5",
+              "name": "kube-api-access-5psmp",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5875,11 +6382,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:30Z",
           "generation": 1,
           "name": "qos-besteffort",
           "namespace": "cv1-oracle-baseline",
-          "uid": "7eb9c714-66ec-48e5-a9a4-5b7a8753709b"
+          "uid": "04b033ec-fb2b-4b1a-a557-abaa79b52a63"
         },
         "spec": {
           "containers": [
@@ -5897,7 +6404,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-lllhl",
+                  "name": "kube-api-access-cnkcd",
                   "readOnly": true
                 }
               ]
@@ -5929,7 +6436,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-lllhl",
+              "name": "kube-api-access-cnkcd",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -5990,11 +6497,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-limits-only",
           "namespace": "cv1-oracle-baseline",
-          "uid": "2a8c7319-f49f-479c-b2c1-1113db3cd52e"
+          "uid": "85e34151-ba81-4ec1-aba7-e5b95c74abcb"
         },
         "spec": {
           "containers": [
@@ -6021,7 +6528,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-rdlbm",
+                  "name": "kube-api-access-5s8c6",
                   "readOnly": true
                 }
               ]
@@ -6053,7 +6560,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-rdlbm",
+              "name": "kube-api-access-5s8c6",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6114,11 +6621,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-memory-limit-only",
           "namespace": "cv1-oracle-baseline",
-          "uid": "462c4e6d-c85b-4a2c-82b7-05fed72f0733"
+          "uid": "a5de7d05-0ef0-4d81-9305-7f5690077b2f"
         },
         "spec": {
           "containers": [
@@ -6143,7 +6650,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-nmlls",
+                  "name": "kube-api-access-z74n9",
                   "readOnly": true
                 }
               ]
@@ -6175,7 +6682,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-nmlls",
+              "name": "kube-api-access-z74n9",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6236,11 +6743,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-cpu-limit-only",
           "namespace": "cv1-oracle-baseline",
-          "uid": "6175ca15-8240-4d44-bb5b-f512e9f6e09f"
+          "uid": "cdc90110-85c9-4fe9-8395-1869579a138e"
         },
         "spec": {
           "containers": [
@@ -6265,7 +6772,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-6hss9",
+                  "name": "kube-api-access-jlrn4",
                   "readOnly": true
                 }
               ]
@@ -6297,7 +6804,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-6hss9",
+              "name": "kube-api-access-jlrn4",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6358,11 +6865,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-mixed-containers",
           "namespace": "cv1-oracle-baseline",
-          "uid": "6115eefd-c46f-450d-b7ac-599cd24c2e44"
+          "uid": "3cb843a4-e0d3-414d-bd01-8b1c13816809"
         },
         "spec": {
           "containers": [
@@ -6389,7 +6896,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-q8mbw",
+                  "name": "kube-api-access-wrrjb",
                   "readOnly": true
                 }
               ]
@@ -6408,7 +6915,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-q8mbw",
+                  "name": "kube-api-access-wrrjb",
                   "readOnly": true
                 }
               ]
@@ -6440,7 +6947,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-q8mbw",
+              "name": "kube-api-access-wrrjb",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6501,11 +7008,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:16Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-two-guaranteed",
           "namespace": "cv1-oracle-baseline",
-          "uid": "92948201-b9c3-48f0-a948-c8adf912b0b5"
+          "uid": "47018218-67f3-42da-a97b-8faf9d13e949"
         },
         "spec": {
           "containers": [
@@ -6532,7 +7039,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-nrhpp",
+                  "name": "kube-api-access-dqzfw",
                   "readOnly": true
                 }
               ]
@@ -6560,7 +7067,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-nrhpp",
+                  "name": "kube-api-access-dqzfw",
                   "readOnly": true
                 }
               ]
@@ -6592,7 +7099,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-nrhpp",
+              "name": "kube-api-access-dqzfw",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6653,11 +7160,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-init-burstable",
           "namespace": "cv1-oracle-baseline",
-          "uid": "ab3a7b97-ecf6-4ef2-b951-647e553b224d"
+          "uid": "77074f78-7052-4ff7-8143-e15f55caf06e"
         },
         "spec": {
           "containers": [
@@ -6684,7 +7191,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-qlcp7",
+                  "name": "kube-api-access-j2gwm",
                   "readOnly": true
                 }
               ]
@@ -6711,7 +7218,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-qlcp7",
+                  "name": "kube-api-access-j2gwm",
                   "readOnly": true
                 }
               ]
@@ -6741,7 +7248,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-qlcp7",
+              "name": "kube-api-access-j2gwm",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6802,11 +7309,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-init-guaranteed",
           "namespace": "cv1-oracle-baseline",
-          "uid": "34173bc3-90f7-436e-be73-0c36f2e742ab"
+          "uid": "4d8d8c18-0f39-489a-80da-b59391ff2e14"
         },
         "spec": {
           "containers": [
@@ -6833,7 +7340,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-rpk52",
+                  "name": "kube-api-access-s4rz5",
                   "readOnly": true
                 }
               ]
@@ -6864,7 +7371,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-rpk52",
+                  "name": "kube-api-access-s4rz5",
                   "readOnly": true
                 }
               ]
@@ -6894,7 +7401,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-rpk52",
+              "name": "kube-api-access-s4rz5",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -6955,11 +7462,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:31Z",
           "generation": 1,
           "name": "qos-sidecar",
           "namespace": "cv1-oracle-baseline",
-          "uid": "45626133-b4eb-4c66-983a-12db6553f977"
+          "uid": "863cdb71-48cf-4e50-9272-fecc3f117df9"
         },
         "spec": {
           "containers": [
@@ -6986,7 +7493,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-s2qcs",
+                  "name": "kube-api-access-s9knm",
                   "readOnly": true
                 }
               ]
@@ -7019,7 +7526,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-s2qcs",
+                  "name": "kube-api-access-s9knm",
                   "readOnly": true
                 }
               ]
@@ -7049,7 +7556,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-s2qcs",
+              "name": "kube-api-access-s9knm",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -7110,11 +7617,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:32Z",
           "generation": 1,
           "name": "qos-ephemeral-storage-extra",
           "namespace": "cv1-oracle-baseline",
-          "uid": "9af0d4bb-2d2d-46fd-8906-0f6704bbdde5"
+          "uid": "970a11ad-fa0b-4a1e-a30a-3ff16af70d70"
         },
         "spec": {
           "containers": [
@@ -7142,7 +7649,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-7hx2s",
+                  "name": "kube-api-access-m898g",
                   "readOnly": true
                 }
               ]
@@ -7174,7 +7681,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-7hx2s",
+              "name": "kube-api-access-m898g",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -7235,11 +7742,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:32Z",
           "generation": 1,
           "name": "qos-requests-below-limits",
           "namespace": "cv1-oracle-baseline",
-          "uid": "98f84bf6-89a7-476e-8875-136e30bf9778"
+          "uid": "ff267eb0-3353-495f-a2c0-0bc55d3ed24f"
         },
         "spec": {
           "containers": [
@@ -7266,7 +7773,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-8fd4z",
+                  "name": "kube-api-access-mmvlg",
                   "readOnly": true
                 }
               ]
@@ -7298,7 +7805,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-8fd4z",
+              "name": "kube-api-access-mmvlg",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -7359,11 +7866,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:32Z",
           "generation": 1,
           "name": "qos-pod-level",
           "namespace": "cv1-oracle-baseline",
-          "uid": "ca160643-37de-405b-83ca-87cc6c5fe556"
+          "uid": "0f01f9fc-10b6-4f62-9572-09c7414bdb22"
         },
         "spec": {
           "containers": [
@@ -7381,7 +7888,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-8plf5",
+                  "name": "kube-api-access-2kbfl",
                   "readOnly": true
                 }
               ]
@@ -7423,7 +7930,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-8plf5",
+              "name": "kube-api-access-2kbfl",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -7484,11 +7991,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:32Z",
           "generation": 1,
           "name": "qos-pod-level-limits-only",
           "namespace": "cv1-oracle-baseline",
-          "uid": "ade47e3c-7b48-4f2c-9588-1016747e48b4"
+          "uid": "1483ab73-308f-43f8-adc7-21e64e94be1d"
         },
         "spec": {
           "containers": [
@@ -7506,7 +8013,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-sdrkv",
+                  "name": "kube-api-access-45nkp",
                   "readOnly": true
                 }
               ]
@@ -7548,7 +8055,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-sdrkv",
+              "name": "kube-api-access-45nkp",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
@@ -7609,11 +8116,11 @@
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {
-          "creationTimestamp": "2026-12-09T03:00:17Z",
+          "creationTimestamp": "2026-12-09T03:18:32Z",
           "generation": 1,
           "name": "peak-init-sidecars",
           "namespace": "cv1-oracle-baseline",
-          "uid": "f7ebb7c3-ca92-4152-ad1e-4989ff094aca"
+          "uid": "fdb91784-7416-4751-a405-8734ed877cee"
         },
         "spec": {
           "containers": [
@@ -7636,7 +8143,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-sc65h",
+                  "name": "kube-api-access-2jfq5",
                   "readOnly": true
                 }
               ]
@@ -7663,7 +8170,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-sc65h",
+                  "name": "kube-api-access-2jfq5",
                   "readOnly": true
                 }
               ]
@@ -7688,7 +8195,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-sc65h",
+                  "name": "kube-api-access-2jfq5",
                   "readOnly": true
                 }
               ]
@@ -7711,7 +8218,7 @@
               "volumeMounts": [
                 {
                   "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
-                  "name": "kube-api-access-sc65h",
+                  "name": "kube-api-access-2jfq5",
                   "readOnly": true
                 }
               ]
@@ -7741,7 +8248,7 @@
           ],
           "volumes": [
             {
-              "name": "kube-api-access-sc65h",
+              "name": "kube-api-access-2jfq5",
               "projected": {
                 "defaultMode": 420,
                 "sources": [
