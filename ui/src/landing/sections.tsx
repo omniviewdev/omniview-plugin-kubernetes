@@ -33,7 +33,7 @@ type ConnectionsProps = {
 /** A card of connections: their rows in the compact table, and the way to all of them. A card that holds none says so, in a line, as the kit has no such part. */
 export function ConnectionsSection({ title, rows, limit, to, columns, menu, collapse, actions }: ConnectionsProps) {
   return (
-    <SectionCard title={title} meta={String(rows.length)} collapse={collapse === undefined ? { defaultOpen: true } : { open: !collapse.collapsed, onOpenChange: (open) => { collapse.onChange(!open); } }} actions={actions} pad={rows.length === 0}>
+    <SectionCard title={title} count={rows.length} collapse={collapse === undefined ? { defaultOpen: true } : { open: !collapse.collapsed, onOpenChange: (open) => { collapse.onChange(!open); } }} actions={actions} pad={rows.length === 0}>
       {rows.length === 0 ? (
         <Text>No connections</Text>
       ) : (
@@ -55,7 +55,7 @@ export function ConnectionsSection({ title, rows, limit, to, columns, menu, coll
 /** The card of the saved views: the first of them, each a link that opens the page of all the connections as the view says, with the `…` of its menu. */
 export function ViewsSection({ views, menu }: { readonly views: readonly View[]; readonly menu: string }) {
   return (
-    <SectionCard title="Saved views" meta={String(views.length)}>
+    <SectionCard title="Saved views" count={views.length}>
       <ListRows label="Saved views" rows={views.slice(0, VIEWS_LIMIT).map((view) => ({ id: view.id, title: view.name, icon: <Icon name="bookmark" />, to: { page: CONNECTIONS_PAGE, params: viewParams(view) }, aside: <ItemMenu menu={menu} kind="view" item={view} /> }))} />
     </SectionCard>
   );

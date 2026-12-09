@@ -74,7 +74,7 @@ export function PortsSection({ model, forward }: { readonly model: readonly Port
   }
 
   return (
-    <SectionCard title="Ports" level={3} meta={String(model.length)} pad>
+    <SectionCard title="Ports" level={3} count={model.length} pad>
       <PortList ports={model.map((port) => ({ port, forward: port.forwardable ? forward?.(port.number) : undefined }))} />
     </SectionCard>
   );

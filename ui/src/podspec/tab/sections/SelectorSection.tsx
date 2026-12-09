@@ -10,7 +10,7 @@ export function SelectorSection({ selector }: { readonly selector: SelectorDetai
   }
 
   return (
-    <SectionCard title="Selector" meta={String(items.length)} pad>
+    <SectionCard title="Selector" count={items.length} pad>
       <div data-ov-prose="data">
         <TagList label="Selector" items={items} />
       </div>

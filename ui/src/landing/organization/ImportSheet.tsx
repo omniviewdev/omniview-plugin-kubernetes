@@ -64,7 +64,7 @@ export function ImportOffer({ importing, onReview, tell }: { readonly importing:
 
 function Group({ title, rows }: { readonly title: string; readonly rows: readonly Row[] }) {
   return rows.length === 0 ? null : (
-    <Disclosure title={title} meta={String(rows.length)} defaultOpen>
+    <Disclosure title={title} count={rows.length} defaultOpen>
       <Stack gap={8}>
         <ListRows label={title} rows={rows.slice(0, SHOWN)} />
         {rows.length > SHOWN ? <Text as="p" tone="muted">{`+${String(rows.length - SHOWN)}`}</Text> : null}
