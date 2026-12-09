@@ -268,6 +268,15 @@ describe('what the read says of each object besides its keys', () => {
     expect(written?.all).toBe(ISO('2026-12-09T11:00:00Z'));
   });
 
+  it('stamps a key with the time its manager last changed anything it owns, so a label that the same manager owns moves the stamp of its keys: the stamp is as late as the key can have been written, and no later', () => {
+    // one manager owns the key and a label, and its last write was of the label alone (a release that changed nothing else): the entry says that something it owns changed then, and not which
+    const managedFields = [{ manager: 'helm', operation: 'Update', time: '2026-12-09T12:00:00Z', fieldsV1: { ...owned('password'), 'f:metadata': { 'f:labels': { 'f:team': {} } } } }];
+    answer({ records: { [SECRETS]: [named(hostRecord({ metadata: { name: 'app-db', namespace: 'checkout', managedFields }, data: { password: { size: 22 } } }, 'row:secret:app-db', SECRETS), 'uid')] } });
+    const { written } = seen('secrets', 'app-db') ?? {};
+    expect(written?.keys.get('password')).toBe(ISO('2026-12-09T12:00:00Z'));
+    expect(written?.all).toBe(ISO('2026-12-09T12:00:00Z'));
+  });
+
   it('reads the keys of a ConfigMap the same way, and its binary keys too', () => {
     const managedFields = [{ manager: 'kubectl-edit', operation: 'Update', time: '2026-12-09T09:30:00Z', fieldsV1: { 'f:data': { 'f:LOG': {} }, 'f:binaryData': { 'f:logo': {} } } }];
     answer({ records: { [CONFIG_MAPS]: [hostRecord({ metadata: { name: 'app-config', namespace: 'checkout', managedFields }, data: { LOG: 'debug' } }, 'row:cm', CONFIG_MAPS)] } });

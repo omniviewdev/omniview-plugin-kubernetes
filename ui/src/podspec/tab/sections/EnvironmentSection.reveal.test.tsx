@@ -268,10 +268,12 @@ describe('an inline value whose name says it is a credential', () => {
   });
 });
 
-describe('a value that moved after its container started', () => {
+// What an object says of when a key was written is when its manager last changed anything it owns (a label it owns too, another key): the key may have changed at that time, and no more is known. The mark says that it may have.
+describe('a value that may have moved after its container started', () => {
   const STARTED = Date.parse('2026-12-09T10:00:00Z');
   const after = Date.parse('2026-12-09T11:00:00Z');
   const before = Date.parse('2026-12-09T09:00:00Z');
+  const MAY = 'May have changed after the container started';
 
   const model = (written: number) => {
     const known: ObjectFacts = { ...facts('app-config'), written: { all: written, keys: new Map() } };
@@ -280,14 +282,15 @@ describe('a value that moved after its container started', () => {
     return envModel({ container: containerNamed(spec, 'c'), spec, pod: undefined, objects, startedAt: STARTED });
   };
 
-  it('has a mark on its row, named for what it says, with the same words in its tip', () => {
+  it('has a mark on its row, named for what it says (that it may have changed, not that it did), with the same words in its tip', () => {
     draw(model(after));
-    const mark = within(rowOf('REGION')).getByRole('img', { name: 'Changed after the container started' });
-    expect(mark).toHaveAttribute('data-ov-tip', 'Changed after the container started');
+    const mark = within(rowOf('REGION')).getByRole('img', { name: MAY });
+    expect(mark).toHaveAttribute('data-ov-tip', MAY);
+    expect(within(rowOf('REGION')).queryByRole('img', { name: 'Changed after the container started' })).not.toBeInTheDocument();
   });
 
   it('has none for a value that was written before the container started', () => {
     draw(model(before));
-    expect(within(rowOf('REGION')).queryByRole('img', { name: 'Changed after the container started' })).not.toBeInTheDocument();
+    expect(within(rowOf('REGION')).queryByRole('img', { name: /after the container started/ })).not.toBeInTheDocument();
   });
 });
