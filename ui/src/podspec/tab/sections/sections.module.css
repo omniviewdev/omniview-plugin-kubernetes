@@ -251,6 +251,11 @@
   font-variant-ligatures: none;
 }
 
+/* The glyph that leads a name is a box of its own: an inline glyph in a line of the code face makes Chromium's line 16.75 px for 16, and a row of 24.75 where the table says 24 puts the rows out of place by 3 px at each step of the window. */
+.envName > span:first-child {
+  display: flex;
+}
+
 .envName > span:last-child {
   min-width: 0;
   overflow: hidden;
@@ -275,6 +280,13 @@
   min-width: 0;
   font-family: var(--ov-font-code);
   font-variant-ligatures: none;
+}
+
+/* The table places its rows by the height of a plain one and a row that is taller puts the rows out of place as the list scrolls (`DataTable.module.css` says so). The part that covers a value is 24 px high, which makes its row 32 px in a cell padded 4 px above and below.
+   The kit gives the padding back to a cell whose child is a button, and here the button is in the part, which is in this wrapper: the wrapper gives it back, and the row is the 24 px of the part. A value that is shown and wraps is as tall as its lines, and
+   is the kit's to keep to one line. Take this rule out when the kit's rule for a cell covers the part (`[data-ov-part='sensitive-value']`). */
+.envValue:has(> [data-ov-part='sensitive-value']) {
+  margin-block: calc(-1 * var(--ov-row-pad));
 }
 
 .envText {
