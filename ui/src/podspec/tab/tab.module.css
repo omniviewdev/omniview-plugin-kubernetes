@@ -36,19 +36,6 @@
   overflow-y: hidden;
 }
 
-/* Two sections that sit side by side where the pane has the room for both, one over the other where it has not: a section that says nothing is not there, and the one that is left has the whole row. */
-.pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
-  align-items: start;
-  gap: var(--ov-spacing-16);
-  min-inline-size: 0;
-}
-
-.pair:empty {
-  display: none;
-}
-
 /* --- the header of a container ----------------------------------------------------------------------------------------------------------------------------------------- */
 
 .header {
