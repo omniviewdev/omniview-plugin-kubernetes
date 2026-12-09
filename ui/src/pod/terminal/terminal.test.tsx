@@ -643,3 +643,100 @@ describe('native Pod shell launch', () => {
     expect(offered(result.current)).toHaveLength(2);
   });
 });
+
+// The Containers tab has a Shell button in the header of each regular container: the page's command, asked for one container. It is the row of that container in the Shell menu: the same launch, the same fences, and the same reasons.
+describe('native Pod shell launch: the Shell button of one container', () => {
+  it('launches the shell of that container, as its row in the menu does, with the original record, the container\'s live incarnation and a tab named for it', () => {
+    const record = pod({ containers: [app, agent] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    const action = result.current.container('agent');
+    expect(action?.disabledReason).toBeUndefined();
+    act(() => action?.onSelect());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0].record).toBe(record);
+    expect(open).toHaveBeenCalledWith({ record, route: { page: 'pod', params: { ...locator, ...agent } }, params: agent, title: 'api/agent' });
+  });
+
+  it('launches the one container of a Pod that has one, which has no menu', () => {
+    const record = pod();
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(result.current.button).not.toHaveProperty('menu');
+    act(() => result.current.container('app')?.onSelect());
+    expect(open).toHaveBeenCalledWith({ record, route: { page: 'pod', params: { ...locator, ...app } }, params: app, title: 'api/app' });
+  });
+
+  it('is none for an init container and for a debug container, which the exec backend refuses, and for a container the Pod does not have', () => {
+    const record = pod({ containers: [app, agent], init: ['setup'], debug: ['debugger'] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(result.current.container('setup')).toBeUndefined();
+    expect(result.current.container('debugger')).toBeUndefined();
+    expect(result.current.container('nowhere')).toBeUndefined();
+    expect(result.current.container('app')).toBeDefined();
+  });
+
+  it.each([
+    ['waiting', { waiting: { reason: 'ImagePullBackOff' } }, 'A shell needs a running container; this one is waiting (ImagePullBackOff)'],
+    ['terminated', { terminated: { reason: 'Completed', exitCode: 0 } }, 'A shell needs a running container; this one has terminated (Completed)'],
+    ['not reported by its status', {}, 'A shell needs a running container; this one has not started'],
+  ])('says why a container that is %s has no shell, in the words of its row in the menu, and opens nothing', (_, state, reason) => {
+    const record = pod({ containers: [app, { ...agent, state }] });
+    observed.add(record);
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    const action = result.current.container('agent');
+    expect(action?.disabledReason).toBe(reason);
+    act(() => action?.onSelect());
+    expect(open).not.toHaveBeenCalled();
+    expect(result.current.container('app')?.disabledReason).toBeUndefined();
+  });
+
+  it('says the reason of the whole command when it cannot be pressed, for every container: no terminal handle on the host, or no verified, current Pod', () => {
+    const record = pod({ containers: [app, agent] });
+    const { result: bare } = renderHook(() => usePodShell(undefined, locate(record)));
+    expect(bare.current.container('app')?.disabledReason).toBe('This version of Omniview cannot open a Pod shell.');
+    // The Pod was never observed: nothing opens from a record the host did not attest.
+    const { result: unverified } = renderHook(() => usePodShell(terminal, locate(record)));
+    expect(unverified.current.container('agent')?.disabledReason).toBe('Shell needs a verified, current Pod in this connection.');
+    act(() => unverified.current.container('agent')?.onSelect());
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('never opens from an action that is obsolete: a retired witness, another Pod, or an unmounted page', () => {
+    const west = pod({ containers: [app, agent] }),
+      east = pod({ containers: [app, agent], connection: 'east' });
+    observed.add(west);
+    observed.add(east);
+    const { result, rerender, unmount } = renderHook(
+      ({ record }: { record: runtime.HostRecord }) => usePodShell(terminal, locate(record)),
+      { initialProps: { record: west } },
+    );
+    const stale = result.current.container('agent');
+    observed.delete(west);
+    act(() => stale?.onSelect());
+    observed.add(west);
+    rerender({ record: east });
+    act(() => stale?.onSelect());
+    expect(open).not.toHaveBeenCalled();
+    // The action of the render that is current still opens, for the Pod that is current.
+    act(() => result.current.container('agent')?.onSelect());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0].record).toBe(east);
+    const closed = result.current.container('agent');
+    unmount();
+    act(() => closed?.onSelect());
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a sanitized refusal for the container it was pressed for, in the header\'s slot, as the menu does', async () => {
+    const record = pod({ containers: [app, agent] });
+    observed.add(record);
+    open.mockRejectedValueOnce(new Error('sensitive backend detail'));
+    const { result } = renderHook(() => usePodShell(terminal, locate(record)));
+    await act(async () => {
+      result.current.container('agent')?.onSelect();
+    });
+    expect(result.current.operation).toMatchObject({ state: 'failed', text: 'The host could not open a shell for this Pod and container.' });
+  });
+});

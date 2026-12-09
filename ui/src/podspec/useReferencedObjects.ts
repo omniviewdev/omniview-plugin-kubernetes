@@ -1,0 +1,174 @@
+import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, valueToJSON, type HostRecord, type QueryScope, type Value } from '@omniviewdev/runtime/ui/v1';
+import { useMemo } from 'react';
+
+import { configMapDefinition } from '../kinds/configmaps/definition';
+import { secretDefinition } from '../kinds/secrets/definition';
+import { readKindState, type KindState } from '../kinds/state';
+import { FIRST_SET } from '../kinds/useKindRows';
+
+import type { ReferencedObjects } from './env';
+
+// The ConfigMaps and the Secrets the containers of a Pod or a template name, read for the Environment of the Containers tab. The page of one object reads it by its namespace and its name (`kinds/detail/useKindObject.ts`); this reads many of one kind by
+// their namespace and their names, `name oneOf [...]`, through the same fenced hooks of the runtime: the catalog, the target the catalog's dimensions resolve, then the collection of its source view, live where the cluster serves updates. A kind that no
+// name asks for is not read at all (a read with no name is not a read of nothing), and the hook is mounted only with the tab, so a Pod whose tab is not shown reads nothing.
+//
+// The plugin's backend sends no value of a Secret (`pkg/plugin/resource/resourcers/projection.go`): its `data` is one `{ size }` for each key. What this reads of a Secret is each key and that size, and it reads no other member of an entry, so that what a
+// backend should send by mistake reaches no row: the size is the one number it keeps.
+
+/** The names a template reads, by kind (`envReferences`). */
+export type ReferencedNames = {
+  readonly configMaps: readonly string[];
+  readonly secrets: readonly string[];
+};
+
+export type UseReferencedObjectsOptions = {
+  /** The id the plugin is installed under, which the host tells the page. */
+  readonly pluginID: string;
+  /** The connection to read. Absent while the plugin's connections are on their way, or when it has none: nothing is read. */
+  readonly connectionID: string | undefined;
+  /** The namespace the objects are in: the Pod's own. Absent: nothing is read. */
+  readonly namespace: string | undefined;
+  readonly names: ReferencedNames;
+};
+
+const member = (value: Value | undefined, name: string): Value | undefined => (value?.kind === 'map' ? value.value[name] : undefined);
+
+/** The text of each key of a ConfigMap's `data`: a value that is not text is no key a variable can read. Decoded once for each record object. */
+const configMapKeys = new WeakMap<HostRecord, ReadonlyMap<string, string>>();
+
+function keysOfConfigMap(host: HostRecord): ReadonlyMap<string, string> {
+  let keys = configMapKeys.get(host);
+  if (keys === undefined) {
+    const data = member(host.record.body, 'data');
+    const text = data === undefined ? undefined : valueToJSON(data);
+    keys = new Map(typeof text === 'object' && text !== null ? Object.entries(text).flatMap(([key, value]): ReadonlyArray<readonly [string, string]> => (typeof value === 'string' ? [[key, value]] : [])) : []);
+    configMapKeys.set(host, keys);
+  }
+
+  return keys;
+}
+
+/** The size a Secret's entry says its value has: the whole number of the one member this reads, and nothing for any other shape of entry. */
+function sizeOf(entry: Value): number | undefined {
+  const size = member(entry, 'size');
+  if (size?.kind !== 'int64' && size?.kind !== 'uint64') {
+    return undefined;
+  }
+
+  const bytes = Number(size.value);
+  return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : undefined;
+}
+
+/** Each key of a Secret's `data` with the size of its value. Decoded once for each record object. */
+const secretKeys = new WeakMap<HostRecord, ReadonlyMap<string, number | undefined>>();
+
+function keysOfSecret(host: HostRecord): ReadonlyMap<string, number | undefined> {
+  let keys = secretKeys.get(host);
+  if (keys === undefined) {
+    const data = member(host.record.body, 'data');
+    keys = new Map(data?.kind === 'map' ? Object.entries(data.value).map(([key, entry]): readonly [string, number | undefined] => [key, sizeOf(entry)]) : []);
+    secretKeys.set(host, keys);
+  }
+
+  return keys;
+}
+
+type Outcome = 'loading' | 'denied' | 'failed' | 'ready';
+
+function outcomeOf(state: KindState): Outcome {
+  switch (state.kind) {
+    // A connection that is not ready is a wait: the page starts the one it finds stopped.
+    case 'connecting':
+    case 'disconnected':
+    case 'loading':
+      return 'loading';
+    case 'denied':
+      return 'denied';
+    case 'needs-sign-in':
+    case 'unreachable':
+    case 'not-found':
+    case 'failed':
+    case 'unsupported':
+      return 'failed';
+    case 'empty':
+    case 'loaded':
+      return 'ready';
+  }
+}
+
+type Read = { readonly outcome: Outcome; readonly records: readonly HostRecord[] };
+
+const NO_RECORDS: readonly HostRecord[] = [];
+
+/** The names as they say, one array for the same names: a caller that hands a new array of them reads the same. */
+function useHeld(names: readonly string[]): readonly string[] {
+  const key = names.join('\u0000');
+  return useMemo(() => (key === '' ? [] : key.split('\u0000')), [key]);
+}
+
+/** One kind's objects by name, in a namespace: the read chain of one object's page, narrowed by several names. */
+function useNamed(type: string, { pluginID, connectionID, namespace }: Omit<UseReferencedObjectsOptions, 'names'>, names: readonly string[]): Read {
+  const reading = connectionID !== undefined && namespace !== undefined && namespace !== '' && names.length > 0;
+  const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
+  const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
+  const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
+  const served = resourceTypes.data?.find((entry) => entry.type === type);
+  const scope = useMemo<QueryScope>(() => [{ dimension: 'namespace', match: 'oneOf', values: [namespace ?? ''] }, { dimension: 'name', match: 'oneOf', values: names }], [namespace, names]);
+  const target = useResolvedResourceTarget({ pluginID, route, type, scope, enabled: served !== undefined && reading });
+  const request = !reading || served === undefined || target.data === undefined ? undefined : { targetId: target.data.targetId, request: { target: target.data.target, pageSize: FIRST_SET } };
+  const live = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
+  const collection = useResources({ pluginID, request, collection: true, live });
+  const everything = collection.resources.data;
+  const connected = readiness.phase === 'connected';
+  const records = connected ? everything?.records : undefined;
+  const { state } = readKindState({
+    phase: readiness.phase,
+    message: readiness.message,
+    catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
+    target: { error: target.error },
+    read: { error: collection.resources.error, source: collection.source },
+    rows: records?.length ?? 0,
+    complete: connected && everything !== undefined,
+  });
+  const outcome = outcomeOf(state);
+  const held = records ?? NO_RECORDS;
+  return useMemo(() => ({ outcome, records: held }), [outcome, held]);
+}
+
+/** The records that are the objects asked for, by name: of the namespace, and each name once. */
+function wanted<O>(read: Read, namespace: string | undefined, names: readonly string[], keysOf: (host: HostRecord) => O): ReadonlyMap<string, O> {
+  const asked = new Set(names);
+  return new Map(
+    read.records.flatMap((host): ReadonlyArray<readonly [string, O]> => {
+      const { address } = host.record.reference;
+      return asked.has(address.id) && address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace) ? [[address.id, keysOf(host)]] : [];
+    }),
+  );
+}
+
+type Objects<O> = { readonly state: 'loading' | 'denied' | 'failed' } | { readonly state: 'ready'; readonly objects: ReadonlyMap<string, O> };
+
+/** What a kind's read says of its objects: nothing is asked of a kind with no name, so it is ready with none. */
+function objectsOf<O>(read: Read, namespace: string | undefined, names: readonly string[], keysOf: (host: HostRecord) => O): Objects<O> {
+  if (names.length === 0) {
+    return { state: 'ready', objects: new Map() };
+  }
+
+  return read.outcome === 'ready' ? { state: 'ready', objects: wanted(read, namespace, names, keysOf) } : { state: read.outcome };
+}
+
+/**
+ * The ConfigMaps and the Secrets of the namespace that the containers name, as the Environment model reads them: each ConfigMap as its keys with their text, each Secret as its keys with their sizes. A kind is loading until its read has
+ * answered, denied when the cluster refuses it to the person, and failed for any other failure; each kind is its own, so a person who may read ConfigMaps and not Secrets has the one. A name that is not in the answer is not in the objects, which
+ * the model says is missing. The same answer is returned while nothing it is made of changed.
+ */
+export function useReferencedObjects(options: UseReferencedObjectsOptions): ReferencedObjects {
+  const { namespace } = options;
+  const configMapNames = useHeld(options.names.configMaps);
+  const secretNames = useHeld(options.names.secrets);
+  const configMapRead = useNamed(configMapDefinition.type, options, configMapNames);
+  const secretRead = useNamed(secretDefinition.type, options, secretNames);
+  const configMaps = useMemo(() => objectsOf(configMapRead, namespace, configMapNames, keysOfConfigMap), [configMapRead, namespace, configMapNames]);
+  const secrets = useMemo(() => objectsOf(secretRead, namespace, secretNames, keysOfSecret), [secretRead, namespace, secretNames]);
+  return useMemo(() => ({ configMaps, secrets }), [configMaps, secrets]);
+}

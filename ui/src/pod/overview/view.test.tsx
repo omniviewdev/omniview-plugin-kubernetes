@@ -189,8 +189,9 @@ describe('the Overview', () => {
     expect(overviewOf(view).summary).toEqual([{ value: '1/2', label: 'ready' }, { text: '0 restarts' }]);
   });
 
-  it('is one tab, the Overview, and has the sections that have something to say, in the order of the design', () => {
+  it('is one tab, the Overview, with no count, when the page gives no Containers tab, and has the sections that have something to say, in the order of the design', () => {
     expect(Object.keys(view.tabs)).toEqual(['overview']);
+    expect(view.counts).toBeUndefined();
     const inOrder = (kinds: ReadonlyArray<DetailSection['kind']>) =>
       [...sectionsOf(view)]
         .filter((candidate) => kinds.includes(candidate.kind))

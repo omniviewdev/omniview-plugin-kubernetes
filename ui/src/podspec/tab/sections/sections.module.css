@@ -1,0 +1,428 @@
+/* What the sections of the Containers tab draw around the kit's parts: a list of ports, a row of tiles, the toolbar of the environment. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (vite/omniview.ts),
+   below the kit's components, so a part's own rule always wins over this file. Tokens only. */
+
+.mono {
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.muted {
+  color: var(--ov-fg-muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-width: 0;
+}
+
+/* A wrap of chips: one set of things, never a sentence. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-width: 0;
+}
+
+/* --- resources -------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.meters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+}
+
+.meterRow {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+}
+
+.meterRow > :nth-child(2) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The name of a bar: a fixed column, so that the bars of one section start and end at one place. */
+.meterLabel {
+  flex: none;
+  width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ov-fg-muted);
+}
+
+.restart {
+  flex: none;
+  color: var(--ov-fg-muted);
+}
+
+/* --- ports ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+.ports {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.port {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  min-height: var(--ov-control-height);
+  min-width: 0;
+}
+
+.port > * {
+  flex: 0 0 auto;
+}
+
+.port > .portName,
+.port > .portContainer {
+  flex: 0 1 auto;
+}
+
+.portNumber {
+  min-width: 5ch;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.portName {
+  color: var(--ov-fg-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portContainer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portEnd {
+  margin-inline-start: auto;
+  flex: none;
+}
+
+/* --- tiles ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+}
+
+.tileRow {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ov-spacing-8);
+}
+
+.tileLabel {
+  min-height: var(--ov-control-height);
+  display: flex;
+  align-items: center;
+  color: var(--ov-fg-muted);
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ov-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile,
+.tileFact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-height: 24px;
+  padding: 0 var(--ov-spacing-8);
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-control);
+  color: var(--ov-fg);
+  white-space: nowrap;
+}
+
+.tile[data-state="passed"] {
+  color: var(--ov-fg-secondary);
+}
+
+.tile[data-state="passed"] > [data-ov-glyph="check"] {
+  color: var(--ov-success-fg);
+}
+
+.tile[data-state="failed"][data-profile="baseline"] {
+  border-color: var(--ov-error-border);
+  background: var(--ov-error-bg);
+  color: var(--ov-error-fg);
+}
+
+.tile[data-state="failed"][data-profile="restricted"] {
+  border-color: var(--ov-warning-border);
+  background: var(--ov-warning-bg);
+  color: var(--ov-warning-fg);
+}
+
+.tileFact {
+  border-style: dashed;
+}
+
+.inherited {
+  color: var(--ov-fg-muted);
+}
+
+/* --- placement -------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.spreadRow,
+.preferredRow,
+.priorityRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-width: 0;
+}
+
+.alternatives {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ov-spacing-4);
+}
+
+.weight {
+  display: inline-flex;
+  flex: none;
+  width: 96px;
+}
+
+.notice {
+  margin-bottom: var(--ov-spacing-8);
+}
+
+/* --- environment ------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ov-spacing-8);
+  padding: var(--ov-spacing-8) var(--ov-spacing-12);
+}
+
+.search {
+  flex: 0 1 240px;
+  min-width: 160px;
+  margin-inline-start: auto;
+}
+
+.envName {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.envName > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shadow {
+  color: var(--ov-fg-muted);
+  text-decoration: line-through;
+}
+
+.shadowLead {
+  flex: none;
+  color: var(--ov-fg-muted);
+}
+
+.envValue {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.envText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.origin {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+}
+
+.originKey {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ov-fg-muted);
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+/* A reference to another variable: a button named for it that looks like the token it is in the value. */
+.token {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: var(--ov-link);
+  border-radius: var(--ov-radius-control);
+}
+
+.token:focus-visible {
+  outline: 2px solid var(--ov-accent);
+  outline-offset: 1px;
+}
+
+/* A reference to a variable that is not defined before the value: the platform leaves it as written. */
+.literal {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
+.mask {
+  letter-spacing: 0.05em;
+}
+
+.placeholder {
+  display: inline-block;
+  width: 96px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--ov-border-subtle);
+}
+
+.error {
+  color: var(--ov-error-fg);
+}
+
+.flash {
+  animation: flash 1200ms ease-out;
+}
+
+@keyframes flash {
+  from {
+    background: var(--ov-info-bg);
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    animation: none;
+    background: var(--ov-info-bg);
+  }
+}
+
+/* --- mounts ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.mountPath {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-width: 0;
+}
+
+.markWarning {
+  flex: none;
+  color: var(--ov-warning-fg);
+}
+
+/* --- what a screen reader reads and the page does not draw ------------------------------------------------------------------------------------------------------------ */
+
+/* A text that is read and not drawn: the words of a glyph, a colour or a tip, which the page keeps to the eye and the pointer. The host's prose guard knows this name as a box that is visually hidden. */
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- the bars of a container: the place of the mark of a resize, in every row, so that every track is one length --------------------------------------------------------- */
+
+.slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  inline-size: 12px;
+  color: var(--ov-fg-muted);
+}
+
+/* --- the rest of a value of several lines, in the panel that holds it --------------------------------------------------------------------------------------------------- */
+
+.rest {
+  margin: 0;
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- lifecycle: each timeline is a group, with a gap above it and its word in the empty cell of its axis ----------------------------------------------------------------- */
+
+.phases {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-16);
+  min-width: 0;
+}
+
+.phase {
+  position: relative;
+  min-width: 0;
+}
+
+.phaseName {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  min-block-size: var(--ov-row-height);
+  color: var(--ov-fg);
+  font-size: var(--ov-fs-13);
+  font-weight: 600;
+  line-height: var(--ov-lh-16);
+}

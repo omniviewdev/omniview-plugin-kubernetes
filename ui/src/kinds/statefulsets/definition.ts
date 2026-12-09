@@ -1,5 +1,6 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { templateReader } from '../detail/template';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
@@ -103,6 +104,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     page: 'statefulset',
     identity: ['namespace', 'name'],
     overview: statefulSetOverview,
+    podTemplate: templateReader(),
     commands: statefulSetCommands,
     // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`).
     useActions: (input) => workloadLogs(statefulSetDefinition, statefulSetPodCounts, input),

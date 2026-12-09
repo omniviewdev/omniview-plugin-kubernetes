@@ -1,5 +1,6 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
+import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
 import { spanText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
@@ -155,6 +156,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
     page: 'job',
     identity: ['namespace', 'name'],
     overview: jobOverview,
+    podTemplate: templateReader(),
     commands: jobCommands,
     // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`).
     useActions: (input) => workloadLogs(jobDefinition, jobPodCounts, input),

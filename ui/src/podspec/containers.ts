@@ -8,6 +8,9 @@ import { resourcesText } from './quantity';
 
 export type ContainerKind = 'regular' | 'init' | 'ephemeral';
 
+/** What names a container's entry in the Containers tab: its kind and its name, which the spec keeps unique among the containers of one kind. */
+export const entryIdOf = (kind: ContainerKind, name: string): string => `${kind}:${name}`;
+
 /** What each kind of container is called where the containers are listed: the title of its section of the Overview, and of its group in the menu of the Logs button. */
 export const CONTAINER_KIND_TITLES: Readonly<Record<ContainerKind, string>> = { regular: 'Containers', init: 'Init containers', ephemeral: 'Debug containers' };
 

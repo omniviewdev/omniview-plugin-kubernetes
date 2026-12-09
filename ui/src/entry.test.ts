@@ -193,6 +193,16 @@ describe('the contribution', () => {
     }
   });
 
+  // The Containers tab is of the objects that hold containers: a Pod, and the six workloads that make Pods. It is declared where the host draws the strip from, before any data is read, so that nothing moves when the object arrives.
+  it('has the Containers tab between the Overview and the Editor on a Pod and on each workload that makes Pods, and on no other detail page', () => {
+    const withTab = Object.entries(contributionV1.pages).flatMap(([id, page]) => (page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'containers') ? [id] : []));
+    expect(withTab.sort()).toEqual(['cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'statefulset']);
+    for (const id of withTab) {
+      const page = contributionV1.pages[id as keyof typeof contributionV1.pages];
+      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'editor']);
+    }
+  });
+
   // What the host's admission asks of an overview page (`admit.ts` in omniviewdev/omniview): it needs no object, so it may be `home` and an entry of the sidebar, where a detail page may be neither; it has a title, a
   // tile with a glyph, tabs that each have an id and a label (an id once), and a data hook. The host's own admission runs on the real bundle in the end-to-end check; these are the same facts, on the source.
   it('has an overview page the host admits: it is the home page and the first entry of the sidebar, which no detail page may be, and its definition and hook are what the host reads', () => {

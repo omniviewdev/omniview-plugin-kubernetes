@@ -258,3 +258,80 @@ describe('podLogsCommand: the reasons it cannot be pressed', () => {
     expect(podLogsCommand(inputs({ panel: undefined, record, pod: podDetail(record), name: 'queued' })).disabledReason).toBe(NO_PANEL);
   });
 });
+
+// The Containers tab has a Logs button in the header of each container: the command of the page, asked for one container. It does what the menu's row of that container does, and when it cannot, it says what the row says.
+describe('podLogsCommand: the Logs button of one container', () => {
+  it('opens the session of that container only, as its row in the menu does, and does it for a Pod of one container too, which has no menu', () => {
+    const { panel, open } = handle();
+    const command = podLogsCommand(podInputs(CART, { panel }));
+    const action = command.container('proxy');
+    expect(action.disabledReason).toBeUndefined();
+    action.onSelect();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0]?.[0]).toMatchObject({ id: 'pod/kind-a/checkout/cart-api/proxy', title: 'cart-api/proxy', scope: 'kind-a', resource: { label: 'Pod cart-api', kind: 'Pod' } });
+    vi.mocked(runtime.openLogSession).mockReturnValue({} as runtime.LogSession);
+    open.mock.calls[0]?.[0].open();
+    expect(vi.mocked(runtime.openLogSession).mock.calls[0]?.[0].selection).toEqual({ rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] });
+
+    const one = handle();
+    const single = podLogsCommand(inputs({ panel: one.panel }));
+    expect(single).not.toHaveProperty('menu');
+    single.container('app').onSelect();
+    expect(one.open).toHaveBeenCalledWith(expect.objectContaining({ id: 'pod/kind-a/checkout/cart-api/app', title: 'cart-api/app' }));
+  });
+
+  it('opens an init container and a debug container that ran, in the session of their own, as a regular container', () => {
+    const { panel, open } = handle();
+    const ran = { ...CART, status: { ...CART.status, ephemeralContainerStatuses: [{ name: 'debugger', state: { running: {} } }] } };
+    const command = podLogsCommand(podInputs(ran, { panel }));
+    command.container('migrate').onSelect();
+    command.container('debugger').onSelect();
+    expect(open.mock.calls.map(([target]) => target.id)).toEqual(['pod/kind-a/checkout/cart-api/migrate', 'pod/kind-a/checkout/cart-api/debugger']);
+  });
+
+  it('says that the container has not started, in the words of the menu\'s row, when it never ran, and opens nothing', () => {
+    const { panel, open } = handle();
+    const command = podLogsCommand(podInputs(CART, { panel }));
+    for (const name of ['late', 'debugger']) {
+      const action = command.container(name);
+      expect(action.disabledReason).toBe('This container has not started, so it has no logs yet');
+      action.onSelect();
+    }
+
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('keeps a container that ran only before the present run enabled: it has a log to read', () => {
+    expect(podLogsCommand(podInputs(CART)).container('proxy').disabledReason).toBeUndefined();
+  });
+
+  it('says that this host cannot show logs when it gave the page no panel handle, for each container: the host\'s reason comes first', () => {
+    const command = podLogsCommand(podInputs(CART, { panel: undefined }));
+    for (const name of ['app', 'late']) {
+      const action = command.container(name);
+      expect(action.disabledReason).toBe(NO_PANEL);
+      expect(() => {
+        action.onSelect();
+      }).not.toThrow();
+    }
+  });
+
+  it('says that the container has not started, and not that no container has, for a Pod none of whose containers started', () => {
+    const { panel, open } = handle();
+    const pending = { ...CART, status: { phase: 'Pending' } };
+    const command = podLogsCommand(podInputs(pending, { panel }));
+    const action = command.container('app');
+    expect(command.disabledReason).toBe(NOT_STARTED);
+    expect(action.disabledReason).toBe('This container has not started, so it has no logs yet');
+    action.onSelect();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('says that a container the Pod does not list has not started, and opens nothing', () => {
+    const { panel, open } = handle();
+    const action = podLogsCommand(podInputs(CART, { panel })).container('nowhere');
+    expect(action.disabledReason).toBe('This container has not started, so it has no logs yet');
+    action.onSelect();
+    expect(open).not.toHaveBeenCalled();
+  });
+});

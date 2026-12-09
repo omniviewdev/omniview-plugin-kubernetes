@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import type { ListFilterCatalog, MenuOutlet } from '../contract/page';
 import type { ConnectionSettingsV1, DetailView, PanelHostV1, RouteV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
+import type { TemplateSubject } from '../podspec/subject';
 
 import type { KindOverview, ObjectRef } from './detail/overview';
 import type { StateRole } from './status';
@@ -204,6 +205,11 @@ export type KindDetail = {
   readonly identity: ObjectIdentity;
   /** What the page says of the object the record holds: its header, summary, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord) => KindOverview;
+  /**
+   * What the object says of the Pods it makes: the template of its spec, with the labels and annotations its Pods are made with and the namespace they are made in. A pure function of the record, read once for each record object
+   * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.
+   */
+  readonly podTemplate?: (record: HostRecord) => TemplateSubject;
   /** The commands of the header, as the mock lays them out for the kind. A function of the record, because some labels follow the object's state: Pause rollout or Resume rollout, Cordon or Uncordon. */
   readonly commands?: (record: HostRecord) => KindCommands;
   /** The hook of the commands that do something, which the page calls on every render: the same hook for the life of the page. */

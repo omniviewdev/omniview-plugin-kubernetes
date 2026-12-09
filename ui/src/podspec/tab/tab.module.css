@@ -1,0 +1,190 @@
+/* The layout of the Containers tab: the list of the Pod and its containers beside the one panel the list switches, and in the panel the header of a container and the sections that are under it. The tabs hold kit parts only; this is how they sit. The page's
+   tab panel stays the one scroll region: the list sticks to the top of it while the panel scrolls. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (vite/omniview.ts), below the kit's components, so a part's own rule always
+   wins over this file. Tokens only. */
+
+.tab {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ov-spacing-16);
+  min-inline-size: 0;
+}
+
+.list {
+  position: sticky;
+  inset-block-start: 0;
+  max-block-size: 100dvh;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.panel {
+  min-inline-size: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-16);
+  min-inline-size: 0;
+}
+
+/* Two sections that sit side by side where the pane has the room for both, one over the other where it has not: a section that says nothing is not there, and the one that is left has the whole row. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  align-items: start;
+  gap: var(--ov-spacing-16);
+  min-inline-size: 0;
+}
+
+.pair:empty {
+  display: none;
+}
+
+/* --- the header of a container ----------------------------------------------------------------------------------------------------------------------------------------- */
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-6);
+  min-inline-size: 0;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-6);
+  min-inline-size: 0;
+}
+
+.name {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--ov-fs-16);
+  font-weight: 600;
+  line-height: var(--ov-lh-24);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  margin-inline-start: auto;
+}
+
+.muted {
+  color: var(--ov-fg-muted);
+}
+
+.warning {
+  color: var(--ov-warning-fg);
+}
+
+/* The image: its registry quiet, its repository, its tag, and the digest; and after them the marks that say more of how it is pulled. */
+.image {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4) var(--ov-spacing-6);
+  min-inline-size: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+.registry {
+  color: var(--ov-fg-muted);
+}
+
+.registry::after {
+  content: '/';
+}
+
+.digest {
+  color: var(--ov-fg-muted);
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ov-spacing-2);
+  color: var(--ov-fg-muted);
+  font-family: var(--ov-font-ui);
+}
+
+/* The command line: the arguments in order, in the code face, each of its own; a flag is quieter than its value. A reference to a variable is a button that names it. */
+.command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.prompt {
+  flex: none;
+  align-self: center;
+  color: var(--ov-fg-muted);
+}
+
+.argv {
+  min-inline-size: 0;
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+}
+
+.flag {
+  color: var(--ov-fg-muted);
+}
+
+.token {
+  display: inline;
+  padding: 0 var(--ov-spacing-2);
+  border: 0;
+  border-radius: var(--ov-radius-mark);
+  background: var(--ov-bg-inline);
+  color: var(--ov-link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.token:hover {
+  background: var(--ov-hover-row);
+}
+
+.token:focus-visible {
+  outline: 2px solid var(--ov-accent);
+  outline-offset: 1px;
+}
+
+/* A reference to a name that is no variable of the container: the platform leaves it as it was written. */
+.literal {
+  text-decoration: underline dashed;
+  text-underline-offset: 3px;
+}
+
+/* A text that is read and not drawn: the polite words of a copy that was made. The host's prose guard knows this name as a box that is visually hidden. */
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

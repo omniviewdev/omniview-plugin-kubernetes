@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { accessorOf } from '../../connectionSettings.testing';
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../../contract/v1';
+import { podSpecOf } from '../../podspec/object';
+import type { TemplateSubject } from '../../podspec/subject';
 import type { KindActionsInput, KindDetail, KindPageActions } from '../definition';
 import { jobOverview } from '../jobs/detail';
 import { hostRecord } from '../testing';
@@ -454,5 +456,33 @@ describe('useKindDetailPage: the commands that do something', () => {
   ])('gives it no record while %s: the page acts on nothing that is not current', (_, over, route) => {
     page(over, route);
     expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ record: undefined }));
+  });
+});
+
+describe('useKindDetailPage: the Containers tab', () => {
+  const template: TemplateSubject = { mode: 'template', spec: podSpecOf({ initContainers: [{ name: 'setup' }], containers: [{ name: 'app' }, { name: 'sidecar' }] }), labels: {}, annotations: {}, namespace: 'checkout' };
+  const readTemplate = vi.fn(() => template);
+  const WITH = { ...DEPLOYMENT, detail: { ...DEPLOYMENT.detail, podTemplate: readTemplate } } as DetailedKind;
+
+  it('is given to a kind that reads a Pod template, with the number of the containers of the template, read from the record the page shows', () => {
+    const { result } = mount({}, WITH);
+    const shown = result.current.source.view;
+    expect(shown?.counts).toEqual({ containers: 3 });
+    expect(shown?.tabs.containers?.kind).toBe('custom');
+    expect(readTemplate).toHaveBeenCalledWith(RECORD);
+  });
+
+  it('is given to no other kind: it has neither the tab nor a count', () => {
+    const shown = mount({}, DEPLOYMENT).result.current.source.view;
+    expect(shown?.tabs).not.toHaveProperty('containers');
+    expect(shown?.counts).toBeUndefined();
+  });
+
+  it('stays while a failure follows the object, as the Overview does, and is not there while the object is not', () => {
+    useKindObject.mockReturnValue(view({ failure: { kind: 'unreachable', message: 'raw' } }));
+    expect(Object.keys(mount({}, WITH).result.current.source.view?.tabs ?? {})).toEqual(['overview', 'containers']);
+    cleanup();
+    useKindObject.mockReturnValue(view({ state: { kind: 'loading' }, record: undefined, currentRecord: undefined }));
+    expect(mount({}, WITH).result.current.source.view).toBeUndefined();
   });
 });

@@ -58,6 +58,10 @@ export type VolumeMountLine = {
   readonly subPath?: string | undefined;
   /** Whether the mount is read-only: its own say, the kind of volume it is of (the contents of an API object cannot be written) or the source's own `readOnly`. */
   readonly readOnly: boolean;
+  /** `Bidirectional`: what the container mounts under this path reaches the node. */
+  readonly propagation?: string | undefined;
+  /** `Enabled` or `IfPossible`: the mounts below this one are read-only too. */
+  readonly recursiveReadOnly?: string | undefined;
 };
 
 /** One row of the Volumes table: a volume, and one place it is mounted (none, for a volume that nothing mounts). */
@@ -68,6 +72,8 @@ export type VolumeRow = {
   /** The first row of a volume says the volume; the rows of its other mounts say only their mount. */
   readonly first: boolean;
   readonly mark: VolumeMark;
+  /** The kind of the volume's source (`configMap`, `emptyDir`, ...): what a mount says of it that its word does not. Absent for a volume that names no source. */
+  readonly kind?: string | undefined;
   readonly sources: readonly VolumeSource[];
   readonly mount: VolumeMountLine | undefined;
 };
@@ -137,7 +143,7 @@ function sentenceOf(key: string): string {
  * The glyph and the word of the kind of a volume. One glyph for one idea, each legible at 12 px, and the glyph of a kind of object is the glyph of its tile. A kind this table has no word for says its field as `kubectl describe`
  * does for the older built-in kinds and as a person does for any other, with the generic storage glyph; one that names no source is a volume.
  */
-function markOf(volume: VolumeSpec): VolumeMark {
+export function markOf(volume: VolumeSpec): VolumeMark {
   switch (volume.kind) {
     case undefined:
       return { icon: 'database', word: 'Volume' };
@@ -233,7 +239,7 @@ function claimSources(claim: Readonly<Record<string, unknown>>): readonly Volume
 }
 
 /** What the source of a volume names: the object it reads, the disk or the memory it lives on, the path or the server it reaches. */
-function sourcesOf(volume: VolumeSpec, namespace: string | undefined, account: string | undefined): readonly VolumeSource[] {
+export function sourcesOf(volume: VolumeSpec, namespace: string | undefined, account: string | undefined): readonly VolumeSource[] {
   const { source } = volume;
   switch (volume.kind) {
     case 'configMap':
@@ -293,7 +299,7 @@ function sourcesOf(volume: VolumeSpec, namespace: string | undefined, account: s
 const ALWAYS_READ_ONLY: Readonly<Record<string, true>> = { configMap: true, secret: true, downwardAPI: true, projected: true, image: true };
 
 /** Whether a mount of a volume is read-only: the mount says it, or the kind of volume only allows it, or the source says it (a claim, a driver or a share opened `readOnly`). */
-const readOnlyOf = (volume: VolumeSpec, mount: VolumeMount): boolean => mount.readOnly || (volume.kind !== undefined && ALWAYS_READ_ONLY[volume.kind] === true) || volume.source.readOnly === true;
+export const readOnlyOf = (volume: VolumeSpec, mount: VolumeMount): boolean => mount.readOnly || (volume.kind !== undefined && ALWAYS_READ_ONLY[volume.kind] === true) || volume.source.readOnly === true;
 
 /** Where each container mounts a volume: regular and debug containers first, init containers last, as the mock lists them. */
 function mountsOf(spec: PodSpecDetail, volume: VolumeSpec): readonly VolumeMountLine[] {
@@ -303,7 +309,7 @@ function mountsOf(spec: PodSpecDetail, volume: VolumeSpec): readonly VolumeMount
     specs.flatMap((container) =>
       container.mounts
         .filter((mount) => mount.name === volume.name)
-        .map((mount) => ({ container: container.name, kind, path: mount.mountPath, subPath: mount.subPath, readOnly: readOnlyOf(volume, mount) })),
+        .map((mount) => ({ container: container.name, kind, path: mount.mountPath, subPath: mount.subPath, readOnly: readOnlyOf(volume, mount), propagation: mount.propagation, recursiveReadOnly: mount.recursiveReadOnly })),
     ),
   );
 }
@@ -327,10 +333,10 @@ export function volumesModel(spec: PodSpecDetail, namespace: string | undefined)
     const sources = sourcesOf(volume, namespace, spec.serviceAccountName);
     const mounts = mountsOf(spec, volume);
     if (mounts.length === 0) {
-      return [{ key: volume.name, volume: volume.name, first: true, mark, sources, mount: undefined }];
+      return [{ key: volume.name, volume: volume.name, first: true, mark, kind: volume.kind, sources, mount: undefined }];
     }
 
-    return mounts.map((mount, index) => ({ key: `${volume.name}#${mount.kind}:${mount.container}:${mount.path}`, volume: volume.name, first: index === 0, mark, sources, mount }));
+    return mounts.map((mount, index) => ({ key: `${volume.name}#${mount.kind}:${mount.container}:${mount.path}`, volume: volume.name, first: index === 0, mark, kind: volume.kind, sources, mount }));
   });
   return { rows, count: volumes.length, containers };
 }

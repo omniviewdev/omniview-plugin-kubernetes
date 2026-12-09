@@ -150,7 +150,7 @@ export function containerStateOf(state: ContainerStateDetail | undefined, phase:
 }
 
 /** A restart count says why when it can: "3 · OOMKilled". The exit code and the time are in the tip. */
-function restartsOf(status: ContainerStatusDetail | undefined): ContainerRow['restarts'] {
+export function restartsOf(status: ContainerStatusDetail | undefined): ContainerRow['restarts'] {
   const restarts = status?.restartCount;
   if (status === undefined || restarts === undefined) {
     return undefined;

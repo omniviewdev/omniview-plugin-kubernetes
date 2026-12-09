@@ -1,0 +1,60 @@
+import { entryIdOf, type ContainerKind } from '../containers';
+import { envModel, platformSets, type EnvModel, type ReferencedObjects } from '../env';
+import { runtimeFacts, type FactRow } from '../facts';
+import { mountsOf, type MountsModel } from '../mounts';
+import { portsOf, type PortRow } from '../ports';
+import { lifecycleOf, type LifecycleModel } from '../probes';
+import { qosOfSubject, resourcesOf, scalesOf, type ContainerResource, type Qos } from '../resources';
+import { podSecurity, type ContainerSecurity } from '../security';
+import { namespaceOf, specOf, type PodSpecSubject } from '../subject';
+import { listedOf, type Listed } from '../switcher';
+
+// What the panel of one container draws, made for a subject, a container and the objects its environment reads: once for them, and not for each render. A key typed in the search of the environment, the tick of a clock and a read of the objects again draw
+// the panel again, and none of them reads the spec again. Pure and time-free.
+
+export type PaneModels = {
+  readonly listed: Listed;
+  /** Where the objects the variables name live. */
+  readonly namespace: string | undefined;
+  readonly environment: EnvModel;
+  /** The names of the variables the container runs with: a reference to one of them in its command line is a button. */
+  readonly variables: ReadonlySet<string>;
+  /** Whether the platform may set a variable of this name: a reference to it in the command line is neither a button nor left as written. */
+  readonly platform: (name: string) => boolean;
+  readonly resources: readonly ContainerResource[];
+  readonly scales: ReadonlyMap<string, number>;
+  readonly qos: { readonly qos: Qos; readonly derived: boolean };
+  readonly ports: readonly PortRow[];
+  readonly lifecycle: readonly LifecycleModel[];
+  readonly mounts: MountsModel;
+  readonly security: ContainerSecurity | undefined;
+  readonly runtime: readonly FactRow[];
+};
+
+/** The models of the container of this kind and name, or none when the subject has no such container (it is gone). */
+export function paneModelsOf(subject: PodSpecSubject, kind: ContainerKind, name: string, objects: ReferencedObjects): PaneModels | undefined {
+  const listed = listedOf(subject, kind).find(({ spec: candidate }) => candidate.name === name);
+  if (listed === undefined) {
+    return undefined;
+  }
+
+  const { spec: container, status } = listed;
+  const spec = specOf(subject);
+  const namespace = namespaceOf(subject);
+  const environment = envModel({ container, spec, pod: subject.mode === 'pod' ? subject.pod : undefined, objects });
+  return {
+    listed,
+    namespace,
+    environment,
+    variables: new Set(environment.rows.map((row) => row.name)),
+    platform: (variable) => platformSets(variable, spec),
+    resources: resourcesOf(container),
+    scales: scalesOf(spec),
+    qos: qosOfSubject(subject),
+    ports: portsOf(container, spec),
+    lifecycle: lifecycleOf(container, spec, { stopSignal: status?.stopSignal }),
+    mounts: mountsOf(spec, container, kind, namespace),
+    security: podSecurity(spec).containers.get(entryIdOf(kind, name)),
+    runtime: runtimeFacts(container, status),
+  };
+}

@@ -1,5 +1,6 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
@@ -98,6 +99,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     page: 'daemonset',
     identity: ['namespace', 'name'],
     overview: daemonSetOverview,
+    podTemplate: templateReader(),
     commands: daemonSetCommands,
     // Logs reads the pods the DaemonSet controls, through the host's Logs tool: the page's own command, which a DaemonSet with no pod cannot press (`../../logs/workload`).
     useActions: (input) => workloadLogs(daemonSetDefinition, daemonSetPodCounts, input),

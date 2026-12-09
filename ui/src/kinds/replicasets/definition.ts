@@ -1,5 +1,6 @@
 import { workloadLogs } from '../../logs/workload/command';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
@@ -114,6 +115,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
     page: 'replicaset',
     identity: ['namespace', 'name'],
     overview: replicaSetOverview,
+    podTemplate: templateReader(),
     commands: replicaSetCommands,
     // Logs reads the pods the ReplicaSet controls, through the host's Logs tool: the page's own command, which a ReplicaSet with no pod cannot press (`../../logs/workload`).
     useActions: (input) => workloadLogs(replicaSetDefinition, replicaSetPodCounts, input),

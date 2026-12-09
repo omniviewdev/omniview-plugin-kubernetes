@@ -6,6 +6,7 @@ import type { PanelHostV1 } from '../../contract/v1';
 import type { LocatedObject } from '../../extensions/object';
 import { podDefinition } from '../../kinds/pods/definition';
 import { CONTAINER_KIND_TITLES } from '../../podspec/containers';
+import type { PaneAction } from '../../podspec/tab/actions';
 import { podDetail } from '../data/object';
 import { PART_CATEGORY } from '../overview/model';
 
@@ -14,7 +15,13 @@ import { shellContainers, type RunningContainer } from './containers';
 export type PodShellCommand = {
   readonly button: PageHeaderCommand;
   readonly operation?: PageOperation;
+  /** The Shell button of one container, as the Containers tab draws it in the header of that container: the row of that container in the menu, with the same launch, the same fences and the same reasons. None for a container the exec backend refuses (an init or a debug container) once the Pod is known. */
+  readonly container: (name: string) => PaneAction | undefined;
 };
+
+const NO_TERMINAL = 'This version of Omniview cannot open a Pod shell.';
+const NO_WITNESS = 'Shell needs a verified, current Pod in this connection.';
+const NO_RUNNING = 'This Pod has no verified running container.';
 
 /** No Pod shell without the original attested record. A Pod with one regular container opens its shell from the button; one with several offers them as the menu of the button. */
 export function usePodShell(
@@ -37,13 +44,8 @@ export function usePodShell(
   const pod = witness && record ? podDetail(record) : undefined;
   const choices = useMemo(() => (pod ? shellContainers(pod) : []), [pod]);
   const sole = pod?.spec.containers?.length === 1 ? choices[0]?.target : undefined;
-  const disabledReason = !terminal
-    ? 'This version of Omniview cannot open a Pod shell.'
-    : !witness
-      ? 'Shell needs a verified, current Pod in this connection.'
-      : !choices.some(({ target }) => target !== undefined)
-        ? 'This Pod has no verified running container.'
-        : undefined;
+  const unavailable = !terminal ? NO_TERMINAL : !witness ? NO_WITNESS : undefined;
+  const disabledReason = unavailable ?? (!choices.some(({ target }) => target !== undefined) ? NO_RUNNING : undefined);
 
   const open = useCallback(
     (target: RunningContainer) => {
@@ -116,6 +118,29 @@ export function usePodShell(
     [several, disabledReason, choices, open, addressKey],
   );
 
+  // A container's button says the reason of the whole command first (no terminal handle, no verified Pod: then the Pod is not known and every container is asked for), then the reason of its own row.
+  const container = useCallback(
+    (name: string): PaneAction | undefined => {
+      if (pod === undefined) {
+        return { onSelect: () => undefined, disabledReason: unavailable ?? NO_WITNESS };
+      }
+
+      const choice = choices.find((candidate) => candidate.container === name);
+      if (choice === undefined) {
+        return undefined;
+      }
+
+      const reason = unavailable ?? choice.reason;
+      return {
+        onSelect: () => {
+          if (choice.target) open(choice.target);
+        },
+        ...(reason === undefined ? {} : { disabledReason: reason }),
+      };
+    },
+    [pod, choices, unavailable, open],
+  );
+
   return {
     button: {
       id: 'shell',
@@ -127,6 +152,7 @@ export function usePodShell(
       ...(disabledReason ? { disabledReason } : {}),
       ...(menu ? { menu } : {}),
     },
+    container,
     ...(failed === lease
       ? {
           operation: {

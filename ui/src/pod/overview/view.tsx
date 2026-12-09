@@ -6,6 +6,7 @@ import type { DeleteAction } from '../../kinds/delete';
 import type { ObjectRef } from '../../kinds/detail/overview';
 import { Run, StateCell } from '../../podspec/cells';
 import { podSpecSections } from '../../podspec/sections';
+import type { ContainersTabView } from '../../podspec/tab/view';
 import type { PodForwardCommand } from '../forward/command';
 import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
@@ -99,12 +100,14 @@ export type PodViewInputs = {
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
   /** What the page places for the located, current Pod (`../../extensions/pod.ts`): its scope key, the points of its tab strip and header menu and the outlets of its Overview. Absent where the page places nothing. */
   readonly placement?: PodPlacement;
+  /** The Containers tab: the content the host draws as given, and the number of containers on the tab. */
+  readonly containers?: ContainersTabView | undefined;
 };
 
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual, resolve }: PodViewInputs,
+  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual, resolve, containers }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation ?? deleteOperation;
   return {
@@ -114,6 +117,7 @@ export function podView(
     commands: podCommands(invoke, logs, forward, shell, remove),
     ...(operation === undefined ? {} : { operation }),
     ...placement?.view,
+    ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),
     tabs: {
       overview: {
         kind: 'overview',
@@ -123,6 +127,7 @@ export function podView(
           ? {}
           : { outlets: placement.overview }),
       },
+      ...(containers === undefined ? {} : { containers: { kind: 'custom', content: containers.content } }),
     },
   };
 }

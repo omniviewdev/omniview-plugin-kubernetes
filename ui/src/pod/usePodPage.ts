@@ -14,6 +14,8 @@ import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
+import type { PodSubject } from '../podspec/subject';
+import { containersTab } from '../podspec/tab/view';
 
 import { usePod, type PodView } from './data/usePod';
 import { usePodForward } from './forward/command';
@@ -142,31 +144,48 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     () => (shellObject === undefined ? undefined : podPlacement(shellObject, capabilities)),
     [shellObject, capabilities],
   );
+  const logs =
+    pod === undefined || record === undefined
+      ? undefined
+      : podLogsCommand({
+          plugin,
+          panel,
+          record,
+          pod,
+          namespace,
+          name,
+          scope: connection.named ?? '',
+          route,
+        });
+  // The Containers tab: the Pod as the subject of the tab, and the page's own commands asked for one container or one port. The element holds nothing until the host shows the tab.
+  const subject = useMemo((): PodSubject | undefined => (pod === undefined ? undefined : { mode: 'pod', pod, addressKey }), [pod, addressKey]);
+  const containers =
+    subject === undefined || logs === undefined
+      ? undefined
+      : containersTab({
+          subject,
+          resolve: detailTarget,
+          page: { plugin, connection: selected, kind: podDefinition.kind, namespace, name },
+          actions: { logs: logs.container, shell: shell.container, forward: forward.port },
+        });
   // The Pod is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
   const presented =
     overview !== undefined &&
     pod !== undefined &&
     record !== undefined &&
+    logs !== undefined &&
     (status.kind === 'ready' || status.kind === 'failed')
       ? podView(overview, {
           age,
           invoke: notAvailableYet,
-          logs: podLogsCommand({
-            plugin,
-            panel,
-            record,
-            pod,
-            namespace,
-            name,
-            scope: connection.named ?? '',
-            route,
-          }),
+          logs,
           forward,
           shell,
           remove,
           deleteOperation: terminating ? DELETION_IN_PROGRESS : undefined,
           visual,
           resolve: detailTarget,
+          ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
         })
       : undefined;
