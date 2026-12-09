@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { actionsOf, answerObjects, choose, layOutTables, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import { actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What the first entry of the list says: the Pod as a whole, or for a workload its template. Each section is a picture of one thing the spec says and no section is there for a spec that says nothing of it: the budget of the Pod's resources, where it
 // may run, how it is reached, how it is secured, what it is made with. Every section has the same shape for a Pod and for a template: the subject decides what is in it.
@@ -168,11 +168,12 @@ describe('how the Pod is secured', () => {
   });
 
   it('says the level the Pod is at, the worst of what its containers and it say', () => {
+    const level = () => within(section('Security')).getByRole('meter', { name: 'Security level' }).getAttribute('aria-valuetext');
     open(podSubject('showcase'));
-    expect(section('Security').querySelector('[data-level]')).toHaveAttribute('data-level', 'privileged');
+    expect(level()).toBe('Privileged, 1 of 3');
     cleanup();
     open(podOf({ containers: [{ name: 'a', securityContext: { allowPrivilegeEscalation: false, runAsNonRoot: true, capabilities: { drop: ['ALL'] }, seccompProfile: { type: 'RuntimeDefault' } } }] }, { phase: 'Running' }));
-    expect(section('Security').querySelector('[data-level]')).toHaveAttribute('data-level', 'restricted');
+    expect(level()).toBe('Restricted, 3 of 3');
   });
 
   it('has the tile of a host namespace the Pod shares failed, with the namespaces it shares in its tip', () => {
@@ -229,18 +230,20 @@ describe('the outline of the Pod\'s panel', () => {
 });
 
 describe('the containers beside the level of the Pod', () => {
-  it('say which container makes the Pod Privileged, and take the person to that container when pressed', () => {
+  const level = (table: HTMLElement, name: string) => within(matrixCell(table, name, 'Level')).getByRole('img');
+
+  it('are the rows of a matrix of the controls, with the level each reaches first: the container that makes the Pod Privileged is named', () => {
     open(podSubject('showcase'));
-    const security = within(section('Security'));
-    expect(security.getByRole('button', { name: 'api · Restricted' })).toBeInTheDocument();
-    fireEvent.click(security.getByRole('button', { name: 'proxy · Privileged' }));
-    expect(screen.getByRole('tab', { selected: true })).toHaveAccessibleName(/^Init containers: Step 2: proxy/);
-    expect(screen.getByRole('heading', { level: 2, name: 'proxy' })).toBeInTheDocument();
+    const table = matrixOf('Controls of each container');
+    expect(level(table, 'api')).toHaveAccessibleName('Restricted');
+    expect(level(table, 'proxy')).toHaveAccessibleName('Privileged');
+    expect(level(table, 'proxy')).toHaveAttribute('data-ov-tone', 'error');
+    expect(within(section('Security')).queryAllByRole('button')).toEqual([]);
   });
 
   it('are those of a template too, which has the same sections as a Pod', () => {
     open(templateSubject());
-    expect(within(section('Security')).getAllByRole('button').map((chip) => chip.textContent)).toEqual(expect.arrayContaining(['api · Restricted']));
+    expect(level(matrixOf('Controls of each container'), 'api')).toHaveAccessibleName('Restricted');
   });
 });
 

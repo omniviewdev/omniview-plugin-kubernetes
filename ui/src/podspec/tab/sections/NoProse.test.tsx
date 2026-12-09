@@ -13,6 +13,7 @@ import { budgetOf, qosOfSubject, resourcesOf, scalesOf } from '../../resources';
 import { placementOf } from '../../scheduling';
 import { podSecurity } from '../../security';
 import { containerNamed, labConfigMapData, labPod, labSecretSizes } from '../../testing';
+import { containerHeaders } from '../containerHeaders';
 
 import { BudgetSection } from './BudgetSection';
 import { DetailsSection } from './DetailsSection';
@@ -71,7 +72,7 @@ describe('no sentence', () => {
         <BudgetSection model={budgetOf(spec)} qos={qosOfSubject(subject)} />
         <PlacementSection model={placementOf(spec, POD)} resolve={resolve} />
         <NetworkSection facts={facts} ports={ports} />
-        <PodSecuritySection model={podSecurity(spec)} />
+        <PodSecuritySection model={podSecurity(spec)} containers={containerHeaders(subject)} />
         <DetailsSection facts={facts} resolve={resolve} />
         <TagsSection title="Labels" tags={templateTags({ mode: 'template', spec, labels: { workload: 'deployment' }, annotations: {}, namespace: 'cv1' }).labels} />
       </>,

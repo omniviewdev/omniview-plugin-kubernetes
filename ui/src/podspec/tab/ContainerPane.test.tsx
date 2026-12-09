@@ -442,15 +442,15 @@ describe('how a container is secured', () => {
   });
 
   it('says the level of the container: the worst of what it fails', () => {
-    const level = () => section('Security').querySelector('[data-level]')?.getAttribute('data-level');
+    const level = () => within(section('Security')).getByRole('meter', { name: 'Security level' }).getAttribute('aria-valuetext');
     renderTab(pod({ securityContext: { privileged: true } }));
-    expect(level()).toBe('privileged');
+    expect(level()).toBe('Privileged, 1 of 3');
     cleanup();
     renderTab(pod({ securityContext: restricted }));
-    expect(level()).toBe('restricted');
+    expect(level()).toBe('Restricted, 3 of 3');
     cleanup();
     renderTab(pod({}));
-    expect(level()).toBe('baseline');
+    expect(level()).toBe('Baseline, 2 of 3');
   });
 
   it('puts the value a check was judged on in its tip, and marks a value the Pod sets for all its containers', () => {
