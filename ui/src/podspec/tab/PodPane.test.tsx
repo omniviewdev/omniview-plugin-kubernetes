@@ -31,9 +31,9 @@ describe('the sections of the Pod', () => {
     expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Startup', 'Details']);
   });
 
-  it('are those of a template for a workload, and the labels and annotations its Pods are made with after them', () => {
+  it('are those of a template for a workload, and the selector its controller finds its Pods by and the labels and annotations its Pods are made with after them', () => {
     open(templateSubject());
-    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Details', 'Labels', 'Annotations']);
+    expect(sectionTitles()).toEqual(['Resources', 'Placement', 'Network', 'Configuration', 'Volumes', 'Security', 'Details', 'Selector', 'Labels', 'Annotations']);
   });
 
   it('are only those that have something to say: a Pod that says nothing of its resources, its place and its network has its security alone', () => {
@@ -231,6 +231,39 @@ describe('the other settings', () => {
     open(podSubject('showcase'));
     expect(within(section('Details')).queryByText('Pod IPs')).not.toBeInTheDocument();
     expect(within(section('Details')).queryByText('Host IPs')).not.toBeInTheDocument();
+  });
+});
+
+describe('what the controller of a template finds its Pods by', () => {
+  const selector = { matchLabels: { app: 'web', tier: 'front' }, matchExpressions: [{ key: 'track', operator: 'In', values: ['stable', 'canary'] }, { key: 'legacy', operator: 'DoesNotExist', values: undefined }] };
+
+  it('is its selector: a key and its value for each label and a line for each expression, with the labels the Pods are made with after it', () => {
+    open(templateOf({ containers: [{ name: 'web' }] }, { app: 'web' }, {}, undefined, selector));
+    expect(sectionTitles()).toContain('Selector');
+    const tags = within(section('Selector')).getByRole('group', { name: 'Selector' });
+    expect(tags).toHaveTextContent('app');
+    expect(tags).toHaveTextContent('web');
+    expect(tags).toHaveTextContent('tier');
+    expect(tags).toHaveTextContent('front');
+    expect(tags).toHaveTextContent('track In (stable, canary)');
+    expect(tags).toHaveTextContent('legacy DoesNotExist');
+    expect(sectionTitles().indexOf('Selector')).toBe(sectionTitles().indexOf('Labels') - 1);
+  });
+
+  it('counts what it selects by', () => {
+    open(templateOf({ containers: [{ name: 'web' }] }, {}, {}, undefined, selector));
+    expect(within(section('Selector')).getByText('4')).toBeInTheDocument();
+  });
+
+  it('is not there for a workload that selects nothing, and not on a Pod, which no controller of its own selects', () => {
+    open(templateOf({ containers: [{ name: 'web' }] }, { app: 'web' }, {}, undefined, undefined));
+    expect(screen.queryByRole('heading', { name: 'Selector' })).not.toBeInTheDocument();
+    cleanup();
+    open(templateOf({ containers: [{ name: 'web' }] }, { app: 'web' }, {}, undefined, { matchLabels: {}, matchExpressions: [] }));
+    expect(screen.queryByRole('heading', { name: 'Selector' })).not.toBeInTheDocument();
+    cleanup();
+    open(podSubject('showcase'));
+    expect(screen.queryByRole('heading', { name: 'Selector' })).not.toBeInTheDocument();
   });
 });
 
