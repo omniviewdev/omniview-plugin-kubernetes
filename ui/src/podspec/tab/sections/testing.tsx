@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
 import { act, render, within, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -63,3 +65,12 @@ export function pass(seconds: number): void {
     });
   }
 }
+
+/** The rules of a stylesheet of the plugin: each a selector, written for the elements of a page (the class names of a CSS module are hashed, so each is said by the names the module gives), and what it declares. The stylesheet is the one layer a plugin may style the kit in, and a test holds it to the kit's markup. */
+export const rulesOf = (file: string, names: Readonly<Record<string, string>>): ReadonlyArray<{ readonly selector: string; readonly declarations: string }> => {
+  const css = readFileSync(file, 'utf8').replaceAll(/\/\*[\s\S]*?\*\//gu, '');
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector = '', declarations = '']) => ({
+    selector: selector.trim().replaceAll(/\.([A-Za-z][\w-]*)/gu, (_whole, name: string) => `.${names[name] ?? name}`),
+    declarations,
+  }));
+};

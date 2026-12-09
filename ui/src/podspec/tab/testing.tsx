@@ -12,12 +12,12 @@ import { useReferencedObjects } from '../useReferencedObjects';
 
 import type { PaneAction, PodPaneActions } from './actions';
 import { ContainersTab, type ContainersTabProps } from './ContainersTab';
-import { action, handler, layOutTables, matrixCell, matrixOf, pass, podOf as podDetailOf } from './sections/testing';
+import { action, handler, layOutTables, matrixCell, matrixOf, pass, podOf as podDetailOf, rulesOf } from './sections/testing';
 
 // Test support only: nothing in the pages imports this file. The Containers tab as a person meets it: a Pod or a template of the lab, drawn through the kit's own parts, with the objects its environment reads answered by the test (the read is its own
 // seam, `../useReferencedObjects.test.tsx`).
 
-export { action, handler, layOutTables, matrixCell, matrixOf, pass };
+export { action, handler, layOutTables, matrixCell, matrixOf, pass, rulesOf };
 
 export const podSubject = (name: LabPod, addressKey: string | undefined = 'address:lab'): ContainersTabProps['subject'] => ({ mode: 'pod', pod: toPodDetail(labPod(name)), addressKey });
 

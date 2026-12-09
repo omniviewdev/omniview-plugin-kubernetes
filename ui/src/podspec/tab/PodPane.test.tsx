@@ -1,7 +1,10 @@
+import path from 'node:path';
+
 import { cleanup, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, section, sectionTitles, templateOf, templateSubject, within } from './testing';
+import styles from './tab.module.css';
+import { actionsOf, answerObjects, choose, layOutTables, matrixCell, matrixOf, noProse, podOf, podSubject, renderTab, rulesOf, section, sectionTitles, templateOf, templateSubject, within } from './testing';
 
 // What the first entry of the list says: the Pod as a whole, or for a workload its template. Each section is a picture of one thing the spec says and no section is there for a spec that says nothing of it: the budget of the Pod's resources, where it
 // may run, how it is reached, how it is secured, what it is made with. Every section has the same shape for a Pod and for a template: the subject decides what is in it.
@@ -259,7 +262,7 @@ describe('the outline of the Pod\'s panel', () => {
 });
 
 describe('the containers beside the level of the Pod', () => {
-  const level = (table: HTMLElement, name: string) => within(matrixCell(table, name, 'Level')).getByRole('img');
+  const level = (table: HTMLElement, name: string) => within(matrixCell(table, name, 'Security level')).getByRole('img');
 
   it('are the rows of a matrix of the controls, with the level each reaches first: the container that makes the Pod Privileged is named', () => {
     open(podSubject('showcase'));
@@ -273,6 +276,19 @@ describe('the containers beside the level of the Pod', () => {
   it('are those of a template too, which has the same sections as a Pod', () => {
     open(templateSubject());
     expect(level(matrixOf('Controls of each container'), 'api')).toHaveAccessibleName('Restricted');
+  });
+});
+
+// The matrices of the Pod are the kit's, and a matrix scrolls across in a region of its own where the panel is narrower than its columns. The region is `overflow-x: auto`, which makes it scroll up and down too: a classic scrollbar across takes the height of the last
+// row, the region is then taller than it is, and a scrollbar up and down appears and cuts that row (seen in WebKit with the panel at 480 px, where the Security matrix is 572 px wide). The kit has no part to say that a matrix scrolls across only: the plugin's stylesheet
+// (the one layer a plugin may style in) says it by the attribute the kit gives its region, and this holds the stylesheet to the kit's markup.
+describe('the matrices of the Pod, where the panel is narrower than their columns', () => {
+  const rules = () => rulesOf(path.join(import.meta.dirname, 'tab.module.css'), styles);
+
+  it.each(['Controls of each container', 'Objects read by each container', 'Volumes mounted by each container'])('%s scrolls across and not up and down', (name) => {
+    open(podSubject('showcase'));
+    const region = screen.getByRole('region', { name });
+    expect(rules().some(({ selector, declarations }) => region.matches(selector) && /overflow-y:\s*hidden/u.test(declarations))).toBe(true);
   });
 });
 
