@@ -1,6 +1,6 @@
 # Status: CV3-k8s (the Containers tab, round 2: the owner's refinements, plugin side)
 
-**State: ready for review.** The PR is against `feature/ui-next` and depends on the kit PR omniview#1044 (head `e97a71c58`): the plugin vendors the kit's new parts (`Count`, the compact `QuickFilters`, `SearchField` of the row size, `PathTree` as a filesystem tree, `SectionGrid`) from that head with `hack/vendor-host.sh`, so it must be re-vendored from `main` once the kit PR merges (the vendor commit is the one to redo). Items 1 to 8 of the brief are done on the plugin side and were seen on the real surface in both engines, with the objects' visuals (item 7) and the second round of the layout (below).
+**State: ready for review.** The PR is against `feature/ui-next` and depends on the kit PR omniview#1044 (head `08db5b95b`): the plugin vendors the kit's new parts (`Count`, the compact `QuickFilters`, `SearchField` of the row size, `PathTree` as a filesystem tree, `SectionGrid`) from that head with `hack/vendor-host.sh`, so it must be re-vendored from `main` once the kit PR merges (the vendor commit is the one to redo). Items 1 to 8 of the brief are done on the plugin side and were seen on the real surface in both engines, with the objects' visuals (item 7) and the second round of the layout (below).
 
 - Goal: the owner's round 2 on the Containers tab (items 1 to 8 of the brief); this file is the plugin's half. The kit's half is `docs/ui-next/status/CV3.md` of the host repository (omniview#1044).
 - Worktree: `~/Repos/omniviewdev/worktrees/cv-r2-k8s`, branch `feat/container-views-r2` (also pushed as `wip/container-views-r2`) from `origin/feature/ui-next` `27d144e6e3`.
@@ -23,7 +23,7 @@
 - **Volumes matrix.** The marks are the lock and the pencil alone; the path is in the words and the tip of the mark (the Mounts say it), so the columns are as narrow as those of Configuration.
 - **Command line.** The prompt and the arguments are one flex row (`.commandLine`), so a command longer than the room wraps beside its prompt, not under it.
 - **Mounts' warning.** The triangle after a sub path's name has the words "Not updated while running" as its tip and its name for a screen reader.
-- **Not the plugin's:** a vertical column name of the kit's matrix is cut at its end (`grafana-sc-das…` and `grafana-sc-dat…` are told apart by the third letter), with a fixed height of 96 px; a cut in the middle needs the kit.
+- **Matrix heads.** The kit's upright column names now give way in the middle (`grafana…hboard` and `grafana…sources` for the two sidecars), after the re-vendor at the kit's head `08db5b95b`; seen in both engines on the Template and Pod entries.
 
 ## Progress (commits on the branch, in order)
 
@@ -43,7 +43,6 @@
 ## Resume (what is left)
 
 1. After the kit PR (omniview#1044) merges: `hack/vendor-host.sh <clean detached worktree at main>` and replace the vendor commit; run the gates again.
-2. The two sidecars' column names in the matrices are cut to `grafana-sc-da…` by the kit (vertical names, a fixed height): two names that start alike are told apart by their tip only.
 
 ## Dev tools
 
