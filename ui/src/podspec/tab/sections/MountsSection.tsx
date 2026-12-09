@@ -1,9 +1,6 @@
-import { Chip, DataTable, Icon, SectionCard, tip, type DataTableColumn } from '@omniviewdev/kit';
-import { useMemo } from 'react';
+import { Chip, Icon, PathTree, SectionCard, tip, type PathTreeRow } from '@omniviewdev/kit';
 
-
-import { MountPathCell, VolumeSourceCell, VolumeTypeCell } from '../../cells';
-import { sourceRun } from '../../measure';
+import { VolumeSourceCell, VolumeTypeCell } from '../../cells';
 import type { MountAccess, MountMark, MountRow, MountsModel } from '../../mounts';
 import type { Resolve } from '../../sections';
 
@@ -42,39 +39,59 @@ function Mark({ mark }: { readonly mark: MountMark }) {
   );
 }
 
-const pathText = (row: MountRow): string => `${row.row.mount?.path ?? ''}${row.row.mount?.subPath === undefined ? '' : ` \u203a ${row.row.mount.subPath}`}`;
+/**
+ * What is at the end of the line of a mount: the path inside the volume that is mounted, as a quiet suffix, the marks of what the platform does not do as a person may expect, what the volume is of (the sources keep to the width the box gives them) and whether it can be
+ * written. The box says the path of its line, so that a line is found by it.
+ */
+function Trail({ row, resolve }: { readonly row: MountRow; readonly resolve: Resolve }) {
+  const { mount } = row.row;
+  return (
+    <div className={styles.mountTrail} data-mount={mount?.path}>
+      {mount?.subPath === undefined ? null : (
+        <span className={styles.subPath} {...tip(`Sub path ${mount.subPath}`)}>
+          <span aria-hidden="true">{'\u203a '}</span>
+          <span className={styles.hidden}>sub path </span>
+          {mount.subPath}
+        </span>
+      )}
+      {row.marks.map((mark) => (
+        <Mark key={mark.id} mark={mark} />
+      ))}
+      <span className={styles.mountSources}>
+        <VolumeSourceCell row={row.row} resolve={resolve} />
+      </span>
+      <Access access={row.access} />
+    </div>
+  );
+}
 
-const columnsOf = (resolve: Resolve): ReadonlyArray<DataTableColumn<MountRow>> => [
-  {
-    id: 'path',
-    header: 'Path',
-    fit: 'flex',
-    text: (row) => [{ text: pathText(row), font: 'mono' }],
-    keepEnd: () => 20,
-    cell: (row) => (
-      <div className={styles.mountPath} data-mount={row.row.mount?.path}>
-        <MountPathCell row={row.row} />
-        {row.marks.map((mark) => (
-          <Mark key={mark.id} mark={mark} />
-        ))}
-      </div>
-    ),
-  },
-  { id: 'type', header: 'Type', fit: 'fixed', width: 120, cell: (row) => <VolumeTypeCell row={row.row} /> },
-  { id: 'source', header: 'Source', fit: 'flex', text: (row) => [sourceRun(row.row)], cell: (row) => <VolumeSourceCell row={row.row} resolve={resolve} /> },
-  { id: 'access', header: 'Access', fit: 'fixed', width: 168, cell: (row) => <Access access={row.access} /> },
-];
-
-/** What a container mounts, a row for each path in the order of the paths: what it is of, and whether it can be written. The same volumes and cells as the Overview's table of volumes. Nothing for a container that mounts none. */
+/**
+ * What a container mounts, as a tree of the paths in the order of the paths: the kind of volume before each path, and at the end of its line what it is of and whether it can be written. The same volumes and cells as the Overview's table of volumes; a directory
+ * that two paths share is a line of its own. Nothing for a container that mounts none.
+ */
 export function MountsSection({ model, resolve }: { readonly model: MountsModel; readonly resolve: Resolve }) {
-  const columns = useMemo(() => columnsOf(resolve), [resolve]);
-  if (model.rows.length === 0) {
+  const rows = model.rows.flatMap((row): readonly PathTreeRow[] =>
+    row.row.mount === undefined
+      ? []
+      : [
+        {
+          path: row.row.mount.path,
+          lead: (
+            <span className={styles.mountKind}>
+              <VolumeTypeCell row={row.row} />
+            </span>
+          ),
+          trail: <Trail row={row} resolve={resolve} />,
+        },
+      ],
+  );
+  if (rows.length === 0) {
     return null;
   }
 
   return (
-    <SectionCard title="Mounts" level={3} meta={String(model.rows.length)}>
-      <DataTable label="Mounts" rows={model.rows} getRowKey={(row) => row.key} columns={columns} maxHeight={360} />
+    <SectionCard title="Mounts" level={3} meta={String(rows.length)}>
+      <PathTree label="Mounts" rows={rows} />
     </SectionCard>
   );
 }

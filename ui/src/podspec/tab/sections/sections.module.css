@@ -348,11 +348,34 @@
 
 /* --- mounts ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
 
-.mountPath {
+/* The kind of a volume before its path: one width for every kind, so that the paths of a tree start at one place whatever each volume is of. */
+.mountKind {
+  display: inline-flex;
+  align-items: center;
+  inline-size: 96px;
+}
+
+/* What is at the end of the line of a mount, in one line: the sub path, the marks, the sources and the access. */
+.mountTrail {
   display: flex;
   align-items: center;
-  gap: var(--ov-spacing-6);
+  gap: var(--ov-spacing-8);
   min-width: 0;
+}
+
+/* The chips of the sources keep to the width they are given: what does not fit is a +N chip. */
+.mountSources {
+  display: flex;
+  min-width: 0;
+  max-inline-size: 320px;
+}
+
+/* The path inside the volume that is mounted: quiet, in the code face, and whole. */
+.subPath {
+  flex: none;
+  color: var(--ov-fg-muted);
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
 }
 
 .markWarning {
