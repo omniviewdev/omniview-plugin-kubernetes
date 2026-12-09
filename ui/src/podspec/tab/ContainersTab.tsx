@@ -51,7 +51,7 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
       <div className={styles.panel}>
         <TabPanel id={id} selected={selected}>
           {entry === undefined ? null : entry.kind === 'pod' ? (
-            <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} onSelect={choose} />
+            <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} />
           ) : (
             <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} readSecret={readSecret} />
           )}

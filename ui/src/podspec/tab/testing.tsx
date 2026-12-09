@@ -107,7 +107,8 @@ export function section(title: string): HTMLElement {
   return found;
 }
 
-export const sectionTitles = (): readonly string[] => [...screen.getByRole('tabpanel').querySelectorAll('[data-ov-part="section-card"] [data-ov-part="heading"]')].map((heading) => heading.textContent ?? '');
+/** The titles of the sections of the panel, in order: the headings of the cards, and not the names a matrix draws for its columns, which are headings of the kit's too. */
+export const sectionTitles = (): readonly string[] => [...screen.getByRole('tabpanel').querySelectorAll('[data-ov-part="section-card"] :is(h2, h3)[data-ov-part="heading"]')].map((heading) => heading.textContent ?? '');
 
 export { within };
 

@@ -1,6 +1,5 @@
-import { Chip, Icon, SectionCard, tip, type ChipTone } from '@omniviewdev/kit';
+import { Icon, LevelMeter, Matrix, SectionCard, tip, type ChipTone, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
-
 
 import type { Check, CheckLevel, ContainerSecurity, Level, PodSecurity } from '../../security';
 
@@ -8,14 +7,17 @@ import styles from './sections.module.css';
 
 const LEVEL_WORDS: Readonly<Record<Level, string>> = { privileged: 'Privileged', baseline: 'Baseline', restricted: 'Restricted' };
 const LEVEL_TONES: Readonly<Record<Level, ChipTone>> = { privileged: 'error', baseline: 'warning', restricted: 'success' };
+const PROFILE_WORDS: Readonly<Record<CheckLevel, string>> = { baseline: 'Baseline', restricted: 'Restricted' };
 
-/** The level of a container or of a Pod: the worst of what it fails. */
-function LevelChip({ level }: { readonly level: Level }) {
-  return (
-    <Chip size="small" tone={LEVEL_TONES[level]} data-level={level}>
-      {LEVEL_WORDS[level]}
-    </Chip>
-  );
+/** How many of the three steps of the scale a level fills: the less it is secured, the fewer. */
+const LEVEL_STEPS: Readonly<Record<Level, number>> = { privileged: 1, baseline: 2, restricted: 3 };
+
+/** The id of the column of the level, which no word of a check is. */
+const LEVEL_COLUMN = 'level';
+
+/** The level of a container or of a Pod, on a scale of three: the worst of what it fails. The pips are for the eye; the word is what is read. */
+function LevelBar({ level }: { readonly level: Level }) {
+  return <LevelMeter label="Security level" level={LEVEL_STEPS[level]} max={3} caption={LEVEL_WORDS[level]} tone={LEVEL_TONES[level]} />;
 }
 
 /**
@@ -68,7 +70,7 @@ const byLevel = (checks: readonly Check[], level: CheckLevel): readonly Check[] 
 export function SecuritySection({ model }: { readonly model: ContainerSecurity }) {
   const { add, drop } = model.capabilities;
   return (
-    <SectionCard title="Security" level={3} pad actions={<LevelChip level={model.level} />}>
+    <SectionCard title="Security" level={3} pad actions={<LevelBar level={model.level} />}>
       <div className={styles.rows}>
         <TileRow label="Baseline" tiles={model.baseline} />
         <TileRow label="Restricted" tiles={model.restricted} />
@@ -112,34 +114,58 @@ export function SecuritySection({ model }: { readonly model: ContainerSecurity }
   );
 }
 
+/** The cell of a check in the matrix of the controls: a glyph in the state of it, and the words of it for a screen reader and for the tip, the profile it belongs to and the value it was judged on among them. */
+function checkMark(check: Check): MatrixMark {
+  return {
+    label: `${check.word}, ${PROFILE_WORDS[check.level]}, ${check.passed ? 'passed' : 'failed'}, ${check.value}${check.inherited ? ', Set on the Pod' : ''}`,
+    icon: check.passed ? 'check' : check.level === 'baseline' ? 'close' : 'triangle-alert',
+    tone: check.passed ? 'success' : check.level === 'baseline' ? 'error' : 'warning',
+  };
+}
+
+/** The cell of the level of a container, the first column: its glyph and its word, in the state of it. */
+function levelMark(level: Level): MatrixMark {
+  return { label: LEVEL_WORDS[level], icon: level === 'restricted' ? 'shield-check' : 'shield', text: LEVEL_WORDS[level], tone: LEVEL_TONES[level] };
+}
+
+const unique = (words: Iterable<string>): readonly string[] => [...new Set(words)];
+
 /**
- * How the Pod as a whole is secured: the level it reaches, a tile for each check of the Pod and for each value it sets for its containers, under the profile the check belongs to, and each container beside the level it reaches, in the tone of that level:
- * the Pod's level is the worst of its containers' and its own, and the tiles are only its own, so the container that makes it Privileged is named. A chip chooses the container.
+ * The containers of the Pod, each a row, and the controls they are judged by, each a column after the level: the words of Baseline's checks and then of Restricted's, in the order the first container that has one says it, one column for a word that both
+ * profiles check. A cell is a mark for each check of the word the container has, or a dash where it has none (a control of Windows, on a container that sets none). `containers` says the names of the rows and which of them the Pod has.
  */
-export function PodSecuritySection({ model, onSelect }: { readonly model: PodSecurity; readonly onSelect: (entry: string) => void }) {
+function ControlsMatrix({ model, containers }: { readonly model: PodSecurity; readonly containers: ReadonlyMap<string, MatrixHeader> }) {
+  const rows = [...containers.values()].filter((header) => model.containers.has(header.id));
+  const secured = [...model.containers.values()];
+  const words = unique([...secured.flatMap((security) => security.baseline), ...secured.flatMap((security) => security.restricted)].map((check) => check.word));
+  const columns: readonly MatrixHeader[] = [{ id: LEVEL_COLUMN, label: 'Level' }, ...words.map((word): MatrixHeader => ({ id: word, label: word }))];
+  const cell = (row: string, column: string): MatrixMark | readonly MatrixMark[] | null => {
+    const security = model.containers.get(row);
+    if (security === undefined) {
+      return null;
+    }
+
+    if (column === LEVEL_COLUMN) {
+      return levelMark(security.level);
+    }
+
+    const checks = [...security.baseline, ...security.restricted].filter((check) => check.word === column);
+    return checks.length === 0 ? null : checks.map(checkMark);
+  };
+  return rows.length === 0 ? null : <Matrix label="Controls of each container" corner="Containers" rows={rows} columns={columns} cell={cell} />;
+}
+
+/**
+ * How the Pod as a whole is secured: the level it reaches, a tile for each check of the Pod and for each value it sets for its containers, under the profile the check belongs to, and a matrix of its containers by the controls: the level each reaches
+ * and a mark for each check of each control. The Pod's level is the worst of its containers' and its own, and the tiles are only its own, so the container that makes it Privileged is the row whose level says so.
+ */
+export function PodSecuritySection({ model, containers }: { readonly model: PodSecurity; readonly containers: ReadonlyMap<string, MatrixHeader> }) {
   return (
-    <SectionCard title="Security" pad actions={<LevelChip level={model.level} />}>
+    <SectionCard title="Security" pad actions={<LevelBar level={model.level} />}>
       <div className={styles.rows}>
         <TileRow label="Baseline" tiles={byLevel(model.pod, 'baseline')} />
         <TileRow label="Restricted" tiles={byLevel(model.pod, 'restricted')} />
-        {model.containers.size === 0 ? null : (
-          <div className={styles.tileRow}>
-            <span className={styles.tileLabel}>Containers</span>
-            <div className={styles.chips} role="group" aria-label="Containers">
-              {[...model.containers].map(([id, security]) => (
-                <Chip
-                  key={id}
-                  tone={LEVEL_TONES[security.level]}
-                  onClick={() => {
-                    onSelect(id);
-                  }}
-                >
-                  {`${security.name} \u00b7 ${LEVEL_WORDS[security.level]}`}
-                </Chip>
-              ))}
-            </div>
-          </div>
-        )}
+        <ControlsMatrix model={model} containers={containers} />
       </div>
     </SectionCard>
   );
