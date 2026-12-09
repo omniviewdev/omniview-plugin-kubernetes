@@ -73,6 +73,8 @@ export function CoveredValue({ name, value, container, readSecret, overridden, r
       unavailable={denied ? `No access to Secret ${secret}` : undefined}
       resetKey={denied ? `${key}:refused` : key}
       mono
+      data-ov-prose="data"
+      data-shadowed={overridden ? '' : undefined}
     />
   );
 }
