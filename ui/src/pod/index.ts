@@ -2,8 +2,8 @@ import type { DetailPageDefinition, DetailPageV1 } from '../contract/v1';
 import { typeKeyOf } from '../kinds/definition';
 import { EDITOR_TAB } from '../kinds/detail/editor/useDetailEditor';
 import { podDefinition } from '../kinds/pods/definition';
-import { CONTAINERS_TAB } from '../podspec/tab/view';
 import { usePrefetchObject } from '../kinds/prefetch';
+import { CONTAINERS_TAB } from '../podspec/tab/view';
 
 import { usePodPage } from './usePodPage';
 
