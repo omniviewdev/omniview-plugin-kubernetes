@@ -58,8 +58,9 @@ describe('the header of a container', () => {
     const restarts = within(screen.getByRole('group', { name: 'boom container' })).getByText(/^4 · Error/);
     expect(restarts.closest('[data-ov-tip]')).toHaveAttribute('data-ov-tip', expect.stringContaining('Last exit code 3'));
     cleanup();
-    const { container } = renderTab(podSubject('showcase'));
-    expect(container.querySelector('[data-ov-glyph="rotate-cw"]')).toBeNull();
+    renderTab(podSubject('showcase'));
+    // The header says no restart; what the Resources section marks of a resize policy is its own (`rotate-cw` again, for a change of the memory that restarts the container).
+    expect(screen.getByRole('group', { name: 'api container' }).querySelector('[data-ov-glyph="rotate-cw"]')).toBeNull();
   });
 
   it('says the state a container waits in, in the platform\'s word, and a container that was killed for its memory says so', () => {
@@ -151,7 +152,7 @@ describe('the command of a container', () => {
 
   it('draws a reference to a variable that is defined as a token that names it, and one that is not defined yet as the text it is', () => {
     renderTab(pod({ command: ['run', '--db=$(DB_URL)', '--late=$(LATER)'], env: [{ name: 'DB_URL', value: 'x' }, { name: 'AFTER', value: 'y' }] }));
-    const command = within(screen.getByRole('group', { name: 'c container' })).getByRole('group', { name: 'Command' });
+    const command = within(within(screen.getByRole('group', { name: 'c container' })).getByRole('group', { name: 'Command' }));
     expect(command.getByRole('button', { name: 'DB_URL' })).toBeInTheDocument();
     expect(command.getByText('$(LATER)')).toBeInTheDocument();
     expect(command.queryByRole('button', { name: 'LATER' })).not.toBeInTheDocument();

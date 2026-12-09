@@ -51,11 +51,17 @@ export function defaultPullPolicy(image: ImageReference | undefined): 'Always' |
 
 const DIGEST = /sha(?:256|384|512):[0-9a-f]{64,128}/;
 
+/** The digest an image is known by, and whether its spec pins it. */
+export type ImageDigest = {
+  readonly digest: string;
+  readonly pinned: boolean;
+};
+
 /**
  * The digest an image is known by: the one its spec pins, and then the image is pinned; else the one the runtime resolved the tag to, which a status says as `sha256:…` or as `repository@sha256:…`, and then it is not. None
  * when neither says one.
  */
-export function digestOf(reference: ImageReference | undefined, imageID: string | undefined): { readonly digest: string; readonly pinned: boolean } | undefined {
+export function digestOf(reference: ImageReference | undefined, imageID: string | undefined): ImageDigest | undefined {
   if (reference?.digest !== undefined) {
     return { digest: reference.digest, pinned: true };
   }

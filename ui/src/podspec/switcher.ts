@@ -35,10 +35,10 @@ export type Switcher = {
 /** The kinds in the order the list draws them. */
 const KINDS: readonly ContainerKind[] = ['init', 'regular', 'ephemeral'];
 
-type Listed = { readonly spec: ContainerSpec; readonly status: ContainerStatusDetail | undefined; readonly state: ContainerState | undefined };
+export type Listed = { readonly spec: ContainerSpec; readonly status: ContainerStatusDetail | undefined; readonly state: ContainerState | undefined };
 
 /** The containers of a kind in the order of the spec, each with what the platform says of it: nothing, for a template, which runs none. */
-function listedOf(subject: PodSpecSubject, kind: ContainerKind): readonly Listed[] {
+export function listedOf(subject: PodSpecSubject, kind: ContainerKind): readonly Listed[] {
   if (subject.mode === 'pod') {
     const { pod } = subject;
     return containersOf(pod, kind).map(({ spec, status }) => ({ spec, status, state: containerStateOf(status?.state, pod.status.phase) }));
