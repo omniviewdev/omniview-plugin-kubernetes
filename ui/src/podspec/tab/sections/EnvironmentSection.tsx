@@ -126,10 +126,10 @@ function Segments({ value, onVariable }: { readonly value: Extract<EnvValue, { r
 function ValueView({ value, origin, onVariable }: { readonly value: EnvValue; readonly origin: EnvOrigin; readonly onVariable: (name: string) => void }) {
   switch (value.kind) {
     case 'text':
-      return <div className={styles.envValue}><Segments value={value} onVariable={onVariable} /></div>;
+      return <div className={styles.envValue} data-ov-prose="data"><Segments value={value} onVariable={onVariable} /></div>;
     case 'masked':
       return (
-        <div className={styles.envValue}>
+        <div className={styles.envValue} data-ov-prose="data">
           <Icon name="key-round" size={12} />
           <span className={styles.mask}>{MASK}</span>
           {value.size === undefined ? null : <span className={styles.muted}>{bytesText(value.size) ?? ''}</span>}
@@ -137,7 +137,7 @@ function ValueView({ value, origin, onVariable }: { readonly value: EnvValue; re
       );
     case 'resolved':
     case 'path':
-      return <div className={styles.envValue}><span className={styles.envText} {...tip(value.text)}>{value.text}</span></div>;
+      return <div className={styles.envValue} data-ov-prose="data"><span className={styles.envText} {...tip(value.text)}>{value.text}</span></div>;
     case 'pending':
       return <span className={styles.placeholder} role="img" aria-label="Loading" />;
     case 'absent':

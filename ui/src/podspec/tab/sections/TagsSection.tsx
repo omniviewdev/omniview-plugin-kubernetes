@@ -10,7 +10,9 @@ export function TagsSection({ title, tags }: { readonly title: 'Labels' | 'Annot
 
   return (
     <SectionCard title={title} meta={String(tags.length)} pad>
-      <TagList label={title} items={tags.map((tag) => ({ key: tag.key, value: tag.protected ? MASK : tag.value }))} />
+      <div data-ov-prose="data">
+        <TagList label={title} items={tags.map((tag) => ({ key: tag.key, value: tag.protected ? MASK : tag.value }))} />
+      </div>
     </SectionCard>
   );
 }
