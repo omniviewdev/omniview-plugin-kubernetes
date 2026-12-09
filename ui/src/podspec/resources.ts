@@ -1,4 +1,5 @@
 import type { ContainerKind } from './containers';
+import { perSpec } from './memo';
 import type { ContainerSpec, PodSpecDetail } from './object';
 import { bytesText, quantityOf } from './quantity';
 import { specOf, type PodSpecSubject } from './subject';
@@ -92,8 +93,7 @@ function everyContainer(spec: PodSpecDetail): ReadonlyArray<{ readonly container
   ];
 }
 
-/** The greatest amount of each resource, request or limit, among all the containers: the value of a full track, so that the bars of two containers compare. A resource no container states above zero has no scale. */
-export function scalesOf(spec: PodSpecDetail): ReadonlyMap<string, number> {
+function scalesOfSpec(spec: PodSpecDetail): ReadonlyMap<string, number> {
   const scales = new Map<string, number>();
   for (const { container } of everyContainer(spec)) {
     for (const resource of resourcesOf(container)) {
@@ -106,6 +106,9 @@ export function scalesOf(spec: PodSpecDetail): ReadonlyMap<string, number> {
 
   return scales;
 }
+
+/** The greatest amount of each resource, request or limit, among all the containers: the value of a full track, so that the bars of two containers compare. A resource no container states above zero has no scale. Worked out once for a spec. */
+export const scalesOf = perSpec(scalesOfSpec);
 
 // --- the QoS class ----------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -226,11 +229,7 @@ export type Budget = {
 /** Whole units back to the amount: milli-cores to cores. */
 const amountOf = (key: string, whole: number): number => (key === 'cpu' ? whole / 1000 : whole);
 
-/**
- * What the Pod holds of each resource while it runs, as the scheduler counts it (the `PodRequests` of the kubelet's helpers): the containers that keep running (the containers and the sidecars) add up; an init container needs
- * its own request and those of the sidecars started before it, and the greatest of these is the peak of the Pod's start; the Pod asks for the greater of the two, and for the overhead of its runtime beside.
- */
-export function budgetOf(spec: PodSpecDetail): readonly Budget[] {
+function budgetOfSpec(spec: PodSpecDetail): readonly Budget[] {
   const containers = everyContainer(spec).filter(({ kind }) => kind !== 'ephemeral');
   const keys = new Set<string>([...containers.flatMap(({ container }) => resourcesOf(container).map((resource) => resource.key)), ...Object.keys(spec.overhead), ...Object.keys(spec.resources?.requests ?? {}), ...Object.keys(spec.resources?.limits ?? {})]);
   return [...keys].sort(byRank).flatMap((key): Budget[] => {
@@ -314,3 +313,9 @@ export function budgetOf(spec: PodSpecDetail): readonly Budget[] {
     ];
   });
 }
+
+/**
+ * What the Pod holds of each resource while it runs, as the scheduler counts it (the `PodRequests` of the kubelet's helpers): the containers that keep running (the containers and the sidecars) add up; an init container needs
+ * its own request and those of the sidecars started before it, and the greatest of these is the peak of the Pod's start; the Pod asks for the greater of the two, and for the overhead of its runtime beside. Worked out once for a spec.
+ */
+export const budgetOf = perSpec(budgetOfSpec);

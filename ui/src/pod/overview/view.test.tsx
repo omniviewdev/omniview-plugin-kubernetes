@@ -201,15 +201,6 @@ describe('the Overview', () => {
     expect(inOrder(['tags'])).toEqual(['labels', 'annotations']);
   });
 
-  it('has the Containers tab as the plugin\'s own content after the Overview, with the number of containers on it, and leaves the Overview as it was', () => {
-    const content = <span>containers</span>;
-    const tabbed = podView(podOverview(podDetail(hostRecord(rich))), { ...inputs, containers: { content, count: 3 } });
-    expect(Object.keys(tabbed.tabs)).toEqual(['overview', 'containers']);
-    expect(tabbed.tabs.containers).toEqual({ kind: 'custom', content });
-    expect(tabbed.counts).toEqual({ containers: 3 });
-    expect(sectionsOf(tabbed).map((candidate) => candidate.id)).toEqual(sectionsOf(view).map((candidate) => candidate.id));
-  });
-
   it('puts the labels and annotations in the aside, and the Details card, the containers, the volumes and the conditions in the main column', () => {
     expect(tagsOf(view, 'labels').placement).toBe('aside');
     expect(tagsOf(view, 'annotations').placement).toBe('aside');

@@ -182,7 +182,7 @@ describe('the command of a container', () => {
     renderTab(pod({ command: ['--db=$(DB_URL)'], env: [{ name: 'DB_URL', value: 'x' }, { name: 'DB_URL2', value: 'y' }, { name: 'OTHER', value: 'z' }] }));
     fireEvent.click(within(screen.getByRole('group', { name: 'c container' })).getByRole('button', { name: 'DB_URL' }));
     expect(within(screen.getByRole('region', { name: 'Environment variables' })).getAllByRole('row')).toHaveLength(2);
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'DB_URL' } });
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'DB_UR' } });
     expect(within(screen.getByRole('region', { name: 'Environment variables' })).getAllByRole('row')).toHaveLength(3);
   });
 });
@@ -210,7 +210,7 @@ describe('a container whose only variables are from an object that is not there'
   it('has the section of the environment, and in it the object as the chip that says what is wrong: the reason it does not start is on the page', () => {
     renderTab(pod({ envFrom: [{ configMapRef: { name: 'gone' } }] }));
     expect(sectionTitles()).toContain('Environment');
-    expect(within(section('Environment')).getByText('gone').closest('[data-ov-part="chip"]')).toHaveAttribute('data-ov-tone', 'error');
+    expect(within(section('Environment')).getByText('gone').closest('[data-ov-shape="static"]')).toHaveAttribute('data-ov-tone', 'error');
   });
 });
 

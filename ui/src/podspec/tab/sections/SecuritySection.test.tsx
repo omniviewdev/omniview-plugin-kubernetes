@@ -118,9 +118,11 @@ describe('what a tile says in words', () => {
 
 describe('the containers of a Pod, beside its level', () => {
   const press = (name: string) => screen.getByRole('button', { name });
+  const draws = (containers: ReadonlyArray<Record<string, unknown>>, rest: Record<string, unknown> = {}, onSelect: (id: string) => void = () => undefined) =>
+    renderSection(<PodSecuritySection model={podSecurity(specOf(containers, rest))} onSelect={onSelect} />);
 
   it('are a chip each, named for the container and the level it reaches, in the tone of that level: the container that makes the Pod Privileged is named', () => {
-    draws({}, [{ securityContext: RESTRICTED }, {}, { securityContext: { privileged: true } }]);
+    draws([{ securityContext: RESTRICTED }, {}, { securityContext: { privileged: true } }]);
     expect(press('c0 · Restricted')).toHaveAttribute('data-ov-tone', 'success');
     expect(press('c1 · Baseline')).toHaveAttribute('data-ov-tone', 'warning');
     expect(press('c2 · Privileged')).toHaveAttribute('data-ov-tone', 'error');
@@ -128,7 +130,7 @@ describe('the containers of a Pod, beside its level', () => {
 
   it('select the container they name when they are pressed', () => {
     const onSelect = vi.fn();
-    draws({}, [{}, { securityContext: { privileged: true } }], onSelect);
+    draws([{}, { securityContext: { privileged: true } }], {}, onSelect);
     fireEvent.click(press('c1 · Privileged'));
     expect(onSelect).toHaveBeenCalledWith('regular:c1');
   });

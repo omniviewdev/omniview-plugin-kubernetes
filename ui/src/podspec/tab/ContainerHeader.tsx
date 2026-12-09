@@ -24,7 +24,7 @@ function shortDigest(digest: string): string {
   return hex.length <= 9 ? `@${digest}` : `@${digest.slice(0, at + 1)}${hex.slice(0, 4)}\u2026${hex.slice(-4)}`;
 }
 
-/** The copy of the digest says it copied only once the clipboard took it, and for a moment only. */
+/** The copy of the digest says it copied only once the clipboard took it, and for a moment only: with the glyph for the eye, and a polite live region that says Copied for a screen reader. */
 function CopyDigest({ digest }: { readonly digest: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -40,15 +40,20 @@ function CopyDigest({ digest }: { readonly digest: string }) {
     };
   }, [copied]);
   return (
-    <IconButton
-      icon={copied ? 'check' : 'copy'}
-      label="Copy digest"
-      variant="ghost"
-      size="row"
-      onClick={() => {
-        void copyText(digest).then(setCopied);
-      }}
-    />
+    <>
+      <IconButton
+        icon={copied ? 'check' : 'copy'}
+        label="Copy digest"
+        variant="ghost"
+        size="row"
+        onClick={() => {
+          void copyText(digest).then(setCopied);
+        }}
+      />
+      <span role="status" className={styles.hidden} data-live="copy">
+        {copied ? 'Copied' : ''}
+      </span>
+    </>
   );
 }
 
@@ -86,7 +91,7 @@ function Image({ reference, pull, digest }: { readonly reference: ImageReference
 }
 
 /** The command line as the kubelet reads it: the arguments in order, each of its own, a flag apart from its value. A reference to a variable the container has is a button that names it, and a reference to none is the text it was written as. */
-function Command({ line, variables, onVariable }: { readonly line: CommandLine; readonly variables: ReadonlySet<string>; readonly onVariable: (name: string) => void }) {
+function Command({ line, variables, platform, onVariable }: { readonly line: CommandLine; readonly variables: ReadonlySet<string>; readonly platform: (name: string) => boolean; readonly onVariable: (name: string) => void }) {
   const keyed = line.args.map((arg, at) => ({ arg, key: String(at) }));
   return (
     <span className={styles.argv} role="group" aria-label="Command" data-ov-prose="data">
@@ -106,21 +111,28 @@ function Command({ line, variables, onVariable }: { readonly line: CommandLine; 
                 return <span key={partKey}>{part.text}</span>;
               }
 
-              return variables.has(part.name) ? (
-                <button
-                  key={partKey}
-                  type="button"
-                  className={styles.token}
-                  onClick={() => {
-                    onVariable(part.name);
-                  }}
-                >
-                  <span aria-hidden="true">{'\u27e8'}</span>
-                  {part.name}
-                  <span aria-hidden="true">{'\u27e9'}</span>
-                </button>
+              if (variables.has(part.name)) {
+                return (
+                  <button
+                    key={partKey}
+                    type="button"
+                    className={styles.token}
+                    onClick={() => {
+                      onVariable(part.name);
+                    }}
+                  >
+                    <span aria-hidden="true">{'\u27e8'}</span>
+                    {part.name}
+                    <span aria-hidden="true">{'\u27e9'}</span>
+                  </button>
+                );
+              }
+
+              // A name the platform sets is read by the kubelet, so it is not left as written; no row is for it, so it is no button either.
+              return platform(part.name) ? (
+                <span key={partKey}>{`$(${part.name})`}</span>
               ) : (
-                <span key={partKey} className={styles.literal}>{`$(${part.name})`}</span>
+                <span key={partKey} className={styles.literal} data-literal="">{`$(${part.name})`}</span>
               );
             })}
           </span>
@@ -148,12 +160,14 @@ export type ContainerHeaderProps = {
   readonly visual: string | undefined;
   /** The names of the variables the container runs with: a reference to one of them in its command line is a button. */
   readonly variables: ReadonlySet<string>;
+  /** Whether the platform may set a variable of this name (a service's): a reference to it is neither a button nor left as written. */
+  readonly platform: (name: string) => boolean;
   readonly onVariable: (name: string) => void;
   readonly logs?: PaneAction | undefined;
   readonly shell?: PaneAction | undefined;
 };
 
-export function ContainerHeader({ kind, container, status, state, visual, variables, onVariable, logs, shell }: ContainerHeaderProps) {
+export function ContainerHeader({ kind, container, status, state, visual, variables, platform, onVariable, logs, shell }: ContainerHeaderProps) {
   const reference = imageReference(container.image);
   const digest = digestOf(reference, status?.imageID);
   const pull = container.imagePullPolicy !== undefined && container.imagePullPolicy !== defaultPullPolicy(reference) ? container.imagePullPolicy : undefined;
@@ -212,7 +226,7 @@ export function ContainerHeader({ kind, container, status, state, visual, variab
             <span className={styles.prompt}>
               <Icon name="chevron-right" size={12} />
             </span>
-            <Command line={line} variables={variables} onVariable={onVariable} />
+            <Command line={line} variables={variables} platform={platform} onVariable={onVariable} />
           </>
         )}
         {container.workingDir === undefined || container.workingDir === '' ? null : (

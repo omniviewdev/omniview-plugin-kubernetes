@@ -258,7 +258,7 @@ describe('a container with no variable', () => {
 
 describe('a container whose variables all come from objects that are not there, may not be read, or are being read', () => {
   const only = (kind: 'configMapRef' | 'secretRef', optional?: boolean) => ({ envFrom: [{ [kind]: { name: 'wanted', ...(optional === undefined ? {} : { optional }) } }] });
-  const chipOf = () => screen.getByText('wanted').closest('[data-ov-part="chip"]');
+  const chipOf = () => screen.getByText('wanted').closest('[data-ov-shape="static"]');
 
   it('has the section, with the object that is not there as a chip of the state it is in and no row: the reason the container does not start is on the page', () => {
     draw(modelOf(only('configMapRef')));

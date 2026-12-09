@@ -18,7 +18,10 @@ function LevelChip({ level }: { readonly level: Level }) {
   );
 }
 
-/** One check: a glyph that says whether it was passed and the noun of it, with the value it was judged on in its tip. A value the Pod sets for all its containers carries an arrow. */
+/**
+ * One check: a glyph that says whether it was passed and the noun of it, with the value it was judged on in its tip. A value the container takes from the Pod carries an arrow. The glyph, the colour and the tip are for the eye and the pointer: what a screen
+ * reader reads is a text that is not drawn, the noun, whether it was passed, the value and whose it is.
+ */
 function Tile({ check }: { readonly check: Check }) {
   const state = check.passed ? 'passed' : 'failed';
   return (
@@ -26,6 +29,7 @@ function Tile({ check }: { readonly check: Check }) {
       <Icon name={check.passed ? 'check' : check.level === 'baseline' ? 'close' : 'triangle-alert'} size={12} />
       <span>{check.word}</span>
       {check.inherited ? <Icon name="arrow-up" size={12} /> : null}
+      <span className={styles.hidden} data-spoken="">{`, ${state}, ${check.value}${check.inherited ? ', Set on the Pod' : ''}`}</span>
     </li>
   );
 }
@@ -64,7 +68,7 @@ const byLevel = (checks: readonly Check[], level: CheckLevel): readonly Check[] 
 export function SecuritySection({ model }: { readonly model: ContainerSecurity }) {
   const { add, drop } = model.capabilities;
   return (
-    <SectionCard title="Security" pad actions={<LevelChip level={model.level} />}>
+    <SectionCard title="Security" level={3} pad actions={<LevelChip level={model.level} />}>
       <div className={styles.rows}>
         <TileRow label="Baseline" tiles={model.baseline} />
         <TileRow label="Restricted" tiles={model.restricted} />
@@ -74,12 +78,14 @@ export function SecuritySection({ model }: { readonly model: ContainerSecurity }
               <li key={`add:${name}`} className={styles.tileFact} {...tip('Added')}>
                 <Icon name="plus" size={12} />
                 <span>{name}</span>
+                <span className={styles.hidden} data-spoken="">, added</span>
               </li>
             ))}
             {drop.map((name) => (
               <li key={`drop:${name}`} className={styles.tileFact} {...tip('Dropped')}>
                 <Icon name="minus" size={12} />
                 <span>{name}</span>
+                <span className={styles.hidden} data-spoken="">, dropped</span>
               </li>
             ))}
           </FactRow>
@@ -96,6 +102,7 @@ export function SecuritySection({ model }: { readonly model: ContainerSecurity }
               <li key={fact.id} className={styles.tileFact} {...(fact.inherited ? tip('Set on the Pod') : {})}>
                 <span>{`${fact.label} ${fact.value}`}</span>
                 {fact.inherited ? <Icon name="arrow-up" size={12} /> : null}
+                {fact.inherited ? <span className={styles.hidden} data-spoken="">, Set on the Pod</span> : null}
               </li>
             ))}
           </FactRow>
@@ -105,13 +112,34 @@ export function SecuritySection({ model }: { readonly model: ContainerSecurity }
   );
 }
 
-/** How the Pod as a whole is secured: the level it reaches, and a tile for each check of the Pod and for each value it sets for its containers, under the profile the check belongs to. */
-export function PodSecuritySection({ model }: { readonly model: PodSecurity }) {
+/**
+ * How the Pod as a whole is secured: the level it reaches, a tile for each check of the Pod and for each value it sets for its containers, under the profile the check belongs to, and each container beside the level it reaches, in the tone of that level:
+ * the Pod's level is the worst of its containers' and its own, and the tiles are only its own, so the container that makes it Privileged is named. A chip chooses the container.
+ */
+export function PodSecuritySection({ model, onSelect }: { readonly model: PodSecurity; readonly onSelect: (entry: string) => void }) {
   return (
     <SectionCard title="Security" pad actions={<LevelChip level={model.level} />}>
       <div className={styles.rows}>
         <TileRow label="Baseline" tiles={byLevel(model.pod, 'baseline')} />
         <TileRow label="Restricted" tiles={byLevel(model.pod, 'restricted')} />
+        {model.containers.size === 0 ? null : (
+          <div className={styles.tileRow}>
+            <span className={styles.tileLabel}>Containers</span>
+            <div className={styles.chips} role="group" aria-label="Containers">
+              {[...model.containers].map(([id, security]) => (
+                <Chip
+                  key={id}
+                  tone={LEVEL_TONES[security.level]}
+                  onClick={() => {
+                    onSelect(id);
+                  }}
+                >
+                  {`${security.name} \u00b7 ${LEVEL_WORDS[security.level]}`}
+                </Chip>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </SectionCard>
   );

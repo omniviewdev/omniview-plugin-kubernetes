@@ -15,8 +15,9 @@ export const resolve = detailTarget;
 
 export const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: vi.fn() };
 
-/** jsdom lays nothing out: a table's scroll region is given the size a window would give it, so that the rows the table draws are the rows in view. */
+/** jsdom lays nothing out and draws nothing: a table's scroll region is given the size a window would give it, so that the rows the table draws are the rows in view, and a canvas has no context to measure a text with (the kit measures with one, and goes without when it has none). The one module of the helpers of the tests of the tab, which `../testing` re-exports. */
 export function layOutTables(): void {
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => null });
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: function get(this: HTMLElement) { return this.getAttribute('role') === 'region' ? 600 : 0; } });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: function get(this: HTMLElement) { return this.getAttribute('role') === 'region' ? 900 : 0; } });
 }
@@ -34,6 +35,6 @@ export const containerOf = (container: Record<string, unknown>, rest: Record<str
 };
 
 /** A Pod of a spec and a status, as the page reads it. */
-export const podOf = (spec: Record<string, unknown>, status: Record<string, unknown> = {}) => toPodDetail({ metadata: { name: 'probe', namespace: 'cv1' }, spec, status });
+export const podOf = (spec: Record<string, unknown>, status: Record<string, unknown> = {}, metadata: Record<string, unknown> = {}) => toPodDetail({ metadata: { name: 'probe', namespace: 'cv1', ...metadata }, spec, status });
 
 export const action = (over: Partial<PaneAction> = {}): PaneAction => ({ onSelect: vi.fn(), ...over });

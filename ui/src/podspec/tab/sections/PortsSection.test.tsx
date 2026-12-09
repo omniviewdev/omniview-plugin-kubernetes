@@ -104,9 +104,9 @@ describe('the ports of a Pod', () => {
     const spec = specOf([{ ports: [{ containerPort: 8080, name: 'http' }] }]);
     const ports = (spec.containers ?? []).flatMap((container) => portsOf(container, spec).map((port) => ({ container: container.name, port })));
     renderSection(<NetworkSection facts={[]} ports={ports} />);
-    const chip = within(items()[0] as HTMLElement).getByText('c0').closest('[data-ov-part="chip"]');
+    const chip = within(items()[0] as HTMLElement).getByText('c0').closest('[data-ov-shape="static"]');
     expect(chip).not.toBeNull();
     expect(chip?.querySelector('[data-ov-glyph="box"]')).not.toBeNull();
-    expect(within(items()[0] as HTMLElement).getByText('http').closest('[data-ov-part="chip"]')).toBeNull();
+    expect(within(items()[0] as HTMLElement).getByText('http').closest('[data-ov-shape="static"]')).toBeNull();
   });
 });

@@ -13,13 +13,11 @@ export function QosBadge({ qos, derived }: { readonly qos: Qos; readonly derived
   );
 }
 
-/** The narrowest of the kit's value columns that holds the longest value: the meters of one section end at one place. */
-function widthOf(values: readonly string[]): 4 | 10 | 18 {
-  const longest = Math.max(0, ...values.map((value) => value.length));
-  return longest <= 4 ? 4 : longest <= 10 ? 10 : 18;
-}
-
-function MeterOf({ resource, max, width }: { readonly resource: ContainerResource; readonly max: number; readonly width: 4 | 10 | 18 }) {
+/**
+ * One bar: the track is the same length in every row of every container, so that a limit stands at one place whichever container is read: the value has the widest of the kit's columns, whatever it says (`valueWidth`), and the mark of a resize
+ * has its place in the row, whether the row has one or not.
+ */
+function MeterOf({ resource, max }: { readonly resource: ContainerResource; readonly max: number }) {
   const { label, unit, request, limit, defaulted, valueText } = resource;
   const parts: readonly MeterPart[] = [
     { value: request, label: `${defaulted ? 'Request from the limit' : 'Request'} ${quantityText(unit, request)}`, hatch: defaulted },
@@ -30,12 +28,14 @@ function MeterOf({ resource, max, width }: { readonly resource: ContainerResourc
       <span className={styles.meterLabel} data-ov-prose="data">
         {label}
       </span>
-      <Meter label={label} max={max} parts={parts} marks={marks} end={limit === undefined ? 'open' : 'closed'} valueText={valueText} valueWidth={width} />
-      {resource.restart ? (
-        <span className={styles.restart}>
-          <Icon name="rotate-cw" size={12} {...tip('Restarts the container')} />
-        </span>
-      ) : null}
+      <Meter label={label} max={max} parts={parts} marks={marks} end={limit === undefined ? 'open' : 'closed'} valueText={valueText} valueWidth={18} />
+      <span className={styles.slot}>
+        {resource.restart ? (
+          <span role="img" aria-label="Restarts the container" {...tip('Restarts the container')}>
+            <Icon name="rotate-cw" size={12} />
+          </span>
+        ) : null}
+      </span>
     </div>
   );
 }
@@ -49,12 +49,11 @@ export function ResourcesSection({ model, scales, qos }: { readonly model: reado
     return null;
   }
 
-  const width = widthOf(model.map((resource) => resource.valueText));
   return (
-    <SectionCard title="Resources" pad actions={<QosBadge {...qos} />}>
+    <SectionCard title="Resources" level={3} pad actions={<QosBadge {...qos} />}>
       <div className={styles.meters}>
         {model.map((resource) => (
-          <MeterOf key={resource.key} resource={resource} max={scales.get(resource.key) ?? Math.max(resource.request, resource.limit ?? 0)} width={width} />
+          <MeterOf key={resource.key} resource={resource} max={scales.get(resource.key) ?? Math.max(resource.request, resource.limit ?? 0)} />
         ))}
       </div>
     </SectionCard>

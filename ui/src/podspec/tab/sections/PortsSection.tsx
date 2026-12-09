@@ -34,7 +34,13 @@ export function PortList({ ports }: { readonly ports: readonly PortItem[] }) {
           <span className={styles.portNumber}>{port.number}</span>
           <Chip size="small">{port.protocol}</Chip>
           {port.name === undefined ? null : <span className={styles.portName}>{port.name}</span>}
-          {container === undefined ? null : <span className={styles.portContainer}>{container}</span>}
+          {container === undefined ? null : (
+            <span className={styles.portContainer}>
+              <Chip size="small" tone="muted" icon="box">
+                {container}
+              </Chip>
+            </span>
+          )}
           {port.probes.map((probe) => (
             <Chip key={probe} size="small" icon="activity">
               {PROBE_WORDS[probe]}
@@ -68,7 +74,7 @@ export function PortsSection({ model, forward }: { readonly model: readonly Port
   }
 
   return (
-    <SectionCard title="Ports" meta={String(model.length)} pad>
+    <SectionCard title="Ports" level={3} meta={String(model.length)} pad>
       <PortList ports={model.map((port) => ({ port, forward: port.forwardable ? forward?.(port.number) : undefined }))} />
     </SectionCard>
   );

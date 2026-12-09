@@ -1,9 +1,9 @@
-import { Chip, DataTable, Icon, MissingValue, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { Chip, DataTable, Icon, MissingValue, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useMemo, type ReactNode } from 'react';
 
 
 import { MASK } from '../../../kinds/detail/metadata';
-import { filterEnv, type AbsentReason, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvValue } from '../../env';
+import { filterEnv, sourceObjectOf, type AbsentReason, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
 import { bytesText } from '../../quantity';
 import type { Resolve } from '../../sections';
 import { lookOf } from '../../volumes';
@@ -80,8 +80,11 @@ function Absent({ reason, origin }: { readonly reason: AbsentReason; readonly or
   }
 }
 
-/** The first line of a value that has several, each reference to another variable a button named for it, and the references that are not defined before the value as the text they are. */
-function Segments({ value, onVariable }: { readonly value: Extract<EnvValue, { readonly kind: 'text' }>; readonly onVariable: (name: string) => void }) {
+/**
+ * The first line of a value that has several, each reference to another variable a button named for it, the references that are not defined before the value as the text they are, and the references that the platform sets as plain text: the kubelet reads
+ * them, and the page cannot. The rest of a value that has several lines is behind a button that a keyboard reaches, in a panel that holds a bounded text.
+ */
+function Segments({ name, value, onVariable }: { readonly name: string; readonly value: Extract<EnvValue, { readonly kind: 'text' }>; readonly onVariable: (name: string) => void }) {
   const nodes: ReactNode[] = [];
   let whole = '';
   let cut = false;
@@ -94,6 +97,8 @@ function Segments({ value, onVariable }: { readonly value: Extract<EnvValue, { r
             <button key={index} type="button" className={styles.token} aria-label={segment.name} data-token={segment.name} onClick={() => { onVariable(segment.name); }}>
               {`\u27e8${segment.name}\u27e9`}
             </button>
+          ) : segment.platform ? (
+            <span key={index}>{`$(${segment.name})`}</span>
           ) : (
             <span key={index} className={styles.literal} {...tip('Not defined before this value')}>
               {`$(${segment.name})`}
@@ -115,18 +120,18 @@ function Segments({ value, onVariable }: { readonly value: Extract<EnvValue, { r
     <>
       <span className={styles.envText}>{nodes}</span>
       {value.lines > 1 ? (
-        <Chip size="small" tip={whole.slice(0, TIP_LIMIT)}>
-          {`\u21b5 ${String(value.lines)}`}
-        </Chip>
+        <Popover label={name} description={`${String(value.lines)} lines`} face={`\u21b5 ${String(value.lines)}`} width="wide">
+          <pre className={styles.rest}>{whole.slice(0, TIP_LIMIT)}</pre>
+        </Popover>
       ) : null}
     </>
   );
 }
 
-function ValueView({ value, origin, onVariable }: { readonly value: EnvValue; readonly origin: EnvOrigin; readonly onVariable: (name: string) => void }) {
+function ValueView({ name, value, origin, onVariable }: { readonly name: string; readonly value: EnvValue; readonly origin: EnvOrigin; readonly onVariable: (name: string) => void }) {
   switch (value.kind) {
     case 'text':
-      return <div className={styles.envValue} data-ov-prose="data"><Segments value={value} onVariable={onVariable} /></div>;
+      return <div className={styles.envValue} data-ov-prose="data"><Segments name={name} value={value} onVariable={onVariable} /></div>;
     case 'masked':
       return (
         <div className={styles.envValue} data-ov-prose="data">
@@ -199,6 +204,11 @@ function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): Rea
               </span>
             )}
             <span key={flashing ? flash?.serial : 'still'} className={shadow === undefined ? (flashing ? styles.flash : undefined) : styles.shadow} {...(shadow === undefined ? {} : tip(`Overridden by ${shadow.overriddenBy}`))}>
+              {shadow === undefined ? null : (
+                <span className={styles.hidden} data-spoken="">
+                  {`Overridden by ${shadow.overriddenBy} `}
+                </span>
+              )}
               {row.name}
             </span>
           </div>
@@ -212,10 +222,10 @@ function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): Rea
       text: (line) => [{ text: textOf(valueOf(line)).split('\n', 1)[0] ?? '', font: 'mono' }],
       cell: (line) =>
         line.shadow === undefined ? (
-          <ValueView value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
+          <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
         ) : (
           <div className={styles.shadow}>
-            <ValueView value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
+            <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} />
           </div>
         ),
     },
@@ -232,10 +242,22 @@ function columnsOf({ resolve, namespace, onVariable, flash }: ColumnsInput): Rea
   ];
 }
 
+/** An object that stands behind no row and is wrong: it is not there, which keeps the container from starting, or the person may not read it, or the read failed, so what its variables are is not known. It is a chip of the state it is in. */
+function Problem({ source }: { readonly source: EnvSource }) {
+  const object = sourceObjectOf(source.id);
+  const error = source.tone === 'error';
+  return (
+    <Chip size="small" tone={source.tone} icon={error ? 'triangle-alert' : 'lock'} {...(object === undefined ? {} : { tip: `${object.object} ${object.name} ${error ? 'not found' : 'not read'}` })}>
+      {source.label}
+    </Chip>
+  );
+}
+
 /**
  * The variables a container runs with, one row for each name, sorted by name; a definition that a later one overrides is a row under the one that wins. The values of a Secret are never here: the row has the mask and the size. A search field
  * and, where the variables come from more than one source, a filter for each source narrow the rows; the filter is the caller's (`filter`), so that a reference to a variable in the command line can set it. `onVariable` is called with the name
- * of a variable that a reference in a value names; `flash` marks the row of the variable the caller asked for.
+ * of a variable that a reference in a value names; `flash` marks the row of the variable the caller asked for. A container whose variables are all from objects that are not there, that the person may not read or that are being read has the section too,
+ * with each such object as a chip of its state: the reason it does not start is on the page, and the section does not appear when the keys arrive.
  */
 export function EnvironmentSection({
   model,
@@ -258,29 +280,32 @@ export function EnvironmentSection({
   const columns = useMemo(() => columnsOf({ resolve, namespace, onVariable, flash }), [resolve, namespace, onVariable, flash]);
   const filtered = useMemo(() => filterEnv(model, filter), [model, filter]);
   const lines = useMemo(() => linesOf(filtered.rows), [filtered]);
-  if (model.count === 0) {
+  if (model.count === 0 && !model.sources.some((source) => source.tone !== undefined || source.count === undefined)) {
     return null;
   }
 
+  const problems = model.sources.filter((source) => source.tone !== undefined && (source.count ?? 0) === 0);
+  const listed = model.sources.filter((source) => !problems.includes(source));
   return (
-    <SectionCard title="Environment" meta={String(model.count)}>
+    <SectionCard title="Environment" level={3} {...(model.count === 0 ? {} : { meta: String(model.count) })}>
       <div className={styles.toolbar}>
-        {model.sources.length > 1 ? (
+        {listed.length > 1 ? (
           <QuickFilters
             label="Source"
             total={filtered.total}
-            filters={model.sources.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
+            filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
             selected={filter.source}
             onSelect={(source) => { onFilter({ ...filter, source }); }}
           />
-        ) : (
-          <span />
-        )}
+        ) : null}
+        {problems.map((source) => (
+          <Problem key={source.id} source={source} />
+        ))}
         <div className={styles.search}>
-          <SearchField label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ ...filter, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+          <SearchField label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
         </div>
       </div>
-      <DataTable label="Environment variables" rows={lines} getRowKey={(line) => line.key} columns={columns} pending={model.pending && lines.length === 0} maxHeight={420} />
+      <DataTable label="Environment variables" rows={lines} getRowKey={(line) => line.key} columns={columns} pending={model.pending} maxHeight={420} />
     </SectionCard>
   );
 }

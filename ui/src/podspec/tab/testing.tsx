@@ -1,4 +1,4 @@
-import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import { LinkProvider } from '@omniviewdev/kit';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { vi, type Mock } from 'vitest';
 
@@ -12,28 +12,12 @@ import { useReferencedObjects } from '../useReferencedObjects';
 
 import type { PaneAction, PodPaneActions } from './actions';
 import { ContainersTab, type ContainersTabProps } from './ContainersTab';
+import { action, handler, layOutTables, podOf as podDetailOf } from './sections/testing';
 
 // Test support only: nothing in the pages imports this file. The Containers tab as a person meets it: a Pod or a template of the lab, drawn through the kit's own parts, with the objects its environment reads answered by the test (the read is its own
 // seam, `../useReferencedObjects.test.tsx`).
 
-export const handler: LinkHandler = { hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params).toString()}`, onOpen: vi.fn() };
-
-/** jsdom lays nothing out and draws nothing: a table's scroll region is given the size a window would give it, so that the rows the table draws are the rows in view, and a canvas has no context to measure a text with (the kit measures with one, and goes without when it has none). */
-export function layOutTables(): void {
-  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => null });
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-    configurable: true,
-    get: function get(this: HTMLElement) {
-      return this.getAttribute('role') === 'region' ? 600 : 0;
-    },
-  });
-  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-    configurable: true,
-    get: function get(this: HTMLElement) {
-      return this.getAttribute('role') === 'region' ? 900 : 0;
-    },
-  });
-}
+export { action, handler, layOutTables };
 
 export const podSubject = (name: LabPod, addressKey: string | undefined = 'address:lab'): ContainersTabProps['subject'] => ({ mode: 'pod', pod: toPodDetail(labPod(name)), addressKey });
 
@@ -42,7 +26,7 @@ export const templateSubject = (kind: LabController = 'Deployment'): ContainersT
 /** A spec as a Pod of its own: what a test says of one thing, and nothing else. */
 export const podOf = (spec: Record<string, unknown>, status: Record<string, unknown> = {}, metadata: Record<string, unknown> = {}): ContainersTabProps['subject'] => ({
   mode: 'pod',
-  pod: toPodDetail({ metadata: { name: 'probe', namespace: 'cv1', ...metadata }, spec, status }),
+  pod: podDetailOf(spec, status, metadata),
   addressKey: undefined,
 });
 
@@ -74,7 +58,6 @@ export const pageOf = (subject: ContainersTabProps['subject']): ContainersTabPro
   return { plugin: 'kubernetes', connection: 'kind-a', kind: subject.mode === 'pod' ? 'Pod' : 'Deployment', namespace: 'cv1', name: `probe-${String(serial)}` };
 };
 
-export const action = (over: Partial<PaneAction> = {}): PaneAction => ({ onSelect: vi.fn(), ...over });
 
 /** The commands of a Pod's buttons as spies: what each answers when it is asked, and the calls it was asked in. */
 export type SpiedActions = { readonly [Key in keyof PodPaneActions]: Mock<PodPaneActions[Key]> };

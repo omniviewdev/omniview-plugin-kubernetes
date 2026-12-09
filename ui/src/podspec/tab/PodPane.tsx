@@ -25,9 +25,11 @@ export type PodPaneProps = {
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
   /** What the buttons press. A template runs nothing, so it has none whatever it is given. */
   readonly actions?: PodPaneActions | undefined;
+  /** Chooses an entry of the list: the container a chip of the Pod's security names. */
+  readonly onSelect: (entry: string) => void;
 };
 
-export function PodPane({ subject, resolve, actions }: PodPaneProps) {
+export function PodPane({ subject, resolve, actions, onSelect }: PodPaneProps) {
   const spec = specOf(subject);
   const pod = subject.mode === 'pod' ? subject.pod : undefined;
   const live = subject.mode === 'pod' ? actions : undefined;
@@ -42,7 +44,7 @@ export function PodPane({ subject, resolve, actions }: PodPaneProps) {
       <BudgetSection model={budgetOf(spec)} qos={qosOfSubject(subject)} />
       <PlacementSection model={placementOf(spec, pod)} resolve={resolve} />
       <NetworkSection facts={facts} ports={ports} forward={live === undefined ? undefined : (container, port) => live.forward(container, port)} />
-      {(containerCountOf(spec) ?? 0) === 0 ? null : <PodSecuritySection model={podSecurity(spec)} />}
+      {(containerCountOf(spec) ?? 0) === 0 ? null : <PodSecuritySection model={podSecurity(spec)} onSelect={onSelect} />}
       <DetailsSection facts={facts} resolve={resolve} />
       <TagsSection title="Labels" tags={tags.labels} />
       <TagsSection title="Annotations" tags={tags.annotations} />

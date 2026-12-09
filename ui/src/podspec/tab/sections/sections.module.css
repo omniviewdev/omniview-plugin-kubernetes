@@ -231,6 +231,7 @@
 .search {
   flex: 0 1 240px;
   min-width: 160px;
+  margin-inline-start: auto;
 }
 
 .envName {
@@ -361,4 +362,67 @@
 .markWarning {
   flex: none;
   color: var(--ov-warning-fg);
+}
+
+/* --- what a screen reader reads and the page does not draw ------------------------------------------------------------------------------------------------------------ */
+
+/* A text that is read and not drawn: the words of a glyph, a colour or a tip, which the page keeps to the eye and the pointer. The host's prose guard knows this name as a box that is visually hidden. */
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- the bars of a container: the place of the mark of a resize, in every row, so that every track is one length --------------------------------------------------------- */
+
+.slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  inline-size: 12px;
+  color: var(--ov-fg-muted);
+}
+
+/* --- the rest of a value of several lines, in the panel that holds it --------------------------------------------------------------------------------------------------- */
+
+.rest {
+  margin: 0;
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- lifecycle: each timeline is a group, with a gap above it and its word in the empty cell of its axis ----------------------------------------------------------------- */
+
+.phases {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-16);
+  min-width: 0;
+}
+
+.phase {
+  position: relative;
+  min-width: 0;
+}
+
+.phaseName {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  min-block-size: var(--ov-row-height);
+  color: var(--ov-fg);
+  font-size: var(--ov-fs-13);
+  font-weight: 600;
+  line-height: var(--ov-lh-16);
 }

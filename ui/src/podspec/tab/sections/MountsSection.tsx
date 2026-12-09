@@ -36,7 +36,7 @@ function Access({ access }: { readonly access: MountAccess }) {
 /** A mark of a mount: a warning for what the platform does not do as a person may expect, a lock for what is read-only below. */
 function Mark({ mark }: { readonly mark: MountMark }) {
   return (
-    <span className={mark.tone === 'warning' ? styles.markWarning : styles.restart} {...tip(mark.label)}>
+    <span className={mark.tone === 'warning' ? styles.markWarning : styles.restart} role="img" aria-label={mark.label} {...tip(mark.label)}>
       <Icon name={mark.tone === 'warning' ? 'triangle-alert' : 'lock'} size={12} />
     </span>
   );
@@ -73,7 +73,7 @@ export function MountsSection({ model, resolve }: { readonly model: MountsModel;
   }
 
   return (
-    <SectionCard title="Mounts" meta={String(model.rows.length)}>
+    <SectionCard title="Mounts" level={3} meta={String(model.rows.length)}>
       <DataTable label="Mounts" rows={model.rows} getRowKey={(row) => row.key} columns={columns} maxHeight={360} />
     </SectionCard>
   );

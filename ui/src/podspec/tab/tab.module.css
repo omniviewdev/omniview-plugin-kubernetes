@@ -175,3 +175,16 @@
   text-decoration: underline dashed;
   text-underline-offset: 3px;
 }
+
+/* A text that is read and not drawn: the polite words of a copy that was made. The host's prose guard knows this name as a box that is visually hidden. */
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

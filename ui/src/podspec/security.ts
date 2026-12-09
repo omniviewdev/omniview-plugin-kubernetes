@@ -1,4 +1,5 @@
 import { entryIdOf, type ContainerKind } from './containers';
+import { perSpec } from './memo';
 import { CLAIM_TEMPLATE, type ContainerSpec, type PodSpecDetail, type Probe, type ProbeAction, type SecurityContext } from './object';
 
 // The Pod Security Standards (https://kubernetes.io/docs/concepts/security/pod-security-standards/) applied to a Pod's spec, as the API server's own admission applies them: a check is named as the server's warning names it, so a Pod is
@@ -223,8 +224,7 @@ function podChecks(spec: PodSpecDetail, windows: boolean): readonly Check[] {
 
 const sorted = (names: Iterable<string>): readonly string[] => [...new Set(names)].sort();
 
-/** The standards applied to a spec: the checks of each container and of the Pod, the level of each, and the names the API server would give the Pod's failures at each profile. */
-export function podSecurity(spec: PodSpecDetail): PodSecurity {
+function securityOf(spec: PodSpecDetail): PodSecurity {
   const windows = spec.osName === 'windows';
   const listed: ReadonlyArray<readonly [ContainerKind, readonly ContainerSpec[]]> = [['init', spec.initContainers ?? []], ['regular', spec.containers ?? []], ['ephemeral', spec.ephemeralContainers ?? []]];
   const containers = new Map<string, ContainerSecurity>();
@@ -258,3 +258,6 @@ export function podSecurity(spec: PodSpecDetail): PodSecurity {
     containers,
   };
 }
+
+/** The standards applied to a spec: the checks of each container and of the Pod, the level of each, and the names the API server would give the Pod's failures at each profile. Worked out once for a spec. */
+export const podSecurity = perSpec(securityOf);

@@ -1,5 +1,5 @@
 import { NavList, TabPanel, type LinkTarget } from '@omniviewdev/kit';
-import { useId } from 'react';
+import { useEffect, useId } from 'react';
 
 import type { ObjectRef } from '../../kinds/detail/overview';
 import { envReferences } from '../env';
@@ -32,6 +32,12 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
   const switcher = switcherOf(subject);
   const [chosen, choose] = useSelection(selectionKey(page));
   const selected = resolveSelection(switcher, chosen);
+  // The entry the tab opens on is the person's place from then on: a change of the states of the containers (one that crash-loops is running between two crashes) does not give the pane to another one, and a container that is gone gives way once.
+  useEffect(() => {
+    if (chosen !== selected) {
+      choose(selected);
+    }
+  }, [chosen, selected, choose]);
   const entry = switcher.entries.find((candidate) => candidate.id === selected);
   const objects = useReferencedObjects({ pluginID: page.plugin, connectionID: page.connection, namespace: namespaceOf(subject), names: envReferences(specOf(subject)) });
   return (
@@ -42,7 +48,7 @@ export function ContainersTab({ subject, resolve, page, actions }: ContainersTab
       <div className={styles.panel}>
         <TabPanel id={id} selected={selected}>
           {entry === undefined ? null : entry.kind === 'pod' ? (
-            <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} />
+            <PodPane key={entry.id} subject={subject} resolve={resolve} actions={actions} onSelect={choose} />
           ) : (
             <ContainerPane key={entry.id} subject={subject} kind={entry.kind} name={entry.name} objects={objects} resolve={resolve} actions={actions} />
           )}
