@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { getOpenCounts, openKey, publishOpenCount, resetOpenCounts, subscribeOpenCounts } from './openCounts';
-import { ALL_NAMESPACES, type NamespaceScope } from './scope';
+import { getOpenCounts, openKey, openKeyParts, publishOpenCount, resetOpenCounts, subscribeOpenCounts } from './openCounts';
+import { ALL_NAMESPACES, scopeKey, type NamespaceScope } from './scope';
 
 // The counts of the lists that are open: a list that is mounted knows how many objects its kind has in the namespaces it reads, live and from the very source it lists, and says so here, so that the sidebar draws that number and does not
 // ask for it a second time. Module-level, because the list and the sidebar are two components of the host that share nothing else (they are not one tree).
@@ -235,5 +235,94 @@ describe('resetOpenCounts: for the tests, which share one module', () => {
     resetOpenCounts();
 
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe('a claim that is pending: the list is open and has no number yet', () => {
+  it('claims the key with nothing to say, which is not the nothing of a list that cannot count', () => {
+    publishOpenCount(pods, undefined);
+
+    expect(getOpenCounts().has(pods)).toBe(true);
+    expect(getOpenCounts().get(pods)).toBeUndefined();
+    publishOpenCount(deployments, null);
+    expect(getOpenCounts().get(deployments)).toBeNull();
+  });
+
+  it('says a number when the list has one', () => {
+    const { update } = publishOpenCount(pods, undefined);
+
+    update(40);
+
+    expect(getOpenCounts().get(pods)).toBe(40);
+  });
+
+  it('does not take a number back: a list that has one and is revalidating still says it', () => {
+    const { update } = publishOpenCount(pods, 40);
+    const before = getOpenCounts();
+
+    update(undefined);
+
+    expect(getOpenCounts().get(pods)).toBe(40);
+    expect(getOpenCounts()).toBe(before);
+  });
+
+  it('takes a refusal back, and says what the list says after it', () => {
+    const { update } = publishOpenCount(pods, null);
+
+    update(undefined);
+    expect(getOpenCounts().get(pods)).toBeUndefined();
+
+    update(3);
+    expect(getOpenCounts().get(pods)).toBe(3);
+  });
+
+  it('lets a later list that is pending leave the number of the earlier one of the key standing', () => {
+    publishOpenCount(pods, 12);
+    const later = publishOpenCount(pods, undefined);
+    expect(getOpenCounts().get(pods)).toBe(12);
+
+    later.update(13);
+    expect(getOpenCounts().get(pods)).toBe(13);
+  });
+});
+
+describe('subscribeOpenCounts: what a subscriber is told besides that something changed', () => {
+  it('is told the key of a list that claims a key nobody claimed, and not of one that joins it', () => {
+    const events: unknown[] = [];
+    subscribeOpenCounts((event) => events.push(event));
+
+    publishOpenCount(pods, 12);
+    publishOpenCount(pods, 13);
+
+    expect(events).toEqual([{ claimed: pods }, undefined]);
+  });
+
+  it('is told the number a list had said when the last list of the key goes', () => {
+    const events: unknown[] = [];
+    const first = publishOpenCount(pods, 12);
+    const second = publishOpenCount(pods, undefined);
+    subscribeOpenCounts((event) => events.push(event));
+
+    first.withdraw();
+    second.withdraw();
+
+    expect(events).toEqual([undefined, { withdrawn: { key: pods, count: undefined } }]);
+  });
+
+  it('is told the number that was said last', () => {
+    const events: unknown[] = [];
+    const { update, withdraw } = publishOpenCount(pods, undefined);
+    update({ value: 90, approximate: true });
+    subscribeOpenCounts((event) => events.push(event));
+
+    withdraw();
+
+    expect(events).toEqual([{ withdrawn: { key: pods, count: { value: 90, approximate: true } } }]);
+  });
+});
+
+describe('openKeyParts: what openKey joined', () => {
+  it('gives the parts back, however odd the names', () => {
+    expect(openKeyParts(openKey('a:b', 'c d', 'e,f', oneOf('g', 'h')))).toEqual({ plugin: 'a:b', connection: 'c d', type: 'e,f', scope: scopeKey(oneOf('g', 'h')) });
   });
 });

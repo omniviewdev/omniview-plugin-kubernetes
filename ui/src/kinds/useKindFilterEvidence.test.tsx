@@ -333,3 +333,47 @@ it('withholds a received page on digest failure and reads it after retrying its 
     failed.mockRestore();
   }
 });
+
+it('reads a remount whose identities were digested before in its first render, with no new digest', async () => {
+  vi.resetModules();
+  const { useKindFilterEvidence: useEvidence } = await import('./useKindFilterEvidence');
+  const props: Input = { ...input, route: 'kubernetes/digest-cache', binding: 'digest-cache/pods' };
+  const first = renderHook(useEvidence, { initialProps: props });
+  expect(first.result.current.filtering.received).toBe('none');
+  await waitFor(() => expect(first.result.current.filtering.received).toBe('page'));
+  const settled = first.result.current.filtering;
+  first.unmount();
+
+  const digest = vi.spyOn(crypto.subtle, 'digest');
+  try {
+    const seen: string[] = [];
+    const remount = renderHook((current: Input) => {
+      const evidence = useEvidence(current);
+      seen.push(evidence.filtering.received);
+      return evidence;
+    }, { initialProps: props });
+    expect(seen[0]).toBe('page');
+    expect(remount.result.current.filtering).toEqual(settled);
+    await act(async () => { await Promise.resolve(); });
+    expect(digest).not.toHaveBeenCalled();
+  } finally {
+    digest.mockRestore();
+  }
+});
+
+it('does not cache a digest that failed: the next mount computes it again', async () => {
+  vi.resetModules();
+  const { useKindFilterEvidence: useEvidence } = await import('./useKindFilterEvidence');
+  const props: Input = { ...input, route: 'kubernetes/digest-failure-cache', binding: 'digest-failure-cache/pods' };
+  const failed = vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('Digest unavailable'));
+  try {
+    const broken = renderHook(useEvidence, { initialProps: props });
+    await waitFor(() => expect(broken.result.current.identityFailure).toBe('retry'));
+    broken.unmount();
+  } finally {
+    failed.mockRestore();
+  }
+  const again = renderHook(useEvidence, { initialProps: props });
+  expect(again.result.current.filtering.received).toBe('none');
+  await waitFor(() => expect(again.result.current.filtering.received).toBe('page'));
+});

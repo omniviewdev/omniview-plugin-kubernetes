@@ -17,6 +17,7 @@ import { connectionOf, hostOf, viewOf } from '../landing/testing';
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
 import { MAX_NAMESPACE_READS } from './scope';
 import { fake, hooks, isCount, type FakeRead } from './testing';
+import { forgetSidebarCounts } from './useSidebarCounts';
 import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
@@ -70,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetSidebarCounts();
   resetOpenCounts();
   vi.useRealTimers();
 });
@@ -268,6 +270,7 @@ describe('useSidebarNodes: the namespaces the host says are chosen', () => {
     mount(within(undefined));
     fake.drain();
     cleanup();
+    forgetSidebarCounts();
     fake.reset(KINDS);
     mount(within([{ dimension: 'namespace', match: 'any' }]));
     fake.drain();
@@ -363,12 +366,10 @@ describe('the sidebar and the list of a kind, together', () => {
     fake.drain();
     expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
 
-    // The list goes (its tab is closed): the count falls back to a read of its own.
-    fake.script(PODS?.type ?? '', { count: { kind: 'exact', value: '4' } });
+    // The list goes (its tab is closed): the number it said stays as the sidebar's own answer, drawn at once and not read again until it is due.
     list.unmount();
-    expect(fake.pending(isCount).map((read) => read.type)).toEqual([PODS?.type]);
-    fake.drain();
-    expect(countOf(result.current, 'pods')).toBe(4);
+    expect(countOf(result.current, 'pods')).toBe(3);
+    expect(fake.pending(isCount)).toEqual([]);
   });
 
   it('cancels a read of the kind that was in flight when its list opened', () => {

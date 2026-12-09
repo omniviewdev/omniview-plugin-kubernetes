@@ -1,12 +1,12 @@
 import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type QueryScope, type ResourceType } from '@omniviewdev/runtime/ui/v1';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { ShellCount } from '../contract/shell';
 import { KINDS, kindsOnScreen } from '../kinds';
 import { kindFailure } from '../kinds/state';
 
 import { sidebarCount, sumCounts, type SidebarCounts } from './count';
-import { getOpenCounts, openKey, subscribeOpenCounts, type OpenCounts } from './openCounts';
+import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts, type OpenCounts } from './openCounts';
 import { ALL_NAMESPACES, isNamespaced, MAX_NAMESPACE_READS, namespacesOf, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 import { createCountStore, type CountStore } from './store';
 
@@ -18,7 +18,7 @@ import { createCountStore, type CountStore } from './store';
 // What costs a read is held to what is on screen:
 //   - only the kinds of the top level (Nodes, Namespaces), which are always on screen, and of the groups the host says are open (`open`);
 //   - only while the connection is connected (a read never connects, plan D4), and only for the kinds the catalog serves;
-//   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list owns the count, even when it is unknown. Any pre-handoff count is discarded;
+//   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list owns the count, even when it is unknown. What is in flight for it is cancelled, and the number the sidebar has is kept and drawn until the list has one;
 //   - a count is read again after REFRESH_MS, and not before, however often the sidebar renders; a group that is collapsed stops its reads (what is in flight is cancelled) and one that is opened again reads
 //     only what is not already known;
 //   - a kind the user may not list (the read was refused: a 403) is NOT read again on a timer, however long the sidebar stays: only when something asks again, which is its group being opened again, the connection
@@ -60,6 +60,9 @@ const NO_COUNTS: SidebarCounts = new Map();
 /** The route of a slot that reads nothing. */
 const IDLE: AccessRoute = { connection: '' };
 
+/** No jobs: the same array, so that a wish of nothing is not a new wish. */
+const NO_JOBS: readonly CountJob[] = [];
+
 /** The independent reads that make up a scope's count, shared by scheduling and list handoff. */
 function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
   const namespaces = namespacesOf(scope);
@@ -90,7 +93,11 @@ function entriesOf(plugin: string, route: AccessRoute, catalog: readonly Resourc
   });
 }
 
-/** A list owns its exact scope, including unknown; only a closed list leaves the count to independent reads. */
+/**
+ * What an entry draws: the open list's count when it has one (`null` too: a source that cannot count), and otherwise the sidebar's own answer. A list that is open and pending says nothing, so the answer the sidebar had stays on screen.
+ * The answer is the sum of its parts when every one is read. While one is not (a choice of several namespaces whose parts were never read), it is the number a list of that very choice said when it went, if there is one: it is
+ * kept under the list's own key (`seed`), and the parts are read in the meantime.
+ */
 function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: ReadonlyMap<string, ShellCount | null>): SidebarCounts {
   if (entries.length === 0) {
     return NO_COUNTS;
@@ -98,7 +105,12 @@ function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: Re
 
   return new Map(entries.map((entry) => {
     const listed = lists.get(entry.live);
-    return [entry.page, listed === undefined ? sumCounts(entry.jobs.map((job) => answers.get(job.key))) : listed];
+    if (listed !== undefined) {
+      return [entry.page, listed];
+    }
+
+    const parts = entry.jobs.map((job) => answers.get(job.key));
+    return [entry.page, parts.includes(undefined) ? (answers.get(entry.live) ?? null) : sumCounts(parts)];
   }));
 }
 
@@ -133,9 +145,57 @@ function useCountSlot(store: CountStore<CountJob>, slot: number, pluginID: strin
   }, [store, slot, job, error, page]);
 }
 
+/** What a sidebar of a plugin keeps beside what it draws: the scheduler and its answers, which outlive the sidebar's own mounts (a rail switch unmounts it and mounts it again), so a sidebar that comes back draws what it had. */
+const stores = new Map<string, { readonly store: CountStore<CountJob>; readonly stop: () => void }>();
+
+/**
+ * The store of a plugin's counts. A list that opens takes its kind's count over from the sidebar's own read (`cancel`: what is in flight is cancelled, the answer it has is kept, so the number goes on being drawn
+ * while the list has none to say), and a list that goes leaves the number it had said as the sidebar's answer (`seed`), so the kind is neither blank nor read again until it is due. Both are done here and not in the
+ * hook, so that they happen while no sidebar is mounted too.
+ */
+function storeOf(plugin: string): CountStore<CountJob> {
+  const held = stores.get(plugin);
+  if (held !== undefined) {
+    return held.store;
+  }
+
+  const store = createCountStore<CountJob>(() => Date.now());
+  const stop = subscribeOpenCounts((event) => {
+    if (event === undefined) {
+      return;
+    }
+
+    if ('claimed' in event) {
+      const { plugin: owner, connection, type, scope } = openKeyParts(event.claimed);
+      if (owner === plugin) {
+        store.cancel(new Set(countScopes(scopeOfKey(scope)).map((part) => openKey(owner, connection, type, part))));
+      }
+      return;
+    }
+
+    const { key, count } = event.withdrawn;
+    // A choice above the cap is never read, so a number that is no longer the list's would never be read again.
+    if (count !== undefined && count !== null && openKeyParts(key).plugin === plugin && countScopes(scopeOfKey(openKeyParts(key).scope)).length > 0) {
+      store.seed(key, count);
+    }
+  });
+  stores.set(plugin, { store, stop });
+  return store;
+}
+
+/** Forgets every plugin's counts, and stops listening to the lists. For tests, which share this module. */
+export function forgetSidebarCounts(): void {
+  for (const { store, stop } of stores.values()) {
+    stop();
+    store.reset();
+  }
+  stores.clear();
+}
+
 /**
  * The counts of the sidebar's entries, by the id of the page each entry opens: a number, an approximate number, or `null` (nothing to draw: not read yet, unknown, refused). The same map until a count
- * changes.
+ * changes. A number that is drawn is not blanked by anything that is not a change of that number: a list that opens and has none yet, a list that goes, a catalog that is read again, and a sidebar that is mounted
+ * again (`MAX_ANSWER_AGE_MS`). It is forgotten when the connection is no longer there (`reset`, of that connection), and not when it is being checked.
  */
 export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCountsInput): SidebarCounts {
   const reading = connection !== undefined;
@@ -143,35 +203,47 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
   const readiness = useConnectionReadiness({ pluginID: plugin, connectionID: route.connection, enabled: reading });
   const { resourceTypes } = useResourceTypes({ pluginID: plugin, route, enabled: reading });
   const connected = reading && readiness.phase === 'connected';
-  // Nothing is read, and nothing said, before the connection is ready: an old catalog never speaks for a connection the runtime has since replaced.
+  // Nothing is read before the connection is ready: an old catalog never speaks for a connection the runtime has since replaced.
   const catalog = connected ? resourceTypes.data : undefined;
-  const [store] = useState(() => createCountStore<CountJob>(Date.now));
-  const subscribeLists = useCallback((notify: () => void) => subscribeOpenCounts((claimed) => {
-    if (claimed !== undefined) {
-      const [owner, connection, type, scope] = JSON.parse(claimed) as [string, string, string, string];
-      store.discard(new Set(countScopes(scopeOfKey(scope)).map((part) => openKey(owner, connection, type, part))));
-    }
-    notify();
-  }), [store]);
-  const lists = useSyncExternalStore(subscribeLists, getOpenCounts);
+  // The entries are drawn from the last catalog of this connection while the catalog of a new generation is on its way, or while the connection is being checked: the kinds are the same, and the numbers must not go.
+  const [held, hold] = useState<{ readonly plugin: string; readonly connection: string; readonly catalog: readonly ResourceType[] } | undefined>(undefined);
+  if (catalog !== undefined && (held?.catalog !== catalog || held.plugin !== plugin || held.connection !== route.connection)) {
+    hold({ plugin, connection: route.connection, catalog });
+  }
+
+  const retained = held?.plugin === plugin && held.connection === route.connection ? held.catalog : undefined;
+  const drawn = reading && (connected || readiness.phase === 'checking') ? (catalog ?? retained) : undefined;
+  const store = useMemo(() => storeOf(plugin), [plugin]);
+  const lists = useSyncExternalStore(subscribeOpenCounts, getOpenCounts);
 
   // The scope is held by its key: a new object that says the same choice reads nothing again.
   const choice = scopeKey(scope);
-  const entries = useMemo(() => (catalog === undefined ? NO_ENTRIES : entriesOf(plugin, route, catalog, scopeOfKey(choice))), [plugin, route, catalog, choice]);
+  const entries = useMemo(() => (drawn === undefined ? NO_ENTRIES : entriesOf(plugin, route, drawn, scopeOfKey(choice))), [plugin, route, drawn, choice]);
   const wanted = useMemo(() => {
+    if (catalog === undefined) {
+      return NO_JOBS;
+    }
+
     const onScreen = kindsOnScreen(open).map((kind) => kind.page);
     return entries.filter((entry) => onScreen.includes(entry.page) && !lists.has(entry.live)).flatMap((entry) => entry.jobs);
-  }, [entries, open, lists]);
+  }, [catalog, entries, open, lists]);
 
   useEffect(() => {
     if (connected) {
       store.want(wanted);
-    } else {
-      store.reset();
+      return;
     }
-  }, [store, connected, wanted]);
+
+    store.want([]);
+    if (reading && readiness.phase !== 'checking') {
+      store.reset((key) => {
+        const owner = openKeyParts(key);
+        return owner.plugin === plugin && owner.connection === route.connection;
+      });
+    }
+  }, [store, connected, reading, readiness.phase, plugin, route, wanted]);
   useEffect(() => () => {
-    store.reset();
+    store.want([]);
   }, [store]);
 
   useCountSlot(store, 0, plugin);

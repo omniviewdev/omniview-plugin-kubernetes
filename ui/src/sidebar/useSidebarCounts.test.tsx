@@ -8,9 +8,9 @@ import { ACCESS, CLUSTER, CONFIG, KINDS, NETWORK, SIDEBAR_GROUPS, STORAGE, WORKL
 import type { SidebarCounts } from './count';
 import { openKey, publishOpenCount, resetOpenCounts, type OpenCountClaim } from './openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from './scope';
-import { REFRESH_MS } from './store';
+import { MAX_ANSWER_AGE_MS, REFRESH_MS } from './store';
 import { fake, hooks, isCount, type FakeRead, type Outcome } from './testing';
-import { useSidebarCounts, type SidebarCountsInput } from './useSidebarCounts';
+import { forgetSidebarCounts, useSidebarCounts, type SidebarCountsInput } from './useSidebarCounts';
 
 // The sidebar's counts are read through the runtime's own hooks, a pool of four slots at a time, for what is on screen. The runtime is a fake that keeps count of the reads it is asked for (`./testing.ts`): a read
 // starts when a request key appears, is in flight until the test answers it, and is dropped, cancelled if it is in flight, when its last observer goes, as the real `useResources` does with `gcTime: 0`.
@@ -49,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetSidebarCounts();
   resetOpenCounts();
   vi.useRealTimers();
 });
@@ -1012,8 +1013,8 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(fake.pending()).toEqual([]);
   });
 
-  it('is not read while the list is open, though it has no number to say yet', () => {
-    publishOpenCount(pods, null);
+  it('is not read while the list is open, whether it has a number to say yet or not', () => {
+    publishOpenCount(pods, undefined);
     const { result } = mount({ open: ['workloads'] });
 
     fake.drain();
@@ -1022,40 +1023,18 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBeNull();
   });
 
-  it('reads again after a list with a known count closes, without reviving the pre-list count', () => {
+  it('keeps the number the sidebar has while the list that opens has none yet, and draws the list\'s when it has one', () => {
     fake.script(PODS?.type ?? '', exact(5));
-    const { result } = mount({ open: ['workloads'] });
-    fake.drain();
-    expect(shown(result.current, 'pods')).toBe(5);
-
-    let withdraw: () => void;
-    act(() => {
-      withdraw = publishOpenCount(pods, 12).withdraw;
-    });
-    expect(shown(result.current, 'pods')).toBe(12);
-
-    fake.script(PODS?.type ?? '', { count: { kind: 'exact', value: '14' } });
-    act(() => {
-      withdraw();
-    });
-    expect(shown(result.current, 'pods')).toBeNull();
-    expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
-    fake.drain();
-
-    expect(shown(result.current, 'pods')).toBe(14);
-  });
-
-  it('shows no count while the open list has none, and then draws the list\'s', () => {
-    fake.script(PODS?.type ?? '', { count: { kind: 'exact', value: '5' } });
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
     expect(shown(result.current, 'pods')).toBe(5);
 
     let publication: OpenCountClaim;
     act(() => {
-      publication = publishOpenCount(pods, null);
+      publication = publishOpenCount(pods, undefined);
     });
-    expect(shown(result.current, 'pods')).toBeNull();
+    expect(shown(result.current, 'pods')).toBe(5);
+    expect(fake.pending(isCount)).toEqual([]);
 
     act(() => {
       publication.update({ value: 99, approximate: true });
@@ -1063,7 +1042,95 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toEqual({ value: 99, approximate: true });
   });
 
-  it('withholds an old count through closing the list, without disturbing another scope', () => {
+  it('draws nothing for a list whose source cannot count: that is not a list that has no number yet', () => {
+    fake.script(PODS?.type ?? '', exact(5));
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(5);
+
+    act(() => {
+      publishOpenCount(pods, null);
+    });
+
+    expect(shown(result.current, 'pods')).toBeNull();
+    expect(fake.pending(isCount)).toEqual([]);
+  });
+
+  it('cancels the read of the kind that is in flight when its list opens, and keeps the number that read was refreshing', () => {
+    fake.script(PODS?.type ?? '', exact(5));
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    act(() => {
+      vi.advanceTimersByTime(REFRESH_MS);
+    });
+    expect(types(fake.pending(isCount))).toContain(PODS?.type);
+    const cancelled = fake.cancelled().length;
+
+    act(() => {
+      publishOpenCount(pods, undefined);
+    });
+
+    expect(fake.cancelled().length).toBe(cancelled + 1);
+    expect(types(fake.pending(isCount))).not.toContain(PODS?.type);
+    expect(shown(result.current, 'pods')).toBe(5);
+  });
+
+  it('draws the list\'s number when the list closes, and reads nothing for the kind before it is due: the number is neither blank nor read again', () => {
+    fake.script(PODS?.type ?? '', exact(5));
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+
+    let withdraw: () => void;
+    act(() => {
+      withdraw = publishOpenCount(pods, 12).withdraw;
+    });
+    expect(shown(result.current, 'pods')).toBe(12);
+
+    act(() => {
+      withdraw();
+    });
+    expect(shown(result.current, 'pods')).toBe(12);
+    expect(fake.pending(isCount)).toEqual([]);
+
+    // The other kinds fall due at their own time, the kind of the list a minute after the list went.
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(types(fake.pending(isCount))).not.toContain(PODS?.type);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(12);
+
+    fake.script(PODS?.type ?? '', exact(14));
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
+    expect(shown(result.current, 'pods')).toBe(12);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(14);
+  });
+
+  it('leaves the number the sidebar had when the list closes with none to say', () => {
+    fake.script(PODS?.type ?? '', exact(5));
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    let withdraw: () => void;
+    act(() => {
+      withdraw = publishOpenCount(pods, undefined).withdraw;
+    });
+
+    act(() => {
+      withdraw();
+    });
+
+    expect(shown(result.current, 'pods')).toBe(5);
+    expect(fake.pending(isCount)).toEqual([]);
+  });
+
+  it('keeps the numbers of each scope through a list that opens and closes, without disturbing another scope', () => {
     const dev = input({ open: ['workloads'], scope: oneOf('dev') });
     const prod = input({ open: ['workloads'], scope: oneOf('prod') });
     const scopedPods = openKey('kubernetes', 'kind-a', PODS?.type ?? '', dev.scope);
@@ -1074,9 +1141,9 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
 
     let withdraw: () => void;
     act(() => {
-      withdraw = publishOpenCount(scopedPods, null).withdraw;
+      withdraw = publishOpenCount(scopedPods, undefined).withdraw;
     });
-    expect(shown(result.current, 'pods')).toBeNull();
+    expect(shown(result.current, 'pods')).toBe(5);
     expect(fake.pending(isCount)).toEqual([]);
 
     fake.script(PODS?.type ?? '', exact(7));
@@ -1086,12 +1153,146 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     act(() => withdraw());
     expect(shown(result.current, 'pods')).toBe(7);
 
-    fake.script(PODS?.type ?? '', exact(14));
+    // Back to the first scope: what was read for it is kept, and not read again within the interval.
     rerender(dev);
-    expect(shown(result.current, 'pods')).toBeNull();
-    expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
+    expect(shown(result.current, 'pods')).toBe(5);
+    expect(fake.pending(isCount)).toEqual([]);
+  });
+
+  it('draws the number of a list of several namespaces when it closes, while the parts are read', () => {
+    const { withdraw } = publishOpenCount(openKey('kubernetes', 'kind-a', PODS?.type ?? '', oneOf('a', 'b')), 12);
+    const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
     fake.drain();
-    expect(shown(result.current, 'pods')).toBe(14);
+
+    act(() => {
+      withdraw();
+    });
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type, PODS?.type]);
+    expect(shown(result.current, 'pods')).toBe(12);
+
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(2);
+  });
+
+  it('keeps no number of a list above the cap when it closes: nothing reads that choice, and the number would never be read again', () => {
+    const above = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => `ns-${String(index)}`);
+    const { withdraw } = publishOpenCount(openKey('kubernetes', 'kind-a', PODS?.type ?? '', oneOf(...above)), 5);
+    const { result } = mount({ open: ['workloads'], scope: oneOf(...above) });
+    expect(shown(result.current, 'pods')).toBe(5);
+
+    act(() => {
+      withdraw();
+    });
+
+    expect(shown(result.current, 'pods')).toBeNull();
+  });
+
+  describe('a number that is drawn is not blanked by what is not a change of it', () => {
+    it('keeps every count while the catalog of a new generation is on its way, and reads nothing when it arrives', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const { result } = mount({ open: ['workloads'] });
+      fake.drain();
+      const reads = fake.counts().length;
+      expect(shown(result.current, 'pods')).toBe(9);
+
+      act(() => {
+        fake.set({ types: undefined });
+      });
+      expect(shown(result.current, 'pods')).toBe(9);
+      expect(shown(result.current, 'nodes')).toBe(1);
+      expect(fake.pending()).toEqual([]);
+
+      act(() => {
+        fake.serve(KINDS);
+      });
+      expect(shown(result.current, 'pods')).toBe(9);
+      expect(fake.pending(isCount)).toEqual([]);
+      expect(fake.counts()).toHaveLength(reads);
+    });
+
+    it('keeps every count while the connection is being checked, and reads nothing when it is connected again', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const { result } = mount({ open: ['workloads'] });
+      fake.drain();
+      const reads = fake.counts().length;
+
+      act(() => {
+        fake.set({ phase: 'checking' });
+      });
+      expect(shown(result.current, 'pods')).toBe(9);
+      expect(fake.pending()).toEqual([]);
+
+      act(() => {
+        fake.set({ phase: 'connected' });
+      });
+      expect(shown(result.current, 'pods')).toBe(9);
+      expect(fake.counts()).toHaveLength(reads);
+    });
+
+    it('forgets the counts of a connection that is lost, and of that connection only', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const { result, rerender } = mount({ open: ['workloads'], connection: 'kind-a' });
+      fake.drain();
+      rerender(input({ open: ['workloads'], connection: 'kind-b' }));
+      fake.drain();
+      expect(shown(result.current, 'pods')).toBe(9);
+      const reads = fake.counts().filter((read) => read.connection === 'kind-a').length;
+
+      act(() => {
+        fake.set({ phase: 'disconnected' });
+      });
+      expect(shown(result.current, 'pods')).toBeNull();
+      act(() => {
+        fake.set({ phase: 'connected' });
+      });
+      fake.drain();
+      expect(shown(result.current, 'pods')).toBe(9);
+
+      rerender(input({ open: ['workloads'], connection: 'kind-a' }));
+      expect(shown(result.current, 'pods')).toBe(9);
+      expect(fake.pending(isCount)).toEqual([]);
+      expect(fake.counts().filter((read) => read.connection === 'kind-a')).toHaveLength(reads);
+    });
+
+    it('draws what it had when the sidebar is mounted again, and reads nothing that is not due', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const first = mount({ open: ['workloads'] });
+      fake.drain();
+      const reads = fake.counts().length;
+      first.unmount();
+
+      const { result } = mount({ open: ['workloads'] });
+
+      expect(shown(result.current, 'pods')).toBe(9);
+      expect(fake.pending(isCount)).toEqual([]);
+      expect(fake.counts()).toHaveLength(reads);
+    });
+
+    it('keeps the number a list said while no sidebar was mounted, and draws it when one is mounted again', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const first = mount({ open: ['workloads'] });
+      fake.drain();
+      first.unmount();
+      publishOpenCount(pods, 12).withdraw();
+
+      const { result } = mount({ open: ['workloads'] });
+
+      expect(shown(result.current, 'pods')).toBe(12);
+      expect(fake.pending(isCount)).toEqual([]);
+    });
+
+    it('does not draw an answer that is older than MAX_ANSWER_AGE_MS when the sidebar is mounted again, and reads it', () => {
+      fake.script(PODS?.type ?? '', exact(9));
+      const first = mount({ open: ['workloads'] });
+      fake.drain();
+      first.unmount();
+      vi.advanceTimersByTime(MAX_ANSWER_AGE_MS);
+
+      const { result } = mount({ open: ['workloads'] });
+
+      expect(shown(result.current, 'pods')).toBeNull();
+      expect(types(fake.pending(isCount))).toContain(NODES?.type);
+    });
   });
 
   it('does not read a kind whose list is open even when its group is collapsed, and stops reading it when its list opens', () => {

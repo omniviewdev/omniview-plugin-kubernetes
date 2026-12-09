@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KindDetail } from '../definition';
 import { hostRecord } from '../testing';
 
-import { useKindObject, type KindObjectView } from './useKindObject';
+import { useKindObject, useKindObjectSource, type KindObjectView } from './useKindObject';
 
 // `useKindObject` is the read of the page of one object, for every kind (the Pod page's `usePod`, which it generalises): the plugin's catalog declares `name` as a query dimension of every native kind, so the
 // resolved target narrows the read to that one object, and the source view holds that record and no other. What is under test is the arguments of the read chain for a kind that lives in a namespace
@@ -67,6 +67,8 @@ type Answer = {
   readonly publication?: { readonly viewGeneration: string; readonly readableGeneration?: string };
   readonly acquiredPublication?: Answer['publication'];
   readonly fetching?: boolean;
+  /** The record is the retained view's, shown while the query reads again. */
+  readonly placeholder?: boolean;
   readonly live?: boolean;
   readonly synced?: boolean;
   readonly syncing?: boolean;
@@ -92,6 +94,7 @@ function answer({
   publication = { viewGeneration: 'initial', readableGeneration: 'initial' },
   acquiredPublication,
   fetching = false,
+  placeholder = false,
   live = false,
   synced = live,
   syncing = false,
@@ -108,7 +111,7 @@ function answer({
   resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'target-1', target: target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')) }, error: targetError, refetch: refetchTarget } as never);
   const data = collection === undefined ? undefined : { records: collection, view: publication };
   resources.mockReturnValue({
-    resources: { data, error: collectionError, isFetching: fetching, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
+    resources: { data, error: collectionError, isFetching: fetching, isPlaceholderData: placeholder, isSuccess: collection !== undefined && collectionError === null, refetch: refetchCollection },
     acquired: data === undefined ? undefined : { page: acquiredPublication === undefined ? data : { ...data, view: acquiredPublication } },
     source,
     isLive: live,
@@ -607,6 +610,15 @@ describe('what the page can ask of it', () => {
     expect(refetchCollection).toHaveBeenCalledTimes(1);
   });
 
+  it('is not refreshing while a retained record is revalidated, but is while the source resynchronises behind it', () => {
+    answer({ collection: [deployment('cart-api')], fetching: true, placeholder: true });
+    expect(render().result.current.refreshing).toBe(false);
+    cleanup();
+
+    answer({ collection: [deployment('cart-api')], fetching: true, placeholder: true, syncing: true });
+    expect(render().result.current.refreshing).toBe(true);
+  });
+
   it('is refreshing only on an object that is shown: a running fetch or a resynchronisation of the complete snapshot', () => {
     answer({ collection: [deployment('cart-api')], fetching: true });
     expect(render().result.current.refreshing).toBe(true);
@@ -622,5 +634,20 @@ describe('what the page can ask of it', () => {
 
     answer({ collection: [deployment('cart-api')] });
     expect(render().result.current.refreshing).toBe(false);
+  });
+});
+
+describe('useKindObjectSource: the read chain on its own', () => {
+  it('asks the runtime the same questions as the page of one object does, and never connects', () => {
+    answer({ target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'cart-api') }, live: true });
+    render();
+    const pageCalls = [readiness.mock.calls, resourceTypes.mock.calls, resolvedTarget.mock.calls, resources.mock.calls];
+    vi.clearAllMocks();
+
+    const { result } = renderHook(() => useKindObjectSource(DEPLOYMENTS, { connectionID: 'kind-a', namespace: 'checkout', name: 'cart-api' }));
+
+    expect([readiness.mock.calls, resourceTypes.mock.calls, resolvedTarget.mock.calls, resources.mock.calls]).toEqual(pageCalls);
+    expect(result.current.admission?.targetId).toBe('target-1');
+    expect(connect).not.toHaveBeenCalled();
   });
 });
