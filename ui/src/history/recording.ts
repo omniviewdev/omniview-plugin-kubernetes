@@ -17,7 +17,8 @@ const FOLLOWING: Readonly<Record<GraphHistoryRecordedType['state'], boolean>> = 
 
 /** What is known of a kind the host follows. */
 export type Followed = {
-  readonly state: GraphHistoryRecordedType['state'];
+  /** `clearing`: the history is being cleared, which the host says for the whole connection: nothing is read from it until the host has finished, and the kind is starting until then. */
+  readonly state: GraphHistoryRecordedType['state'] | 'clearing';
   /** What the host records of its labels and facts: `sensitive` is identity and relationships only. Absent for a type the host does not follow. */
   readonly details: GraphHistoryRecordedType['details'];
   /** What is recorded of the kind can never be complete: its members are listed scope by scope as they are met. */
@@ -38,5 +39,8 @@ export function followedOf(info: HistoryInfoV1, type: string): Followed | undefi
     return undefined;
   }
 
-  return { state: entry.state, details: entry.details, partial: entry.partial, connected: recording.connected };
+  return { state: recording.clearing === true ? 'clearing' : entry.state, details: entry.details, partial: entry.partial, connected: recording.connected };
 }
+
+/** The instant the person chose to clear the history the connection records into, once they did, and empty before: what was read from the history before it is of what was deleted, and is drawn no more. */
+export const clearedOf = (info: HistoryInfoV1): string => info.recording?.cleared ?? '';

@@ -7,7 +7,7 @@ import { MASK } from '../kinds/detail/metadata';
 import { HistoryGuide } from './guides';
 import styles from './history.module.css';
 import { historyBanner, historyMarks } from './marks';
-import { BannerView, Marks, Moment, OpenInGraph, Starting } from './parts';
+import { BannerView, Clearing, Marks, Moment, NotLive, OpenInGraph, Waiting } from './parts';
 import type { Followed } from './recording';
 import { useVersions, type VersionsRead } from './useVersions';
 import { comparisonOf, factRows, labelRows, rowsOf, type Chosen, type Rows } from './versions';
@@ -15,8 +15,9 @@ import { HISTORY, MARKS } from './words';
 
 // The History tab of an object's page: the versions the history holds of it, newest first, with the stretches nobody observed kept in their places; the one that is chosen, what was recorded in it and what changed against the version
 // before it; and the way to the Graph page. It draws what the history answered and how far to trust it with marks and not with sentences (a hatched divider for time nobody observed, a `~` for a time known only as a stretch, a start tick, a
-// shield for a kind that records identity only, a half-filled dot for a record that is partial, a plus for a list that was cut), and the words of each are its tip and the rows of the guide at the end of the toolbar. A kind that records
-// identity and relationships only draws no fact it does not have. The page gives it the handle and the object, and offers it only where the host follows the object's kind.
+// shield for a kind that records identity only, a half-filled dot for a record that is partial, a plus for a list that was cut, the kit's stale mark for a tab the host does not tell of changes), and the words of each are its tip and the rows of
+// the guide at the end of the toolbar. It reads when it is shown and again when the host says that the history changed, and on no other cause. A kind that records identity and relationships only draws no fact it does not have. The page gives it the
+// handle and the object, and offers it only where the host follows the object's kind.
 
 export type HistoryTabProps = {
   readonly history: HistoryHostV1;
@@ -35,7 +36,7 @@ function Versions({ read, model, name, selectedId, onSelect, onRetry, onMore }: 
   }
 
   if (read.kind === 'starting') {
-    return <Starting />;
+    return <Waiting mark={MARKS.starting} />;
   }
 
   if (read.kind === 'failed') {
@@ -125,7 +126,7 @@ function VersionDetail({ chosen, title, sensitive, complete, name }: { readonly 
   );
 }
 
-export function HistoryTab({ history, reference, followed, name }: HistoryTabProps) {
+function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
   const { read, retry, loadMore } = useVersions(history, reference);
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [failure, setFailure] = useState<string | undefined>(undefined);
@@ -152,6 +153,7 @@ export function HistoryTab({ history, reference, followed, name }: HistoryTabPro
   return (
     <div className={styles.tab}>
       <div className={styles.toolbar}>
+        <NotLive history={history} />
         <Marks marks={historyMarks(followed, read)} />
         <div className={styles.actions}>
           {chosen === undefined ? null : <OpenInGraph onOpen={open} failure={failure} />}
@@ -182,4 +184,12 @@ export function HistoryTab({ history, reference, followed, name }: HistoryTabPro
       </div>
     </div>
   );
+}
+
+/**
+ * The History tab. While the host is clearing the connection's history nothing is read from it and the tab says so, with the glyph and the word the Graph page uses; the body that reads is another component, so that it begins its reads when the
+ * clearing ends, and not before.
+ */
+export function HistoryTab(props: HistoryTabProps) {
+  return props.followed.state === 'clearing' ? <Clearing guide={<HistoryGuide />} /> : <HistoryBody {...props} />;
 }

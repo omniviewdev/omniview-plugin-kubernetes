@@ -59,6 +59,10 @@ export const MARKS = {
   nameOnly: { label: 'Recorded by name only', detail: 'The value of this label is not kept.' },
   notObserved: { label: 'Not observed', detail: 'What changed then is unknown, not absent.' },
   starting: { label: 'Starting', detail: 'Recording has begun, so older versions may be missing.' },
+  /** The history is being cleared: the same glyph as a history that is starting, and the one word the host's Graph page says for it. */
+  clearing: { label: 'Clearing', detail: 'The history of this connection is being cleared. Nothing is read from it until that is done.' },
+  /** A tab that the host does not tell of changes: the kit's stale mark says what the host's pages say, as its name and its tip. It is never drawn. */
+  notLive: { label: 'Not live. Changes are not arriving, so what is shown may be out of date.' },
   partial: { label: 'Partial' },
   failed: { label: 'Failed' },
 } as const;
@@ -134,6 +138,8 @@ export const HISTORY = {
     partial: 'Partial: a fact is as it was when the version began, or the record is not complete.',
     starting: 'Starting: recording has begun, so older versions may be missing.',
     unobserved: 'Not observed now: the kind is not being followed or the connection is down, so changes since are not recorded.',
+    clearing: 'Clearing: the history of this connection is being cleared. Nothing is read from it until that is done.',
+    notLive: 'Not live: changes are not arriving, so what is shown may be out of date.',
     counts: 'Counts',
     atLeast: 'A count with a plus is a lower bound: more exist than are shown.',
     unchanged: 'The unchanged facts are counted: press the count to list them.',
@@ -200,6 +206,9 @@ export const TOPOLOGY = {
     gap: 'Not observed: nobody was watching, so the last state that was recorded before is drawn.',
     partial: 'Partial: part of what surrounds this object was not observed at this time, so relationships may be missing.',
     scopes: 'This kind is listed scope by scope, so what is in a scope that was never listed is not in this graph.',
+    recording: 'Recording',
+    clearing: 'Clearing: the history of this connection is being cleared. Nothing is read from it until that is done.',
+    notLive: 'Not live: changes are not arriving, so what is shown may be out of date.',
     counts: 'Counts',
     atLeast: 'A count with a plus is a lower bound: the read stopped at a limit, so more exist than are shown.',
     depth: 'Two steps around the object are shown. Open the Graph page to follow it further.',

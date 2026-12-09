@@ -12,6 +12,8 @@ import { HISTORY, MARKS, TOPOLOGY } from './words';
 // The Topology tab through the runtime's test double. What is under test is what a person sees: the resources around the object and how many, as counts with a glyph; a read that failed or was cut; part of the history that was not observed,
 // as a mark with a name; an object with nothing around it; that the graph follows the live state; the one banner for the past; and that no sentence stands on the page. The words are the names and the tips of the marks.
 
+const TEN_MINUTES = 10 * 60_000;
+
 const FOLLOWED: Followed = { state: 'recording', details: 'recorded', partial: false, connected: true };
 
 const SET_REFERENCE = referenceOf(REPLICA_SET, 'web-7d');
@@ -93,18 +95,22 @@ describe('what the tab asks', () => {
     expect(history.readsOf('changes')[0]?.aborted()).toBe(true);
   });
 
-  it('follows the live state: it asks again every thirty seconds, and each read that is replaced ends', async () => {
+  it('reads the graph again when the host says that the history changed, and the strip for each answer, and none of what is answered is ended', async () => {
     const { history } = mount();
     await answer(history);
+    expect(history.readsOf('coverage')).toHaveLength(1);
+    expect(history.readsOf('changes')).toHaveLength(1);
 
-    await act(async () => {
-      vi.advanceTimersByTime(30_000);
-      await Promise.resolve();
+    act(() => {
+      history.change({ data: true });
     });
-
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
-    expect(history.readsOf('neighbourhood')[0]?.aborted()).toBe(true);
     expect(history.readsOf('neighbourhood')[1]?.request).toEqual(history.readsOf('neighbourhood')[0]?.request);
+    await answer(history, AROUND(), 1);
+
+    expect(history.readsOf('coverage')).toHaveLength(2);
+    expect(history.readsOf('changes')).toHaveLength(2);
+    expect(history.readsOf('neighbourhood')[0]?.aborted()).toBe(false);
   });
 });
 
@@ -196,8 +202,8 @@ describe('what the tab draws', () => {
 });
 
 describe('a kind the host is about to read', () => {
-  it('is a glyph that turns in place of the graph, and neither a failure nor an empty graph, and it asks again after two seconds', async () => {
-    const { history } = mount();
+  it('is a glyph that turns in place of the graph, and neither a failure nor an empty graph, and it waits for the host to say that the history changed, however long that takes', async () => {
+    const { history, container } = mount();
     await act(async () => {
       history.readsOf('neighbourhood')[0]?.fail(UNAVAILABLE);
       await Promise.resolve();
@@ -207,16 +213,154 @@ describe('a kind the host is about to read', () => {
     expect(screen.queryByRole('button', { name: /try again|retry/i })).toBeNull();
     expect(screen.queryByText(TOPOLOGY.empty)).toBeNull();
     expect(screen.queryByText(TOPOLOGY.loadingFailed)).toBeNull();
+    expectNoProse(container);
 
     await act(async () => {
-      vi.advanceTimersByTime(2000);
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.readsOf('neighbourhood')).toHaveLength(1);
+    act(() => {
+      history.change({ data: true });
     });
     expect(history.readsOf('neighbourhood')).toHaveLength(2);
     await answer(history, AROUND(), 1);
 
     expect(screen.getByLabelText(TOPOLOGY.canvas('web-7d9'))).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: MARKS.starting.label })).toBeNull();
+  });
+});
+
+describe('following the history', () => {
+  const changed = (history: HistoryDouble, times = 1) => {
+    for (let count = 0; count < times; count += 1) {
+      act(() => {
+        history.change({ data: true });
+      });
+    }
+  };
+
+  /** Every read the tab made is answered: the graph, and then the strip. */
+  const settle = async (history: HistoryDouble) => {
+    await answer(history, AROUND(), history.readsOf('neighbourhood').length - 1);
+    await act(async () => {
+      for (const read of history.readsOf('coverage')) {
+        read.answer(coverageOf());
+      }
+
+      for (const read of history.readsOf('changes')) {
+        read.answer({ nodes: [], edges: [], next: '', coverage: COVERAGE, truncation: { truncated: false, causes: [] } });
+      }
+
+      await Promise.resolve();
+    });
+  };
+
+  it('makes no call to the history in ten minutes when the host says nothing changed', async () => {
+    const { history } = mount();
+    await settle(history);
+    const made = history.reads().length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+
+    expect(made).toBe(3);
+    expect(history.reads()).toHaveLength(made);
+  });
+
+  it('reads the graph once more for any number of changes that came while it was reading, and then no more', async () => {
+    const { history } = mount();
+    changed(history, 8);
+    expect(history.readsOf('neighbourhood')).toHaveLength(1);
+
+    await answer(history);
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+    changed(history, 5);
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+    await answer(history, AROUND(), 1);
+    expect(history.readsOf('neighbourhood')).toHaveLength(3);
+    await answer(history, AROUND(), 2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+
+    expect(history.readsOf('neighbourhood')).toHaveLength(3);
+  });
+
+  it('reads the graph once for the one telling the host makes when the page is shown again, whatever it says changed, and nothing for the time it was hidden', async () => {
+    const { history } = mount();
+    await settle(history);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.reads()).toHaveLength(3);
+
+    act(() => {
+      history.change({ data: true, recording: true, record: true });
+    });
+
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+  });
+
+  it('makes no call while the host says it is not told of changes, says so with the kit\u2019s stale mark and no sentence, and reads once when it is told again', async () => {
+    const { history, container } = mount();
+    await settle(history);
+
+    act(() => {
+      history.live(false);
+    });
+    changed(history, 3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+
+    expect(history.readsOf('neighbourhood')).toHaveLength(1);
+    expect(screen.getByRole('img', { name: MARKS.notLive.label })).toBeInTheDocument();
+    expectNoProse(container);
+    act(() => {
+      history.live(true);
+    });
+
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+    await answer(history, AROUND(), 1);
+    expect(screen.queryByRole('img', { name: MARKS.notLive.label })).toBeNull();
+  });
+
+  it('makes no call while it is not shown, listens to nothing, and reads once when it is shown again', async () => {
+    const { history, unmount } = mount();
+    await settle(history);
+
+    unmount();
+    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+    changed(history, 3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.reads()).toHaveLength(3);
+
+    render(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+  });
+
+  it('is the glyph that turns and the one word of the Graph page, and reads nothing, while the host is clearing the history, and begins to read when it has', async () => {
+    const history = createHistoryDouble();
+    const clearing: Followed = { ...FOLLOWED, state: 'clearing' };
+    const { container, rerender } = render(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={clearing} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+
+    expect(screen.getByRole('img', { name: 'Clearing' }).getAttribute('data-ov-spin')).toBe('true');
+    expect(screen.queryByLabelText(TOPOLOGY.canvas('web-7d9'))).toBeNull();
+    expectNoProse(container);
+    changed(history, 3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES);
+    });
+    expect(history.reads()).toHaveLength(0);
+
+    rerender(<TopologyTab history={history.host} reference={POD_REFERENCE} followed={FOLLOWED} name="web-7d9" historyStart={COVERAGE.historyStart} />);
+
+    expect(screen.queryByRole('img', { name: 'Clearing' })).toBeNull();
+    expect(history.readsOf('neighbourhood')).toHaveLength(1);
   });
 });
 
