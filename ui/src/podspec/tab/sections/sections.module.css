@@ -46,6 +46,14 @@
   min-width: 0;
 }
 
+/* The word of a part of a tall bar that is drawn as stripes (an amount that the spec does not state): the kit prints it over the stripes, which run through it. It stands on a plate of the track's colour, with a margin so that the stripes show round it. The kit's
+   meter has no part for what is behind the word, so this is said by the attributes the kit gives its parts: the one escape hatch, plugin CSS in the plugin's layer. */
+.meters [data-ov-part="part"][data-ov-hatch="true"] [data-ov-part="text"] {
+  margin-inline: var(--ov-spacing-4);
+  border-radius: var(--ov-radius-mark);
+  background-color: var(--ov-progress-track);
+}
+
 /* The name of a bar: a fixed column, so that the bars of one section start and end at one place. */
 .meterLabel {
   flex: none;
