@@ -460,24 +460,18 @@
   font-weight: 600;
 }
 
-/* What a file holds, as it is: in the code face, with its lines and its spaces, in a box that scrolls where the text is long. A keyboard reaches the box to scroll it. */
+/* What a file holds, as it is: in the code face, with its lines and its spaces, wrapped where a line is longer than the box. */
 .fileText {
   box-sizing: border-box;
-  max-block-size: 16rem;
   margin: 0;
   padding: var(--ov-spacing-6) var(--ov-spacing-8);
-  overflow: auto;
   border-radius: var(--ov-radius-control);
   background: var(--ov-bg-inline);
   font-family: var(--ov-font-code);
   font-size: var(--ov-fs-12);
   font-variant-ligatures: none;
-  white-space: pre;
-}
-
-.fileText:focus-visible {
-  outline: 2px solid var(--ov-accent);
-  outline-offset: 1px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* --- what a screen reader reads and the page does not draw ------------------------------------------------------------------------------------------------------------ */

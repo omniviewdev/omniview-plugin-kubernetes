@@ -8,7 +8,8 @@ import { lookOf } from '../../volumes';
 
 import { CoveredValue, type CoveredValueProps } from './CoveredValue';
 import styles from './sections.module.css';
-import { Absent, useRefusedSecrets } from './Values';
+import { useRefusedSecrets } from './useRefusedSecrets';
+import { Absent } from './Values';
 
 /** The variable a person asked for by pressing a reference to it: the row of it flashes once for each time it is asked. */
 export type EnvFlash = { readonly name: string; readonly serial: number };

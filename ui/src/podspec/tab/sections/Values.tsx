@@ -1,12 +1,11 @@
 import { Icon, MissingValue, tip } from '@omniviewdev/kit';
-import { useCallback, useState } from 'react';
 
 import type { AbsentReason, EnvOrigin } from '../../env';
 import type { MountOrigin } from '../../mountFiles';
 
 import styles from './sections.module.css';
 
-// What the environment of a container and the files of a mount say alike of a value that an object gave: why it is not there, and the Secrets the cluster refused. One way to say each, wherever an object's value is said.
+// What the environment of a container and the files of a mount say alike of a value that an object gave: why it is not there. One way to say it, wherever an object's value is said (the Secrets the cluster refused are `useRefusedSecrets`).
 
 /** Why a value is not there, as the tip says it. */
 function absentTip(reason: AbsentReason, origin: EnvOrigin | MountOrigin): string {
@@ -55,15 +54,4 @@ export function Absent({ reason, origin }: { readonly reason: AbsentReason; read
         </span>
       );
   }
-}
-
-/**
- * The Secrets that the cluster refused to let the person read, by name, and how a value that finds one refused says so. A Secret that the cluster refuses is refused for every one of its keys, so the refusal is the section's and not one row's.
- */
-export function useRefusedSecrets(): { readonly refused: ReadonlySet<string>; readonly onRefused: (secret: string) => void } {
-  const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
-  const onRefused = useCallback((secret: string) => {
-    setRefused((current) => (current.has(secret) ? current : new Set(current).add(secret)));
-  }, []);
-  return { refused, onRefused };
 }

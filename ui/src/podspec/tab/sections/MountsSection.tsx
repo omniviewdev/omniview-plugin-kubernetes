@@ -7,7 +7,7 @@ import type { Resolve } from '../../sections';
 
 import { MountFiles, type FileCovering } from './MountFiles';
 import styles from './sections.module.css';
-import { useRefusedSecrets } from './Values';
+import { useRefusedSecrets } from './useRefusedSecrets';
 
 /** What a mount says of itself in the facts at the end of its line, each a column of the tree: what the volume is of, and whether it can be written. The same two facts, in the same words, as the Overview's table of volumes. */
 const COLUMNS: readonly PathTreeColumn[] = [

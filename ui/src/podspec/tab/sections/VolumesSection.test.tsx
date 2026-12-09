@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { podSpecOf, type PodSpecDetail } from '../../object';
 import { labPod } from '../../testing';
-import { volumeUseOf } from '../../volumeUse';
 import { volumesModel } from '../../volumes';
+import { volumeUseOf } from '../../volumeUse';
 import { containerHeaders } from '../containerHeaders';
 
 import { matrixCell, matrixOf, renderSection } from './testing';

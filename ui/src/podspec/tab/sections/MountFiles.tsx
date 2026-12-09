@@ -9,8 +9,9 @@ import { CoveredValue, type CoveredValueProps } from './CoveredValue';
 import styles from './sections.module.css';
 import { Absent } from './Values';
 
-/** The most of a file's text that is drawn: a key may hold a whole file of any size, and the page draws the start of it. */
-const TEXT_LIMIT = 20_000;
+/** The most lines of a file's text that are drawn, and the most characters: a key may hold a whole file of any size, and the page draws the start of it. */
+const LINE_LIMIT = 80;
+const CHARACTER_LIMIT = 20_000;
 
 /** What the files of a mount are covered with: the container they are read for, what reads a Secret's key, and the Secrets the cluster has refused so far. */
 export type FileCovering = Pick<CoveredValueProps, 'container' | 'readSecret' | 'refused' | 'onRefused'>;
@@ -18,12 +19,18 @@ export type FileCovering = Pick<CoveredValueProps, 'container' | 'readSecret' | 
 /** What names a file where it has no path of its own (a mount of one key): the key it is. */
 const nameOf = ({ path, origin }: MountFile): string => path ?? (origin.kind === 'object' ? origin.key : 'file');
 
-/** A text that a file holds, as it is, in the code face, in a box that scrolls where it is long. */
-function Text({ text, name }: { readonly text: string; readonly name: string }) {
+/** A text that a file holds, as it is: in the code face, with its lines and its spaces, and the start of it where it is long, with how many lines are not drawn. */
+function Text({ text }: { readonly text: string }) {
+  const lines = text.replace(/\n$/, '').split('\n');
+  const cut = lines.length > LINE_LIMIT;
+  const shown = (cut ? lines.slice(0, LINE_LIMIT).join('\n') : text).slice(0, CHARACTER_LIMIT);
   return (
-    <pre className={styles.fileText} role="region" aria-label={name} tabIndex={0} data-ov-prose="data">
-      {text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}\u2026` : text}
-    </pre>
+    <>
+      <pre className={styles.fileText} data-ov-prose="data">
+        {shown.length < text.length && !cut ? `${shown}\u2026` : shown}
+      </pre>
+      {cut ? <span className={styles.originKey}>{`\u2026 ${String(lines.length - LINE_LIMIT)} more lines`}</span> : null}
+    </>
   );
 }
 
@@ -32,12 +39,12 @@ function FileValue({ file, covering }: { readonly file: MountFile; readonly cove
   switch (value.kind) {
     case 'text': {
       const text = previewOf(value.segments);
-      return text === '' ? <MissingValue name="Empty file" /> : <Text text={text} name={nameOf(file)} />;
+      return text === '' ? <MissingValue name="Empty file" /> : <Text text={text} />;
     }
 
     case 'resolved':
     case 'path':
-      return <Text text={value.text} name={nameOf(file)} />;
+      return <Text text={value.text} />;
     case 'masked':
       return <CoveredValue name={nameOf(file)} value={value} overridden={false} {...covering} />;
     case 'pending':
