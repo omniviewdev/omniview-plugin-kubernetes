@@ -222,7 +222,7 @@ describe('what the definition says of its page', () => {
     expect(serviceDefinition.detail?.overview).toBe(serviceOverview);
   });
 
-  it('lays out the commands the mock lays out for a Service (K59), every one of them offered unavailable', () => {
+  it('lays out the commands the mock lays out for a Service (K59): Forward port is the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
     expect(serviceDefinition.detail?.commands).toBe(serviceCommands);
     expect(serviceCommands(record(found('detail/sticky').object))).toEqual({
       primary: { id: 'forward-port', label: 'Forward port…' },

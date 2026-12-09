@@ -285,7 +285,7 @@ describe('what the definition says of its page', () => {
     expect(daemonSetDefinition.detail?.overview).toBe(daemonSetOverview);
   });
 
-  it('lays out the commands the mock lays out for a DaemonSet: Logs is the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
+  it('lays out the commands the mock lays out for a DaemonSet: Logs and Forward port are the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
     expect(daemonSetDefinition.detail?.commands).toBe(daemonSetCommands);
     expect(daemonSetCommands(record(found('detail/selective').object))).toEqual({
       primary: { id: 'restart', label: 'Restart' },

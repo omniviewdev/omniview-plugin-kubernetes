@@ -1,3 +1,4 @@
+import type { MenuItem, PageHeaderMenuItem } from '@omniviewdev/kit';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { KindActions, KindCommands } from '../definition';
@@ -91,5 +92,66 @@ describe('a command that has an action', () => {
     expect(commands?.secondary?.map(({ id, disabledReason }) => [id, disabledReason])).toEqual([['restart', undefined], ['logs', 'Not connected']]);
     commands?.secondary?.[0]?.onSelect();
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('an action that has targets', () => {
+  const SERVICE: KindCommands = { primary: { id: 'forward-port', label: 'Forward port…' }, danger: { id: 'delete', label: 'Delete' }, menu: [{ id: 'events', label: 'Events' }] };
+
+  it('is the command with its targets, which the kit draws as a menu button: the targets are what the action says, and its own press stays what it does without them', () => {
+    const run = vi.fn();
+    const menu: readonly MenuItem[] = [
+      { kind: 'action', id: 'forward-port:0', label: 'Forward port 80 (http)', onSelect: vi.fn() },
+      { kind: 'action', id: 'forward-port:1', label: 'Forward port 443 (https)', onSelect: vi.fn() },
+    ];
+    const commands = unavailableCommands(SERVICE, { 'forward-port': { onSelect: run, menu } });
+    expect(commands?.primary).toMatchObject({ id: 'forward-port', label: 'Forward port…', menu });
+    expect(commands?.primary?.menu).toBe(menu);
+    expect(commands?.primary?.disabledReason).toBeUndefined();
+    commands?.primary?.onSelect();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('an item of the menu that the kind\'s hook made entries for', () => {
+  const LAYOUT: KindCommands = { primary: { id: 'scale', label: 'Scale' }, menu: [{ id: 'roll-back', label: 'Roll back…' }, { id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }] };
+  const flat = (onSelect: () => void = vi.fn()): PageHeaderMenuItem => ({ id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false, onSelect });
+  const submenu: PageHeaderMenuItem = {
+    id: 'forward-port',
+    label: 'Forward port',
+    items: [
+      { kind: 'action', id: 'forward-port:0', label: 'Forward port 8080 (http)', onSelect: vi.fn() },
+      { kind: 'action', id: 'forward-port:1', label: 'Forward port 9090', onSelect: vi.fn() },
+    ],
+  };
+
+  it('is replaced by the entries, in the place of the item, and the other items stay disabled as they were', () => {
+    const run = vi.fn();
+    const commands = unavailableCommands(LAYOUT, {}, { 'forward-port': [flat(run)] });
+    expect(commands?.menu?.map((item) => [item.id, item.disabled])).toEqual([['roll-back', true], ['forward-port:0', false], ['events', true]]);
+    commands?.menu?.[1]?.onSelect?.();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the entries on as the hook made them: a submenu keeps its items and has nothing to run itself', () => {
+    const commands = unavailableCommands(LAYOUT, {}, { 'forward-port': [submenu] });
+    expect(commands?.menu?.[1]).toBe(submenu);
+    expect(commands?.menu?.map((item) => item.id)).toEqual(['roll-back', 'forward-port', 'events']);
+  });
+
+  it('takes the place of the item with every entry the hook made for it, in their order', () => {
+    const second: PageHeaderMenuItem = { id: 'forward-port:1', label: 'Forward port 9090', disabled: false, onSelect: vi.fn() };
+    expect(unavailableCommands(LAYOUT, {}, { 'forward-port': [flat(), second] })?.menu?.map((item) => item.id)).toEqual(['roll-back', 'forward-port:0', 'forward-port:1', 'events']);
+  });
+
+  it('keeps the unavailable item for an id the hook made no entry for, or an empty list of them: a kind\'s menu is never left without the item the layout has', () => {
+    expect(unavailableCommands(LAYOUT, {}, { 'copy-name': [flat()] })?.menu?.map((item) => [item.id, item.disabled])).toEqual([['roll-back', true], ['forward-port', true], ['events', true]]);
+    expect(unavailableCommands(LAYOUT, {}, { 'forward-port': [] })?.menu?.map((item) => [item.id, item.disabled])).toEqual([['roll-back', true], ['forward-port', true], ['events', true]]);
+  });
+
+  it('does not add an item the layout does not have: the entries are of the items it lays out', () => {
+    const commands = unavailableCommands({ primary: { id: 'scale', label: 'Scale' }, menu: [{ id: 'events', label: 'Events' }] }, {}, { 'forward-port': [flat()] });
+    expect(commands?.menu?.map((item) => item.id)).toEqual(['events']);
+    expect(unavailableCommands({ primary: { id: 'scale', label: 'Scale' } }, {}, { 'forward-port': [flat()] })).not.toHaveProperty('menu');
   });
 });

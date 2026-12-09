@@ -3,7 +3,7 @@ import { deploymentTabs } from '@omniviewdev/kubernetes-extension-points';
 import { useRowCapabilities } from '../../extensions/capabilities';
 import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
-import { workloadLogs } from '../../logs/workload/command';
+import { workloadActions } from '../../forward/workload';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
@@ -23,6 +23,9 @@ import {
 // (Available, Images) and the Columns chooser's (Containers, Selector, Strategy, ...) wait for the list page to have them. The mock keeps no tail on a Deployment's name: it is not generated.
 
 const identity = { group: 'apps', version: 'v1', resource: 'deployments' } as const;
+
+/** The reader of the Pod template of a Deployment: the Containers tab reads it, and so does Forward port, which keeps what it read for each record, so that a template is read once. */
+const readTemplate = templateReader();
 
 export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   identity,
@@ -111,10 +114,10 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     page: 'deployment',
     identity: ['namespace', 'name'],
     overview: deploymentOverview,
-    podTemplate: templateReader(),
+    podTemplate: readTemplate,
     commands: deploymentCommands,
-    // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`).
-    useActions: (input) => workloadLogs(deploymentDefinition, deploymentPodCounts, input),
+    // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
+    useActions: workloadActions({ kind: () => deploymentDefinition, podCounts: deploymentPodCounts, running: deploymentPodCounts, template: readTemplate }),
     placeExtensions: deploymentPlacement,
     tabPoints: [deploymentTabs.id],
   },

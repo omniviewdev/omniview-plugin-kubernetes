@@ -79,7 +79,7 @@ export const serviceOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a Service's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Service`; K59): Forward port, Delete, and the menu. Every one of them is offered unavailable (`../detail/commands.ts`). */
+/** The commands of a Service's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Service`; K59): Forward port, Delete, and the menu. Forward port is the page's to do (`../../forward/service`) and Delete the detail page's own; the menu is offered unavailable (`../detail/commands.ts`). */
 export function serviceCommands(): KindCommands {
   return {
     primary: { id: 'forward-port', label: 'Forward port…' },

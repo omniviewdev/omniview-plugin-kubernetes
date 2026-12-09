@@ -1,4 +1,4 @@
-import { workloadLogs } from '../../logs/workload/command';
+import { workloadActions } from '../../forward/workload';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
@@ -13,6 +13,9 @@ import { replicaSetRecord, replicaSetRow, replicaSetRows, replicaSetSearchText, 
 // of it stays whole when it is cut.
 
 const identity = { group: 'apps', version: 'v1', resource: 'replicasets' } as const;
+
+/** The reader of the Pod template of a ReplicaSet: the Containers tab reads it, and so does Forward port, which keeps what it read for each record, so that a template is read once. */
+const readTemplate = templateReader();
 
 const NO_COUNT = 'The ReplicaSet states no replica count.';
 
@@ -115,9 +118,9 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
     page: 'replicaset',
     identity: ['namespace', 'name'],
     overview: replicaSetOverview,
-    podTemplate: templateReader(),
+    podTemplate: readTemplate,
     commands: replicaSetCommands,
-    // Logs reads the pods the ReplicaSet controls, through the host's Logs tool: the page's own command, which a ReplicaSet with no pod cannot press (`../../logs/workload`).
-    useActions: (input) => workloadLogs(replicaSetDefinition, replicaSetPodCounts, input),
+    // Logs reads the pods the ReplicaSet controls, through the host's Logs tool: the page's own command, which a ReplicaSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
+    useActions: workloadActions({ kind: () => replicaSetDefinition, podCounts: replicaSetPodCounts, running: replicaSetPodCounts, template: readTemplate }),
   },
 };

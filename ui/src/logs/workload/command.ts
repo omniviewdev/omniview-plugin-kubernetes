@@ -33,8 +33,8 @@ export type WorkloadLogsInputs = {
   readonly route: RouteV1;
 };
 
-/** Whether the status of the record counts any pod: a count above zero among the ones the kind names. A count is the whole number the API writes it as; a string that reads like a number is not one. */
-function hasPods({ record }: HostRecord, podCounts: readonly string[]): boolean {
+/** Whether the status of the record counts any pod: a count above zero among the ones the kind names. A count is the whole number the API writes it as; a string that reads like a number is not one. Forward port reads its own counts the same way (`../../forward/workload.ts`). */
+export function hasPods({ record }: HostRecord, podCounts: readonly string[]): boolean {
   const status: Value | undefined = record.body.kind === 'map' ? record.body.value.status : undefined;
   if (status?.kind !== 'map') {
     return false;
@@ -59,8 +59,8 @@ export function workloadLogsCommand({ panel, record, podCounts, ...target }: Wor
 }
 
 /**
- * The hook of the commands that do something, for the page of a kind of workload (`KindDetail.useActions`): the Logs command, from what the generic page tells its kind. A kind says it with its own definition and the
- * counts of its status that are its pods: `useActions: (input) => workloadLogs(deploymentDefinition, ['replicas'], input)`.
+ * The Logs command of a workload's page, from what the generic page tells its kind (`KindDetail.useActions`). A kind says it with its own definition and the counts of its status that are its pods: `workloadLogs(deploymentDefinition, ['replicas'], input)`.
+ * A kind of workload wires it through `workloadActions` (`../../forward/workload.ts`), which adds Forward port to the page's actions.
  */
 export function workloadLogs(kind: WorkloadKind, podCounts: readonly string[], { plugin, panel, record, namespace, name, scope, route }: KindActionsInput): KindPageActions {
   return { actions: { logs: workloadLogsCommand({ plugin, panel, kind, record, podCounts, namespace: namespace ?? '', name, scope, route }) } };

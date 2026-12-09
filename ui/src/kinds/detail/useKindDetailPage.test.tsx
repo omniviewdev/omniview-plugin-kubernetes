@@ -446,6 +446,23 @@ describe('useKindDetailPage: the commands that do something', () => {
     expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa', route, namespace: 'checkout', scope: 'kind-b', page: 'deployment', name: 'cart-api' }));
   });
 
+  it('puts the entries the hook makes for the layout\'s menu items in the header\'s overflow menu in place of the unavailable items, and the targets of a button\'s action in the button', () => {
+    const entries = [{ id: 'port:0', label: 'Port 8080', disabled: false, onSelect: run }];
+    const targets = [{ kind: 'action', id: 'port:0', label: 'Port 80', onSelect: run }] as const;
+    const hooked = {
+      ...NODE,
+      detail: {
+        ...NODE.detail,
+        useActions: () => ({ actions: { open: { onSelect: run, menu: targets } }, menu: { port: entries } }),
+        commands: () => ({ primary: { id: 'open', label: 'Open' }, menu: [{ id: 'port', label: 'Port…' }, { id: 'events', label: 'Events' }] }),
+      },
+    } as DetailedKind;
+    useKindObject.mockReturnValue(view());
+    const { commands } = renderHook(() => useKindDetailPage(hooked, { ...context(here), panel }, resolve)).result.current.source.view ?? {};
+    expect(commands?.menu?.map((item) => [item.id, item.disabled])).toEqual([['port:0', false], ['events', true]]);
+    expect(commands?.primary).toMatchObject({ id: 'open', menu: targets });
+  });
+
   it.each([
     ['the object is read again', { refreshing: true }, here],
     ['a failure follows the object', { failure: { kind: 'unreachable', message: 'raw' } as const }, here],
