@@ -27,6 +27,8 @@ export type ConnectionRow = {
   readonly role: StatusRole;
   /** Why the last start failed, in a line the host made safe to show. */
   readonly reason: string | undefined;
+  /** The host refused to start it on its credential: signing in does not end that, and the Credentials page does (`ConnectionV1.credentialRefused`). Absent otherwise. */
+  readonly credentialRefused?: true | undefined;
   /** What the host is doing to the connection now: a start, or the verb that holds it. One thing at a time. */
   readonly busy: ConnectionBusyV1 | undefined;
   /** What the connection's configuration says of the cluster (`facts.ts`). */
@@ -76,6 +78,7 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       word: connection.word,
       role: connection.role,
       reason: connection.reason,
+      ...(connection.credentialRefused === true ? { credentialRefused: true as const } : {}),
       busy: connection.busy,
       platform,
       region,

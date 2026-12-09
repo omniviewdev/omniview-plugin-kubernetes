@@ -28,7 +28,7 @@ export function connectionOf(key: string, state: ConnectionStateV1, over: Partia
 export const viewOf = (...connections: readonly ConnectionV1[]): ConnectionsViewV1 => ({ loaded: true, failed: false, connections });
 
 /** The handle of the plugin's connections, over a view that a test may change (`set`, which tells those that subscribed). Each call is a stand-in that records what it was asked. `renames` gives it `rename`, as a host that has it does (the stand-in is there either way, for a test to read). */
-export function hostOf(first: ConnectionsViewV1, renames = false) {
+export function hostOf(first: ConnectionsViewV1, renames = false, credentials = false) {
   let view = first;
   const listeners = new Set<() => void>();
   const open = vi.fn<ConnectionsHostV1['open']>(() => Promise.resolve({ ok: true }));
@@ -38,6 +38,7 @@ export function hostOf(first: ConnectionsViewV1, renames = false) {
   const remove = vi.fn<ConnectionsHostV1['remove']>(() => Promise.resolve({ ok: true }));
   const refresh = vi.fn<ConnectionsHostV1['refresh']>(() => Promise.resolve());
   const rename = vi.fn<NonNullable<ConnectionsHostV1['rename']>>(() => Promise.resolve({ ok: true }));
+  const openCredentials = vi.fn<NonNullable<ConnectionsHostV1['openCredentials']>>();
   const connections: ConnectionsHostV1 = {
     subscribe: (listener) => {
       listeners.add(listener);
@@ -53,6 +54,7 @@ export function hostOf(first: ConnectionsViewV1, renames = false) {
     remove,
     refresh,
     ...(renames ? { rename } : {}),
+    ...(credentials ? { openCredentials } : {}),
   };
   const set = (next: ConnectionsViewV1) => {
     view = next;
@@ -60,7 +62,7 @@ export function hostOf(first: ConnectionsViewV1, renames = false) {
       listener();
     }
   };
-  return { connections, open, connect, check, disconnect, remove, refresh, rename, set };
+  return { connections, open, connect, check, disconnect, remove, refresh, rename, openCredentials, set };
 }
 
 /** A folder as the folders are read (`organization/folders.ts`): its members, and the object it was read from. */

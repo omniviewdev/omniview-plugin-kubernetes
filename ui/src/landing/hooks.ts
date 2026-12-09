@@ -47,7 +47,15 @@ export function settingsAction(settings: CustomPageContextV1['settings']): Empty
 type Verb = 'connect' | 'check' | 'disconnect' | 'remove';
 
 /** What a page tells of an answer of the host: a sentence in a notice of the page, with the host's own line as its message. */
-export type Answer = { readonly tone: 'error' | 'success'; readonly title: string; readonly text: string };
+export type Answer = {
+  readonly tone: 'error' | 'success';
+  readonly title: string;
+  readonly text: string;
+  /** The connection the answer is about, when it is one a verb was run on. */
+  readonly key?: string | undefined;
+  /** Opens the host's Credentials page: set while the connection the answer is about is one the host refused on its credential, which is what the person has to deal with there. */
+  readonly credentials?: (() => void) | undefined;
+};
 
 /** What did not happen, by the verb, as the host says it of an open that fails: `Couldn't open <name>`. A check that finds the connection unhealthy has run: it is what it found that is told. */
 const FAILED: Readonly<Record<Verb | 'open', (name: string) => string>> = {
@@ -69,6 +77,9 @@ export function answerOf(verb: Verb | 'open', name: string, result: ConnectionOp
 
   return 'cancelled' in result && result.cancelled === true ? undefined : { tone: 'error', title: FAILED[verb](name), text: result.reason };
 }
+
+/** An answer about the connection `key`. */
+const told = (answer: Answer | undefined, key: string): Answer | undefined => (answer === undefined ? undefined : { ...answer, key });
 
 /** What a page does with its connections. */
 export type ConnectionActions = {
@@ -135,7 +146,7 @@ function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, 
  * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): its quick view first (where the host has a place to draw it: `quick.ts`), what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
  * person's organization: the items are left out where it does not), the verbs on its connection, the page of its settings (where the host can open a page), its name, and removing it. An item the host would refuse says why.
  */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | 'run' | 'organize' | 'identify'> & { readonly windows: boolean; readonly quick: { readonly show: () => void; readonly unavailable: string | undefined } | undefined; readonly settings: (() => void) | undefined }): readonly MenuItem[] {
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | 'run' | 'organize' | 'identify'> & { readonly credentials: (() => void) | undefined; readonly windows: boolean; readonly quick: { readonly show: () => void; readonly unavailable: string | undefined } | undefined; readonly settings: (() => void) | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   const { organize, identify } = actions;
   const { folders } = organize;
@@ -153,6 +164,7 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | '
     ...(organizing.length === 0 ? [] : [{ kind: 'separator', id: 'organize' } satisfies MenuItem, ...organizing]),
     { kind: 'separator', id: 'verbs' },
     { kind: 'action', id: 'connect', label: 'Connect', icon: 'plug', disabled: allowed.connect, onSelect: () => { actions.run('connect', row); } },
+    ...(row.credentialRefused === true && actions.credentials !== undefined ? [{ kind: 'action', id: 'credentials', label: 'Open Credentials', icon: 'key-round', onSelect: actions.credentials } satisfies MenuItem] : []),
     { kind: 'action', id: 'check', label: 'Check connection', icon: 'circle-check', disabled: allowed.check, onSelect: () => { actions.run('check', row); } },
     { kind: 'action', id: 'disconnect', label: 'Disconnect…', icon: 'unplug', disabled: allowed.disconnect, onSelect: () => { actions.run('disconnect', row); } },
     ...(actions.settings === undefined ? [] : [{ kind: 'action', id: 'settings', label: 'Connection settings', icon: 'sliders-horizontal', onSelect: actions.settings } satisfies MenuItem]),
@@ -175,7 +187,7 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | '
  */
 export function useConnectionActions(context: Pick<CustomPageContextV1, 'connections' | 'extensions' | 'inspector' | 'openPage' | 'plugin'>, rows: readonly ConnectionRow[], organization: Organization | undefined, identities: Identities | undefined, folders: Folders | undefined): ConnectionActions {
   const { connections, extensions, openPage } = context;
-  const { rename } = connections;
+  const { rename, openCredentials } = connections;
   // `newWindow` has no member of its own to test for: a host that takes it has `openPage` too, and one that predates both would open the connection in a tab and say nothing, so the item is offered only where `openPage` is.
   const windows = openPage !== undefined;
   const [dialog, setDialog] = useState<Dialog>();
@@ -195,7 +207,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     (row: ConnectionRow, options?: ConnectionOpenOptionsV1) => {
       setAnswer(undefined);
       void connections.open(row.key, options).then((result) => {
-        setAnswer(answerOf('open', row.name, result));
+        setAnswer(told(answerOf('open', row.name, result), row.key));
       });
     },
     [connections],
@@ -204,7 +216,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
     (verb: Verb, row: ConnectionRow) => {
       setAnswer(undefined);
       void connections[verb](row.key).then((result) => {
-        setAnswer(answerOf(verb, row.name, result));
+        setAnswer(told(answerOf(verb, row.name, result), row.key));
       });
     },
     [connections],
@@ -257,11 +269,13 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       return undefined;
     }
 
-    const own = itemsOf(row, { open, run, windows, quick: context.inspector === undefined ? undefined : { show: () => { peek(row.key); }, unavailable: context.inspector.hasRoom?.() === false ? NO_ROOM : undefined }, settings: openPage === undefined ? undefined : () => { openPage({ page: CONNECTION_PAGE, params: { [CONNECTION_PARAM]: row.key } }); }, organize, identify });
+    const own = itemsOf(row, { open, run, windows, credentials: openCredentials, quick: context.inspector === undefined ? undefined : { show: () => { peek(row.key); }, unavailable: context.inspector.hasRoom?.() === false ? NO_ROOM : undefined }, settings: openPage === undefined ? undefined : () => { openPage({ page: CONNECTION_PAGE, params: { [CONNECTION_PARAM]: row.key } }); }, organize, identify });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));
   });
   useQuickView(context, { key: peeked, set: peek, rows, folders: folders?.folders, menu, open });
-  return { menu, open, run, organize, identify, answer, dismiss, tell: setAnswer, editing, stopEditing, overflow, dialog, stopDialog: (told?: string) => { setDialog(undefined); setAnswer(told === undefined ? undefined : { tone: 'error', title: 'Nothing was reset.', text: told }); } };
+  // The Credentials page is offered with the answer while the connection it is about is the one the host refused on its credential, as the list says NOW: the refusal reaches the list after the answer does.
+  const shown = answer?.key !== undefined && openCredentials !== undefined && rows.some((candidate) => candidate.key === answer.key && candidate.credentialRefused === true) ? { ...answer, credentials: openCredentials } : answer;
+  return { menu, open, run, organize, identify, answer: shown, dismiss, tell: setAnswer, editing, stopEditing, overflow, dialog, stopDialog: (told?: string) => { setDialog(undefined); setAnswer(told === undefined ? undefined : { tone: 'error', title: 'Nothing was reset.', text: told }); } };
 }
