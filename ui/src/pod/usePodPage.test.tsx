@@ -823,6 +823,7 @@ describe('podPage: what it contributes', () => {
     expect(podPage.kind).toBe('detail');
     expect(podPage.usePage).toBe(usePodPage);
     expect(podPage.definition).toBe(podPageDefinition);
+    expect(podPage.usePrefetch).toBeTypeOf('function');
     expect(podPageDefinition).toEqual({
       kind: 'Pod',
       tile: { icon: 'box', tone: 'blue', type: 'type:kubernetes/k8s:/pods' },

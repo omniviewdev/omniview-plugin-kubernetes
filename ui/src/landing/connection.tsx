@@ -1,4 +1,4 @@
-import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
+import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, Pending, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
 import { connectionVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useMemo, useSyncExternalStore } from 'react';
 
@@ -51,7 +51,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
     return (
       <ViewFrame label={CONNECTION_TITLE} header={header}>
         <Stack gap={12}>
-          {!view.loaded ? <Text as="p" tone="muted">{READING_WORDS}</Text> : view.failed ? (
+          {!view.loaded ? <Text as="p" tone="muted"><Pending>{READING_WORDS}</Pending></Text> : view.failed ? (
             <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
           ) : (
             <Stack gap={12} align="center">

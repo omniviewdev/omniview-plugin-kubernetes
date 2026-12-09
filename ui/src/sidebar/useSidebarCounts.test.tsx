@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS, CLUSTER, CONFIG, KINDS, NETWORK, SIDEBAR_GROUPS, STORAGE, WORKLOADS } from '../kinds';
 
 import type { SidebarCounts } from './count';
+import { forgetSidebarCounts } from './countStores';
 import { openKey, publishOpenCount, resetOpenCounts, type OpenCountClaim } from './openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from './scope';
 import { MAX_ANSWER_AGE_MS, REFRESH_MS } from './store';
 import { fake, hooks, isCount, type FakeRead, type Outcome } from './testing';
-import { forgetSidebarCounts, useSidebarCounts, type SidebarCountsInput } from './useSidebarCounts';
+import { useSidebarCounts, type SidebarCountsInput } from './useSidebarCounts';
 
 // The sidebar's counts are read through the runtime's own hooks, a pool of four slots at a time, for what is on screen. The runtime is a fake that keeps count of the reads it is asked for (`./testing.ts`): a read
 // starts when a request key appears, is in flight until the test answers it, and is dropped, cancelled if it is in flight, when its last observer goes, as the real `useResources` does with `gcTime: 0`.

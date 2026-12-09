@@ -1,4 +1,4 @@
-import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type QueryScope, type ResourceType } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type ResourceType } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { ShellCount } from '../contract/shell';
@@ -6,9 +6,10 @@ import { KINDS, kindsOnScreen } from '../kinds';
 import { kindFailure } from '../kinds/state';
 
 import { sidebarCount, sumCounts, type SidebarCounts } from './count';
+import { countScopes, storeOf, type CountJob } from './countStores';
 import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts, type OpenCounts } from './openCounts';
-import { ALL_NAMESPACES, isNamespaced, MAX_NAMESPACE_READS, namespacesOf, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
-import { createCountStore, type CountStore } from './store';
+import { ALL_NAMESPACES, isNamespaced, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
+import type { CountStore } from './store';
 
 // The counts of the sidebar's entries, read through the runtime's own hooks: a count is a page of one of the kind (`useResources` with `pageSize: 1`, no collection), which the plugin's backend answers with
 // the page's count (`sourcePage.count`: exact, an estimate, or unknown) and keeps 30 s, at most four at a time. The runtime has no hook that reads a number of kinds, and a hook cannot run in a loop (the number
@@ -37,14 +38,6 @@ export type SidebarCountsInput = {
   readonly scope: NamespaceScope;
 };
 
-/** What one slot reads: a kind, in a connection and a scope. The key says which read it is; the rest is what the slot's hook asks for. */
-type CountJob = {
-  readonly key: string;
-  readonly route: AccessRoute;
-  readonly type: string;
-  readonly scope: QueryScope | undefined;
-};
-
 /** What one entry of the sidebar draws the count of: the kind, the open list that can say it, and the reads it is made of. */
 type CountEntry = {
   /** The id of the entry the count is drawn on: the page of the kind. */
@@ -62,13 +55,6 @@ const IDLE: AccessRoute = { connection: '' };
 
 /** No jobs: the same array, so that a wish of nothing is not a new wish. */
 const NO_JOBS: readonly CountJob[] = [];
-
-/** The independent reads that make up a scope's count, shared by scheduling and list handoff. */
-function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
-  const namespaces = namespacesOf(scope);
-  return namespaces.length === 0 ? [ALL_NAMESPACES] : namespaces.length > MAX_NAMESPACE_READS ? []
-    : namespaces.map<NamespaceScope>((namespace) => ({ kind: 'oneOf', namespaces: [namespace] }));
-}
 
 /**
  * One entry for each kind the catalog serves, in the order of the sidebar. A kind that lives in no namespace is read in none, whatever is chosen (it counts the same in any scope, so a change of scope does not read it again). A namespaced kind is read in
@@ -143,53 +129,6 @@ function useCountSlot(store: CountStore<CountJob>, slot: number, pluginID: strin
       store.settle(slot, job.key, sidebarCount(page.sourcePage.count));
     }
   }, [store, slot, job, error, page]);
-}
-
-/** What a sidebar of a plugin keeps beside what it draws: the scheduler and its answers, which outlive the sidebar's own mounts (a rail switch unmounts it and mounts it again), so a sidebar that comes back draws what it had. */
-const stores = new Map<string, { readonly store: CountStore<CountJob>; readonly stop: () => void }>();
-
-/**
- * The store of a plugin's counts. A list that opens takes its kind's count over from the sidebar's own read (`cancel`: what is in flight is cancelled, the answer it has is kept, so the number goes on being drawn
- * while the list has none to say), and a list that goes leaves the number it had said as the sidebar's answer (`seed`), so the kind is neither blank nor read again until it is due. Both are done here and not in the
- * hook, so that they happen while no sidebar is mounted too.
- */
-function storeOf(plugin: string): CountStore<CountJob> {
-  const held = stores.get(plugin);
-  if (held !== undefined) {
-    return held.store;
-  }
-
-  const store = createCountStore<CountJob>(() => Date.now());
-  const stop = subscribeOpenCounts((event) => {
-    if (event === undefined) {
-      return;
-    }
-
-    if ('claimed' in event) {
-      const { plugin: owner, connection, type, scope } = openKeyParts(event.claimed);
-      if (owner === plugin) {
-        store.cancel(new Set(countScopes(scopeOfKey(scope)).map((part) => openKey(owner, connection, type, part))));
-      }
-      return;
-    }
-
-    const { key, count } = event.withdrawn;
-    // A choice above the cap is never read, so a number that is no longer the list's would never be read again.
-    if (count !== undefined && count !== null && openKeyParts(key).plugin === plugin && countScopes(scopeOfKey(openKeyParts(key).scope)).length > 0) {
-      store.seed(key, count);
-    }
-  });
-  stores.set(plugin, { store, stop });
-  return store;
-}
-
-/** Forgets every plugin's counts, and stops listening to the lists. For tests, which share this module. */
-export function forgetSidebarCounts(): void {
-  for (const { store, stop } of stores.values()) {
-    stop();
-    store.reset();
-  }
-  stores.clear();
 }
 
 /**

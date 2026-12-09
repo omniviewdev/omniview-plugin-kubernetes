@@ -1,0 +1,85 @@
+import type { AccessRoute, QueryScope } from '@omniviewdev/runtime/ui/v1';
+
+import { sumCounts } from './count';
+import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts } from './openCounts';
+import { ALL_NAMESPACES, MAX_NAMESPACE_READS, namespacesOf, scopeOfKey, type NamespaceScope } from './scope';
+import { createCountStore, type CountStore } from './store';
+
+// What a sidebar of a plugin keeps beside what it draws: the scheduler of its counts and its answers. They outlive the sidebar's own mounts (a rail switch unmounts it and mounts it again), so a sidebar that comes back
+// draws what it had, and they are held here, apart from the hook that draws them, so that code that only wants to know a number (a prefetch deciding whether a list is too big to read ahead) need not import the sidebar.
+
+/** What one slot reads: a kind, in a connection and a scope. The key says which read it is; the rest is what the slot's hook asks for. */
+export type CountJob = {
+  readonly key: string;
+  readonly route: AccessRoute;
+  readonly type: string;
+  readonly scope: QueryScope | undefined;
+};
+
+/** The independent reads that make up a scope's count, shared by scheduling and list handoff. */
+export function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
+  const namespaces = namespacesOf(scope);
+  return namespaces.length === 0 ? [ALL_NAMESPACES] : namespaces.length > MAX_NAMESPACE_READS ? []
+    : namespaces.map<NamespaceScope>((namespace) => ({ kind: 'oneOf', namespaces: [namespace] }));
+}
+
+const stores = new Map<string, { readonly store: CountStore<CountJob>; readonly stop: () => void }>();
+
+/**
+ * The store of a plugin's counts. A list that opens takes its kind's count over from the sidebar's own read (`cancel`: what is in flight is cancelled, the answer it has is kept, so the number goes on being drawn
+ * while the list has none to say), and a list that goes leaves the number it had said as the sidebar's answer (`seed`), so the kind is neither blank nor read again until it is due. Both are done here and not in the
+ * hook, so that they happen while no sidebar is mounted too.
+ */
+export function storeOf(plugin: string): CountStore<CountJob> {
+  const held = stores.get(plugin);
+  if (held !== undefined) {
+    return held.store;
+  }
+
+  const store = createCountStore<CountJob>(() => Date.now());
+  const stop = subscribeOpenCounts((event) => {
+    if (event === undefined) {
+      return;
+    }
+
+    if ('claimed' in event) {
+      const { plugin: owner, connection, type, scope } = openKeyParts(event.claimed);
+      if (owner === plugin) {
+        store.cancel(new Set(countScopes(scopeOfKey(scope)).map((part) => openKey(owner, connection, type, part))));
+      }
+      return;
+    }
+
+    const { key, count } = event.withdrawn;
+    // A choice above the cap is never read, so a number that is no longer the list's would never be read again.
+    if (count !== undefined && count !== null && openKeyParts(key).plugin === plugin && countScopes(scopeOfKey(openKeyParts(key).scope)).length > 0) {
+      store.seed(key, count);
+    }
+  });
+  stores.set(plugin, { store, stop });
+  return store;
+}
+
+/** Forgets every plugin's counts, and stops listening to the lists. For tests, which share this module. */
+export function forgetSidebarCounts(): void {
+  for (const { store, stop } of stores.values()) {
+    stop();
+    store.reset();
+  }
+  stores.clear();
+}
+
+/**
+ * The last number the plugin has for how many objects a kind has in a scope, from an open list of it or from the sidebar's own answers, or `undefined` when it has none (nothing counted it, or it cannot count it). It reads and
+ * schedules nothing, and creates no store: it says what is known, as a person who looks at the sidebar would. An estimate is its number.
+ */
+export function lastCount(plugin: string, connection: string, kind: { readonly type: string; readonly namespaced: boolean }, scope: NamespaceScope): number | undefined {
+  const counted = kind.namespaced ? scope : ALL_NAMESPACES;
+  const live = openKey(plugin, connection, kind.type, counted);
+  const answers = stores.get(plugin)?.store.getSnapshot().answers;
+  const listed = getOpenCounts().get(live);
+  const parts = countScopes(counted).map((part) => answers?.get(openKey(plugin, connection, kind.type, part)));
+  // As the sidebar draws it (`countsOf`): the open list's number when it has one, else the sum of the parts when every one is read, else the number a list of this very choice said when it went.
+  const count = listed !== undefined ? listed : parts.includes(undefined) ? answers?.get(live) : sumCounts(parts);
+  return count === undefined || count === null ? undefined : typeof count === 'number' ? count : count.value;
+}

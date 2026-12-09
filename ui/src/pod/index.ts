@@ -3,6 +3,7 @@ import { typeKeyOf } from '../kinds/definition';
 import { EDITOR_TAB } from '../kinds/detail/editor/useDetailEditor';
 import { podDefinition } from '../kinds/pods/definition';
 import { CONTAINERS_TAB } from '../podspec/tab/view';
+import { usePrefetchObject } from '../kinds/prefetch';
 
 import { usePodPage } from './usePodPage';
 
@@ -20,6 +21,6 @@ export const podPageDefinition = {
   tabPoints: podDefinition.detail.tabPoints,
 } satisfies DetailPageDefinition;
 
-// The Pod page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's detail page draws, and its one data hook. `satisfies` is where the page's types
+// The Pod page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's detail page draws, its one data hook and the read of its object ahead of it. `satisfies` is where the page's types
 // meet the contract's.
-export const podPage = { kind: 'detail', definition: podPageDefinition, usePage: usePodPage } satisfies DetailPageV1;
+export const podPage = { kind: 'detail', definition: podPageDefinition, usePage: usePodPage, usePrefetch: (context) => { usePrefetchObject(podDefinition, context); } } satisfies DetailPageV1;

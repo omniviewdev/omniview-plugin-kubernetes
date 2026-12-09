@@ -145,13 +145,15 @@ export type KindSourceOptions = {
   readonly scope?: NamespaceScope;
   /** The attempt (`attempt` of the result) whose read the owner has narrowed to the namespaces chosen, after a refusal of the wide one. Absent: the wide plan. */
   readonly narrowedFor?: string | undefined;
+  /** Resolve the target and read no collection and no first set: for a read ahead of a list too big to be worth reading (`prefetch.ts`). A list never sets it. */
+  readonly targetOnly?: boolean;
 };
 
 /**
  * The read chain of a list and nothing else: the connection's readiness, the catalog, the resolved target of the kind's type, the collection of its source view and the first set beside it. It judges no authority,
  * keeps no fallback state and never connects, so what a list reads and what is read ahead of it name the same keys by construction. `useKindRows` is the list that judges what this reads.
  */
-export function useKindSource(kind: { readonly type: string }, { pluginID = PLUGIN_ID, connectionID, scope = ALL_NAMESPACES, narrowedFor }: KindSourceOptions) {
+export function useKindSource(kind: { readonly type: string }, { pluginID = PLUGIN_ID, connectionID, scope = ALL_NAMESPACES, narrowedFor, targetOnly = false }: KindSourceOptions) {
   const reading = connectionID !== undefined;
   const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
@@ -174,7 +176,7 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
   const plan = narrowed ? plans.narrow : plans.wide;
   const target = useResolvedResourceTarget({ pluginID, route, type: kind.type, scope: plan.constraint, enabled: served !== undefined });
   const admission = target.data;
-  const request = admission === undefined ? undefined : { targetId: admission.targetId, request: { target: admission.target, pageSize: FIRST_SET } };
+  const request = admission === undefined || targetOnly ? undefined : { targetId: admission.targetId, request: { target: admission.target, pageSize: FIRST_SET } };
 
   const collection = useResources({ pluginID, request, collection: true, live });
   const firstSet = useResources({ pluginID, request: collection.resources.data === undefined ? request : undefined, collection: false });

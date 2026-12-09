@@ -14,10 +14,10 @@ import { diskOf } from '../landing/organization/testing';
 import { change as changeViews, moveView } from '../landing/organization/views';
 import { connectionOf, hostOf, viewOf } from '../landing/testing';
 
+import { forgetSidebarCounts } from './countStores';
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
 import { MAX_NAMESPACE_READS } from './scope';
 import { fake, hooks, isCount, type FakeRead } from './testing';
-import { forgetSidebarCounts } from './useSidebarCounts';
 import { useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the

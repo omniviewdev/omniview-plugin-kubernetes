@@ -259,6 +259,12 @@ describe('the home page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }));
     expect(refresh).toHaveBeenCalledTimes(1);
   });
+
+  it('puts the words of a connections list that is still being read in the kit\'s pending part, so a quick read never flashes them', () => {
+    mount(Home, { loaded: false, failed: false, connections: [] });
+
+    expect(screen.getByText('Reading connections…').closest('[data-ov-part="pending"]')).not.toBeNull();
+  });
 });
 
 describe('the way to the plugin\'s settings', () => {
