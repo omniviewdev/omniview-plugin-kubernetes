@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import { cleanup, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -5,6 +8,7 @@ import { resourcesOf, scalesOf, budgetOf } from '../../resources';
 
 import { BudgetSection } from './BudgetSection';
 import { ResourcesSection } from './ResourcesSection';
+import styles from './sections.module.css';
 import { containerOf, renderSection, specOf } from './testing';
 
 // What a container asks for and is held to, as one bar for each resource, and what a Pod holds, as one tall bar for each: the bars are images named by their words, and the numbers are the model's.
@@ -161,5 +165,38 @@ describe('the bars of the resources of a container', () => {
     const { spec, container: one } = containerOf({ resources: { requests: { memory: '64Mi', cpu: '1' } }, resizePolicy: [{ resourceName: 'memory', restartPolicy: 'RestartContainer' }] });
     renderSection(<ResourcesSection model={resourcesOf(one)} scales={scalesOf(spec)} qos={BURSTABLE} />);
     expect(screen.getAllByRole('img', { name: 'Restarts the container' })).toHaveLength(1);
+  });
+});
+
+/** The rules of the plugin's stylesheet for these sections: each a selector, written for the elements of this page (the class names of a CSS module are hashed), and what it declares. */
+const rulesOf = (): ReadonlyArray<{ readonly selector: string; readonly declarations: string }> => {
+  const css = readFileSync(path.join(import.meta.dirname, 'sections.module.css'), 'utf8').replaceAll(/\/\*[\s\S]*?\*\//gu, '');
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector = '', declarations = '']) => ({
+    selector: selector.trim().replaceAll(/\.([A-Za-z][\w-]*)/gu, (_whole, name: string) => `.${styles[name] ?? name}`),
+    declarations,
+  }));
+};
+
+describe('the word of a part of the budget that is drawn as stripes', () => {
+  // A request that the spec does not state is the limit, and is drawn as stripes of the hue of its container; the name of the container is printed inside the part, and the stripes run through it. The kit's meter has no part for what is behind the word, so the
+  // plugin's stylesheet (the one layer a plugin may style in) puts the word on a plate of the track's colour, by the attributes the kit gives its parts. This holds the stylesheet to the kit's markup: a part that is renamed there is a plate that no longer lands.
+  const spec = specOf([{ resources: { limits: { cpu: '1' } } }, { resources: { requests: { cpu: '250m' }, limits: { cpu: '1' } } }]);
+  const plates = () => rulesOf().filter(({ declarations }) => /background(?:-color)?:\s*var\(--ov-progress-track\)/u.test(declarations));
+
+  it('stands on a plate of the colour of the track, and the word of a part that is not stripes does not', () => {
+    const { container } = renderSection(<BudgetSection model={budgetOf(spec)} qos={BURSTABLE} />);
+    const striped = container.querySelector('[data-ov-part="part"][data-ov-hatch="true"] [data-ov-part="text"]');
+    const plain = container.querySelector('[data-ov-part="part"]:not([data-ov-hatch]) [data-ov-part="text"]');
+    expect(striped).toHaveTextContent('c0');
+    expect(plain).toHaveTextContent('c1');
+    expect(plates().some(({ selector }) => striped?.matches(selector) === true)).toBe(true);
+    expect(plates().some(({ selector }) => plain?.matches(selector) === true)).toBe(false);
+  });
+
+  it('keeps a margin round it, so that the stripes show beside the plate', () => {
+    const { container } = renderSection(<BudgetSection model={budgetOf(spec)} qos={BURSTABLE} />);
+    const striped = container.querySelector('[data-ov-part="part"][data-ov-hatch="true"] [data-ov-part="text"]');
+    const [plate] = plates().filter(({ selector }) => striped?.matches(selector) === true);
+    expect(plate?.declarations).toMatch(/margin-inline:/u);
   });
 });
