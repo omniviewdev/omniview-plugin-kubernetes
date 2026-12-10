@@ -171,7 +171,7 @@ function Page({ selected = 'editor', label = 'Pod visit', location = context }: 
           <h2>{source.state.title}</h2>
           <p>{source.state.message}</p>
         </section>
-      ) : panel?.kind === 'custom' ? panel.content : panel?.kind === 'overview' ? (
+      ) : panel?.kind === 'custom' || panel?.kind === 'manifest-editor' ? panel.content : panel?.kind === 'overview' ? (
         <section aria-label="Overview">
           {[commands?.primary, ...commands?.secondary ?? []].map((command) => command && (
             <button key={command.id} type="button" onClick={command.onSelect} disabled={command.disabledReason !== undefined}>{command.label}</button>
@@ -336,6 +336,17 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   page.rerender(<Page />);
   await settleEditorMount();
   expect(source().value).toContain('busybox:3');
+});
+
+it('keeps the fallback draft local when the inline editor surface cannot open', async () => {
+  const reviewResourceChange = vi.fn<NonNullable<ContextV1['reviewResourceChange']>>();
+  present(initial, { canPreviewApply: true });
+  await mountEditor(<Page location={{ ...context, inlineResourceEditor: true, reviewResourceChange }} />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'busybox:2') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
+  expect(source().value).toContain('busybox:2');
+  expect(screen.queryByRole('button', { name: 'Preview on cluster' })).not.toBeInTheDocument();
+  expect(reviewResourceChange).not.toHaveBeenCalled();
 });
 
 it.each(['applied', 'outcome-unknown'] as const)('preserves later edits after a %s acknowledgement', async result => {

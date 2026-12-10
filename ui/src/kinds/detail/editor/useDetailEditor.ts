@@ -22,7 +22,7 @@ export function useDetailEditor(
   source: DetailSource,
   view: EditorObservation,
   { kind, type, name, namespace }: SourceIdentity,
-  { plugin, route, reviewResourceChange }: Pick<ContextV1, 'plugin' | 'route' | 'reviewResourceChange'>,
+  { plugin, route, reviewResourceChange, inlineResourceEditor }: Pick<ContextV1, 'plugin' | 'route' | 'reviewResourceChange' | 'inlineResourceEditor'>,
   selectedConnection: string | undefined,
   exact: boolean,
 ): EditorSource {
@@ -58,33 +58,33 @@ export function useDetailEditor(
   const target = view.currentTarget;
   const observed = exact && readable !== undefined && readable === view.currentRecord &&
     target?.target.representation === readable.record.representation.id ? readable : undefined;
-  const review = reviewResourceChange !== undefined && view.canPreviewApply && observed !== undefined &&
-    !hasProtectedAnnotations(observed.record.body) ? reviewResourceChange : undefined;
+  const eligible = view.canPreviewApply && observed !== undefined && !hasProtectedAnnotations(observed.record.body);
+  const review = !inlineResourceEditor && eligible ? reviewResourceChange : undefined;
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind} is denied`, message: failureMessage } :
     access === 'needs-sign-in' ? { title: `Sign in to open the ${kind} editor`, message: failureMessage } :
     draftInAnotherConnection ? { title: 'Local draft unavailable', message: 'This draft belongs to the original connection.' } :
     privateDraft ? { title: 'Local draft unavailable', message: `The draft stays hidden until the original ${kind} can be read.` } :
     readable === undefined ? { title: 'Manifest unavailable', message: `The editor stays hidden until this ${kind} can be read.` } : undefined;
-  const editor: DetailTabContent = {
-    kind: 'custom',
-    fill: true,
-    content: unavailable !== undefined
-      ? createElement(ErrorBody, unavailable)
-      : createElement(Suspense, { fallback: loading }, createElement(ManifestEditor, {
-          key: selectedConnection === route.connection ? key : JSON.stringify([key, selectedConnection]),
-          pluginID: plugin,
-          identity,
-          draft,
-          displayed: readable?.record,
-          current: observed,
-          target: observed === undefined ? undefined : target,
-          reviewResourceChange: review,
-        })),
-  };
+  const content = unavailable !== undefined
+    ? createElement(ErrorBody, unavailable)
+    : createElement(Suspense, { fallback: loading }, createElement(ManifestEditor, {
+        key: selectedConnection === route.connection ? key : JSON.stringify([key, selectedConnection]),
+        pluginID: plugin,
+        identity,
+        draft,
+        displayed: readable?.record,
+        current: observed,
+        target: observed === undefined ? undefined : target,
+        reviewResourceChange: review,
+      }));
+  const inline = inlineResourceEditor === true && eligible && unavailable === undefined && !unsaved;
+  const editor: DetailTabContent = inline
+    ? { kind: 'manifest-editor', content }
+    : { kind: 'custom', fill: true, content };
   return {
     source: { ...source, view: { ...presented, tabs: { ...presented?.tabs, editor } } },
     unsaved,
-    resourceChangeSource: unavailable === undefined && review !== undefined ? observed : undefined,
+    resourceChangeSource: unavailable === undefined && (inline || review !== undefined) ? observed : undefined,
   };
 }
