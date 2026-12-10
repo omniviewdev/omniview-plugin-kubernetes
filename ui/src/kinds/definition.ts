@@ -1,9 +1,9 @@
 import type { IconName, KindTileTone, MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
-import { typeVisualKey, type HostRecord, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
-import type { ReactNode } from 'react';
+import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import type { ComponentType, ReactNode } from 'react';
 
 import type { ListFilterCatalog, MenuOutlet } from '../contract/page';
-import type { ConnectionSettingsV1, DetailView, PanelHostV1, RouteV1 } from '../contract/v1';
+import type { ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 import type { TemplateSubject } from '../podspec/subject';
 
@@ -216,6 +216,11 @@ export type KindDetail = {
   readonly identity: ObjectIdentity;
   /** What the page says of the object the record holds: its header, summary, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord) => KindOverview;
+  /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
+  readonly primaryTab?: {
+    readonly tab: DetailTab;
+    readonly Body: ComponentType<{ readonly pluginID: string; readonly record: HostRecord; readonly target: ResolvedResourceTarget }>;
+  };
   /**
    * What the object says of the Pods it makes: the template of its spec, with the labels and annotations its Pods are made with and the namespace they are made in. A pure function of the record, read once for each record object
    * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.

@@ -23,8 +23,12 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
       identity: { name: 'name', ...(kind.detail.identity.length === 2 ? { facets: ['namespace'] } : {}) },
       // The list the object is read from: the crumb above it, and the sidebar entry that stays selected while the object is open.
       list: { page: kind.page, label: kind.nouns.other },
-      // A kind that makes Pods has the Containers tab between the two: its definition is what says it reads a Pod template, and the page never names a kind.
-      tabs: [{ id: 'overview', label: 'Overview' }, ...(kind.detail.podTemplate === undefined ? [] : [CONTAINERS_TAB]), ...(withEditor ? [EDITOR_TAB] : [])],
+      tabs: [
+        ...(kind.detail.primaryTab ? [kind.detail.primaryTab.tab] : []),
+        { id: 'overview', label: 'Overview' },
+        ...(kind.detail.podTemplate === undefined ? [] : [CONTAINERS_TAB]),
+        ...(withEditor ? [EDITOR_TAB] : []),
+      ],
       // The tab points the page places, stated ahead of its data, so that a row's menu is offered a tab of this page only for one of them.
       ...(kind.detail.tabPoints === undefined ? {} : { tabPoints: kind.detail.tabPoints }),
     },

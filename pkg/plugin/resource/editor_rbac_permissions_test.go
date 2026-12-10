@@ -1,0 +1,468 @@
+package resource
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stypes "k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
+)
+
+const rbacPermissionsID = "kubernetes.rbac-permissions.v1"
+
+type rbacConsumer struct {
+	provider *kubernetesProvider
+	kube     *fake.Clientset
+	ctx      context.Context
+	route    resourcev2.AccessRoute
+}
+
+func newRBACConsumer(t *testing.T, roleVerbs metav1.Verbs, objects ...runtime.Object) rbacConsumer {
+	t.Helper()
+	ctx := t.Context()
+	scheme := runtime.NewScheme()
+	require.NoError(t, rbacv1.AddToScheme(scheme))
+	kube := fake.NewSimpleClientset(objects...)
+	client := &clients.ClientSet{KubeClient: kube, DynamicClient: dynamicfake.NewSimpleDynamicClient(scheme, objects...)}
+	bindings, err := buildNativeTypes(ctx, nativeDiscovery{lists: []*metav1.APIResourceList{{
+		GroupVersion: rbacv1.SchemeGroupVersion.String(),
+		APIResources: []metav1.APIResource{
+			{Name: "roles", Kind: "Role", Namespaced: true, Verbs: roleVerbs},
+			{Name: "clusterroles", Kind: "ClusterRole", Verbs: metav1.Verbs{"get"}},
+			{Name: "rolebindings", Kind: "RoleBinding", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+		},
+	}}})
+	require.NoError(t, err)
+	connection := types.Connection{ID: "rbac-fixture", Name: "RBAC fixture"}
+	route := resourcev2.AccessRoute{Connection: connection.ID}
+	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
+	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, client, bindings, nil, nativeTestAny())
+	require.NoError(t, err)
+	provider.catalogs = map[string]*nativeCatalogSnapshot{connection.ID: snapshot}
+	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
+		Catalog:             provider.catalog,
+		ResolveRegistration: provider.registration,
+		ErrorClassifier:     &kubeErrorClassifier{},
+		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
+			LoadConnections: func(context.Context) ([]types.Connection, error) { return []types.Connection{connection}, nil },
+			CreateClient:    func(context.Context, types.Connection) (*clients.ClientSet, error) { return client, nil },
+			DestroyClient:   (&kubeConnectionProvider{logger: provider.logger}).DestroyClient,
+		},
+	})
+	require.NoError(t, err)
+	provider.Controller = controller
+	t.Cleanup(func() { require.NoError(t, controller.Close()) })
+	_, err = controller.LoadConnections(ctx)
+	require.NoError(t, err)
+	_, err = controller.StartConnection(ctx, connection.ID)
+	require.NoError(t, err)
+	catalog, err := provider.Catalog(ctx, resourcev2.CatalogRequest{Route: route})
+	require.NoError(t, err)
+	return rbacConsumer{provider, kube, resourcev2.WithCatalogRevisionForRoute(ctx, "kubernetes", route, catalog.Revision), route}
+}
+
+// Use the discovered descriptor, reference and version a consumer gets from the provider.
+func (c rbacConsumer) request(t *testing.T, resource, name, namespace string) resourcev2.ActionRequest {
+	t.Helper()
+	token := "k8s:rbac.authorization.k8s.io/" + resource
+	descriptors, err := c.provider.GetActions(c.ctx, c.route, token)
+	require.NoError(t, err)
+	index := slices.IndexFunc(descriptors, func(d resourcev2.ActionDescriptor) bool { return d.ID == rbacPermissionsID })
+	require.NotEqual(t, -1, index, "declared permissions must be available for %s", token)
+	descriptor := &descriptors[index]
+	require.Equal(t, resourcev2.ActionScopeInstance, descriptor.Scope)
+	require.False(t, descriptor.Streaming)
+	require.False(t, descriptor.Dangerous)
+	require.NotNil(t, descriptor.ParamsSchema)
+	require.Equal(t, []string{"resourceVersion"}, descriptor.ParamsSchema.Required)
+	require.NotNil(t, descriptor.OutputSchema)
+	require.ElementsMatch(t, []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows"}, descriptor.OutputSchema.Required)
+
+	address := resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "rbac-fixture-authority", Type: token, ID: name}
+	if namespace != "" {
+		address.Scope = []resourcev2.ScopeEntry{{Dimension: "namespace", Value: namespace}}
+	}
+	record, err := c.provider.Get(c.ctx, resourcev2.GetRequest{
+		Route: c.route, Reference: resourcev2.ResourceReference{Address: address},
+		Representation: nativeRepresentationVersion + "/" + rbacv1.SchemeGroupVersion.String(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, record.SourceRevision)
+	return resourcev2.ActionRequest{
+		Route: c.route, Reference: record.Reference, Action: rbacPermissionsID, ExpectedDescriptor: descriptor,
+		Input: editorTestValue(t, map[string]any{"resourceVersion": *record.SourceRevision}),
+	}
+}
+
+func rbacConsumerResult(t *testing.T, value resourcev2.Value) rbacPermissionsV1 {
+	t.Helper()
+	wire, err := resourcev2.ToProtoValue(value)
+	require.NoError(t, err)
+	value, err = resourcev2.FromProtoValue(wire)
+	require.NoError(t, err)
+	for _, domain := range []string{"rows", "urlRows"} {
+		require.Equal(t, "list", value.Map[domain].Kind)
+		for _, row := range value.Map[domain].List {
+			for _, property := range []string{"id", "group", "resource", "resourceNames", "nonResourceURL", "verbs"} {
+				require.Contains(t, row.Map, property)
+			}
+		}
+	}
+	native, err := resourcev2.NativeFromValue(value)
+	require.NoError(t, err)
+	data, err := json.Marshal(native)
+	require.NoError(t, err)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var result rbacPermissionsV1
+	require.NoError(t, decoder.Decode(&result))
+	ids := make(map[string]struct{}, len(result.Rows)+len(result.URLRows))
+	for _, rows := range [][]rbacPermissionRowV1{result.Rows, result.URLRows} {
+		for i := range rows {
+			row := &rows[i]
+			require.NotEmpty(t, row.ID)
+			require.NotContains(t, ids, row.ID, "distinct declared targets need distinct row IDs")
+			ids[row.ID] = struct{}{}
+			row.ID = ""
+		}
+	}
+	return result
+}
+
+func requireRBACPointRead(t *testing.T, kube *fake.Clientset, resource, namespace, name string) {
+	t.Helper()
+	actions := kube.Actions()
+	require.Len(t, actions, 1, "must read only the target, not subjects, bindings, or discovery")
+	get, ok := actions[0].(clienttesting.GetAction)
+	require.True(t, ok, "expected a point GET, got %s", actions[0].GetVerb())
+	require.Equal(t, rbacv1.SchemeGroupVersion.WithResource(resource), get.GetResource())
+	require.Equal(t, namespace, get.GetNamespace())
+	require.Equal(t, name, get.GetName())
+}
+
+func TestRBACPermissionsRoleProjectsExactGrants(t *testing.T) {
+	role := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "viewer", Namespace: "shop", UID: "role-uid", ResourceVersion: "opaque:52"},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"extensions", "apps", "apps"}, Resources: []string{"deployments/scale", "deployments", "deployments"}, ResourceNames: []string{"blue", "amber", "blue"}, Verbs: []string{"get", "get"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, ResourceNames: []string{"amber", "blue"}, Verbs: []string{"patch"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, ResourceNames: []string{"amber"}, Verbs: []string{"update"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, Verbs: []string{"approve"}},
+			{APIGroups: []string{""}, Resources: []string{"pods", "*/status"}, Verbs: []string{"get"}},
+			{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"*"}},
+		},
+	}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	request := consumer.request(t, "roles", role.Name, role.Namespace)
+	result, err := consumer.provider.Action(consumer.ctx, request)
+	require.NoError(t, err)
+	requireRBACPointRead(t, consumer.kube, "roles", "shop", "viewer")
+	matrix := rbacConsumerResult(t, result)
+	require.Equal(t, "opaque:52", matrix.ResourceVersion)
+	require.Equal(t, []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "*", "approve"}, matrix.Columns)
+	require.Equal(t, []rbacPermissionRowV1{
+		{Resource: "*/status", ResourceNames: []string{}, Verbs: []string{"get"}},
+		{Resource: "pods", ResourceNames: []string{}, Verbs: []string{"get"}},
+		{Group: "*", Resource: "*", ResourceNames: []string{}, Verbs: []string{"*"}},
+		{Group: "apps", Resource: "deployments", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get"}},
+		{Group: "apps", Resource: "deployments/scale", ResourceNames: []string{}, Verbs: []string{"approve"}},
+		{Group: "apps", Resource: "deployments/scale", ResourceNames: []string{"amber"}, Verbs: []string{"update"}},
+		{Group: "apps", Resource: "deployments/scale", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get", "patch"}},
+		{Group: "extensions", Resource: "deployments", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get"}},
+		{Group: "extensions", Resource: "deployments/scale", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get"}},
+	}, matrix.Rows)
+	require.Equal(t, []string{}, matrix.URLColumns)
+	require.Equal(t, []rbacPermissionRowV1{}, matrix.URLRows)
+
+	reordered := role.DeepCopy()
+	slices.Reverse(reordered.Rules)
+	for i := range reordered.Rules {
+		rule := &reordered.Rules[i]
+		slices.Reverse(rule.APIGroups)
+		slices.Reverse(rule.Resources)
+		slices.Reverse(rule.ResourceNames)
+		slices.Reverse(rule.Verbs)
+	}
+	require.NoError(t, consumer.kube.Tracker().Update(rbacv1.SchemeGroupVersion.WithResource("roles"), reordered, role.Namespace))
+	again, err := consumer.provider.Action(consumer.ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, result, again, "ordering and row IDs must not depend on the rule order")
+}
+
+func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {
+	urlRules := []rbacv1.PolicyRule{
+		{NonResourceURLs: []string{"/healthz", "/apis/*", "/healthz"}, Verbs: []string{"get"}},
+		{NonResourceURLs: []string{"/apis/*"}, Verbs: []string{"head", "propfind"}},
+	}
+	urlRows := []rbacPermissionRowV1{
+		{NonResourceURL: "/apis/*", ResourceNames: []string{}, Verbs: []string{"get", "head", "propfind"}},
+		{NonResourceURL: "/healthz", ResourceNames: []string{}, Verbs: []string{"get"}},
+	}
+	urlWildcard := rbacv1.PolicyRule{NonResourceURLs: []string{"*"}, Verbs: []string{"*"}}
+	withURLWildcard := append([]rbacPermissionRowV1{{NonResourceURL: "*", ResourceNames: []string{}, Verbs: []string{"*"}}}, urlRows...)
+	mixed := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "resource-wildcard", UID: "cluster-role-mixed", ResourceVersion: "42"},
+		Rules:      append(slices.Clone(urlRules), rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"*", "approve"}}),
+		AggregationRule: &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{
+			MatchLabels: map[string]string{"include": "yes"},
+		}}},
+	}
+	reverse := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "url-wildcard", UID: "cluster-role-reverse", ResourceVersion: "42"},
+		Rules:      append(slices.Clone(urlRules), urlWildcard, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list"}}),
+	}
+	urls := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "urls", UID: "cluster-role-urls", ResourceVersion: "42", Labels: map[string]string{"include": "yes"}},
+		Rules:      append(slices.Clone(urlRules), urlWildcard),
+	}
+	empty := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "empty", UID: "cluster-role-empty", ResourceVersion: "42"}}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, mixed, reverse, urls, empty)
+	resourceColumns := []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}
+	httpColumns := []string{"get", "head", "post", "put", "patch", "delete", "options", "connect", "trace"}
+	httpWildcardColumns := append(slices.Clone(httpColumns), "*", "propfind")
+	for _, test := range []struct {
+		role *rbacv1.ClusterRole
+		want rbacPermissionsV1
+	}{
+		{mixed, rbacPermissionsV1{
+			ResourceVersion: "42", Columns: append(slices.Clone(resourceColumns), "*", "approve"),
+			Rows:       []rbacPermissionRowV1{{Group: "*", Resource: "*", ResourceNames: []string{}, Verbs: []string{"*", "approve"}}},
+			URLColumns: append(slices.Clone(httpColumns), "propfind"), URLRows: urlRows,
+		}},
+		{reverse, rbacPermissionsV1{
+			ResourceVersion: "42", Columns: resourceColumns,
+			Rows:       []rbacPermissionRowV1{{Resource: "pods", ResourceNames: []string{}, Verbs: []string{"list"}}},
+			URLColumns: httpWildcardColumns, URLRows: withURLWildcard,
+		}},
+		{urls, rbacPermissionsV1{
+			ResourceVersion: "42", Columns: []string{}, Rows: []rbacPermissionRowV1{},
+			URLColumns: httpWildcardColumns, URLRows: withURLWildcard,
+		}},
+		{empty, rbacPermissionsV1{
+			ResourceVersion: "42", Columns: []string{}, Rows: []rbacPermissionRowV1{},
+			URLColumns: []string{}, URLRows: []rbacPermissionRowV1{},
+		}},
+	} {
+		t.Run(test.role.Name, func(t *testing.T) {
+			consumer.kube.ClearActions()
+			request := consumer.request(t, "clusterroles", test.role.Name, "")
+			result, err := consumer.provider.Action(consumer.ctx, request)
+			require.NoError(t, err)
+			requireRBACPointRead(t, consumer.kube, "clusterroles", "", test.role.Name)
+			require.Equal(t, test.want, rbacConsumerResult(t, result))
+		})
+	}
+}
+
+func TestRBACPermissionsRequiresReadableRole(t *testing.T) {
+	consumer := newRBACConsumer(t, metav1.Verbs{"list"})
+	for _, token := range []string{"k8s:rbac.authorization.k8s.io/roles", "k8s:rbac.authorization.k8s.io/rolebindings"} {
+		descriptors, err := consumer.provider.GetActions(consumer.ctx, consumer.route, token)
+		require.NoError(t, err)
+		for _, descriptor := range descriptors {
+			require.NotEqual(t, rbacPermissionsID, descriptor.ID, token)
+		}
+	}
+}
+
+func TestRBACPermissionsRejectsInvalidOrChangedRecords(t *testing.T) {
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "viewer", Namespace: "shop", UID: "role-uid", ResourceVersion: "opaque:52"}}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	original := consumer.request(t, "roles", role.Name, role.Namespace)
+	versionInput := func(input map[string]any) func(*resourcev2.ActionRequest) {
+		return func(request *resourcev2.ActionRequest) { request.Input = editorTestValue(t, input) }
+	}
+	empty, previousUID := "", "previous-uid"
+	for _, test := range []struct {
+		name   string
+		mutate func(*resourcev2.ActionRequest)
+		code   string
+		reads  int
+	}{
+		{"missing revision", versionInput(map[string]any{}), "INVALID_REQUEST", 0},
+		{"empty revision", versionInput(map[string]any{"resourceVersion": ""}), "INVALID_REQUEST", 0},
+		{"non-string revision", versionInput(map[string]any{"resourceVersion": 52}), "INVALID_REQUEST", 0},
+		{"unknown parameter", versionInput(map[string]any{"resourceVersion": "opaque:52", "subject": "viewer"}), "INVALID_REQUEST", 0},
+		{"missing incarnation", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = nil }, "INVALID_REQUEST", 0},
+		{"empty incarnation", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = &empty }, "INVALID_REQUEST", 0},
+		{"type instead of instance", func(r *resourcev2.ActionRequest) {
+			r.TypeTarget = &resourcev2.TypeActionTarget{Provider: r.Reference.Address.Provider, Authority: r.Reference.Address.Authority, Type: r.Reference.Address.Type, Scope: nativeServedScope(true, nativeTestAny())}
+			r.Reference = resourcev2.ResourceReference{}
+		}, "INVALID_REQUEST", 0},
+		{"changed revision", versionInput(map[string]any{"resourceVersion": "opaque:51"}), "CONFLICT", 1},
+		{"replaced role at same revision", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = &previousUID }, "CONFLICT", 1},
+		{"deleted role", func(r *resourcev2.ActionRequest) { r.Reference.Address.ID = "deleted" }, "NOT_FOUND", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			consumer.kube.ClearActions()
+			request := original
+			test.mutate(&request)
+			result, err := consumer.provider.Action(consumer.ctx, request)
+			require.Equal(t, test.code, resourcev2.ErrorCode(err), "%v", err)
+			require.Empty(t, result.Kind, "do not hand back other grants")
+			require.Len(t, consumer.kube.Actions(), test.reads)
+		})
+	}
+}
+
+func TestRBACPermissionsPreservesReadFailures(t *testing.T) {
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "viewer", Namespace: "shop", UID: "role-uid", ResourceVersion: "42"}}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	request := consumer.request(t, "roles", role.Name, role.Namespace)
+	var serverError error
+	consumer.kube.PrependReactor("get", "roles", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, serverError
+	})
+	const diagnostic = "private server diagnostic"
+	for _, test := range []struct {
+		code string
+		err  error
+	}{
+		{"UNAUTHORIZED", apierrors.NewUnauthorized(diagnostic)},
+		{"FORBIDDEN", apierrors.NewForbidden(rbacv1.SchemeGroupVersion.WithResource("roles").GroupResource(), role.Name, errors.New(diagnostic))},
+		{"UNAVAILABLE", apierrors.NewServiceUnavailable(diagnostic)},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			serverError = test.err
+			consumer.kube.ClearActions()
+			result, err := consumer.provider.Action(consumer.ctx, request)
+			require.Equal(t, test.code, resourcev2.ErrorCode(err), "%v", err)
+			require.NotContains(t, err.Error(), diagnostic)
+			require.Empty(t, result.Kind)
+			requireRBACPointRead(t, consumer.kube, "roles", role.Namespace, role.Name)
+		})
+	}
+
+	ctx, cancel := context.WithCancel(consumer.ctx)
+	cancel()
+	consumer.kube.ClearActions()
+	_, err := consumer.provider.Action(ctx, request)
+	require.Equal(t, "CANCELLED", resourcev2.ErrorCode(err))
+	require.Empty(t, consumer.kube.Actions())
+
+	inFlight, stopRead := context.WithCancel(consumer.ctx)
+	defer stopRead()
+	consumer.kube.PrependReactor("get", "roles", func(clienttesting.Action) (bool, runtime.Object, error) {
+		stopRead()
+		return true, role, nil
+	})
+	result, err := consumer.provider.Action(inFlight, request)
+	require.Equal(t, "CANCELLED", resourcev2.ErrorCode(err))
+	require.Empty(t, result.Kind, "a canceled read cannot deliver grant evidence")
+	requireRBACPointRead(t, consumer.kube, "roles", role.Namespace, role.Name)
+}
+
+func TestRBACPermissionsRejectsIncompleteRoleResponse(t *testing.T) {
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "viewer", Namespace: "shop", UID: "role-uid", ResourceVersion: "42"}}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	request := consumer.request(t, "roles", role.Name, role.Namespace)
+	malformed := role.DeepCopy()
+	malformed.Rules = []rbacv1.PolicyRule{
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}},
+		{APIGroups: []string{""}, Resources: []string{"secrets"}},
+	}
+	other := role.DeepCopy()
+	other.Name = "other"
+	var returned runtime.Object
+	consumer.kube.PrependReactor("get", "roles", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, returned, nil
+	})
+	for _, test := range []struct {
+		name string
+		role runtime.Object
+	}{{"missing", nil}, {"invalid rule", malformed}, {"different address", other}} {
+		t.Run(test.name, func(t *testing.T) {
+			returned = test.role
+			result, err := consumer.provider.Action(consumer.ctx, request)
+			require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(err), "%v", err)
+			require.Empty(t, result.Kind)
+		})
+	}
+}
+
+func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
+	groups, resources := make([]string, 80), make([]string, 80)
+	for i := range groups {
+		groups[i] = "group" + strconv.Itoa(i) + ".example"
+		resources[i] = "resources" + strconv.Itoa(i)
+	}
+	manyNames, longNames := make([]string, 40), make([]string, 12)
+	for i := range manyNames {
+		manyNames[i] = "name-" + strconv.Itoa(i)
+	}
+	for i := range longNames {
+		longNames[i] = strings.Repeat("n", 238) + strconv.Itoa(i)
+	}
+	role := func(name string, names []string) *rbacv1.Role {
+		return &rbacv1.Role{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "shop", UID: k8stypes.UID("uid-" + name), ResourceVersion: "42"},
+			Rules:      []rbacv1.PolicyRule{{APIGroups: groups, Resources: resources, ResourceNames: names, Verbs: []string{"get"}}},
+		}
+	}
+	large, wide := role("many-nodes", manyNames), role("many-bytes", longNames)
+	repeated := role("repeated-rule-work", nil)
+	repeated.Rules[0].Verbs = []string{"get", "list", "watch"}
+	// The 6,400 distinct rows readily fit the result; attempting the same
+	// Cartesian product and verb grants 48 times exceeds the work budget.
+	repeated.Rules = slices.Repeat(repeated.Rules, 48)
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, large, wide, repeated)
+	for _, role := range []*rbacv1.Role{large, wide, repeated} {
+		t.Run(role.Name, func(t *testing.T) {
+			request := consumer.request(t, "roles", role.Name, role.Namespace)
+			result, err := consumer.provider.Action(consumer.ctx, request)
+			require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err), "%v", err)
+			require.Empty(t, result.Kind, "never present truncated permissions as the complete result")
+		})
+	}
+}
+
+func BenchmarkRBACPermissionsProjection(b *testing.B) {
+	for _, size := range []int{32, 256} {
+		b.Run(strconv.Itoa(size)+"-rules", func(b *testing.B) {
+			rules := make([]rbacv1.PolicyRule, 0, size+2)
+			rules = append(rules,
+				rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"*"}},
+				rbacv1.PolicyRule{NonResourceURLs: []string{"/apis/*", "/healthz"}, Verbs: []string{"get"}},
+			)
+			for i := range size {
+				resource := "widgets" + strconv.Itoa(i%(size/2))
+				verbs := []string{"get", "watch", "list"}
+				if i >= size/2 {
+					verbs = []string{"get", "patch"}
+				}
+				rules = append(rules, rbacv1.PolicyRule{
+					APIGroups: []string{"example.io", "apps"}, Resources: []string{resource, resource + "/status"},
+					ResourceNames: []string{"blue", "amber"}, Verbs: verbs,
+				})
+			}
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				matrix, err := projectRBACPermissionsV1(ctx, "42", rules)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, err := matrix.value(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

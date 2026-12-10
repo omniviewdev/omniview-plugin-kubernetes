@@ -74,7 +74,7 @@ for (const capture of golden.captures) {
           const shown = field('role').display(row, now);
           expect(shown).toEqual(
             object.roleRef.kind === 'ClusterRole'
-              ? { kind: 'text', text: object.roleRef.name, tip: printed }
+              ? { kind: 'ref', ref: { kind: 'ClusterRole', name: object.roleRef.name }, text: object.roleRef.name, tip: printed }
               : { kind: 'text', text: printed },
           );
         });
@@ -149,7 +149,8 @@ describe('the fixture covers what the list has to show', () => {
       tip: 'k2b2:readers, bob, builder',
     });
     expect(shown('k2b2-readers', 'role')).toEqual({
-      kind: 'text',
+      kind: 'ref',
+      ref: { kind: 'ClusterRole', name: 'k2b2-reader' },
       text: 'k2b2-reader',
       tip: 'ClusterRole/k2b2-reader',
     });
@@ -184,7 +185,8 @@ describe('the fixture covers what the list has to show', () => {
       subjects: ['kubeadm:cluster-admins'],
     });
     expect(shown('kubeadm:cluster-admins', 'role')).toEqual({
-      kind: 'text',
+      kind: 'ref',
+      ref: { kind: 'ClusterRole', name: 'cluster-admin' },
       text: 'cluster-admin',
       tip: 'ClusterRole/cluster-admin',
     });

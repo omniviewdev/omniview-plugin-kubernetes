@@ -216,26 +216,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     }
   });
 
-  it("has a page of one object for the nine kinds of the first batch, the ReplicaSet and the Secret, PersistentVolume, PersistentVolumeClaim, ServiceAccount and StorageClass, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
-    expect(
-      KINDS.filter((kind) => kind.detail?.overview !== undefined).map((kind) => kind.kind),
-    ).toEqual([
-      'Node',
-      'Namespace',
-      'Deployment',
-      'StatefulSet',
-      'DaemonSet',
-      'ReplicaSet',
-      'Job',
-      'CronJob',
-      'ConfigMap',
-      'Secret',
-      'Service',
-      'PersistentVolume',
-      'PersistentVolumeClaim',
-      'StorageClass',
-      'ServiceAccount',
-    ]);
+  it('registers the custom Pod page outside the generic overview registry', () => {
     expect(
       KINDS.filter((kind) => kind.detail !== undefined && kind.detail.overview === undefined).map(
         (kind) => kind.kind,

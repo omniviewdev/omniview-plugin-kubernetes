@@ -22,8 +22,8 @@ const LISTS = [
   'serviceaccounts', 'roles', 'clusterroles', 'rolebindings', 'clusterrolebindings',
 ];
 
-/** The pages of one object that the generic detail page draws, in the order of the sidebar: the first batch of kinds (K2c-1). */
-const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'serviceaccount'];
+/** Well-known detail routes and their public page IDs. */
+const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'serviceaccount', 'role', 'clusterrole'];
 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
@@ -252,6 +252,8 @@ describe('the contribution', () => {
       ['persistentvolumeclaim', 'PersistentVolumeClaim', 'persistentvolumeclaims', ['namespace']],
       ['storageclass', 'StorageClass', 'storageclasses', undefined],
       ['serviceaccount', 'ServiceAccount', 'serviceaccounts', ['namespace']],
+      ['role', 'Role', 'roles', ['namespace']],
+      ['clusterrole', 'ClusterRole', 'clusterroles', undefined],
     ]);
   });
 

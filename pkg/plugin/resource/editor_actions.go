@@ -49,6 +49,10 @@ func editorActionDescriptors(binding nativeType) []resourcev2.ActionDescriptor {
 		if verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, secretValueDescriptor())
 		}
+	case rbacRoleType, rbacClusterRoleType:
+		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
+			result = append(result, rbacPermissionsDescriptor())
+		}
 	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
 			add("kubernetes.cert-manager.v1", "cert-manager workflow", resourcev2.ActionScopeInstance)
@@ -116,7 +120,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction:
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, rbacPermissionsAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -158,6 +162,9 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 	}
 	if request.Action == secretValueAction {
 		return secretValue(ctx, client, binding, request, namespace)
+	}
+	if request.Action == rbacPermissionsAction {
+		return rbacPermissions(ctx, client, request, namespace)
 	}
 	if request.Action == "kubernetes.cert-manager.v1" {
 		return editorCertManager(ctx, client, binding, request, namespace)

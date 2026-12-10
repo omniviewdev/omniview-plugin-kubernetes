@@ -1,6 +1,7 @@
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { roleDetail } from '../roles/detail';
 import { wildcardResourceFilter } from '../roles/rules';
 
 import { clusterRoleRecord, clusterRoleRow, clusterRoleRows, clusterRoleSearchText, type ClusterRoleRow } from './row';
@@ -87,4 +88,5 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
         ageCell(createdAt, now, 'The ClusterRole has no creation time.'),
     },
   ],
+  detail: { page: 'clusterrole', identity: ['name'], ...roleDetail },
 };

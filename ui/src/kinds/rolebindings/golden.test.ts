@@ -53,7 +53,10 @@ for (const capture of golden.captures) {
           expect(printed).toBe(`${object.roleRef.kind}/${object.roleRef.name}`);
 
           const shown = field('role').display(row, now);
-          expect(shown).toEqual(object.roleRef.kind === 'Role' ? { kind: 'text', text: object.roleRef.name, tip: printed } : { kind: 'text', text: printed });
+          const { kind, name } = object.roleRef;
+          expect(shown).toEqual(kind === 'Role'
+            ? { kind: 'ref', ref: { kind, name, namespace: object.metadata.namespace }, text: name, tip: printed }
+            : { kind: 'ref', ref: { kind, name }, text: printed });
         });
 
         it('Subjects: the name of each subject once, in order, the first two in the cell and the whole list in the tip', () => {
@@ -104,7 +107,7 @@ describe('the fixture covers what the list has to show', () => {
 
   it('holds a RoleBinding to a ClusterRole, which the cell says whole', () => {
     expect(rows.get('access/cluster-view')).toMatchObject({ role: { kind: 'ClusterRole', name: 'view' }, subjects: ['deployer'] });
-    expect(shown('access/cluster-view', 'role')).toEqual({ kind: 'text', text: 'ClusterRole/view' });
+    expect(shown('access/cluster-view', 'role')).toEqual({ kind: 'ref', ref: { kind: 'ClusterRole', name: 'view' }, text: 'ClusterRole/view' });
   });
 
   it('holds a binding with no subjects, and bindings of groups and of the cluster\'s own controllers', () => {

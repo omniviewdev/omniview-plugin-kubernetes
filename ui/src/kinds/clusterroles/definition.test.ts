@@ -69,8 +69,7 @@ describe('the definition', () => {
     );
   });
 
-  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
-    expect(clusterRoleDefinition.detail).toBeUndefined();
+  it('has no tail to keep on a name that was not generated', () => {
     expect(clusterRoleDefinition.list.identity.tail(role([]))).toBe(0);
   });
 

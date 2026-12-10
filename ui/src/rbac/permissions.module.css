@@ -1,0 +1,13 @@
+@layer ov.plugin {
+  .grid {
+    display: grid;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* The pinned kit's horizontal scroll region also reserves a classic vertical scrollbar. */
+  .grid [data-ov-part='matrix'] {
+    overflow-y: hidden;
+  }
+}
