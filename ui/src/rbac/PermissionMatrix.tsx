@@ -51,13 +51,14 @@ function selection(query: PermissionQuery) {
 interface Props {
   readonly query: PermissionQuery;
   readonly view?: WindowView;
+  readonly joinedStart: boolean;
   readonly awaiting: boolean;
   readonly next?: () => void;
   readonly range?: (start: number, end: number) => void;
   readonly disclosure?: { readonly collapsed: ReadonlySet<string>; readonly onToggle: (id: string) => void };
 }
 
-export function PermissionMatrix({ query, view, awaiting, next, range, disclosure }: Props) {
+export function PermissionMatrix({ query, view, joinedStart, awaiting, next, range, disclosure }: Props) {
   const slow = usePendingVisible(awaiting, { minVisibleMs: 0 });
   const more = usePendingVisible(awaiting ? false : view?.continuation ?? false, { minVisibleMs: 0 });
   const byID = view?.byID;
@@ -67,6 +68,6 @@ export function PermissionMatrix({ query, view, awaiting, next, range, disclosur
   const urls = shown.domain === 'urls';
   const label = selection(shown);
   return <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={view?.columns ?? empty} cell={cell}
-    pending={slow && !view} groupDisclosure={disclosure} viewport={{ maxRows: 16, resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
+    pending={slow && !view} groupDisclosure={disclosure} viewport={{ height: 'fill', joinedStart, resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
     activity={slow && view ? { placement: 'header', label: 'Updating permissions' } : !awaiting && more ? { placement: 'tail', label: urls ? 'Loading more URL patterns' : 'Loading more resource targets' } : undefined} />;
 }

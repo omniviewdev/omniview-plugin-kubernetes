@@ -1,6 +1,7 @@
-import { LinkProvider, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
+import { LinkProvider, TabPanel, Tabs, ViewFrame, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from '../../contract/v1';
@@ -59,9 +60,14 @@ function Page({ route, selected }: { route: ContextV1['route']; selected?: strin
   if (page?.kind !== 'detail') throw new Error(`No contributed detail page for ${route.page}`);
   const { usePage, definition } = page;
   const { source } = usePage({ plugin, route });
-  const content = source.view?.tabs[selected ?? definition.tabs[0]!.id];
-  if (content?.kind === 'custom') return <>{content.content}</>;
-  return <output>{source.state.kind === 'not-found' ? source.state.title ?? source.state.message : source.state.kind}</output>;
+  const [chosen, choose] = useState(selected);
+  const tab = chosen ?? definition.tabs[0]!.id;
+  const content = source.view?.tabs[tab];
+  return <ViewFrame label="Object content" fill={content?.kind === 'custom' && content.fill} resetKey={tab}
+    tabs={<Tabs id="detail" label="Object details" tabs={definition.tabs} selected={tab} onSelect={choose} />}>
+    <TabPanel id="detail" selected={tab}>{content?.kind === 'custom' ? content.content
+      : <output>{source.state.kind === 'not-found' ? source.state.title ?? source.state.message : source.state.kind}</output>}</TabPanel>
+  </ViewFrame>;
 }
 
 beforeEach(() => {
@@ -94,10 +100,13 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
   expect(target).toEqual(expected);
 
   const route = { page: target.page, params: target.params ?? {}, connection };
-  const view = render(<Page route={route} selected="overview" />);
+  render(<Page route={route} selected="overview" />);
+  const body = screen.getByRole('region', { name: 'Object content' });
+  expect(body).not.toHaveAttribute('data-ov-fill');
   expect(call).not.toHaveBeenCalled();
-  view.rerender(<Page route={route} />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Permissions' }));
   expect(await screen.findByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
+  expect(body).toHaveAttribute('data-ov-fill');
   expect(screen.getByRole('button', { name: 'get pods: limited to 1 name' })).toBeInTheDocument();
   const scope = [
     ...(kind.namespaced ? [{ dimension: 'namespace', match: 'oneOf', values: ['west'] }] : []),
@@ -115,6 +124,9 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
   expect(call.mock.lastCall?.[0].request).toMatchObject({
     reference: host.record.reference, route: host.route, input: runtime.jsonToValue({ resourceVersion: '17', mode: 'all', pageSize: 32 }),
   });
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+  expect(body).not.toHaveAttribute('data-ov-fill');
+  expect(screen.queryByRole('table', { name: /permissions/iu })).toBeNull();
 });
 
 it('drops grants on a retained watch image and reads the replacement, even if its version is unchanged across a reconnect', async () => {

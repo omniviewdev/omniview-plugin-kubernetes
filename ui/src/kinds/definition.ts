@@ -219,6 +219,8 @@ export type KindDetail = {
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
   readonly primaryTab?: {
     readonly tab: DetailTab;
+    /** The body owns its scrolling and fills the space under the detail tab strip. Documents leave this off. */
+    readonly fill?: boolean;
     readonly Body: ComponentType<{ readonly pluginID: string; readonly record: HostRecord; readonly target: ResolvedResourceTarget }>;
   };
   /**

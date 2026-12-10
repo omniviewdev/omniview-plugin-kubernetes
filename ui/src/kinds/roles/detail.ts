@@ -19,7 +19,7 @@ function tags(value: Value | undefined): Record<string, string> {
 // Both RBAC kinds share this projection. Only metadata feeds the overview; the
 // Permissions tab reads the declared grants from the versioned backend action.
 export const roleDetail = {
-  primaryTab: { tab: { id: 'permissions', label: 'Permissions' }, Body: Permissions },
+  primaryTab: { tab: { id: 'permissions', label: 'Permissions' }, Body: Permissions, fill: true },
   overview: overviewModel(({ record: { body, reference, sourceRevision } }) => {
     const raw = body.kind === 'map' ? body.value.metadata : undefined;
     const meta = raw?.kind === 'map' ? raw.value : undefined;

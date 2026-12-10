@@ -97,7 +97,7 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
 
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */
 export function primaryTabContent(
-  { tab, Body }: NonNullable<KindDetail['primaryTab']>,
+  { tab, Body, fill }: NonNullable<KindDetail['primaryTab']>,
   pluginID: string,
   { readableRecord: record, readableTarget: target, refreshing, failure }: KindObjectView,
   ready: boolean,
@@ -108,7 +108,7 @@ export function primaryTabContent(
     : refreshing && unambiguous
       ? <LoadingBody label={tab.label} columns={3} />
       : <ErrorBody title={`${tab.label} unavailable`} message={!unambiguous ? 'Select a connection to open this view.' : failure ? undefined : 'Refresh the resource to read its current version.'} />;
-  return { [tab.id]: { kind: 'custom', content } };
+  return { [tab.id]: { kind: 'custom', content, ...(fill && { fill }) } };
 }
 
 /** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them (its actions, and the entries it makes for items of the menu). */

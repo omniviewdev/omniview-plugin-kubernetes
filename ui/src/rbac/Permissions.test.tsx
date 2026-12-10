@@ -106,7 +106,7 @@ it('qualifies a name-limited wildcard create as subresources only, without chang
 });
 
 it('renders own verb keys only, including a grant whose name is a JavaScript prototype key', async () => {
-  call.mockResolvedValue(data('1', [{ ...rule, cells: { ['__proto__']: null }, operations: { constructor: 'served', toString: 'not-served' } }], ['__proto__', 'constructor', 'toString']));
+  call.mockResolvedValue(data('1', [{ ...rule, cells: { ['__proto__']: null }, operations: { constructor: 'served', toString: 'not-served' } as const }], ['__proto__', 'constructor', 'toString']));
   render(subject('1'));
   const row = await screen.findByRole('row', { name: /pods\/log/u });
   expect(within(row).getAllByRole('img', { name: 'Granted by these rules' })).toHaveLength(1);
@@ -137,7 +137,7 @@ it.each([
   expect(screen.queryByText('No rules')).toBeNull();
 });
 
-it.each(['notApplicable', 'supportsViewport', 'supportsActivity'] as const)('requires an older host to update rather than misrepresent grants, windowing or pending state without %s', flag => {
+it.each(['notApplicable', 'supportsViewport', 'supportsActivity', 'supportsFillViewport'] as const)('requires an older host to update rather than misrepresent grants, windowing or pending state without %s', flag => {
   const saved = Object.getOwnPropertyDescriptor(Matrix, flag)!;
   Reflect.deleteProperty(Matrix, flag);
   try {
@@ -357,6 +357,8 @@ it('queries every target, not just loaded rows; a superseded search cannot repla
   await act(async () => first.resolve(data('1', [{ ...rule, resource: 'obsolete' }])));
   expect(screen.queryByRole('rowheader', { name: /obsolete|pods\/log/u })).toBeNull();
   expect(screen.getByText('No matching resource targets')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: /by rule target/u })).toBeNull();
+  expect(screen.queryByText('No rules')).toBeNull();
   expect(search).toHaveFocus();
 });
 
@@ -566,7 +568,8 @@ it('keeps both permission tables in place while a slow filter names the earlier 
     const resources = screen.getByRole('region', { name: /^Declared permissions by rule target/u });
     const urls = screen.getByRole('region', { name: /^Declared permissions by URL/u });
     const search = screen.getByRole('searchbox');
-    const pane = screen.getByRole('group', { name: 'Search and filter permissions' }).parentElement!;
+    const pane = resources.parentElement!.parentElement!;
+    expect(pane.contains(urls)).toBe(true);
     const lanes = [...pane.children];
     search.focus();
     fireEvent.change(search, { target: { value: 'metrics' } });

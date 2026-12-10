@@ -1,9 +1,10 @@
-import { EmptyState, Matrix, Notice, RichSelect, SearchField, SegmentedControl, Select, Stack, Text, WorkspaceToolbar } from '@omniviewdev/kit';
+import { EmptyState, Matrix, Notice, RichSelect, SearchField, SegmentedControl, Select, Text, WorkspaceToolbar } from '@omniviewdev/kit';
 import { useConnectionMetadata, type HostRecord, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { readFact } from '../overview/facts';
 
+import styles from './Permissions.module.css';
 import { PermissionMatrix, groupID, permissionHeader } from './PermissionMatrix';
 import { readPermissions, type PermissionFilter, type PermissionMode, type PermissionQuery } from './read';
 import { usePermissionWindow, type Failure, type ReadWindow } from './usePermissionWindow';
@@ -109,28 +110,46 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
   } };
   const narrowed = search !== '' || group !== undefined || filter !== 'all';
   const clear = () => { setDraft(''); setSearch(''); setGroup(undefined); setFilter('all'); };
+  const anyRows = !!resourceView?.rows.length || !!urlView?.rows.length;
+  const blocking = failure && (hide || !anyRows) ? failure : undefined;
+  const showURLs = !blocking && (urlQuery !== undefined || urlView !== undefined) && (!urls.current?.failure || urlView !== undefined);
+  const showResources = !blocking && (!showURLs || !!resourceView?.rows.length);
   const empty = resources.current?.view && !resources.current.view.rows.length && !resources.current.view.nextCursor && !failure;
-  return <Stack gap={8}>
-    <WorkspaceToolbar label="Search and filter permissions">
-      <SegmentedControl label="Permission targets" value={mode} options={namespaced ? namespacedOptions : clusterOptions} onValueChange={setMode} />
-      <SearchField label="Search API groups, resources and URL paths" placeholder="Search groups, resources, URLs…" value={draft} onValueChange={value => { setDraft(value); if (!value.trim()) setSearch(''); }} onSubmit={() => setSearch(draft.trim())} />
-      <RichSelect label="API group" options={options} value={group === undefined ? allGroups.value : groupID(group)} onValueChange={id => setGroup(id === allGroups.value ? undefined : id.slice(groupID('').length))} />
-      <Select label="Permission state" width="normal" options={filters} value={filter} onValueChange={value => { const option = filters.find(item => item.value === value); if (option) setFilter(option.value); }} />
-    </WorkspaceToolbar>
-    {!hide && (!problem || resourceView) && <PermissionMatrix query={query} view={resourceView} awaiting={!resources.current} disclosure={disclosure}
-      next={!failure && resources.current?.view?.nextCursor ? resources.next : undefined} range={!failure && resources.current?.view ? resources.range : undefined} />}
-    {empty && <EmptyState compact icon="shield" title={narrowed ? 'No matching resource targets' : mode === 'declared' ? resourceView?.urlCount ? 'No declared resource targets' : 'No rules' : namespaced ? 'No namespaced resources discovered' : 'No resources discovered'}
-      action={narrowed ? { label: 'Clear filters', onSelect: clear } : undefined} />}
-    {!hide && (urlQuery || urlView) && (!urls.current?.failure || urlView) && <PermissionMatrix query={urlQuery ?? urlView!.query} view={urlView} awaiting={!urls.current}
-      next={!failure && urls.current?.view?.nextCursor ? urls.next : undefined} />}
-    {failure && <Problem problem={failure} partial={resourceView !== undefined || urlView !== undefined} retry={retry} />}
-    {resourceView?.discoveryIncomplete && !hide && <Notice tone="warning" live="status">API discovery is incomplete. Some resources and operations may be missing.</Notice>}
-    {resourceView && unwatched && !hide && <Text variant="caption">Live discovery updates are unavailable. Showing a snapshot.</Text>}
-  </Stack>;
+  const onlyURLMatches = showURLs && narrowed && empty;
+  // Give a short domain just the height of its rows. When both are long, both keep a scrollable share of the pane.
+  const compact = showResources && showURLs && resourceView ? !resourceView.nextCursor && resourceView.rows.length < resourceView.urlCount ? 'resources' : 'urls' : undefined;
+  const incomplete = resourceView?.discoveryIncomplete && !hide;
+  const snapshot = resourceView && unwatched && !hide;
+  return <div className={styles.workspace}>
+    <div className={styles.toolbar}>
+      <WorkspaceToolbar label="Search and filter permissions">
+        <SegmentedControl label="Permission targets" value={mode} options={namespaced ? namespacedOptions : clusterOptions} onValueChange={setMode} />
+        <SearchField label="Search API groups, resources and URL paths" placeholder="Search groups, resources, URLs…" value={draft} onValueChange={value => { setDraft(value); if (!value.trim()) setSearch(''); }} onSubmit={() => setSearch(draft.trim())} />
+        <RichSelect label="API group" options={options} value={group === undefined ? allGroups.value : groupID(group)} onValueChange={id => setGroup(id === allGroups.value ? undefined : id.slice(groupID('').length))} />
+        <Select label="Permission state" width="normal" options={filters} value={filter} onValueChange={value => { const option = filters.find(item => item.value === value); if (option) setFilter(option.value); }} />
+      </WorkspaceToolbar>
+    </div>
+    <div className={styles.panes} data-compact={compact}>
+      {blocking && <div className={styles.message}><Problem problem={blocking} partial={false} retry={retry} /></div>}
+      {showResources && empty ? <div className={styles.message}><EmptyState compact icon="shield" title={narrowed ? 'No matching resource targets' : mode === 'declared' ? 'No rules' : namespaced ? 'No namespaced resources discovered' : 'No resources discovered'}
+        action={narrowed ? { label: 'Clear filters', onSelect: clear } : undefined} /></div> : showResources && <div className={styles.domain}>
+        <PermissionMatrix joinedStart query={query} view={resourceView} awaiting={!resources.current} disclosure={disclosure}
+          next={!failure && resources.current?.view?.nextCursor ? resources.next : undefined} range={!failure && resources.current?.view ? resources.range : undefined} />
+      </div>}
+      {showURLs && <div className={styles.domain}><PermissionMatrix joinedStart={!showResources} query={urlQuery ?? urlView!.query} view={urlView} awaiting={!urls.current}
+        next={!failure && urls.current?.view?.nextCursor ? urls.next : undefined} /></div>}
+    </div>
+    {((failure && !blocking) || onlyURLMatches || incomplete || snapshot) && <div className={styles.feedback}>
+      {onlyURLMatches && <Text variant="caption">No matching resource targets</Text>}
+      {failure && !blocking && <Problem problem={failure} partial retry={retry} />}
+      {incomplete && <Notice tone="warning" live="status">API discovery is incomplete. Some resources and operations may be missing.</Notice>}
+      {snapshot && <Text variant="caption">Live discovery updates are unavailable. Showing a snapshot.</Text>}
+    </div>}
+  </div>;
 }
 
 export function Permissions({ pluginID, target, record }: Props) {
-  if (Matrix.supportsActivity !== true || Matrix.supportsViewport !== true || Matrix.notApplicable !== 'not-applicable') return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
+  if (Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true || Matrix.notApplicable !== 'not-applicable') return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
   const version = record.record.sourceRevision;
   if (!version || !record.record.reference.incarnation) return <EmptyState compact icon="shield" title="Rules unavailable" />;
   const key = JSON.stringify([pluginID, record.route.connection, record.addressKey, record.record.reference.incarnation]);
