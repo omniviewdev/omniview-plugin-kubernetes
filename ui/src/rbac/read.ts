@@ -4,9 +4,9 @@ export interface PermissionRow {
   readonly id: string;
   readonly group: string;
   readonly resource: string;
-  readonly resourceNames: readonly string[];
+  /** Missing verb: not granted. Null: all names. A nonempty list: only those names. */
+  readonly cells: Readonly<Record<string, readonly string[] | null>>;
   readonly nonResourceURL: string;
-  readonly verbs: readonly string[];
 }
 
 export interface PermissionGrid {
@@ -18,8 +18,19 @@ export interface PermissionGrid {
 }
 
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
-const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
-const row = (value: unknown): value is PermissionRow => object(value) && typeof value.id === 'string' && typeof value.group === 'string' && typeof value.resource === 'string' && typeof value.nonResourceURL === 'string' && strings(value.resourceNames) && strings(value.verbs);
+const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function cells(value: unknown): value is PermissionRow['cells'] {
+  if (!object(value)) return false;
+  for (const verb in value) {
+    if (!Object.hasOwn(value, verb)) continue;
+    const names = value[verb];
+    if (names !== null && (!strings(names) || names.length === 0)) return false;
+  }
+  return true;
+}
+
+const row = (value: unknown): value is PermissionRow => object(value) && typeof value.id === 'string' && typeof value.group === 'string' && typeof value.resource === 'string' && typeof value.nonResourceURL === 'string' && cells(value.cells);
 const rows = (value: unknown): value is PermissionRow[] => Array.isArray(value) && value.every(row);
 
 export async function readPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, resourceVersion: string, signal: AbortSignal): Promise<PermissionGrid> {

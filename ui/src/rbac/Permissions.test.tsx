@@ -1,11 +1,12 @@
 import { Matrix, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
 
 import { Permissions } from './Permissions';
+import type { PermissionRow } from './read';
 
 vi.mock('@omniviewdev/runtime/ui/v1', async original => ({ ...await original<typeof runtime>(), callAction: vi.fn() }));
 const call = vi.mocked(runtime.callAction);
@@ -16,43 +17,81 @@ function subject(version: string) {
   const target = { targetId: record.targetId, catalogRevision: 'epoch', authority: { continuity: 'stable', limitations: [] }, target: { ...record.record.reference.address, route: record.route, scope: [], representation: record.record.representation.id } };
   return <Permissions pluginID="kubernetes" target={target} record={record} />;
 }
-const rule = { id: 'a', group: '', resource: 'pods/log', resourceNames: ['example'], nonResourceURL: '', verbs: ['get'] };
-const data = (resourceVersion: string, rows = [rule], columns = ['get', 'delete'], urlRows: typeof rows = [], urlColumns: string[] = []) => runtime.jsonToValue({ resourceVersion, rows, columns, urlRows, urlColumns });
-afterEach(cleanup);
+const rule: PermissionRow = { id: 'pods-log', group: '', resource: 'pods/log', nonResourceURL: '', cells: { get: ['example'], watch: null } };
+const data = (resourceVersion: string, rows: readonly PermissionRow[] = [rule], columns = ['get', 'watch', 'delete'], urlRows: readonly PermissionRow[] = [], urlColumns: string[] = []) => runtime.jsonToValue({ resourceVersion, rows, columns, urlRows, urlColumns });
 beforeEach(() => { call.mockReset(); });
 
-it('keeps name-limited subresource grants separate from wildcard URL grants', async () => {
-  call.mockResolvedValue(data('1', [rule], ['get', 'delete'], [{ ...rule, id: 'b', resource: '', resourceNames: [], nonResourceURL: '/healthz/*', verbs: ['*'] }], ['get', 'post']));
+it('groups resources once by API group, keeps their catalog glyphs and separates URL verbs', async () => {
+  const resources = [
+    { ...rule, id: 'pods', resource: 'pods' },
+    rule,
+    { ...rule, id: 'all-apps', group: 'apps', resource: '*', cells: { watch: null } },
+    { ...rule, id: 'deployments', group: 'apps', resource: 'deployments' },
+    { ...rule, id: 'replicasets', group: 'apps', resource: 'replicasets' },
+  ];
+  const url = { id: 'health', group: '', resource: '', nonResourceURL: '/healthz/*', cells: { get: null, post: null, '*': null } };
+  call.mockResolvedValue(data('1', resources, ['get', 'watch', 'delete'], [url], ['get', 'post', '*']));
   const override = { icon: 'rocket', mode: 'mask' } as const;
   const source: VisualSource = { get: key => key === runtime.typeVisualKey('kubernetes', 'k8s:/pods') ? override : undefined, subscribe: () => () => undefined };
   render(<VisualSourceProvider source={source}>{subject('1')}</VisualSourceProvider>);
   const table = await screen.findByRole('table', { name: 'Declared permissions by rule target' });
-  const restricted = within(table).getByRole('row', { name: /pods\/log.*example/u });
-  expect(within(restricted).getByRole('rowheader').querySelector('svg')?.getAttribute('data-ov-glyph')).toBe('rocket');
-  expect(within(restricted).getAllByRole('img', { name: 'Granted by this rule target' })).toHaveLength(1);
-  expect(within(restricted).getByLabelText(/delete: none/u)).toBeTruthy();
+  expect(within(table).getAllByRole('rowheader', { name: 'core' })).toHaveLength(1);
+  expect(within(table).getAllByRole('rowheader', { name: 'apps' })).toHaveLength(1);
+  expect(within(table).getByRole('rowheader', { name: '*' })).toBeTruthy();
+  expect(screen.queryByText('Resource permissions')).toBeNull();
+  const subresource = within(table).getByRole('rowheader', { name: 'pods/log' });
+  expect(subresource.querySelector('svg')?.getAttribute('data-ov-glyph')).toBe('rocket');
   const urls = screen.getByRole('table', { name: 'Declared permissions by URL' });
   expect(within(table).queryByRole('columnheader', { name: 'post' })).toBeNull();
-  const url = within(urls).getByRole('row', { name: /healthz/u });
-  expect(within(url).getAllByRole('img', { name: 'Granted by wildcard verb' })).toHaveLength(2);
-  expect(within(restricted).getByText('example')).toBeTruthy();
+  expect(within(urls).getByRole('columnheader', { name: '*' })).toBeTruthy();
+  expect(within(urls).getByRole('rowheader', { name: '/healthz/*' })).toBeTruthy();
+  expect(within(urls).getAllByRole('img', { name: 'Granted for this target' })).toHaveLength(3);
+  expect(within(urls).queryByRole('button')).toBeNull();
 });
 
-it('keeps disjoint verb grants attached to their inline name lists', async () => {
-  call.mockResolvedValue(data('1', [
-    { ...rule, resourceNames: ['alpha', 'beta'], verbs: ['get'] },
-    { ...rule, id: 'b', resourceNames: ['gamma'], verbs: ['delete'] },
-  ]));
+it('reveals only the exact names of the focused or hovered verb, leaving full and missing grants distinct', async () => {
+  call.mockResolvedValue(data('1', [{ ...rule, cells: { get: ['alpha', 'beta'], update: ['gamma'], watch: null } }], ['get', 'update', 'watch', 'delete']));
   render(subject('1'));
-  const table = await screen.findByRole('table');
-  const first = within(table).getByRole('row', { name: /alpha/u });
-  const second = within(table).getByRole('row', { name: /gamma/u });
-  expect(within(first).getByLabelText(/delete: none/u)).toBeTruthy();
-  expect(within(second).getByLabelText(/get: none/u)).toBeTruthy();
-  expect(within(first).queryByText('beta')).toBeNull();
-  fireEvent.click(within(first).getByRole('button'));
-  expect(within(first).getByText('beta')).toBeTruthy();
-  expect(within(second).queryByText('beta')).toBeNull();
+  const row = await screen.findByRole('row', { name: /pods\/log/u });
+  const get = within(row).getByRole('button', { name: 'get pods/log: limited to 2 names' });
+  const update = within(row).getByRole('button', { name: 'update pods/log: limited to 1 name' });
+  expect(get).toHaveTextContent('2');
+  expect(get.querySelector('svg')).toHaveAttribute('data-ov-glyph', 'key-round');
+  expect(update).toHaveTextContent('1');
+  expect(within(row).getAllByRole('img', { name: 'Granted for this target' })).toHaveLength(1);
+  expect(within(row).getByLabelText(/delete: none$/u)).toBeTruthy();
+  expect(row).not.toHaveTextContent('alpha');
+  expect(screen.queryByRole('dialog')).toBeNull();
+
+  act(() => get.focus());
+  const getNames = await screen.findByRole('dialog', { name: 'Resource names' });
+  expect(getNames).toHaveTextContent('alpha');
+  expect(getNames).toHaveTextContent('beta');
+  expect(getNames).not.toHaveTextContent('gamma');
+  fireEvent.keyDown(get, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.pointerEnter(update, { pointerType: 'mouse' });
+  const updateNames = await screen.findByRole('dialog', { name: 'Resource names' });
+  expect(updateNames).toHaveTextContent('gamma');
+  expect(updateNames).not.toHaveTextContent('alpha');
+  expect(updateNames).not.toHaveTextContent('beta');
+});
+
+it('renders own verb keys only, including a grant whose name is a JavaScript prototype key', async () => {
+  call.mockResolvedValue(data('1', [{ ...rule, cells: { ['__proto__']: null } }], ['__proto__', 'constructor', 'toString']));
+  render(subject('1'));
+  const row = await screen.findByRole('row', { name: /pods\/log/u });
+  expect(within(row).getAllByRole('img', { name: 'Granted for this target' })).toHaveLength(1);
+  expect(within(row).getByLabelText(/constructor: none$/u)).toBeTruthy();
+  expect(within(row).getByLabelText(/toString: none$/u)).toBeTruthy();
+  expect(within(row).queryByRole('button')).toBeNull();
+});
+
+it('rejects an empty name limit rather than presenting it as unrestricted access', async () => {
+  call.mockResolvedValue(data('1', [{ ...rule, cells: { get: [] } }]));
+  render(subject('1'));
+  await screen.findByText('Rules unavailable');
+  expect(screen.queryByRole('table')).toBeNull();
 });
 
 it.each([
@@ -69,15 +108,15 @@ it.each([
   expect(screen.queryByText('No rules')).toBeNull();
 });
 
-it('does not display grants in an older host that would discard their qualifiers', () => {
-  const saved = Object.getOwnPropertyDescriptor(Matrix, 'supportsRowQualifiers')!;
-  Reflect.deleteProperty(Matrix, 'supportsRowQualifiers');
+it('does not display grants in an older host that lacks cell details', () => {
+  const saved = Object.getOwnPropertyDescriptor(Matrix, 'supportsCellDetails')!;
+  Reflect.deleteProperty(Matrix, 'supportsCellDetails');
   try {
     render(subject('1'));
     expect(screen.getByText('Update Omniview to view permissions')).toBeTruthy();
     expect(call).not.toHaveBeenCalled();
   } finally {
-    Object.defineProperty(Matrix, 'supportsRowQualifiers', saved);
+    Object.defineProperty(Matrix, 'supportsCellDetails', saved);
   }
 });
 
@@ -104,7 +143,7 @@ it('rejects stale data and retries without reporting an empty role', async () =>
 
 it('keeps the last row and verb reachable without mounting the full matrix', async () => {
   const columns = Array.from({ length: 17 }, (_, i) => `v${i}`);
-  const rows = Array.from({ length: 33 }, (_, i) => ({ ...rule, id: String(i), resource: `resource-${i}`, resourceNames: [], verbs: ['v16'] }));
+  const rows = Array.from({ length: 33 }, (_, i) => ({ ...rule, id: String(i), resource: `resource-${i}`, cells: { v16: null } }));
   call.mockResolvedValue(data('1', rows, columns));
   render(subject('1'));
   const table = await screen.findByRole('table');
@@ -113,5 +152,5 @@ it('keeps the last row and verb reachable without mounting the full matrix', asy
   fireEvent.click(screen.getByRole('button', { name: 'Next verbs' }));
   expect(within(table).getAllByRole('cell')).toHaveLength(1);
   expect(within(table).getByRole('row', { name: /resource-32/u })).toBeTruthy();
-  expect(within(table).getByRole('img', { name: 'Granted by this rule target' })).toBeTruthy();
+  expect(within(table).getByRole('img', { name: 'Granted for this target' })).toBeTruthy();
 });

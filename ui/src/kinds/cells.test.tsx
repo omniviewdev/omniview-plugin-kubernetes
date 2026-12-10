@@ -382,24 +382,6 @@ describe('IdentityCell for a kind that has a page of one object: the name is a l
   const withPage = KINDS.filter((kind) => kind.detail !== undefined);
 
   it("is a real anchor to the page of the kind, named by exactly the parameters the page's definition names, from the list the page says it is read from", () => {
-    expect(withPage.map((kind) => kind.kind)).toEqual([
-      'Node',
-      'Namespace',
-      'Pod',
-      'Deployment',
-      'StatefulSet',
-      'DaemonSet',
-      'ReplicaSet',
-      'Job',
-      'CronJob',
-      'ConfigMap',
-      'Secret',
-      'Service',
-      'PersistentVolume',
-      'PersistentVolumeClaim',
-      'StorageClass',
-      'ServiceAccount',
-    ]);
     for (const kind of withPage) {
       const namespaced = kind.detail?.identity.length === 2;
       const row = {

@@ -120,8 +120,16 @@ func rbacConsumerResult(t *testing.T, value resourcev2.Value) rbacPermissionsV1 
 	for _, domain := range []string{"rows", "urlRows"} {
 		require.Equal(t, "list", value.Map[domain].Kind)
 		for _, row := range value.Map[domain].List {
-			for _, property := range []string{"id", "group", "resource", "resourceNames", "nonResourceURL", "verbs"} {
+			for _, property := range []string{"id", "group", "resource", "nonResourceURL", "cells"} {
 				require.Contains(t, row.Map, property)
+			}
+			cells := row.Map["cells"]
+			require.Equal(t, "map", cells.Kind)
+			for _, cell := range cells.Map {
+				if cell.Kind != "null" {
+					require.Equal(t, "list", cell.Kind)
+					require.NotEmpty(t, cell.List, "a restriction cannot be an empty list")
+				}
 			}
 		}
 	}
@@ -157,16 +165,26 @@ func requireRBACPointRead(t *testing.T, kube *fake.Clientset, resource, namespac
 	require.Equal(t, name, get.GetName())
 }
 
+func rbacFullCells(verbs ...string) map[string][]string {
+	cells := make(map[string][]string, len(verbs))
+	for _, verb := range verbs {
+		cells[verb] = nil
+	}
+	return cells
+}
+
 func TestRBACPermissionsRoleProjectsExactGrants(t *testing.T) {
 	role := &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{Name: "viewer", Namespace: "shop", UID: "role-uid", ResourceVersion: "opaque:52"},
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{"extensions", "apps", "apps"}, Resources: []string{"deployments/scale", "deployments", "deployments"}, ResourceNames: []string{"blue", "amber", "blue"}, Verbs: []string{"get", "get"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments"}, ResourceNames: []string{"blue", "red"}, Verbs: []string{"get"}},
 			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, ResourceNames: []string{"amber", "blue"}, Verbs: []string{"patch"}},
 			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, ResourceNames: []string{"amber"}, Verbs: []string{"update"}},
+			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, ResourceNames: []string{"green", "*"}, Verbs: []string{"*"}},
 			{APIGroups: []string{"apps"}, Resources: []string{"deployments/scale"}, Verbs: []string{"approve"}},
 			{APIGroups: []string{""}, Resources: []string{"pods", "*/status"}, Verbs: []string{"get"}},
-			{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"*"}},
+			{APIGroups: []string{"*"}, Resources: []string{"tokenreviews"}, Verbs: []string{"*"}},
 		},
 	}
 	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
@@ -176,17 +194,20 @@ func TestRBACPermissionsRoleProjectsExactGrants(t *testing.T) {
 	requireRBACPointRead(t, consumer.kube, "roles", "shop", "viewer")
 	matrix := rbacConsumerResult(t, result)
 	require.Equal(t, "opaque:52", matrix.ResourceVersion)
-	require.Equal(t, []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "*", "approve"}, matrix.Columns)
+	columns := []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "*", "approve"}
+	require.Equal(t, columns, matrix.Columns)
 	require.Equal(t, []rbacPermissionRowV1{
-		{Resource: "*/status", ResourceNames: []string{}, Verbs: []string{"get"}},
-		{Resource: "pods", ResourceNames: []string{}, Verbs: []string{"get"}},
-		{Group: "*", Resource: "*", ResourceNames: []string{}, Verbs: []string{"*"}},
-		{Group: "apps", Resource: "deployments", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get"}},
-		{Group: "apps", Resource: "deployments/scale", ResourceNames: []string{}, Verbs: []string{"approve"}},
-		{Group: "apps", Resource: "deployments/scale", ResourceNames: []string{"amber"}, Verbs: []string{"update"}},
-		{Group: "apps", Resource: "deployments/scale", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get", "patch"}},
-		{Group: "extensions", Resource: "deployments", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get"}},
-		{Group: "extensions", Resource: "deployments/scale", ResourceNames: []string{"amber", "blue"}, Verbs: []string{"get"}},
+		{Resource: "*/status", Cells: rbacFullCells("get")},
+		{Resource: "pods", Cells: rbacFullCells("get")},
+		{Group: "*", Resource: "tokenreviews", Cells: rbacFullCells(columns...)},
+		{Group: "apps", Resource: "deployments", Cells: map[string][]string{"get": {"amber", "blue", "red"}}},
+		{Group: "apps", Resource: "deployments/scale", Cells: map[string][]string{
+			"*": {"*", "green"}, "approve": nil,
+			"get": {"*", "amber", "blue", "green"}, "patch": {"*", "amber", "blue", "green"}, "update": {"*", "amber", "green"},
+			"list": {"*", "green"}, "watch": {"*", "green"}, "create": {"*", "green"}, "delete": {"*", "green"}, "deletecollection": {"*", "green"},
+		}},
+		{Group: "extensions", Resource: "deployments", Cells: map[string][]string{"get": {"amber", "blue"}}},
+		{Group: "extensions", Resource: "deployments/scale", Cells: map[string][]string{"get": {"amber", "blue"}}},
 	}, matrix.Rows)
 	require.Equal(t, []string{}, matrix.URLColumns)
 	require.Equal(t, []rbacPermissionRowV1{}, matrix.URLRows)
@@ -206,17 +227,59 @@ func TestRBACPermissionsRoleProjectsExactGrants(t *testing.T) {
 	require.Equal(t, result, again, "ordering and row IDs must not depend on the rule order")
 }
 
+func TestRBACPermissionsProjectsCoveringResourcePatterns(t *testing.T) {
+	role := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "overlap", Namespace: "shop", UID: "overlap-uid", ResourceVersion: "42"},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"*"}, Resources: []string{"widgets"}, ResourceNames: []string{"blue", "shared"}, Verbs: []string{"get"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"*"}, ResourceNames: []string{"green", "shared"}, Verbs: []string{"get"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"widgets"}, ResourceNames: []string{"amber", "shared"}, Verbs: []string{"get"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"widgets"}, Verbs: []string{"list"}},
+			{APIGroups: []string{"*"}, Resources: []string{"*/status"}, ResourceNames: []string{"blue", "shared"}, Verbs: []string{"patch"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"*/status"}, Verbs: []string{"get"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"widgets/status"}, ResourceNames: []string{"amber", "shared"}, Verbs: []string{"get", "patch"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"widgets/*"}, Verbs: []string{"delete"}},
+			{APIGroups: []string{"*"}, Resources: []string{"*/scale"}, Verbs: []string{"*"}},
+			{APIGroups: []string{"acme.io"}, Resources: []string{"widgets/scale"}, ResourceNames: []string{"amber"}, Verbs: []string{"patch"}},
+			{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"watch"}},
+		},
+	}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	request := consumer.request(t, "roles", role.Name, role.Namespace)
+	result, err := consumer.provider.Action(consumer.ctx, request)
+	require.NoError(t, err)
+	columns := []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "*"}
+	matrix := rbacConsumerResult(t, result)
+	require.Equal(t, columns, matrix.Columns)
+	require.Equal(t, []rbacPermissionRowV1{
+		{Group: "*", Resource: "*", Cells: rbacFullCells("watch")},
+		{Group: "*", Resource: "*/scale", Cells: rbacFullCells(columns...)},
+		{Group: "*", Resource: "*/status", Cells: map[string][]string{"watch": nil, "patch": {"blue", "shared"}}},
+		{Group: "*", Resource: "widgets", Cells: map[string][]string{"watch": nil, "get": {"blue", "shared"}}},
+		{Group: "acme.io", Resource: "*", Cells: map[string][]string{"watch": nil, "get": {"green", "shared"}}},
+		{Group: "acme.io", Resource: "*/status", Cells: map[string][]string{"watch": nil, "get": nil, "patch": {"blue", "shared"}}},
+		{Group: "acme.io", Resource: "widgets", Cells: map[string][]string{"watch": nil, "list": nil, "get": {"amber", "blue", "green", "shared"}}},
+		{Group: "acme.io", Resource: "widgets/*", Cells: map[string][]string{"watch": nil, "delete": nil, "get": {"green", "shared"}}},
+		{Group: "acme.io", Resource: "widgets/scale", Cells: rbacFullCells(columns...)},
+		{Group: "acme.io", Resource: "widgets/status", Cells: map[string][]string{"watch": nil, "get": nil, "patch": {"amber", "blue", "shared"}}},
+	}, matrix.Rows)
+}
+
 func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {
 	urlRules := []rbacv1.PolicyRule{
 		{NonResourceURLs: []string{"/healthz", "/apis/*", "/healthz"}, Verbs: []string{"get"}},
 		{NonResourceURLs: []string{"/apis/*"}, Verbs: []string{"head", "propfind"}},
+		{NonResourceURLs: []string{"/apis/v1/*"}, Verbs: []string{"post"}},
+		{NonResourceURLs: []string{"/apis/v1/widgets", "/apisish"}, Verbs: []string{"get"}},
 	}
 	urlRows := []rbacPermissionRowV1{
-		{NonResourceURL: "/apis/*", ResourceNames: []string{}, Verbs: []string{"get", "head", "propfind"}},
-		{NonResourceURL: "/healthz", ResourceNames: []string{}, Verbs: []string{"get"}},
+		{NonResourceURL: "/apis/*", Cells: rbacFullCells("get", "head", "propfind")},
+		{NonResourceURL: "/apis/v1/*", Cells: rbacFullCells("get", "head", "propfind", "post")},
+		{NonResourceURL: "/apis/v1/widgets", Cells: rbacFullCells("get", "head", "propfind", "post")},
+		{NonResourceURL: "/apisish", Cells: rbacFullCells("get")},
+		{NonResourceURL: "/healthz", Cells: rbacFullCells("get")},
 	}
 	urlWildcard := rbacv1.PolicyRule{NonResourceURLs: []string{"*"}, Verbs: []string{"*"}}
-	withURLWildcard := append([]rbacPermissionRowV1{{NonResourceURL: "*", ResourceNames: []string{}, Verbs: []string{"*"}}}, urlRows...)
 	mixed := &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: "resource-wildcard", UID: "cluster-role-mixed", ResourceVersion: "42"},
 		Rules:      append(slices.Clone(urlRules), rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"*", "approve"}}),
@@ -237,18 +300,23 @@ func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {
 	resourceColumns := []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}
 	httpColumns := []string{"get", "head", "post", "put", "patch", "delete", "options", "connect", "trace"}
 	httpWildcardColumns := append(slices.Clone(httpColumns), "*", "propfind")
+	withURLWildcard := append([]rbacPermissionRowV1{{NonResourceURL: "*"}}, urlRows...)
+	for i := range withURLWildcard {
+		withURLWildcard[i].Cells = rbacFullCells(httpWildcardColumns...)
+	}
+	resourceWildcardColumns := append(slices.Clone(resourceColumns), "*", "approve")
 	for _, test := range []struct {
 		role *rbacv1.ClusterRole
 		want rbacPermissionsV1
 	}{
 		{mixed, rbacPermissionsV1{
-			ResourceVersion: "42", Columns: append(slices.Clone(resourceColumns), "*", "approve"),
-			Rows:       []rbacPermissionRowV1{{Group: "*", Resource: "*", ResourceNames: []string{}, Verbs: []string{"*", "approve"}}},
+			ResourceVersion: "42", Columns: resourceWildcardColumns,
+			Rows:       []rbacPermissionRowV1{{Group: "*", Resource: "*", Cells: rbacFullCells(resourceWildcardColumns...)}},
 			URLColumns: append(slices.Clone(httpColumns), "propfind"), URLRows: urlRows,
 		}},
 		{reverse, rbacPermissionsV1{
 			ResourceVersion: "42", Columns: resourceColumns,
-			Rows:       []rbacPermissionRowV1{{Resource: "pods", ResourceNames: []string{}, Verbs: []string{"list"}}},
+			Rows:       []rbacPermissionRowV1{{Resource: "pods", Cells: rbacFullCells("list")}},
 			URLColumns: httpWildcardColumns, URLRows: withURLWildcard,
 		}},
 		{urls, rbacPermissionsV1{
@@ -422,8 +490,18 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 	// The 6,400 distinct rows readily fit the result; attempting the same
 	// Cartesian product and verb grants 48 times exceeds the work budget.
 	repeated.Rules = slices.Repeat(repeated.Rules, 48)
-	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, large, wide, repeated)
-	for _, role := range []*rbacv1.Role{large, wide, repeated} {
+	fanout := role("wildcard-column-fanout", nil)
+	fanout.Rules[0].Verbs = []string{"*"}
+	extras := make([]string, 48)
+	for i := range extras {
+		extras[i] = "custom-verb-" + strconv.Itoa(i)
+	}
+	fanout.Rules = append(fanout.Rules, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: extras})
+	named := role("repeated-name-work", manyNames)
+	named.Rules[0].APIGroups, named.Rules[0].Resources = groups[:14], resources[:14]
+	named.Rules = slices.Repeat(named.Rules, 140)
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, large, wide, repeated, named, fanout)
+	for _, role := range []*rbacv1.Role{large, wide, repeated, named, fanout} {
 		t.Run(role.Name, func(t *testing.T) {
 			request := consumer.request(t, "roles", role.Name, role.Namespace)
 			result, err := consumer.provider.Action(consumer.ctx, request)
@@ -433,13 +511,33 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 	}
 }
 
+func TestRBACPermissionsBoundsOverlappingURLWork(t *testing.T) {
+	const count = 400
+	stem := strings.Repeat("x/", count)
+	patterns := make([]string, 0, count*2)
+	for i := range count {
+		patterns = append(patterns, "/"+stem[:2*i]+"*", "/"+stem+"path-"+strconv.Itoa(i))
+	}
+	// There are only 800 rows with one cell each, but many matching prefixes
+	// per row. A bounded implementation must not do unbounded overlap work.
+	role := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "many-url-overlaps", UID: "url-overlap-uid", ResourceVersion: "42"},
+		Rules:      []rbacv1.PolicyRule{{NonResourceURLs: patterns, Verbs: []string{"get"}}},
+	}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	request := consumer.request(t, "clusterroles", role.Name, "")
+	result, err := consumer.provider.Action(consumer.ctx, request)
+	require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err), "%v", err)
+	require.Empty(t, result.Kind)
+}
+
 func BenchmarkRBACPermissionsProjection(b *testing.B) {
 	for _, size := range []int{32, 256} {
 		b.Run(strconv.Itoa(size)+"-rules", func(b *testing.B) {
 			rules := make([]rbacv1.PolicyRule, 0, size+2)
 			rules = append(rules,
-				rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"*"}},
-				rbacv1.PolicyRule{NonResourceURLs: []string{"/apis/*", "/healthz"}, Verbs: []string{"get"}},
+				rbacv1.PolicyRule{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"get"}, ResourceNames: []string{"shared"}},
+				rbacv1.PolicyRule{NonResourceURLs: []string{"/apis/*", "/apis/v1", "/healthz"}, Verbs: []string{"get"}},
 			)
 			for i := range size {
 				resource := "widgets" + strconv.Itoa(i%(size/2))

@@ -1,28 +1,51 @@
-import { Button, EmptyState, Matrix, ProgressBar, SectionCard, Stack, Text, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
+import { Button, EmptyState, Matrix, ProgressBar, Stack, Text, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 import { parseAppError, typeVisualKey, type HostRecord, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 
 import { PROVIDER } from '../kinds/definition';
 
-import styles from './permissions.module.css';
 import { readPermissions, type PermissionGrid, type PermissionRow } from './read';
 
 const ROWS = 32;
 const COLUMNS = 16;
-const granted: MatrixMark = { icon: 'check', tone: 'success', label: 'Granted by this rule target' };
-const allVerbs: MatrixMark = { ...granted, label: 'Granted by wildcard verb' };
+const granted: MatrixMark = { icon: 'check', tone: 'success', label: 'Granted for this target' };
 
-function targetName(row: PermissionRow): string {
-  if (row.nonResourceURL !== '') return row.nonResourceURL;
-  return row.group === '' ? row.resource : `${row.resource} · ${row.group}`;
+function header({ id, group, resource, nonResourceURL }: PermissionRow): MatrixHeader {
+  if (nonResourceURL !== '') return { id, label: nonResourceURL, visual: { fallback: 'globe' } };
+  const slash = resource.indexOf('/');
+  const parent = slash === -1 ? resource : resource.slice(0, slash);
+  return {
+    id, label: resource, group: { id: `group:${group}`, label: group || 'core' },
+    visual: parent === '*' || group === '*' ? { fallback: 'layers' } : { type: typeVisualKey(PROVIDER, `k8s:${group}/${parent}`), fallback: 'box' },
+  };
 }
 
-function header(row: PermissionRow): MatrixHeader {
-  const parent = row.resource.split('/', 1)[0];
-  const visual = row.nonResourceURL !== '' ? { fallback: 'globe' as const }
-    : parent === '*' || row.group === '*' ? { fallback: 'layers' as const }
-      : { type: typeVisualKey(PROVIDER, `k8s:${row.group}/${parent}`), fallback: 'box' as const };
-  return { id: row.id, label: targetName(row), visual, ...(row.resourceNames.length ? { qualifier: { label: 'Names', values: row.resourceNames } } : {}) };
+// Index only the visible targets. The backend has already resolved every grant;
+// a cell does one row lookup and reads the exact verb, including unusual keys.
+function targetPage(targets: readonly PermissionRow[], first: number) {
+  const rows: MatrixHeader[] = [];
+  const byID = new Map<string, PermissionRow>();
+  const end = Math.min(first + ROWS, targets.length);
+  for (let i = first; i < end; i++) {
+    const row = targets[i];
+    rows.push(header(row));
+    byID.set(row.id, row);
+  }
+  return {
+    rows,
+    cell: (id: string, verb: string): MatrixMark | null => {
+      const row = byID.get(id)!;
+      if (!Object.hasOwn(row.cells, verb)) return null;
+      const names = row.cells[verb];
+      if (names === null) return granted;
+      const count = names.length;
+      return {
+        icon: 'key-round', tone: 'info', text: String(count),
+        label: `${verb} ${row.resource}: limited to ${count} ${count === 1 ? 'name' : 'names'}`,
+        details: { label: 'Resource names', values: names },
+      };
+    },
+  };
 }
 
 function Pager({ axis, start, size, total, change }: { readonly axis: string; readonly start: number; readonly size: number; readonly total: number; readonly change: (index: number) => void }) {
@@ -34,24 +57,17 @@ function Pager({ axis, start, size, total, change }: { readonly axis: string; re
   </Stack>;
 }
 
-function Grid({ targets, axis, urls = false }: { readonly targets: readonly PermissionRow[]; readonly axis: readonly string[]; readonly urls?: boolean }) {
+const Grid = memo(function Grid({ targets, axis, urls = false }: { readonly targets: readonly PermissionRow[]; readonly axis: readonly string[]; readonly urls?: boolean }) {
   const [firstRow, setFirstRow] = useState(0);
   const [firstColumn, setFirstColumn] = useState(0);
-  const page = useMemo(() => targets.slice(firstRow, firstRow + ROWS), [targets, firstRow]);
-  const rows = useMemo(() => page.map(header), [page]);
-  const verbs = useMemo(() => new Map(page.map(row => [row.id, new Set(row.verbs)])), [page]);
+  const { rows, cell } = useMemo(() => targetPage(targets, firstRow), [targets, firstRow]);
   const columns = useMemo(() => axis.slice(firstColumn, firstColumn + COLUMNS).map(id => ({ id, label: id })), [axis, firstColumn]);
-  return <SectionCard title={urls ? 'Non-resource URLs' : 'Resource permissions'} count={targets.length} pad>
-    <div className={styles.grid}>
-      <Matrix layout="expanded" label={urls ? 'Declared permissions by URL' : 'Declared permissions by rule target'} corner={urls ? 'URL pattern' : 'Resource'} rows={rows} columns={columns} cell={(id, verb) => {
-        const set = verbs.get(id);
-        return set?.has(verb) ? granted : set?.has('*') ? allVerbs : null;
-      }} />
-      <Pager axis="targets" start={firstRow} size={ROWS} total={targets.length} change={setFirstRow} />
-      <Pager axis="verbs" start={firstColumn} size={COLUMNS} total={axis.length} change={setFirstColumn} />
-    </div>
-  </SectionCard>;
-}
+  return <Stack gap={8}>
+    <Matrix layout="expanded" label={urls ? 'Declared permissions by URL' : 'Declared permissions by rule target'} corner={urls ? 'Non-resource URLs' : ''} rows={rows} columns={columns} cell={cell} />
+    <Pager axis={urls ? 'URL patterns' : 'targets'} start={firstRow} size={ROWS} total={targets.length} change={setFirstRow} />
+    <Pager axis={urls ? 'URL verbs' : 'verbs'} start={firstColumn} size={COLUMNS} total={axis.length} change={setFirstColumn} />
+  </Stack>;
+});
 
 interface Props {
   readonly pluginID: string;
@@ -97,8 +113,8 @@ function Load({ pluginID, record, version }: Pick<Props, 'pluginID' | 'record'> 
 }
 
 export function Permissions({ pluginID, target, record }: Props) {
-  // The host supplies the kit singleton. Older matrices silently discard restrictions from row headers.
-  if (!Matrix.supportsRowQualifiers) return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
+  // An older host would lose the meaning of a name-limited cell. Never downgrade it to a plain mark.
+  if (!Matrix.supportsCellDetails) return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
   const version = record.record.sourceRevision;
   if (!version || !record.record.reference.incarnation) return <EmptyState compact icon="shield" title="Rules unavailable" />;
   const key = JSON.stringify([pluginID, target.targetId, target.catalogRevision, record.route.connection, record.addressKey, record.record.reference.incarnation, version]);

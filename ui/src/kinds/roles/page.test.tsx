@@ -50,8 +50,8 @@ function publish(host: runtime.HostRecord, { live = true, readable = true, delet
   } as never);
 }
 
-function grid(resourceVersion: string, resource: string) {
-  return runtime.jsonToValue({ resourceVersion, columns: ['get'], rows: [{ id: resource, group: '', resource, resourceNames: [], nonResourceURL: '', verbs: ['get'] }], urlColumns: [], urlRows: [] });
+function grid(resourceVersion: string, resource: string, names: readonly string[] | null = null) {
+  return runtime.jsonToValue({ resourceVersion, columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names } }], urlColumns: [], urlRows: [] });
 }
 
 function Page({ route, selected }: { route: ContextV1['route']; selected?: string }) {
@@ -76,7 +76,7 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
   const host = record(kind);
   // ClusterRole also covers an authorized finished snapshot when no watch is offered.
   publish(host, { live: kind.namespaced });
-  call.mockResolvedValue(grid('17', 'pods'));
+  call.mockResolvedValue(grid('17', 'pods', ['named-pod']));
   const list = pages[kind.page];
   if (list?.kind !== 'filter-list') throw new Error(`No contributed list for ${kind.page}`);
   const column = list.definition.columns.find(({ id }) => id === 'name')!;
@@ -98,6 +98,7 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
   expect(call).not.toHaveBeenCalled();
   view.rerender(<Page route={route} />);
   expect(await screen.findByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'get pods: limited to 1 name' })).toBeInTheDocument();
   const scope = [
     ...(kind.namespaced ? [{ dimension: 'namespace', match: 'oneOf', values: ['west'] }] : []),
     { dimension: 'name', match: 'oneOf', values: [name] },
