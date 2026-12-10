@@ -166,6 +166,20 @@ describe('the read chain: the catalog, the resolved target of the object, then i
     });
   });
 
+  it('offers preview only for the name and namespace admitted by the Apply capability', () => {
+    answer({ collection: [deployment('cart-api')], live: true });
+    resourceTypes.mockReturnValue({ resourceTypes: { data: [{
+      type: DEPLOYMENTS.type,
+      capabilities: [{ operation: 'sourceUpdates', scope: [] }, { operation: 'apply', scope: namespaced('checkout', 'cart-api') }],
+    }] } } as never);
+    const { result, rerender } = render();
+    expect(result.current.canPreviewApply).toBe(true);
+    rerender({ name: 'another-deployment' });
+    expect(result.current.canPreviewApply).toBe(false);
+    rerender({ namespace: 'another-namespace' });
+    expect(result.current.canPreviewApply).toBe(false);
+  });
+
   it('for a kind that lives in no namespace: resolves the type narrowed to the name alone, and puts no namespace in the scope (the catalog has no such dimension for it)', () => {
     answer({ target: { type: NODES.type, scope: clusterScoped('kind-control-plane') } });
 

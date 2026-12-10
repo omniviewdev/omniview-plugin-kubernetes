@@ -418,7 +418,7 @@ grant additional access. If the object cannot be read, the editor hides the
 manifest rather than showing an older copy. Schema assistance is optional and
 loads only when the editor needs it.
 
-On supported macOS hosts, **Check locally** validates the draft without a write.
+**Check locally** validates the draft without a write. On supported macOS hosts,
 **Preview on cluster** runs a server dry run for an existing, fully readable
 resource. Review the predicted changes, then apply or cancel in the native
 confirmation. Apply never creates a resource, forces a conflict, or writes a

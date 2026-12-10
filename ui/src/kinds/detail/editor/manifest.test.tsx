@@ -631,10 +631,11 @@ function workload(type: string, resourceVersion = '17', track = 'saved'): runtim
 }
 
 function following(host: runtime.HostRecord, {
-  capability = true, live = true, acquired = true, readable = true, denied = false,
+  capability = true, apply = false, live = true, acquired = true, readable = true, denied = false,
   representation = host.record.representation.id, modelRepresentation,
 }: {
   capability?: boolean;
+  apply?: boolean;
   live?: boolean;
   acquired?: boolean;
   readable?: boolean;
@@ -653,7 +654,9 @@ function following(host: runtime.HostRecord, {
   };
   vi.mocked(runtime.useConnectionReadiness).mockReturnValue({ phase: 'connected', connect: settle } as never);
   vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: {
-    data: [{ type: address.type, modelRepresentation, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
+    data: [{ type: address.type, modelRepresentation, capabilities: [
+      { operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : []), ...(apply ? [{ operation: 'apply', scope }] : []),
+    ] }],
   } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: exact } as never);
   const data = { records: [host], view: { viewGeneration: 'snapshot', readableGeneration: readable && !denied ? 'snapshot' : undefined } };
@@ -954,8 +957,8 @@ it.each([
       coverage: { kind: 'partial', paths: ['/data', '/stringData'], reason: 'Secret values are not sent.' },
     },
   };
-  const location = at('secret');
-  following(projected, { modelRepresentation: secretModel, live });
+  const location = { ...at('secret'), reviewResourceChange: vi.fn<NonNullable<ContextV1['reviewResourceChange']>>() };
+  following(projected, { modelRepresentation: secretModel, live, apply: true });
   const page = await mountEditor(<Page location={location} />);
   expect(vi.mocked(runtime.useResolvedResourceTarget)).toHaveBeenLastCalledWith(expect.objectContaining({
     type: 'k8s:/secrets', representation: secretModel, enabled: true,
@@ -968,6 +971,7 @@ it.each([
   expect(yaml.value).toContain('data:\n  password:\n    size: 12');
   expect(screen.getByRole('status', { name: 'Secret editor feedback' })).toHaveTextContent('Secret values are not sent.');
   expect(screen.getByRole('button', { name: 'Check locally' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.queryByRole('button', { name: 'Preview on cluster' })).not.toBeInTheDocument();
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
   expect(yaml.value).toContain('example.io/owner: platform');
   expect(yaml.value).not.toContain('protected-annotation-fixture');
