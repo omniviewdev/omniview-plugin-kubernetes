@@ -61,7 +61,7 @@ func nativeApplyTestSchema(gvk schema.GroupVersionKind, relationship string) str
       "numericSet":{"type":"array","x-kubernetes-list-type":"set","items":{"type":"integer"}},
       "numericKeyed":{"type":"array","x-kubernetes-list-type":"map","x-kubernetes-list-map-keys":["number"],"items":{"type":"object","properties":{"number":{"type":"integer"}}}},
       "entries":{"type":"object","additionalProperties":{"type":"object","additionalProperties":{"type":"string"}}},
-      "settings":{"type":"object","properties":{"peer":{"type":"string"}}},
+      "settings":{"type":"object","nullable":true,"properties":{"mode":{"type":"string"},"peer":{"type":"string"}}},
       "keyed":{"type":"array","x-kubernetes-list-type":"map","x-kubernetes-list-map-keys":["name"],"items":{"type":"object","properties":{
         "name":{"type":"string"},"message":{"type":"string"},"enabled":{"type":"boolean"},"unrelated":{"type":"string"}}}},
       "set":{"type":"array","x-kubernetes-list-type":"set","items":{"type":"string"}},
@@ -445,4 +445,59 @@ func TestNativeApplyPatchDoesNotReplay(t *testing.T) {
 			require.Equal(t, int32(1), count.Load())
 		})
 	}
+}
+
+func TestNativeApplyDoesNotDiscloseProtectedAnnotations(t *testing.T) {
+	gvr := nativeApplyIntentTestGVR
+	t.Run("authored annotation", func(t *testing.T) {
+		fixture := newNativeApplyTestFixture(t, gvr, "Widget", "team")
+		live := fixture.live.Load()
+		draft := live.DeepCopy()
+		draft.SetAnnotations(map[string]string{"KuBeCtL.KuBeRnEtEs.Io/LaSt-ApPlIeD-cOnFiGuRaTiOn": "protected"})
+		req := nativeApplyTestRequest(t, gvr, live, draft)
+		result, err := (&kubernetesProvider{}).applyNativeManifest(t.Context(), fixture.client, fixture.binding, req)
+		require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
+		require.Zero(t, result)
+		require.Zero(t, fixture.requests.Load())
+	})
+	t.Run("live annotation in an embedded document", func(t *testing.T) {
+		fixture := newNativeApplyTestFixture(t, gvr, "Widget", "team")
+		live := fixture.live.Load().DeepCopy()
+		spec := live.Object["spec"].(map[string]any)
+		item := spec["keyed"].([]any)[0].(map[string]any)
+		item["metadata"] = map[string]any{"annotations": map[string]any{"sample.example/Access.Key": ""}}
+		fixture.live.Store(live)
+		result, err := (&kubernetesProvider{}).applyNativeManifest(t.Context(), fixture.client, fixture.binding, fixture.request)
+		require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
+		require.Zero(t, result)
+		require.Empty(t, fixture.patches)
+	})
+	t.Run("admission adds protected annotation", func(t *testing.T) {
+		fixture := newNativeApplyTestFixture(t, gvr, "Widget", "team")
+		p := &kubernetesProvider{}
+		prediction := fixture.live.Load().DeepCopy()
+		prediction.SetAnnotations(map[string]string{"sample.example/REGISTRY_AUTH_CONFIG": "protected"})
+		fixture.prediction.Store(prediction)
+		result, err := p.applyNativeManifest(t.Context(), fixture.client, fixture.binding, fixture.request)
+		require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
+		require.Zero(t, result)
+		require.Len(t, fixture.patches, 1)
+		require.Equal(t, metav1.DryRunAll, (<-fixture.patches).query.Get("dryRun"))
+
+		safe := prediction.DeepCopy()
+		safe.SetAnnotations(map[string]string{"sample.example/AUTH_CONFIG_FILE": "token path"})
+		fixture.prediction.Store(safe)
+		preview, err := p.applyNativeManifest(t.Context(), fixture.client, fixture.binding, fixture.request)
+		require.NoError(t, err)
+		require.NotEmpty(t, preview.IntentDigest)
+		fixture.prediction.Store(prediction)
+		req := fixture.request
+		req.Mode, req.IntentDigest = resourcev2.ApplyCommit, preview.IntentDigest
+		result, err = p.applyNativeManifest(t.Context(), fixture.client, fixture.binding, req)
+		require.Equal(t, "UNAVAILABLE", resourcev2.ErrorCode(err))
+		require.Zero(t, result)
+		require.Len(t, fixture.patches, 2)
+		require.Equal(t, metav1.DryRunAll, (<-fixture.patches).query.Get("dryRun"))
+		require.Empty(t, (<-fixture.patches).query.Get("dryRun"))
+	})
 }

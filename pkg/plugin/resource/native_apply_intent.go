@@ -41,6 +41,9 @@ func nativeApplyDraft(request resourcev2.ApplyRequest, gvk schema.GroupVersionKi
 			return nil, resourcev2.NewError("INVALID_REQUEST", "The Kubernetes draft changes reviewed identity or revision metadata")
 		}
 	}
+	if nativeApplyHasProtectedAnnotations(object) {
+		return nil, nativeApplyProtectedAnnotationsUnsupported()
+	}
 	editable := nativeApplyEditable(draft)
 	if _, err := nativeMutationJSON(editable.Object); err != nil {
 		return nil, err
@@ -52,6 +55,7 @@ type nativeApplyPlan struct {
 	patch    []byte
 	topology string
 	draft    *smdtyped.TypedValue
+	presence *fieldpath.Set
 }
 
 func (p *kubernetesProvider) nativeApplyIntent(ctx context.Context, client rest.Interface, live, draft *unstructured.Unstructured, gvk schema.GroupVersionKind) (nativeApplyPlan, error) {
@@ -130,9 +134,17 @@ func nativeApplyFields(converter managedfields.TypeConverter, live, draft *unstr
 	// manager's field leaves it alone; the dry-run result exposes that outcome.
 	retained := owned.Intersection(available)
 	selection := changed.Added.Union(changed.Modified).Intersection(available).Union(retained)
+	presence, ok := nativeApplySelectPresence(after, changed, available, selection)
+	if !ok {
+		return nativeApplyPlan{}, nativeApplyPresenceUnsupported()
+	}
 	intent, err := nativeApplyExtract(after, selection, available)
 	if err != nil {
 		return nativeApplyPlan{}, err
+	}
+	plan := nativeApplyPlan{draft: after, presence: presence}
+	if !plan.preservesPresence(intent) {
+		return nativeApplyPlan{}, nativeApplyPresenceUnsupported()
 	}
 	intent["apiVersion"] = live.GetAPIVersion()
 	intent["kind"] = live.GetKind()
@@ -149,8 +161,8 @@ func nativeApplyFields(converter managedfields.TypeConverter, live, draft *unstr
 	// earlier GET. An SSA request without the UID could create a missing object.
 	metadata["uid"] = string(live.GetUID())
 	metadata["resourceVersion"] = live.GetResourceVersion()
-	patch, err := nativeApplyMarshal(intent)
-	return nativeApplyPlan{patch: patch, draft: after}, err
+	plan.patch, err = nativeApplyMarshal(intent)
+	return plan, err
 }
 
 // SMD compares a mixed integer/double through float64. Canonicalize integral
@@ -288,6 +300,85 @@ func nativeApplyRetainPresence(owned, liveFields, available *fieldpath.Set, befo
 	return valid
 }
 
+// SMD can compare a populated granular container with an explicit empty or
+// null value as only removals of descendants. Select the new membership itself.
+func nativeApplySelectPresence(draft *smdtyped.TypedValue, changed *smdtyped.Comparison, available, selection *fieldpath.Set) (*fieldpath.Set, bool) {
+	topology, ref := draft.Schema(), draft.TypeRef()
+	object := draft.AsValue().Unstructured()
+	var presence *fieldpath.Set
+	safe := true
+	consider := func(path fieldpath.Path) bool {
+		if !safe || (presence != nil && presence.Has(path)) {
+			return true
+		}
+		field := nativeApplyFieldAt(topology, ref, object, path)
+		if field.parent == nil {
+			return false
+		}
+		atom, _ := topology.Resolve(field.ref)
+		granular := atom.Map != nil && atom.Map.ElementRelationship != smdschema.Atomic
+		associative := atom.List != nil && atom.List.ElementRelationship == smdschema.Associative
+		explicit := false
+		switch value := field.parent[field.key].(type) {
+		case map[string]any:
+			explicit = granular && len(value) == 0
+		case []any:
+			explicit = associative && len(value) == 0
+		case nil:
+			explicit = granular || associative
+		}
+		if !explicit {
+			return false
+		}
+		// An empty named associative list has no SSA membership field.
+		if !available.Has(path) {
+			safe = false
+			return true
+		}
+		if presence == nil {
+			presence = fieldpath.NewSet()
+		}
+		presence.Insert(path)
+		selection.Insert(path)
+		return true
+	}
+	changed.Added.Iterate(func(path fieldpath.Path) { consider(path) })
+	changed.Modified.Iterate(func(path fieldpath.Path) { consider(path) })
+	changed.Removed.Iterate(func(path fieldpath.Path) {
+		for i := len(path) - 1; i > 0; i-- {
+			if consider(path[:i]) {
+				break
+			}
+		}
+	})
+	return presence, safe
+}
+
+func nativeApplyPresenceUnsupported() error {
+	return resourcev2.NewError("UNSUPPORTED", "Kubernetes apply cannot preserve the requested container presence")
+}
+
+func (p nativeApplyPlan) preservesPresence(observed map[string]any) bool {
+	if p.presence == nil {
+		return true
+	}
+	topology, ref := p.draft.Schema(), p.draft.TypeRef()
+	draft := p.draft.AsValue().Unstructured()
+	preserved := true
+	p.presence.Iterate(func(path fieldpath.Path) {
+		if !preserved {
+			return
+		}
+		requested := nativeApplyFieldAt(topology, ref, draft, path)
+		actual := nativeApplyFieldAt(topology, ref, observed, path)
+		// Peers can keep their descendants, but omission and explicit null
+		// cannot stand in for an authored map or list.
+		preserved = actual.parent != nil &&
+			reflect.TypeOf(actual.parent[actual.key]) == reflect.TypeOf(requested.parent[requested.key])
+	})
+	return preserved
+}
+
 func nativeApplyExtract(after *smdtyped.TypedValue, selection, available *fieldpath.Set) (map[string]any, error) {
 	if selection.Empty() {
 		return map[string]any{}, nil
@@ -360,41 +451,62 @@ func nativeApplyExtract(after *smdtyped.TypedValue, selection, available *fieldp
 // Locate a container-presence path without treating a missing field or a
 // descendant of an atomic field as live ownership.
 func nativeApplyShellAt(object *smdtyped.TypedValue, path fieldpath.Path) (map[string]any, string) {
-	if len(path) == 0 || path[len(path)-1].FieldName == nil {
-		return nil, ""
+	topology := object.Schema()
+	field := nativeApplyFieldAt(topology, object.TypeRef(), object.AsValue().Unstructured(), path)
+	child, _ := topology.Resolve(field.ref)
+	switch field.parent[field.key].(type) {
+	case map[string]any:
+		if child.Map != nil && child.Map.ElementRelationship != smdschema.Atomic {
+			return field.parent, field.key
+		}
+	case []any:
+		// A dynamic map entry owns presence even for an associative list.
+		if !field.declared && child.List != nil && child.List.ElementRelationship == smdschema.Associative {
+			return field.parent, field.key
+		}
 	}
-	topology, ref := object.Schema(), object.TypeRef()
-	current := object.AsValue().Unstructured()
+	return nil, ""
+}
+
+type nativeApplyFieldLocation struct {
+	parent   map[string]any
+	key      string
+	ref      smdschema.TypeRef
+	declared bool
+}
+
+// Resolve only actual paths, never descendants of an atomic field.
+func nativeApplyFieldAt(topology *smdschema.Schema, ref smdschema.TypeRef, current any, path fieldpath.Path) nativeApplyFieldLocation {
+	if len(path) == 0 || path[len(path)-1].FieldName == nil {
+		return nativeApplyFieldLocation{}
+	}
 	for i, element := range path {
 		atom, _ := topology.Resolve(ref)
 		switch {
 		case element.FieldName != nil && atom.Map != nil && atom.Map.ElementRelationship != smdschema.Atomic:
 			fields, _ := current.(map[string]any)
 			name := *element.FieldName
-			current = fields[name]
-			ref = nativeApplyMapField(atom.Map, name)
-			if i != len(path)-1 {
-				continue
+			value, present := fields[name]
+			if !present {
+				return nativeApplyFieldLocation{}
 			}
-			child, _ := topology.Resolve(ref)
-			switch current.(type) {
-			case map[string]any:
-				if child.Map != nil && child.Map.ElementRelationship != smdschema.Atomic {
-					return fields, name
-				}
-			case []any:
-				// A dynamic map entry owns presence even for an associative list.
-				if _, declared := atom.Map.FindField(name); !declared && child.List != nil && child.List.ElementRelationship == smdschema.Associative {
-					return fields, name
-				}
+			field, declared := atom.Map.FindField(name)
+			ref = atom.Map.ElementType
+			if declared {
+				ref = field.Type
 			}
+			if i == len(path)-1 {
+				return nativeApplyFieldLocation{parent: fields, key: name, ref: ref, declared: declared}
+			}
+			current = value
 		case element.Key != nil && atom.List != nil && atom.List.ElementRelationship == smdschema.Associative:
 			items, _ := current.([]any)
 			ref = atom.List.ElementType
 			itemType, _ := topology.Resolve(ref)
 			if itemType.Map == nil {
-				return nil, ""
+				return nativeApplyFieldLocation{}
 			}
+			current = nil
 			for _, item := range items {
 				fields, _ := item.(map[string]any)
 				if nativeApplyMatchesListKey(itemType.Map, atom.List.Keys, fields, *element.Key) {
@@ -402,11 +514,11 @@ func nativeApplyShellAt(object *smdtyped.TypedValue, path fieldpath.Path) (map[s
 					break
 				}
 			}
-			continue
+		default:
+			return nativeApplyFieldLocation{}
 		}
-		return nil, ""
 	}
-	return nil, ""
+	return nativeApplyFieldLocation{}
 }
 
 func nativeApplyMatchesListKey(itemType *smdschema.Map, keys []string, item map[string]any, want smdvalue.FieldList) bool {

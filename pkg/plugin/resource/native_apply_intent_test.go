@@ -150,6 +150,60 @@ func TestNativeApplyRetainsContainerWithoutPeerFields(t *testing.T) {
 	require.Equal(t, map[string]any{"peer": "edited"}, decoded["spec"].(map[string]any)["settings"])
 }
 
+func TestNativeApplyDistinguishesExplicitContainerFromOmission(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		present bool
+		value   any
+		pruned  bool
+	}{
+		{name: "empty map", present: true, value: map[string]any{}},
+		{name: "null", present: true},
+		{name: "omitted"},
+		{name: "dry-run dropped empty map", present: true, value: map[string]any{}, pruned: true},
+		{name: "dry-run dropped null", present: true, pruned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gvr := nativeApplyIntentTestGVR
+			fixture := newNativeApplyTestFixture(t, gvr, "Widget", "team")
+			live := fixture.live.Load().DeepCopy()
+			live.Object["spec"].(map[string]any)["settings"] = map[string]any{"mode": "auto"}
+			management := live.Object["metadata"].(map[string]any)["managedFields"].([]any)[0].(map[string]any)
+			management["fieldsV1"].(map[string]any)["f:spec"].(map[string]any)["f:settings"] =
+				map[string]any{"f:mode": map[string]any{}}
+			fixture.live.Store(live)
+			draft := live.DeepCopy()
+			unstructured.RemoveNestedField(draft.Object, "spec", "settings")
+			if tc.present {
+				require.NoError(t, unstructured.SetNestedField(draft.Object, tc.value, "spec", "settings"))
+			}
+			predicted := draft.DeepCopy()
+			if tc.pruned {
+				unstructured.RemoveNestedField(predicted.Object, "spec", "settings")
+			}
+			fixture.prediction.Store(predicted)
+			req := nativeApplyTestRequest(t, gvr, live, draft)
+			result, err := (&kubernetesProvider{}).applyNativeManifest(t.Context(), fixture.client, fixture.binding, req)
+			if tc.pruned {
+				require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
+				require.Empty(t, result.IntentDigest)
+			} else {
+				require.NoError(t, err)
+				require.NotEmpty(t, result.IntentDigest)
+			}
+			require.Len(t, fixture.patches, 1)
+			patch := <-fixture.patches
+			require.Equal(t, metav1.DryRunAll, patch.query.Get("dryRun"))
+			var decoded map[string]any
+			require.NoError(t, kubeyaml.Unmarshal(patch.body, &decoded))
+			value, present, err := unstructured.NestedFieldNoCopy(decoded, "spec", "settings")
+			require.NoError(t, err)
+			require.Equal(t, tc.present, present)
+			require.Equal(t, tc.value, value)
+		})
+	}
+}
+
 func TestNativeApplyRefusesUnpreservedKeyedOrder(t *testing.T) {
 	gvr := nativeApplyIntentTestGVR
 	fixture := newNativeApplyTestFixture(t, gvr, "Widget", "team")

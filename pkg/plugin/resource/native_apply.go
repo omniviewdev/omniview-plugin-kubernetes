@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -92,6 +93,9 @@ func (p *kubernetesProvider) applyNativeManifest(ctx context.Context, client *cl
 	if !nativeApplyMatches(live, request, gvk, namespace) || live.GetResourceVersion() != request.ExpectedRevision || live.GetDeletionTimestamp() != nil {
 		return resourcev2.ApplyResult{}, resourcev2.NewError("CONFLICT", "The reviewed Kubernetes object has changed, been replaced, or is deleting")
 	}
+	if nativeApplyHasProtectedAnnotations(live.Object) {
+		return resourcev2.ApplyResult{}, nativeApplyProtectedAnnotationsUnsupported()
+	}
 
 	plan, err := p.nativeApplyIntent(ctx, client.DiscoveryClient.RESTClient(), live, draft, gvk)
 	if err != nil {
@@ -110,9 +114,21 @@ func (p *kubernetesProvider) applyNativeManifest(ctx context.Context, client *cl
 	if !nativeApplyMatches(updated, request, gvk, namespace) || updated.GetResourceVersion() == "" {
 		return resourcev2.ApplyResult{}, nativeApplyResultUnavailable()
 	}
+	if nativeApplyHasProtectedAnnotations(updated.Object) {
+		if preview {
+			return resourcev2.ApplyResult{}, nativeApplyProtectedAnnotationsUnsupported()
+		}
+		return resourcev2.ApplyResult{}, nativeApplyResultUnavailable()
+	}
 	if !nativeApplyOrderPreserved(plan.draft, updated.Object) {
 		if preview {
 			return resourcev2.ApplyResult{}, nativeApplyOrderUnsupported()
+		}
+		return resourcev2.ApplyResult{}, nativeApplyResultUnavailable()
+	}
+	if !plan.preservesPresence(updated.Object) {
+		if preview {
+			return resourcev2.ApplyResult{}, nativeApplyPresenceUnsupported()
 		}
 		return resourcev2.ApplyResult{}, nativeApplyResultUnavailable()
 	}
@@ -125,6 +141,41 @@ func (p *kubernetesProvider) applyNativeManifest(ctx context.Context, client *cl
 		result.IntentDigest = digest
 	}
 	return result, nil
+}
+
+// Mirror the annotation-name policy in ui/src/kinds/detail/metadata.ts.
+var nativeApplyProtectedAnnotation = regexp.MustCompile(
+	`(?i)^kubectl\.kubernetes\.io/last-applied-configuration$|` +
+		`secret|token|pass(word|wd|phrase)|(^|[-_./])(pass|pwd)($|[-_./])|credential|` +
+		`(api|private|access|encryption|signing|jwt|ssh|master)[-_.]?key|(^|[-_./])auth[-_.]?config$`)
+
+func nativeApplyHasProtectedAnnotations(value any) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		metadata, _ := value["metadata"].(map[string]any)
+		annotations, _ := metadata["annotations"].(map[string]any)
+		for name := range annotations {
+			if nativeApplyProtectedAnnotation.MatchString(name) {
+				return true
+			}
+		}
+		for _, child := range value {
+			if nativeApplyHasProtectedAnnotations(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range value {
+			if nativeApplyHasProtectedAnnotations(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func nativeApplyProtectedAnnotationsUnsupported() error {
+	return resourcev2.NewError("UNSUPPORTED", "Kubernetes apply cannot review a resource with protected annotations")
 }
 
 func nativeApplyMatches(object *unstructured.Unstructured, request resourcev2.ApplyRequest, gvk schema.GroupVersionKind, namespace string) bool {
