@@ -1,4 +1,4 @@
-import { Matrix, Text, usePendingVisible, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
+import { Matrix, usePendingVisible, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 import { typeVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useCallback } from 'react';
 
@@ -59,15 +59,14 @@ interface Props {
 
 export function PermissionMatrix({ query, view, awaiting, next, range, disclosure }: Props) {
   const slow = usePendingVisible(awaiting, { minVisibleMs: 0 });
+  const more = usePendingVisible(awaiting ? false : view?.continuation ?? false, { minVisibleMs: 0 });
   const byID = view?.byID;
   const cell = useCallback((id: string, verb: string) => mark(byID!.get(id)!, verb), [byID]);
   if (!view && !slow) return null;
   const shown = view?.query ?? query;
   const urls = shown.domain === 'urls';
   const label = selection(shown);
-  return <>
-    <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={view?.columns ?? empty} cell={cell}
-      pending={slow && !view} groupDisclosure={disclosure} viewport={{ maxRows: 16, resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }} />
-    {slow && view && <Text variant="caption">Updating results. Showing the previous selection: {label}.</Text>}
-  </>;
+  return <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={view?.columns ?? empty} cell={cell}
+    pending={slow && !view} groupDisclosure={disclosure} viewport={{ maxRows: 16, resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
+    activity={slow && view ? { placement: 'header', label: 'Updating permissions' } : !awaiting && more ? { placement: 'tail', label: urls ? 'Loading more URL patterns' : 'Loading more resource targets' } : undefined} />;
 }

@@ -36,9 +36,10 @@ func rbacTargetMatchesText(key rbacPermissionTarget, search string) bool {
 	if search == rbacCoreGroupLabel {
 		return key.group == ""
 	}
+	group := rbacGroupLabel(key.group)
 	resource := strings.ToLower(key.resource)
-	return strings.Contains(strings.ToLower(key.group), search) || strings.Contains(resource, search) ||
-		strings.Contains(search, "/") && strings.Contains(rbacGroupLabel(key.group)+"/"+resource, search)
+	return strings.Contains(group, search) || strings.Contains(resource, search) ||
+		strings.Contains(search, "/") && strings.Contains(group+"/"+resource, search)
 }
 
 func (p *rbacProjection) declaredTargets(ctx context.Context, rules []rbacPreparedRule, group *string) ([]rbacPermissionTarget, error) {
@@ -122,13 +123,16 @@ func (p *rbacProjection) declaredGroupDirectory(ctx context.Context, rules []*rb
 		}
 		for _, group := range rule.APIGroups {
 			if search == rbacCoreGroupLabel {
-				if group == "" {
-					groups[group] = struct{}{}
+				if group != "" {
+					continue
 				}
-			} else if search == "" || resourceMatch || strings.Contains(strings.ToLower(group), search) ||
-				prefixMatch && strings.HasSuffix(rbacGroupLabel(group), groupSuffix) {
-				groups[group] = struct{}{}
+			} else if search != "" && !resourceMatch {
+				label := rbacGroupLabel(group)
+				if !strings.Contains(label, search) && !(prefixMatch && strings.HasSuffix(label, groupSuffix)) {
+					continue
+				}
 			}
+			groups[group] = struct{}{}
 		}
 	}
 	return slices.Sorted(maps.Keys(groups)), ctx.Err()

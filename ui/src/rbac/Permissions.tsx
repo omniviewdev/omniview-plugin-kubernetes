@@ -130,7 +130,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
 }
 
 export function Permissions({ pluginID, target, record }: Props) {
-  if (Matrix.supportsViewport !== true || Matrix.notApplicable !== 'not-applicable') return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
+  if (Matrix.supportsActivity !== true || Matrix.supportsViewport !== true || Matrix.notApplicable !== 'not-applicable') return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
   const version = record.record.sourceRevision;
   if (!version || !record.record.reference.incarnation) return <EmptyState compact icon="shield" title="Rules unavailable" />;
   const key = JSON.stringify([pluginID, record.route.connection, record.addressKey, record.record.reference.incarnation]);

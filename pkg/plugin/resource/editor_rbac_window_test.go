@@ -201,16 +201,28 @@ func TestRBACPermissionsSearchDistinguishesDisplayedCoreFromLiteralCore(t *testi
 	}
 	consumer := newRBACConsumerWithDiscovery(t, metav1.Verbs{"get"}, discovery, role)
 	base := consumer.request(t, "roles", role.Name, role.Namespace)
+	core, literal := "", "core"
 	for _, mode := range []string{"declared", "all"} {
-		for _, search := range []string{"(CORE)", "(core)/pods", "core", "core/pods"} {
-			t.Run(mode+"/"+search, func(t *testing.T) {
-				group := "core"
-				if search == "(CORE)" || search == "(core)/pods" {
-					group = ""
+		for _, test := range []struct {
+			name, search string
+			group        *string
+			rows, groups []string
+		}{
+			{"core label", "(CORE)", nil, []string{"/pods"}, []string{""}},
+			{"core path", "(core)/pods", nil, []string{"/pods"}, []string{""}},
+			{"core substring", "core", nil, []string{"/pods", "core/pods"}, []string{"", "core"}},
+			{"literal group path", "core/pods", nil, []string{"core/pods"}, []string{"core"}},
+			{"built-in group picker", "core", &core, []string{"/pods"}, []string{"", "core"}},
+			{"literal group picker", "core", &literal, []string{"core/pods"}, []string{"", "core"}},
+		} {
+			t.Run(mode+"/"+test.name, func(t *testing.T) {
+				params := map[string]any{"mode": mode, "search": test.search}
+				if test.group != nil {
+					params["group"] = *test.group
 				}
-				matrix := readRBACMatrix(t, consumer, rbacWindowRequest(t, base, map[string]any{"mode": mode, "search": search}))
-				require.Equal(t, []string{group + "/pods"}, discoveryRowNames(matrix.Rows))
-				require.Equal(t, []string{group}, matrix.Groups)
+				matrix := readRBACMatrix(t, consumer, rbacWindowRequest(t, base, params))
+				require.Equal(t, test.rows, discoveryRowNames(matrix.Rows))
+				require.Equal(t, test.groups, matrix.Groups)
 			})
 		}
 	}

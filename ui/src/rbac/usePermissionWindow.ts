@@ -1,4 +1,4 @@
-import type { MatrixHeader } from '@omniviewdev/kit';
+import type { MatrixHeader, PendingSource } from '@omniviewdev/kit';
 import { parseAppError } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
@@ -10,6 +10,8 @@ export type ReadWindow = (query: PermissionQuery, cursor: string, folded: readon
 export interface WindowView {
   /** Changes when a new query is accepted, never when its next window arrives. */
   readonly snapshotKey: object;
+  /** Only outstanding reads beyond the first window. Subscribers need not render to start their delay. */
+  readonly continuation: PendingSource;
   readonly query: PermissionQuery;
   readonly catalogRevision: string;
   readonly discoveryIncomplete: boolean;
@@ -67,6 +69,18 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
     let lastGroup: string | undefined;
     let rangeStart = 0;
     let rangeEnd = 0;
+    let loadingMore = false;
+    const listeners = new Set<() => void>();
+    const continuation: PendingSource = {
+      getSnapshot: () => loadingMore,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+    function updateActivity() {
+      const busy = !signal.aborted && !stopped && !!view?.rows.length && (rootBusy || gapBusy);
+      if (busy === loadingMore) return;
+      loadingMore = busy;
+      for (const listener of listeners) listener();
+    }
 
     // Only inserting newly revealed children before an already loaded group needs a
     // reindex. Ordinary scrolling appends a window; folding is entirely the kit's job.
@@ -98,6 +112,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
       const revision = view?.catalogRevision ?? activeKey.expectedRevision;
       if ((revision !== undefined && revision !== page.catalogRevision) || (cursor !== '' && cursor === page.nextCursor)) {
         stopped = true;
+        updateActivity();
         publish({ key: activeKey, failure: 'reset' });
         return false;
       }
@@ -107,6 +122,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
     function reject(reason: unknown) {
       if (signal.aborted || stopped) return;
       stopped = true;
+      updateActivity();
       const problem = failure(reason);
       // A network failure may leave a readable prefix. Never retain grants after
       // access, role identity, inventory or the provider's evidence limit changes.
@@ -122,6 +138,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
         const gap = bucket.gap;
         if (!gap || folded.has(bucket.group) || i > end) continue;
         gapBusy = true;
+        updateActivity();
         // Reuse the original window and axis. Reading by exact group instead
         // would omit verbs contributed by other groups and mislabel missing evidence.
         const rest = gap.folded.includes(bucket.group) ? gap.folded.filter(group => group !== bucket.group) : gap.folded;
@@ -140,6 +157,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
           if (bucket.rows.length !== previous) reindex();
           // The group's first page can be entirely inside the prefix already seen.
           fillVisibleGap();
+          updateActivity();
         }, reject);
         return;
       }
@@ -148,6 +166,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
     function next() {
       if (stopped || rootBusy || (view && !view.nextCursor)) return;
       rootBusy = true;
+      updateActivity();
       const cursor = view?.nextCursor ?? '';
       const requestedFold = folded;
       const projection = base.domain === 'resources' && requestedFold.size ? [...requestedFold] : none;
@@ -164,19 +183,20 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
           lastGroup = row.group;
         }
         if (!view) {
-          view = { snapshotKey: activeKey, query: base, catalogRevision: page.catalogRevision, discoveryIncomplete: page.discoveryIncomplete, groups: page.groups, urlCount: page.urlCount,
+          view = { snapshotKey: activeKey, continuation, query: base, catalogRevision: page.catalogRevision, discoveryIncomplete: page.discoveryIncomplete, groups: page.groups, urlCount: page.urlCount,
             columns: page.columns.map(id => ({ id, label: id })), rows: added, byID, nextCursor: page.nextCursor };
         } else view = { ...view, rows: added.length ? view.rows.concat(added) : view.rows, nextCursor: page.nextCursor };
         rootBusy = false;
         if (!view.rows.length && view.nextCursor) next();
         else { publish({ key: activeKey, view }); fillVisibleGap(); }
+        updateActivity();
       }, reject);
     }
     const active: Controls = { key, next, range: (start, end) => { rangeStart = start; rangeEnd = end; fillVisibleGap(); },
       fold: groups => { folded = groups; } };
     controls.current = active;
     next();
-    return () => { controller.abort(); if (controls.current === active) controls.current = undefined; };
+    return () => { controller.abort(); updateActivity(); if (controls.current === active) controls.current = undefined; };
   }, [key, read, header]);
   const next = useCallback(() => { const active = controls.current; if (active && active.key === key) active.next(); }, [key]);
   const range = useCallback((start: number, end: number) => { const active = controls.current; if (active && active.key === key) active.range(start, end); }, [key]);

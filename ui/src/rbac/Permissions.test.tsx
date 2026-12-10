@@ -137,7 +137,7 @@ it.each([
   expect(screen.queryByText('No rules')).toBeNull();
 });
 
-it.each(['notApplicable', 'supportsViewport'] as const)('requires an older host to update rather than misrepresent grants or hide targets without %s', flag => {
+it.each(['notApplicable', 'supportsViewport', 'supportsActivity'] as const)('requires an older host to update rather than misrepresent grants, windowing or pending state without %s', flag => {
   const saved = Object.getOwnPropertyDescriptor(Matrix, flag)!;
   Reflect.deleteProperty(Matrix, flag);
   try {
@@ -519,4 +519,69 @@ it('continues an empty nonterminal window and still shows a real discovered targ
   await screen.findByRole('rowheader', { name: 'widgets' });
   expect(screen.queryByText('No resources discovered')).toBeNull();
   expect(screen.queryByRole('img', { name: /grant/iu })).toBeNull();
+});
+
+it.each([false, true])('shows a tail cue only for a delayed scroll continuation (slow: %s), without replacing or moving existing rows', async slow => {
+  const size = sizedViewport();
+  vi.useFakeTimers();
+  try {
+    const page = Promise.withResolvers<runtime.Value>();
+    const rows = Array.from({ length: 32 }, (_, i) => ({ ...rule, id: String(i), resource: `target-${i}` }));
+    call.mockResolvedValueOnce(data('1', rows, ['get'], [], [], { nextCursor: 'tail' })).mockReturnValueOnce(page.promise);
+    render(subject('1'));
+    await act(async () => {});
+    const region = screen.getByRole('region', { name: /^Declared permissions by rule target/u });
+    region.focus();
+    fireEvent.scroll(region, { target: { scrollTop: 26 * 24 } });
+    const row = within(region).getByRole('rowheader', { name: 'target-29' }).closest('tr')!;
+    const index = row.getAttribute('aria-rowindex');
+    expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', cursor: 'tail', pageSize: 32 }));
+    act(() => vi.advanceTimersByTime(PENDING_DELAY_MS - 1));
+    expect(within(region).queryByRole('status')).toBeNull();
+    if (slow) {
+      act(() => vi.advanceTimersByTime(1));
+      expect(within(region).getByRole('status', { name: 'Loading more resource targets' })).toBeInTheDocument();
+      expect(within(region).getByRole('rowheader', { name: 'target-29' }).closest('tr')).toBe(row);
+      expect(row).toHaveAttribute('aria-rowindex', index);
+      expect(region.scrollTop).toBe(26 * 24);
+      expect(region).toHaveFocus();
+    }
+    await act(async () => page.resolve(data('1', [{ ...rule, id: 'last', resource: 'last-target' }], ['get'])));
+    act(() => vi.advanceTimersByTime(PENDING_DELAY_MS));
+    expect(within(region).getByRole('rowheader', { name: 'last-target' })).toBeInTheDocument();
+    expect(within(region).queryByRole('status')).toBeNull();
+    expect(region).toHaveFocus();
+  } finally { size.mockRestore(); vi.useRealTimers(); }
+});
+
+it('keeps both permission tables in place while a slow filter names the earlier selection inside its matrix', async () => {
+  vi.useFakeTimers();
+  try {
+    const filtered = Promise.withResolvers<runtime.Value>();
+    const path = { id: 'health', group: '', resource: '', nonResourceURL: '/healthz', cells: { get: null }, operations: {} };
+    call.mockResolvedValueOnce(data('1', [rule], ['get'], [], [], { urlCount: 1 })).mockResolvedValueOnce(data('1', [], [], [path], ['get']))
+      .mockReturnValueOnce(filtered.promise);
+    render(subject('1'));
+    await act(async () => {});
+    const resources = screen.getByRole('region', { name: /^Declared permissions by rule target/u });
+    const urls = screen.getByRole('region', { name: /^Declared permissions by URL/u });
+    const search = screen.getByRole('searchbox');
+    const pane = screen.getByRole('group', { name: 'Search and filter permissions' }).parentElement!;
+    const lanes = [...pane.children];
+    search.focus();
+    fireEvent.change(search, { target: { value: 'metrics' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    act(() => vi.advanceTimersByTime(PENDING_DELAY_MS - 1));
+    expect(within(resources).queryByRole('status')).toBeNull();
+    act(() => vi.advanceTimersByTime(1));
+    expect(within(resources).getByRole('status', { name: 'Updating permissions' })).toBeInTheDocument();
+    expect(resources).toHaveAccessibleName('Previous results: Declared permissions by rule target · all API groups · all permission states');
+    expect(within(resources).getByRole('rowheader', { name: 'pods/log' })).toBeInTheDocument();
+    expect(within(urls).getByRole('rowheader', { name: '/healthz' })).toBeInTheDocument();
+    expect([...pane.children]).toEqual(lanes);
+    expect(search).toHaveFocus();
+    await act(async () => filtered.resolve(data('1', [{ ...rule, resource: 'metrics' }], ['get'])));
+    expect(within(resources).getByRole('rowheader', { name: 'metrics' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Updating permissions' })).toBeNull();
+  } finally { vi.useRealTimers(); }
 });
