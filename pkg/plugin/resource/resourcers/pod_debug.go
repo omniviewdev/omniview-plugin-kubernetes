@@ -44,6 +44,11 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]resour
 	return []resource.ActionDescriptor{{
 		ID: "debug-create", Label: "Debug", Description: "Add a targeted ephemeral inspection container",
 		Icon: "LuBug", Scope: resource.ActionScopeInstance, Dangerous: true,
+		Confirmation: &resource.ActionConfirmation{
+			Title:   "Add a debug container to {name}?",
+			Message: "The ephemeral container runs in the pod and cannot be removed from it after creation.",
+			Label:   "Add Debug Container",
+		},
 		ParamsSchema: &resource.Schema{
 			Properties: map[string]resource.SchemaProperty{
 				"podUID":               {Type: resource.SchemaString},

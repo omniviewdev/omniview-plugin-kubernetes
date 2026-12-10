@@ -45,7 +45,7 @@ func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, registration.Actions)
 		require.Equal(t, descriptors, registration.Actions)
-		require.NoError(t, resource.ValidateActionDescriptors(registration.Actions))
+		require.NoError(t, resource.ValidateActionCatalog(registration.Actions))
 	}
 }
 

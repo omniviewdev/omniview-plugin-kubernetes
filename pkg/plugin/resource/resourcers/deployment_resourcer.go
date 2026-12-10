@@ -131,6 +131,7 @@ func (d *DeploymentResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
 ) ([]resource.ActionDescriptor, error) {
+	confirmation := rolloutRestartConfirmation()
 	return []resource.ActionDescriptor{
 		{
 			ID:          "restart",
@@ -140,6 +141,7 @@ func (d *DeploymentResourcer) GetActions(
 			Scope:       resource.ActionScopeInstance,
 			Dangerous:   true,
 			Streaming:   true,
+			Confirmation: confirmation,
 		},
 		{
 			ID:           "rollout-restart",
@@ -149,6 +151,7 @@ func (d *DeploymentResourcer) GetActions(
 			Scope:        resource.ActionScopeInstance,
 			Dangerous:    true,
 			ParamsSchema: &resource.Schema{},
+			Confirmation: confirmation,
 		},
 		{
 			ID:          "scale",

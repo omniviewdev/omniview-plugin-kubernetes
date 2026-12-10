@@ -122,6 +122,11 @@ func (r *ReleaseResourcer) GetActions(
 			Scope:        resource.ActionScopeInstance,
 			Dangerous:    true,
 			ParamsSchema: chartVersionParams,
+			Confirmation: &resource.ActionConfirmation{
+				Title:   "Upgrade {name}?",
+				Message: "The new chart or values can replace release resources and interrupt service.",
+				Label:   "Upgrade Release",
+			},
 		},
 		{
 			ID:          "rollback",
@@ -130,6 +135,11 @@ func (r *ReleaseResourcer) GetActions(
 			Icon:        "LuUndo2",
 			Scope:       resource.ActionScopeInstance,
 			Dangerous:   true,
+			Confirmation: &resource.ActionConfirmation{
+				Title:   "Roll back {name}?",
+				Message: "Helm will restore the selected release revision. It can replace resources and interrupt service.",
+				Label:   "Roll Back Release",
+			},
 			ParamsSchema: &resource.Schema{
 				Properties: map[string]resource.SchemaProperty{
 					"revision": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(0), Description: "Revision number to rollback to (0 = previous)"},

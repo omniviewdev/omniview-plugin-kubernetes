@@ -7,6 +7,14 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
+func rolloutRestartConfirmation() *resource.ActionConfirmation {
+	return &resource.ActionConfirmation{
+		Title:   "Restart pods for {name}?",
+		Message: "Kubernetes will replace pods using the workload's rollout strategy. Availability can drop during the restart.",
+		Label:   "Restart Pods",
+	}
+}
+
 // rolloutActivity keeps notification presentation separate from action business data.
 func rolloutActivity(kind, name string, updated, ready, current, desired, readyPods int32, unit string, complete bool) *resource.ActivityPresentation {
 	old := current - updated

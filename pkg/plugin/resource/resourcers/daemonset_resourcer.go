@@ -115,6 +115,7 @@ func (d *DaemonSetResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
 ) ([]resource.ActionDescriptor, error) {
+	confirmation := rolloutRestartConfirmation()
 	return []resource.ActionDescriptor{
 		{
 			ID:          "restart",
@@ -124,6 +125,7 @@ func (d *DaemonSetResourcer) GetActions(
 			Scope:       resource.ActionScopeInstance,
 			Dangerous:   true,
 			Streaming:   true,
+			Confirmation: confirmation,
 		},
 		{
 			ID:           "rollout-restart",
@@ -133,6 +135,7 @@ func (d *DaemonSetResourcer) GetActions(
 			Scope:        resource.ActionScopeInstance,
 			Dangerous:    true,
 			ParamsSchema: &resource.Schema{},
+			Confirmation: confirmation,
 		},
 	}, nil
 }

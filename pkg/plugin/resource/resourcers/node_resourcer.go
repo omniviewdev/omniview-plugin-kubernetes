@@ -119,6 +119,11 @@ func (n *NodeResourcer) GetActions(
 			Scope:       resource.ActionScopeInstance,
 			Dangerous:   true,
 			Streaming:   true,
+			Confirmation: &resource.ActionConfirmation{
+				Title:   "Drain {name}?",
+				Message: "Draining prevents new scheduling and evicts eligible pods. It can interrupt workloads and discard temporary volume data.",
+				Label:   "Drain Node",
+			},
 			ParamsSchema: &resource.Schema{
 				Properties: map[string]resource.SchemaProperty{
 					"gracePeriodSeconds": {Type: resource.SchemaInteger, Description: "Seconds to wait for graceful termination (handler default 30); -1 uses each pod's native termination grace period"},
