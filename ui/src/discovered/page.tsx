@@ -1,16 +1,15 @@
-import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
-import { resourceVisualKey, useConnectionReadiness, type HostRecord, type ResourceType, type Value } from '@omniviewdev/runtime/ui/v1';
+import { EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, compactAge, useAge } from '@omniviewdev/kit';
+import { resourceVisualKey, useConnectionReadiness, type ResourceType, type Value } from '@omniviewdev/runtime/ui/v1';
 import { useEffect, useMemo } from 'react';
 
 import { NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import type { CustomPageContextV1, CustomPageV1, DetailState } from '../contract/v1';
-import { IdentityCell } from '../kinds/cells';
-import { GENERIC_TILE, typeKeyOf, type KindDefinition, type KindDetail, type KindRow } from '../kinds/definition';
+import { DISCOVERED_RESOURCE } from '../discovery/catalog';
+import { Instances } from '../discovery/Instances';
+import { discoveredStatus } from '../discovery/status';
+import { GENERIC_TILE, typeKeyOf, type KindDetail } from '../kinds/definition';
 import { detailState } from '../kinds/detail/useKindDetailPage';
 import { useKindObject } from '../kinds/detail/useKindObject';
-import { resourceFilters } from '../kinds/resourceFilters';
-import { identityOf, rowModel } from '../kinds/rows';
-import { useKindPage } from '../kinds/useKindPage';
 import { useRecordOpen } from '../landing/organization/recent';
 
 import { DISCOVERED_PAGE, DISCOVERED_TITLE, isDiscovered, useDiscoveredCatalog } from './catalog';
@@ -21,81 +20,21 @@ const fields = (value: Value | undefined): ValueMap | undefined => (value?.kind 
 
 const text = (value: Value | undefined): string | undefined => (value?.kind === 'string' ? value.value : undefined);
 
-const list = (value: Value | undefined): readonly Value[] | undefined => (value?.kind === 'list' ? value.value : undefined);
-
-const model = rowModel((record) => {
-  const meta = fields(fields(record.record.body)?.metadata);
-  const { id, scope } = record.record.reference.address;
-  const namespace = scope.find((entry) => entry.dimension === 'namespace')?.value;
-  const creationTimestamp = text(meta?.creationTimestamp);
-  return identityOf(record, { metadata: { name: id, ...(namespace === undefined ? {} : { namespace }), ...(creationTimestamp === undefined ? {} : { creationTimestamp }) } }, false);
-}, (row) => [row.name, row.namespace], true);
-
-const filterCatalog = resourceFilters(model.record, []);
-
-type DiscoveredKind = KindDefinition<KindRow> & { readonly detail: KindDetail };
+type DiscoveredKind = {
+  readonly kind: string;
+  readonly type: string;
+  readonly namespaced: boolean;
+  readonly detail: Pick<KindDetail, 'identity'>;
+};
 
 function kindOf(resource: ResourceType): DiscoveredKind {
-  const slash = resource.type.indexOf('/');
   const namespaced = resource.identityDimensions.some(({ name }) => name === 'namespace');
   return {
     kind: resource.displayName,
     type: resource.type,
-    identity: { group: resource.type.slice(4, slash), resource: resource.type.slice(slash + 1), version: resource.defaultRepresentation?.split('/').at(-1) ?? '' },
     namespaced,
-    nouns: { one: resource.displayName, other: resource.displayName },
-    page: DISCOVERED_PAGE,
-    tile: GENERIC_TILE,
-    model,
-    columns: [],
-    fields: [{ id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) }],
-    list: { defaultSort: { id: 'name', direction: 'asc' }, identity: { tail: () => 0 }, filters: filterCatalog },
-    detail: { page: DISCOVERED_PAGE, identity: namespaced ? ['namespace', 'name'] : ['name'] },
+    detail: { identity: namespaced ? ['namespace', 'name'] : ['name'] },
   };
-}
-
-function stateOf(record: HostRecord | undefined) {
-  const status = fields(fields(record?.record.body)?.status);
-  for (const value of list(status?.conditions) ?? []) {
-    const condition = fields(value);
-    const name = text(condition?.type);
-    if (name !== 'Ready' && name !== 'Available') continue;
-    const state = text(condition?.status);
-    if (state === 'True') return { label: name, role: 'healthy' } as const;
-    if (state === 'False') return { label: name === 'Ready' ? 'Not ready' : 'Unavailable', role: 'attention' } as const;
-  }
-  const phase = text(status?.phase);
-  return phase ? { label: phase, role: 'info' } as const : undefined;
-}
-
-function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableColumn<KindRow>[] {
-  return [
-    { id: 'name', header: 'Name', fit: 'flex', lead: 28, text: (row) => row.name, cell: (row) => (
-      <IdentityCell kind={kind} row={row} target={{ page: DISCOVERED_PAGE, params: { type: kind.type, name: row.name, ...(kind.namespaced ? { namespace: row.namespace } : {}) } }} />
-    ) },
-    ...(kind.namespaced ? [{ id: 'namespace', header: 'Namespace', fit: 'fixed' as const, width: 124, cell: (row: KindRow) => row.namespace }] : []),
-    { id: 'status', header: 'Status', fit: 'fixed', width: 104, cell: (row) => {
-      const state = stateOf(model.record(row));
-      return state === undefined ? null : <Status role={state.role}>{state.label}</Status>;
-    } },
-  ];
-}
-
-function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindRow>; readonly context: CustomPageContextV1 }) {
-  const { source } = useKindPage(kind, context);
-  const columns = useMemo(() => discoveredColumns(kind), [kind]);
-  const state = source.state.kind === 'failed' ? { kind: 'error' as const, message: source.state.message, onRetry: source.state.retry }
-    : source.state.kind === 'loading' ? { kind: 'loading' as const }
-      : source.complete && source.rows.length === 0 ? { kind: 'empty' as const } : { kind: 'ready' as const };
-  return (
-    <DataView
-      label={kind.kind}
-      state={state}
-      header={<PageHeader title={kind.kind} tile={{ ...kind.tile, type: typeKeyOf(kind) }} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: source.refreshing, onSelect: () => { void source.refresh(); } } }} />}
-      table={{ rows: source.rows, columns, getRowKey: (row) => row.key, rowsAreImmutable: true, rowGlyph: 20 }}
-      footer={{ shown: source.rows.length, total: source.complete ? { kind: 'exact', value: source.rows.length } : { kind: 'unknown' }, noun: 'resource', plural: 'resources' }}
-    />
-  );
 }
 
 function DiscoveredObject({ kind, context, connectionID, name }: {
@@ -110,7 +49,7 @@ function DiscoveredObject({ kind, context, connectionID, name }: {
   useEffect(() => {
     if (view.state.kind === 'disconnected') void connect();
   }, [view.state.kind, connect]);
-  const state: DetailState = namespace === '' ? { kind: 'not-found' } : detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace });
+  const state: DetailState = namespace === '' ? { kind: 'not-found' } : detailState(view, { kind: kind.kind, plural: 'this resource type', name, namespace });
   const visual = state.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const body = fields(record?.record.body);
   const age = useAge(text(fields(body?.metadata)?.creationTimestamp), compactAge);
@@ -120,21 +59,26 @@ function DiscoveredObject({ kind, context, connectionID, name }: {
   const apiVersion = text(body?.apiVersion);
   return (
     <Stack gap={12}>
-      <PageHeader title={name} path={[{ label: kind.kind, onSelect: goBack }, { label: name }]} tile={{ ...kind.tile, type: typeKeyOf(kind), visual }} state={stateOf(record)} facts={facts} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: view.refreshing, onSelect: () => { void view.refresh(); } } }} />
+      <PageHeader title={name} path={[{ label: kind.kind, onSelect: goBack }, { label: name }]} tile={{ ...GENERIC_TILE, type: typeKeyOf(kind), visual }} state={discoveredStatus(record?.record.body)} facts={facts} commands={{
+        utility: { id: 'refresh', label: 'Refresh', busy: view.refreshing, onSelect: () => { void view.refresh(); } },
+        ...(state.kind === 'ready' && context.openPage !== undefined ? {
+          primary: { id: 'open-editor', label: 'Open Editor', onSelect: () => { context.openPage?.({ page: DISCOVERED_RESOURCE, params: { type: kind.type, name, ...(namespace === undefined ? {} : { namespace }) } }); } },
+        } : {}),
+      }} />
       {state.kind === 'loading' ? <LoadingBody label={kind.kind} columns={2} /> : null}
       {state.kind === 'denied' || state.kind === 'failed' ? <ErrorBody title={`Couldn't load ${kind.kind}`} message={state.message} onRetry={state.kind === 'failed' ? state.retry : undefined} /> : null}
-      {state.kind === 'not-found' ? <EmptyState icon={kind.tile.icon} title={state.title ?? 'Resource not found'} hint={state.message ?? ''} /> : null}
+      {state.kind === 'not-found' ? <EmptyState icon={GENERIC_TILE.icon} title={state.title ?? 'Resource not found'} hint={state.message ?? ''} /> : null}
       {record !== undefined && apiVersion !== undefined ? <SectionCard title="Details" pad><KeyValue rows={[{ label: 'API version', value: apiVersion, mono: true }]} /></SectionCard> : null}
     </Stack>
   );
 }
 
-function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) {
+function DiscoveredLookup({ context, name }: { readonly context: CustomPageContextV1; readonly name: string }) {
   // A page of a connection: it records that the connection was opened while it is on screen and connected, as every other page of a connection does through `recorded`.
   useRecordOpen(context);
   const { plugin, route } = context;
   const { chosen, pending } = useChosenConnection(plugin, route.connection);
-  const connectionID = chosen?.id;
+  const connectionID = chosen?.id === route.connection ? route.connection : undefined;
   const { phase, connect, retry, message } = useConnectionReadiness({ pluginID: plugin, connectionID: connectionID ?? '', enabled: connectionID !== undefined });
   useEffect(() => {
     if (phase === 'disconnected') void connect();
@@ -159,10 +103,12 @@ function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) 
       </Stack>
     );
   }
-  const name = route.params.name;
-  return name
-    ? <DiscoveredObject key={kind.type} context={context} kind={kind} connectionID={connectionID} name={name} />
-    : <DiscoveredList key={kind.type} context={context} kind={kind} />;
+  return <DiscoveredObject key={kind.type} context={context} kind={kind} connectionID={connectionID} name={name} />;
+}
+
+function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) {
+  const name = context.route.params.name;
+  return name ? <DiscoveredLookup context={context} name={name} /> : <Instances context={context} />;
 }
 
 export const discoveredPage = { kind: 'custom', scope: 'connection', title: DISCOVERED_TITLE, icon: 'blocks', layout: 'pane', Body: DiscoveredBody } satisfies CustomPageV1;

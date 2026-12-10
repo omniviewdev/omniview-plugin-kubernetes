@@ -198,7 +198,8 @@ function reference(kind: ReferencedKind, name: string | undefined, namespace: st
   }
 
   const { icon, type } = lookOf(kind);
-  return [chip(`${key}:${name}`, name, { ref: { kind, name, namespace }, kind, ...(glyph ? { icon, type } : {}) })];
+  const group = kind === 'StorageClass' ? 'storage.k8s.io' : '';
+  return [chip(`${key}:${name}`, name, { ref: { group, kind, name, namespace }, kind, ...(glyph ? { icon, type } : {}) })];
 }
 
 /** The chips and facts of what one source of a projected volume names. */
@@ -207,7 +208,7 @@ function projectedSource(entry: unknown, namespace: string | undefined, account:
   if ('serviceAccountToken' in item) {
     const audience = own(fieldsOf(item.serviceAccountToken), 'audience');
     const tip = [`Service account token${account === undefined ? '' : ` for ${account}`}`, audience === undefined ? undefined : `Audience ${audience}`].filter((part) => part !== undefined).join(' · ');
-    return [chip('serviceAccountToken', 'Token', { kind: 'Service account', icon: 'shield-check', cut: 'end', ref: account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace }, tip })];
+    return [chip('serviceAccountToken', 'Token', { kind: 'Service account', icon: 'shield-check', cut: 'end', ref: account === undefined ? undefined : { group: '', kind: 'ServiceAccount', name: account, namespace }, tip })];
   }
 
   if ('configMap' in item) {

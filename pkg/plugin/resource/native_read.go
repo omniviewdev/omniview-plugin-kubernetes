@@ -6,9 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"maps"
 	"sort"
-	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
@@ -24,10 +22,9 @@ import (
 )
 
 const (
-	nativeReadMaxPageSize            = resourcev2.MaxPageRecords
-	nativeReadMaxCursorBytes         = 64 * 1024
-	nativeLabelSelectorLanguage      = "kubernetes-label-selector.v1"
-	nativeModelRepresentationVersion = "kubernetes.model.v1"
+	nativeReadMaxPageSize       = resourcev2.MaxPageRecords
+	nativeReadMaxCursorBytes    = 64 * 1024
+	nativeLabelSelectorLanguage = "kubernetes-label-selector.v1"
 )
 
 // NativeGet reads directly from the API server. The caller resolves the opaque
@@ -157,10 +154,13 @@ func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.I
 		return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source connection generation changed")
 	}
 	cursor.Generation = generation
+	// A successful page has no gaps in its cursor range: every List is
+	// included whole or resumed without advancing. The SDK follows the
+	// cursor before declaring exhaustion. Field omissions live on each record.
 	page := resourcev2.SourcePage{
 		Records:     []resourcev2.Record{},
 		Count:       resourcev2.Count{Kind: "unknown"},
-		Coverage:    nativeRepresentationCoverage(gvr, representation),
+		Coverage:    nativeCompleteCoverage(),
 		Consistency: resourcev2.ConsistencyBestEffort,
 	}
 	if len(slots) == 0 {
@@ -479,8 +479,7 @@ func nativeScopeValues(constraint resourcev2.ScopeConstraint, dimension string, 
 	}
 }
 
-// nativeRecord is the record of one object a finite read or a mutation returns. It is made from the object that the kind's projection sends (resourcers.ProjectObject): a Secret is never made into a record
-// whole, so no read of it and no result of changing it can carry what it holds. A non-nil extractor derives the object's facts while it is in memory.
+// nativeRecord applies the admitted projection and derives facts from the original object.
 func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionResource, address resourcev2.ResourceAddress, namespaced bool, namespace string, representation resourcev2.Representation, extractor *facts.Extractor) (resourcev2.Record, error) {
 	if object.GetName() == "" {
 		return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "The API server returned a resource without metadata.name")
@@ -494,19 +493,7 @@ func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionReso
 	if namespaced {
 		address.Scope = []resourcev2.ScopeEntry{{Dimension: "namespace", Value: actualNamespace}}
 	}
-	// Copy only the maps changed by projection, never the resource body.
-	bodyObject := resourcers.ProjectObject(gvr, object.Object)
-	if strings.HasPrefix(representation.ID, nativeModelRepresentationVersion+"/") {
-		if metadata, ok := bodyObject["metadata"].(map[string]any); ok {
-			if _, present := metadata["managedFields"]; present {
-				bodyObject = maps.Clone(bodyObject)
-				projectedMetadata := maps.Clone(metadata)
-				delete(projectedMetadata, "managedFields")
-				bodyObject["metadata"] = projectedMetadata
-			}
-		}
-	}
-	body, err := resourcev2.ValueFromNative(bodyObject)
+	body, err := resourcev2.ValueFromNative(resourcers.ProjectObject(gvr, object.Object, representation.ID))
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
@@ -514,30 +501,13 @@ func nativeRecord(object *unstructured.Unstructured, gvr schema.GroupVersionReso
 		Reference:      resourcev2.ResourceReference{Address: address, Incarnation: nativeOptionalToken(string(object.GetUID()))},
 		Body:           body,
 		Representation: representation,
-		Coverage:       nativeRepresentationCoverage(gvr, representation),
+		Coverage:       resourcers.ProjectionCoverage(gvr, representation.ID),
 		SourceRevision: nativeOptionalToken(object.GetResourceVersion()),
 	}
 	if extractor != nil {
 		record.Derived = resourcev2.Derive(extractor, object)
 	}
 	return record, nil
-}
-
-// nativeRepresentationCoverage says what a record of the representation leaves out: the model's managed fields, and what the kind's projection limits.
-func nativeRepresentationCoverage(gvr schema.GroupVersionResource, representation resourcev2.Representation) resourcev2.Coverage {
-	var paths, reasons []string
-	if strings.HasPrefix(representation.ID, nativeModelRepresentationVersion+"/") {
-		paths = append(paths, "/metadata/managedFields")
-		reasons = append(reasons, "Kubernetes model projection omits metadata.managedFields")
-	}
-	if limited, reason := resourcers.ProjectionLimits(gvr); len(limited) != 0 {
-		paths = append(paths, limited...)
-		reasons = append(reasons, reason)
-	}
-	if len(paths) == 0 {
-		return nativeCompleteCoverage()
-	}
-	return resourcev2.Coverage{Kind: "partial", Paths: paths, Reason: strings.Join(reasons, "; ")}
 }
 
 func nativeCompleteCoverage() resourcev2.Coverage {

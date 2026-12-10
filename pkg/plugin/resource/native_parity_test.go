@@ -6,13 +6,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -22,6 +28,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 func parityQuery(selector string) resourcev2.NativeQueryRequest {
@@ -164,6 +171,189 @@ func TestNativeParityRepresentationProjection(t *testing.T) {
 	_, retained, err := unstructured.NestedSlice(object.Object, "metadata", "managedFields")
 	require.NoError(t, err)
 	assert.True(t, retained, "projection must not mutate the native object")
+}
+
+func TestNativeModelInventoryKeepsProjectionAndContinuationSeparate(t *testing.T) {
+	first := nativeTestObject("first", "selected")
+	first.Object["metadata"].(map[string]any)["managedFields"] = []any{map[string]any{"manager": "controller"}}
+	last := nativeTestObject("last", "selected")
+	client := nativeTestHTTPClient(t, func(request *http.Request) *unstructured.UnstructuredList {
+		if request.URL.Path == "/apis/sample.example/v1/namespaces/empty/widgets" {
+			return nativeTestList()
+		}
+		assert.Equal(t, "/apis/sample.example/v1/namespaces/selected/widgets", request.URL.Path)
+		if cursor := request.URL.Query().Get("continue"); cursor != "" {
+			assert.Equal(t, "server-next", cursor)
+			return nativeTestList(last)
+		}
+		page := nativeTestList(first)
+		page.SetContinue("server-next")
+		return page
+	})
+	rep := resourcev2.Representation{ID: "kubernetes.model.v1/sample.example/v1", Revision: "kubernetes.model.v1/sample.example/v1"}
+	ctx := context.Background()
+	request := nativeTestEnumerate(nativeTestOneOf("empty", "selected"))
+	request.Target.Representation = rep.ID
+	request.PageSize = 1
+	page, err := NativeEnumerate(ctx, nil, client, nativeTestGVR, true, request, rep)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	assert.Equal(t, "first", page.Records[0].Reference.Address.ID)
+	assert.Equal(t, nativeCompleteCoverage(), page.Coverage)
+	assert.Equal(t, []string{"/metadata/managedFields"}, page.Records[0].Coverage.Paths)
+	assert.NotContains(t, page.Records[0].Body.Map["metadata"].Map, "managedFields")
+	require.NotNil(t, page.NextCursor, "a complete page is not a complete list")
+
+	request.Cursor = page.NextCursor
+	page, err = NativeEnumerate(ctx, nil, client, nativeTestGVR, true, request, rep)
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	assert.Equal(t, "last", page.Records[0].Reference.Address.ID)
+	assert.Equal(t, nativeCompleteCoverage(), page.Coverage)
+	assert.Nil(t, page.NextCursor)
+
+	request.Target.Scope = nativeTestOneOf("empty")
+	request.Cursor = nil
+	page, err = NativeEnumerate(ctx, nil, client, nativeTestGVR, true, request, rep)
+	require.NoError(t, err)
+	assert.Empty(t, page.Records)
+	assert.Equal(t, nativeCount("exact", 0), page.Count)
+	assert.Equal(t, nativeCompleteCoverage(), page.Coverage)
+	assert.Nil(t, page.NextCursor)
+}
+
+// TestNativeModelInventoryLive reads the fixtures in testdata/inspection.
+// Apply discovery.yaml on a disposable cluster, wait for both CRDs to be
+// Established, then apply instances.yaml before setting the test kubeconfig.
+func TestNativeModelInventoryLive(t *testing.T) {
+	path := os.Getenv("OMNIVIEW_INSPECTION_KUBECONFIG")
+	if path == "" {
+		t.Skip("set OMNIVIEW_INSPECTION_KUBECONFIG to the disposable inspection kind fixture")
+	}
+	cfg, err := clientcmd.LoadFromFile(path)
+	require.NoError(t, err)
+	require.Contains(t, cfg.Contexts, cfg.CurrentContext)
+	user := cfg.AuthInfos[cfg.Contexts[cfg.CurrentContext].AuthInfo]
+	require.NotNil(t, user)
+	user.Impersonate = "inspection-reader"
+	user.ImpersonateGroups = []string{"system:authenticated"}
+	restricted := filepath.Join(t.TempDir(), "reader")
+	require.NoError(t, clientcmd.WriteToFile(*cfg, restricted))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	provider, err := newKubernetesProvider(zap.NewNop().Sugar(), func(string) {})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, provider.Close()) })
+	connections := []types.Connection{
+		{ID: "inventory", Name: "Inventory", Data: map[string]any{"kubeconfig": path, connid.DataKeyContext: cfg.CurrentContext, "watchScopeMode": "all"}},
+		{ID: "limited", Name: "Limited", Data: map[string]any{"kubeconfig": restricted, connid.DataKeyContext: cfg.CurrentContext, "watchScopeMode": "all"}},
+	}
+	require.NoError(t, provider.ApplyConnections(ctx, connections))
+	const widgets = "k8s:inspection.omniview.dev/widgets"
+	const clusterWidgets = "k8s:inspection.omniview.dev/clusterwidgets"
+	start := func(id string) (resourcev2.AccessRoute, resourcev2.Catalog) {
+		t.Helper()
+		status, err := provider.StartConnection(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, types.ConnectionStatusConnected, status.Status, "%+v", status)
+		route := resourcev2.AccessRoute{Connection: id}
+		catalog, err := provider.Catalog(ctx, resourcev2.CatalogRequest{Route: route})
+		require.NoError(t, err)
+		return route, catalog
+	}
+	open := func(route resourcev2.AccessRoute, catalog resourcev2.Catalog, token string, scope resourcev2.QueryScope) (*inspectionInventory, error) {
+		t.Helper()
+		index := slices.IndexFunc(catalog.Types, func(descriptor resourcev2.ResourceType) bool { return descriptor.Type == token })
+		require.NotEqual(t, -1, index, "type %s is not in the real connection catalog", token)
+		descriptor := catalog.Types[index]
+		index = slices.IndexFunc(descriptor.Representations, func(rep resourcev2.Representation) bool { return rep.ID == descriptor.ModelRepresentation })
+		require.NotEqual(t, -1, index, "the real catalog must admit the model for %s", token)
+		representation := descriptor.Representations[index]
+		emitter := &inspectionInventory{}
+		bound := resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+		scope = append(scope, resourcev2.ScopeConstraint{Dimension: "name", Match: resourcev2.ScopeAny})
+		err := provider.OpenSource(bound, resourcev2.SourceOpenRequest{
+			SessionID:   "inspection",
+			Generation:  "inventory",
+			Target:      resourcev2.ReadTarget{Provider: catalog.Provider, Authority: "inspection-authority", Route: route, Type: token, Scope: scope, Representation: representation.ID},
+			Mode:        resourcev2.SourceModeSnapshot,
+			Acquisition: resourcev2.SourceAcquisition{Kind: resourcev2.SourceAcquisitionEnumerate},
+			Limits:      resourcev2.SourceLimits{MaxFrameBytes: resourcev2.MaxSourceFrameBytes, MaxBatchItems: 1},
+			Binding:     resourcev2.RepresentationBinding{Representation: representation},
+		}, emitter)
+		return emitter, err
+	}
+	requireInventory := func(emitter *inspectionInventory, namespace string, names ...string) {
+		t.Helper()
+		require.NotNil(t, emitter.coverage)
+		require.Equal(t, resourcev2.EnumerationExhausted, emitter.coverage.Enumeration)
+		require.Len(t, emitter.records, len(names))
+		for i, record := range emitter.records {
+			address := record.Reference.Address
+			require.Equal(t, names[i], address.ID)
+			if namespace == "" {
+				require.Empty(t, address.Scope)
+			} else {
+				require.Equal(t, []resourcev2.ScopeEntry{{Dimension: "namespace", Value: namespace}}, address.Scope)
+			}
+			require.Equal(t, []string{"/metadata/managedFields"}, record.Coverage.Paths)
+			require.NotContains(t, record.Body.Map["metadata"].Map, "managedFields")
+		}
+	}
+
+	route, catalog := start("inventory")
+	empty, err := open(route, catalog, widgets, nativeTestOneOf("inspection-empty"))
+	require.NoError(t, err)
+	requireInventory(empty, "inspection-empty")
+	bothNamespaces := nativeTestOneOf("inspection-empty", "inspection-populated")
+	paged, err := open(route, catalog, widgets, bothNamespaces)
+	require.NoError(t, err)
+	requireInventory(paged, "inspection-populated", "alpha", "beta")
+	global, err := open(route, catalog, clusterWidgets, nil)
+	require.NoError(t, err)
+	requireInventory(global, "", "global")
+
+	_, err = provider.StopConnection(ctx, route.Connection)
+	require.NoError(t, err)
+	_, replacement := start("inventory")
+	stale, err := open(route, catalog, widgets, bothNamespaces)
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err), "%v", err)
+	require.Empty(t, stale.records)
+	require.Nil(t, stale.coverage)
+	recovered, err := open(route, replacement, widgets, bothNamespaces)
+	require.NoError(t, err)
+	requireInventory(recovered, "inspection-populated", "alpha", "beta")
+
+	limited, catalog := start("limited")
+	denied, err := open(limited, catalog, widgets, nativeTestOneOf("inspection-populated", "inspection-z-denied"))
+	require.Equal(t, "FORBIDDEN", resourcev2.ErrorCode(err), "%v", err)
+	require.Nil(t, denied.coverage, "a refused namespace must not complete the inventory")
+}
+
+type inspectionInventory struct {
+	records  []resourcev2.SourceRecord
+	coverage *resourcev2.SourceCoverage
+}
+
+func (e *inspectionInventory) Snapshot(_ context.Context, observations []resourcev2.SourceObservation) error {
+	for _, observation := range observations {
+		e.records = append(e.records, observation.Record)
+	}
+	return nil
+}
+
+func (e *inspectionInventory) EndSnapshot(_ context.Context, coverage resourcev2.SourceCoverage, _ string) error {
+	e.coverage = &coverage
+	return nil
+}
+
+func (*inspectionInventory) Changes(context.Context, []resourcev2.SourceChange, *resourcev2.SourceCoverage) error {
+	return fmt.Errorf("finite inventory emitted live updates")
+}
+
+func (*inspectionInventory) Reset(_ context.Context, reason, message string) error {
+	return fmt.Errorf("unexpected inventory reset %s: %s", reason, message)
 }
 
 func TestNativeParityServedVersionsAndRequestedEndpoint(t *testing.T) {

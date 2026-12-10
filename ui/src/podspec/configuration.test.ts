@@ -15,8 +15,8 @@ const usesOf = (id: string, container: string) => objectOf(id)?.uses.get(contain
 describe('what the containers of the lab\'s Pod read', () => {
   it('is each ConfigMap, then each Secret, by name, that any container reads, and not the token volume of the Pod', () => {
     expect(showcase.objects.map((object) => object.id)).toEqual(['ConfigMap:app-config', 'ConfigMap:app-settings', 'ConfigMap:flags', 'Secret:absent-secret', 'Secret:api-tls', 'Secret:app-db']);
-    expect(objectOf('ConfigMap:app-config')?.ref).toEqual({ kind: 'ConfigMap', name: 'app-config', namespace: 'cv1' });
-    expect(objectOf('Secret:app-db')?.ref).toEqual({ kind: 'Secret', name: 'app-db', namespace: 'cv1' });
+    expect(objectOf('ConfigMap:app-config')?.ref).toEqual({ group: '', kind: 'ConfigMap', name: 'app-config', namespace: 'cv1' });
+    expect(objectOf('Secret:app-db')?.ref).toEqual({ group: '', kind: 'Secret', name: 'app-db', namespace: 'cv1' });
   });
 
   it('is the containers that read one, in the order of the list of the tab: the init containers, then the containers', () => {
@@ -75,7 +75,7 @@ describe('the other ways a container reads an object', () => {
 
   it('has no namespace for the objects of a spec that says none', () => {
     const { objects } = configurationOf(podSpecOf({ containers: [{ name: 'a', envFrom: [{ configMapRef: { name: 'app' } }] }] }), undefined);
-    expect(objects[0]?.ref).toEqual({ kind: 'ConfigMap', name: 'app', namespace: undefined });
+    expect(objects[0]?.ref).toEqual({ group: '', kind: 'ConfigMap', name: 'app', namespace: undefined });
   });
 
   it('has nothing for a spec that reads no object', () => {

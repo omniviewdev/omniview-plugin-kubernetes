@@ -28,7 +28,7 @@ const withTemplate = (kind: DetailedKind): DetailedKind => ({ ...kind, detail: {
 const resolve = () => undefined;
 
 describe('detailPage', () => {
-  it('is a detail page whose definition names the kind, its tile (with the key of its type\'s visual, as the backend sends it), the list it is read from and one tab, the Overview', () => {
+  it('names the object, its tile and list, and both Overview and Editor when the kind has a bespoke overview', () => {
     const page = detailPage(kindOf('Deployment', 'deployment', ['namespace', 'name']), resolve);
     expect(page.kind).toBe('detail');
     expect(page.definition).toEqual({
@@ -36,7 +36,7 @@ describe('detailPage', () => {
       tile: { icon: 'rocket', tone: 'blue', type: 'type:kubernetes/k8s:apps/deployments' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'deployments', label: 'Deployments' },
-      tabs: [{ id: 'overview', label: 'Overview' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'editor', label: 'Editor', icon: 'code' }],
     });
   });
 
@@ -59,10 +59,8 @@ describe('detailPage', () => {
 
   it('has the Containers tab right after the Overview, before the Editor, for a kind that reads a Pod template, and no such tab for any other', () => {
     const deployment = kindOf('Deployment', 'deployment', ['namespace', 'name']);
-    const ids = (kind: DetailedKind, editor: boolean) => detailPage(kind, resolve, editor).definition.tabs.map((tab) => [tab.id, tab.label]);
-    expect(ids(withTemplate(deployment), true)).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['editor', 'Editor']]);
-    expect(ids(withTemplate(deployment), false)).toEqual([['overview', 'Overview'], ['containers', 'Containers']]);
-    expect(ids(deployment, true)).toEqual([['overview', 'Overview'], ['editor', 'Editor']]);
-    expect(ids(deployment, false)).toEqual([['overview', 'Overview']]);
+    const ids = (kind: DetailedKind) => detailPage(kind, resolve).definition.tabs.map((tab) => [tab.id, tab.label]);
+    expect(ids(withTemplate(deployment))).toEqual([['overview', 'Overview'], ['containers', 'Containers'], ['editor', 'Editor']]);
+    expect(ids(deployment)).toEqual([['overview', 'Overview'], ['editor', 'Editor']]);
   });
 });

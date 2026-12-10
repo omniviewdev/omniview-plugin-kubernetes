@@ -1,6 +1,8 @@
 import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
+import { isProtectedAnnotation, MASK } from '../metadata';
+
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
 
 export type CheckResult =
@@ -136,7 +138,8 @@ export type SourceKind = { readonly type: string; readonly kind: string };
 export type SourceIdentity = SourceKind & { readonly name: string; readonly namespace: string };
 
 const RAW = 'kubernetes.object.v1/';
-const API_VERSION = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
+// CRD versions are DNS labels; they need not follow the Kubernetes v1/v1beta1 convention.
+const API_VERSION = /^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
 
 function rawAPIVersion(record: ResourceRecord, { type }: SourceKind): string | undefined {
   const { address } = record.reference;
@@ -155,8 +158,30 @@ function agreesWithType(body: Fields, kind: string, apiVersion: string): boolean
     (!Object.hasOwn(body, 'apiVersion') || string(body.apiVersion) === apiVersion);
 }
 
+const ANNOTATION_MASK = { kind: 'string', value: MASK } as const;
+
+/** Mask credential annotations on projected Secrets before creating any editor model. */
+function maskSecretAnnotations(body: Value): Value {
+  if (body.kind !== 'map') return body;
+  const metadata = fields(body.value.metadata);
+  const annotations = fields(metadata?.annotations);
+  if (annotations === undefined) return body;
+
+  let masked: Record<string, Value> | undefined;
+  for (const key in annotations) {
+    if (!Object.hasOwn(annotations, key) || !isProtectedAnnotation(key)) continue;
+    (masked ??= { ...annotations })[key] = ANNOTATION_MASK;
+  }
+  return masked === undefined ? body : {
+    kind: 'map',
+    value: { ...body.value, metadata: { kind: 'map', value: { ...metadata, annotations: { kind: 'map', value: masked } } } },
+  };
+}
+
 /** Kubernetes LIST omits item TypeMeta. Restore it only from the exact, complete raw representation. */
 export function resourceSourceBody(record: ResourceRecord, source: SourceKind): Value {
+  const { provider, type } = record.reference.address;
+  if (provider === 'kubernetes' && type === 'k8s:/secrets') return maskSecretAnnotations(record.body);
   const body = fields(record.body);
   const apiVersion = rawAPIVersion(record, source);
   const { kind } = source;
@@ -172,11 +197,14 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
   const body = fields(record.body);
   const metadata = fields(body?.metadata);
   const apiVersion = rawAPIVersion(record, identity);
+  const qualified = identity.namespace === ''
+    ? address.scope.length === 0 && metadata?.namespace === undefined
+    : address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
+      string(metadata?.namespace) === namespace.value;
   return body !== undefined && apiVersion !== undefined && agreesWithType(body, identity.kind, apiVersion) &&
     !!address.authority && !!identity.name && address.id === identity.name &&
-    !!identity.namespace && address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
-    !!incarnation && !!record.sourceRevision &&
-    string(metadata?.name) === address.id && string(metadata?.namespace) === namespace.value &&
+    qualified && !!incarnation && !!record.sourceRevision &&
+    string(metadata?.name) === address.id &&
     string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
 }
 

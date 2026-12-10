@@ -1,14 +1,16 @@
 import * as kit from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import { kindPages, WORKLOADS } from '../..';
+import { detailTarget, kindPages, WORKLOADS } from '../..';
 import type { ContextV1, PageV1, PanelHostV1 } from '../../../contract/v1';
 import { podPage } from '../../../pod';
 import { podDetail } from '../../../pod/data/object';
 import * as data from '../../../pod/data/usePod';
+import { listDefinition } from '../../list';
+import { serviceAccountDefinition } from '../../serviceaccounts/definition';
 import { hostRecord } from '../../testing';
 
 const kitSupport = vi.hoisted(() => ({ editors: true, presentation: true }));
@@ -497,14 +499,19 @@ it.each([
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
-it('keeps the connection retry available while preserving a draft without its live Pod', async () => {
+it('keeps retry and the draft without exposing the draft until a new readable receipt arrives', async () => {
   const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
   const retry = vi.fn(settle);
-  present(initial, { state: { kind: 'unreachable' }, pod: undefined, record: undefined, currentRecord: undefined, retry });
+  present(initial, { state: { kind: 'unreachable' }, pod: undefined, record: undefined, readableRecord: undefined, currentRecord: undefined, retry });
   page.rerender(<Page />);
   fireEvent.click(screen.getByRole('button', { name: 'Retry Pod read' }));
   expect(retry).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+  present(record('restored:1', '18'));
+  page.rerender(<Page />);
+  await settleEditorMount();
   expect(source().value).toContain('local:2');
 });
 
@@ -561,11 +568,20 @@ function workload(type: string, resourceVersion = '17', track = 'saved'): runtim
 }
 
 function following(host: runtime.HostRecord, {
-  capability = true, live = true, acquired = true, readable = true, denied = false, representation = host.record.representation.id,
+  capability = true, live = true, acquired = true, readable = true, denied = false,
+  representation = host.record.representation.id, modelRepresentation,
+}: {
+  capability?: boolean;
+  live?: boolean;
+  acquired?: boolean;
+  readable?: boolean;
+  denied?: boolean;
+  representation?: string;
+  modelRepresentation?: string;
 } = {}): runtime.ResolvedResourceTarget {
   const { address } = host.record.reference;
   const scope = [
-    { dimension: 'namespace', match: 'oneOf', values: [address.scope[0].value] },
+    ...address.scope.map(({ dimension, value }) => ({ dimension, match: 'oneOf' as const, values: [value] })),
     { dimension: 'name', match: 'oneOf', values: [address.id] },
   ] as const;
   const exact: runtime.ResolvedResourceTarget = {
@@ -574,7 +590,7 @@ function following(host: runtime.HostRecord, {
   };
   vi.mocked(runtime.useConnectionReadiness).mockReturnValue({ phase: 'connected', connect: settle } as never);
   vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: {
-    data: [{ type: address.type, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
+    data: [{ type: address.type, modelRepresentation, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
   } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: exact } as never);
   const data = { records: [host], view: { viewGeneration: 'snapshot', readableGeneration: readable && !denied ? 'snapshot' : undefined } };
@@ -658,12 +674,6 @@ it.each([
   expect(yaml().value).toBe(draft);
 });
 
-it('offers the editor only on registered workload details', () => {
-  const editorPages = Object.entries(pages).flatMap(([id, page]) =>
-    page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'editor') ? [id] : []);
-  expect(editorPages.sort()).toEqual(workloadPages.map(({ page }) => page).sort());
-});
-
 it.each(workloadPages)('opens the exact $kind source without loading it on Overview', async ({ page, kind, type }) => {
   const host = page === 'pod' ? initial : workload(type);
   const apiVersion = host.record.representation.id.slice('kubernetes.object.v1/'.length);
@@ -723,10 +733,13 @@ it('neither starts nor checks a draft from the retained rows of a following view
   fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
   following(host, { readable: false });
   page.rerender(<Page location={location} />);
-  expect(yaml.value).toContain('track: local');
-  const check = screen.getByRole('button', { name: 'Check changes' });
-  expect(check).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('img', { name: 'Local draft · Live source unavailable' })).toBeVisible();
+  expect(screen.getByText('Manifest unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+  following(host);
+  page.rerender(<Page location={location} />);
+  await settleEditorMount();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' }).value).toContain('track: local');
 });
 
 it.each(['partial raw', 'complete model'])('shows a %s workload without inventing TypeMeta or opening a draft', async (format) => {
@@ -778,4 +791,165 @@ it('does not reset a batch draft against a revision newer than the confirmation'
   expect(dialog.getByText('The saved CronJob changed. Nothing was reset.')).toBeVisible();
   expect(yaml.value).toContain('track: local');
   expect(yaml.value).toContain('resourceVersion: "17"');
+});
+
+function nativeRecord(type: string, fields: Readonly<Record<string, unknown>>, { name, namespace }: { name: string; namespace?: string } = route.params): runtime.HostRecord {
+  const uid = 'native-original';
+  const resourceVersion = '17';
+  const metadata = { name, ...(namespace === undefined ? {} : { namespace }), uid, resourceVersion };
+  const host = hostRecord({ metadata, ...fields }, undefined, type);
+  const reference = host.record.reference;
+  return {
+    ...host, route: { connection },
+    record: {
+      ...host.record, sourceRevision: resourceVersion,
+      reference: { ...reference, incarnation: uid, address: { ...reference.address, scope: namespace === undefined ? [] : reference.address.scope } },
+    },
+  };
+}
+
+it('keeps the Service Overview and checks YAML changes without an OpenAPI schema', async () => {
+  const host = nativeRecord('k8s:/services', { spec: { type: 'ClusterIP', ports: [{ port: 8080 }] } });
+  const exact = following(host);
+  const schema = vi.mocked(runtime.resolveResourceSchema);
+  schema.mockResolvedValue({
+    type: exact.target.type, target: { representation: host.record.representation }, observation: 'absent', status: 'absent',
+  });
+  const location = at('service');
+  const page = render(<Page location={location} selected="overview" />);
+  expect(screen.getByRole('region', { name: 'Overview' })).toBeVisible();
+  expect(schema).not.toHaveBeenCalled();
+
+  page.rerender(<Page location={location} />);
+  await settleEditorMount();
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Service YAML · cart-api' });
+  expect(yaml.value).toContain('apiVersion: v1\nkind: Service\n');
+  expect(yaml).not.toHaveAttribute('readonly');
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Service editor feedback' })).toHaveTextContent('Schema assistance unavailable'));
+  fireEvent.change(yaml, { target: { value: yaml.value.replace('port: 8080', 'port: 8081') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  expect(screen.getByRole('status', { name: 'Service editor feedback' })).toHaveTextContent(/local checks passed.*nothing was sent/i);
+});
+
+it('checks a cluster-scoped Node draft without a namespace', async () => {
+  const host = nativeRecord('k8s:/nodes', { spec: { unschedulable: false } }, { name: 'worker-1' });
+  following(host);
+  await mountEditor(<Page location={{ ...context, route: { connection, page: 'node', params: { name: 'worker-1' } } }} />);
+  expect(vi.mocked(runtime.useResolvedResourceTarget)).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'k8s:/nodes', scope: [{ dimension: 'name', match: 'oneOf', values: ['worker-1'] }],
+  }));
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Node YAML · worker-1' });
+  expect(yaml.value).toContain('apiVersion: v1\nkind: Node\n');
+  expect(yaml.value).not.toContain('namespace:');
+  const changed = yaml.value.replace('unschedulable: false', 'unschedulable: true');
+  fireEvent.change(yaml, { target: { value: changed } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  expect(screen.getByRole('status', { name: 'Node editor feedback' })).toHaveTextContent('Local checks passed');
+  fireEvent.change(yaml, { target: { value: changed.replace('metadata:\n', 'metadata:\n  namespace: checkout\n') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  expect(screen.getByRole('status', { name: 'Node editor feedback' })).toHaveTextContent(/check failed.*keep the node identity/i);
+});
+
+it('opens the generic editor from a list-only ServiceAccount name', async () => {
+  const host = nativeRecord(serviceAccountDefinition.type, { automountServiceAccountToken: false });
+  following(host);
+  const list = listDefinition(serviceAccountDefinition, detailTarget);
+  const row = serviceAccountDefinition.model.row(host);
+
+  function Browse() {
+    const [location, setLocation] = useState<ContextV1>();
+    return location === undefined ? (
+      <kit.LinkProvider handler={{
+        hrefOf: ({ page, params }) => `#/${page}?${new URLSearchParams(params)}`,
+        onOpen: ({ page, params }) => setLocation({ ...context, route: { connection, page, params: params ?? {} } }),
+      }}>
+        {list.columns[0]?.cell?.(row)}
+      </kit.LinkProvider>
+    ) : <Page location={location} />;
+  }
+
+  render(<Browse />);
+  fireEvent.click(screen.getByRole('link', { name: 'cart-api' }));
+  await settleEditorMount();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'ServiceAccount YAML · cart-api' }).value).toContain('automountServiceAccountToken: false');
+  expect(screen.queryByRole('region', { name: 'Overview' })).not.toBeInTheDocument();
+});
+
+const secretModel = 'kubernetes.model.v1/v1';
+
+it.each([
+  ['a live receipt', true],
+  ['a finished snapshot', false],
+] as const)('opens only the masked Secret model from %s, never from retained rows', async (_boundary, live) => {
+  const host = nativeRecord('k8s:/secrets', {
+    apiVersion: 'v1', kind: 'Secret', type: 'Opaque', data: { password: { size: 12 } },
+    metadata: { ...route.params, annotations: { 'example.io/DB_PWD': 'protected-annotation-fixture', 'example.io/owner': 'platform' } },
+  });
+  const projected: runtime.HostRecord = {
+    ...host, record: {
+      ...host.record, representation: { id: secretModel, revision: secretModel },
+      coverage: { kind: 'partial', paths: ['/data', '/stringData'], reason: 'Secret values are not sent.' },
+    },
+  };
+  const location = at('secret');
+  following(projected, { modelRepresentation: secretModel, live });
+  const page = await mountEditor(<Page location={location} />);
+  expect(vi.mocked(runtime.useResolvedResourceTarget)).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'k8s:/secrets', representation: secretModel, enabled: true,
+  }));
+  expect(vi.mocked(runtime.useResources)).toHaveBeenLastCalledWith(expect.objectContaining({
+    request: expect.objectContaining({ request: expect.objectContaining({ target: expect.objectContaining({ representation: secretModel }) }) }),
+  }));
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Secret YAML · cart-api' });
+  expect(yaml).toHaveAttribute('readonly');
+  expect(yaml.value).toContain('data:\n  password:\n    size: 12');
+  expect(screen.getByRole('status', { name: 'Secret editor feedback' })).toHaveTextContent('Secret values are not sent.');
+  expect(screen.getByRole('button', { name: 'Check changes' })).toHaveAttribute('aria-disabled', 'true');
+  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(yaml.value).toContain('example.io/owner: platform');
+  expect(yaml.value).not.toContain('protected-annotation-fixture');
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  const modified = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Secret YAML diff · cart-api' });
+  expect(modified).toHaveAttribute('readonly');
+  expect(modified.value).toBe(yaml.value);
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('example.io/owner: platform');
+  expect(screen.getByLabelText('Original YAML')).not.toHaveTextContent('protected-annotation-fixture');
+
+  following(projected, { modelRepresentation: secretModel, readable: false });
+  page.rerender(<Page location={location} />);
+  expect(screen.getByText('Manifest unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+
+  following(host);
+  page.rerender(<Page location={location} />);
+  expect(vi.mocked(runtime.useResolvedResourceTarget)).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'k8s:/secrets', enabled: false }));
+  expect(vi.mocked(runtime.useResources)).toHaveBeenLastCalledWith(expect.objectContaining({ request: undefined }));
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+});
+
+it('keeps a draft private when the same resource becomes readable only as a projection', async () => {
+  const host = nativeRecord('k8s:/services', { spec: { type: 'ClusterIP' } });
+  const location = at('service');
+  following(host);
+  const page = await mountEditor(<Page location={location} />);
+  const label = 'Service YAML · cart-api';
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: label });
+  fireEvent.change(yaml, { target: { value: `${yaml.value}# local draft\n` } });
+
+  following({
+    ...host, record: {
+      ...host.record,
+      body: runtime.jsonToValue({ metadata: route.params }),
+      coverage: { kind: 'partial', paths: ['/spec'] },
+    },
+  });
+  page.rerender(<Page location={location} />);
+  expect(screen.getByText('Local draft unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: label })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+
+  following(host);
+  page.rerender(<Page location={location} />);
+  await settleEditorMount();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: label }).value).toContain('# local draft');
 });

@@ -12,6 +12,17 @@ export const count = (value: unknown): number | undefined => (typeof value === '
 export const flag = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 export const objects = (value: unknown): readonly Json[] | undefined => (Array.isArray(value) ? value.filter(isObject) : undefined);
 
+const CORE_VERSION = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
+const GROUPED_VERSION = /^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
+
+/** Preserve an owner reference's declared group; a missing or malformed version cannot identify an owner route. */
+export function apiGroupOf(apiVersion: string | undefined): string | undefined {
+  if (apiVersion === undefined) return undefined;
+  const slash = apiVersion.indexOf('/');
+  if (slash === -1) return CORE_VERSION.test(apiVersion) ? '' : undefined;
+  return slash > 0 && GROUPED_VERSION.test(apiVersion.slice(slash + 1)) ? apiVersion.slice(0, slash) : undefined;
+}
+
 /** The part of `metadata` every list reads: what the object is called, where it lives, when it was made and whether it is going away. */
 export type ObjectMeta = {
   readonly name?: string;

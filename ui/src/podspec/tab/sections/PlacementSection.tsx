@@ -21,8 +21,8 @@ function Weight({ weight }: { readonly weight: number }) {
   );
 }
 
-function Named({ name, kind, resolve }: { readonly name: string; readonly kind: string; readonly resolve: Resolve }) {
-  const target = resolve({ kind, name });
+function Named({ name, group, kind, resolve }: { readonly name: string; readonly group: string; readonly kind: string; readonly resolve: Resolve }) {
+  const target = resolve({ group, kind, name });
   return target === undefined ? <span>{name}</span> : <Link to={target}>{name}</Link>;
 }
 
@@ -42,7 +42,7 @@ function Affinities({ rows }: { readonly rows: readonly PodAffinityRow[] }) {
 
 function rowsOf(placement: Placement, resolve: Resolve): readonly KeyValueRow[] {
   const rows: Array<KeyValueRow | undefined> = [
-    placement.node === undefined ? undefined : { id: 'node', label: 'Node', value: <Named name={placement.node} kind="Node" resolve={resolve} /> },
+    placement.node === undefined ? undefined : { id: 'node', label: 'Node', value: <Named name={placement.node} group="" kind="Node" resolve={resolve} /> },
     placement.selector.length === 0 ? undefined : { id: 'selector', label: 'Node selector', value: <span className={styles.chips}>{placement.selector.map((text) => chip(text))}</span> },
     placement.required.length === 0
       ? undefined
@@ -116,7 +116,7 @@ function rowsOf(placement: Placement, resolve: Resolve): readonly KeyValueRow[] 
         label: 'Priority',
         value: (
           <span className={styles.priorityRow}>
-            {placement.priority.name === undefined ? null : <Named name={placement.priority.name} kind="PriorityClass" resolve={resolve} />}
+            {placement.priority.name === undefined ? null : <Named name={placement.priority.name} group="scheduling.k8s.io" kind="PriorityClass" resolve={resolve} />}
             {placement.priority.value === undefined ? null : <span className={styles.muted}>{String(placement.priority.value)}</span>}
             {placement.priority.preemption === undefined ? null : (
               <Chip size="small" tone="muted">
@@ -127,7 +127,7 @@ function rowsOf(placement: Placement, resolve: Resolve): readonly KeyValueRow[] 
         ),
       },
     placement.scheduler === undefined ? undefined : { id: 'scheduler', label: 'Scheduler', value: placement.scheduler, mono: true },
-    placement.runtime === undefined ? undefined : { id: 'runtime', label: 'Runtime', value: <Named name={placement.runtime} kind="RuntimeClass" resolve={resolve} /> },
+    placement.runtime === undefined ? undefined : { id: 'runtime', label: 'Runtime', value: <Named name={placement.runtime} group="node.k8s.io" kind="RuntimeClass" resolve={resolve} /> },
     placement.gates.length === 0 ? undefined : { id: 'gates', label: 'Gates', value: <span className={styles.chips}>{placement.gates.map((text) => chip(text))}</span> },
   ];
   return rows.filter((row): row is KeyValueRow => row !== undefined);

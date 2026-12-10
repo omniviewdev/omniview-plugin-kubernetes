@@ -7,7 +7,7 @@ import { useFieldOwnershipLens } from './fieldOwnershipLens';
 import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
 import { sameResource, sameResourceRevision } from './sourceIdentity';
 import { useResourceSchema } from './useResourceSchema';
-import styles from './WorkloadEditor.module.css';
+import styles from './ManifestEditor.module.css';
 
 const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Review changes' }] as const;
 
@@ -57,15 +57,15 @@ function documentKeys(record: ResourceRecord | undefined) {
   return { resource, snapshot: `${resource}/${snapshot}` };
 }
 
-export default function WorkloadEditor(props: Props) {
+export default function ManifestEditor(props: Props) {
   // A plugin bundle reads the running host's kit, not the one it compiled against.
   if (typeof CodeEditor !== 'function' || typeof DiffEditor !== 'function' || typeof EditorWorkspace !== 'function') {
     return <ErrorBody title="Editor unavailable" message={`This version of Omniview does not support the ${props.identity.kind} editor.`} />;
   }
-  return <WorkloadEditorWorkspace {...props} />;
+  return <ManifestEditorWorkspace {...props} />;
 }
 
-function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target }: Props) {
+function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target }: Props) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -96,7 +96,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       draft.baseline.representation.revision === format.revision)) ? target : undefined;
   const assist = useResourceSchema(pluginID, schemaTarget, format);
   const schema = assist.kind === 'available' ? assist.schema : undefined;
-  const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(modelEpoch)}`;
+  const uri = `file:///omniview/${encodeURIComponent(pluginID)}/manifest/${encodeURIComponent(instance)}/${String(modelEpoch)}`;
   // A watch update replaces the clean model, not its undo history. An edited draft keeps its old observation.
   const { resource: ownershipDocumentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
   const comparisonKey = useMemo(() => documentKeys(compared).snapshot, [compared]);
@@ -167,6 +167,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     checked?.kind === 'invalid' ? { icon: 'status-error', label: 'Check failed', detail: checked.message } :
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
+    displayed?.coverage.kind === 'partial' ? { icon: 'status-info', label: 'Projected source', detail: displayed.coverage.reason ?? 'This source does not expose every field.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined;
   const feedbackLabel = notice === undefined ? stateLabel : `${stateLabel} · ${notice.label}`;
   const feedbackDetail = notice?.detail === undefined || mode.detail === undefined ? notice?.detail ?? mode.detail : `${notice.detail}\n${mode.detail}`;

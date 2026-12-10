@@ -1,5 +1,5 @@
 .workspace {
-  container: workload-editor / inline-size;
+  container: manifest-editor / inline-size;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   block-size: 100%;
@@ -98,7 +98,7 @@
   display: none;
 }
 
-@container workload-editor (min-width: 28rem) {
+@container manifest-editor (min-width: 28rem) {
   .lens {
     padding-inline: var(--ov-spacing-8);
   }

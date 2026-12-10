@@ -57,7 +57,10 @@ export type UseKindObjectOptions = {
 /** A record is the object when its address says so: the host's identity of the object, not a field of its body. The view holds that one record; the check keeps the page from showing another object should a view ever hold more. */
 function isTheObject({ record }: HostRecord, inNamespace: boolean, namespace: string | undefined, name: string): boolean {
   const { address } = record.reference;
-  return address.id === name && (!inNamespace || address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace));
+  const [scope] = address.scope;
+  return address.id === name && (inNamespace
+    ? address.scope.length === 1 && scope?.dimension === 'namespace' && scope.value === namespace
+    : address.scope.length === 0);
 }
 
 /**
@@ -71,6 +74,11 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
   const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
   const served = resourceTypes.data?.find((type) => type.type === kind.type);
+  // Never ask the editor to resolve a Secret's default/raw representation.
+  const secret = kind.type === 'k8s:/secrets';
+  const declaredModel = served?.modelRepresentation;
+  const model = secret && declaredModel?.startsWith('kubernetes.model.v1/') ? declaredModel : undefined;
+  const supported = served !== undefined && (!secret || model !== undefined);
   const scope = useMemo<QueryScope>(
     () => [...(inNamespace ? [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }] : []), { dimension: 'name', match: 'oneOf' as const, values: [name] }],
     [inNamespace, namespace, name],
@@ -80,11 +88,12 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
     route,
     type: kind.type,
     scope,
-    enabled: served !== undefined && reading,
+    ...(model === undefined ? {} : { representation: model }),
+    enabled: supported && reading,
   });
   const admission = target.data;
   const request =
-    !reading || !served || admission === undefined
+    !reading || !supported || admission === undefined || (secret && admission.target.representation !== model)
       ? undefined
       : {
           targetId: admission.targetId,
@@ -94,7 +103,7 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
     served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
 
   const collection = useResources({ pluginID, request, collection: true, live });
-  return { inNamespace, reading, readiness, resourceTypes, served, live, target, admission, collection };
+  return { inNamespace, readiness, resourceTypes, served, supported, target, admission, request, collection };
 }
 
 /**
@@ -102,7 +111,7 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
  * advertises it. The collection is the object's own complete snapshot, so an object that is not in it is not there (`empty`), and one that leaves it later is gone.
  */
 export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
-  const { inNamespace, reading, readiness, resourceTypes, served, target, collection } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
+  const { inNamespace, readiness, resourceTypes, served, supported, target, admission: acquired, request, collection } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
   const everything = collection.resources.data;
   const connected = readiness.phase === 'connected';
   const records = connected ? everything?.records : undefined;
@@ -118,7 +127,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const { state, failure } = readKindState({
     phase: readiness.phase,
     message: readiness.message,
-    catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
+    catalog: { loaded: resourceTypes.data !== undefined, offersType: supported, error: resourceTypes.error },
     target: { error: target.error },
     read: { error: collection.resources.error, source: collection.source },
     rows: record === undefined ? 0 : 1,
@@ -149,13 +158,12 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
   // A record kept from a view the page left is read again once more (`placeholderData`): that is not a refresh. A source that resynchronises behind it is.
   const refreshing = complete && ((collection.resources.isFetching && !collection.resources.isPlaceholderData) || collection.isSyncing);
-  const acquired = target.data;
   const snapshot = collection.acquired?.page;
   // A receipt from another publication cannot authorize the displayed record.
   const publication = snapshot === everything ? snapshot?.view : undefined;
   const observed =
     record !== undefined &&
-    reading &&
+    request !== undefined &&
     state.kind === 'loaded' &&
     failure === undefined &&
     !refreshing &&

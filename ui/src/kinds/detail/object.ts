@@ -1,5 +1,5 @@
 import { claimTemplatesOf, podSpecOf, type PodSpecDetail } from '../../podspec/object';
-import { count, flag, isObject, objects, text } from '../object';
+import { apiGroupOf, count, flag, isObject, objects, text } from '../object';
 
 import type { ConditionInput } from './conditions';
 import { intOrString, type SelectorDetail, type StrategyDetail } from './text';
@@ -14,6 +14,7 @@ export function strings(value: unknown): Readonly<Record<string, string>> {
 }
 
 export type OwnerReference = {
+  readonly group?: string | undefined;
   readonly kind?: string | undefined;
   readonly name?: string | undefined;
   readonly controller?: boolean | undefined;
@@ -43,7 +44,7 @@ export function detailMeta(value: unknown): DetailMeta {
     deletionTimestamp: text(meta.deletionTimestamp),
     labels: strings(meta.labels),
     annotations: strings(meta.annotations),
-    ownerReferences: (objects(meta.ownerReferences) ?? []).map((owner) => ({ kind: text(owner.kind), name: text(owner.name), controller: flag(owner.controller) })),
+    ownerReferences: (objects(meta.ownerReferences) ?? []).map((owner) => ({ group: apiGroupOf(text(owner.apiVersion)), kind: text(owner.kind), name: text(owner.name), controller: flag(owner.controller) })),
   };
 }
 

@@ -548,7 +548,7 @@ describe('the cells', () => {
         namespace: 'checkout',
         ownerReferences: [
           { kind: 'ConfigMap', name: 'other' },
-          { kind: 'ReplicaSet', name: 'cart-api', controller: true },
+          { apiVersion: 'apps/v1', kind: 'ReplicaSet', name: 'cart-api', controller: true },
         ],
       },
       spec: { containers: [{ name: 'app' }], initContainers: [{ name: 'setup' }] },
@@ -566,7 +566,7 @@ describe('the cells', () => {
     });
     expect(cell('controlledBy', target)).toEqual({
       kind: 'ref',
-      ref: { kind: 'ReplicaSet', name: 'cart-api', namespace: target.namespace },
+      ref: { group: 'apps', kind: 'ReplicaSet', name: 'cart-api', namespace: target.namespace },
       text: 'ReplicaSet/cart-api',
     });
     expect(cell('qos', target)).toEqual({ kind: 'text', text: 'Burstable' });

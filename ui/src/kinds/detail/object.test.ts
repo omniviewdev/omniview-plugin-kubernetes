@@ -40,7 +40,7 @@ describe('detailMeta: the metadata every page reads', () => {
       deletionTimestamp: '2026-11-20T01:00:00Z',
       labels: { app: 'cart-api' },
       annotations: { 'deployment.kubernetes.io/revision': '1' },
-      ownerReferences: [{ kind: 'ReplicaSet', name: 'cart-api-86bf766589', controller: true }, { kind: 'CronJob', name: 'nightly', controller: undefined }],
+      ownerReferences: [{ group: 'apps', kind: 'ReplicaSet', name: 'cart-api-86bf766589', controller: true }, { group: undefined, kind: 'CronJob', name: 'nightly', controller: undefined }],
     });
   });
 

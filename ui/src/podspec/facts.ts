@@ -62,7 +62,7 @@ export function podFacts(subject: PodSpecSubject): readonly FactRow[] {
   return present([
     chips('podIPs', 'Pod IPs', addressesOf(status?.podIPs, status?.podIP), true),
     chips('hostIPs', 'Host IPs', addressesOf(status?.hostIPs, status?.hostIP), true),
-    account === undefined || account === '' ? undefined : { id: 'serviceAccount', label: 'Service account', value: { kind: 'ref', ref: { kind: 'ServiceAccount', name: account, namespace }, text: account } },
+    account === undefined || account === '' ? undefined : { id: 'serviceAccount', label: 'Service account', value: { kind: 'ref', ref: { group: '', kind: 'ServiceAccount', name: account, namespace }, text: account } },
     spec.automountServiceAccountToken === false ? text('token', 'Service account token', 'Not mounted') : undefined,
     spec.enableServiceLinks === false ? text('serviceLinks', 'Service links', 'Off') : undefined,
     spec.hostUsers === false ? text('userNamespace', 'User namespace', 'Own') : undefined,
@@ -72,7 +72,7 @@ export function podFacts(subject: PodSpecSubject): readonly FactRow[] {
     spec.terminationGracePeriodSeconds === undefined || spec.terminationGracePeriodSeconds === 30 ? undefined : text('gracePeriod', 'Grace period', spanText(spec.terminationGracePeriodSeconds)),
     spec.activeDeadlineSeconds === undefined ? undefined : text('deadline', 'Deadline', spanText(spec.activeDeadlineSeconds)),
     text('os', 'OS', spec.osName),
-    spec.imagePullSecrets.length === 0 ? undefined : { id: 'pullSecrets', label: 'Pull secrets', value: { kind: 'refs', refs: spec.imagePullSecrets.map((name) => ({ ref: { kind: 'Secret', name, namespace }, text: name })) } },
+    spec.imagePullSecrets.length === 0 ? undefined : { id: 'pullSecrets', label: 'Pull secrets', value: { kind: 'refs', refs: spec.imagePullSecrets.map((name) => ({ ref: { group: '', kind: 'Secret', name, namespace }, text: name })) } },
     chips(
       'readinessGates',
       'Readiness gates',

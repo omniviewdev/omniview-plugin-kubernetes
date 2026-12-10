@@ -14,8 +14,8 @@ import type { KindView } from '../kinds/useKindRows';
 // cluster serves, so that no state word is made again here: a Pod, a Job, a Node, a claim or a workload is failing when the word its own row says is an error or needs attention (`kinds/status.ts`, `kinds/workload.ts`,
 // each `<kind>/row.ts`). The two words the overview adds are the mock's own, and are said where they are made: a Pod that runs and is not ready, and a claim that has waited too long.
 
-/** What the overview speaks of a kind with: its words, its page and its type. A kind's definition is that, and more. */
-export type KindWords = Pick<KindDefinition<KindRow>, 'kind' | 'nouns' | 'page' | 'type'>;
+/** A kind's labels and registered identity, used for the overview's counts and links. */
+export type KindWords = Pick<KindDefinition<KindRow>, 'kind' | 'nouns' | 'page' | 'type' | 'identity'>;
 
 /** How badly an object fails: an error, or it needs a look. The roles of the table that make an object appear on the page; the others (running, progress, stopped, healthy, info) do not. */
 export type Severity = 'error' | 'attention';

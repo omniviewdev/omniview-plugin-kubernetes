@@ -26,7 +26,7 @@ it('starts the connection before the custom type can be discovered and offers re
   const { Body } = discoveredPage;
   const context = {
     plugin: 'kubernetes',
-    route: { page: DISCOVERED_PAGE, connection: 'test-connection', params: { type: 'k8s:monitoring.coreos.com/prometheuses' } },
+    route: { page: DISCOVERED_PAGE, connection: 'test-connection', params: { type: 'k8s:monitoring.coreos.com/prometheuses', name: 'monitor' } },
     connections: hostOf(viewOf()).connections,
     setParams: vi.fn(),
   } satisfies CustomPageContextV1;
@@ -36,7 +36,7 @@ it('starts the connection before the custom type can be discovered and offers re
 
   native.phase = 'connected';
   native.catalogError = new Error('catalog failed');
-  view.rerender(<Body context={context} />);
+  view.rerender(<Body context={{ ...context }} />);
   expect(screen.getByRole('alert')).toHaveTextContent("Couldn't load Custom resources");
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(native.refetch).toHaveBeenCalledOnce();

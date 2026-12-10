@@ -13,7 +13,7 @@ import type { KindCommands, KindDetail, KindPageActions, KindRow, KindDefinition
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
 import type { KindFailureKind } from '../state';
 
-import type { useDetailEditor } from './editor/useDetailEditor';
+import { useDetailEditor } from './editor/useDetailEditor';
 import type { KindOverview, ObjectRef } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
@@ -23,19 +23,16 @@ import { detailView } from './view';
 // host calls it inside the page's own error boundary with the route's parameters (the identity the kind's definition names) and draws what it returns: the lane's faces, and the object's source. It is the
 // Pod page's hook (`pod/usePodPage.ts`) generalised, and it knows no kind: what differs between kinds is the definition's `detail`.
 
-/** A kind that has a generic page: its definition has an overview. */
+/** A kind with a bespoke Overview tab. */
 export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> & { readonly detail: KindDetail & { readonly overview: NonNullable<KindDetail['overview']> } };
 
-/** Whether the kind has a page of one object that the generic page draws. */
+/** Whether the default detail page also draws a bespoke Overview. */
 export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
 
 const NO_ACTIONS: KindPageActions = { actions: {} };
 
 /** The hook of a kind with no command that does anything: the same function for every page that has none, so the hooks a page runs never change. */
 const noActions = (): KindPageActions => NO_ACTIONS;
-
-// The factory chooses one source hook for the life of the page, like it does for actions.
-const usePlainSource = (source: DetailSource): Pick<DetailPageViewV1, 'source'> => ({ source });
 
 /** What the page says an object is: its kind and its plural, its name, and where it lives (`namespace` is undefined for a kind that lives in no namespace). */
 export type ObjectWords = {
@@ -117,10 +114,9 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
  * shortcut as the lists and the Pod page, which 1a.7 removes in favour of an explicit Connect (plan D4). `resolve` says where a reference to another object goes (the registry knows the pages of the plugin).
  */
 export function useKindDetailPage(
-  kind: DetailedKind,
+  kind: Pick<KindDefinition<KindRow>, 'kind' | 'type' | 'nouns'> & { readonly detail: KindDetail },
   context: ContextV1,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
-  useSource: typeof useDetailEditor = usePlainSource,
 ): DetailPageViewV1 {
   'use no memo'; // The source can renew a Service's witness without changing the record object. The ordinary overview is explicitly memoized below.
   const { plugin, route, panel, settings, deleteResources } = context;
@@ -140,7 +136,7 @@ export function useKindDetailPage(
   const named = name !== '' && namespace !== '';
   const { overview: overviewOf, commands: commandsOf, podTemplate: podTemplateOf } = kind.detail;
   const { overview, commands, template } = useMemo<{ readonly overview?: KindOverview; readonly commands?: KindCommands; readonly template?: TemplateSubject }>(
-    () => (record === undefined ? {} : { overview: overviewOf(record), commands: commandsOf?.(record), template: podTemplateOf?.(record) }),
+    () => (record === undefined ? {} : { overview: overviewOf?.(record), commands: commandsOf?.(record), template: podTemplateOf?.(record) }),
     [overviewOf, commandsOf, podTemplateOf, record],
   );
   const age = useAge(overview?.createdAt, compactAge);
@@ -177,10 +173,6 @@ export function useKindDetailPage(
     scope: connection.named ?? '',
   });
   const terminating = deletionInProgress(record);
-  const actions = {
-    ...own.actions,
-    delete: detailDeleteAction(deleteResources, actionable && connection.unambiguous ? view.deleteTarget : undefined, terminating),
-  };
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
@@ -188,8 +180,15 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
-      ? detailView(overview, { kind: kind.kind, namespace, age, commands, ...own, actions, operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual, containers })
-      : undefined;
+      ? detailView(overview, {
+          kind: kind.kind, namespace, age, commands, ...own,
+          actions: { ...own.actions, delete: detailDeleteAction(deleteResources, actionable && connection.unambiguous ? view.deleteTarget : undefined, terminating) },
+          operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined),
+          resolve, visual, containers,
+        })
+      : overviewOf === undefined && status.kind === 'ready'
+        ? { facts: namespace === undefined ? [{ text: kind.kind }] : [{ text: kind.kind }, { text: namespace }], tabs: {}, visual }
+        : undefined;
   const source: DetailSource = {
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
@@ -197,15 +196,15 @@ export function useKindDetailPage(
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
-  const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
-  // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
-  const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: kind.kind });
+  const edited = useDetailEditor(source, view, { kind: kind.kind, type: kind.type, name, namespace: namespace ?? '' }, context, selected, current && connection.unambiguous);
+  const reference = (overviewOf === undefined ? view.readableRecord : record)?.record.reference;
+  const withHistory = useHistoryTabs(edited.source, { context, reference, name, kind: kind.kind });
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {
     scope: [connectionFace(connection), ...(namespace === undefined ? [] : [namespacesFace(namespace === '' ? 'Unknown' : namespace)])],
     ...edited,
     source: withHistory,
-    resourceReference: source.view === undefined ? undefined : record?.record.reference,
+    resourceReference: source.view === undefined ? undefined : reference,
   };
 }

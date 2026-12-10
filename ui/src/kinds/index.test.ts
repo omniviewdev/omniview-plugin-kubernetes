@@ -8,7 +8,7 @@ import type { SidebarNodeV1 } from '../contract/v1';
 import { OVERVIEW_ENTRY, OVERVIEW_PAGE, OVERVIEW_TILE } from '../overview/entry';
 import { SHORT_NAMES } from '../palette/shortNames';
 
-import { GENERIC_TILE, typeOf } from './definition';
+import { detailOf, GENERIC_TILE, typeOf } from './definition';
 import { listDefinition } from './list';
 import { hostRecord, type Capture } from './testing';
 
@@ -195,18 +195,24 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ]);
   });
 
-  it('has a list page for each kind, by the id of its sidebar entry, and a detail page of its own for each kind that has an overview', () => {
+  it('registers a list and detail for each kind, leaving the bespoke Pod detail to the entry', () => {
     const pages = kindPages();
-    const detailed = KINDS.filter((kind) => kind.detail?.overview !== undefined);
+    const detailed = KINDS.filter((kind) => kind.kind !== 'Pod');
     expect(Object.keys(pages)).toEqual([
       ...KINDS.map((kind) => kind.page),
-      ...detailed.map((kind) => kind.detail?.page),
+      ...detailed.map((kind) => detailOf(kind).page),
     ]);
     for (const kind of KINDS) {
       expect(pages[kind.page]?.kind, kind.page).toBe('filter-list');
     }
     for (const kind of detailed) {
-      expect(pages[kind.detail?.page ?? '']?.kind, kind.kind).toBe('detail');
+      const detail = pages[detailOf(kind).page];
+      expect(detail?.kind, kind.kind).toBe('detail');
+      if (detail?.kind === 'detail') {
+        expect(detail.definition.tabs.map((tab) => tab.id), kind.kind).toEqual(
+          [...(kind.detail?.overview === undefined ? [] : ['overview']), ...(kind.detail?.podTemplate === undefined ? [] : ['containers']), 'editor'],
+        );
+      }
     }
   });
 
@@ -216,46 +222,20 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     }
   });
 
-  it("has a page of one object for the nine kinds of the first batch, the ReplicaSet and the Secret, PersistentVolume, PersistentVolumeClaim, ServiceAccount and StorageClass, and none for the others (the Pod's is the plugin's own, contributed by the entry)", () => {
-    expect(
-      KINDS.filter((kind) => kind.detail?.overview !== undefined).map((kind) => kind.kind),
-    ).toEqual([
-      'Node',
-      'Namespace',
-      'Deployment',
-      'StatefulSet',
-      'DaemonSet',
-      'ReplicaSet',
-      'Job',
-      'CronJob',
-      'ConfigMap',
-      'Secret',
-      'Service',
-      'PersistentVolume',
-      'PersistentVolumeClaim',
-      'StorageClass',
-      'ServiceAccount',
-    ]);
-    expect(
-      KINDS.filter((kind) => kind.detail !== undefined && kind.detail.overview === undefined).map(
-        (kind) => kind.kind,
-      ),
-    ).toEqual(['Pod']);
-  });
-
-  it('names a page of one object by a page id of its own, the Kind in lower case, that no list page has', () => {
-    for (const kind of KINDS.filter((candidate) => candidate.detail !== undefined)) {
-      expect(kind.detail?.page, kind.kind).toBe(kind.kind.toLowerCase());
-      expect(
-        KINDS.some((other) => other.page === kind.detail?.page),
-        kind.kind,
-      ).toBe(false);
+  it('names pages after their kind unless that would collide with their list', () => {
+    const ids = new Set(KINDS.map((kind) => kind.page));
+    for (const kind of KINDS) {
+      const base = kind.kind.toLowerCase();
+      const { page } = detailOf(kind);
+      expect(page, kind.kind).toBe(base === kind.page ? `${base}-detail` : base);
+      expect(ids.has(page), kind.kind).toBe(false);
+      ids.add(page);
     }
   });
 
   it("names a kind that lives in no namespace by its name alone, and a kind that lives in one by its namespace and its name: the catalog's own dimensions", () => {
-    for (const kind of KINDS.filter((candidate) => candidate.detail !== undefined)) {
-      expect(kind.detail?.identity, kind.kind).toEqual(
+    for (const kind of KINDS) {
+      expect(detailOf(kind).identity, kind.kind).toEqual(
         CLUSTER_SCOPED.has(kind.kind) ? ['name'] : ['namespace', 'name'],
       );
     }
@@ -263,61 +243,65 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
 });
 
 describe('detailTarget: where a reference to another object goes', () => {
-  it("is the page of the kind with the object's identity, when the plugin has a page for the kind: the first batch and the Pod", () => {
-    expect(detailTarget({ kind: 'CronJob', name: 'nightly', namespace: 'batch' })).toEqual({
+  it("uses the registered detail page and the object's identity, including Pod and editor-only pages", () => {
+    expect(detailTarget({ group: 'batch', kind: 'CronJob', name: 'nightly', namespace: 'batch' })).toEqual({
       page: 'cronjob',
       params: { namespace: 'batch', name: 'nightly' },
     });
-    expect(detailTarget({ kind: 'Service', name: 'cart', namespace: 'checkout' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Service', name: 'cart', namespace: 'checkout' })).toEqual({
       page: 'service',
       params: { namespace: 'checkout', name: 'cart' },
     });
-    expect(detailTarget({ kind: 'Pod', name: 'cart-api-0', namespace: 'checkout' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Pod', name: 'cart-api-0', namespace: 'checkout' })).toEqual({
       page: 'pod',
       params: { namespace: 'checkout', name: 'cart-api-0' },
     });
     expect(
-      detailTarget({ kind: 'ReplicaSet', name: 'cart-api-86bf766589', namespace: 'checkout' }),
+      detailTarget({ group: 'apps', kind: 'ReplicaSet', name: 'cart-api-86bf766589', namespace: 'checkout' }),
     ).toEqual({
       page: 'replicaset',
       params: { namespace: 'checkout', name: 'cart-api-86bf766589' },
     });
+    expect(detailTarget({ group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'ci' })).toEqual({
+      page: 'serviceaccount',
+      params: { namespace: 'ci', name: 'builder' },
+    });
   });
 
   it('names a kind that lives in no namespace by its name alone', () => {
-    expect(detailTarget({ kind: 'Node', name: 'kind-control-plane' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Node', name: 'kind-control-plane' })).toEqual({
       page: 'node',
       params: { name: 'kind-control-plane' },
     });
   });
 
   it('names a kind that lives in no namespace by its name alone, whatever namespace the reference carries: a Pod on a Node is in a namespace and the Node is in none', () => {
-    expect(detailTarget({ kind: 'Node', name: 'n1', namespace: 'kube-system' })).toEqual({
+    expect(detailTarget({ group: '', kind: 'Node', name: 'n1', namespace: 'kube-system' })).toEqual({
       page: 'node',
       params: { name: 'n1' },
     });
   });
 
   it('is the page of a Secret, a PersistentVolumeClaim and a ServiceAccount by namespace and name, and of a StorageClass by its name alone', () => {
-    expect(detailTarget({ kind: 'Secret', name: 'tls', namespace: 'ci' })).toEqual({ page: 'secret', params: { namespace: 'ci', name: 'tls' } });
-    expect(detailTarget({ kind: 'PersistentVolumeClaim', name: 'data', namespace: 'ci' })).toEqual({ page: 'persistentvolumeclaim', params: { namespace: 'ci', name: 'data' } });
-    expect(detailTarget({ kind: 'ServiceAccount', name: 'builder', namespace: 'ci' })).toEqual({ page: 'serviceaccount', params: { namespace: 'ci', name: 'builder' } });
-    expect(detailTarget({ kind: 'StorageClass', name: 'fast' })).toEqual({ page: 'storageclass', params: { name: 'fast' } });
-    expect(detailTarget({ kind: 'StorageClass', name: 'fast', namespace: 'ci' })).toEqual({ page: 'storageclass', params: { name: 'fast' } });
+    expect(detailTarget({ group: '', kind: 'Secret', name: 'tls', namespace: 'ci' })).toEqual({ page: 'secret', params: { namespace: 'ci', name: 'tls' } });
+    expect(detailTarget({ group: '', kind: 'PersistentVolumeClaim', name: 'data', namespace: 'ci' })).toEqual({ page: 'persistentvolumeclaim', params: { namespace: 'ci', name: 'data' } });
+    expect(detailTarget({ group: '', kind: 'ServiceAccount', name: 'builder', namespace: 'ci' })).toEqual({ page: 'serviceaccount', params: { namespace: 'ci', name: 'builder' } });
+    expect(detailTarget({ group: 'storage.k8s.io', kind: 'StorageClass', name: 'fast' })).toEqual({ page: 'storageclass', params: { name: 'fast' } });
+    expect(detailTarget({ group: 'storage.k8s.io', kind: 'StorageClass', name: 'fast', namespace: 'ci' })).toEqual({ page: 'storageclass', params: { name: 'fast' } });
   });
 
   it('is the page of a PersistentVolume by its name alone, whatever namespace a reference carries', () => {
-    expect(detailTarget({ kind: 'PersistentVolume', name: 'pv-1' })).toEqual({ page: 'persistentvolume', params: { name: 'pv-1' } });
-    expect(detailTarget({ kind: 'PersistentVolume', name: 'pv-1', namespace: 'ci' })).toEqual({ page: 'persistentvolume', params: { name: 'pv-1' } });
+    expect(detailTarget({ group: '', kind: 'PersistentVolume', name: 'pv-1' })).toEqual({ page: 'persistentvolume', params: { name: 'pv-1' } });
+    expect(detailTarget({ group: '', kind: 'PersistentVolume', name: 'pv-1', namespace: 'ci' })).toEqual({ page: 'persistentvolume', params: { name: 'pv-1' } });
   });
 
   it('is nothing for a kind the plugin has no page for, so a reference to one is plain text and no link goes nowhere', () => {
-    expect(detailTarget({ kind: 'Unheard', name: 'x', namespace: 'y' })).toBeUndefined();
+    expect(detailTarget({ group: '', kind: 'Unheard', name: 'x', namespace: 'y' })).toBeUndefined();
   });
 
   it('is nothing for an object that cannot be named: a kind that lives in a namespace, with none given', () => {
-    expect(detailTarget({ kind: 'Deployment', name: 'cart-api' })).toBeUndefined();
-    expect(detailTarget({ kind: 'Deployment', name: 'cart-api', namespace: '' })).toBeUndefined();
+    expect(detailTarget({ group: 'apps', kind: 'Deployment', name: 'cart-api' })).toBeUndefined();
+    expect(detailTarget({ group: 'apps', kind: 'Deployment', name: 'cart-api', namespace: '' })).toBeUndefined();
   });
 });
 

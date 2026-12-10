@@ -1,0 +1,22 @@
+apiVersion: inspection.omniview.dev/v1
+kind: Widget
+metadata:
+  name: alpha
+  namespace: inspection-populated
+spec:
+  label: first
+---
+apiVersion: inspection.omniview.dev/v1
+kind: Widget
+metadata:
+  name: beta
+  namespace: inspection-populated
+spec:
+  label: second
+---
+apiVersion: inspection.omniview.dev/v1
+kind: ClusterWidget
+metadata:
+  name: global
+spec:
+  label: cluster

@@ -35,7 +35,7 @@ describe('the facts of the lab\'s Pod', () => {
   });
 
   it('have the service account as a reference to the object, in the namespace of the Pod', () => {
-    expect(factOf(podSubject, 'serviceAccount')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'default', namespace: 'cv1' }, text: 'default' });
+    expect(factOf(podSubject, 'serviceAccount')?.value).toEqual({ kind: 'ref', ref: { group: '', kind: 'ServiceAccount', name: 'default', namespace: 'cv1' }, text: 'default' });
   });
 
   it('say the grace period that is not 30 seconds, in words', () => {
@@ -47,7 +47,7 @@ describe('the facts of a template', () => {
   it('have no address, since it has no Pod, and take the service account and the namespace from the template', () => {
     const subject = templateSubject({ serviceAccountName: 'deployer', containers: [{ name: 'c' }] });
     expect(podFacts(subject).map((fact) => fact.id)).toEqual(['serviceAccount']);
-    expect(factOf(subject, 'serviceAccount')?.value).toEqual({ kind: 'ref', ref: { kind: 'ServiceAccount', name: 'deployer', namespace: 'shop' }, text: 'deployer' });
+    expect(factOf(subject, 'serviceAccount')?.value).toEqual({ kind: 'ref', ref: { group: '', kind: 'ServiceAccount', name: 'deployer', namespace: 'shop' }, text: 'deployer' });
   });
 
   it('are none for a template that sets nothing that is not a default', () => {
@@ -96,7 +96,7 @@ describe('the settings that are said when they are not the defaults', () => {
       ['restartPolicy', { kind: 'text', text: 'OnFailure' }],
       ['deadline', { kind: 'text', text: '10 min' }],
       ['os', { kind: 'text', text: 'linux' }],
-      ['pullSecrets', { kind: 'refs', refs: [{ ref: { kind: 'Secret', name: 'registry', namespace: 'shop' }, text: 'registry' }] }],
+      ['pullSecrets', { kind: 'refs', refs: [{ ref: { group: '', kind: 'Secret', name: 'registry', namespace: 'shop' }, text: 'registry' }] }],
     ]);
   });
 

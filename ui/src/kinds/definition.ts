@@ -144,7 +144,7 @@ export type KindDefinition<TRow extends KindRow> = {
      */
     readonly useRowFacts?: (list: { readonly plugin: string; readonly connection: string | undefined; readonly ready: boolean }) => void;
   };
-  /** The page of ONE object of the kind, when the plugin has one: the name in the list links to it, and so does every object that refers to one of the kind. A kind with none has rows that do not navigate. */
+  /** Custom detail route or presentation. Other kinds use the default manifest detail. */
   readonly detail?: KindDetail;
 };
 
@@ -207,8 +207,8 @@ export type KindActionsInput = {
 };
 
 /**
- * What a kind says of its page of one object, as data (the mock's `overview(record)` and `LAYOUT`): the page's id, the route parameters that name an object, and the overview of the record of one.
- * ONE generic page (`detail/page.ts`) draws any kind that has an `overview`; a kind that has none has a page of its own (the Pod's, `ui/src/pod/`), which the plugin contributes itself.
+ * What a kind says of its page of one object (the mock's `overview(record)` and `LAYOUT`): the route's identity and optional presentation.
+ * The generic detail always has an editor. A kind can add an Overview, or supply its own page as Pod does.
  */
 export type KindDetail = {
   /** The id of the detail page of the kind: the key of `contributionV1.pages` and the `page` of the link to it. */
@@ -240,6 +240,24 @@ export type KindDetail = {
   readonly tabPoints?: readonly string[];
 };
 
+type KindWithRoute = Pick<KindDefinition<KindRow>, 'kind' | 'page' | 'namespaced' | 'detail'>;
+const manifestDetails = new WeakMap<KindWithRoute, KindDetail>();
+
+/** Keep list links, references and detail registration on the same route. */
+export function detailOf(kind: KindWithRoute): KindDetail {
+  if (kind.detail !== undefined) return kind.detail;
+  let detail = manifestDetails.get(kind);
+  if (detail === undefined) {
+    const id = kind.kind.toLowerCase();
+    detail = {
+      page: id === kind.page ? `${id}-detail` : id,
+      identity: kind.namespaced ? ['namespace', 'name'] : ['name'],
+    };
+    manifestDetails.set(kind, detail);
+  }
+  return detail;
+}
+
 /** The route parameters that name an object, or undefined when the object cannot be named: a kind that lives in a namespace, and an object with none to say. */
 export function detailParams(
   identity: ObjectIdentity,
@@ -259,14 +277,15 @@ export function detailParams(
 }
 
 /**
- * Where a row's own page is, in the words of the link of its name and of the list's `rowDetail`: ONE function, so that the two cannot disagree. Undefined when the kind has no page or the row names no object.
+ * Where a row's own page is, for both its name link and the list's `rowDetail`. An unnamed object has no link.
  */
 export function rowTarget(
-  detail: KindDetail | undefined,
-  row: KindRow,
+  kind: KindWithRoute,
+  row: Pick<KindRow, 'name' | 'namespace'>,
 ): { readonly page: string; readonly params: Readonly<Record<string, string>> } | undefined {
-  const params = detail === undefined ? undefined : detailParams(detail.identity, row);
-  return detail === undefined || params === undefined ? undefined : { page: detail.page, params };
+  const { identity, page } = detailOf(kind);
+  const params = detailParams(identity, row);
+  return params === undefined ? undefined : { page, params };
 }
 
 /** The longest name the host takes of a row (`ListPageDefinition.rowLabel`). */
