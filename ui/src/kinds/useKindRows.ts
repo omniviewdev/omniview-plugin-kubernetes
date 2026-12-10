@@ -266,7 +266,8 @@ export function useKindRows<TRow extends KindRow>(
     [members, admitted]);
   const provider = address ? address.provider : undefined;
   const authority = address ? address.authority : undefined;
-  const otherAuthority = address && (provider !== admitted?.target.provider || authority !== admitted?.target.authority);
+  // No live rows and matching live rows give the same authority signal to the independent snapshot.
+  const otherAuthority = !!address && (provider !== admitted?.target.provider || authority !== admitted?.target.authority);
   const recovered = snapshot !== undefined && otherAuthority;
   const recoveredBinding = useMemo(() => {
     if (!recovered || connectionKey === undefined || admitted === undefined) return undefined;
@@ -279,7 +280,7 @@ export function useKindRows<TRow extends KindRow>(
     && witness?.admissionBinding === admissionBinding ? witness?.binding : undefined;
   const publicationBinding = address && snapshot !== undefined ? recoveredBinding ?? admissionBinding : undefined;
   // Rows received under another authority or target than the one admitted are stale for good in their generation and are never kept on screen. The page keeps no other stale row (below).
-  const misplaced = address === false || (snapshot === undefined && otherAuthority === true)
+  const misplaced = address === false || (snapshot === undefined && otherAuthority)
     || (priorBinding !== undefined && publicationBinding !== undefined && publicationBinding !== priorBinding);
   if (misplaced && access === 'readable') access = 'stale';
   const witnessed = access === 'readable' && healthySource && generation !== undefined

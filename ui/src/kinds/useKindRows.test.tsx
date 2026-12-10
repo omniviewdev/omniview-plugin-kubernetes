@@ -106,9 +106,7 @@ const dimension = (name: string) => ({ name, allowEmpty: false });
 function answer({
   phase = 'connected', message, types = [podType], catalogError = null,
   target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, catalogRevision = 'epoch-a/catalog', targetScope = [], enumerateScope = [],
-  collection, viewGeneration, readableSnapshot = true, enumeration, collectionError = null, count,
-  source, fetching = false, placeholder = false, live = false, syncing = false, synced = live, current = true, deleteScope = [],
-  page, nextCursor, pageError = null, pageCount = { kind: 'unknown' },
+  deleteScope = [], ...rows
 }: Answer = {}) {
   readiness.mockReturnValue({ phase, message, connect, retry } as never);
   resourceTypes.mockReturnValue({
@@ -127,6 +125,14 @@ function answer({
   } as never);
   const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority, scope: targetScope };
   resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: targetAdmission, target: admittedTarget, catalogRevision } : undefined, error: targetError, refetch: refetchTarget } as never);
+  answerRows(rows);
+}
+
+function answerRows({
+  collection, viewGeneration, readableSnapshot = true, enumeration, collectionError = null, count,
+  source, fetching = false, placeholder = false, live = false, syncing = false, synced = live, current = true,
+  page, nextCursor, pageError = null, pageCount = { kind: 'unknown' },
+}: Answer) {
   resources.mockImplementation(((options: { collection?: boolean }) => options.collection
     ? {
       resources: {
@@ -204,6 +210,22 @@ describe('Pod phase snapshot target', () => {
     expect(result.current.providerQuery).toEqual(pending);
 
     answer({ types, targetScope: checkoutScope, phase: 'forbidden' });
+    rerender();
+    expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'The snapshot target could not be verified.' });
+  });
+
+  it('keeps the Phase snapshot across the first live rows but withdraws it on another authority', async () => {
+    answer({ types, targetScope: checkoutScope, source: { state: 'opening' }, live: true });
+    const { result, rerender } = renderHook(() => useScopedView(checkout));
+    const active = result.current.providerQuery;
+    expect(active).toHaveProperty('contextKey');
+
+    answerRows({ collection: [pod('api')], viewGeneration: 'first', enumeration: 'exhausted', live: true });
+    rerender();
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['api']));
+    expect(result.current.providerQuery).toBe(active);
+
+    answerRows({ collection: [onTarget(pod('replacement'), 'target-1', 'local:b')], viewGeneration: 'replacement', enumeration: 'exhausted', live: true });
     rerender();
     expect(result.current.providerQuery).toEqual({ field: 'phase', unavailable: 'The snapshot target could not be verified.' });
   });
