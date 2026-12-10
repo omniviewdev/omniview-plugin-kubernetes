@@ -748,7 +748,7 @@ packages:
     libc: [glibc]
 
   '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-QgnwAg5ElEYHrM4Yfu5qgntmQQlSUwtphqiYpqYHR0SN/zHqMXDVjCNJYq9duS7TvSIkZUlKB80FTXui5pmVDw==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
+    resolution: {integrity: sha512-yJ9ti7U5/uW6SG1OSbyW926uc3Pa9S1UPhB9RGAq9VLp1TplzaHbjOE+7d1MefHDTmXUSj8YCikPzjqKkBvNoQ==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       react: ^19.3.1

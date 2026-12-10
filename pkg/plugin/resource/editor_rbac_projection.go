@@ -127,9 +127,16 @@ func projectRBACPermissionsV1(ctx context.Context, version string, rules []rbacv
 			}
 		}
 	}
-	columns := rbacPermissionColumns(resources.verbs, rbacResourceVerbs[:], len(resources.grants) != 0 || len(view.targets) != 0)
-	urlColumns := rbacPermissionColumns(urls.verbs, []string{"get", "head", "post", "put", "patch", "delete", "options", "connect", "trace"}, len(urls.grants) != 0)
-	if err := projection.output.charge(len(columns)+len(urlColumns), rbacTextBytes(columns)+rbacTextBytes(urlColumns)); err != nil {
+	var advertised rbacAdvertisedAxis
+	if view.targets != nil {
+		advertised = view.catalog.advertisedExtras(view.namespaced)
+	}
+	columns, err := projection.columns(resources.verbs, rbacResourceVerbs[:], advertised, len(resources.grants) != 0 || len(view.targets) != 0)
+	if err != nil {
+		return rbacPermissionsV1{}, err
+	}
+	urlColumns, err := projection.columns(urls.verbs, []string{"get", "head", "post", "put", "patch", "delete", "options", "connect", "trace"}, rbacAdvertisedAxis{}, len(urls.grants) != 0)
+	if err != nil {
 		return rbacPermissionsV1{}, err
 	}
 	rows, err := projection.rows(ctx, resources.grants, columns, view)
@@ -542,9 +549,10 @@ func (p *rbacProjection) cells(ctx context.Context, matches []rbacVerbGrants, co
 }
 
 // Top-level creates and collection deletes are authorized without an object
-// name. A create on a subresource like pods/exec can name its parent.
+// name. A subresource create can name its parent; the symbolic resource "*"
+// includes those named subresource requests.
 func rbacVerbHasName(verb, resource string) bool {
-	return verb != "deletecollection" && (verb != "create" || strings.Contains(resource, "/"))
+	return verb != "deletecollection" && (verb != "create" || resource == rbacv1.ResourceAll || strings.Contains(resource, "/"))
 }
 
 func (p *rbacProjection) setCell(cells map[string][]string, verb string, names *rbacNameSet) error {
@@ -620,17 +628,45 @@ func sortedRBACSet(values []string) []string {
 	return values
 }
 
-func rbacPermissionColumns(declared map[string]struct{}, defaults []string, visible bool) []string {
+func (p *rbacProjection) columns(declared map[string]struct{}, defaults []string, advertised rbacAdvertisedAxis, visible bool) ([]string, error) {
 	if !visible {
-		return []string{}
+		return []string{}, nil
+	}
+	// Reject an oversized cached axis before copying or sorting any part of
+	// it. Charge only policy extras that do not already appear in discovery.
+	if err := p.output.charge(len(defaults)+advertised.size.nodes, rbacTextBytes(defaults)+advertised.size.bytes); err != nil {
+		return nil, err
 	}
 	for _, verb := range defaults {
 		delete(declared, verb)
 	}
-	columns := append(make([]string, 0, len(defaults)+len(declared)), defaults...)
-	columns = slices.AppendSeq(columns, maps.Keys(declared))
-	slices.Sort(columns[len(defaults):])
-	return columns
+	for verb := range declared {
+		if _, found := slices.BinarySearch(advertised.verbs, verb); found {
+			delete(declared, verb)
+		} else if err := p.output.charge(1, len(verb)); err != nil {
+			return nil, err
+		}
+	}
+	columns := make([]string, len(defaults)+len(declared)+len(advertised.verbs))
+	copy(columns, defaults)
+	extras := columns[len(defaults):]
+	policy := slices.AppendSeq(extras[:0], maps.Keys(declared))
+	slices.Sort(policy)
+	// Merge backwards into the result, leaving the unread policy prefix
+	// intact and the shared discovery axis read-only.
+	i, j := len(policy)-1, len(advertised.verbs)-1
+	for i >= 0 && j >= 0 {
+		at := i + j + 1
+		if policy[i] > advertised.verbs[j] {
+			extras[at] = policy[i]
+			i--
+		} else {
+			extras[at] = advertised.verbs[j]
+			j--
+		}
+	}
+	copy(extras, advertised.verbs[:j+1])
+	return columns, nil
 }
 
 func rbacTextBytes(terms []string) int {

@@ -92,6 +92,19 @@ it('reveals only the exact names of the focused or hovered verb, leaving full an
   expect(updateNames).not.toHaveTextContent('beta');
 });
 
+it('qualifies a name-limited wildcard create as subresources only, without changing the concrete subresource grant', async () => {
+  const wildcard = { ...rule, id: 'any', resource: '*', cells: { create: ['api', 'worker'] }, operations: {} };
+  const exec = { ...rule, id: 'exec', resource: 'pods/exec', cells: { create: ['api'] }, operations: { create: 'served' } } satisfies PermissionRow;
+  call.mockResolvedValue(data('1', [wildcard, exec], ['create']));
+  render(subject('1'));
+  const limited = await screen.findByRole('button', { name: 'create *: subresources only; limited to 2 parent resource names' });
+  act(() => limited.focus());
+  const details = await screen.findByRole('dialog', { name: 'Subresource create only: parent resource names' });
+  expect(details).toHaveTextContent('api');
+  expect(details).toHaveTextContent('worker');
+  expect(screen.getByRole('button', { name: 'create pods/exec: limited to 1 name' })).toBeInTheDocument();
+});
+
 it('renders own verb keys only, including a grant whose name is a JavaScript prototype key', async () => {
   call.mockResolvedValue(data('1', [{ ...rule, cells: { ['__proto__']: null }, operations: { constructor: 'served', toString: 'not-served' } }], ['__proto__', 'constructor', 'toString']));
   render(subject('1'));

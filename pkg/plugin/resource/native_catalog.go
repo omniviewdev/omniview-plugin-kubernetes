@@ -355,7 +355,9 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 				continue
 			}
 			for _, api := range list.APIResources {
-				if strings.HasPrefix(api.Name, binding.GVR.Resource+"/") {
+				// Endpoint-only subresources retained for the permission
+				// inventory do not establish support for native editors.
+				if api.Kind != "" && strings.HasPrefix(api.Name, binding.GVR.Resource+"/") {
 					binding.Subresources[strings.TrimPrefix(api.Name, binding.GVR.Resource+"/")] = api
 				}
 			}

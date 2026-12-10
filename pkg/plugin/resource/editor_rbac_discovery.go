@@ -38,10 +38,21 @@ type rbacDiscoveredTarget struct {
 // Published with the existing immutable native catalog snapshot. Each entry is
 // one request target, independent of served versions or returned object kinds.
 type rbacTargetCatalog struct {
-	revision   string
-	incomplete bool
-	targets    []rbacDiscoveredTarget
-	namespaced []int
+	revision                         string
+	incomplete                       bool
+	targets                          []rbacDiscoveredTarget
+	namespaced                       []int
+	extraVerbs, namespacedExtraVerbs rbacAdvertisedAxis
+}
+
+type rbacAdvertisedAxis struct {
+	verbs []string // Sorted, distinct, and excludes standard verbs.
+	size  rbacSize
+}
+
+func newRBACAdvertisedAxis(extras map[string]struct{}) rbacAdvertisedAxis {
+	verbs := slices.Sorted(maps.Keys(extras))
+	return rbacAdvertisedAxis{verbs: verbs, size: rbacSize{nodes: len(verbs), bytes: rbacTextBytes(verbs)}}
 }
 
 type rbacDiscoveryVerbs struct {
@@ -179,13 +190,16 @@ func buildRBACTargetCatalog(ctx context.Context, discovery nativeDiscovery, answ
 	if err := encode.Encode(index.incomplete); err != nil {
 		return rbacTargetCatalog{}, err
 	}
+	extra, namespacedExtra := make(map[string]struct{}), make(map[string]struct{})
 	for i := range index.targets {
 		if err := ctx.Err(); err != nil {
 			return rbacTargetCatalog{}, err
 		}
 		entry := &index.targets[i]
+		addRBACDiscoveredExtras(extra, entry.all.Advertised)
 		if entry.namespaced {
 			index.namespaced = append(index.namespaced, i)
+			addRBACDiscoveredExtras(namespacedExtra, entry.ns.Advertised)
 		}
 		if err := encode.Encode(struct {
 			Group, Resource string
@@ -195,8 +209,27 @@ func buildRBACTargetCatalog(ctx context.Context, discovery nativeDiscovery, answ
 			return rbacTargetCatalog{}, err
 		}
 	}
+	index.extraVerbs = newRBACAdvertisedAxis(extra)
+	index.namespacedExtraVerbs = newRBACAdvertisedAxis(namespacedExtra)
 	index.revision = hex.EncodeToString(hash.Sum(nil))
 	return index, nil
+}
+
+func addRBACDiscoveredExtras(dst map[string]struct{}, advertised []string) {
+	for _, verb := range advertised {
+		// A wildcard column represents an explicit RBAC wildcard rule, not
+		// an instruction to interpret discovery as an authorization grant.
+		if verb != "*" && !slices.Contains(rbacResourceVerbs[:], verb) {
+			dst[verb] = struct{}{}
+		}
+	}
+}
+
+func (c *rbacTargetCatalog) advertisedExtras(namespaced bool) rbacAdvertisedAxis {
+	if namespaced {
+		return c.namespacedExtraVerbs
+	}
+	return c.extraVerbs
 }
 
 func (c *rbacTargetCatalog) lookup(key rbacPermissionTarget, namespaced bool) (rbacVerbDiscovery, bool) {

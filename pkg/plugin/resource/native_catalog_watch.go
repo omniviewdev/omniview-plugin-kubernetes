@@ -58,14 +58,10 @@ func (p *kubernetesProvider) watchNativeCatalog(ctx context.Context, connectionI
 			default:
 			}
 		}
-		if client.RESTConfig != nil && client.StreamingHTTPClient != nil {
-			// Reuse exactly this generation's authenticated transport. Watch only;
-			// reading the list or retaining registration bodies is not necessary.
-			registrations, err := metadata.NewForConfigAndClient(client.RESTConfig, client.StreamingHTTPClient)
-			if err == nil {
-				for _, resource := range nativeRegistrationResources {
-					watches.Go(func() { watchNativeRegistration(ctx, registrations.Resource(resource), signal) })
-				}
+		if registrations := client.MetadataClient; registrations != nil {
+			// Watch only; no list or registration body is needed.
+			for _, resource := range nativeRegistrationResources {
+				watches.Go(func() { watchNativeRegistration(ctx, registrations.Resource(resource), signal) })
 			}
 		}
 		runNativeCatalogWatch(ctx, changes, func() nativeRefreshWait {

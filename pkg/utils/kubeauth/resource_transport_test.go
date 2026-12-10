@@ -29,6 +29,10 @@ func TestResourceConstructorPreservesAuth(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("watch") == "true" {
+			io.WriteString(w, `{"type":"ADDED","object":{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata","metadata":{"name":"widgets.example.io","resourceVersion":"1"}}}`)
+			return
+		}
 		io.WriteString(w, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"one","namespace":"ns"}}`)
 	}))
 	defer server.Close()
@@ -47,6 +51,20 @@ func TestResourceConstructorPreservesAuth(t *testing.T) {
 	}
 	if pod.GetName() != "one" {
 		t.Fatal("unexpected pod")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	stream, err := clients.Metadata.Resource(schema.GroupVersionResource{
+		Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions",
+	}).Watch(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Stop()
+	event := <-stream.ResultChan()
+	object, ok := event.Object.(*metav1.PartialObjectMetadata)
+	if !ok || object.Name != "widgets.example.io" || object.ResourceVersion != "1" {
+		t.Fatalf("unexpected registration metadata: %v", event)
 	}
 }
 

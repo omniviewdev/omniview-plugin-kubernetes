@@ -54,10 +54,12 @@ function targetPage(targets: readonly PermissionRow[], first: number) {
       const names = row.cells[verb];
       if (names === null) return operation === 'not-served' ? grantedNotAdvertised : granted;
       const count = names.length;
+      const subresourceCreate = verb === 'create' && row.resource === '*';
+      const noun = subresourceCreate ? 'parent resource name' : 'name';
       return {
         icon: operation === 'not-served' ? 'circle-minus' : 'key-round', tone: operation === 'not-served' ? 'muted' : 'info', text: String(count),
-        label: `${verb} ${row.resource}: limited to ${count} ${count === 1 ? 'name' : 'names'}${operation === 'not-served' ? notAdvertised : ''}`,
-        details: { label: 'Resource names', values: names },
+        label: `${verb} ${row.resource}: ${subresourceCreate ? 'subresources only; ' : ''}limited to ${count} ${noun}${count === 1 ? '' : 's'}${operation === 'not-served' ? notAdvertised : ''}`,
+        details: { label: subresourceCreate ? 'Subresource create only: parent resource names' : 'Resource names', values: names },
       };
     },
   };
@@ -92,7 +94,7 @@ const Grid = memo(function Grid({ targets, axis, scope }: { readonly targets: re
   const { rows, cell } = useMemo(() => targetPage(targets, firstRow), [targets, firstRow]);
   const columns = useMemo(() => axis.slice(firstColumn, firstColumn + COLUMNS).map(id => ({ id, label: id })), [axis, firstColumn]);
   return <Stack gap={8}>
-    <Matrix layout="expanded" label={scope ? scope.mode === 'all' ? 'Permissions by discovered resource' : 'Declared permissions by rule target' : 'Declared permissions by URL'}
+    <Matrix layout="expanded" columnSizing="content" label={scope ? scope.mode === 'all' ? 'Permissions by discovered resource' : 'Declared permissions by rule target' : 'Declared permissions by URL'}
       corner={scope ? '' : 'Non-resource URLs'} rows={rows} columns={columns} cell={cell}
       cornerControl={scope && <SegmentedControl label="Permission targets" value={scope.mode} options={scope.namespaced ? namespacedOptions : clusterOptions}
         onValueChange={next => { setFirstRow(0); setFirstColumn(0); scope.change(next); }} />} />

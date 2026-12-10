@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"strconv"
 	"testing"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -44,14 +45,14 @@ func TestRBACPermissionsPagesDiscoveredTargetsInRoleScope(t *testing.T) {
 		{GroupVersion: "v1", APIResources: []metav1.APIResource{
 			{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
 			{Name: "pods/exec", Kind: "PodExecOptions", Namespaced: true, Verbs: metav1.Verbs{"create"}},
-			{Name: "nodes", Kind: "Node", Verbs: metav1.Verbs{"get"}},
+			{Name: "nodes", Kind: "Node", Verbs: metav1.Verbs{"get", "proxy"}},
 		}},
 		{GroupVersion: "apps/v1", APIResources: []metav1.APIResource{
-			{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: metav1.Verbs{"get", "patch"}},
+			{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: metav1.Verbs{"get", "patch", "bind"}},
 		}},
 		{GroupVersion: "apps/v2", APIResources: []metav1.APIResource{
 			{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: metav1.Verbs{"list"}},
-			{Name: "deployments/scale", Group: "autoscaling", Kind: "Scale", Namespaced: true, Verbs: metav1.Verbs{"update"}},
+			{Name: "deployments/scale", Group: "autoscaling", Kind: "Scale", Namespaced: true, Verbs: metav1.Verbs{"update", "review-scale"}},
 		}},
 	}
 	role := &rbacv1.Role{
@@ -59,7 +60,7 @@ func TestRBACPermissionsPagesDiscoveredTargetsInRoleScope(t *testing.T) {
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"get", "bind"}},
 			{APIGroups: []string{""}, Resources: []string{"pods/exec"}, ResourceNames: []string{"blue"}, Verbs: []string{"create"}},
-			{APIGroups: []string{"virtual.example"}, Resources: []string{"permissions"}, Verbs: []string{"patch"}},
+			{APIGroups: []string{"virtual.example"}, Resources: []string{"permissions"}, Verbs: []string{"patch", "z-extra"}},
 		},
 	}
 	cluster := &rbacv1.ClusterRole{
@@ -77,11 +78,14 @@ func TestRBACPermissionsPagesDiscoveredTargetsInRoleScope(t *testing.T) {
 	require.Empty(t, declared.Rows[1].Operations)
 	require.Empty(t, declared.Rows[2].Operations)
 	require.Empty(t, declared.NextCursor)
+	require.NotContains(t, declared.Columns, "review-scale", "Declared mode does not add discovery-only columns")
 
 	first := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, request, 2, ""))
 	require.Equal(t, []string{"/pods", "/pods/exec"}, discoveryRowNames(first.Rows), "namespaced Roles exclude discovered cluster-scoped endpoints")
 	require.Equal(t, declared.CatalogRevision, first.CatalogRevision)
-	require.Equal(t, declared.Columns, first.Columns)
+	require.Equal(t, []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection", "bind", "review-scale", "z-extra"}, first.Columns,
+		"merge policy and advertised extras in order without duplicating shared verbs")
+	require.NotContains(t, first.Columns, "proxy", "Role axes exclude operations advertised only at cluster scope")
 	require.False(t, first.DiscoveryIncomplete)
 	require.NotEmpty(t, first.NextCursor)
 	require.Equal(t, rbacFullCells("get", "bind"), first.Rows[0].Cells)
@@ -100,6 +104,8 @@ func TestRBACPermissionsPagesDiscoveredTargetsInRoleScope(t *testing.T) {
 	require.Equal(t, "served", second.Rows[0].Operations["list"], "operations are the union of served versions")
 	require.Equal(t, "served", second.Rows[1].Operations["update"], "a nonpreferred version can be the only one serving a subresource")
 	require.NotContains(t, second.Rows[1].Cells, "update")
+	require.Equal(t, "served", second.Rows[1].Operations["review-scale"])
+	require.NotContains(t, second.Rows[1].Cells, "review-scale", "a discovered operation is not a declared grant")
 	require.NotEmpty(t, second.NextCursor)
 	last := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, request, 2, second.NextCursor))
 	require.Equal(t, []string{"rbac.authorization.k8s.io/rolebindings", "rbac.authorization.k8s.io/roles"}, discoveryRowNames(last.Rows))
@@ -113,11 +119,24 @@ func TestRBACPermissionsPagesDiscoveredTargetsInRoleScope(t *testing.T) {
 	require.Empty(t, consumer.kube.Actions())
 	clusterFirst := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, clusterRequest, 2, ""))
 	require.Equal(t, []string{"/nodes", "/pods"}, discoveryRowNames(clusterFirst.Rows))
+	require.Contains(t, clusterFirst.Columns, "proxy")
+	require.Contains(t, clusterFirst.Columns, "review-scale")
+	require.Equal(t, "served", clusterFirst.Rows[0].Operations["proxy"])
+	require.Contains(t, clusterFirst.Rows[0].Cells, "proxy")
+	require.Nil(t, clusterFirst.Rows[0].Cells["proxy"], "an unrestricted wildcard grants a discovered custom operation")
 	require.Equal(t, rbacFullCells(clusterFirst.Columns...), clusterFirst.Rows[0].Cells)
 	require.NotEmpty(t, clusterFirst.NextCursor)
 	clusterSecond := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, clusterRequest, 2, clusterFirst.NextCursor))
+	require.Equal(t, clusterFirst.Columns, clusterSecond.Columns)
 	require.Equal(t, clusterFirst.URLRows, clusterSecond.URLRows)
 	require.Equal(t, []rbacPermissionRowV1{{NonResourceURL: "/readyz", Cells: rbacFullCells("get")}}, clusterSecond.URLRows)
+	require.NotEmpty(t, clusterSecond.NextCursor)
+	clusterThird := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, clusterRequest, 2, clusterSecond.NextCursor))
+	require.Equal(t, clusterFirst.Columns, clusterThird.Columns)
+	require.Equal(t, "deployments/scale", clusterThird.Rows[0].Resource)
+	require.Equal(t, "served", clusterThird.Rows[0].Operations["review-scale"])
+	require.Contains(t, clusterThird.Rows[0].Cells, "review-scale")
+	require.Nil(t, clusterThird.Rows[0].Cells["review-scale"])
 
 	emptyMatrix := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, consumer.request(t, "roles", empty.Name, empty.Namespace), 1, ""))
 	require.Contains(t, emptyMatrix.Columns, "get")
@@ -132,7 +151,10 @@ func TestRBACPermissionsIncludesAggregatedSubresourceWithoutResponseKind(t *test
 			Resources: []apidiscoveryv2.APIResourceDiscovery{{
 				Resource: "pods", ResponseKind: &metav1.GroupVersionKind{Version: "v1", Kind: "Pod"},
 				Scope: apidiscoveryv2.ScopeNamespace, Verbs: []string{"get"},
-				Subresources: []apidiscoveryv2.APISubresourceDiscovery{{Subresource: "exec", Verbs: []string{"create"}}},
+				Subresources: []apidiscoveryv2.APISubresourceDiscovery{
+					{Subresource: "exec", Verbs: []string{"create"}},
+					{Subresource: "scale", Verbs: []string{"get"}},
+				},
 			}},
 		}},
 	}}}
@@ -143,11 +165,41 @@ func TestRBACPermissionsIncludesAggregatedSubresourceWithoutResponseKind(t *test
 		Rules:      []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods/exec"}, Verbs: []string{"create"}, ResourceNames: []string{"blue"}}},
 	}
 	consumer := newRBACConsumerWithDiscovery(t, metav1.Verbs{"get"}, []*metav1.APIResourceList{lists[schema.GroupVersion{Version: "v1"}]}, role)
-	request := rbacDiscoveredRequest(t, consumer.request(t, "roles", role.Name, role.Namespace), 2, "")
+	request := rbacDiscoveredRequest(t, consumer.request(t, "roles", role.Name, role.Namespace), 3, "")
 	matrix := readRBACMatrix(t, consumer, request)
-	require.Equal(t, []string{"/pods", "/pods/exec"}, discoveryRowNames(matrix.Rows))
+	require.Equal(t, []string{"/pods", "/pods/exec", "/pods/scale"}, discoveryRowNames(matrix.Rows))
 	require.Equal(t, "served", matrix.Rows[1].Operations["create"])
 	require.Equal(t, []string{"blue"}, matrix.Rows[1].Cells["create"])
+	require.Equal(t, "served", matrix.Rows[2].Operations["get"])
+	actions, err := consumer.provider.GetActions(consumer.ctx, consumer.route, "k8s:/pods")
+	require.NoError(t, err)
+	for _, action := range actions {
+		require.NotEqual(t, "kubernetes.scale.v1", action.ID, "the permission inventory must not enable native editors")
+	}
+}
+
+func TestRBACPermissionsRejectsOversizedDiscoveredAxisOnlyInItsScope(t *testing.T) {
+	verbs := make(metav1.Verbs, resourcev2.MaxValueNodes+1)
+	verbs[0] = "get"
+	for i := range verbs[1:] {
+		verbs[i+1] = "custom-" + strconv.FormatInt(int64(i), 36)
+	}
+	extra := []*metav1.APIResourceList{{GroupVersion: "v1", APIResources: []metav1.APIResource{
+		{Name: "nodes", Kind: "Node", Verbs: verbs},
+		{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get"}},
+	}}}
+	cluster := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "wide-view", UID: "cluster-wide-uid", ResourceVersion: "42"}}
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "narrow-view", Namespace: "shop", UID: "role-narrow-uid", ResourceVersion: "42"}}
+	consumer := newRBACConsumerWithDiscovery(t, metav1.Verbs{"get"}, extra, cluster, role)
+	wide := rbacDiscoveredRequest(t, consumer.request(t, "clusterroles", cluster.Name, ""), 1, "")
+	value, err := consumer.provider.Action(consumer.ctx, wide)
+	require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
+	require.Empty(t, value.Kind, "no partial or truncated axis")
+
+	narrow := rbacDiscoveredRequest(t, consumer.request(t, "roles", role.Name, role.Namespace), 1, "")
+	matrix := readRBACMatrix(t, consumer, narrow)
+	require.Equal(t, []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}, matrix.Columns)
+	require.Equal(t, []string{"/pods"}, discoveryRowNames(matrix.Rows))
 }
 
 func TestRBACPermissionsRefreshFencesPagesAndRetainsPartialUncertainty(t *testing.T) {

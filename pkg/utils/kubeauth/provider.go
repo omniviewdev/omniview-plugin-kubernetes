@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/flowcontrol"
 )
@@ -94,6 +95,8 @@ type KubeClientBundle struct {
 	// StreamingClientset shares this generation's authentication, without resource body budgets.
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
+	// Metadata shares the authenticated streaming transport in resource bundles.
+	Metadata metadata.Interface
 }
 
 // LoadKubeClients loads the various clients necessary to interact with the api, given a kubeconfig path and

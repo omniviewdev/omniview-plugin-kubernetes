@@ -295,6 +295,7 @@ func TestRBACPermissionsDoesNotApplyNamesToCollectionOnlyVerbs(t *testing.T) {
 	role := &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{Name: "named-verbs", Namespace: "shop", UID: "named-role", ResourceVersion: "42"},
 		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{""}, Resources: []string{"*"}, ResourceNames: []string{"wild"}, Verbs: []string{"create", "deletecollection"}},
 			{APIGroups: []string{""}, Resources: []string{"jobs"}, ResourceNames: []string{"one"}, Verbs: []string{"create", "deletecollection"}},
 			{APIGroups: []string{""}, Resources: []string{"pods", "pods/exec"}, ResourceNames: []string{"one"}, Verbs: []string{"*"}},
 			{APIGroups: []string{""}, Resources: []string{"pods/exec"}, ResourceNames: []string{"two"}, Verbs: []string{"create"}},
@@ -306,18 +307,20 @@ func TestRBACPermissionsDoesNotApplyNamesToCollectionOnlyVerbs(t *testing.T) {
 	result, err := consumer.provider.Action(consumer.ctx, request)
 	require.NoError(t, err)
 	rows := rbacConsumerResult(t, result).Rows
-	require.Len(t, rows, 4)
-	require.Equal(t, "configmaps", rows[0].Resource)
-	require.Equal(t, rbacFullCells("create", "deletecollection"), rows[0].Cells)
-	require.Equal(t, "jobs", rows[1].Resource)
-	require.Empty(t, rows[1].Cells)
-	require.Equal(t, "pods", rows[2].Resource)
-	require.NotContains(t, rows[2].Cells, "create")
-	require.NotContains(t, rows[2].Cells, "deletecollection")
-	require.Equal(t, []string{"one"}, rows[2].Cells["get"])
-	require.Equal(t, "pods/exec", rows[3].Resource)
-	require.Equal(t, []string{"one", "two"}, rows[3].Cells["create"])
+	require.Len(t, rows, 5)
+	require.Equal(t, "*", rows[0].Resource)
+	require.Equal(t, map[string][]string{"create": {"wild"}}, rows[0].Cells, "the wildcard retains named create for its subresources")
+	require.Equal(t, "configmaps", rows[1].Resource)
+	require.Equal(t, rbacFullCells("create", "deletecollection"), rows[1].Cells)
+	require.Equal(t, "jobs", rows[2].Resource)
+	require.Empty(t, rows[2].Cells)
+	require.Equal(t, "pods", rows[3].Resource)
+	require.NotContains(t, rows[3].Cells, "create")
 	require.NotContains(t, rows[3].Cells, "deletecollection")
+	require.Equal(t, []string{"one"}, rows[3].Cells["get"])
+	require.Equal(t, "pods/exec", rows[4].Resource)
+	require.Equal(t, []string{"one", "two", "wild"}, rows[4].Cells["create"])
+	require.NotContains(t, rows[4].Cells, "deletecollection")
 }
 
 func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {

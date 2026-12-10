@@ -167,7 +167,9 @@ func TestNativeCatalogWatchPublishesInventoryWithoutEnumerationAndStops(t *testi
 	defer stop()
 	fixture, client := newRefreshHTTPFixture(t)
 	client.RESTConfig = &rest.Config{Host: fixture.url}
-	client.StreamingHTTPClient = http.DefaultClient
+	registrations, err := metadata.NewForConfig(client.RESTConfig)
+	require.NoError(t, err)
+	client.MetadataClient = registrations
 	connection := sdktypes.Connection{ID: "watch", Data: map[string]any{"watchScopeMode": "auto"}}
 	provider := refreshTestProvider()
 	admit := make(chan struct{})
