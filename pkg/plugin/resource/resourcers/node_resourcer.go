@@ -353,7 +353,7 @@ func (n *NodeResourcer) executeDrain(
 		return ctx.Err()
 	}
 	stage, operation = "cordoning", "emit_progress"
-	emit := func(eventType, stage, message string) error {
+	emit := func(eventType resource.ActionEventType, stage, message string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

@@ -77,7 +77,7 @@ func (tc restartStreamCase) startRestart(t *testing.T, ctx context.Context, clie
 	return watcher, events, done
 }
 
-func expectEvent(t *testing.T, events <-chan resource.ActionEvent, eventType string) {
+func expectEvent(t *testing.T, events <-chan resource.ActionEvent, eventType resource.ActionEventType) {
 	t.Helper()
 	select {
 	case event := <-events:

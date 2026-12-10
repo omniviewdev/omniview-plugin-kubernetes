@@ -95,6 +95,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:      true,
+		DynamicApply:        true,
 		Catalog:             provider.catalog,
 		Registrations:       append(provider.helmAncillary.Registrations(), auditRegistration()),
 		ResolveRegistration: provider.registration,
@@ -315,6 +316,11 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 	if verbSliceContains(binding.API.Verbs, "create") || verbSliceContains(binding.API.Verbs, "update") || verbSliceContains(binding.API.Verbs, "delete") {
 		registration.Mutate = func(ctx context.Context, client *clients.ClientSet, request resourcev2.MutationRequest) (resourcev2.Record, error) {
 			return NativeMutate(ctx, binding.Facts, client.DynamicClient, binding.GVR, binding.API.Namespaced, binding.API.Verbs, request, representation)
+		}
+	}
+	if nativeBindingCanApply(binding) {
+		registration.Apply = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ApplyRequest) (resourcev2.ApplyResult, error) {
+			return p.applyNativeManifest(ctx, client, binding, request)
 		}
 	}
 	registration.Action = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {

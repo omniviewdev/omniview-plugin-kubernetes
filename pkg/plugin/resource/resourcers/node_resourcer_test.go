@@ -390,8 +390,8 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		// The real handler must establish readiness before it mutates Kubernetes.
 		require.Len(t, stream, 2)
 		events = append(events, <-stream, <-stream)
-		require.Equal(t, "ready", events[0].Type)
-		require.Equal(t, "progress", events[1].Type)
+		require.Equal(t, resource.ActionEventReady, events[0].Type)
+		require.Equal(t, resource.ActionEventProgress, events[1].Type)
 		require.Equal(t, "cordoning", events[1].Data.Map["stage"].String)
 		return false, nil, nil
 	})
@@ -401,7 +401,7 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		events = append(events, event)
 	}
 	require.NotEmpty(t, events)
-	require.Equal(t, "ready", events[0].Type)
+	require.Equal(t, resource.ActionEventReady, events[0].Type)
 	readyCount := 0
 	for i, event := range events {
 		switch event.Type {
@@ -417,7 +417,7 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, readyCount)
-	require.Equal(t, "complete", events[len(events)-1].Type)
+	require.Equal(t, resource.ActionEventComplete, events[len(events)-1].Type)
 }
 
 func TestNodeResourcer_Drain_CanceledBeforeReadyNeverMutates(t *testing.T) {
@@ -439,7 +439,7 @@ func TestNodeResourcer_Drain_CanceledAfterReadyNeverMutates(t *testing.T) {
 	}()
 	select {
 	case event := <-stream:
-		require.Equal(t, "ready", event.Type)
+		require.Equal(t, resource.ActionEventReady, event.Type)
 	case <-time.After(5 * time.Second):
 		t.Fatal("drain did not become ready")
 	}
@@ -539,7 +539,7 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 		if event.Type == "ready" {
 			continue
 		}
-		require.NotEqual(t, "complete", event.Type)
+		require.NotEqual(t, resource.ActionEventComplete, event.Type)
 		if event.Data.Map["stage"].String == "waiting" {
 			require.Equal(t, "0", event.Data.Map["drained"].Int)
 			require.Equal(t, "0", event.Activity.Progress.Current)
@@ -672,7 +672,7 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 			require.Error(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
 			close(stream)
 			for event := range stream {
-				require.NotEqual(t, "complete", event.Type)
+				require.NotEqual(t, resource.ActionEventComplete, event.Type)
 			}
 		})
 	}
