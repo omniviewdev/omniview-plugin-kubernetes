@@ -51,7 +51,7 @@ function publish(host: runtime.HostRecord, { live = true, readable = true, delet
 }
 
 function grid(resourceVersion: string, resource: string, names: readonly string[] | null = null) {
-  return runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory', discoveryIncomplete: false, nextCursor: '', columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names }, operations: { get: 'served' } }], urlColumns: [], urlRows: [] });
+  return runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory', discoveryIncomplete: false, nextCursor: '', groups: [''], urlCount: 0, columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names }, operations: { get: 'served' } }], urlColumns: [], urlRows: [] });
 }
 
 function Page({ route, selected }: { route: ContextV1['route']; selected?: string }) {
@@ -106,7 +106,7 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
   expect(runtime.useResolvedResourceTarget).toHaveBeenCalledWith(expect.objectContaining({ type: kind.type, scope, enabled: true }));
   expect(runtime.useResources).toHaveBeenCalledWith(expect.objectContaining({ live: kind.namespaced }));
   expect(call).toHaveBeenCalledWith(expect.objectContaining({ pluginID: plugin, request: {
-    route: host.route, reference: host.record.reference, action: 'kubernetes.rbac-permissions.v1', input: runtime.jsonToValue({ resourceVersion: '17' }),
+    route: host.route, reference: host.record.reference, action: 'kubernetes.rbac-permissions.v1', input: runtime.jsonToValue({ resourceVersion: '17', pageSize: 32 }),
   } }));
   const resource = kind.namespaced ? 'services' : 'nodes';
   call.mockResolvedValueOnce(grid('17', resource));
@@ -135,7 +135,7 @@ it('drops grants on a retained watch image and reads the replacement, even if it
   call.mockResolvedValueOnce(grid('21', 'pods'));
   view.rerender(<Page route={roleRoute} />);
   await screen.findByRole('rowheader', { name: 'pods' });
-  expect(call.mock.lastCall?.[0].request).toMatchObject({ reference: { incarnation: 'replacement' }, input: runtime.jsonToValue({ resourceVersion: '21' }) });
+  expect(call.mock.lastCall?.[0].request).toMatchObject({ reference: { incarnation: 'replacement' }, input: runtime.jsonToValue({ resourceVersion: '21', pageSize: 32 }) });
 
   publish(replacement, { epoch: 'two' });
   call.mockResolvedValueOnce(grid('21', 'configmaps'));

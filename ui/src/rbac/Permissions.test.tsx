@@ -1,4 +1,4 @@
-import { Matrix, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
+import { Matrix, PENDING_DELAY_MS, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -18,8 +18,8 @@ function subject(version: string) {
   return <Permissions pluginID="kubernetes" target={target} record={record} />;
 }
 const rule: PermissionRow = { id: 'pods-log', group: '', resource: 'pods/log', nonResourceURL: '', cells: { get: ['example'], watch: null }, operations: { get: 'served', watch: 'served', delete: 'served' } };
-const data = (resourceVersion: string, rows: readonly PermissionRow[] = [rule], columns = ['get', 'watch', 'delete'], urlRows: readonly PermissionRow[] = [], urlColumns: string[] = [], discovery: Partial<Pick<PermissionGrid, 'catalogRevision' | 'discoveryIncomplete' | 'nextCursor'>> = {}) =>
-  runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory-a', discoveryIncomplete: false, nextCursor: '', rows, columns, urlRows, urlColumns, ...discovery });
+const data = (resourceVersion: string, rows: readonly PermissionRow[] = [rule], columns = ['get', 'watch', 'delete'], urlRows: readonly PermissionRow[] = [], urlColumns: string[] = [], discovery: Partial<Pick<PermissionGrid, 'catalogRevision' | 'discoveryIncomplete' | 'nextCursor' | 'urlCount' | 'groups'>> = {}) =>
+  runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory-a', discoveryIncomplete: false, nextCursor: '', groups: [...new Set(rows.map(row => row.group))], urlCount: urlRows.length, rows, columns, urlRows, urlColumns, ...discovery });
 const metadata = vi.mocked(runtime.useConnectionMetadata);
 const refresh = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
 function observation(value: string, overrides: { revision?: string; active?: boolean; connectionID?: string; transportAvailable?: boolean; stale?: boolean } = {}) {
@@ -48,7 +48,7 @@ it('groups resources once by API group, keeps their catalog glyphs and separates
   const source: VisualSource = { get: key => key === runtime.typeVisualKey('kubernetes', 'k8s:/pods') ? override : undefined, subscribe: () => () => undefined };
   render(<VisualSourceProvider source={source}>{subject('1')}</VisualSourceProvider>);
   await screen.findByRole('rowheader', { name: 'pods/log' });
-  const table = screen.getByRole('table', { name: 'Declared permissions by rule target' });
+  const table = screen.getByRole('table', { name: /^Declared permissions by rule target/u });
   expect(within(table).getAllByRole('rowheader', { name: '(core)' })).toHaveLength(1);
   expect(within(table).getAllByRole('rowheader', { name: 'core' })).toHaveLength(1);
   expect(within(table).getAllByRole('rowheader', { name: 'apps' })).toHaveLength(1);
@@ -56,7 +56,7 @@ it('groups resources once by API group, keeps their catalog glyphs and separates
   expect(screen.queryByText('Resource permissions')).toBeNull();
   const subresource = within(table).getByRole('rowheader', { name: 'pods/log' });
   expect(subresource.querySelector('svg')?.getAttribute('data-ov-glyph')).toBe('rocket');
-  const urls = screen.getByRole('table', { name: 'Declared permissions by URL' });
+  const urls = await screen.findByRole('table', { name: /^Declared permissions by URL/u });
   expect(within(table).queryByRole('columnheader', { name: 'post' })).toBeNull();
   expect(within(urls).getByRole('columnheader', { name: '*' })).toBeTruthy();
   expect(within(urls).getByRole('rowheader', { name: '/healthz/*' })).toBeTruthy();
@@ -112,7 +112,7 @@ it('renders own verb keys only, including a grant whose name is a JavaScript pro
   expect(within(row).getAllByRole('img', { name: 'Granted by these rules' })).toHaveLength(1);
   expect(within(row).getByLabelText(/constructor: none$/u)).toBeTruthy();
   expect(within(row).getByRole('cell', { name: 'pods/log, toString: not applicable' })).toBeInTheDocument();
-  expect(within(row).queryByRole('button')).toBeNull();
+  expect(within(row).queryByRole('button', { name: /constructor|toString|__proto__/u })).toBeNull();
 });
 
 it('rejects an empty name limit rather than presenting it as unrestricted access', async () => {
@@ -133,18 +133,19 @@ it.each([
   render(subject('1'));
   await screen.findByText(title);
   expect(screen.queryByRole('button', {name: 'Retry'})).toBeNull();
+  expect(call).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('No rules')).toBeNull();
 });
 
-it('does not imply that unsupported API operations are grantable in an older host', () => {
-  const saved = Object.getOwnPropertyDescriptor(Matrix, 'notApplicable')!;
-  Reflect.deleteProperty(Matrix, 'notApplicable');
+it.each(['notApplicable', 'supportsViewport'] as const)('requires an older host to update rather than misrepresent grants or hide targets without %s', flag => {
+  const saved = Object.getOwnPropertyDescriptor(Matrix, flag)!;
+  Reflect.deleteProperty(Matrix, flag);
   try {
     render(subject('1'));
     expect(screen.getByText('Update Omniview to view permissions')).toBeTruthy();
     expect(call).not.toHaveBeenCalled();
   } finally {
-    Object.defineProperty(Matrix, 'notApplicable', saved);
+    Object.defineProperty(Matrix, flag, saved);
   }
 });
 
@@ -169,29 +170,41 @@ it('rejects stale data and retries without reporting an empty role', async () =>
   await screen.findByRole('rowheader', { name: 'pods/log' });
 });
 
-it('keeps the last row and verb reachable without mounting the full matrix', async () => {
-  const columns = Array.from({ length: 17 }, (_, i) => `v${i}`);
-  const rows = Array.from({ length: 33 }, (_, i) => ({ ...rule, id: String(i), resource: `resource-${i}`, cells: { v16: null } }));
-  call.mockResolvedValue(data('1', rows, columns));
-  render(subject('1'));
-  await screen.findByRole('rowheader', { name: 'resource-0' });
-  const table = screen.getByRole('table');
-  expect(within(table).getAllByRole('cell')).toHaveLength(512);
-  fireEvent.click(screen.getByRole('button', { name: 'Next targets' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Next verbs' }));
-  expect(within(table).getAllByRole('cell')).toHaveLength(1);
-  expect(within(table).getByRole('row', { name: /resource-32/u })).toBeTruthy();
-  expect(within(table).getByRole('img', { name: 'Granted by these rules' })).toBeTruthy();
+function sizedViewport() {
+  // A browser measures the viewport; jsdom gives the scroll region zero layout height.
+  return vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return this.getAttribute('role') === 'region' ? 144 : 0; });
+}
+it('reaches the last resource and verb by scrolling a bounded window, without replacing the table or requiring a paging command', async () => {
+  const size = sizedViewport();
+  try {
+    const columns = Array.from({ length: 17 }, (_, i) => `v${i}`);
+    const rows = Array.from({ length: 33 }, (_, i) => ({ ...rule, id: String(i), resource: `resource-${i}`, cells: { v16: null } }));
+    call.mockResolvedValueOnce(data('1', rows.slice(0, 32), columns, [], [], { nextCursor: 'remaining' })).mockResolvedValueOnce(data('1', rows.slice(32), columns));
+    render(subject('1'));
+    await screen.findByRole('rowheader', { name: 'resource-0' });
+    const table = screen.getByRole('table');
+    const viewport = screen.getByRole('region', { name: /^Declared permissions by rule target/u });
+    expect(within(table).getByRole('columnheader', { name: 'v16' })).toBeInTheDocument();
+    expect(call).toHaveBeenCalledTimes(1);
+    viewport.focus();
+    fireEvent.scroll(viewport, { target: { scrollTop: 26 * 24 } });
+    const row = await within(table).findByRole('row', { name: /resource-32/u });
+    expect(within(row).getByRole('img', { name: 'Granted by these rules' })).toBeInTheDocument();
+    expect(within(table).queryByRole('rowheader', { name: 'resource-0' })).toBeNull();
+    expect(viewport).toHaveFocus();
+    expect(call.mock.lastCall?.[0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, cursor: 'remaining' }));
+    expect(screen.queryByRole('button', { name: /next|previous/iu })).toBeNull();
+  } finally { size.mockRestore(); }
 });
 
-it('switches an empty Role to discovered targets in the corner using the keyboard, with separate evidence for grants and operations', async () => {
+it('switches an empty Role to discovered targets from the shared toolbar using the keyboard, with separate evidence for grants and operations', async () => {
   const target = { ...rule, cells: { get: ['named'], watch: null }, operations: { get: 'served', watch: 'not-served', update: 'served', delete: 'not-served' } } satisfies PermissionRow;
   call.mockResolvedValueOnce(data('1', [], [])).mockResolvedValueOnce(data('1', [target], ['get', 'watch', 'update', 'delete', 'bind'], [], [], { discoveryIncomplete: true }));
   render(subject('1'));
   await screen.findByText('No rules');
-  const corner = screen.getByRole('radiogroup', { name: 'Permission targets' });
-  expect(corner.closest('th')).not.toBeNull();
-  const declared = within(corner).getByRole('radio', { name: 'Declared', checked: true });
+  const toolbar = screen.getByRole('group', { name: 'Search and filter permissions' });
+  expect(within(toolbar).getByRole('searchbox')).toBeInTheDocument();
+  const declared = within(toolbar).getByRole('radio', { name: 'Declared', checked: true });
   declared.focus();
   fireEvent.keyDown(declared, { key: 'ArrowRight' });
   const row = await screen.findByRole('row', { name: /pods\/log/u });
@@ -215,7 +228,6 @@ it('does not refetch for metadata traffic, but cancels a stale cursor and refres
   await screen.findByRole('rowheader', { name: 'before' });
   observation('inventory-a');
   view.rerender(subject('1'));
-  fireEvent.click(screen.getByRole('button', { name: 'Next targets' }));
   const inFlight = call.mock.lastCall![0];
   expect(inFlight.request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', mode: 'all', pageSize: 32, cursor: 'next-a' }));
   for (const overrides of [{ revision: '2' }, { active: false }, { transportAvailable: false }, { stale: true }, { connectionID: 'other' }]) {
@@ -248,10 +260,9 @@ it.each(['revision mismatch', 'RESET_REQUIRED'])('restarts discovery without reu
   render(subject('1'));
   await screen.findByText('No rules');
   fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Next targets' }));
   await screen.findByText('API discovery changed');
   expect(screen.queryByRole('rowheader', { name: 'mismatched' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Start at first page' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh results' }));
   await screen.findByRole('rowheader', { name: 'first' });
   expect(call.mock.lastCall?.[0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', mode: 'all', pageSize: 32 }));
 });
@@ -290,4 +301,222 @@ it('never paints wildcard grants as usable operations on a get-only discovered s
     expect(mark).toHaveAttribute('data-ov-tone', 'muted');
     expect(mark.querySelector('svg')).toHaveAttribute('data-ov-glyph', 'circle-minus');
   }
+});
+
+it.each([false, true])('only paints a quiet table skeleton after the IDE delay (slow: %s) and retains search focus', async slow => {
+  vi.useFakeTimers();
+  try {
+    const first = Promise.withResolvers<runtime.Value>();
+    call.mockReturnValueOnce(first.promise);
+    render(subject('1'));
+    const search = screen.getByRole('searchbox');
+    search.focus();
+    act(() => vi.advanceTimersByTime(PENDING_DELAY_MS - 1));
+    expect(screen.queryByRole('status', { name: /loading/iu })).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+    if (slow) {
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.getByRole('status', { name: /^Loading Declared permissions by rule target/u })).toBeInTheDocument();
+      expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByRole('img', { name: /granted/iu })).toBeNull();
+    }
+    await act(async () => first.resolve(data('1')));
+    act(() => vi.advanceTimersByTime(PENDING_DELAY_MS));
+    expect(screen.getByRole('rowheader', { name: 'pods/log' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: /loading/iu })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(search).toHaveFocus();
+    expect(call).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it('queries every target, not just loaded rows; a superseded search cannot replace URL matches or move search focus', async () => {
+  const first = Promise.withResolvers<runtime.Value>();
+  const second = Promise.withResolvers<runtime.Value>();
+  const url = { id: 'metrics', group: '', resource: '', nonResourceURL: '/metrics', cells: { get: null }, operations: {} };
+  call.mockResolvedValueOnce(data('1')).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce(data('1', [], [], [url], ['get'], { urlCount: 2, nextCursor: 'url-tail' }))
+    .mockResolvedValueOnce(data('1', [], [], [{ ...url, id: 'metrics-extra', nonResourceURL: '/metrics/*' }], ['get'], { urlCount: 2 }));
+  render(subject('1'));
+  await screen.findByRole('rowheader', { name: 'pods/log' });
+  const search = screen.getByRole('searchbox');
+  search.focus();
+  fireEvent.change(search, { target: { value: 'met' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  const superseded = call.mock.lastCall![0].signal;
+  fireEvent.change(search, { target: { value: 'metrics' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(superseded?.aborted).toBe(true);
+  expect(screen.getByRole('table', { name: 'Previous results: Declared permissions by rule target · all API groups · all permission states' })).toBeInTheDocument();
+  expect(screen.getByRole('rowheader', { name: 'pods/log' })).toBeInTheDocument();
+  await act(async () => second.resolve(data('1', [], [], [], [], { urlCount: 2 })));
+  const urls = await screen.findByRole('table', { name: /^Declared permissions by URL/u });
+  await within(urls).findByRole('rowheader', { name: '/metrics/*' });
+  expect(within(urls).getByRole('rowheader', { name: '/metrics' })).toBeInTheDocument();
+  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, domain: 'urls', search: 'metrics', cursor: 'url-tail' }));
+  await act(async () => first.resolve(data('1', [{ ...rule, resource: 'obsolete' }])));
+  expect(screen.queryByRole('rowheader', { name: /obsolete|pods\/log/u })).toBeNull();
+  expect(screen.getByText('No matching resource targets')).toBeInTheDocument();
+  expect(search).toHaveFocus();
+});
+
+it('distinguishes the exact core group and grant-state filters from an empty role, with keyboard-accessible clearing', async () => {
+  call.mockResolvedValueOnce(data('1', [rule], ['get'], [], [], { groups: ['', 'core'] })).mockResolvedValueOnce(data('1'))
+    .mockResolvedValueOnce(data('1', [], [], [], [], { groups: ['', 'core'] })).mockResolvedValueOnce(data('1'));
+  render(subject('1'));
+  await screen.findByRole('rowheader', { name: 'pods/log' });
+  fireEvent.click(screen.getByRole('combobox', { name: 'API group' }));
+  fireEvent.click(await screen.findByRole('option', { name: '(core)' }));
+  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, group: '' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Permission state' }), { target: { value: 'ungranted' } });
+  await screen.findByText('No matching resource targets');
+  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, group: '', filter: 'ungranted' }));
+  expect(screen.queryByText('No rules')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  await screen.findByRole('rowheader', { name: 'pods/log' });
+  expect(screen.getByRole('combobox', { name: 'API group' })).toHaveTextContent('All API groups');
+});
+
+it('retains the folded outline and fetches a skipped group tail only when reopened and reached, without losing later groups', async () => {
+  const size = sizedViewport();
+  try {
+    const core = Array.from({ length: 32 }, (_, i) => ({ ...rule, id: String(i), resource: `core-${i}` }));
+    const app = { ...rule, id: 'deploy', group: 'apps', resource: 'deployments' };
+    const pending = Promise.withResolvers<runtime.Value>();
+    call.mockResolvedValueOnce(data('1', core, ['get'], [], [], { nextCursor: 'raw-tail' })).mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(data('1', [{ ...rule, id: 'last', resource: 'core-final' }, app], ['get']));
+    render(subject('1'));
+    const toggle = await screen.findByRole('button', { name: '(core)', expanded: true });
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('rowheader', { name: 'core-0' })).toBeNull();
+    expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, collapsedGroups: [''], cursor: 'raw-tail' }));
+    await act(async () => pending.resolve(data('1', [app], ['get'])));
+    await screen.findByRole('rowheader', { name: 'deployments' });
+    expect(toggle).toHaveFocus();
+    fireEvent.click(toggle);
+    expect(call).toHaveBeenCalledTimes(2);
+    const viewport = screen.getByRole('region', { name: /^Declared permissions by rule target/u });
+    fireEvent.scroll(viewport, { target: { scrollTop: 26 * 24 } });
+    await screen.findByRole('rowheader', { name: 'core-final' });
+    expect(screen.getByRole('rowheader', { name: 'deployments' })).toBeInTheDocument();
+    expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, cursor: 'raw-tail' }));
+  } finally { size.mockRestore(); }
+});
+
+it('cancels superseded scopes and reads a previously reached cursor again when the user returns before the intervening scope resolves', async () => {
+  const more = Promise.withResolvers<runtime.Value>();
+  const other = Promise.withResolvers<runtime.Value>();
+  const first = data('1', [rule], ['get'], [], [], { nextCursor: 'same-opaque-token' });
+  call.mockResolvedValueOnce(first).mockReturnValueOnce(more.promise).mockReturnValueOnce(other.promise).mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(data('1', [{ ...rule, id: 'new', resource: 'services' }], ['get']));
+  render(subject('1'));
+  await screen.findByRole('rowheader', { name: 'pods/log' });
+  const oldCursor = call.mock.lastCall![0];
+  expect(oldCursor.request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, cursor: 'same-opaque-token' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
+  const staleScope = call.mock.lastCall![0];
+  fireEvent.click(screen.getByRole('radio', { name: 'Declared' }));
+  await screen.findByRole('rowheader', { name: 'services' });
+  expect(staleScope.signal?.aborted).toBe(true);
+  expect(oldCursor.signal?.aborted).toBe(true);
+  await act(async () => { more.resolve(data('1', [{ ...rule, resource: 'obsolete' }])); other.resolve(data('1', [{ ...rule, resource: 'obsolete' }])); });
+  expect(screen.queryByRole('rowheader', { name: 'obsolete' })).toBeNull();
+});
+
+it('retains the search control and drops all grants synchronously when the watched rules are replaced', async () => {
+  const refreshed = Promise.withResolvers<runtime.Value>();
+  call.mockResolvedValueOnce(data('1')).mockReturnValueOnce(refreshed.promise);
+  const view = render(subject('1'));
+  await screen.findByRole('rowheader', { name: 'pods/log' });
+  const search = screen.getByRole('searchbox');
+  search.focus();
+  view.rerender(subject('2'));
+  expect(search).toHaveFocus();
+  expect(screen.queryByRole('rowheader', { name: 'pods/log' })).toBeNull();
+  expect(screen.queryByRole('status', { name: /loading/iu })).toBeNull();
+  await act(async () => refreshed.resolve(data('2', [{ ...rule, resource: 'services' }])));
+  expect(screen.getByRole('rowheader', { name: 'services' })).toBeInTheDocument();
+});
+
+it('debounces ordinary typing and clears immediately on Escape, without changing the selected scope', async () => {
+  vi.useFakeTimers();
+  try {
+    call.mockResolvedValue(data('1'));
+    render(subject('1'));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
+    await act(async () => {});
+    const search = screen.getByRole('searchbox');
+    for (const value of ['p', 'pod', 'pods/status']) {
+      fireEvent.change(search, { target: { value } });
+      act(() => vi.advanceTimersByTime(75));
+    }
+    expect(call).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTime(250));
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', mode: 'all', pageSize: 32, search: 'pods/status' }));
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', mode: 'all', pageSize: 32 }));
+    await act(async () => {});
+  } finally { vi.useRealTimers(); }
+});
+
+it('invalidates both domains after a URL denial: a changed search cannot republish the old resource grant or its racing cursor', async () => {
+  const more = Promise.withResolvers<runtime.Value>();
+  const url = Promise.withResolvers<runtime.Value>();
+  const fresh = Promise.withResolvers<runtime.Value>();
+  let cursor: AbortSignal | undefined;
+  call.mockImplementation(({ request, signal }) => {
+    const input = runtime.valueToJSON(request.input!) as { domain?: string; search?: string; cursor?: string };
+    if (input.search) return fresh.promise;
+    if (input.domain === 'urls') return url.promise;
+    if (input.cursor) { cursor = signal; return more.promise; }
+    return Promise.resolve(data('1', [rule], ['get'], [], [], { nextCursor: 'before-denial', urlCount: 1 }));
+  });
+  render(subject('1'));
+  await screen.findByRole('rowheader', { name: 'pods/log' });
+  await act(async () => url.reject(Object.assign(new Error('Forbidden'), { type: 'omniview:resource/error', status: 403, code: 'FORBIDDEN', title: 'Forbidden', detail: 'Access denied.' })));
+  expect(screen.getByText('Permission to read rules denied')).toBeInTheDocument();
+  expect(cursor?.aborted).toBe(true);
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'services' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(screen.queryByRole('rowheader', { name: 'pods/log' })).toBeNull();
+  await act(async () => more.resolve(data('1', [{ ...rule, resource: 'secrets' }])));
+  expect(screen.queryByRole('rowheader', { name: /pods\/log|secrets/u })).toBeNull();
+  await act(async () => fresh.resolve(data('1', [{ ...rule, resource: 'services' }])));
+  expect(screen.getByRole('rowheader', { name: 'services' })).toBeInTheDocument();
+});
+
+it('rehydrates a folded group on the original query axis, preserving operation evidence from another group’s verb', async () => {
+  const pod = { ...rule, id: 'pod', resource: 'pods', cells: { get: null }, operations: { get: 'served', bind: 'served' } } satisfies PermissionRow;
+  const deploy = { ...rule, id: 'deploy', group: 'apps', resource: 'deployments', cells: { get: null }, operations: { get: 'served', bind: 'not-served' } } satisfies PermissionRow;
+  const status = { ...deploy, id: 'status', resource: 'deployments/status' };
+  const policy = { ...rule, id: 'policy', group: 'policy', resource: 'poddisruptionbudgets' };
+  const axis = ['get', 'bind'];
+  call.mockResolvedValueOnce(data('1', [deploy], ['get'])).mockResolvedValueOnce(data('1', [pod, deploy, policy], axis))
+    .mockResolvedValueOnce(data('1', [pod, deploy, status, policy], axis));
+  render(subject('1'));
+  fireEvent.click(await screen.findByRole('button', { name: 'apps', expanded: true }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
+  await screen.findByRole('rowheader', { name: 'poddisruptionbudgets' });
+  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, mode: 'all', collapsedGroups: ['apps'] }));
+  fireEvent.click(screen.getByRole('button', { name: 'apps', expanded: false }));
+  await screen.findByRole('cell', { name: 'deployments/status, bind: not applicable' });
+  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, mode: 'all' }));
+  expect(screen.getAllByRole('rowheader', { name: 'pods' })).toHaveLength(1);
+  expect(screen.getAllByRole('rowheader', { name: 'poddisruptionbudgets' })).toHaveLength(1);
+});
+
+it('continues an empty nonterminal window and still shows a real discovered target when no verbs are advertised', async () => {
+  call.mockResolvedValueOnce(data('1', [], [])).mockResolvedValueOnce(data('1', [], [], [], [], { nextCursor: 'scan' }))
+    .mockResolvedValueOnce(data('1', [{ ...rule, cells: {}, operations: {}, resource: 'widgets' }], []));
+  render(subject('1'));
+  await screen.findByText('No rules');
+  fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
+  await screen.findByRole('rowheader', { name: 'widgets' });
+  expect(screen.queryByText('No resources discovered')).toBeNull();
+  expect(screen.queryByRole('img', { name: /grant/iu })).toBeNull();
 });

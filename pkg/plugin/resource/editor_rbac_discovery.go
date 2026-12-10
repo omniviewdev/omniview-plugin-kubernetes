@@ -20,6 +20,10 @@ import (
 const (
 	rbacPermissionsDefaultPage = 64
 	rbacPermissionsMaxPage     = 128
+	rbacPermissionsMaxVerbs    = 128
+	rbacMaxSearchBytes         = 512
+	rbacMaxCollapsedGroups     = 1024
+	rbacMaxCollapsedGroupBytes = 64 << 10
 )
 
 var rbacResourceVerbs = [...]string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}
@@ -42,13 +46,17 @@ type rbacTargetCatalog struct {
 	incomplete                       bool
 	targets                          []rbacDiscoveredTarget
 	namespaced                       []int
+	groups, namespacedGroups         []string
 	extraVerbs, namespacedExtraVerbs rbacAdvertisedAxis
+	groupExtras                      map[string]rbacScopedAxes
 }
 
 type rbacAdvertisedAxis struct {
 	verbs []string // Sorted, distinct, and excludes standard verbs.
 	size  rbacSize
 }
+
+type rbacScopedAxes struct{ all, namespaced rbacAdvertisedAxis }
 
 func newRBACAdvertisedAxis(extras map[string]struct{}) rbacAdvertisedAxis {
 	verbs := slices.Sorted(maps.Keys(extras))
@@ -191,15 +199,33 @@ func buildRBACTargetCatalog(ctx context.Context, discovery nativeDiscovery, answ
 		return rbacTargetCatalog{}, err
 	}
 	extra, namespacedExtra := make(map[string]struct{}), make(map[string]struct{})
+	groupExtra, groupNSExtra := make(map[string]struct{}), make(map[string]struct{})
+	var group string
+	storeGroup := func() {
+		if len(groupExtra) != 0 || len(groupNSExtra) != 0 {
+			if index.groupExtras == nil {
+				index.groupExtras = make(map[string]rbacScopedAxes)
+			}
+			index.groupExtras[group] = rbacScopedAxes{newRBACAdvertisedAxis(groupExtra), newRBACAdvertisedAxis(groupNSExtra)}
+			clear(groupExtra)
+			clear(groupNSExtra)
+		}
+	}
 	for i := range index.targets {
 		if err := ctx.Err(); err != nil {
 			return rbacTargetCatalog{}, err
 		}
 		entry := &index.targets[i]
-		addRBACDiscoveredExtras(extra, entry.all.Advertised)
+		if group != entry.key.group {
+			storeGroup()
+			group = entry.key.group
+		}
+		index.groups = appendRBACGroup(index.groups, entry.key.group)
+		addRBACDiscoveredExtras(entry.all.Advertised, extra, groupExtra)
 		if entry.namespaced {
 			index.namespaced = append(index.namespaced, i)
-			addRBACDiscoveredExtras(namespacedExtra, entry.ns.Advertised)
+			index.namespacedGroups = appendRBACGroup(index.namespacedGroups, entry.key.group)
+			addRBACDiscoveredExtras(entry.ns.Advertised, namespacedExtra, groupNSExtra)
 		}
 		if err := encode.Encode(struct {
 			Group, Resource string
@@ -209,23 +235,32 @@ func buildRBACTargetCatalog(ctx context.Context, discovery nativeDiscovery, answ
 			return rbacTargetCatalog{}, err
 		}
 	}
+	storeGroup()
 	index.extraVerbs = newRBACAdvertisedAxis(extra)
 	index.namespacedExtraVerbs = newRBACAdvertisedAxis(namespacedExtra)
 	index.revision = hex.EncodeToString(hash.Sum(nil))
 	return index, nil
 }
 
-func addRBACDiscoveredExtras(dst map[string]struct{}, advertised []string) {
+func addRBACDiscoveredExtras(advertised []string, dst, group map[string]struct{}) {
 	for _, verb := range advertised {
 		// A wildcard column represents an explicit RBAC wildcard rule, not
 		// an instruction to interpret discovery as an authorization grant.
 		if verb != "*" && !slices.Contains(rbacResourceVerbs[:], verb) {
 			dst[verb] = struct{}{}
+			group[verb] = struct{}{}
 		}
 	}
 }
 
-func (c *rbacTargetCatalog) advertisedExtras(namespaced bool) rbacAdvertisedAxis {
+func (c *rbacTargetCatalog) advertisedExtras(namespaced bool, group *string) rbacAdvertisedAxis {
+	if group != nil {
+		axes := c.groupExtras[*group]
+		if namespaced {
+			return axes.namespaced
+		}
+		return axes.all
+	}
 	if namespaced {
 		return c.namespacedExtraVerbs
 	}
@@ -253,22 +288,30 @@ func (c *rbacTargetCatalog) count(namespaced bool) int {
 	return len(c.targets)
 }
 
-func (c *rbacTargetCatalog) page(start, end int, namespaced bool) []rbacPermissionTarget {
-	keys := make([]rbacPermissionTarget, end-start)
-	for i := range keys {
-		index := start + i
-		if namespaced {
-			index = c.namespaced[index]
-		}
-		keys[i] = c.targets[index].key
+func (c *rbacTargetCatalog) at(index int, namespaced bool) *rbacDiscoveredTarget {
+	if namespaced {
+		index = c.namespaced[index]
 	}
-	return keys
+	return &c.targets[index]
 }
 
+type rbacRowFilter string
+
+const (
+	rbacFilterAll       rbacRowFilter = "all"
+	rbacFilterGranted   rbacRowFilter = "granted"
+	rbacFilterLimited   rbacRowFilter = "limited"
+	rbacFilterUngranted rbacRowFilter = "ungranted"
+	rbacFilterAvailable rbacRowFilter = "available"
+)
+
 type rbacPermissionsParams struct {
-	version, cursor string
-	all             bool
-	pageSize        int
+	version, cursor, search string
+	all, urls, summary      bool
+	group                   *string
+	filter                  rbacRowFilter
+	collapsed               []string
+	pageSize                int
 }
 
 func parseRBACPermissionsParams(input resourcev2.Value) (rbacPermissionsParams, error) {
@@ -279,7 +322,7 @@ func parseRBACPermissionsParams(input resourcev2.Value) (rbacPermissionsParams, 
 	if version.Kind != "string" || version.String == "" {
 		return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Declared permissions require the resourceVersion of the Role or ClusterRole record")
 	}
-	params := rbacPermissionsParams{version: version.String, pageSize: rbacPermissionsDefaultPage}
+	params := rbacPermissionsParams{version: version.String, pageSize: rbacPermissionsDefaultPage, filter: rbacFilterAll}
 	if mode, ok := input.Map["mode"]; ok {
 		if mode.Kind != "string" || mode.String != "declared" && mode.String != "all" {
 			return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Permissions mode must be declared or all")
@@ -303,32 +346,88 @@ func parseRBACPermissionsParams(input resourcev2.Value) (rbacPermissionsParams, 
 					size = uint64(n)
 				}
 			}
-			if !params.all || err != nil || size == 0 || size > rbacPermissionsMaxPage {
-				return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Only discovered targets are paged; pageSize must be between 1 and 128")
+			if err != nil || size == 0 || size > rbacPermissionsMaxPage {
+				return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Permissions pageSize must be between 1 and 128")
 			}
 			params.pageSize = int(size)
 		case "cursor":
-			if !params.all || value.Kind != "string" {
-				return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "A permissions cursor is only valid for discovered targets")
+			if value.Kind != "string" {
+				return rbacPermissionsParams{}, invalidRBACWindow()
 			}
 			params.cursor = value.String
+		case "domain":
+			if value.Kind != "string" || value.String != "resources" && value.String != "urls" {
+				return rbacPermissionsParams{}, invalidRBACWindow()
+			}
+			params.urls = value.String == "urls"
+		case "search":
+			if value.Kind != "string" || len(value.String) > rbacMaxSearchBytes {
+				return rbacPermissionsParams{}, invalidRBACWindow()
+			}
+			params.search = strings.ToLower(strings.TrimSpace(value.String))
+		case "group":
+			if value.Kind != "string" || len(value.String) > rbacMaxSearchBytes {
+				return rbacPermissionsParams{}, invalidRBACWindow()
+			}
+			group := value.String
+			params.group = &group
+		case "filter":
+			switch rbacRowFilter(value.String) {
+			case rbacFilterAll, rbacFilterGranted, rbacFilterLimited, rbacFilterUngranted, rbacFilterAvailable:
+				if value.Kind == "string" {
+					params.filter = rbacRowFilter(value.String)
+					continue
+				}
+			}
+			return rbacPermissionsParams{}, invalidRBACWindow()
+		case "summary":
+			if value.Kind != "bool" {
+				return rbacPermissionsParams{}, invalidRBACWindow()
+			}
+			params.summary = value.Bool
+		case "collapsedGroups":
+			if value.Kind != "list" || len(value.List) > rbacMaxCollapsedGroups {
+				return rbacPermissionsParams{}, invalidRBACWindow()
+			}
+			names := make([]string, 0, len(value.List))
+			size := 0
+			for _, item := range value.List {
+				size += len(item.String)
+				if item.Kind != "string" || size > rbacMaxCollapsedGroupBytes {
+					return rbacPermissionsParams{}, invalidRBACWindow()
+				}
+				names = append(names, item.String)
+			}
+			params.collapsed = sortedRBACSet(names)
 		default:
 			return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Unknown permissions input property")
 		}
 	}
+	if params.summary && params.cursor != "" {
+		return rbacPermissionsParams{}, invalidRBACWindow()
+	}
 	return params, nil
 }
 
+func invalidRBACWindow() error {
+	return resourcev2.NewError("INVALID_REQUEST", "Invalid permissions window, domain, or filters")
+}
+
+func expiredRBACWindow() error {
+	return resourcev2.NewError("RESET_REQUIRED", "Permissions cursor no longer matches this record, window, or discovery snapshot")
+}
+
 type rbacProjectionView struct {
+	rbacPermissionsParams
 	catalog    *rbacTargetCatalog
 	namespaced bool
-	targets    []rbacPermissionTarget // nil selects the Declared projection.
-	nextCursor string
+	binding    [sha256.Size]byte
+	start      int
 }
 
 func rbacView(catalog *rbacTargetCatalog, request resourcev2.ActionRequest, params rbacPermissionsParams, namespace string) (rbacProjectionView, error) {
-	view := rbacProjectionView{catalog: catalog, namespaced: namespace != ""}
-	if !params.all {
+	view := rbacProjectionView{rbacPermissionsParams: params, catalog: catalog, namespaced: namespace != ""}
+	if params.summary {
 		return view, nil
 	}
 	ref := request.Reference
@@ -337,12 +436,18 @@ func rbacView(catalog *rbacTargetCatalog, request resourcev2.ActionRequest, para
 	for _, value := range [...]string{
 		request.Action, request.Route.Connection, ref.Address.Provider, ref.Address.Authority, ref.Address.Type,
 		namespace, ref.Address.ID, *ref.Incarnation, params.version, catalog.revision,
+		strconv.FormatBool(params.all), strconv.FormatBool(params.urls), params.search, string(params.filter),
 	} {
 		key = append(binary.AppendUvarint(key, uint64(len(value))), value...)
 	}
-	binding := sha256.Sum256(key)
-	count := catalog.count(view.namespaced)
-	start := 0
+	if params.group == nil {
+		key = append(key, 0)
+	} else {
+		key = append(key, 1)
+		key = append(binary.AppendUvarint(key, uint64(len(*params.group))), *params.group...)
+	}
+	// Collapse changes what the raw continuation skips, not what it identifies.
+	view.binding = sha256.Sum256(key)
 	var cursor [sha256.Size + 8]byte
 	if params.cursor != "" {
 		if len(params.cursor) != base64.RawURLEncoding.EncodedLen(len(cursor)) {
@@ -353,17 +458,20 @@ func rbacView(catalog *rbacTargetCatalog, request resourcev2.ActionRequest, para
 			return rbacProjectionView{}, resourcev2.NewError("INVALID_REQUEST", "Malformed permissions cursor")
 		}
 		offset := binary.BigEndian.Uint64(cursor[sha256.Size:])
-		if !slices.Equal(cursor[:sha256.Size], binding[:]) || offset == 0 || offset >= uint64(count) {
-			return rbacProjectionView{}, resourcev2.NewError("RESET_REQUIRED", "Permissions cursor no longer matches this record and discovery snapshot")
+		view.start = int(offset)
+		if !slices.Equal(cursor[:sha256.Size], view.binding[:]) || view.start <= 0 || uint64(view.start) != offset {
+			return rbacProjectionView{}, expiredRBACWindow()
 		}
-		start = int(offset)
-	}
-	end := min(start+params.pageSize, count)
-	view.targets = catalog.page(start, end, view.namespaced)
-	if end < count {
-		copy(cursor[:], binding[:])
-		binary.BigEndian.PutUint64(cursor[sha256.Size:], uint64(end))
-		view.nextCursor = base64.RawURLEncoding.EncodeToString(cursor[:])
 	}
 	return view, nil
+}
+
+func (v rbacProjectionView) cursorFor(offset int) string {
+	if offset == 0 {
+		return ""
+	}
+	var cursor [sha256.Size + 8]byte
+	copy(cursor[:], v.binding[:])
+	binary.BigEndian.PutUint64(cursor[sha256.Size:], uint64(offset))
+	return base64.RawURLEncoding.EncodeToString(cursor[:])
 }

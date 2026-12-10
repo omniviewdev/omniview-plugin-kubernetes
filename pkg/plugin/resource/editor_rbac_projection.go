@@ -66,11 +66,6 @@ func (s *rbacNameSet) sorted() []string {
 // unrestricted grant; a verb absent from the map has no explicit grant.
 type rbacVerbGrants map[string]*rbacNameSet
 
-type rbacPermissionAxis struct {
-	grants map[rbacPermissionTarget]rbacVerbGrants
-	verbs  map[string]struct{}
-}
-
 type rbacSize struct{ nodes, bytes int }
 
 func (s *rbacSize) charge(nodes, bytes int) error {
@@ -85,7 +80,7 @@ func (s *rbacSize) charge(nodes, bytes int) error {
 
 type rbacProjection struct {
 	stored, output, work rbacSize
-	selection            map[rbacPermissionTarget]struct{} // nil in Declared mode.
+	selection            map[rbacPermissionTarget]struct{} // Covering patterns for the current resource window.
 }
 
 // Deduplication and dominance can leave a small result despite many attempts.
@@ -100,57 +95,121 @@ func (p *rbacProjection) attempt(nodes, bytes int) error {
 }
 
 func projectRBACPermissionsV1(ctx context.Context, version string, rules []rbacv1.PolicyRule, view rbacProjectionView) (rbacPermissionsV1, error) {
-	projection := rbacProjection{
-		output: rbacSize{nodes: 9, bytes: len(version) + len(view.catalog.revision) + len(view.nextCursor)}, // Root map and its eight fields.
+	projection := rbacProjection{output: rbacSize{nodes: 11, bytes: len(version) + len(view.catalog.revision)}}
+	resources, urls, err := projection.partitionRules(ctx, rules)
+	if err != nil {
+		return rbacPermissionsV1{}, err
 	}
-	if view.targets != nil {
-		projection.selection = make(map[rbacPermissionTarget]struct{}, len(view.targets))
-		var candidates [6]rbacPermissionTarget
-		for _, target := range view.targets {
-			for _, candidate := range rbacResourceCandidates(candidates[:0], target) {
-				projection.selection[candidate] = struct{}{}
-			}
-		}
+	source := rbacResourceSource{namespaced: view.namespaced}
+	var groups []string
+	if view.all {
+		source.catalog = view.catalog
+		groups, err = projection.groupDirectory(ctx, view, source)
+	} else {
+		groups, err = projection.declaredGroupDirectory(ctx, resources, view.search)
 	}
-	resources := rbacPermissionAxis{make(map[rbacPermissionTarget]rbacVerbGrants), make(map[string]struct{})}
-	urls := rbacPermissionAxis{make(map[rbacPermissionTarget]rbacVerbGrants), make(map[string]struct{})}
-	// Unrestricted grants dominate restrictions independent of rule order;
-	// collecting them first avoids allocating sets they make redundant.
-	for _, restricted := range [...]bool{false, true} {
-		for i := range rules {
-			rule := &rules[i]
-			if (len(rule.ResourceNames) != 0) != restricted {
-				continue
-			}
-			if err := projection.addRule(ctx, &resources, &urls, rule); err != nil {
-				return rbacPermissionsV1{}, err
-			}
-		}
+	if err != nil {
+		return rbacPermissionsV1{}, err
+	}
+	if err := projection.output.charge(len(groups), rbacTextBytes(groups)); err != nil {
+		return rbacPermissionsV1{}, err
+	}
+	urlWindow, urlCount, next, err := projection.urlWindow(ctx, view, urls)
+	if err != nil {
+		return rbacPermissionsV1{}, err
+	}
+	result := rbacPermissionsV1{
+		ResourceVersion: version, CatalogRevision: view.catalog.revision, DiscoveryIncomplete: view.catalog.incomplete,
+		Groups: groups, URLCount: urlCount,
+	}
+	if view.urls {
+		result.NextCursor = view.cursorFor(next)
+		err = projection.projectURLs(ctx, urls, urlWindow, &result)
+	} else {
+		err = projection.projectResources(ctx, view, source, resources, &result)
+	}
+	if err != nil {
+		return rbacPermissionsV1{}, err
+	}
+	if err := projection.output.charge(0, len(result.NextCursor)); err != nil {
+		return rbacPermissionsV1{}, err
+	}
+	return result, ctx.Err()
+}
+
+func (p *rbacProjection) projectResources(ctx context.Context, view rbacProjectionView, source rbacResourceSource, rules []*rbacv1.PolicyRule, result *rbacPermissionsV1) error {
+	prepared, verbs, err := p.prepareRules(ctx, rules, view.group)
+	if err != nil {
+		return err
 	}
 	var advertised rbacAdvertisedAxis
-	if view.targets != nil {
-		advertised = view.catalog.advertisedExtras(view.namespaced)
+	visible := false
+	if view.all {
+		advertised = view.catalog.advertisedExtras(view.namespaced, view.group)
+		start, end := source.bounds(view.group)
+		visible = start != end
+	} else if view.summary {
+		visible = hasRBACDeclaredGroup(prepared, view.group)
+	} else {
+		source.declared, err = p.declaredTargets(ctx, prepared, view.group)
+		if err != nil {
+			return err
+		}
+		visible = len(source.declared) != 0
 	}
-	columns, err := projection.columns(resources.verbs, rbacResourceVerbs[:], advertised, len(resources.grants) != 0 || len(view.targets) != 0)
+	result.Columns, err = p.columns(verbs, rbacResourceVerbs[:], advertised, visible)
+	if err != nil || view.summary {
+		return err
+	}
+	keys, next, err := p.resourceWindow(ctx, view, source, prepared)
 	if err != nil {
-		return rbacPermissionsV1{}, err
+		return err
 	}
-	urlColumns, err := projection.columns(urls.verbs, []string{"get", "head", "post", "put", "patch", "delete", "options", "connect", "trace"}, rbacAdvertisedAxis{}, len(urls.grants) != 0)
+	result.NextCursor = view.cursorFor(next)
+	if len(keys) == 0 {
+		return nil
+	}
+	p.selection = make(map[rbacPermissionTarget]struct{}, len(keys))
+	var candidates [6]rbacPermissionTarget
+	for _, target := range keys {
+		for _, candidate := range rbacResourceCandidates(candidates[:0], target) {
+			p.selection[candidate] = struct{}{}
+		}
+	}
+	grants := make(map[rbacPermissionTarget]rbacVerbGrants)
+	// Unrestricted grants dominate restrictions independent of rule order.
+	// Collecting them first avoids allocating sets they make redundant.
+	for _, restricted := range [...]bool{false, true} {
+		for i := range prepared {
+			rule := &prepared[i]
+			if (len(rule.terms.names) != 0) == restricted {
+				if err := p.addResourceRule(ctx, grants, rule.groups, rule.resources, rule.terms); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	result.Rows, err = p.rows(ctx, grants, result.Columns, keys, view, rbacURLPrefixes{})
+	return err
+}
+
+func (p *rbacProjection) projectURLs(ctx context.Context, rules []*rbacv1.PolicyRule, keys []rbacPermissionTarget, result *rbacPermissionsV1) error {
+	prepared, verbs, err := p.prepareRules(ctx, rules, nil)
 	if err != nil {
-		return rbacPermissionsV1{}, err
+		return err
 	}
-	rows, err := projection.rows(ctx, resources.grants, columns, view)
+	result.URLColumns, err = p.columns(verbs, []string{"get", "head", "post", "put", "patch", "delete", "options", "connect", "trace"}, rbacAdvertisedAxis{}, len(prepared) != 0)
+	if err != nil || len(keys) == 0 {
+		return err
+	}
+	grants, err := p.windowURLGrants(ctx, prepared, keys)
 	if err != nil {
-		return rbacPermissionsV1{}, err
+		return err
 	}
-	urlRows, err := projection.rows(ctx, urls.grants, urlColumns, rbacProjectionView{})
-	if err != nil {
-		return rbacPermissionsV1{}, err
-	}
-	return rbacPermissionsV1{
-		ResourceVersion: version, Columns: columns, Rows: rows, URLColumns: urlColumns, URLRows: urlRows,
-		CatalogRevision: view.catalog.revision, DiscoveryIncomplete: view.catalog.incomplete, NextCursor: view.nextCursor,
-	}, nil
+	covering := slices.AppendSeq(make([]rbacPermissionTarget, 0, len(grants)), maps.Keys(grants))
+	slices.SortFunc(covering, compareRBACTargets)
+	result.URLRows, err = p.rows(ctx, grants, result.URLColumns, keys, rbacProjectionView{}, indexRBACURLPrefixes(covering, grants))
+	return err
 }
 
 type rbacRuleTerms struct {
@@ -158,51 +217,88 @@ type rbacRuleTerms struct {
 	verbBytes, nameBytes int
 }
 
-func (p *rbacProjection) addRule(ctx context.Context, resources, urls *rbacPermissionAxis, rule *rbacv1.PolicyRule) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	verbs := sortedRBACSet(rule.Verbs)
-	if len(verbs) == 0 || verbs[0] == "" {
-		return invalidRBACRoleRead()
-	}
-	terms := rbacRuleTerms{verbs: verbs, verbBytes: rbacTextBytes(verbs)}
-	axis := resources
-	if len(rule.NonResourceURLs) != 0 {
-		if len(rule.APIGroups) != 0 || len(rule.Resources) != 0 || len(rule.ResourceNames) != 0 {
-			return invalidRBACRoleRead()
+type rbacPreparedRule struct {
+	terms                   rbacRuleTerms
+	groups, resources, urls []string
+}
+
+func (p *rbacProjection) partitionRules(ctx context.Context, rules []rbacv1.PolicyRule) (resources, urls []*rbacv1.PolicyRule, err error) {
+	for i := range rules {
+		if err = ctx.Err(); err != nil {
+			return nil, nil, err
 		}
-		patterns := sortedRBACSet(rule.NonResourceURLs)
-		if patterns[0] == "" {
-			return invalidRBACRoleRead()
+		if err = p.attempt(1, 0); err != nil {
+			return nil, nil, err
 		}
-		axis = urls
-		for _, url := range patterns {
-			if err := p.addTarget(ctx, axis.grants, rbacPermissionTarget{url: url}, terms); err != nil {
-				return err
+		rule := &rules[i]
+		if len(rule.Verbs) == 0 {
+			return nil, nil, invalidRBACRoleRead()
+		}
+		if len(rule.NonResourceURLs) != 0 {
+			if len(rule.APIGroups) != 0 || len(rule.Resources) != 0 || len(rule.ResourceNames) != 0 {
+				return nil, nil, invalidRBACRoleRead()
+			}
+			urls = append(urls, rule)
+		} else {
+			if len(rule.APIGroups) == 0 || len(rule.Resources) == 0 {
+				return nil, nil, invalidRBACRoleRead()
+			}
+			resources = append(resources, rule)
+		}
+	}
+	return resources, urls, nil
+}
+
+func (p *rbacProjection) prepareRules(ctx context.Context, rules []*rbacv1.PolicyRule, group *string) ([]rbacPreparedRule, map[string]struct{}, error) {
+	var prepared []rbacPreparedRule
+	declaredVerbs := make(map[string]struct{})
+	for _, rule := range rules {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		if group != nil {
+			if err := p.attempt(len(rule.APIGroups), rbacTextBytes(rule.APIGroups)); err != nil {
+				return nil, nil, err
+			}
+			if !slices.Contains(rule.APIGroups, *group) && !slices.Contains(rule.APIGroups, rbacv1.APIGroupAll) {
+				continue
 			}
 		}
-	} else {
-		targets := sortedRBACSet(rule.Resources)
-		if len(rule.APIGroups) == 0 || len(targets) == 0 || targets[0] == "" {
-			return invalidRBACRoleRead()
+		verbs := sortedRBACSet(rule.Verbs)
+		if verbs[0] == "" {
+			return nil, nil, invalidRBACRoleRead()
 		}
-		terms.names = sortedRBACSet(rule.ResourceNames)
-		terms.nameBytes = rbacTextBytes(terms.names)
-		if err := p.addResourceRule(ctx, axis.grants, sortedRBACSet(rule.APIGroups), targets, terms); err != nil {
-			return err
+		next := rbacPreparedRule{terms: rbacRuleTerms{verbs: verbs, verbBytes: rbacTextBytes(verbs)}}
+		if len(rule.NonResourceURLs) != 0 {
+			next.urls = sortedRBACSet(rule.NonResourceURLs)
+			if next.urls[0] == "" {
+				return nil, nil, invalidRBACRoleRead()
+			}
+		} else {
+			next.groups = sortedRBACSet(rule.APIGroups)
+			next.resources = sortedRBACSet(rule.Resources)
+			if next.resources[0] == "" {
+				return nil, nil, invalidRBACRoleRead()
+			}
+			next.terms.names = sortedRBACSet(rule.ResourceNames)
+			next.terms.nameBytes = rbacTextBytes(next.terms.names)
+		}
+		if err := p.attempt(1+len(verbs)+len(next.terms.names)+len(next.groups)+len(next.resources)+len(next.urls),
+			next.terms.verbBytes+next.terms.nameBytes+rbacTextBytes(next.groups)+rbacTextBytes(next.resources)+rbacTextBytes(next.urls)); err != nil {
+			return nil, nil, err
+		}
+		prepared = append(prepared, next)
+		for _, verb := range verbs {
+			declaredVerbs[verb] = struct{}{}
 		}
 	}
-	for _, verb := range verbs {
-		axis.verbs[verb] = struct{}{}
-	}
-	return nil
+	return prepared, declaredVerbs, nil
 }
 
 func (p *rbacProjection) addResourceRule(ctx context.Context, declared map[rbacPermissionTarget]rbacVerbGrants, groups, resources []string, terms rbacRuleTerms) error {
-	// In a discovered view, visit the smaller of the rule's Cartesian product
-	// and the page's covering patterns. Do not expand off-page declarations.
-	if p.selection != nil && len(groups) > len(p.selection)/len(resources) {
+	// Visit the smaller of the rule's Cartesian product and the window's
+	// covering patterns. Do not materialize grants for off-window rows.
+	if len(groups) > len(p.selection)/len(resources) {
 		for target := range p.selection {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -225,13 +321,11 @@ func (p *rbacProjection) addResourceRule(ctx context.Context, declared map[rbacP
 	for _, group := range groups {
 		for _, resource := range resources {
 			target := rbacPermissionTarget{group: group, resource: resource}
-			if p.selection != nil {
-				if err := p.attempt(1, target.textBytes()); err != nil {
-					return err
-				}
-				if _, covered := p.selection[target]; !covered {
-					continue
-				}
+			if err := p.attempt(1, target.textBytes()); err != nil {
+				return err
+			}
+			if _, covered := p.selection[target]; !covered {
+				continue
 			}
 			if err := p.addTarget(ctx, declared, target, terms); err != nil {
 				return err
@@ -393,11 +487,9 @@ func (p *rbacProjection) urlMatches(target rbacPermissionTarget, index rbacURLPr
 	return matches, nil
 }
 
-func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTarget]rbacVerbGrants, columns []string, view rbacProjectionView) ([]rbacPermissionRowV1, error) {
-	keys := view.targets
-	if keys == nil {
-		keys = slices.AppendSeq(make([]rbacPermissionTarget, 0, len(declared)), maps.Keys(declared))
-		slices.SortFunc(keys, compareRBACTargets)
+func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTarget]rbacVerbGrants, columns []string, keys []rbacPermissionTarget, view rbacProjectionView, prefixes rbacURLPrefixes) ([]rbacPermissionRowV1, error) {
+	if len(keys) == 0 {
+		return []rbacPermissionRowV1{}, ctx.Err()
 	}
 	var displayed map[string]struct{}
 	if view.catalog != nil {
@@ -406,7 +498,6 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 			displayed[verb] = struct{}{}
 		}
 	}
-	prefixes := indexRBACURLPrefixes(keys, declared)
 	columnBytes := rbacTextBytes(columns)
 	rows := make([]rbacPermissionRowV1, 0, len(keys))
 	var buffer [6]rbacVerbGrants
@@ -634,6 +725,10 @@ func (p *rbacProjection) columns(declared map[string]struct{}, defaults []string
 	}
 	// Reject an oversized cached axis before copying or sorting any part of
 	// it. Charge only policy extras that do not already appear in discovery.
+	count := len(defaults) + advertised.size.nodes
+	if count > rbacPermissionsMaxVerbs {
+		return nil, resourcev2.NewError("RESOURCE_LIMIT", "A permissions axis cannot exceed 128 verbs")
+	}
 	if err := p.output.charge(len(defaults)+advertised.size.nodes, rbacTextBytes(defaults)+advertised.size.bytes); err != nil {
 		return nil, err
 	}
@@ -643,11 +738,17 @@ func (p *rbacProjection) columns(declared map[string]struct{}, defaults []string
 	for verb := range declared {
 		if _, found := slices.BinarySearch(advertised.verbs, verb); found {
 			delete(declared, verb)
-		} else if err := p.output.charge(1, len(verb)); err != nil {
-			return nil, err
+		} else {
+			count++
+			if count > rbacPermissionsMaxVerbs {
+				return nil, resourcev2.NewError("RESOURCE_LIMIT", "A permissions axis cannot exceed 128 verbs")
+			}
+			if err := p.output.charge(1, len(verb)); err != nil {
+				return nil, err
+			}
 		}
 	}
-	columns := make([]string, len(defaults)+len(declared)+len(advertised.verbs))
+	columns := make([]string, count)
 	copy(columns, defaults)
 	extras := columns[len(defaults):]
 	policy := slices.AppendSeq(extras[:0], maps.Keys(declared))

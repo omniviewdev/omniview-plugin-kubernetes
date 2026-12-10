@@ -18,10 +18,16 @@ import (
 
 func rbacDiscoveredRequest(t *testing.T, request resourcev2.ActionRequest, size int, cursor string) resourcev2.ActionRequest {
 	t.Helper()
-	request.Input = editorTestValue(t, map[string]any{
-		"resourceVersion": request.Input.Map["resourceVersion"].String,
-		"mode":            "all", "pageSize": float64(size), "cursor": cursor,
-	})
+	return rbacWindowRequest(t, request, map[string]any{"mode": "all", "pageSize": float64(size), "cursor": cursor})
+}
+
+func rbacWindowRequest(t *testing.T, request resourcev2.ActionRequest, options map[string]any) resourcev2.ActionRequest {
+	t.Helper()
+	input := map[string]any{"resourceVersion": request.Input.Map["resourceVersion"].String}
+	for key, value := range options {
+		input[key] = value
+	}
+	request.Input = editorTestValue(t, input)
 	return request
 }
 
@@ -128,8 +134,11 @@ func TestRBACPermissionsPagesDiscoveredTargetsInRoleScope(t *testing.T) {
 	require.NotEmpty(t, clusterFirst.NextCursor)
 	clusterSecond := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, clusterRequest, 2, clusterFirst.NextCursor))
 	require.Equal(t, clusterFirst.Columns, clusterSecond.Columns)
-	require.Equal(t, clusterFirst.URLRows, clusterSecond.URLRows)
-	require.Equal(t, []rbacPermissionRowV1{{NonResourceURL: "/readyz", Cells: rbacFullCells("get")}}, clusterSecond.URLRows)
+	require.Empty(t, clusterFirst.URLRows)
+	require.Empty(t, clusterSecond.URLRows)
+	require.Equal(t, 1, clusterSecond.URLCount)
+	urls := readRBACMatrix(t, consumer, rbacWindowRequest(t, clusterRequest, map[string]any{"mode": "all", "domain": "urls"}))
+	require.Equal(t, []rbacPermissionRowV1{{NonResourceURL: "/readyz", Cells: rbacFullCells("get")}}, urls.URLRows)
 	require.NotEmpty(t, clusterSecond.NextCursor)
 	clusterThird := readRBACMatrix(t, consumer, rbacDiscoveredRequest(t, clusterRequest, 2, clusterSecond.NextCursor))
 	require.Equal(t, clusterFirst.Columns, clusterThird.Columns)
@@ -195,6 +204,10 @@ func TestRBACPermissionsRejectsOversizedDiscoveredAxisOnlyInItsScope(t *testing.
 	value, err := consumer.provider.Action(consumer.ctx, wide)
 	require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 	require.Empty(t, value.Kind, "no partial or truncated axis")
+	group := rbacv1.SchemeGroupVersion.Group
+	scoped := readRBACMatrix(t, consumer, rbacWindowRequest(t, wide, map[string]any{"mode": "all", "group": group, "pageSize": 1}))
+	require.Equal(t, []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}, scoped.Columns)
+	require.Equal(t, []string{group + "/clusterroles"}, discoveryRowNames(scoped.Rows))
 
 	narrow := rbacDiscoveredRequest(t, consumer.request(t, "roles", role.Name, role.Namespace), 1, "")
 	matrix := readRBACMatrix(t, consumer, narrow)

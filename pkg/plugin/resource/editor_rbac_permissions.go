@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -26,8 +27,14 @@ func rbacPermissionsDescriptor() resourcev2.ActionDescriptor {
 			Properties: map[string]resourcev2.SchemaProperty{
 				"resourceVersion": {Type: resourcev2.SchemaString, Description: "The resourceVersion of the Role or ClusterRole record."},
 				"mode":            {Type: resourcev2.SchemaString, Enum: []string{"declared", "all"}, Description: "Declared rule targets (default) or a page of discovered targets."},
-				"pageSize":        {Type: resourcev2.SchemaInteger, Minimum: resourcev2.PtrFloat64(1), Maximum: resourcev2.PtrFloat64(rbacPermissionsMaxPage), Description: "Number of discovered targets per page."},
-				"cursor":          {Type: resourcev2.SchemaString, Description: "Opaque continuation for the same Role or ClusterRole and discovery snapshot."},
+				"pageSize":        {Type: resourcev2.SchemaInteger, Minimum: resourcev2.PtrFloat64(1), Maximum: resourcev2.PtrFloat64(rbacPermissionsMaxPage), Description: "Maximum targets in one window."},
+				"cursor":          {Type: resourcev2.SchemaString, Description: "Opaque continuation for the same record, discovery snapshot, and window filters."},
+				"domain":          {Type: resourcev2.SchemaString, Enum: []string{"resources", "urls"}},
+				"search":          {Type: resourcev2.SchemaString, Description: "Case-insensitive target text."},
+				"group":           {Type: resourcev2.SchemaString, Description: "Exact API group; an empty string selects core."},
+				"filter":          {Type: resourcev2.SchemaString, Enum: []string{"all", "granted", "limited", "ungranted", "available"}},
+				"collapsedGroups": {Type: resourcev2.SchemaArray, Description: "API groups shown with only their first matching target."},
+				"summary":         {Type: resourcev2.SchemaBoolean, Description: "Return the group directory and axes without rows."},
 			},
 			Required: []string{"resourceVersion"},
 		},
@@ -40,9 +47,11 @@ func rbacPermissionsDescriptor() resourcev2.ActionDescriptor {
 				"urlRows":             {Type: resourcev2.SchemaArray, Description: "Declared non-resource URL targets and their verb cells."},
 				"catalogRevision":     {Type: resourcev2.SchemaString, Description: "Revision of this connection's permission target inventory."},
 				"discoveryIncomplete": {Type: resourcev2.SchemaBoolean, Description: "Some discovery data needed for availability is unknown."},
-				"nextCursor":          {Type: resourcev2.SchemaString, Description: "Next discovered target page, or empty when complete."},
+				"nextCursor":          {Type: resourcev2.SchemaString, Description: "Next matching window, or empty when complete."},
+				"groups":              {Type: resourcev2.SchemaArray, Description: "Scoped API groups matching the target search."},
+				"urlCount":            {Type: resourcev2.SchemaInteger, Description: "Number of matching declared URL targets."},
 			},
-			Required: []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor"},
+			Required: []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor", "groups", "urlCount"},
 		},
 	}
 }
@@ -155,6 +164,8 @@ type rbacPermissionsV1 struct {
 	CatalogRevision     string                `json:"catalogRevision"`
 	DiscoveryIncomplete bool                  `json:"discoveryIncomplete"`
 	NextCursor          string                `json:"nextCursor"`
+	Groups              []string              `json:"groups"`
+	URLCount            int                   `json:"urlCount"`
 }
 
 type rbacPermissionRowV1 struct {
@@ -184,6 +195,8 @@ func (r rbacPermissionsV1) value(ctx context.Context) (resourcev2.Value, error) 
 		"catalogRevision":     {Kind: "string", String: r.CatalogRevision},
 		"discoveryIncomplete": {Kind: "bool", Bool: r.DiscoveryIncomplete},
 		"nextCursor":          {Kind: "string", String: r.NextCursor},
+		"groups":              rbacStringList(r.Groups),
+		"urlCount":            {Kind: "int64", Int: strconv.Itoa(r.URLCount)},
 	}}, nil
 }
 

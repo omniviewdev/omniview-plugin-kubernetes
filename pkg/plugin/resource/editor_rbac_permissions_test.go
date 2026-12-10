@@ -106,7 +106,7 @@ func (c rbacConsumer) request(t *testing.T, resource, name, namespace string) re
 	require.NotNil(t, descriptor.ParamsSchema)
 	require.Equal(t, []string{"resourceVersion"}, descriptor.ParamsSchema.Required)
 	require.NotNil(t, descriptor.OutputSchema)
-	require.ElementsMatch(t, []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor"}, descriptor.OutputSchema.Required)
+	require.ElementsMatch(t, []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor", "groups", "urlCount"}, descriptor.OutputSchema.Required)
 
 	address := resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "rbac-fixture-authority", Type: token, ID: name}
 	if namespace != "" {
@@ -134,6 +134,8 @@ func rbacConsumerResult(t *testing.T, value resourcev2.Value) rbacPermissionsV1 
 	require.NotEmpty(t, value.Map["catalogRevision"].String)
 	require.Equal(t, "bool", value.Map["discoveryIncomplete"].Kind)
 	require.Equal(t, "string", value.Map["nextCursor"].Kind)
+	require.Equal(t, "list", value.Map["groups"].Kind)
+	require.Equal(t, "int64", value.Map["urlCount"].Kind)
 	for _, domain := range []string{"rows", "urlRows"} {
 		require.Equal(t, "list", value.Map[domain].Kind)
 		for _, row := range value.Map[domain].List {
@@ -393,9 +395,19 @@ func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {
 			require.NoError(t, err)
 			requireRBACPointRead(t, consumer.kube, "clusterroles", "", test.role.Name)
 			matrix := rbacConsumerResult(t, result)
-			want := test.want
-			want.CatalogRevision = consumer.provider.catalogs[consumer.route.Connection].rbacTargets.revision
-			require.Equal(t, want, matrix)
+			require.Equal(t, test.want.ResourceVersion, matrix.ResourceVersion)
+			require.Equal(t, test.want.Columns, matrix.Columns)
+			require.Equal(t, test.want.Rows, matrix.Rows)
+			require.Empty(t, matrix.URLColumns)
+			require.Equal(t, len(test.want.URLRows), matrix.URLCount)
+			require.Empty(t, matrix.URLRows)
+			consumer.kube.ClearActions()
+			urls := readRBACMatrix(t, consumer, rbacWindowRequest(t, request, map[string]any{"domain": "urls"}))
+			requireRBACPointRead(t, consumer.kube, "clusterroles", "", test.role.Name)
+			require.Empty(t, urls.Rows)
+			require.Empty(t, urls.Columns)
+			require.Equal(t, test.want.URLColumns, urls.URLColumns)
+			require.Equal(t, test.want.URLRows, urls.URLRows)
 		})
 	}
 }
@@ -429,7 +441,7 @@ func TestRBACPermissionsRejectsInvalidOrChangedRecords(t *testing.T) {
 		{"empty revision", versionInput(map[string]any{"resourceVersion": ""}), "INVALID_REQUEST", 0},
 		{"non-string revision", versionInput(map[string]any{"resourceVersion": 52}), "INVALID_REQUEST", 0},
 		{"unknown parameter", versionInput(map[string]any{"resourceVersion": "opaque:52", "subject": "viewer"}), "INVALID_REQUEST", 0},
-		{"declared page size", versionInput(map[string]any{"resourceVersion": "opaque:52", "pageSize": 8}), "INVALID_REQUEST", 0},
+		{"non-string collapsed group", versionInput(map[string]any{"resourceVersion": "opaque:52", "collapsedGroups": []any{"apps", true}}), "INVALID_REQUEST", 0},
 		{"excessive page size", versionInput(map[string]any{"resourceVersion": "opaque:52", "mode": "all", "pageSize": 129}), "INVALID_REQUEST", 0},
 		{"malformed cursor", versionInput(map[string]any{"resourceVersion": "opaque:52", "mode": "all", "cursor": "not-a-cursor"}), "INVALID_REQUEST", 0},
 		{"missing incarnation", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = nil }, "INVALID_REQUEST", 0},
@@ -535,7 +547,7 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 		groups[i] = "group" + strconv.Itoa(i) + ".example"
 		resources[i] = "resources" + strconv.Itoa(i)
 	}
-	manyNames, longNames := make([]string, 40), make([]string, 12)
+	manyNames, longNames := make([]string, 550), make([]string, 195)
 	for i := range manyNames {
 		manyNames[i] = "name-" + strconv.Itoa(i)
 	}
@@ -549,19 +561,20 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 		}
 	}
 	large, wide := role("many-nodes", manyNames), role("many-bytes", longNames)
+	large.Rules[0].Verbs = []string{"get", "list", "watch", "patch", "update", "delete", "bind", "approve"}
+	wide.Rules[0].Verbs = []string{"get", "list", "watch", "patch", "update", "delete"}
 	repeated := role("repeated-rule-work", nil)
 	repeated.Rules[0].Verbs = []string{"get", "list", "watch"}
-	// The 6,400 distinct rows readily fit the result; attempting the same
-	// Cartesian product and verb grants 48 times exceeds the work budget.
-	repeated.Rules = slices.Repeat(repeated.Rules, 48)
+	// The 6,400 distinct targets fit; repeatedly generating them does not.
+	repeated.Rules = slices.Repeat(repeated.Rules, 170)
 	fanout := role("wildcard-column-fanout", nil)
 	fanout.Rules[0].Verbs = []string{"*"}
-	extras := make([]string, 48)
+	extras := make([]string, rbacPermissionsMaxVerbs)
 	for i := range extras {
 		extras[i] = "custom-verb-" + strconv.Itoa(i)
 	}
 	fanout.Rules = append(fanout.Rules, rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: extras})
-	named := role("repeated-name-work", manyNames)
+	named := role("repeated-name-work", manyNames[:128])
 	named.Rules[0].APIGroups, named.Rules[0].Resources = groups[:14], resources[:14]
 	named.Rules = slices.Repeat(named.Rules, 140)
 	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, large, wide, repeated, named, fanout)
@@ -576,6 +589,11 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 			// materializing all of the off-page declared grants.
 			request.Input = editorTestValue(t, map[string]any{"resourceVersion": "42", "mode": "all", "pageSize": 1})
 			result, err = consumer.provider.Action(consumer.ctx, request)
+			if role == fanout {
+				require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err), "the axis must fit even when the grants are off-window")
+				require.Empty(t, result.Kind)
+				return
+			}
 			require.NoError(t, err)
 			discovered := rbacConsumerResult(t, result)
 			require.Len(t, discovered.Rows, 1)
@@ -585,20 +603,23 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 }
 
 func TestRBACPermissionsBoundsOverlappingURLWork(t *testing.T) {
-	const count = 400
+	const count, window = 1000, 96
 	stem := strings.Repeat("x/", count)
-	patterns := make([]string, 0, count*2)
+	patterns := make([]string, 0, count+window)
 	for i := range count {
-		patterns = append(patterns, "/"+stem[:2*i]+"*", "/"+stem+"path-"+strconv.Itoa(i))
+		patterns = append(patterns, "/"+stem[:2*i]+"*")
 	}
-	// There are only 800 rows with one cell each, but many matching prefixes
-	// per row. A bounded implementation must not do unbounded overlap work.
+	for i := range window {
+		patterns = append(patterns, "/"+stem+"path-"+strconv.Itoa(i))
+	}
+	// A bounded window of concrete rows still has too many covering URL prefixes.
 	role := &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: "many-url-overlaps", UID: "url-overlap-uid", ResourceVersion: "42"},
 		Rules:      []rbacv1.PolicyRule{{NonResourceURLs: patterns, Verbs: []string{"get"}}},
 	}
 	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
 	request := consumer.request(t, "clusterroles", role.Name, "")
+	request = rbacWindowRequest(t, request, map[string]any{"domain": "urls", "search": "path-", "pageSize": window})
 	result, err := consumer.provider.Action(consumer.ctx, request)
 	require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err), "%v", err)
 	require.Empty(t, result.Kind)
@@ -628,7 +649,7 @@ func BenchmarkRBACPermissionsProjection(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			view := rbacProjectionView{catalog: &catalog}
+			view := rbacProjectionView{catalog: &catalog, rbacPermissionsParams: rbacPermissionsParams{pageSize: rbacPermissionsDefaultPage, filter: rbacFilterAll}}
 			b.ReportAllocs()
 			for b.Loop() {
 				matrix, err := projectRBACPermissionsV1(ctx, "42", rules, view)
