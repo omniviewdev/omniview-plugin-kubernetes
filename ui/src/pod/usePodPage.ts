@@ -195,8 +195,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
-  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
-  // The history's tabs, where the window has a history of this connection and the host records Pods: the view's `extraTabs`.
+  const edited = useDetailEditor(source, view, { kind: podDefinition.kind, type: podDefinition.type, name, namespace }, context, selected, current && connection.unambiguous);
   const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: podDefinition.kind });
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.

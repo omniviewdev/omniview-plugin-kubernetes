@@ -21,7 +21,7 @@ export const serviceAccountOverview = overviewModel((host): KindOverview => {
   const { labels, annotations, namespace } = detailMeta(metadata);
   const names = (list: unknown): readonly string[] => (objects(list) ?? []).flatMap((entry) => text(entry.name) ?? []);
   const secretRefs = (id: string, label: string, list: unknown): readonly DetailFact[] =>
-    names(list).flatMap((name, at) => refFact(`${id}-${at}`, label, { kind: 'Secret', name, namespace }, { text: name }) ?? []);
+    names(list).flatMap((name, at) => refFact(`${id}-${at}`, label, { group: '', kind: 'Secret', name, namespace }, { text: name }) ?? []);
   const automount = flag(automountServiceAccountToken);
   const summary: readonly StatusSummaryItem[] = row.secrets === undefined ? [] : [{ text: counted(row.secrets, 'secret') }];
   return {

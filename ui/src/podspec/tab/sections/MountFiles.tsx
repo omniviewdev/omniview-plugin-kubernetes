@@ -65,7 +65,7 @@ function FileOrigin({ file, several, namespace, resolve }: { readonly file: Moun
       return (
         <>
           {several ? (
-            <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
+            <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ group: '', kind: origin.object, name: origin.name, namespace })} mono>
               {origin.name}
             </ResourceChip>
           ) : null}

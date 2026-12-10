@@ -4,7 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1, SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
-import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, detailTarget, sidebarNodes } from '../kinds';
+import { CONFIG, KINDS, SIDEBAR_GROUPS, WORKLOADS, detailTarget } from '../kinds';
 import { listPage } from '../kinds/list';
 import { podDefinition } from '../kinds/pods/definition';
 import { hostRecord } from '../kinds/testing';
@@ -18,7 +18,7 @@ import { forgetSidebarCounts } from './countStores';
 import { openKey, publishOpenCount, resetOpenCounts } from './openCounts';
 import { MAX_NAMESPACE_READS } from './scope';
 import { fake, hooks, isCount, type FakeRead } from './testing';
-import { useSidebarNodes } from './useSidebarNodes';
+import { resourceNodes, useSidebarNodes } from './useSidebarNodes';
 
 // The sidebar's `useNodes`: what the host calls with the context every hook gets and the groups that are open. It answers the skeleton's nodes with the counts the plugin has read, and nothing (so that the
 // skeleton stays) while it does not know which connection it is for. The reads themselves, what they cost and what they say are `useSidebarCounts.test.tsx`'s; here is what the host is handed.
@@ -123,9 +123,9 @@ describe('useSidebarNodes: the nodes it answers', () => {
   it('are the skeleton\'s, with the slot of every kind held and no number in it, until a count has been read; the Overview is no kind and holds no slot', () => {
     const { result } = mount();
 
-    expect(result.current).toEqual(sidebarNodes());
+    expect(result.current).toEqual(resourceNodes());
     for (const leaf of leaves(result.current ?? [])) {
-      if (leaf.id === 'overview') {
+      if (leaf.id === 'overview' || leaf.id === 'discovered-resources') {
         expect(leaf).not.toHaveProperty('count');
       } else {
         expect(leaf.count, leaf.id).toBeNull();
@@ -161,7 +161,7 @@ describe('useSidebarNodes: the nodes it answers', () => {
     expect(countOf(result.current, 'configmaps')).toBe(0);
     expect(countOf(result.current, 'nodes')).toBe(1);
     // A row stays an entry that opens its page, with its words and its glyph, whatever its count says.
-    expect(leaves(result.current ?? []).map((leaf) => leaf.id)).toEqual(leaves(sidebarNodes()).map((leaf) => leaf.id));
+    expect(leaves(result.current ?? []).map((leaf) => leaf.id)).toEqual(leaves(resourceNodes()).map((leaf) => leaf.id));
   });
 
   it('keep every other word of the skeleton: the ids, the labels, the glyphs, the groups and their order', () => {
@@ -170,7 +170,7 @@ describe('useSidebarNodes: the nodes it answers', () => {
 
     const strip = (nodes: readonly SidebarNodeV1[]): unknown => nodes.map(({ count: _count, children, ...rest }) => ({ ...rest, ...(children === undefined ? {} : { children: strip(children) }) }));
 
-    expect(strip(result.current ?? [])).toEqual(strip(sidebarNodes()));
+    expect(strip(result.current ?? [])).toEqual(strip(resourceNodes()));
   });
 
   it('are the same array for as long as no count changes: a render of the host runs nothing again', () => {
@@ -201,7 +201,7 @@ describe('useSidebarNodes: the nodes it answers', () => {
 
     const { result } = mount(context(GROUPS));
 
-    expect(result.current).toEqual(sidebarNodes());
+    expect(result.current).toEqual(resourceNodes());
     expect(fake.reads).toEqual([]);
     expect(fake.connect).not.toHaveBeenCalled();
   });

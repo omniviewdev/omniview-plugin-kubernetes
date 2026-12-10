@@ -79,10 +79,6 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no detail page', () => {
-    expect(endpointSliceDefinition.detail).toBeUndefined();
-  });
-
   it("keeps the end of a generated name whole: the mock's `kube-dns-jn2hf`, and nothing for a name with no such end (the `kubernetes` slice of the default Namespace)", () => {
     expect(endpointSliceDefinition.list.identity.tail(web)).toBe('-7k2xq'.length);
     expect(endpointSliceDefinition.list.identity.tail(slice({}, 'kube-dns-jn2hf'))).toBe(

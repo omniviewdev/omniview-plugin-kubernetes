@@ -27,13 +27,13 @@ import { spanSince } from './fields';
 // field says; this file decides how it is drawn, for every kind alike.
 
 /**
- * The Name column: a glyph and a single-line name. The glyph is the visual the window's store holds for the object, else its type's, else the kind's tile. The name links to the object's page when its identity is complete and the kind has a detail page.
+ * The Name column: a glyph and a single-line name. The glyph is the visual the window's store holds for the object, else its type's, else the kind's tile. The name links to the object's page when its identity is complete.
  * A generated name keeps its distinguishing end when cut; the kit part reads and copies the full name once.
  */
 export function IdentityCell<TRow extends KindRow>({
   kind,
   row,
-  target = rowTarget(kind.detail, row),
+  target = rowTarget(kind, row),
 }: {
   readonly kind: KindDefinition<TRow>;
   readonly row: TRow;

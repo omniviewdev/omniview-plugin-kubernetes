@@ -132,7 +132,7 @@ function OriginView({ origin, namespace, resolve, drift }: { readonly origin: En
       const { icon, type } = lookOf(origin.object);
       return (
         <div className={styles.origin}>
-          <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ kind: origin.object, name: origin.name, namespace })} mono>
+          <ResourceChip kind={origin.object} icon={icon} type={type} visual={visualOf(origin.object, origin.name)} to={resolve({ group: '', kind: origin.object, name: origin.name, namespace })} mono>
             {origin.name}
           </ResourceChip>
           <span className={styles.originKey}>{origin.key}</span>

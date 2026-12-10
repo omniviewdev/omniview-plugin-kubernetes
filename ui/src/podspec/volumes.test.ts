@@ -63,9 +63,9 @@ describe('what the source of a volume names', () => {
       volumes: [{ name: 'a', configMap: { name: 'settings' } }, { name: 'b', secret: { secretName: 'credentials' } }, { name: 'c', persistentVolumeClaim: { claimName: 'data' } }],
     });
     expect(rows.map((row) => sourcesOf(row))).toEqual([
-      [{ as: 'chip', text: 'settings', kind: 'ConfigMap', ref: { kind: 'ConfigMap', name: 'settings', namespace: 'checkout' }, icon: undefined, mono: false, tip: undefined }],
-      [{ as: 'chip', text: 'credentials', kind: 'Secret', ref: { kind: 'Secret', name: 'credentials', namespace: 'checkout' }, icon: undefined, mono: false, tip: undefined }],
-      [{ as: 'chip', text: 'data', kind: 'PersistentVolumeClaim', ref: { kind: 'PersistentVolumeClaim', name: 'data', namespace: 'checkout' }, icon: undefined, mono: false, tip: undefined }],
+      [{ as: 'chip', text: 'settings', kind: 'ConfigMap', ref: { group: '', kind: 'ConfigMap', name: 'settings', namespace: 'checkout' }, icon: undefined, mono: false, tip: undefined }],
+      [{ as: 'chip', text: 'credentials', kind: 'Secret', ref: { group: '', kind: 'Secret', name: 'credentials', namespace: 'checkout' }, icon: undefined, mono: false, tip: undefined }],
+      [{ as: 'chip', text: 'data', kind: 'PersistentVolumeClaim', ref: { group: '', kind: 'PersistentVolumeClaim', name: 'data', namespace: 'checkout' }, icon: undefined, mono: false, tip: undefined }],
     ]);
   });
 
@@ -106,9 +106,9 @@ describe('what the source of a volume names', () => {
       ],
     });
     expect(sourcesOf(row)).toEqual([
-      { as: 'chip', text: 'Token', kind: 'Service account', ref: { kind: 'ServiceAccount', name: 'deployer', namespace: 'checkout' }, icon: 'shield-check', mono: false, tip: 'Service account token for deployer · Audience vault' },
-      { as: 'chip', text: 'ca-bundle', kind: 'ConfigMap', ref: { kind: 'ConfigMap', name: 'ca-bundle', namespace: 'checkout' }, icon: 'file-cog', mono: false, tip: undefined },
-      { as: 'chip', text: 'tls', kind: 'Secret', ref: { kind: 'Secret', name: 'tls', namespace: 'checkout' }, icon: 'key-round', mono: false, tip: undefined },
+      { as: 'chip', text: 'Token', kind: 'Service account', ref: { group: '', kind: 'ServiceAccount', name: 'deployer', namespace: 'checkout' }, icon: 'shield-check', mono: false, tip: 'Service account token for deployer · Audience vault' },
+      { as: 'chip', text: 'ca-bundle', kind: 'ConfigMap', ref: { group: '', kind: 'ConfigMap', name: 'ca-bundle', namespace: 'checkout' }, icon: 'file-cog', mono: false, tip: undefined },
+      { as: 'chip', text: 'tls', kind: 'Secret', ref: { group: '', kind: 'Secret', name: 'tls', namespace: 'checkout' }, icon: 'key-round', mono: false, tip: undefined },
       { as: 'fact', text: 'Pod fields', kind: undefined, ref: undefined, icon: undefined, mono: false, tip: undefined },
     ]);
   });
@@ -124,7 +124,7 @@ describe('what the source of a volume names', () => {
     });
     expect(sourcesOf(row)).toEqual([
       { as: 'fact', text: '10 GiB', kind: undefined, ref: undefined, icon: undefined, mono: false, tip: 'Access ReadWriteOnce' },
-      { as: 'chip', text: 'fast', kind: 'StorageClass', ref: { kind: 'StorageClass', name: 'fast', namespace: undefined }, icon: 'archive', mono: false, tip: undefined },
+      { as: 'chip', text: 'fast', kind: 'StorageClass', ref: { group: 'storage.k8s.io', kind: 'StorageClass', name: 'fast', namespace: undefined }, icon: 'archive', mono: false, tip: undefined },
     ]);
     expect(bare?.sources).toEqual([]);
   });
@@ -220,7 +220,7 @@ describe('where a volume is mounted', () => {
 
   it('gives a name a template does not say no namespace: a reference needs the namespace its object lives in', () => {
     const [row] = volumesModel(podSpecOf({ volumes: [{ name: 'a', configMap: { name: 'settings' } }] }), undefined).rows;
-    expect(row?.sources[0]?.ref).toEqual({ kind: 'ConfigMap', name: 'settings', namespace: undefined });
+    expect(row?.sources[0]?.ref).toEqual({ group: '', kind: 'ConfigMap', name: 'settings', namespace: undefined });
   });
 
   it('keeps the path inside the volume that a mount takes, from `subPath` and from `subPathExpr`', () => {

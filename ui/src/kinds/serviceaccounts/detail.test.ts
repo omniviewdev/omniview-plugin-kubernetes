@@ -22,7 +22,7 @@ describe('the page of a ServiceAccount', () => {
 
   it('refers to each Secret in the namespace of the account, which is a link: a Secret has a page', () => {
     const refs = serviceAccountOverview(record(account)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
-    expect(refs).toEqual([{ kind: 'Secret', name: 'builder-token', namespace: 'ci' }, { kind: 'Secret', name: 'registry', namespace: 'ci' }]);
+    expect(refs).toEqual([{ group: '', kind: 'Secret', name: 'builder-token', namespace: 'ci' }, { group: '', kind: 'Secret', name: 'registry', namespace: 'ci' }]);
   });
 
   it('says no row for what the account does not state', () => {

@@ -31,7 +31,7 @@ export const persistentVolumeOverview = overviewModel((host): KindOverview => {
   const claimRef = isObject(volume.claimRef) ? volume.claimRef : NOTHING;
   const claimNamespace = text(claimRef.namespace);
   const claimName = text(claimRef.name);
-  const claim = claimNamespace !== undefined && claimNamespace !== '' && claimName !== undefined && claimName !== '' ? { kind: 'PersistentVolumeClaim', name: claimName, namespace: claimNamespace } : undefined;
+  const claim = claimNamespace !== undefined && claimNamespace !== '' && claimName !== undefined && claimName !== '' ? { group: '', kind: 'PersistentVolumeClaim', name: claimName, namespace: claimNamespace } : undefined;
   const summary: readonly StatusSummaryItem[] = row.capacity === undefined ? [] : [{ text: bytesText(row.capacity) }];
   return {
     state: row.status,
@@ -41,7 +41,7 @@ export const persistentVolumeOverview = overviewModel((host): KindOverview => {
       textFact('capacity', 'Capacity', row.capacity === undefined ? undefined : bytesText(row.capacity)),
       tagsFact('accessModes', 'Access modes', modes.map((mode) => ({ key: mode }))),
       textFact('reclaimPolicy', 'Reclaim policy', text(volume.persistentVolumeReclaimPolicy)),
-      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass }),
+      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { group: 'storage.k8s.io', kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass }),
       claim === undefined ? textFact('claim', 'Claim', row.claim) : refFact('claim', 'Claim', claim, { text: `${claim.namespace}/${claim.name}` }),
       textFact('volumeMode', 'Volume mode', text(volume.volumeMode)),
       textFact('source', 'Source type', SOURCES.find((source) => isObject(volume[source]))),

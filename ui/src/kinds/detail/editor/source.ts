@@ -1,6 +1,7 @@
 import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
+import { annotationProjection, hasProtectedAnnotations } from './sourceProjection';
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
 
 export type CheckResult =
@@ -136,7 +137,8 @@ export type SourceKind = { readonly type: string; readonly kind: string };
 export type SourceIdentity = SourceKind & { readonly name: string; readonly namespace: string };
 
 const RAW = 'kubernetes.object.v1/';
-const API_VERSION = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
+// CRD versions are DNS labels; they need not follow the Kubernetes v1/v1beta1 convention.
+const API_VERSION = /^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$/;
 
 function rawAPIVersion(record: ResourceRecord, { type }: SourceKind): string | undefined {
   const { address } = record.reference;
@@ -157,11 +159,12 @@ function agreesWithType(body: Fields, kind: string, apiVersion: string): boolean
 
 /** Kubernetes LIST omits item TypeMeta. Restore it only from the exact, complete raw representation. */
 export function resourceSourceBody(record: ResourceRecord, source: SourceKind): Value {
-  const body = fields(record.body);
+  const projected = annotationProjection(record.body);
+  const body = fields(projected);
   const apiVersion = rawAPIVersion(record, source);
   const { kind } = source;
   if (body === undefined || apiVersion === undefined || !agreesWithType(body, kind, apiVersion) ||
-    (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return record.body;
+    (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return projected;
   return { kind: 'map', value: { apiVersion: { kind: 'string', value: apiVersion }, kind: { kind: 'string', value: kind }, ...body } };
 }
 
@@ -172,12 +175,16 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
   const body = fields(record.body);
   const metadata = fields(body?.metadata);
   const apiVersion = rawAPIVersion(record, identity);
+  const qualified = identity.namespace === ''
+    ? address.scope.length === 0 && metadata?.namespace === undefined
+    : address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
+      string(metadata?.namespace) === namespace.value;
   return body !== undefined && apiVersion !== undefined && agreesWithType(body, identity.kind, apiVersion) &&
     !!address.authority && !!identity.name && address.id === identity.name &&
-    !!identity.namespace && address.scope.length === 1 && namespace?.dimension === 'namespace' && namespace.value === identity.namespace &&
-    !!incarnation && !!record.sourceRevision &&
-    string(metadata?.name) === address.id && string(metadata?.namespace) === namespace.value &&
-    string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
+    qualified && !!incarnation && !!record.sourceRevision &&
+    string(metadata?.name) === address.id &&
+    string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision &&
+    !hasProtectedAnnotations(record.body);
 }
 
 function equal(left: Value | undefined, right: Value | undefined): boolean {
@@ -205,6 +212,7 @@ export function checkResourceSource(text: string, baseline: ResourceRecord, iden
   } catch (error) {
     return { kind: 'invalid', message: error instanceof Error ? error.message : 'This YAML could not be read.' };
   }
+  if (hasProtectedAnnotations(input)) return { kind: 'invalid', message: 'Protected annotations cannot be changed in the editor.' };
   const baselineBody = resourceSourceBody(baseline, identity);
   const original = fields(baselineBody);
   const edited = fields(input);

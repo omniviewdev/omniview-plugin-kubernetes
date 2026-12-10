@@ -19,7 +19,7 @@ const owned = {
     annotations: { 'deployment.kubernetes.io/revision': '3' },
     ownerReferences: [
       { kind: 'ConfigMap', name: 'other' },
-      { kind: 'Deployment', name: 'cart-api', controller: true },
+      { apiVersion: 'apps/v1', kind: 'Deployment', name: 'cart-api', controller: true },
     ],
   },
   spec: {
@@ -48,7 +48,7 @@ describe('a ReplicaSet its Deployment owns', () => {
     ]);
     expect(page.details[0]?.value).toEqual({
       kind: 'ref',
-      ref: { kind: 'Deployment', name: 'cart-api', namespace: 'checkout' },
+      ref: { group: 'apps', kind: 'Deployment', name: 'cart-api', namespace: 'checkout' },
       text: 'Deployment cart-api',
     });
     expect(page.details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);

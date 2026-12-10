@@ -1,5 +1,6 @@
 import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextV1 } from './contract/v1';
@@ -31,19 +32,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('the pages of a connection', () => {
-  it('each record that the connection was opened, when its page is on screen and the connection is connected; the three pages of the landing, which are read in no connection, do not record it', async () => {
-    const pages = Object.entries(contributionV1.pages);
-    const connectionPages = pages.filter(([, page]) => page.kind !== 'custom' || page.scope === 'connection');
-    // The Overview, the list of each kind, the page of one object of each kind that has one, the Pod's and the discovered kinds': every page but the landing's three.
-    expect(connectionPages.length).toBe(pages.length - 3);
-
-    for (const [id, page] of connectionPages) {
+  it('records the open when a connection page is on screen and the connection is connected', async () => {
+    const { connections } = hostOf(viewOf());
+    for (const [id, page] of Object.entries(contributionV1.pages)) {
+      if (page.kind === 'custom' && page.scope === 'plugin') continue;
       const disk = diskOf();
       held.store = disk.window();
       const context: ContextV1 = { plugin: 'kubernetes', route: { page: id, connection: 'kind-a', params: { name: 'one', namespace: 'default' } } };
-      // A page with a data hook records in it; a custom page of a connection has none, and records in its Body.
       const mounted = page.kind === 'custom'
-        ? render(<page.Body context={{ ...context, connections: hostOf(viewOf()).connections, setParams: vi.fn() }} />)
+        ? render(createElement(page.Body, { context: { ...context, connections, setParams: vi.fn() } }))
         : renderHook(() => page.usePage(context));
       await act(async () => {
         for (let turn = 0; turn < 8; turn += 1) {

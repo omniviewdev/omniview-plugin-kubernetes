@@ -32,8 +32,8 @@ export const persistentVolumeClaimOverview = overviewModel((host): KindOverview 
     createdAt: row.createdAt,
     summary,
     details: facts(
-      refFact('volume', 'Volume', row.volume === undefined ? undefined : { kind: 'PersistentVolume', name: row.volume }, { text: row.volume }),
-      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass }),
+      refFact('volume', 'Volume', row.volume === undefined ? undefined : { group: '', kind: 'PersistentVolume', name: row.volume }, { text: row.volume }),
+      refFact('storageClass', 'Storage class', row.storageClass === undefined ? undefined : { group: 'storage.k8s.io', kind: 'StorageClass', name: row.storageClass }, { text: row.storageClass }),
       textFact('capacity', 'Capacity', row.capacity === undefined ? undefined : bytesText(row.capacity)),
       textFact('requested', 'Requested', requested === undefined ? undefined : bytesText(requested)),
       tagsFact('accessModes', 'Access modes', modes.map((mode) => ({ key: mode }))),

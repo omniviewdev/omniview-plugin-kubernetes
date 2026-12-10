@@ -398,22 +398,25 @@ A changed name or namespace cannot retarget an edit. Native dialogs own their
 portaled menus, help, and confirmations,
 so these controls remain visible and interactive inside the browser's top layer.
 
-### Workload detail editor
+### Resource detail editor
 
-The **Editor** tab on Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet, Job,
-and CronJob details offers local YAML and a diff. It does not send edits to
-Kubernetes. Each open detail tab owns its draft; switching to Overview keeps it,
-but closing the detail tab or reloading discards it.
+Open a resource from its list to see its **Editor**. Resources with an
+**Overview** also have an **Editor** tab. For resources not already in the
+sidebar, open **Discovered resources**, choose a kind, then choose an object.
+That list includes custom resources when the connection offers them for browsing.
+
+The editor offers local YAML and a diff. It does not send edits to Kubernetes.
+Each detail tab owns its draft. Switching to Overview keeps it, but closing the
+detail tab or reloading discards it.
 
 **Live** source follows the cluster until edited. A **Draft** keeps its original
 UID and resource version; compare with the latest source or reset explicitly.
 Local checks reject changes to Kubernetes identity and server-owned fields.
-Snapshot-only, incomplete, or projected observations are **Read-only**. Schema
-assistance is optional and loads only when the editor needs it.
-
-Other detail kinds, including configuration and access control resources, do
-not gain this editor. ReplicationControllers, PodTemplates, and
-ControllerRevisions have no workload detail routes in this UI.
+Snapshot-only, incomplete, or projected sources are **Read-only**. A projected
+Secret shows key names and sizes, never values. Opening the editor does not
+grant additional access. If the object cannot be read, the editor hides the
+manifest rather than showing an older copy. Schema assistance is optional and
+loads only when the editor needs it.
 
 ## Frontend CI
 

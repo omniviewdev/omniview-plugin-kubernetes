@@ -343,7 +343,7 @@ func nativeRepresentation(binding nativeType, id, verb string) (nativeServedType
 		}
 		for _, served := range nativeServedVersions(binding) {
 			gv := served.GVR.GroupVersion().String()
-			if len(binding.Served) == 0 || id == nativeRepresentationVersion+"/"+gv || id == nativeModelRepresentationVersion+"/"+gv {
+			if len(binding.Served) == 0 || id == nativeRepresentationVersion+"/"+gv || id == resourcers.ModelRepresentationPrefix+gv {
 				if !verbSliceContains(served.API.Verbs, verb) {
 					return nativeServedType{}, resourcev2.Representation{}, resourcev2.NewError("UNSUPPORTED", "The served Kubernetes API version does not support this operation")
 				}

@@ -84,8 +84,7 @@ describe('the definition', () => {
     );
   });
 
-  it('has no detail page yet and no tail to keep on a name that was not generated', () => {
-    expect(clusterRoleBindingDefinition.detail).toBeUndefined();
+  it('keeps no tail on a name that was not generated', () => {
     expect(clusterRoleBindingDefinition.list.identity.tail(binding({}))).toBe(0);
   });
 

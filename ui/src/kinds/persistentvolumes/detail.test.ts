@@ -45,7 +45,7 @@ describe('the page of a PersistentVolume', () => {
   });
 
   it('refers to the storage class and to the claim by its namespace and name, so that both are links', () => {
-    expect(refsOf(bound)).toEqual([{ kind: 'StorageClass', name: 'fast' }, { kind: 'PersistentVolumeClaim', name: 'data', namespace: 'shop' }]);
+    expect(refsOf(bound)).toEqual([{ group: 'storage.k8s.io', kind: 'StorageClass', name: 'fast' }, { group: '', kind: 'PersistentVolumeClaim', name: 'data', namespace: 'shop' }]);
   });
 
   it('links the claim to the page of the PersistentVolumeClaim in its namespace, and the class to the page of the StorageClass', () => {

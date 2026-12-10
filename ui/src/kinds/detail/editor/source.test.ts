@@ -86,6 +86,30 @@ it('does not turn a projected Pod body into an editable manifest', () => {
   expect(printSource(resourceSourceBody(projected, podIdentity))).not.toMatch(/^(?:apiVersion|kind):/m);
 });
 
+it('masks the existing annotation policy throughout an embedded manifest without changing its raw receipt', () => {
+  const body = jsonToValue({
+    ...object,
+    metadata: { ...object.metadata, annotations: { owner: 'platform', 'kubectl.kubernetes.io/last-applied-configuration': 'old-manifest-value' } },
+    spec: { ...object.spec, embedded: [{ metadata: { annotations: { 'example.io/DB_PWD': 'nested-password-value' } } }] },
+  });
+  const observed = { ...pod, body };
+  expect(canDraftSource(observed, podIdentity)).toBe(false);
+  const visible = printSource(resourceSourceBody(observed, podIdentity));
+  expect(visible).toContain('owner: platform');
+  expect(visible).toContain('example.io/DB_PWD: ••••••••');
+  expect(visible).not.toContain('old-manifest-value');
+  expect(visible).not.toContain('nested-password-value');
+  expect(printSource(body)).toContain('nested-password-value');
+});
+
+it('does not admit an authored protected annotation as a checked change', () => {
+  const edited = printSource(jsonToValue({
+    ...object,
+    metadata: { ...object.metadata, annotations: { 'example.io/DOCKER_AUTH_CONFIG': 'auth-fixture-value' } },
+  }));
+  expect(checkResourceSource(edited, pod, podIdentity)).toEqual({ kind: 'invalid', message: 'Protected annotations cannot be changed in the editor.' });
+});
+
 it('describes unsupported YAML features without naming a workload kind', () => {
   expect(() => parseSource('extra: &owned [*owned]')).toThrow(/^(?!.*\bPod\b).*aliases.*not supported/i);
   expect(() => parseSource('%YAML 1.1\n---\nspec: {}\n')).toThrow(/^(?!.*\bPod\b).*YAML 1\.2/i);
@@ -100,6 +124,19 @@ it('uses the exact served group and version rather than assuming v1', () => {
   expect(text).toContain('apiVersion: batch/v1beta1\nkind: CronJob\n');
   expect(checkResourceSource(text.replace('v1beta1', 'v1'), observed, identity)).toMatchObject({ kind: 'invalid' });
   expect(canDraftSource({ ...observed, representation: { ...observed.representation, id: 'kubernetes.object.v1/apps/v1beta1' } }, identity)).toBe(false);
+});
+
+it('restores TypeMeta for a complete CRD source with a nonstandard version name', () => {
+  const identity = { ...podIdentity, kind: 'Widget', type: 'k8s:example.com/widgets' };
+  const id = 'kubernetes.object.v1/example.com/preview-2';
+  const { kind: _kind, apiVersion: _version, ...value } = object;
+  const observed = {
+    ...pod, body: jsonToValue(value), representation: { id, revision: id },
+    reference: { ...pod.reference, address: { ...pod.reference.address, type: identity.type } },
+  };
+  const text = printSource(resourceSourceBody(observed, identity));
+  expect(text).toContain('apiVersion: example.com/preview-2\nkind: Widget\n');
+  expect(checkResourceSource(text, observed, identity)).toEqual({ kind: 'unchanged' });
 });
 
 it('requires the route, native address, metadata, UID and revision to name the same workload', () => {

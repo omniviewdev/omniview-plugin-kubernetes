@@ -1,10 +1,11 @@
-import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ResourceDeleteTargetV1 } from '../../contract/v1';
 import type { KindDetail } from '../definition';
 import { matchesAcquisition, resourceDeleteTarget } from '../delete';
 import { readKindState, type KindFailure, type KindState } from '../state';
+import { useBindingRecovery } from '../useBindingRecovery';
 import { FIRST_SET, PLUGIN_ID, settled } from '../useKindRows';
 
 // How the page of one object reads it, for every kind, behind this one file: by its namespace (a kind that lives in one) and its name. It is the Pod page's read (`pod/data/usePod.ts`), generalised.
@@ -57,7 +58,10 @@ export type UseKindObjectOptions = {
 /** A record is the object when its address says so: the host's identity of the object, not a field of its body. The view holds that one record; the check keeps the page from showing another object should a view ever hold more. */
 function isTheObject({ record }: HostRecord, inNamespace: boolean, namespace: string | undefined, name: string): boolean {
   const { address } = record.reference;
-  return address.id === name && (!inNamespace || address.scope.some((entry) => entry.dimension === 'namespace' && entry.value === namespace));
+  const [scope] = address.scope;
+  return address.id === name && (inNamespace
+    ? address.scope.length === 1 && scope?.dimension === 'namespace' && scope.value === namespace
+    : address.scope.length === 0);
 }
 
 /**
@@ -71,20 +75,24 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
   const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
   const served = resourceTypes.data?.find((type) => type.type === kind.type);
+  // Never ask the editor to resolve a Secret's default/raw representation.
+  const secret = kind.type === 'k8s:/secrets';
+  const declaredModel = served?.modelRepresentation;
+  const model = secret && declaredModel?.startsWith('kubernetes.model.v1/') ? declaredModel : undefined;
+  const supported = served !== undefined && (!secret || model !== undefined);
   const scope = useMemo<QueryScope>(
     () => [...(inNamespace ? [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }] : []), { dimension: 'name', match: 'oneOf' as const, values: [name] }],
     [inNamespace, namespace, name],
   );
+  const resolution = JSON.stringify([pluginID, connectionID, kind.type, namespace, name, model]);
   const target = useResolvedResourceTarget({
-    pluginID,
-    route,
-    type: kind.type,
-    scope,
-    enabled: served !== undefined && reading,
+    pluginID, route, type: kind.type, scope,
+    ...(model === undefined ? {} : { representation: model }),
+    enabled: supported && reading,
   });
   const admission = target.data;
   const request =
-    !reading || !served || admission === undefined
+    !reading || !supported || admission === undefined || (secret && admission.target.representation !== model)
       ? undefined
       : {
           targetId: admission.targetId,
@@ -94,7 +102,7 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
     served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
 
   const collection = useResources({ pluginID, request, collection: true, live });
-  return { inNamespace, reading, readiness, resourceTypes, served, live, target, admission, collection };
+  return { inNamespace, readiness, resourceTypes, served, supported, resolution, target, admission, request, collection };
 }
 
 /**
@@ -102,7 +110,7 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
  * advertises it. The collection is the object's own complete snapshot, so an object that is not in it is not there (`empty`), and one that leaves it later is gone.
  */
 export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
-  const { inNamespace, reading, readiness, resourceTypes, served, target, collection } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
+  const { inNamespace, readiness, resourceTypes, served, supported, resolution, target, admission: acquired, request, collection } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
   const everything = collection.resources.data;
   const connected = readiness.phase === 'connected';
   const records = connected ? everything?.records : undefined;
@@ -118,19 +126,36 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const { state, failure } = readKindState({
     phase: readiness.phase,
     message: readiness.message,
-    catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
+    catalog: { loaded: resourceTypes.data !== undefined, offersType: supported, error: resourceTypes.error },
     target: { error: target.error },
     read: { error: collection.resources.error, source: collection.source },
     rows: record === undefined ? 0 : 1,
     complete,
   });
 
+  // A readable publication can move to another authority behind the same target ID.
+  const refreshing = complete && ((collection.resources.isFetching && !collection.resources.isPlaceholderData) || collection.isSyncing);
+  const snapshot = collection.acquired?.page;
+  const publication = snapshot === everything ? snapshot?.view : undefined;
+  const readError = collection.resources.error ?? collection.source?.error;
+  const bound = request !== undefined && acquired !== undefined &&
+    acquired.target.type === kind.type && acquired.target.route.connection === connectionID;
+  const readable = bound && (state.kind === 'loaded' || state.kind === 'empty') && readError == null && failure === undefined && !refreshing &&
+    collection.isAcquiredRequestCurrent && collection.isSynced &&
+    publication?.readableGeneration !== undefined && publication.readableGeneration === publication.viewGeneration;
+  const observed = readable && record !== undefined && acquired !== undefined && matchesAcquisition(record, acquired) ? record : undefined;
+  const bindingChanged = bound && (
+    (readError != null && parseAppError(readError).code === 'RESET_REQUIRED') ||
+    (readable && record !== undefined && observed === undefined)
+  );
+
   const { connect, retry: retryConnection } = readiness;
   const refetchCatalog = resourceTypes.refetch;
   const refetchTarget = target.refetch;
   const refetchCollection = collection.resources.refetch;
   const catalogFailed = resourceTypes.error !== null && resourceTypes.error !== undefined;
-  const targetFailed = target.error !== null && target.error !== undefined;
+  const resolveTarget = bindingChanged || target.error != null;
+  useBindingRecovery(resolution, bindingChanged, readable && (record === undefined || observed !== undefined), refetchTarget);
 
   const retry = useCallback(
     async () => settled(async () => {
@@ -142,33 +167,11 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
         return refetchCatalog();
       }
 
-      return targetFailed ? refetchTarget() : refetchCollection();
+      return resolveTarget ? refetchTarget() : refetchCollection();
     }),
-    [connected, catalogFailed, targetFailed, retryConnection, refetchCatalog, refetchTarget, refetchCollection],
+    [connected, catalogFailed, resolveTarget, retryConnection, refetchCatalog, refetchTarget, refetchCollection],
   );
-  const refresh = useCallback(async () => settled(async () => refetchCollection()), [refetchCollection]);
-  // A record kept from a view the page left is read again once more (`placeholderData`): that is not a refresh. A source that resynchronises behind it is.
-  const refreshing = complete && ((collection.resources.isFetching && !collection.resources.isPlaceholderData) || collection.isSyncing);
-  const acquired = target.data;
-  const snapshot = collection.acquired?.page;
-  // A receipt from another publication cannot authorize the displayed record.
-  const publication = snapshot === everything ? snapshot?.view : undefined;
-  const observed =
-    record !== undefined &&
-    reading &&
-    state.kind === 'loaded' &&
-    failure === undefined &&
-    !refreshing &&
-    collection.isAcquiredRequestCurrent &&
-    collection.isSynced &&
-    publication?.readableGeneration !== undefined &&
-    publication.readableGeneration === publication.viewGeneration &&
-    acquired !== undefined &&
-    acquired.target.type === kind.type &&
-    acquired.target.route.connection === connectionID &&
-    matchesAcquisition(record, acquired)
-      ? record
-      : undefined;
+  const refresh = useCallback(async () => settled(resolveTarget ? refetchTarget : refetchCollection), [resolveTarget, refetchTarget, refetchCollection]);
   let deleteTarget: KindObjectView['deleteTarget'];
   if (observed !== undefined && acquired !== undefined && served !== undefined && collection.isSynced && collection.resources.isSuccess) {
     const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);

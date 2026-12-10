@@ -35,7 +35,7 @@ describe('the page of a PersistentVolumeClaim', () => {
 
   it('refers to the volume and the class, so that both are links to the pages of the plugin', () => {
     const refs = persistentVolumeClaimOverview(record(bound)).details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
-    expect(refs).toEqual([{ kind: 'PersistentVolume', name: 'pvc-1234' }, { kind: 'StorageClass', name: 'fast' }]);
+    expect(refs).toEqual([{ group: '', kind: 'PersistentVolume', name: 'pvc-1234' }, { group: 'storage.k8s.io', kind: 'StorageClass', name: 'fast' }]);
   });
 
   it('links the Volume field to the page of the PersistentVolume, by its name alone, and the class to the page of the StorageClass', () => {

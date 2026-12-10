@@ -137,7 +137,7 @@ describe('Needs attention: one row for the objects of a kind that fail in one wa
     expect(model({ pods: observation(podDefinition, { failing }) }).attention?.rows[0]?.to).toEqual({ page: 'pods' });
   });
 
-  it('links one object to its own page when the plugin has one, as the mock opens it', () => {
+  it('links one object to its detail page', () => {
     const pod = model({ pods: observation(podDefinition, { failing: [failingOf('api-1', 'Error', 'error')] }) }).attention?.rows[0]?.to;
     const node = model({ nodes: observation(nodeDefinition, { failing: [failingOf('n1', 'NotReady', 'error', { namespace: '' })] }) }).attention?.rows[0]?.to;
     const claim = model({ claims: observation(persistentVolumeClaimDefinition, { failing: [failingOf('data', 'Pending', 'attention')] }) }).attention?.rows[0]?.to;

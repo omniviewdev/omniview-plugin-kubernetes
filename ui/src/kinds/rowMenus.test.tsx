@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CAPABILITIES_KEY, useRowCapabilities } from '../extensions/capabilities';
 import { podFacts } from '../extensions/pod';
-import { podPageDefinition } from '../pod';
+import { podPage } from '../pod';
 import { toPodDetail } from '../pod/data/object';
 
 import { configMapDefinition } from './configmaps/definition';
@@ -215,14 +215,15 @@ describe('what selection and row commands call an object', () => {
   });
 
   it('is the object\'s own name in the heading of a page of one object, which the host takes from the route\'s parameter the page names its object by', () => {
-    // The host's heading is the route parameter named by the definition's `identity.name` (`headingOf`), and the link of a row's name, which is the route that opens the page, carries the object's name under it.
+    // The row's target must carry the name under the heading parameter declared by the page it opens.
     const pages = kindPages();
-    for (const kind of KINDS.filter((candidate) => candidate.detail !== undefined)) {
-      const found = kind === podDefinition ? { definition: podPageDefinition } : pages[kind.detail?.page ?? ''];
-      const definition = found && 'definition' in found ? found.definition : undefined;
-      expect(definition?.identity.name, kind.kind).toBe('name');
-      const row = { key: 'row-key', name: 'one', namespace: kind.namespaced ? 'shop' : '', nameTail: 0, createdAt: undefined };
-      expect(rowTarget(kind.detail, row)?.params[definition?.identity.name ?? ''], kind.kind).toBe('one');
+    for (const kind of KINDS) {
+      const target = rowTarget(kind, { name: 'one', namespace: kind.namespaced ? 'shop' : '' });
+      if (target === undefined) throw new Error(`No detail target for ${kind.kind}`);
+      const page = target.page === podDefinition.detail.page ? podPage : pages[target.page];
+      if (page?.kind !== 'detail') throw new Error(`No detail page for ${kind.kind}`);
+      expect(page.definition.kind).toBe(kind.kind);
+      expect(target.params[page.definition.identity.name], kind.kind).toBe('one');
     }
   });
 });

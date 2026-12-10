@@ -55,7 +55,7 @@ export function configurationOf(spec: PodSpecDetail, namespace: string | undefin
     const id = `${kind}:${name}`;
     let one = found.get(id);
     if (one === undefined) {
-      one = { ref: { kind, name, namespace }, env: new Map(), envFrom: new Map(), mounts: new Map(), pulls: new Set() };
+      one = { ref: { group: '', kind, name, namespace }, env: new Map(), envFrom: new Map(), mounts: new Map(), pulls: new Set() };
       found.set(id, one);
     }
 

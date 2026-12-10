@@ -109,7 +109,7 @@ func admitNativeSchemaTarget(snapshot *nativeCatalogSnapshot, request resourcev2
 			}
 			for _, served := range nativeServedVersions(native) {
 				gv := served.GVR.GroupVersion().String()
-				if len(native.Served) == 0 || representation.ID == nativeRepresentationVersion+"/"+gv || representation.ID == nativeModelRepresentationVersion+"/"+gv {
+				if len(native.Served) == 0 || representation.ID == nativeRepresentationVersion+"/"+gv || representation.ID == resourcers.ModelRepresentationPrefix+gv {
 					return served, true, nil
 				}
 			}
