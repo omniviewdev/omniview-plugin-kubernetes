@@ -28,6 +28,8 @@ export type KindObjectView = {
   readonly currentRecord: HostRecord | undefined;
   /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
   readonly currentTarget?: ResolvedResourceTarget | undefined;
+  /** Discovery and scope qualify the verb; only the cluster can authorize it. */
+  readonly canPreviewApply?: boolean | undefined;
   /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
   readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
@@ -186,6 +188,12 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     }
   }
 
+  const canPreviewApply = kind.type !== 'k8s:/secrets' && (served?.capabilities.some(capability => capability.operation === 'apply' &&
+    capability.scope.every(constraint => {
+      const value = constraint.dimension === 'name' ? name : constraint.dimension === 'namespace' && inNamespace ? namespace : undefined;
+      return value !== undefined && (constraint.match === 'any' || constraint.values.includes(value));
+    })) ?? false);
+
   return {
     state,
     failure,
@@ -193,6 +201,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     readableRecord: observed !== undefined && observed.record.representation.id === acquired?.target.representation ? observed : undefined,
     currentRecord: collection.isLive ? observed : undefined,
     currentTarget: collection.isLive && observed !== undefined ? acquired : undefined,
+    canPreviewApply,
     deleteTarget,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,

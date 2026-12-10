@@ -14,6 +14,7 @@ export function detailPage(kind: KindDefinition<KindRow>, resolve: (ref: ObjectR
   const subject = { kind: kind.kind, type: kind.type, nouns: kind.nouns, detail };
   return {
     kind: 'detail',
+    reviewResourceType: kind.type,
     definition: {
       kind: kind.kind,
       // The kind's glyph, and the key of its type's visual: the header and the tab draw the object's visual over both.

@@ -13,15 +13,15 @@ export const EDITOR_TAB = { id: 'editor', label: 'Editor', icon: 'code' } as con
 const ManifestEditor = lazy(() => import('./ManifestEditor'));
 const loading = createElement('div', { role: 'status' }, createElement(Icon, { name: 'loader-circle' }), 'Loading editor');
 
-type EditorSource = Pick<DetailPageViewV1, 'source' | 'unsaved'>;
-type EditorObservation = Pick<KindObjectView, 'state' | 'failure' | 'readableRecord' | 'currentRecord' | 'currentTarget'>;
+type EditorSource = Pick<DetailPageViewV1, 'source' | 'unsaved' | 'resourceChangeSource'>;
+type EditorObservation = Pick<KindObjectView, 'state' | 'failure' | 'readableRecord' | 'currentRecord' | 'currentTarget' | 'canPreviewApply'>;
 
 /** Keep the draft with this visit, even when the editor tab or live record is gone. */
 export function useDetailEditor(
   source: DetailSource,
   view: EditorObservation,
   { kind, type, name, namespace }: SourceIdentity,
-  { plugin, route }: Pick<ContextV1, 'plugin' | 'route'>,
+  { plugin, route, reviewResourceChange }: Pick<ContextV1, 'plugin' | 'route' | 'reviewResourceChange'>,
   selectedConnection: string | undefined,
   exact: boolean,
 ): EditorSource {
@@ -56,6 +56,7 @@ export function useDetailEditor(
   const target = view.currentTarget;
   const observed = exact && readable !== undefined && readable === view.currentRecord &&
     target?.target.representation === readable.record.representation.id ? readable : undefined;
+  const review = view.canPreviewApply ? reviewResourceChange : undefined;
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind} is denied`, message: failureMessage } :
     access === 'needs-sign-in' ? { title: `Sign in to open the ${kind} editor`, message: failureMessage } :
@@ -75,7 +76,12 @@ export function useDetailEditor(
           displayed: readable?.record,
           current: observed,
           target: observed === undefined ? undefined : target,
+          reviewResourceChange: review,
         })),
   };
-  return { source: { ...source, view: { ...presented, tabs: { ...presented?.tabs, editor } } }, unsaved };
+  return {
+    source: { ...source, view: { ...presented, tabs: { ...presented?.tabs, editor } } },
+    unsaved,
+    resourceChangeSource: unavailable === undefined && review !== undefined ? observed : undefined,
+  };
 }

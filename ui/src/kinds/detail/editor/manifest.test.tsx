@@ -314,14 +314,15 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   const saved = source().value;
   expect(saved).toContain('apiVersion: v1\nkind: Pod\n');
   fireEvent.change(source(), { target: { value: saved.replace('cart-api', 'other-name') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
   expect(screen.getByRole('img', { name: /local draft.*check failed/i })).toHaveAccessibleDescription(/keep the pod identity/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/check failed.*keep the pod identity/i);
   fireEvent.change(source(), { target: { value: saved.replace('busybox:1', 'busybox:2') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
   expect(screen.getByRole('img', { name: /local draft.*local checks passed/i })).toHaveAccessibleDescription(/nothing was sent/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/local checks passed/i);
   expect(screen.queryByRole('button', { name: /^Save/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Preview on cluster' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
   const review = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
@@ -335,6 +336,68 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   page.rerender(<Page />);
   await settleEditorMount();
   expect(source().value).toContain('busybox:3');
+});
+
+it.each(['applied', 'outcome-unknown'] as const)('preserves later edits after a %s acknowledgement', async result => {
+  const pending = Promise.withResolvers<typeof result>();
+  const reviewResourceChange = vi.fn<NonNullable<ContextV1['reviewResourceChange']>>(async () => pending.promise);
+  present(initial, { canPreviewApply: true });
+  await mountEditor(<Page location={{ ...context, reviewResourceChange }} />);
+  const preview = screen.getByRole('button', { name: 'Preview on cluster' });
+  expect(preview).toHaveAttribute('aria-disabled', 'true');
+  const text = source().value.replace('spec:\n', 'spec:\n  exact: 9223372036854775807\n');
+  fireEvent.change(source(), { target: { value: text } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
+  expect(reviewResourceChange).not.toHaveBeenCalled();
+  fireEvent.click(preview);
+  const [record, input, signal] = reviewResourceChange.mock.calls[0];
+  expect(record).toBe(initial);
+  expect(input).toMatchObject({ kind: 'map', value: { spec: { kind: 'map', value: { exact: { kind: 'int64', value: '9223372036854775807' } } } } });
+  expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
+
+  fireEvent.change(source(), { target: { value: text.replace('busybox:1', 'busybox:2') } });
+  expect(signal.aborted).toBe(true);
+  await act(async () => { pending.resolve(result); });
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+  expect(source().value).toContain('busybox:2');
+  expect(preview).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Compare with latest' })).toBeEnabled();
+});
+
+it.each(['conflict', 'outcome-unknown'] as const)('requires a new baseline, check and preview after %s', async result => {
+  const reviewResourceChange = vi.fn<NonNullable<ContextV1['reviewResourceChange']>>()
+    .mockResolvedValueOnce(result).mockResolvedValueOnce('cancelled');
+  present(initial, { canPreviewApply: true });
+  const location = { ...context, reviewResourceChange };
+  const page = await mountEditor(<Page location={location} />);
+  fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview on cluster' }));
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Pod editor feedback' }))
+    .toHaveTextContent(result === 'conflict' ? 'Apply conflict' : 'Apply outcome unknown'));
+  const updated = record('busybox:1', '18');
+  const body = runtime.jsonToValue({
+    metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18', labels: { remote: 'kept' } },
+    spec: { containers: [{ name: 'app', image: 'busybox:1' }] },
+  });
+  const latest = { ...updated, record: { ...updated.record, body } };
+  present(latest, { canPreviewApply: true });
+  page.rerender(<Page location={location} />);
+  expect(screen.getByRole('button', { name: 'Preview on cluster' })).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with latest' }));
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote: kept');
+  expect(reviewResourceChange).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Rebase draft' }));
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(source().value).toContain('resourceVersion: "18"');
+  expect(source().value).toContain('remote: kept');
+  expect(source().value).toContain('image: local:2');
+  const preview = screen.getByRole('button', { name: 'Preview on cluster' });
+  expect(preview).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
+  await act(async () => { fireEvent.click(preview); });
+  expect(reviewResourceChange.mock.calls[1][0]).toBe(latest);
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
 it('does not let Undo resurrect a previous live revision or replaced Pod', async () => {
@@ -827,7 +890,7 @@ it('keeps the Service Overview and checks YAML changes without an OpenAPI schema
   expect(yaml).not.toHaveAttribute('readonly');
   await waitFor(() => expect(screen.getByRole('status', { name: 'Service editor feedback' })).toHaveTextContent('Schema assistance unavailable'));
   fireEvent.change(yaml, { target: { value: yaml.value.replace('port: 8080', 'port: 8081') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
   expect(screen.getByRole('status', { name: 'Service editor feedback' })).toHaveTextContent(/local checks passed.*nothing was sent/i);
 });
 
@@ -843,10 +906,10 @@ it('checks a cluster-scoped Node draft without a namespace', async () => {
   expect(yaml.value).not.toContain('namespace:');
   const changed = yaml.value.replace('unschedulable: false', 'unschedulable: true');
   fireEvent.change(yaml, { target: { value: changed } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
   expect(screen.getByRole('status', { name: 'Node editor feedback' })).toHaveTextContent('Local checks passed');
   fireEvent.change(yaml, { target: { value: changed.replace('metadata:\n', 'metadata:\n  namespace: checkout\n') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
   expect(screen.getByRole('status', { name: 'Node editor feedback' })).toHaveTextContent(/check failed.*keep the node identity/i);
 });
 
@@ -904,7 +967,7 @@ it.each([
   expect(yaml).toHaveAttribute('readonly');
   expect(yaml.value).toContain('data:\n  password:\n    size: 12');
   expect(screen.getByRole('status', { name: 'Secret editor feedback' })).toHaveTextContent('Secret values are not sent.');
-  expect(screen.getByRole('button', { name: 'Check changes' })).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByRole('button', { name: 'Check locally' })).toHaveAttribute('aria-disabled', 'true');
   expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
   expect(yaml.value).toContain('example.io/owner: platform');
   expect(yaml.value).not.toContain('protected-annotation-fixture');

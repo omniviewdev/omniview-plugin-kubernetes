@@ -405,9 +405,9 @@ Open a resource from its list to see its **Editor**. Resources with an
 sidebar, open **Discovered resources**, choose a kind, then choose an object.
 That list includes custom resources when the connection offers them for browsing.
 
-The editor offers local YAML and a diff. It does not send edits to Kubernetes.
-Each detail tab owns its draft. Switching to Overview keeps it, but closing the
-detail tab or reloading discards it.
+The editor offers local YAML and a diff. Each detail tab owns its draft.
+Switching to Overview keeps it, but closing the detail tab or reloading
+discards it.
 
 **Live** source follows the cluster until edited. A **Draft** keeps its original
 UID and resource version; compare with the latest source or reset explicitly.
@@ -417,6 +417,14 @@ Secret shows key names and sizes, never values. Opening the editor does not
 grant additional access. If the object cannot be read, the editor hides the
 manifest rather than showing an older copy. Schema assistance is optional and
 loads only when the editor needs it.
+
+On supported macOS hosts, **Check locally** validates the draft without a write.
+**Preview on cluster** runs a server dry run for an existing, fully readable
+resource. Review the predicted changes, then apply or cancel in the native
+confirmation. Apply never creates a resource, forces a conflict, or writes a
+Secret. On other hosts, the editor does not offer cluster preview or Apply.
+If the resource changed or the result is uncertain, compare with the latest
+source, rebase the draft, and check it again before requesting a new preview.
 
 ## Frontend CI
 

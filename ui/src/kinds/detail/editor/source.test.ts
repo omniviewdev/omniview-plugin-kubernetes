@@ -131,7 +131,7 @@ describe('checking an edited Pod source', () => {
   const text = printSource(pod.body);
 
   it('checks local changes against the frozen Pod identity without a write', () => {
-    expect(checkResourceSource(text.replace('busybox:1', 'busybox:2'), pod, podIdentity)).toEqual({ kind: 'valid' });
+    expect(checkResourceSource(text.replace('busybox:1', 'busybox:2'), pod, podIdentity)).toMatchObject({ kind: 'valid', input: { kind: 'map' } });
     for (const edited of [
       text.replace('cart-api', 'someone-else'),
       text.replace('checkout', 'another-namespace'),

@@ -57,6 +57,11 @@
   white-space: nowrap;
 }
 
+.result {
+  font-size: var(--ov-fs-12);
+  color: var(--ov-fg-muted);
+}
+
 .lens {
   display: inline-flex;
   align-items: center;

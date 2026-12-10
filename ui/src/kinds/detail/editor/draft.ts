@@ -1,6 +1,8 @@
 import type { ResourceRecord } from '@omniviewdev/runtime/ui/v1';
 import { useState } from 'react';
 
+import type { ResourceChangeReviewResultV1 } from '../../../contract/v1';
+
 import type { CheckResult } from './source';
 
 export type ResourceDraft = {
@@ -8,6 +10,7 @@ export type ResourceDraft = {
   readonly original: string;
   readonly text: string;
   readonly check?: CheckResult;
+  readonly review?: Exclude<ResourceChangeReviewResultV1, 'cancelled'> | undefined;
 };
 
 export type DraftStore = {

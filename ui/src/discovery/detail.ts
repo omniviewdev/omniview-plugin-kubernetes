@@ -72,6 +72,7 @@ function useDiscoveredResource(context: ContextV1): DetailPageViewV1 {
 
 export const discoveryResourcePage = {
   kind: 'detail',
+  reviewResourceType: { param: 'type' },
   definition: {
     kind: 'Resource',
     tile: { icon: DISCOVERY_NODE.icon },

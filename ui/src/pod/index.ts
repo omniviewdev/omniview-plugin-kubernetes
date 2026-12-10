@@ -23,4 +23,4 @@ export const podPageDefinition = {
 
 // The Pod page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's detail page draws, its one data hook and the read of its object ahead of it. `satisfies` is where the page's types
 // meet the contract's.
-export const podPage = { kind: 'detail', definition: podPageDefinition, usePage: usePodPage, usePrefetch: (context) => { usePrefetchObject(podDefinition, context); } } satisfies DetailPageV1;
+export const podPage = { kind: 'detail', reviewResourceType: podDefinition.type, definition: podPageDefinition, usePage: usePodPage, usePrefetch: (context) => { usePrefetchObject(podDefinition, context); } } satisfies DetailPageV1;

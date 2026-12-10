@@ -6,7 +6,8 @@ import { isProtectedAnnotation, MASK } from '../metadata';
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
 
 export type CheckResult =
-  | { readonly kind: 'valid' | 'unchanged' }
+  | { readonly kind: 'valid'; readonly input: Value }
+  | { readonly kind: 'unchanged' }
   | { readonly kind: 'invalid'; readonly message: string };
 
 type Fields = Extract<Value, { kind: 'map' }>['value'];
@@ -193,6 +194,7 @@ export function resourceSourceBody(record: ResourceRecord, source: SourceKind): 
 /** A retained or projected resource can be read, but it cannot start an editable draft. */
 export function canDraftSource(record: ResourceRecord, identity: SourceIdentity): boolean {
   const { address, incarnation } = record.reference;
+  if (address.type === 'k8s:/secrets') return false;
   const [namespace] = address.scope;
   const body = fields(record.body);
   const metadata = fields(body?.metadata);
@@ -244,5 +246,32 @@ export function checkResourceSource(text: string, baseline: ResourceRecord, iden
   }
   const changed = !equal(edited.status, original?.status) ? 'status' : SERVER_FIELDS.find((key) => !equal(editedMetadata[key], originalMetadata?.[key]));
   if (changed !== undefined) return { kind: 'invalid', message: `The cluster manages ${changed}. Keep it unchanged.` };
-  return { kind: equal(input, baselineBody) ? 'unchanged' : 'valid' };
+  return equal(input, baselineBody) ? { kind: 'unchanged' } : { kind: 'valid', input };
+}
+
+function replayEdits(base: Value | undefined, draft: Value, latest: Value | undefined): Value | undefined {
+  if (equal(base, draft)) return latest;
+  if (draft.kind !== 'map' || latest?.kind !== 'map' || (base !== undefined && base.kind !== 'map')) return draft;
+
+  const original = base?.value ?? {};
+  const merged = new Map(Object.entries(latest.value));
+  for (const key of Object.keys(original)) {
+    if (!Object.hasOwn(draft.value, key)) merged.delete(key);
+  }
+
+  for (const [key, authored] of Object.entries(draft.value)) {
+    const previous = Object.hasOwn(original, key) ? original[key] : undefined;
+    const next = replayEdits(previous, authored, merged.get(key));
+    if (next !== undefined) merged.set(key, next);
+  }
+
+  return { kind: 'map', value: Object.fromEntries(merged) };
+}
+
+/** Move only local edits to a fresh baseline. Lists are not merged without a schema for their semantics. */
+export function rebaseResourceSource(input: Value, baseline: ResourceRecord, latest: ResourceRecord, identity: SourceIdentity) {
+  const current = resourceSourceBody(latest, identity);
+  const updated = replayEdits(resourceSourceBody(baseline, identity), input, current) ?? current;
+  const original = printSource(current);
+  return { original, text: equal(current, updated) ? original : printSource(updated) };
 }
