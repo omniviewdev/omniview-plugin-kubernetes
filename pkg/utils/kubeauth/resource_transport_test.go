@@ -30,7 +30,9 @@ func TestResourceConstructorPreservesAuth(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("watch") == "true" {
-			io.WriteString(w, `{"type":"ADDED","object":{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata","metadata":{"name":"widgets.example.io","resourceVersion":"1"}}}`)
+			if _, err := io.WriteString(w, `{"type":"ADDED","object":{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadata","metadata":{"name":"widgets.example.io","resourceVersion":"1"}}}`); err != nil {
+				t.Errorf("write metadata watch event: %v", err)
+			}
 			return
 		}
 		io.WriteString(w, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"one","namespace":"ns"}}`)
