@@ -1,8 +1,6 @@
 import { CodeEditor, ConfirmDialog, DiffEditor, EditorWorkspace, ErrorBody, Icon, IconButton, tip, type EditorView, type IconName } from '@omniviewdev/kit';
 import { extensionRootOf, type ExtensionRootV1, type HostRecord, type ResolvedResourceTarget, type ResourceRecord } from '@omniviewdev/runtime/ui/v1';
-import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-
-import type { ResourceChangeReviewResultV1, ReviewResourceChangeV1 } from '../../../contract/v1';
+import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
@@ -21,19 +19,6 @@ type Notice = Feedback & { readonly detail: string };
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
-
-const REVIEW_FEEDBACK = {
-  applied: { icon: 'status-success', label: 'Earlier changes applied', detail: 'Your later edits are kept. Compare with the latest source before making a new preview.' },
-  conflict: { icon: 'status-warning', label: 'Apply conflict', detail: 'Your draft is kept. Compare with the latest source before making a new preview.' },
-  'outcome-unknown': { icon: 'status-warning', label: 'Apply outcome unknown', detail: 'The cluster may have applied the changes. Compare with the latest source before trying again.' },
-  unavailable: { icon: 'status-warning', label: 'Review unavailable', detail: 'No change was submitted. Open a fresh preview when the resource is readable.' },
-  forbidden: { icon: 'status-error', label: 'Cluster access denied', detail: 'The cluster did not authorize this change.' },
-  invalid: { icon: 'status-error', label: 'Change not accepted', detail: 'The cluster could not apply this draft. Check the changes before opening a new preview.' },
-  unsupported: { icon: 'status-info', label: 'Cluster preview not supported', detail: 'This resource cannot be applied from the editor.' },
-  timeout: { icon: 'status-warning', label: 'Review timed out', detail: 'No change was submitted. Open a fresh preview to try again.' },
-} as const satisfies Record<NonNullable<ResourceDraft['review']>, Notice>;
-const APPLIED: Notice = { icon: 'status-success', label: 'Changes applied', detail: 'The editor reads the saved resource again.' };
-const REVIEWING: Notice = { icon: 'loader-circle', label: 'Review pending', detail: 'Preview and confirmation take place in a native window.' };
 
 type ResetIntent = {
   readonly draft: ResourceDraft;
@@ -61,7 +46,6 @@ type Props = {
   readonly displayed: ResourceRecord | undefined;
   readonly current: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;
-  readonly reviewResourceChange?: ReviewResourceChangeV1 | undefined;
 };
 
 function documentKeys(record: ResourceRecord | undefined) {
@@ -82,7 +66,7 @@ export default function ManifestEditor(props: Props) {
   return <ManifestEditorWorkspace {...props} />;
 }
 
-function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target, reviewResourceChange }: Props) {
+function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, current: observed, target }: Props) {
   const { name, namespace, kind } = identity;
   const instance = useId();
   const draft = useSyncExternalStore(store.subscribe, store.read);
@@ -91,21 +75,13 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const [againstLatest, setAgainstLatest] = useState(false);
   const [resetting, setResetting] = useState<ResetIntent>();
   const [modelEpoch, setModelEpoch] = useState(0);
-  const [reviewing, setReviewing] = useState(false);
-  const [applied, setApplied] = useState(false);
   const [rebaseError, setRebaseError] = useState<string>();
-  const approval = useRef<AbortController | undefined>(undefined);
-  useLayoutEffect(() => () => {
-    approval.current?.abort();
-  }, [store]);
   const live = useMemo(() => observed !== undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, identity]);
   const current = live?.record;
   const editable = current !== undefined;
   const relation = draft === undefined ? 'clean' : !editable ? 'unavailable' :
     !sameResource(draft.baseline, current) ? 'replaced' : sameResourceRevision(draft.baseline, current) ? 'current' : 'changed';
-  const priorReview = draft?.review;
-  const needsFreshBaseline = priorReview === 'applied' || priorReview === 'conflict' || priorReview === 'outcome-unknown';
-  const canCompareLatest = relation === 'changed' || (relation === 'current' && needsFreshBaseline);
+  const canCompareLatest = relation === 'changed';
   const compareLatest = view === 'review' && againstLatest && canCompareLatest;
   const editableReview = editable && !compareLatest && (relation === 'clean' || relation === 'current');
   const baseline = draft?.baseline ?? displayed;
@@ -153,9 +129,6 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     relation === 'replaced' ? `This draft belongs to the previous ${kind}.` :
     relation === 'changed' ? `The live ${kind} changed. Review or reset the draft first.` : undefined;
   const checked = draft?.check;
-  const reviewReason = checkReason ?? (needsFreshBaseline ? 'Compare with the latest source and rebase the draft first.' :
-    checked?.kind !== 'valid' ? 'Check the draft locally first.' :
-    priorReview === 'unsupported' ? 'The cluster does not support this review.' : undefined);
 
   const edit = (next: string) => {
     const existing = store.read();
@@ -163,11 +136,8 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     const opening = existing?.baseline ?? displayed;
     if (opening === undefined) return;
     const saved = existing?.original ?? baselineText;
-    setApplied(false);
     setRebaseError(undefined);
-    const review = existing?.review === 'applied' || existing?.review === 'conflict' || existing?.review === 'outcome-unknown'
-      ? existing.review : undefined;
-    store.write(next === saved ? undefined : { baseline: opening, original: saved, text: next, review });
+    store.write(next === saved ? undefined : { baseline: opening, original: saved, text: next });
   };
   const check = () => {
     const existing = store.read();
@@ -175,49 +145,9 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       store.write({ ...existing, check: checkResourceSource(existing.text, existing.baseline, identity) });
     }
   };
-  const preview = async () => {
-    const existing = store.read();
-    if (approval.current !== undefined || existing !== draft || existing?.check?.kind !== 'valid' ||
-        reviewReason !== undefined || live === undefined || extensionRootOf(live) === undefined || reviewResourceChange === undefined) return;
-    const controller = new AbortController();
-    approval.current = controller;
-    const unwatch = store.subscribe(() => {
-      if (store.read() !== existing) controller.abort();
-    });
-    setReviewing(true);
-    let result: ResourceChangeReviewResultV1;
-    try {
-      result = await reviewResourceChange(live, existing.check.input, controller.signal);
-    } catch {
-      result = 'outcome-unknown';
-    } finally {
-      unwatch();
-      approval.current = undefined;
-      setReviewing(false);
-    }
-
-    const latest = store.read();
-    if (latest !== existing) {
-      if (latest?.baseline === existing.baseline && (result === 'applied' || result === 'conflict' || result === 'outcome-unknown')) {
-        setAgainstLatest(false);
-        store.write({ ...latest, review: result });
-      }
-      return;
-    }
-
-    if (result === 'applied') {
-      setApplied(true);
-      store.write(undefined);
-      setModelEpoch(epoch => epoch + 1);
-      setView('source');
-    } else if (result !== 'cancelled') {
-      setAgainstLatest(false);
-      store.write({ ...existing, review: result });
-    }
-  };
   const rebase = () => {
     const existing = store.read();
-    if (approval.current !== undefined || !compareLatest || existing === undefined || existing !== draft ||
+    if (!compareLatest || existing === undefined || existing !== draft ||
         live === undefined || extensionRootOf(live) === undefined) return;
     const local = existing.check ?? checkResourceSource(existing.text, existing.baseline, identity);
     if (local.kind === 'invalid') {
@@ -255,10 +185,9 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const mode = draft !== undefined ? DRAFT : editable ? LIVE : READ_ONLY;
   const readOnlyDraftReview = draft !== undefined && view === 'review' && !editableReview;
   const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
-  const clusterNotice = reviewing ? REVIEWING : priorReview === undefined ? applied ? APPLIED : undefined : REVIEW_FEEDBACK[priorReview];
   const notice: Notice | undefined = rebaseError !== undefined
     ? { icon: 'status-error', label: 'Draft not rebased', detail: rebaseError }
-    : clusterNotice ?? (
+    : (
       relation === 'changed' ? { icon: 'status-warning', label: `Live ${kind} changed`, detail: 'Your draft is kept. Compare it with the latest source.' } :
       relation === 'replaced' ? { icon: 'status-warning', label: `${kind} replaced`, detail: `Your draft belongs to the previous ${kind}.` } :
       relation === 'unavailable' ? { icon: 'status-warning', label: 'Live source unavailable', detail: 'Your draft is kept.' } :
@@ -344,7 +273,7 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             {notice === undefined ? null : <Icon name={notice.icon} />}
           </span>
           {feedbackDetail === undefined ? null : <span id={descriptionId} hidden>{feedbackDetail}</span>}
-          <span className={clusterNotice === undefined && rebaseError === undefined ? styles.announcement : styles.result}
+          <span className={rebaseError === undefined ? styles.announcement : styles.result}
             role="status" aria-label={`${kind} editor feedback`}>
             {notice === undefined ? stateLabel : `${feedbackLabel}. ${notice.detail}`}
           </span>
@@ -366,13 +295,9 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         )}
         {compareLatest ? (
           <IconButton icon="rotate-cw" label="Rebase draft" variant="secondary"
-            {...tip('Rebase draft\nKeep your edits on the latest saved source. Check the result before previewing again.')}
-            disabledReason={reviewing ? 'Close the native review first.' : undefined} onClick={rebase} />
-        ) : reviewResourceChange !== undefined && (editable || draft !== undefined) ? (
-          <IconButton icon="split" label="Preview on cluster" variant={reviewReason === undefined ? 'primary' : 'secondary'}
-            busy={reviewing} disabledReason={reviewReason} onClick={() => { void preview(); }} />
+            {...tip('Rebase draft\nKeep your edits on the latest saved source, then check the result locally.')}
+            onClick={rebase} />
         ) : null}
-        {reviewing ? <IconButton icon="close" label="Cancel review" variant="secondary" onClick={() => { approval.current?.abort(); }} /> : null}
       </footer>
       {resetting === undefined ? null : (
         <ConfirmDialog

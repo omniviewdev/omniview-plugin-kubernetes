@@ -338,76 +338,36 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   expect(source().value).toContain('busybox:3');
 });
 
-it('keeps the fallback draft local when the inline editor surface cannot open', async () => {
-  const reviewResourceChange = vi.fn<NonNullable<ContextV1['reviewResourceChange']>>();
+it.each([undefined, true] as const)('keeps editing local if the private surface is unavailable (host support: %s)', async inlineResourceEditor => {
+  const reviewResourceChange = vi.fn();
+  const location = { ...context, inlineResourceEditor, reviewResourceChange };
   present(initial, { canPreviewApply: true });
-  await mountEditor(<Page location={{ ...context, inlineResourceEditor: true, reviewResourceChange }} />);
+  await mountEditor(<Page location={location} />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'busybox:2') } });
   fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
   expect(source().value).toContain('busybox:2');
-  expect(screen.queryByRole('button', { name: 'Preview on cluster' })).not.toBeInTheDocument();
+  expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent('Nothing was sent to the cluster.');
+  expect(screen.queryByRole('button', { name: /apply|preview on cluster/i })).not.toBeInTheDocument();
   expect(reviewResourceChange).not.toHaveBeenCalled();
 });
 
-it.each(['applied', 'outcome-unknown'] as const)('preserves later edits after a %s acknowledgement', async result => {
-  const pending = Promise.withResolvers<typeof result>();
-  const reviewResourceChange = vi.fn<NonNullable<ContextV1['reviewResourceChange']>>(async () => pending.promise);
-  present(initial, { canPreviewApply: true });
-  await mountEditor(<Page location={{ ...context, reviewResourceChange }} />);
-  const preview = screen.getByRole('button', { name: 'Preview on cluster' });
-  expect(preview).toHaveAttribute('aria-disabled', 'true');
-  const text = source().value.replace('spec:\n', 'spec:\n  exact: 9223372036854775807\n');
-  fireEvent.change(source(), { target: { value: text } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
-  expect(reviewResourceChange).not.toHaveBeenCalled();
-  fireEvent.click(preview);
-  const [record, input, signal] = reviewResourceChange.mock.calls[0];
-  expect(record).toBe(initial);
-  expect(input).toMatchObject({ kind: 'map', value: { spec: { kind: 'map', value: { exact: { kind: 'int64', value: '9223372036854775807' } } } } });
-  expect(screen.queryByRole('button', { name: 'Apply changes' })).not.toBeInTheDocument();
-
-  fireEvent.change(source(), { target: { value: text.replace('busybox:1', 'busybox:2') } });
-  expect(signal.aborted).toBe(true);
-  await act(async () => { pending.resolve(result); });
-  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
-  expect(source().value).toContain('busybox:2');
-  expect(preview).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('button', { name: 'Compare with latest' })).toBeEnabled();
-});
-
-it.each(['conflict', 'outcome-unknown'] as const)('requires a new baseline, check and preview after %s', async result => {
-  const reviewResourceChange = vi.fn<NonNullable<ContextV1['reviewResourceChange']>>()
-    .mockResolvedValueOnce(result).mockResolvedValueOnce('cancelled');
-  present(initial, { canPreviewApply: true });
-  const location = { ...context, reviewResourceChange };
-  const page = await mountEditor(<Page location={location} />);
+it('rebases the local draft onto a new live revision without sending changes', async () => {
+  const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Preview on cluster' }));
-  await waitFor(() => expect(screen.getByRole('status', { name: 'Pod editor feedback' }))
-    .toHaveTextContent(result === 'conflict' ? 'Apply conflict' : 'Apply outcome unknown'));
   const updated = record('busybox:1', '18');
   const body = runtime.jsonToValue({
     metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18', labels: { remote: 'kept' } },
     spec: { containers: [{ name: 'app', image: 'busybox:1' }] },
   });
-  const latest = { ...updated, record: { ...updated.record, body } };
-  present(latest, { canPreviewApply: true });
-  page.rerender(<Page location={location} />);
-  expect(screen.getByRole('button', { name: 'Preview on cluster' })).toHaveAttribute('aria-disabled', 'true');
+  present({ ...updated, record: { ...updated.record, body } });
+  page.rerender(<Page />);
   fireEvent.click(screen.getByRole('button', { name: 'Compare with latest' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote: kept');
-  expect(reviewResourceChange).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Rebase draft' }));
   fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
   expect(source().value).toContain('resourceVersion: "18"');
   expect(source().value).toContain('remote: kept');
   expect(source().value).toContain('image: local:2');
-  const preview = screen.getByRole('button', { name: 'Preview on cluster' });
-  expect(preview).toHaveAttribute('aria-disabled', 'true');
-  fireEvent.click(screen.getByRole('button', { name: 'Check locally' }));
-  await act(async () => { fireEvent.click(preview); });
-  expect(reviewResourceChange.mock.calls[1][0]).toBe(latest);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
@@ -1001,7 +961,7 @@ it.each([
       coverage: { kind: 'partial', paths: ['/data', '/stringData'], reason: 'Secret values are not sent.' },
     },
   };
-  const location = { ...at('secret'), reviewResourceChange: vi.fn<NonNullable<ContextV1['reviewResourceChange']>>() };
+  const location = { ...at('secret'), inlineResourceEditor: true as const };
   following(projected, { modelRepresentation: secretModel, live, apply: true });
   const page = await mountEditor(<Page location={location} />);
   expect(vi.mocked(runtime.useResolvedResourceTarget)).toHaveBeenLastCalledWith(expect.objectContaining({

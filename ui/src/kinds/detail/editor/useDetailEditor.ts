@@ -22,7 +22,7 @@ export function useDetailEditor(
   source: DetailSource,
   view: EditorObservation,
   { kind, type, name, namespace }: SourceIdentity,
-  { plugin, route, reviewResourceChange, inlineResourceEditor }: Pick<ContextV1, 'plugin' | 'route' | 'reviewResourceChange' | 'inlineResourceEditor'>,
+  { plugin, route, inlineResourceEditor }: Pick<ContextV1, 'plugin' | 'route' | 'inlineResourceEditor'>,
   selectedConnection: string | undefined,
   exact: boolean,
 ): EditorSource {
@@ -59,7 +59,6 @@ export function useDetailEditor(
   const observed = exact && readable !== undefined && readable === view.currentRecord &&
     target?.target.representation === readable.record.representation.id ? readable : undefined;
   const eligible = view.canPreviewApply && observed !== undefined && !hasProtectedAnnotations(observed.record.body);
-  const review = !inlineResourceEditor && eligible ? reviewResourceChange : undefined;
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind} is denied`, message: failureMessage } :
     access === 'needs-sign-in' ? { title: `Sign in to open the ${kind} editor`, message: failureMessage } :
@@ -76,7 +75,6 @@ export function useDetailEditor(
         displayed: readable?.record,
         current: observed,
         target: observed === undefined ? undefined : target,
-        reviewResourceChange: review,
       }));
   const inline = inlineResourceEditor === true && eligible && unavailable === undefined && !unsaved;
   const editor: DetailTabContent = inline
@@ -85,6 +83,6 @@ export function useDetailEditor(
   return {
     source: { ...source, view: { ...presented, tabs: { ...presented?.tabs, editor } } },
     unsaved,
-    resourceChangeSource: unavailable === undefined && (inline || review !== undefined) ? observed : undefined,
+    resourceChangeSource: inline ? observed : undefined,
   };
 }
