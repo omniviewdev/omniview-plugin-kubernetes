@@ -7,6 +7,7 @@ import type { KindObjectView } from '../useKindObject';
 import { useResourceDraft } from './draft';
 import type { SourceIdentity } from './source';
 import { sameRepresentation, sameResource } from './sourceIdentity';
+import { hasProtectedAnnotations } from './sourceProjection';
 
 export const EDITOR_TAB = { id: 'editor', label: 'Editor', icon: 'code' } as const satisfies DetailTab;
 
@@ -40,7 +41,8 @@ export function useDetailEditor(
   const opening = ownsDraft ? draft.read()?.baseline : undefined;
   const projectionChanged = opening !== undefined && readable !== undefined &&
     (opening.reference.address.authority !== readable.record.reference.address.authority ||
-      !sameRepresentation(opening, readable.record) || readable.record.coverage.kind !== 'complete' || readable.record.coverage.paths.length !== 0);
+      !sameRepresentation(opening, readable.record) || readable.record.coverage.kind !== 'complete' ||
+      readable.record.coverage.paths.length !== 0 || hasProtectedAnnotations(readable.record.body));
   const recovered = privateVisit === key && exact && opening !== undefined && readable !== undefined &&
     !projectionChanged && sameResource(opening, readable.record);
   const privateDraft = (ownsDraft && (lostAccess || state.kind === 'not-found' || projectionChanged)) ||
@@ -56,7 +58,8 @@ export function useDetailEditor(
   const target = view.currentTarget;
   const observed = exact && readable !== undefined && readable === view.currentRecord &&
     target?.target.representation === readable.record.representation.id ? readable : undefined;
-  const review = view.canPreviewApply ? reviewResourceChange : undefined;
+  const review = reviewResourceChange !== undefined && view.canPreviewApply && observed !== undefined &&
+    !hasProtectedAnnotations(observed.record.body) ? reviewResourceChange : undefined;
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
   const unavailable = access === 'denied' ? { title: `Access to the ${kind} is denied`, message: failureMessage } :
     access === 'needs-sign-in' ? { title: `Sign in to open the ${kind} editor`, message: failureMessage } :

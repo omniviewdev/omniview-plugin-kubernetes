@@ -1,12 +1,13 @@
 import { DataView, Link, PageHeader, ResourceGlyph, Status, type DataTableColumn, type DataViewState } from '@omniviewdev/kit';
 import { parseAppError, resourceVisualKey, useResolvedResourceTarget, useResources } from '@omniviewdev/runtime/ui/v1';
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';
 import cells from '../kinds/cells.module.css';
 import { GENERIC_TILE, typeKeyOf } from '../kinds/definition';
 import { matchesAcquisition } from '../kinds/delete';
 import { readKindState } from '../kinds/state';
+import { useBindingRecovery } from '../kinds/useBindingRecovery';
 import { FIRST_SET, settled } from '../kinds/useKindRows';
 import { useRecordOpen } from '../landing/organization/recent';
 import { ALL_NAMESPACES, isNamespaced, scopeConstraint, scopeText } from '../sidebar/scope';
@@ -44,7 +45,7 @@ const rowKey = (row: Instance) => row.key;
 export function Instances({ context }: { readonly context: CustomPageContextV1 }) {
   const { plugin, scope: selection } = context;
   useRecordOpen(context);
-  const { access, readiness, phase, resourceTypes, types, served } = useDiscoveryCatalog(context);
+  const { access, readiness, phase, connectionError, resourceTypes, types, served } = useDiscoveryCatalog(context);
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
   const namespaced = served !== undefined && isNamespaced(served);
   const constraint = useMemo(() => namespaced ? scopeConstraint(scope) : undefined, [namespaced, scope]);
@@ -58,7 +59,8 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
   // Browsing admits only the model representation. Opening one object starts a separate, exact read.
   const admission = representation !== undefined && target.data?.target.representation === representation ? target.data : undefined;
   const request = admission === undefined ? undefined : { targetId: admission.targetId, request: { target: admission.target, pageSize: FIRST_SET } };
-  const collection = useResources({ pluginID: plugin, request, collection: true, live: false });
+  const live = served?.capabilities.some(({ operation }) => operation === 'sourceUpdates') ?? false;
+  const collection = useResources({ pluginID: plugin, request, collection: true, live });
   const snapshot = collection.resources.data;
   const readError = collection.resources.error ?? collection.source?.error;
   const publication = snapshot === collection.acquired?.page ? collection.view : undefined;
@@ -81,16 +83,7 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
     (records !== undefined && observed === undefined) ||
     (readError != null && parseAppError(readError).code === 'RESET_REQUIRED')
   );
-  const recovery = useRef<typeof resolution | undefined>(undefined);
-  useEffect(() => {
-    // A stale binding can be rejected at open or rebound behind its old target
-    // ID. Resolve once for this request; a new target ID alone must not retry.
-    if (recovery.current !== resolution || observed !== undefined) recovery.current = undefined;
-    if (bindingChanged && recovery.current !== resolution) {
-      recovery.current = resolution;
-      void settled(resolveAgain);
-    }
-  }, [bindingChanged, observed, resolution, resolveAgain]);
+  useBindingRecovery(resolution, bindingChanged, observed !== undefined, resolveAgain);
   const rows = observed ?? NO_ROWS;
   const complete = observed !== undefined && publication?.coverage?.enumeration === 'exhausted';
   const incomplete = observed !== undefined && !complete;
@@ -109,11 +102,13 @@ export function Instances({ context }: { readonly context: CustomPageContextV1 }
   };
   const denied = namespaced ? `You do not have permission to list this resource in ${scopeText(scope)}.` : 'You do not have permission to list this resource in this cluster.';
   const message = discoveryErrorMessage(state, denied);
-  const viewState: DataViewState = message !== undefined
-    ? { kind: 'error', title: state.kind === 'denied' ? 'Access denied' : undefined, message, onRetry: state.kind === 'denied' || state.kind === 'unsupported' || state.kind === 'not-found' ? undefined : refresh }
-    : bindingChanged ? { kind: 'error', title: 'Inventory changed', message: 'The resource list has changed. Try loading it again.', onRetry: refresh }
-      : incomplete && rows.length === 0 ? { kind: 'error', title: 'Inventory incomplete', message: 'No instances could be verified.', onRetry: refresh }
-        : state.kind === 'empty' ? { kind: 'empty', title: 'No instances' } : { kind: state.kind === 'loaded' ? 'ready' : 'loading' };
+  const viewState: DataViewState = connectionError !== undefined
+    ? { kind: 'error', title: "Couldn't connect", message: connectionError, onRetry: refresh }
+    : message !== undefined
+      ? { kind: 'error', title: state.kind === 'denied' ? 'Access denied' : undefined, message, onRetry: state.kind === 'denied' || state.kind === 'unsupported' || state.kind === 'not-found' ? undefined : refresh }
+      : bindingChanged ? { kind: 'error', title: 'Inventory changed', message: 'The resource list has changed. Try loading it again.', onRetry: refresh }
+        : incomplete && rows.length === 0 ? { kind: 'error', title: 'Inventory incomplete', message: 'No instances could be verified.', onRetry: refresh }
+          : state.kind === 'empty' ? { kind: 'empty', title: 'No instances' } : { kind: state.kind === 'loaded' ? 'ready' : 'loading' };
   const title = served?.displayName ?? 'Resource instances';
   return <DataView
     label={title}

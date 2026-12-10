@@ -59,7 +59,7 @@ function Page({ type, namespace }: { type: string; namespace?: string }) {
   const context: ContextV1 = { plugin: 'kubernetes', route: { page: DISCOVERED_RESOURCE, connection, params: { type, name, ...(namespace === undefined ? {} : { namespace }) } } };
   const { source } = discoveryResourcePage.usePage(context);
   const tab = source.view?.tabs.editor;
-  return <>{source.state.kind === 'failed' || source.state.kind === 'not-found' || source.state.kind === 'denied' ? source.state.message : null}{tab?.kind === 'custom' ? tab.content : null}</>;
+  return <><button type="button" onClick={() => { void source.refresh?.(); }}>Refresh resource</button>{source.state.kind === 'failed' || source.state.kind === 'not-found' || source.state.kind === 'denied' ? source.state.message : null}{tab?.kind === 'custom' ? tab.content : null}</>;
 }
 
 function catalog(error?: { code: string; title: string; message: string }) {
@@ -100,6 +100,33 @@ it('opens a namespaced CRD instance even without OpenAPI and hides it after the 
   page.rerender(<Page type={namespaced.type} namespace="team" />);
   expect(screen.getByText(/do not have permission to read Widget shared in namespace team/)).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+});
+
+it('re-resolves a rebound exact target instead of retrying its obsolete authority', async () => {
+  let authority = 'local:test';
+  const resolveAgain = vi.fn(async () => undefined);
+  vi.mocked(runtime.useResolvedResourceTarget).mockImplementation(({ enabled, route, scope, type }) => ({
+    data: enabled ? { targetId: 'target-1', target: { route, scope, type, provider: 'kubernetes', authority, representation } } : undefined,
+    refetch: resolveAgain,
+  } as never));
+  publish([fixture(namespaced, 'team', 'before-rebind')]);
+  const page = render(<Page type={namespaced.type} namespace="team" />);
+  const label = 'Widget YAML · shared';
+  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: label })).value).toContain('before-rebind');
+
+  const replacement = fixture(namespaced, 'team', 'after-rebind');
+  replacement.record.reference.address.authority = 'local:replacement';
+  publish([replacement]);
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(resolveAgain).toHaveBeenCalledTimes(1);
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect(resolveAgain).toHaveBeenCalledTimes(1);
+
+  resolveAgain.mockImplementationOnce(async () => { authority = 'local:replacement'; });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh resource' }));
+  page.rerender(<Page type={namespaced.type} namespace="team" />);
+  expect((await screen.findByRole<HTMLTextAreaElement>('textbox', { name: label })).value).toContain('after-rebind');
 });
 
 it('opens a cluster-scoped instance without a namespace and refuses a conflicting route', async () => {

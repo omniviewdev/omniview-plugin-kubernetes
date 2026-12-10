@@ -941,6 +941,39 @@ it('opens the generic editor from a list-only ServiceAccount name', async () => 
   expect(screen.queryByRole('region', { name: 'Overview' })).not.toBeInTheDocument();
 });
 
+it('replaces both clean ServiceAccount editor models with a read-only projection when a watch adds a protected annotation', async () => {
+  const account = nativeRecord(serviceAccountDefinition.type, { automountServiceAccountToken: false });
+  const location = at('serviceaccount');
+  following(account);
+  const page = await mountEditor(<Page location={location} />);
+  const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'ServiceAccount YAML · cart-api' });
+  expect(yaml).not.toHaveAttribute('readonly');
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  expect(screen.getByRole('textbox', { name: 'ServiceAccount YAML diff · cart-api' })).not.toHaveAttribute('readonly');
+
+  const protectedAccount = nativeRecord(serviceAccountDefinition.type, {
+    metadata: { ...route.params, uid: 'native-original', resourceVersion: '18', annotations: { 'example.io/DB_PWD': 'account-password-fixture', 'example.io/owner': 'platform' } },
+  });
+  protectedAccount.record.sourceRevision = '18';
+  following(protectedAccount);
+  page.rerender(<Page location={location} />);
+  const modified = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'ServiceAccount YAML diff · cart-api' });
+  expect(modified).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('example.io/DB_PWD: ••••••••');
+  expect(screen.getByLabelText('Original YAML')).not.toHaveTextContent('account-password-fixture');
+  expect(modified.value).not.toContain('account-password-fixture');
+  expect(modified.value).toContain('example.io/owner: platform');
+  expect(screen.getByRole('button', { name: 'Check locally' })).toHaveAttribute('aria-disabled', 'true');
+
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(yaml).toHaveAttribute('readonly');
+  expect(yaml.value).toBe(modified.value);
+  following(protectedAccount, { readable: false });
+  page.rerender(<Page location={location} />);
+  expect(screen.getByText('Manifest unavailable')).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+});
+
 const secretModel = 'kubernetes.model.v1/v1';
 
 it.each([
@@ -994,7 +1027,7 @@ it.each([
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 });
 
-it('keeps a draft private when the same resource becomes readable only as a projection', async () => {
+it.each(['partial provider coverage', 'a protected annotation'] as const)('keeps a draft private when the current resource shows %s', async (projection) => {
   const host = nativeRecord('k8s:/services', { spec: { type: 'ClusterIP' } });
   const location = at('service');
   following(host);
@@ -1003,17 +1036,24 @@ it('keeps a draft private when the same resource becomes readable only as a proj
   const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: label });
   fireEvent.change(yaml, { target: { value: `${yaml.value}# local draft\n` } });
 
-  following({
+  const updated = projection === 'partial provider coverage' ? {
     ...host, record: {
       ...host.record,
       body: runtime.jsonToValue({ metadata: route.params }),
       coverage: { kind: 'partial', paths: ['/spec'] },
     },
+  } : nativeRecord('k8s:/services', {
+    metadata: { ...route.params, uid: 'native-original', resourceVersion: '17', annotations: { 'example.io/DB_PWD': 'protected-watch-fixture' } },
   });
+  following(updated);
   page.rerender(<Page location={location} />);
   expect(screen.getByText('Local draft unavailable')).toBeVisible();
   expect(screen.queryByRole('textbox', { name: label })).not.toBeInTheDocument();
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+
+  following(host, { readable: false });
+  page.rerender(<Page location={location} />);
+  expect(screen.queryByRole('textbox', { name: label })).not.toBeInTheDocument();
 
   following(host);
   page.rerender(<Page location={location} />);

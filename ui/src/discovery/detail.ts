@@ -19,7 +19,7 @@ const clusterIdentity = { identity: ['name'] } as const;
 function useDiscoveredResource(context: ContextV1): DetailPageViewV1 {
   const { plugin, route } = context;
   const { name = '', namespace, type = '' } = route.params;
-  const { connection, connectionID, readiness, phase, resourceTypes, types, served } = useDiscoveryCatalog(context);
+  const { connection, connectionID, readiness, phase, connectionError, resourceTypes, types, served } = useDiscoveryCatalog(context);
   const namespaced = served !== undefined && isNamespaced(served);
   // The catalog owns scope. An incomplete or contradictory route never reads another object.
   const valid = name !== '' && (namespaced ? !!namespace : namespace === undefined);
@@ -43,9 +43,11 @@ function useDiscoveredResource(context: ContextV1): DetailPageViewV1 {
   const words = { kind, plural: 'this resource type', name, namespace };
   // If catalog access fails, the disabled object read cannot carry that denial.
   const observed = served === undefined ? { ...object, ...catalog, retry: retryCatalog } : object;
-  const state = served !== undefined && !valid
-    ? { kind: 'not-found' as const, message: 'The resource address does not match its scope.' }
-    : detailState(observed, words);
+  const state = connectionError !== undefined
+    ? { kind: 'failed' as const, message: connectionError, retry: () => { void retryCatalog(); } }
+    : served !== undefined && !valid
+      ? { kind: 'not-found' as const, message: 'The resource address does not match its scope.' }
+      : detailState(observed, words);
   const record = object.readableRecord;
   const body = record?.record.body;
   const metadata = body?.kind === 'map' ? body.value.metadata : undefined;

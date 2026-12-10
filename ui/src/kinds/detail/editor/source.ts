@@ -1,8 +1,7 @@
 import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v1';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
-import { isProtectedAnnotation, MASK } from '../metadata';
-
+import { annotationProjection, hasProtectedAnnotations } from './sourceProjection';
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';
 
 export type CheckResult =
@@ -159,35 +158,14 @@ function agreesWithType(body: Fields, kind: string, apiVersion: string): boolean
     (!Object.hasOwn(body, 'apiVersion') || string(body.apiVersion) === apiVersion);
 }
 
-const ANNOTATION_MASK = { kind: 'string', value: MASK } as const;
-
-/** Mask credential annotations on projected Secrets before creating any editor model. */
-function maskSecretAnnotations(body: Value): Value {
-  if (body.kind !== 'map') return body;
-  const metadata = fields(body.value.metadata);
-  const annotations = fields(metadata?.annotations);
-  if (annotations === undefined) return body;
-
-  let masked: Record<string, Value> | undefined;
-  for (const key in annotations) {
-    if (!Object.hasOwn(annotations, key) || !isProtectedAnnotation(key)) continue;
-    (masked ??= { ...annotations })[key] = ANNOTATION_MASK;
-  }
-  return masked === undefined ? body : {
-    kind: 'map',
-    value: { ...body.value, metadata: { kind: 'map', value: { ...metadata, annotations: { kind: 'map', value: masked } } } },
-  };
-}
-
 /** Kubernetes LIST omits item TypeMeta. Restore it only from the exact, complete raw representation. */
 export function resourceSourceBody(record: ResourceRecord, source: SourceKind): Value {
-  const { provider, type } = record.reference.address;
-  if (provider === 'kubernetes' && type === 'k8s:/secrets') return maskSecretAnnotations(record.body);
-  const body = fields(record.body);
+  const projected = annotationProjection(record.body);
+  const body = fields(projected);
   const apiVersion = rawAPIVersion(record, source);
   const { kind } = source;
   if (body === undefined || apiVersion === undefined || !agreesWithType(body, kind, apiVersion) ||
-    (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return record.body;
+    (Object.hasOwn(body, 'apiVersion') && Object.hasOwn(body, 'kind'))) return projected;
   return { kind: 'map', value: { apiVersion: { kind: 'string', value: apiVersion }, kind: { kind: 'string', value: kind }, ...body } };
 }
 
@@ -207,7 +185,8 @@ export function canDraftSource(record: ResourceRecord, identity: SourceIdentity)
     !!address.authority && !!identity.name && address.id === identity.name &&
     qualified && !!incarnation && !!record.sourceRevision &&
     string(metadata?.name) === address.id &&
-    string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision;
+    string(metadata?.uid) === incarnation && string(metadata?.resourceVersion) === record.sourceRevision &&
+    !hasProtectedAnnotations(record.body);
 }
 
 function equal(left: Value | undefined, right: Value | undefined): boolean {
@@ -235,6 +214,7 @@ export function checkResourceSource(text: string, baseline: ResourceRecord, iden
   } catch (error) {
     return { kind: 'invalid', message: error instanceof Error ? error.message : 'This YAML could not be read.' };
   }
+  if (hasProtectedAnnotations(input)) return { kind: 'invalid', message: 'Protected annotations cannot be changed in the editor.' };
   const baselineBody = resourceSourceBody(baseline, identity);
   const original = fields(baselineBody);
   const edited = fields(input);

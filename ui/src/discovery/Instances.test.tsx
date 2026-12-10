@@ -4,6 +4,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { CustomPageContextV1 } from '../contract/v1';
+import { DISCOVERED_PAGE } from '../discovered/catalog';
+import { discoveredPage } from '../discovered/page';
 import { hostRecord } from '../kinds/testing';
 import { hostOf, viewOf } from '../landing/testing';
 
@@ -49,23 +51,28 @@ function widget(name: string, authority: string, targetId: string): runtime.Host
   };
 }
 
-function publish(records: readonly runtime.HostRecord[], enumeration?: runtime.SourceCoverage['enumeration'], error?: runtime.HostSourceStatus['error']) {
+function publish(records: readonly runtime.HostRecord[], enumeration?: runtime.SourceCoverage['enumeration'], error?: runtime.HostSourceStatus['error'], snapshotOnly = records) {
   const view: NonNullable<runtime.ResourceView['view']> = {
     continuity: 'notApplicable', count: { kind: 'exact', value: String(records.length) },
     viewGeneration: 'generation', readableGeneration: 'generation',
     ...(enumeration === undefined ? {} : { coverage: { enumeration, consistency: 'bestEffort', limitations: [] } }),
   };
-  const data = { records, view };
-  vi.mocked(runtime.useResources).mockImplementation(({ request }) => ({
-    resources: { data: request === undefined ? undefined : data, error: null, refetch: refresh },
-    acquired: request === undefined ? undefined : { page: data }, view, isSynced: true, isAcquiredRequestCurrent: true,
-    source: { state: error === undefined ? 'finished' : 'failed', error },
-  } as never));
+  vi.mocked(runtime.useResources).mockImplementation(({ request, live }) => {
+    const data = request === undefined ? undefined : { records: live ? records : snapshotOnly, view };
+    return {
+      resources: { data, error: null, refetch: refresh },
+      acquired: data === undefined ? undefined : { page: data }, view, isSynced: true, isAcquiredRequestCurrent: true,
+      source: { state: error !== undefined ? 'failed' : live ? 'following' : 'finished', error },
+    } as never;
+  });
 }
 
 const links: LinkHandler = { hrefOf: (target) => `#${target.page}`, onOpen: vi.fn() };
-function Page() {
-  return <LinkProvider handler={links}><Instances context={context} /></LinkProvider>;
+function Page({ sidebar = false }: { sidebar?: boolean }) {
+  const content = sidebar
+    ? <discoveredPage.Body context={{ ...context, route: { ...context.route, page: DISCOVERED_PAGE } }} />
+    : <Instances context={context} />;
+  return <LinkProvider handler={links}>{content}</LinkProvider>;
 }
 
 beforeEach(() => {
@@ -179,4 +186,41 @@ it('reports a loaded count for partial rows and reserves absence for an exhauste
   page.rerender(<Page />);
   expect(screen.getByText('No instances')).toBeVisible();
   expect(screen.getByText('0 instances')).toBeVisible();
+});
+
+it('keeps existing sidebar inventories following additions and removals when the kind offers updates', () => {
+  vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: { data: [{
+    type, displayName: 'Widget', identityDimensions: [], queryDimensions: [], modelRepresentation: representation,
+    capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }],
+  }] } } as never);
+  const initialRows = [widget('older', initial, 'target-1')];
+  publish(initialRows, 'exhausted');
+  const page = render(<Page sidebar />);
+  expect(screen.getByRole('link', { name: 'older' })).toBeVisible();
+  publish([widget('added', initial, 'target-1')], 'exhausted', undefined, initialRows);
+  page.rerender(<Page sidebar />);
+  expect(screen.getByRole('link', { name: 'added' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'older' })).not.toBeInTheDocument();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('shows the credential refusal and retries the connection without treating it as a denied list', () => {
+  const retryConnection = vi.fn(settle);
+  vi.mocked(runtime.useConnectionReadiness).mockReturnValue({
+    phase: 'forbidden', message: 'The credential lease was refused by the host.', connect: settle, retry: retryConnection,
+  });
+  publish([], 'exhausted');
+  render(<Page sidebar />);
+  expect(screen.getByRole('alert')).toHaveTextContent('The credential lease was refused by the host.');
+  expect(screen.queryByText(/permission to list/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retryConnection).toHaveBeenCalledOnce();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('does not offer Retry for an actual resource-level denial', () => {
+  publish([], undefined, { code: 'FORBIDDEN', title: 'Denied', message: 'List was refused.' });
+  render(<Page sidebar />);
+  expect(screen.getByRole('alert')).toHaveTextContent('You do not have permission to list this resource in this cluster.');
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });
