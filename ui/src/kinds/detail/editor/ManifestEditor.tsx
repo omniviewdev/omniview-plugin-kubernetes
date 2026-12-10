@@ -4,10 +4,11 @@ import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DraftStore, ResourceDraft } from './draft';
 import { useFieldOwnershipLens } from './fieldOwnershipLens';
-import { canDraftSource, checkResourceSource, resourceSourceBody, printSource, type SourceIdentity } from './source';
-import { sameResource, sameResourceRevision } from './sourceIdentity';
-import { useResourceSchema } from './useResourceSchema';
 import styles from './ManifestEditor.module.css';
+import { canDraftSource, checkResourceSource, printSource, resourceSourceBody, type SourceIdentity } from './source';
+import { sameResource, sameResourceRevision } from './sourceIdentity';
+import { hasProtectedAnnotations } from './sourceProjection';
+import { useResourceSchema } from './useResourceSchema';
 
 const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Review changes' }] as const;
 
@@ -168,6 +169,7 @@ function ManifestEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
     displayed?.coverage.kind === 'partial' ? { icon: 'status-info', label: 'Projected source', detail: displayed.coverage.reason ?? 'This source does not expose every field.' } :
+    displayed !== undefined && hasProtectedAnnotations(displayed.body) ? { icon: 'status-info', label: 'Projected source', detail: 'Protected annotations are hidden. This source cannot be edited.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined;
   const feedbackLabel = notice === undefined ? stateLabel : `${stateLabel} · ${notice.label}`;
   const feedbackDetail = notice?.detail === undefined || mode.detail === undefined ? notice?.detail ?? mode.detail : `${notice.detail}\n${mode.detail}`;

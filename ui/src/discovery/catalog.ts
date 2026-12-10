@@ -45,10 +45,13 @@ export function useDiscoveryCatalog({ plugin, route }: ContextV1) {
   const { resourceTypes } = useResourceTypes({ pluginID: plugin, route: access, enabled: connectionID !== undefined });
   const { connect } = readiness;
   const phase = connectionID !== undefined ? readiness.phase : connection.pending ? 'checking' : 'not-found';
+  const connectionError = phase === 'forbidden' ? readiness.message || 'You do not have permission to start this connection.' :
+    phase === 'unauthorized' ? readiness.message || 'The connection needs you to sign in.' :
+    phase === 'error' ? readiness.message || 'The cluster did not answer.' : undefined;
   useEffect(() => {
     if (phase === 'disconnected') void connect();
   }, [phase, connect]);
   const types = phase === 'connected' && !resourceTypes.error ? resourceTypes.data : undefined;
   const selected = types?.find(({ type }) => type === route.params.type);
-  return { connection, connectionID, access, readiness, phase, resourceTypes, types, served: selected !== undefined && isDiscoveredType(selected) ? selected : undefined };
+  return { connection, connectionID, access, readiness, phase, connectionError, resourceTypes, types, served: selected !== undefined && isDiscoveredType(selected) ? selected : undefined };
 }

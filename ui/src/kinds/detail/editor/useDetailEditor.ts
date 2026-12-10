@@ -7,6 +7,7 @@ import type { KindObjectView } from '../useKindObject';
 import { useResourceDraft } from './draft';
 import type { SourceIdentity } from './source';
 import { sameRepresentation, sameResource } from './sourceIdentity';
+import { hasProtectedAnnotations } from './sourceProjection';
 
 export const EDITOR_TAB = { id: 'editor', label: 'Editor', icon: 'code' } as const satisfies DetailTab;
 
@@ -40,7 +41,8 @@ export function useDetailEditor(
   const opening = ownsDraft ? draft.read()?.baseline : undefined;
   const projectionChanged = opening !== undefined && readable !== undefined &&
     (opening.reference.address.authority !== readable.record.reference.address.authority ||
-      !sameRepresentation(opening, readable.record) || readable.record.coverage.kind !== 'complete' || readable.record.coverage.paths.length !== 0);
+      !sameRepresentation(opening, readable.record) || readable.record.coverage.kind !== 'complete' ||
+      readable.record.coverage.paths.length !== 0 || hasProtectedAnnotations(readable.record.body));
   const recovered = privateVisit === key && exact && opening !== undefined && readable !== undefined &&
     !projectionChanged && sameResource(opening, readable.record);
   const privateDraft = (ownsDraft && (lostAccess || state.kind === 'not-found' || projectionChanged)) ||

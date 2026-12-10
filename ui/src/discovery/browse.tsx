@@ -22,7 +22,7 @@ const catalogColumns: readonly DataTableColumn<CatalogRow>[] = [
 ];
 
 function useCatalogPage(context: ContextV1): ListPageViewV1<CatalogRow> {
-  const { connection, readiness, phase, resourceTypes, types } = useDiscoveryCatalog(context);
+  const { connection, readiness, phase, connectionError, resourceTypes, types } = useDiscoveryCatalog(context);
   const rows = useMemo(() => types?.filter(isDiscoveredType) ?? NO_ROWS, [types]);
   const scope = useNamespaceScope(context.scope) ?? ALL_NAMESPACES;
   const refresh = () => settled(readiness.phase === 'connected' ? resourceTypes.refetch : readiness.retry);
@@ -35,11 +35,11 @@ function useCatalogPage(context: ContextV1): ListPageViewV1<CatalogRow> {
     rows: rows.length,
     complete: types !== undefined,
   });
-  const message = discoveryErrorMessage(state, 'You do not have permission to read the resource catalog.');
+  const message = connectionError ?? discoveryErrorMessage(state, 'You do not have permission to read the resource catalog.');
   return {
     frame: { tab: { title: label, icon }, path: [connection.named ?? '', label], scope: [connectionFace(connection), namespacesControl(scope, [])] },
     source: {
-      state: message !== undefined ? { kind: 'failed', message, retry: state.kind === 'denied' || state.kind === 'not-found' ? undefined : () => { void refresh(); } }
+      state: message !== undefined ? { kind: 'failed', message, retry: connectionError !== undefined || (state.kind !== 'denied' && state.kind !== 'not-found') ? () => { void refresh(); } : undefined }
         : { kind: types === undefined ? 'loading' : 'ready' },
       rows,
       complete: types !== undefined,
