@@ -25,30 +25,73 @@ func rbacPermissionsDescriptor() resourcev2.ActionDescriptor {
 		ParamsSchema: &resourcev2.Schema{
 			Properties: map[string]resourcev2.SchemaProperty{
 				"resourceVersion": {Type: resourcev2.SchemaString, Description: "The resourceVersion of the Role or ClusterRole record."},
+				"mode":            {Type: resourcev2.SchemaString, Enum: []string{"declared", "all"}, Description: "Declared rule targets (default) or a page of discovered targets."},
+				"pageSize":        {Type: resourcev2.SchemaInteger, Minimum: resourcev2.PtrFloat64(1), Maximum: resourcev2.PtrFloat64(rbacPermissionsMaxPage), Description: "Number of discovered targets per page."},
+				"cursor":          {Type: resourcev2.SchemaString, Description: "Opaque continuation for the same Role or ClusterRole and discovery snapshot."},
 			},
 			Required: []string{"resourceVersion"},
 		},
 		OutputSchema: &resourcev2.Schema{
 			Properties: map[string]resourcev2.SchemaProperty{
-				"resourceVersion": {Type: resourcev2.SchemaString},
-				"columns":         {Type: resourcev2.SchemaArray, Description: "Resource verb columns, including any literal wildcard verb declared for resources."},
-				"rows":            {Type: resourcev2.SchemaArray, Description: "Declared resource targets and their verb cells: absent is not granted, null is unrestricted, and a name list is restricted."},
-				"urlColumns":      {Type: resourcev2.SchemaArray, Description: "Non-resource URL verb columns, including any literal wildcard verb declared for URLs."},
-				"urlRows":         {Type: resourcev2.SchemaArray, Description: "Declared non-resource URL targets and their verb cells."},
+				"resourceVersion":     {Type: resourcev2.SchemaString},
+				"columns":             {Type: resourcev2.SchemaArray, Description: "Resource verb columns, including any literal wildcard verb declared for resources."},
+				"rows":                {Type: resourcev2.SchemaArray, Description: "Resource targets, verb grants, and separately observed operation availability."},
+				"urlColumns":          {Type: resourcev2.SchemaArray, Description: "Non-resource URL verb columns, including any literal wildcard verb declared for URLs."},
+				"urlRows":             {Type: resourcev2.SchemaArray, Description: "Declared non-resource URL targets and their verb cells."},
+				"catalogRevision":     {Type: resourcev2.SchemaString, Description: "Revision of this connection's permission target inventory."},
+				"discoveryIncomplete": {Type: resourcev2.SchemaBoolean, Description: "Some discovery data needed for availability is unknown."},
+				"nextCursor":          {Type: resourcev2.SchemaString, Description: "Next discovered target page, or empty when complete."},
 			},
-			Required: []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows"},
+			Required: []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor"},
 		},
 	}
 }
 
-func rbacPermissions(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, namespace string) (resourcev2.Value, error) {
-	version := request.Input.Map["resourceVersion"]
-	if request.Input.Kind != "map" || len(request.Input.Map) != 1 || version.Kind != "string" || version.String == "" {
-		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Declared permissions require the resourceVersion of the Role or ClusterRole record")
+func (p *kubernetesProvider) rbacPermissionsAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+	snapshot, err := p.snapshot(request.Route)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	result, err := rbacPermissions(ctx, client, binding, request, &snapshot.rbacTargets)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	current, err := p.snapshot(request.Route)
+	if err != nil || current.rbacTargets.revision != snapshot.rbacTargets.revision {
+		return resourcev2.Value{}, resourcev2.NewError("RESET_REQUIRED", "The permission target inventory changed; start again")
+	}
+	if err := ctx.Err(); err != nil {
+		return resourcev2.Value{}, err
+	}
+	return result, nil
+}
+
+func rbacPermissions(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest, catalog *rbacTargetCatalog) (result resourcev2.Value, err error) {
+	defer func() { err = editorSafeError(err) }()
+	if err := ctx.Err(); err != nil {
+		return resourcev2.Value{}, err
+	}
+	if client == nil || client.KubeClient == nil || catalog.revision == "" {
+		return resourcev2.Value{}, resourcev2.NewError("UNAVAILABLE", "The Kubernetes client or discovery snapshot is unavailable")
+	}
+	if request.TypeTarget != nil {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Declared permissions require an exact Role or ClusterRole record")
+	}
+	namespace, err := nativeIdentityNamespace(request.Reference.Address.Scope, binding.API.Namespaced)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	params, err := parseRBACPermissionsParams(request.Input)
+	if err != nil {
+		return resourcev2.Value{}, err
 	}
 	ref := request.Reference
 	if ref.Address.ID == "" || ref.Incarnation == nil || *ref.Incarnation == "" {
 		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Declared permissions require a Role or ClusterRole name and incarnation")
+	}
+	view, err := rbacView(catalog, request, params, namespace)
+	if err != nil {
+		return resourcev2.Value{}, err
 	}
 
 	metadata, rules, err := readRBACRules(ctx, client, namespace, ref.Address.ID)
@@ -64,15 +107,15 @@ func rbacPermissions(ctx context.Context, client *clients.ClientSet, request res
 	if metadata.Name != ref.Address.ID || metadata.Namespace != namespace || metadata.UID == "" || metadata.ResourceVersion == "" {
 		return resourcev2.Value{}, invalidRBACRoleRead()
 	}
-	if string(metadata.UID) != *ref.Incarnation || metadata.ResourceVersion != version.String {
+	if string(metadata.UID) != *ref.Incarnation || metadata.ResourceVersion != params.version {
 		return resourcev2.Value{}, resourcev2.NewError("CONFLICT", "Role or ClusterRole changed; reload it to read its declared permissions")
 	}
 
-	result, err := projectRBACPermissionsV1(ctx, metadata.ResourceVersion, rules)
+	matrix, err := projectRBACPermissionsV1(ctx, metadata.ResourceVersion, rules, view)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
-	return result.value(ctx)
+	return matrix.value(ctx)
 }
 
 // Read rules as stored, including the aggregation controller's current ClusterRole rules.
@@ -104,11 +147,14 @@ func invalidRBACRoleRead() error {
 }
 
 type rbacPermissionsV1 struct {
-	ResourceVersion string                `json:"resourceVersion"`
-	Columns         []string              `json:"columns"`
-	Rows            []rbacPermissionRowV1 `json:"rows"`
-	URLColumns      []string              `json:"urlColumns"`
-	URLRows         []rbacPermissionRowV1 `json:"urlRows"`
+	ResourceVersion     string                `json:"resourceVersion"`
+	Columns             []string              `json:"columns"`
+	Rows                []rbacPermissionRowV1 `json:"rows"`
+	URLColumns          []string              `json:"urlColumns"`
+	URLRows             []rbacPermissionRowV1 `json:"urlRows"`
+	CatalogRevision     string                `json:"catalogRevision"`
+	DiscoveryIncomplete bool                  `json:"discoveryIncomplete"`
+	NextCursor          string                `json:"nextCursor"`
 }
 
 type rbacPermissionRowV1 struct {
@@ -116,7 +162,8 @@ type rbacPermissionRowV1 struct {
 	Group          string              `json:"group"`
 	Resource       string              `json:"resource"`
 	NonResourceURL string              `json:"nonResourceURL"`
-	Cells          map[string][]string `json:"cells"` // Absent = not granted; nil = unrestricted.
+	Cells          map[string][]string `json:"cells"`      // Absent = not granted; nil = unrestricted.
+	Operations     map[string]string   `json:"operations"` // Absent = not known from discovery.
 }
 
 func (r rbacPermissionsV1) value(ctx context.Context) (resourcev2.Value, error) {
@@ -129,11 +176,14 @@ func (r rbacPermissionsV1) value(ctx context.Context) (resourcev2.Value, error) 
 		return resourcev2.Value{}, err
 	}
 	return resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
-		"resourceVersion": {Kind: "string", String: r.ResourceVersion},
-		"columns":         rbacStringList(r.Columns),
-		"rows":            rows,
-		"urlColumns":      rbacStringList(r.URLColumns),
-		"urlRows":         urlRows,
+		"resourceVersion":     {Kind: "string", String: r.ResourceVersion},
+		"columns":             rbacStringList(r.Columns),
+		"rows":                rows,
+		"urlColumns":          rbacStringList(r.URLColumns),
+		"urlRows":             urlRows,
+		"catalogRevision":     {Kind: "string", String: r.CatalogRevision},
+		"discoveryIncomplete": {Kind: "bool", Bool: r.DiscoveryIncomplete},
+		"nextCursor":          {Kind: "string", String: r.NextCursor},
 	}}, nil
 }
 
@@ -158,12 +208,17 @@ func rbacRowsValue(ctx context.Context, rows []rbacPermissionRowV1) (resourcev2.
 				cells[verb] = rbacStringList(names)
 			}
 		}
+		operations := make(map[string]resourcev2.Value, len(row.Operations))
+		for verb, status := range row.Operations {
+			operations[verb] = resourcev2.Value{Kind: "string", String: status}
+		}
 		values[i] = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
 			"id":             {Kind: "string", String: row.ID},
 			"group":          {Kind: "string", String: row.Group},
 			"resource":       {Kind: "string", String: row.Resource},
 			"nonResourceURL": {Kind: "string", String: row.NonResourceURL},
 			"cells":          {Kind: "map", Map: cells},
+			"operations":     {Kind: "map", Map: operations},
 		}}
 	}
 	return resourcev2.Value{Kind: "list", List: values}, nil

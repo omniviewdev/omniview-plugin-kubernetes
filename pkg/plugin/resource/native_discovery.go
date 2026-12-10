@@ -306,6 +306,29 @@ func (i *nativeDiscoveryIndex) aggregated() bool {
 // stale; a stale version is absent from the returned groups.
 func (i *nativeDiscoveryIndex) aggregatedGroups(listed map[schema.GroupVersion]*metav1.APIResourceList, stale map[schema.GroupVersion]error) []metav1.APIGroup {
 	groups, lists, failed := discovery.SplitGroupsAndResources(apidiscoveryv2.APIGroupDiscoveryList{Items: i.Items})
+	// client-go's presentation conversion omits subresources without a
+	// response kind. They still advertise an endpoint, scope, and verbs.
+	// Keep those entries for RBAC; they never become standalone kinds.
+	for _, group := range i.Items {
+		for _, version := range group.Versions {
+			list := lists[schema.GroupVersion{Group: group.Name, Version: version.Version}]
+			if list == nil {
+				continue // Stale versions convey no fresh endpoints.
+			}
+			for _, resource := range version.Resources {
+				for _, subresource := range resource.Subresources {
+					if resource.Resource == "" || subresource.Subresource == "" ||
+						subresource.ResponseKind != nil && *subresource.ResponseKind != (metav1.GroupVersionKind{}) {
+						continue
+					}
+					list.APIResources = append(list.APIResources, metav1.APIResource{
+						Name: resource.Resource + "/" + subresource.Subresource, Namespaced: resource.Scope == apidiscoveryv2.ScopeNamespace,
+						Verbs: subresource.Verbs,
+					})
+				}
+			}
+		}
+	}
 	maps.Copy(listed, lists)
 	maps.Copy(stale, failed)
 	return groups.Groups

@@ -51,7 +51,7 @@ function publish(host: runtime.HostRecord, { live = true, readable = true, delet
 }
 
 function grid(resourceVersion: string, resource: string, names: readonly string[] | null = null) {
-  return runtime.jsonToValue({ resourceVersion, columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names } }], urlColumns: [], urlRows: [] });
+  return runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory', discoveryIncomplete: false, nextCursor: '', columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names }, operations: { get: 'served' } }], urlColumns: [], urlRows: [] });
 }
 
 function Page({ route, selected }: { route: ContextV1['route']; selected?: string }) {
@@ -108,6 +108,13 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
   expect(call).toHaveBeenCalledWith(expect.objectContaining({ pluginID: plugin, request: {
     route: host.route, reference: host.record.reference, action: 'kubernetes.rbac-permissions.v1', input: runtime.jsonToValue({ resourceVersion: '17' }),
   } }));
+  const resource = kind.namespaced ? 'services' : 'nodes';
+  call.mockResolvedValueOnce(grid('17', resource));
+  fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
+  expect(await screen.findByRole('rowheader', { name: resource })).toBeInTheDocument();
+  expect(call.mock.lastCall?.[0].request).toMatchObject({
+    reference: host.record.reference, route: host.route, input: runtime.jsonToValue({ resourceVersion: '17', mode: 'all', pageSize: 32 }),
+  });
 });
 
 it('drops grants on a retained watch image and reads the replacement, even if its version is unchanged across a reconnect', async () => {

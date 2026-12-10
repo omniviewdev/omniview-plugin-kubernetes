@@ -82,6 +82,9 @@ type nativeSupport struct {
 	bindings    map[string]nativeType
 	unavailable []nativeUnavailable
 	discovery   nativeDiscovery
+	// answered excludes resources that were carried over when merging a partial read.
+	// Nil means bindings use the discovery answer directly without a merge.
+	answered []*metav1.APIResourceList
 }
 
 // nativeBuiltinGroups are the API groups kube-apiserver serves in process: the
@@ -185,15 +188,17 @@ func discoverNativeSupport(ctx context.Context, client discovery.DiscoveryInterf
 		return nativeSupport{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes discovery listed no API resources.")
 	}
 	used := read
+	var answered []*metav1.APIResourceList
 	if previous != nil && (len(previous.unavailable) != 0 || len(unavailable) != 0) {
 		unavailable = withAbsentNativeExtensions(previous, read, unavailable)
 		used = mergeNativeDiscovery(previous.discovery, read, unavailable)
+		answered = read.lists
 	}
 	bindings, err := buildNativeTypes(ctx, used)
 	if err != nil {
 		return nativeSupport{}, err
 	}
-	return nativeSupport{bindings: bindings, unavailable: unavailable, discovery: used}, nil
+	return nativeSupport{bindings: bindings, unavailable: unavailable, discovery: used, answered: answered}, nil
 }
 
 // acquireNativeDiscovery reads discovery and says which group versions did not

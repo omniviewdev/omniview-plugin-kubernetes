@@ -120,7 +120,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, rbacPermissionsAction:
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -162,9 +162,6 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 	}
 	if request.Action == secretValueAction {
 		return secretValue(ctx, client, binding, request, namespace)
-	}
-	if request.Action == rbacPermissionsAction {
-		return rbacPermissions(ctx, client, request, namespace)
 	}
 	if request.Action == "kubernetes.cert-manager.v1" {
 		return editorCertManager(ctx, client, binding, request, namespace)

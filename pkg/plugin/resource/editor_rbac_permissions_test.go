@@ -36,26 +36,39 @@ type rbacConsumer struct {
 
 func newRBACConsumer(t *testing.T, roleVerbs metav1.Verbs, objects ...runtime.Object) rbacConsumer {
 	t.Helper()
+	return newRBACConsumerWithDiscovery(t, roleVerbs, nil, objects...)
+}
+
+func newRBACConsumerWithDiscovery(t *testing.T, roleVerbs metav1.Verbs, extra []*metav1.APIResourceList, objects ...runtime.Object) rbacConsumer {
+	t.Helper()
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
 	require.NoError(t, rbacv1.AddToScheme(scheme))
 	kube := fake.NewSimpleClientset(objects...)
 	client := &clients.ClientSet{KubeClient: kube, DynamicClient: dynamicfake.NewSimpleDynamicClient(scheme, objects...)}
-	bindings, err := buildNativeTypes(ctx, nativeDiscovery{lists: []*metav1.APIResourceList{{
+	discovery := nativeDiscovery{lists: append([]*metav1.APIResourceList{{
 		GroupVersion: rbacv1.SchemeGroupVersion.String(),
 		APIResources: []metav1.APIResource{
 			{Name: "roles", Kind: "Role", Namespaced: true, Verbs: roleVerbs},
 			{Name: "clusterroles", Kind: "ClusterRole", Verbs: metav1.Verbs{"get"}},
 			{Name: "rolebindings", Kind: "RoleBinding", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
 		},
-	}}})
+	}}, extra...)}
+	bindings, err := buildNativeTypes(ctx, discovery)
 	require.NoError(t, err)
 	connection := types.Connection{ID: "rbac-fixture", Name: "RBAC fixture"}
-	route := resourcev2.AccessRoute{Connection: connection.ID}
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
 	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, client, bindings, nil, nativeTestAny())
 	require.NoError(t, err)
+	snapshot.rbacTargets, err = buildRBACTargetCatalog(ctx, discovery, nil, nil)
+	require.NoError(t, err)
 	provider.catalogs = map[string]*nativeCatalogSnapshot{connection.ID: snapshot}
+	return connectRBACConsumer(t, ctx, provider, connection, client, kube)
+}
+
+func connectRBACConsumer(t *testing.T, ctx context.Context, provider *kubernetesProvider, connection types.Connection, client *clients.ClientSet, kube *fake.Clientset) rbacConsumer {
+	t.Helper()
+	route := resourcev2.AccessRoute{Connection: connection.ID}
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		Catalog:             provider.catalog,
 		ResolveRegistration: provider.registration,
@@ -93,7 +106,7 @@ func (c rbacConsumer) request(t *testing.T, resource, name, namespace string) re
 	require.NotNil(t, descriptor.ParamsSchema)
 	require.Equal(t, []string{"resourceVersion"}, descriptor.ParamsSchema.Required)
 	require.NotNil(t, descriptor.OutputSchema)
-	require.ElementsMatch(t, []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows"}, descriptor.OutputSchema.Required)
+	require.ElementsMatch(t, []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor"}, descriptor.OutputSchema.Required)
 
 	address := resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "rbac-fixture-authority", Type: token, ID: name}
 	if namespace != "" {
@@ -117,11 +130,21 @@ func rbacConsumerResult(t *testing.T, value resourcev2.Value) rbacPermissionsV1 
 	require.NoError(t, err)
 	value, err = resourcev2.FromProtoValue(wire)
 	require.NoError(t, err)
+	require.Equal(t, "string", value.Map["catalogRevision"].Kind)
+	require.NotEmpty(t, value.Map["catalogRevision"].String)
+	require.Equal(t, "bool", value.Map["discoveryIncomplete"].Kind)
+	require.Equal(t, "string", value.Map["nextCursor"].Kind)
 	for _, domain := range []string{"rows", "urlRows"} {
 		require.Equal(t, "list", value.Map[domain].Kind)
 		for _, row := range value.Map[domain].List {
-			for _, property := range []string{"id", "group", "resource", "nonResourceURL", "cells"} {
+			for _, property := range []string{"id", "group", "resource", "nonResourceURL", "cells", "operations"} {
 				require.Contains(t, row.Map, property)
+			}
+			operations := row.Map["operations"]
+			require.Equal(t, "map", operations.Kind)
+			for _, status := range operations.Map {
+				require.Equal(t, "string", status.Kind)
+				require.Contains(t, []string{"served", "not-served"}, status.String)
 			}
 			cells := row.Map["cells"]
 			require.Equal(t, "map", cells.Kind)
@@ -149,6 +172,9 @@ func rbacConsumerResult(t *testing.T, value resourcev2.Value) rbacPermissionsV1 
 			require.NotContains(t, ids, row.ID, "distinct declared targets need distinct row IDs")
 			ids[row.ID] = struct{}{}
 			row.ID = ""
+			if len(row.Operations) == 0 {
+				row.Operations = nil
+			}
 		}
 	}
 	return result
@@ -204,7 +230,7 @@ func TestRBACPermissionsRoleProjectsExactGrants(t *testing.T) {
 		{Group: "apps", Resource: "deployments/scale", Cells: map[string][]string{
 			"*": {"*", "green"}, "approve": nil,
 			"get": {"*", "amber", "blue", "green"}, "patch": {"*", "amber", "blue", "green"}, "update": {"*", "amber", "green"},
-			"list": {"*", "green"}, "watch": {"*", "green"}, "create": {"*", "green"}, "delete": {"*", "green"}, "deletecollection": {"*", "green"},
+			"list": {"*", "green"}, "watch": {"*", "green"}, "create": {"*", "green"}, "delete": {"*", "green"},
 		}},
 		{Group: "extensions", Resource: "deployments", Cells: map[string][]string{"get": {"amber", "blue"}}},
 		{Group: "extensions", Resource: "deployments/scale", Cells: map[string][]string{"get": {"amber", "blue"}}},
@@ -263,6 +289,35 @@ func TestRBACPermissionsProjectsCoveringResourcePatterns(t *testing.T) {
 		{Group: "acme.io", Resource: "widgets/scale", Cells: rbacFullCells(columns...)},
 		{Group: "acme.io", Resource: "widgets/status", Cells: map[string][]string{"watch": nil, "get": nil, "patch": {"amber", "blue", "shared"}}},
 	}, matrix.Rows)
+}
+
+func TestRBACPermissionsDoesNotApplyNamesToCollectionOnlyVerbs(t *testing.T) {
+	role := &rbacv1.Role{
+		ObjectMeta: metav1.ObjectMeta{Name: "named-verbs", Namespace: "shop", UID: "named-role", ResourceVersion: "42"},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{""}, Resources: []string{"jobs"}, ResourceNames: []string{"one"}, Verbs: []string{"create", "deletecollection"}},
+			{APIGroups: []string{""}, Resources: []string{"pods", "pods/exec"}, ResourceNames: []string{"one"}, Verbs: []string{"*"}},
+			{APIGroups: []string{""}, Resources: []string{"pods/exec"}, ResourceNames: []string{"two"}, Verbs: []string{"create"}},
+			{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create", "deletecollection"}},
+		},
+	}
+	consumer := newRBACConsumer(t, metav1.Verbs{"get"}, role)
+	request := consumer.request(t, "roles", role.Name, role.Namespace)
+	result, err := consumer.provider.Action(consumer.ctx, request)
+	require.NoError(t, err)
+	rows := rbacConsumerResult(t, result).Rows
+	require.Len(t, rows, 4)
+	require.Equal(t, "configmaps", rows[0].Resource)
+	require.Equal(t, rbacFullCells("create", "deletecollection"), rows[0].Cells)
+	require.Equal(t, "jobs", rows[1].Resource)
+	require.Empty(t, rows[1].Cells)
+	require.Equal(t, "pods", rows[2].Resource)
+	require.NotContains(t, rows[2].Cells, "create")
+	require.NotContains(t, rows[2].Cells, "deletecollection")
+	require.Equal(t, []string{"one"}, rows[2].Cells["get"])
+	require.Equal(t, "pods/exec", rows[3].Resource)
+	require.Equal(t, []string{"one", "two"}, rows[3].Cells["create"])
+	require.NotContains(t, rows[3].Cells, "deletecollection")
 }
 
 func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {
@@ -334,7 +389,10 @@ func TestRBACPermissionsClusterRoleUsesStoredRules(t *testing.T) {
 			result, err := consumer.provider.Action(consumer.ctx, request)
 			require.NoError(t, err)
 			requireRBACPointRead(t, consumer.kube, "clusterroles", "", test.role.Name)
-			require.Equal(t, test.want, rbacConsumerResult(t, result))
+			matrix := rbacConsumerResult(t, result)
+			want := test.want
+			want.CatalogRevision = consumer.provider.catalogs[consumer.route.Connection].rbacTargets.revision
+			require.Equal(t, want, matrix)
 		})
 	}
 }
@@ -368,6 +426,9 @@ func TestRBACPermissionsRejectsInvalidOrChangedRecords(t *testing.T) {
 		{"empty revision", versionInput(map[string]any{"resourceVersion": ""}), "INVALID_REQUEST", 0},
 		{"non-string revision", versionInput(map[string]any{"resourceVersion": 52}), "INVALID_REQUEST", 0},
 		{"unknown parameter", versionInput(map[string]any{"resourceVersion": "opaque:52", "subject": "viewer"}), "INVALID_REQUEST", 0},
+		{"declared page size", versionInput(map[string]any{"resourceVersion": "opaque:52", "pageSize": 8}), "INVALID_REQUEST", 0},
+		{"excessive page size", versionInput(map[string]any{"resourceVersion": "opaque:52", "mode": "all", "pageSize": 129}), "INVALID_REQUEST", 0},
+		{"malformed cursor", versionInput(map[string]any{"resourceVersion": "opaque:52", "mode": "all", "cursor": "not-a-cursor"}), "INVALID_REQUEST", 0},
 		{"missing incarnation", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = nil }, "INVALID_REQUEST", 0},
 		{"empty incarnation", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = &empty }, "INVALID_REQUEST", 0},
 		{"type instead of instance", func(r *resourcev2.ActionRequest) {
@@ -507,6 +568,15 @@ func TestRBACPermissionsRefusesOversizedProjection(t *testing.T) {
 			result, err := consumer.provider.Action(consumer.ctx, request)
 			require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err), "%v", err)
 			require.Empty(t, result.Kind, "never present truncated permissions as the complete result")
+
+			// Discovered mode projects a bounded page rather than first
+			// materializing all of the off-page declared grants.
+			request.Input = editorTestValue(t, map[string]any{"resourceVersion": "42", "mode": "all", "pageSize": 1})
+			result, err = consumer.provider.Action(consumer.ctx, request)
+			require.NoError(t, err)
+			discovered := rbacConsumerResult(t, result)
+			require.Len(t, discovered.Rows, 1)
+			require.Empty(t, discovered.Rows[0].Cells)
 		})
 	}
 }
@@ -551,9 +621,14 @@ func BenchmarkRBACPermissionsProjection(b *testing.B) {
 				})
 			}
 			ctx := b.Context()
+			catalog, err := buildRBACTargetCatalog(ctx, nativeDiscovery{}, nil, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			view := rbacProjectionView{catalog: &catalog}
 			b.ReportAllocs()
 			for b.Loop() {
-				matrix, err := projectRBACPermissionsV1(ctx, "42", rules)
+				matrix, err := projectRBACPermissionsV1(ctx, "42", rules, view)
 				if err != nil {
 					b.Fatal(err)
 				}

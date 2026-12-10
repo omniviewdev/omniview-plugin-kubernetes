@@ -99,8 +99,8 @@ func newHealProvider(t *testing.T) (*refreshHTTPFixture, *kubernetesProvider, re
 			CreateClient:    func(context.Context, sdktypes.Connection) (*clients.ClientSet, error) { return client, nil },
 			DestroyClient:   provider.connections.DestroyClient,
 			OnStart:         provider.startNativeConnection,
-			OnStop: func(_ context.Context, connection sdktypes.Connection, _ *clients.ClientSet) error {
-				provider.retireNativeCatalog(connection.ID)
+			OnStop: func(_ context.Context, connection sdktypes.Connection, client *clients.ClientSet) error {
+				provider.retireNativeCatalog(connection.ID, client)
 				return nil
 			},
 		},
@@ -290,7 +290,7 @@ func TestNativeRefreshThatStillCannotReadAGroupMayAddSupport(t *testing.T) {
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("adds")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog("adds") })
+	t.Cleanup(func() { p.retireNativeCatalog("adds", client) })
 	original := p.catalogs["adds"]
 	require.Len(t, original.bindings["k8s:refresh.example/widgets"].Served, 1)
 

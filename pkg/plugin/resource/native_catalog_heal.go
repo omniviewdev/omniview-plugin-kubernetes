@@ -8,27 +8,26 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
 
 // A catalog that lacks an API group because it did not answer discovery is read again while the connection is open, so that the kinds of the group appear when it recovers
 // without a reconnect. INTERIM: the intended end state is an SDK coverage that can say "complete except these named groups" and a host that admits it (see
 // discoverNativeSupport); the heal and the connection fact below go with the workaround.
 //
-// An attempt is the explicit catalog refresh (refreshNativeCatalog), which keeps its own bounds: one discovery at a time for a connection, at most one every 30 seconds, and a
+// An attempt shares the bounded discovery refresh: one discovery at a time for a connection, at most one every 30 seconds, and a
 // merge that never takes a kind away on the strength of a group that did not answer or of an index that lists none of the extension groups the catalog knew
 // (mergeNativeDiscovery, withAbsentNativeExtensions). One wait is pending for a connection, whatever the number of groups: the heal has no timer or goroutine for each of them, and
 // none once the connection stops. (An attempt on a server without aggregated discovery does start one goroutine and one timeout for each extension group version, for at most one bound.)
 //
 // What an attempt costs: the discovery, which is two requests on a server with aggregated discovery (every group, version and resource is in /api and /apis) and one more for
-// every group version on a server without it; and one request for the cluster identity (the kube-system namespace). Three requests on a current server, and more with
-// watchScopeMode auto, which lists the namespaces. A group that never answers costs that every 5 minutes. On a server without aggregated discovery a group whose read hangs
+// every group version on a server without it; and one request to revalidate a known cluster identity (the kube-system namespace). It does not list namespaces.
+// A group that never answers costs that every 5 minutes. On a server without aggregated discovery a group whose read hangs
 // holds its request open for one bound (nativeGroupReadBound, at most 5 s, the same for all the groups that hang together) and then is named again with the reason timeout; the
 // attempt waits on nothing else, ends when the connection stops, and leaves no goroutine behind.
 //
 // A group that answers changes the catalog's revision and not its binding epoch (the SDK's catalog_revision.go), so the host's open sources and watches keep running and the host
-// reads the new kinds at its next demand. It does not push them: an open graph observation answers RESET_REQUIRED once ("Graph declaration membership changed"), drops its demand and
-// stays failed until it is synchronised again, and growth while it is failed produces nothing more; a list or a detail page pins no revision and notices nothing.
+// reads the new kinds at its next demand. An open graph observation can answer RESET_REQUIRED ("Graph declaration membership changed"); the permissions view
+// watches the separate installed discovery inventory revision via connection metadata.
 
 // nativeHealMaxInterval is the longest wait between two attempts.
 const nativeHealMaxInterval = 5 * time.Minute
@@ -49,19 +48,20 @@ var nativeHealAfter = func(d time.Duration, f func()) (stop func() bool) {
 // The entry stays the connection's pending attempt while it runs, so that a refresh
 // that installs a catalog meanwhile finds a heal and does not begin a second one.
 type nativeCatalogHeal struct {
-	session resourcev2.Session
-	attempt int
-	stop    func() bool
+	session    resourcev2.Session
+	generation *nativeCatalogGeneration
+	attempt    int
+	stop       func() bool
 }
 
 // armCatalogHealLocked schedules attempt n for a connection, replacing a pending
 // one. The caller holds p.mu.
-func (p *kubernetesProvider) armCatalogHealLocked(connectionID string, session resourcev2.Session, attempt int) {
+func (p *kubernetesProvider) armCatalogHealLocked(connectionID string, session resourcev2.Session, generation *nativeCatalogGeneration, attempt int) {
 	p.stopCatalogHealLocked(connectionID)
 	if p.catalogHeals == nil {
 		p.catalogHeals = make(map[string]*nativeCatalogHeal)
 	}
-	heal := &nativeCatalogHeal{session: session, attempt: attempt}
+	heal := &nativeCatalogHeal{session: session, generation: generation, attempt: attempt}
 	heal.stop = nativeHealAfter(nativeHealInterval(attempt), func() { p.healCatalog(connectionID, heal) })
 	p.catalogHeals[connectionID] = heal
 }
@@ -89,7 +89,7 @@ func (p *kubernetesProvider) followCatalogHealLocked(ctx context.Context, connec
 		return
 	}
 	session, _ := resourcev2.SessionFromContext(ctx)
-	p.armCatalogHealLocked(connectionID, session, 0)
+	p.armCatalogHealLocked(connectionID, session, snapshot.generation, 0)
 }
 
 // healCatalog runs one attempt, then arms the next while the installed catalog
@@ -104,14 +104,15 @@ func (p *kubernetesProvider) healCatalog(connectionID string, heal *nativeCatalo
 
 	ctx := resourcev2.WithSession(context.Background(), heal.session)
 	err := p.WithClient(ctx, resourcev2.AccessRoute{Connection: connectionID}, func(ctx context.Context, client *clients.ClientSet) error {
-		return p.refreshNativeCatalog(ctx, connectionID, client)
+		_, err := p.updateNativeCatalog(ctx, connectionID, client, heal.generation)
+		return err
 	})
 
 	p.mu.Lock()
 	if p.catalogHeals[connectionID] == heal {
 		// Nothing stopped, restarted or ended the loop meanwhile: wait longer while the installed catalog still lacks a group, and end the loop when it lacks none.
 		if after := p.catalogs[connectionID]; after != nil && len(after.unavailable) != 0 {
-			p.armCatalogHealLocked(connectionID, heal.session, heal.attempt+1)
+			p.armCatalogHealLocked(connectionID, heal.session, heal.generation, heal.attempt+1)
 		} else {
 			delete(p.catalogHeals, connectionID)
 		}
@@ -119,17 +120,6 @@ func (p *kubernetesProvider) healCatalog(connectionID string, heal *nativeCatalo
 	p.mu.Unlock()
 	if err != nil {
 		providerLog(p).Debugw("native catalog heal attempt failed", "attempt", heal.attempt+1, "error_code", resourcev2.ErrorCode(err))
-	}
-}
-
-// invalidateConnectionFacts asks the SDK to observe the connection's facts again:
-// the groups that do not answer are one of them (FactUnavailableAPIGroups), and so are the notable groups that do (FactCapabilities).
-func (p *kubernetesProvider) invalidateConnectionFacts(ctx context.Context, connectionID string) {
-	if p.Controller == nil {
-		return
-	}
-	if err := p.InvalidateConnectionMetadata(context.WithoutCancel(ctx), connectionID); err != nil {
-		providerLog(p).Debugw("native catalog could not update the connection fact", "error_code", resourcev2.ErrorCode(err))
 	}
 }
 
@@ -160,12 +150,13 @@ type catalogFacts struct {
 	// groups are the API groups that are installed and answer discovery, sorted (answeredGroups).
 	groups []string
 	// unavailable are the group versions that did not answer.
-	unavailable []nativeUnavailable
+	unavailable       []nativeUnavailable
+	inventoryRevision string
 }
 
 // facts is what the catalog says of the cluster. The caller holds p.mu.
 func (s *nativeCatalogSnapshot) facts() catalogFacts {
-	facts := catalogFacts{groups: s.answeredGroups(), unavailable: s.unavailable}
+	facts := catalogFacts{groups: s.answeredGroups(), unavailable: s.unavailable, inventoryRevision: s.rbacTargets.revision}
 	if s.identityHint != nil && s.identityHint.Scheme == nativeClusterIdentityScheme {
 		facts.clusterUID = s.identityHint.ID
 	}
@@ -195,13 +186,3 @@ func (s *nativeCatalogSnapshot) answeredGroups() []string {
 	return slices.Compact(groups)
 }
 
-// connectionMetadataFacts observes the facts of a connection (connectionMetadata), with what its installed catalog says.
-func (p *kubernetesProvider) connectionMetadataFacts(ctx context.Context, connection types.Connection, client *clients.ClientSet) (resourcev2.ConnectionMetadataUpdate, error) {
-	var catalog catalogFacts
-	p.mu.RLock()
-	if snapshot := p.catalogs[connection.ID]; snapshot != nil {
-		catalog = snapshot.facts()
-	}
-	p.mu.RUnlock()
-	return connectionMetadata(ctx, connection, client, catalog)
-}
