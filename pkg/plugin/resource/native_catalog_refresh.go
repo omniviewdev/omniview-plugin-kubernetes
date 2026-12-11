@@ -22,30 +22,52 @@ type nativeCatalogRefresh struct {
 	err  error
 }
 
-// Only explicit catalog refreshes enter this bounded discovery acquisition.
-// Failures belong to refresh callers, never ordinary snapshot observation.
+// Explicit refreshes join shared work and return its result. Ordinary catalog
+// observations or reads never enter discovery, even when it is eligible.
 func (p *kubernetesProvider) refreshNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet) error {
+	_, err := p.updateNativeCatalog(ctx, connectionID, client, nil)
+	return err
+}
+
+type nativeRefreshWait struct {
+	active <-chan struct{}
+	delay  time.Duration
+}
+
+// A background observation is pinned to its generation. When throttled or
+// blocked by an in-flight read, it keeps its signal for a trailing refresh.
+func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, generation *nativeCatalogGeneration) (nativeRefreshWait, error) {
 	p.mu.Lock()
 	previous := p.catalogs[connectionID]
 	if previous == nil {
 		p.mu.Unlock()
-		return resourcev2.NewError("UNAVAILABLE", "Connection catalog is not available")
+		return nativeRefreshWait{}, resourcev2.NewError("UNAVAILABLE", "Connection catalog is not available")
+	}
+	if previous.generation.client != client || (generation != nil && previous.generation != generation) {
+		p.mu.Unlock()
+		return nativeRefreshWait{}, resourcev2.NewError("RESET_REQUIRED", "Native connection catalog acquisition was retired")
 	}
 	if refresh := p.catalogRefreshes[connectionID]; refresh != nil {
 		p.mu.Unlock()
+		if generation != nil {
+			return nativeRefreshWait{active: refresh.done}, nil
+		}
 		providerLog(p).Debugw("native catalog refresh joined in-flight acquisition")
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nativeRefreshWait{}, ctx.Err()
 		case <-refresh.done:
-			return refresh.err
+			return nativeRefreshWait{}, refresh.err
 		}
 	}
-	if time.Now().Before(previous.nextRefresh) {
+	if delay := time.Until(previous.nextRefresh); delay > 0 {
 		err := previous.refreshError
 		p.mu.Unlock()
+		if generation != nil {
+			return nativeRefreshWait{delay: delay}, nil
+		}
 		providerLog(p).Debugw("native catalog refresh throttled", diag.ClassifyError(err, false).LogFields()...)
-		return err
+		return nativeRefreshWait{}, err
 	}
 	refresh := &nativeCatalogRefresh{done: make(chan struct{})}
 	if p.catalogRefreshes == nil {
@@ -61,7 +83,7 @@ func (p *kubernetesProvider) refreshNativeCatalog(ctx context.Context, connectio
 	timeout, err := resourcev2.ConnectionAcquisitionTimeout(ctx)
 	if err == nil {
 		acquisition, cancel := context.WithTimeout(ctx, timeout)
-		snapshot, changed, err = p.acquireNativeCatalog(acquisition, connectionID, client, previous)
+		snapshot, changed, err = p.acquireNativeCatalog(acquisition, connectionID, client, previous, generation != nil)
 		cancel()
 	}
 	p.mu.Lock()
@@ -88,8 +110,10 @@ func (p *kubernetesProvider) refreshNativeCatalog(ctx context.Context, connectio
 	refresh.err = err
 	close(refresh.done)
 	p.mu.Unlock()
-	if installed && (!slices.Equal(previous.unavailable, snapshot.unavailable) || capabilitiesOf(previous.answeredGroups()) != capabilitiesOf(snapshot.answeredGroups())) {
-		// The facts that name the unavailable groups and the notable groups that answer follow the installed catalog, whichever path installed it.
+	if installed && (previous.rbacTargets.revision != snapshot.rbacTargets.revision ||
+		(previous.identityHint == nil && snapshot.identityHint != nil) ||
+		!slices.Equal(previous.unavailable, snapshot.unavailable) ||
+		capabilitiesOf(previous.answeredGroups()) != capabilitiesOf(snapshot.answeredGroups())) {
 		p.invalidateConnectionFacts(ctx, connectionID)
 	}
 	if snapshot != nil {
@@ -103,26 +127,39 @@ func (p *kubernetesProvider) refreshNativeCatalog(ctx context.Context, connectio
 	} else {
 		providerLog(p).Debugw("native catalog refresh finished", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
 	}
-	return err
+	return nativeRefreshWait{}, err
 }
 
-func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, previous *nativeCatalogSnapshot) (*nativeCatalogSnapshot, bool, error) {
+func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, previous *nativeCatalogSnapshot, discoveryOnly bool) (*nativeCatalogSnapshot, bool, error) {
 	support, err := discoverNativeSupport(ctx, client.DiscoveryClient, previous)
 	if err != nil {
 		return nil, false, err
 	}
-	identity, err := nativeClusterIdentity(ctx, client.KubeClient)
-	if err != nil {
-		return nil, false, err
-	}
+	// Checking the single backing-cluster UID is a continuity fence, not
+	// discovery of scope. A watch-triggered read reuses the admitted scope.
 	var hint *resourcev2.NativeAuthorityHint
-	if identity != nil {
-		hint = &resourcev2.NativeAuthorityHint{Scheme: nativeClusterIdentityScheme, ID: *identity, Continuity: resourcev2.ContinuityConnectionLocal}
+	if !discoveryOnly || previous.identityHint != nil {
+		identity, err := nativeClusterIdentity(ctx, client.KubeClient)
+		if err != nil {
+			return nil, false, err
+		}
+		if identity != nil {
+			hint = &resourcev2.NativeAuthorityHint{Scheme: nativeClusterIdentityScheme, ID: *identity, Continuity: resourcev2.ContinuityConnectionLocal}
+		}
 	}
 	if previous != nil && previous.identityHint != nil && (hint == nil || hint.ID != previous.identityHint.ID) {
 		return nil, false, resourcev2.NewError("RESET_REQUIRED", "Native Kubernetes backing identity changed; reconnect before acquiring resources")
 	}
-	watchScope, err := p.connections.ResolveScope(ctx, client)
+	var watchScope resourcev2.QueryScope
+	if discoveryOnly {
+		watchScope = previous.watchScope
+	} else {
+		watchScope, err = p.connections.ResolveScope(ctx, client)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	rbacTargets, err := buildRBACTargetCatalog(ctx, support.discovery, support.answered, support.unavailable)
 	if err != nil {
 		return nil, false, err
 	}
@@ -137,7 +174,6 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 			return nil, false, err
 		}
 	}
-	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts, nativeConfigurationHints(ctx))}
 	encoded, err := json.Marshal(struct {
 		Bindings    map[string]nativeType
 		Unavailable []nativeUnavailable
@@ -153,16 +189,29 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	unchangedDiscovery := previous != nil && previous.discoveryRevision == revision &&
+		previous.rbacTargets.revision == rbacTargets.revision
+	// Periodic discovery reuses the admitted configuration and scope. It need
+	// not rebuild native registrations when neither inventory changed.
+	if discoveryOnly && unchangedDiscovery {
+		return previous, false, nil
+	}
+	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts, nativeConfigurationHints(ctx))}
 	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, client, support.bindings, declared, watchScope)
 	if err != nil {
 		return nil, false, err
 	}
 	snapshot.environmentFacts = facts
+	snapshot.watchScope = watchScope
+	snapshot.rbacTargets = rbacTargets
 	if previous != nil {
-		if previous.discoveryRevision == revision && previous.catalog.Revision == snapshot.catalog.Revision {
+		if unchangedDiscovery && previous.catalog.Revision == snapshot.catalog.Revision {
 			return previous, false, nil
 		}
 		snapshot.schemas = previous.schemas
+		snapshot.generation = previous.generation
+	} else {
+		snapshot.generation = &nativeCatalogGeneration{client: client}
 	}
 	snapshot.discoveryRevision = revision
 	snapshot.unavailable = support.unavailable

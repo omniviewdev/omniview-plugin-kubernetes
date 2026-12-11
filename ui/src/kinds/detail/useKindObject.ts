@@ -24,6 +24,8 @@ export type KindObjectView = {
   readonly record: HostRecord | undefined;
   /** Exact authorized record at a readable boundary, including a finished snapshot. Never a retained replay. */
   readonly readableRecord?: HostRecord | undefined;
+  /** Admitted target and catalog revision of `readableRecord`, for version-bound reads on live views or finished snapshots. */
+  readonly readableTarget?: ResolvedResourceTarget | undefined;
   /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
   readonly currentRecord: HostRecord | undefined;
   /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
@@ -177,12 +179,14 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
       deleteTarget = () => !following || extensionRootOf(observed) !== undefined ? target : undefined;
     }
   }
+  const readable = observed !== undefined && observed.record.representation.id === acquired?.target.representation ? observed : undefined;
 
   return {
     state,
     failure,
     record,
-    readableRecord: observed !== undefined && observed.record.representation.id === acquired?.target.representation ? observed : undefined,
+    readableRecord: readable,
+    readableTarget: readable === undefined ? undefined : acquired,
     currentRecord: collection.isLive ? observed : undefined,
     currentTarget: collection.isLive && observed !== undefined ? acquired : undefined,
     deleteTarget,

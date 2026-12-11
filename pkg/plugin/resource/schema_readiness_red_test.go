@@ -45,8 +45,8 @@ func newSchemaReadinessProvider(t *testing.T) (*refreshHTTPFixture, *kubernetesP
 			},
 			DestroyClient: provider.connections.DestroyClient,
 			OnStart:       provider.startNativeConnection,
-			OnStop: func(_ context.Context, connection sdktypes.Connection, _ *clients.ClientSet) error {
-				provider.retireNativeCatalog(connection.ID)
+			OnStop: func(_ context.Context, connection sdktypes.Connection, client *clients.ClientSet) error {
+				provider.retireNativeCatalog(connection.ID, client)
 				return nil
 			},
 		},

@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 )
 
@@ -123,6 +124,10 @@ func buildResourceKubeClients(ctx context.Context, path, kubeContext string, pro
 	if err != nil {
 		return nil, err
 	}
+	meta, err := metadata.NewForConfigAndClient(config, &streamingHTTP)
+	if err != nil {
+		return nil, err
+	}
 	client.Transport = &resourceResponseTransport{base: client.Transport, lifetime: ctx, finiteTimeout: ResourceRequestTimeout}
 	clientset, err := kubernetes.NewForConfigAndClient(config, client)
 	if err != nil {
@@ -144,7 +149,7 @@ func buildResourceKubeClients(ctx context.Context, path, kubeContext string, pro
 	progress.step("complete")
 	return &KubeClientBundle{Clientset: clientset, Dynamic: dyn, Discovery: disco,
 		RestConfig: config, HTTPClient: client,
-		StreamingClientset: streamingClientset, StreamingHTTPClient: &streamingHTTP}, nil
+		StreamingClientset: streamingClientset, StreamingHTTPClient: &streamingHTTP, Metadata: meta}, nil
 }
 
 type resourceResponseTransport struct {

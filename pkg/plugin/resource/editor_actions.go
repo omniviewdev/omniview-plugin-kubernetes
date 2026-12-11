@@ -49,6 +49,10 @@ func editorActionDescriptors(binding nativeType) []resourcev2.ActionDescriptor {
 		if verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, secretValueDescriptor())
 		}
+	case rbacRoleType, rbacClusterRoleType:
+		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
+			result = append(result, rbacPermissionsDescriptor())
+		}
 	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
 			add("kubernetes.cert-manager.v1", "cert-manager workflow", resourcev2.ActionScopeInstance)

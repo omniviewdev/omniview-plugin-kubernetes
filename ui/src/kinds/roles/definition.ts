@@ -2,6 +2,7 @@ import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition
 import { ageCell, countCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { roleDetail } from './detail';
 import { roleRecord, roleRow, roleRows, roleSearchText, type RoleRow } from './row';
 import { wildcardResourceFilter } from './rules';
 
@@ -61,4 +62,5 @@ export const roleDefinition: KindDefinition<RoleRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Role has no creation time.'),
     },
   ],
+  detail: { page: 'role', identity: ['namespace', 'name'], ...roleDetail },
 };

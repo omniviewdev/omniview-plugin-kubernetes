@@ -52,7 +52,7 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
     {
       id: 'role',
       sortValue: ({ role }) => (role === undefined ? undefined : `${role.kind}/${role.name}`),
-      display: ({ role }) => roleCell(role, 'Role'),
+      display: ({ role, namespace }) => roleCell(role, 'Role', namespace),
     },
     // The first two names and the number of the rest, as the mock's `listText` with `max: 2`; the whole list is the tip.
     {

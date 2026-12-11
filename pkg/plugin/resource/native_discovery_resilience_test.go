@@ -75,7 +75,7 @@ func startFixtureProvider(t *testing.T, client *clients.ClientSet, id string) (*
 	t.Helper()
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext(id)
-	t.Cleanup(func() { p.retireNativeCatalog(id) })
+	t.Cleanup(func() { p.retireNativeCatalog(id, client) })
 	return p, p.startNativeConnection(ctx, connection, client)
 }
 

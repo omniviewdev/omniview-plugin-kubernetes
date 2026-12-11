@@ -227,7 +227,8 @@ describe('the row: the role it binds and the subjects it binds it to', () => {
 describe('the cells', () => {
   it('draws the name of a Role, which a RoleBinding implies, with Kind/name in the tip', () => {
     expect(cell('role', binding({ roleRef: roleRef('Role', 'pod-reader') }))).toEqual({
-      kind: 'text',
+      kind: 'ref',
+      ref: { kind: 'Role', namespace: 'access', name: 'pod-reader' },
       text: 'pod-reader',
       tip: 'Role/pod-reader',
     });
@@ -235,9 +236,16 @@ describe('the cells', () => {
 
   it('draws a ClusterRole whole, with no tip: a RoleBinding does not imply it', () => {
     expect(cell('role', binding({ roleRef: roleRef('ClusterRole', 'view') }))).toEqual({
-      kind: 'text',
+      kind: 'ref',
+      ref: { kind: 'ClusterRole', name: 'view' },
       text: 'ClusterRole/view',
     });
+  });
+
+  it('does not link a foreign group or invent a namespace for a Role', () => {
+    const target = roleRef('Role', 'reader');
+    expect(cell('role', binding({ roleRef: { ...target, apiGroup: 'other.example' } })).kind).toBe('text');
+    expect(cell('role', row({ metadata: { name: 'reader-binding' }, roleRef: target })).kind).toBe('text');
   });
 
   it('draws a dash that says why for a binding that names no role', () => {

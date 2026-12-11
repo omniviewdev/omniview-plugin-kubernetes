@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -45,6 +46,7 @@ import (
 //	kubernetes.distribution            FactDistribution           `eks`, `gke`, `aks`, `openshift`, `k3s`, `rke2`, `k0s`, `kind`, `minikube`, `microk8s` or `talos`, as the cluster says it (distributionOf). Absent when it says nothing
 //	kubernetes.capabilities            FactCapabilities           the notable API groups installed and answering, by short name (capabilityGroups), sorted and separated by a comma. Absent when there is none
 //	kubernetes.unavailable_api_groups  FactUnavailableAPIGroups   the API group versions discovery could not read, while the catalog lacks them: { count, groups: [{ groupVersion, reason }] }. Absent while every group answers
+//	kubernetes.discovery.inventory_revision FactDiscoveryInventoryRevision the digest of the installed discovery inventory used by the permissions matrix
 //
 // What said a platform or a distribution (so that a display may tell a guess from a confirmation):
 //
@@ -70,13 +72,14 @@ const (
 	FactClusterName           = LabelK8sClusterName
 	FactAzureResourceGroup    = LabelAzureResourceGroup
 
-	FactServerVersion        = "kubernetes.server.version"
-	FactServerPlatform       = "kubernetes.server.platform"
-	FactClusterUID           = "kubernetes.cluster.uid"
-	FactDistribution         = "kubernetes.distribution"
-	FactDistributionSource   = "kubernetes.distribution_source"
-	FactCapabilities         = "kubernetes.capabilities"
-	FactUnavailableAPIGroups = "kubernetes.unavailable_api_groups"
+	FactServerVersion              = "kubernetes.server.version"
+	FactServerPlatform             = "kubernetes.server.platform"
+	FactClusterUID                 = "kubernetes.cluster.uid"
+	FactDistribution               = "kubernetes.distribution"
+	FactDistributionSource         = "kubernetes.distribution_source"
+	FactCapabilities               = "kubernetes.capabilities"
+	FactUnavailableAPIGroups       = "kubernetes.unavailable_api_groups"
+	FactDiscoveryInventoryRevision = "kubernetes.discovery.inventory_revision"
 
 	FactUserName         = "kubernetes.user.name"
 	FactUserGroups       = "kubernetes.user.groups"
@@ -89,7 +92,7 @@ var factKeys = []string{
 	FactServer, FactServerVersion, FactServerPlatform, FactClusterUID,
 	FactPlatform, FactPlatformSource, FactDistribution, FactDistributionSource,
 	FactUserName, FactUserGroups, FactUserClusterAdmin,
-	FactCapabilities, FactUnavailableAPIGroups,
+	FactCapabilities, FactUnavailableAPIGroups, FactDiscoveryInventoryRevision,
 	FactCloudProvider, FactCloudRegion, FactCloudAvailabilityZone, FactCloudAccountID, FactClusterName, FactAzureResourceGroup,
 }
 
@@ -134,8 +137,8 @@ type factSet struct {
 	now time.Time
 }
 
-func newFactSet() *factSet {
-	return &factSet{set: make(map[string]resourcev2.ConnectionMetadataObservation, len(factKeys)), now: time.Now().UTC()}
+func newFactSet(size int) *factSet {
+	return &factSet{set: make(map[string]resourcev2.ConnectionMetadataObservation, size), now: time.Now().UTC()}
 }
 
 // value says a fact. The caller has bounded it.
@@ -174,9 +177,9 @@ func (f *factSet) failed(keys ...string) {
 }
 
 // update is what was said, and the removal of every fact that was not: the cluster does not state it, or the user may not read it.
-func (f *factSet) update() resourcev2.ConnectionMetadataUpdate {
+func (f *factSet) update(keys []string) resourcev2.ConnectionMetadataUpdate {
 	update := resourcev2.ConnectionMetadataUpdate{Set: f.set}
-	for _, key := range factKeys {
+	for _, key := range keys {
 		if _, said := f.set[key]; !said {
 			update.Remove = append(update.Remove, key)
 		}
@@ -187,14 +190,30 @@ func (f *factSet) update() resourcev2.ConnectionMetadataUpdate {
 // connectionMetadata observes the facts of a connection (the keys above): what its configuration says and what the installed catalog says, which make no request, and what the cluster says,
 // which probeCluster reads at once and independently.
 func connectionMetadata(ctx context.Context, connection types.Connection, client *clients.ClientSet, catalog catalogFacts) (resourcev2.ConnectionMetadataUpdate, error) {
-	facts := newFactSet()
-	endpoint := ""
+	reads := probeCluster(ctx, client)
+	return connectionMetadataFromReads(connection, client, catalog, reads, metadataEvidence(reads)), nil
+}
+
+func metadataEndpoint(client *clients.ClientSet) string {
 	if client != nil && client.RESTConfig != nil {
-		endpoint = sanitizedMetadataEndpoint(client.RESTConfig)
+		return sanitizedMetadataEndpoint(client.RESTConfig)
 	}
+	return ""
+}
+
+func metadataEvidence(reads clusterReads) clusterEvidence {
+	evidence := clusterEvidence{nodes: summarizeNodes(reads.nodes.value)}
+	if reads.version.state == readOK {
+		evidence.version = reads.version.value.GitVersion
+	}
+	return evidence
+}
+
+func connectionMetadataFromReads(connection types.Connection, client *clients.ClientSet, catalog catalogFacts, reads clusterReads, evidence clusterEvidence) resourcev2.ConnectionMetadataUpdate {
+	facts := newFactSet(len(factKeys))
+	endpoint := metadataEndpoint(client)
 	facts.reported(FactServer, endpoint)
 
-	reads := probeCluster(ctx, client)
 	switch {
 	case reads.version.state == readOK:
 		facts.reported(FactServerVersion, reads.version.value.GitVersion)
@@ -208,10 +227,7 @@ func connectionMetadata(ctx context.Context, connection types.Connection, client
 		facts.unavailable(FactServerPlatform, "CLIENT_UNAVAILABLE", "Server platform is unavailable.")
 	}
 
-	evidence := clusterEvidence{groups: catalog.groups, nodes: summarizeNodes(reads.nodes.value)}
-	if reads.version.state == readOK {
-		evidence.version = reads.version.value.GitVersion
-	}
+	evidence.groups = catalog.groups
 	for key, value := range inferConnectionEnvironment(connection, endpoint, evidence) {
 		facts.text(key, value)
 	}
@@ -237,12 +253,117 @@ func connectionMetadata(ctx context.Context, connection types.Connection, client
 	case readAbsent:
 	}
 
+	catalog.setFacts(facts)
+	return facts.update(factKeys)
+}
+
+func (catalog catalogFacts) setFacts(facts *factSet) {
 	facts.text(FactClusterUID, catalog.clusterUID)
 	facts.text(FactCapabilities, capabilitiesOf(catalog.groups))
+	facts.text(FactDiscoveryInventoryRevision, catalog.inventoryRevision)
 	if len(catalog.unavailable) != 0 {
 		facts.value(FactUnavailableAPIGroups, unavailableGroupsValue(catalog.unavailable))
 	}
-	return facts.update(), nil
+}
+
+// Invalidation has no cause in the SDK callback. Once initial metadata is
+// known, a catalog invalidation is a patch unless an explicit re-probe joined.
+type nativeCatalogMetadata struct {
+	probe       *nativeMetadataProbe
+	observed    bool
+	evidence    clusterEvidence
+	nodesFailed bool
+	openShift   bool
+}
+
+type nativeMetadataProbe struct {
+	finished bool
+}
+
+// RefreshConnectionMetadata requests a full probe. If a catalog-only patch was
+// already running, the SDK joins it first; the next observation consumes the
+// shared pending probe instead.
+func (p *kubernetesProvider) RefreshConnectionMetadata(ctx context.Context, connectionID string) (resourcev2.ConnectionMetadataSnapshot, error) {
+	p.mu.Lock()
+	var probe *nativeMetadataProbe
+	snapshot := p.catalogs[connectionID]
+	if snapshot != nil {
+		metadata := &snapshot.generation.metadata
+		if metadata.probe == nil {
+			metadata.probe = &nativeMetadataProbe{}
+		}
+		probe = metadata.probe
+	}
+	p.mu.Unlock()
+	result, err := p.Controller.RefreshConnectionMetadata(ctx, connectionID)
+	if err != nil || probe == nil {
+		return result, err
+	}
+	p.mu.RLock()
+	current := p.catalogs[connectionID]
+	stillPending := !probe.finished && current != nil && current.generation == snapshot.generation
+	p.mu.RUnlock()
+	if stillPending {
+		return p.Controller.RefreshConnectionMetadata(ctx, connectionID)
+	}
+	return result, nil
+}
+
+func (p *kubernetesProvider) invalidateConnectionFacts(ctx context.Context, connectionID string) {
+	if p.Controller == nil {
+		return
+	}
+	if err := p.InvalidateConnectionMetadata(ctx, connectionID); err != nil {
+		providerLog(p).Debugw("native catalog could not update connection facts", "error_code", resourcev2.ErrorCode(err))
+	}
+}
+
+func (p *kubernetesProvider) connectionMetadataFacts(ctx context.Context, connection types.Connection, client *clients.ClientSet) (resourcev2.ConnectionMetadataUpdate, error) {
+	p.mu.Lock()
+	snapshot := p.catalogs[connection.ID]
+	if snapshot == nil || snapshot.generation.client != client {
+		p.mu.Unlock()
+		return resourcev2.ConnectionMetadataUpdate{}, resourcev2.NewError("RESET_REQUIRED", "Native connection catalog has retired")
+	}
+	catalog := snapshot.facts()
+	metadata := &snapshot.generation.metadata
+	openShift := slices.Contains(catalog.groups, openShiftGroup)
+	if metadata.observed && metadata.probe == nil {
+		distributionChanged := metadata.openShift != openShift
+		evidence, nodesFailed := metadata.evidence, metadata.nodesFailed
+		metadata.openShift = openShift
+		p.mu.Unlock()
+		keys := []string{FactClusterUID, FactCapabilities, FactUnavailableAPIGroups, FactDiscoveryInventoryRevision}
+		if distributionChanged {
+			keys = append(keys, FactDistribution, FactDistributionSource)
+		}
+		facts := newFactSet(len(keys))
+		catalog.setFacts(facts)
+		if distributionChanged {
+			evidence.groups = catalog.groups
+			environment := inferConnectionEnvironment(connection, metadataEndpoint(client), evidence)
+			facts.text(FactDistribution, environment[FactDistribution])
+			facts.text(FactDistributionSource, environment[FactDistributionSource])
+			if nodesFailed {
+				facts.failed(FactDistribution, FactDistributionSource)
+			}
+		}
+		return facts.update(keys), nil
+	}
+	if metadata.probe == nil {
+		metadata.probe = &nativeMetadataProbe{}
+	}
+	probe := metadata.probe
+	p.mu.Unlock()
+
+	reads := probeCluster(ctx, client)
+	evidence := metadataEvidence(reads)
+	update := connectionMetadataFromReads(connection, client, catalog, reads, evidence)
+	p.mu.Lock()
+	probe.finished = true
+	*metadata = nativeCatalogMetadata{observed: true, evidence: evidence, nodesFailed: reads.nodes.state == readFailed, openShift: openShift}
+	p.mu.Unlock()
+	return update, nil
 }
 
 // hasDiscovery reports whether the client can read /version.

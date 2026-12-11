@@ -261,8 +261,8 @@ func startFailureController(t *testing.T, client *clients.ClientSet) (*sdkresour
 			CreateClient:  func(context.Context, sdktypes.Connection) (*clients.ClientSet, error) { return client, nil },
 			DestroyClient: provider.connections.DestroyClient,
 			OnStart:       provider.startNativeConnectionObserved,
-			OnStop: func(_ context.Context, connection sdktypes.Connection, _ *clients.ClientSet) error {
-				provider.retireNativeCatalog(connection.ID)
+			OnStop: func(_ context.Context, connection sdktypes.Connection, client *clients.ClientSet) error {
+				provider.retireNativeCatalog(connection.ID, client)
 				return nil
 			},
 		},

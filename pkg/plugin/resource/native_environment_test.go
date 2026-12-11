@@ -141,7 +141,7 @@ func newEnvFixture(t *testing.T, connection sdktypes.Connection, kube *k8sfake.C
 		provider: refreshTestProvider(), client: client, connection: connection,
 		ctx: resourcev2.WithSession(context.Background(), resourcev2.Session{Connection: &connection}),
 	}
-	t.Cleanup(func() { f.provider.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { f.provider.retireNativeCatalog(connection.ID, client) })
 	return f
 }
 
@@ -367,7 +367,7 @@ func TestNativeEnvironmentOutlivesStopStartProfileEditRestartAndPermissionChange
 	}
 
 	t.Run("stop and start", func(t *testing.T) {
-		admin.provider.retireNativeCatalog(admin.connection.ID)
+		admin.provider.retireNativeCatalog(admin.connection.ID, admin.client)
 		require.NotContains(t, admin.provider.catalogs, admin.connection.ID)
 		require.NoError(t, admin.start())
 		same(t, "restart-connection", admin.environment())
@@ -380,7 +380,7 @@ func TestNativeEnvironmentOutlivesStopStartProfileEditRestartAndPermissionChange
 	t.Run("plugin restart", func(t *testing.T) {
 		restarted := refreshTestProvider()
 		require.NoError(t, restarted.startNativeConnection(admin.ctx, admin.connection, admin.client))
-		defer restarted.retireNativeCatalog(admin.connection.ID)
+		defer restarted.retireNativeCatalog(admin.connection.ID, admin.client)
 		same(t, "restarted", restarted.catalogs[admin.connection.ID].catalog.Types[0].Environment)
 	})
 	t.Run("callers with less permission", func(t *testing.T) {
