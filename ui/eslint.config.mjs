@@ -9,7 +9,8 @@ import prettierConfig from "eslint-config-prettier";
 import globals from "globals";
 import { noUnescapedEntities } from "./scripts/eslint/jsx-text-rule.mjs";
 import { reactWithPropAllowance } from "./scripts/eslint/react-prop-allowance.mjs";
-import { viewGuards } from "./scripts/eslint/view-guards.mjs";
+import { viewGuards } from "@omniviewdev/vite-plugin/eslint";
+import { viewGuardScope } from "./scripts/eslint/view-guard-scope.mjs";
 
 export default tseslint.config(
   // Global ignores. `src/contract/` is the host's, vendored by hack/vendor-host.sh and rewritten by it: not formatted or fixed here.
@@ -128,7 +129,7 @@ export default tseslint.config(
     },
   },
 
-  viewGuards,
+  viewGuards(viewGuardScope),
 
   // Relax type-checked rules for config and test files
   {

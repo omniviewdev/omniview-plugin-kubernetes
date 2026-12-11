@@ -1,5 +1,6 @@
 import tseslint from "typescript-eslint";
-import { viewGuards } from "./scripts/eslint/view-guards.mjs";
+import { viewGuards } from "@omniviewdev/vite-plugin/eslint";
+import { viewGuardScope } from "./scripts/eslint/view-guard-scope.mjs";
 
 // Same rules as CI, without initializing the TypeScript project or React Compiler.
-export default [{ ...viewGuards, languageOptions: { parser: tseslint.parser } }];
+export default [{ ...viewGuards(viewGuardScope), languageOptions: { parser: tseslint.parser } }];
