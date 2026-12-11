@@ -1,8 +1,5 @@
 import { Matrix, usePendingVisible, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
-import { typeVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useCallback } from 'react';
-
-import { PROVIDER } from '../kinds/definition';
 
 import type { PermissionQuery, PermissionRow } from './read';
 import type { WindowView } from './usePermissionWindow';
@@ -13,15 +10,6 @@ const grantedNotAdvertised: MatrixMark = { icon: 'circle-minus', tone: 'muted', 
 const unknown: MatrixMark = { text: '?', tone: 'muted', label: 'No grant from these rules; applicability unknown' };
 const unknownURL: MatrixMark = { ...unknown, label: 'No grant from these rules; discovery does not list non-resource URL operations' };
 const empty: readonly MatrixHeader[] = [];
-export const groupID = (group: string) => `group:${group}`;
-
-export function permissionHeader({ id, group, resource, nonResourceURL }: PermissionRow): MatrixHeader {
-  if (nonResourceURL !== '') return { id, label: nonResourceURL, visual: { fallback: 'globe' } };
-  const slash = resource.indexOf('/');
-  const parent = slash === -1 ? resource : resource.slice(0, slash);
-  return { id, label: resource, group: { id: groupID(group), label: group || '(core)' },
-    visual: parent === '*' || group === '*' ? { fallback: 'layers' } : { type: typeVisualKey(PROVIDER, `k8s:${group}/${parent}`), fallback: 'box' } };
-}
 
 // The server has resolved every cell. Missing, unrestricted and named grants are
 // distinct even for verbs such as "constructor" and "__proto__".
@@ -51,14 +39,13 @@ function selection(query: PermissionQuery) {
 interface Props {
   readonly query: PermissionQuery;
   readonly view?: WindowView;
-  readonly joinedStart: boolean;
   readonly awaiting: boolean;
   readonly next?: () => void;
   readonly range?: (start: number, end: number) => void;
   readonly disclosure?: { readonly collapsed: ReadonlySet<string>; readonly onToggle: (id: string) => void };
 }
 
-export function PermissionMatrix({ query, view, joinedStart, awaiting, next, range, disclosure }: Props) {
+export function PermissionMatrix({ query, view, awaiting, next, range, disclosure }: Props) {
   const slow = usePendingVisible(awaiting, { minVisibleMs: 0 });
   const more = usePendingVisible(awaiting ? false : view?.continuation ?? false, { minVisibleMs: 0 });
   const byID = view?.byID;
@@ -68,6 +55,6 @@ export function PermissionMatrix({ query, view, joinedStart, awaiting, next, ran
   const urls = shown.domain === 'urls';
   const label = selection(shown);
   return <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={view?.columns ?? empty} cell={cell}
-    pending={slow && !view} groupDisclosure={disclosure} viewport={{ height: 'fill', joinedStart, resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
+    pending={slow && !view} groupDisclosure={disclosure} viewport={{ height: 'fill', resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
     activity={slow && view ? { placement: 'header', label: 'Updating permissions' } : !awaiting && more ? { placement: 'tail', label: urls ? 'Loading more URL patterns' : 'Loading more resource targets' } : undefined} />;
 }

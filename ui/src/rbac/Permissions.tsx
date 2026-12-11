@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { readFact } from '../overview/facts';
 
+import { PermissionMatrix } from './PermissionMatrix';
 import styles from './Permissions.module.css';
-import { PermissionMatrix, groupID, permissionHeader } from './PermissionMatrix';
 import { readPermissions, type PermissionFilter, type PermissionMode, type PermissionQuery } from './read';
-import { usePermissionWindow, type Failure, type ReadWindow } from './usePermissionWindow';
+import { groupID, usePermissionWindow, type Failure, type ReadWindow } from './usePermissionWindow';
 
 const inventoryKey = 'kubernetes.discovery.inventory_revision';
 const noGroups: ReadonlySet<string> = new Set();
@@ -73,7 +73,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
   // Both domains observe the same protected object. Losing access in either
   // disqualifies both prefixes and cancels both cursors, even if the next search differs.
   const trust = `${revoked?.epoch ?? 0}:${authority}`;
-  const resources = usePermissionWindow(trust, blocked ? undefined : query, expected, attempt, read, permissionHeader, collapsed);
+  const resources = usePermissionWindow(trust, blocked ? undefined : query, expected, attempt, read, collapsed);
   const last = resources.last?.key.authority === trust ? resources.last.view : undefined;
   const problem = resources.current?.failure;
   const evidence = resources.current?.view?.catalogRevision ?? expected ?? last?.catalogRevision ?? blocked?.inventory;
@@ -81,7 +81,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
   const resourceView = resources.current?.view ?? (!resources.current && last && (expected === undefined || last.catalogRevision === expected) ? last : undefined);
   const hasURLs = resourceView !== undefined && resourceView.urlCount > 0 && resourceView.query.search === search && resourceView.query.filter === filter;
   const urlQuery = useMemo<PermissionQuery | undefined>(() => hasURLs ? { resourceVersion: version, mode: 'declared', domain: 'urls', search, filter } : undefined, [hasURLs, version, search, filter]);
-  const urls = usePermissionWindow(trust, blocked ? undefined : urlQuery, urlQuery && resourceView?.catalogRevision, attempt, read, permissionHeader, noGroups);
+  const urls = usePermissionWindow(trust, blocked ? undefined : urlQuery, urlQuery && resourceView?.catalogRevision, attempt, read, noGroups);
   // URL grants have their own search and cursor. Changing only the resource group or scope does not reacquire them.
   const oldURLs = urls.last?.key.authority === trust && resourceView?.catalogRevision === urls.last.view?.catalogRevision ? urls.last.view : undefined;
   const urlView = urls.current?.view ?? (!urls.current && (hasURLs || !resources.current) ? oldURLs : undefined);
@@ -101,12 +101,13 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
     if (group !== undefined && !directory.includes(group)) groups.push({ value: groupID(group), label: group || '(core)' });
     return [allGroups, ...groups];
   }, [directory, group]);
+  const { fold } = resources;
   const disclosure = { collapsed: useMemo(() => new Set([...collapsed].map(groupID)), [collapsed]), onToggle: (id: string) => {
     const raw = id.slice(groupID('').length);
     const next = new Set(collapsed);
     if (next.has(raw)) next.delete(raw); else next.add(raw);
     setCollapsed(next);
-    resources.fold(next);
+    fold(next);
   } };
   const narrowed = search !== '' || group !== undefined || filter !== 'all';
   const clear = () => { setDraft(''); setSearch(''); setGroup(undefined); setFilter('all'); };
@@ -133,10 +134,10 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
       {blocking && <div className={styles.message}><Problem problem={blocking} partial={false} retry={retry} /></div>}
       {showResources && empty ? <div className={styles.message}><EmptyState compact icon="shield" title={narrowed ? 'No matching resource targets' : mode === 'declared' ? 'No rules' : namespaced ? 'No namespaced resources discovered' : 'No resources discovered'}
         action={narrowed ? { label: 'Clear filters', onSelect: clear } : undefined} /></div> : showResources && <div className={styles.domain}>
-        <PermissionMatrix joinedStart query={query} view={resourceView} awaiting={!resources.current} disclosure={disclosure}
+        <PermissionMatrix query={query} view={resourceView} awaiting={!resources.current} disclosure={disclosure}
           next={!failure && resources.current?.view?.nextCursor ? resources.next : undefined} range={!failure && resources.current?.view ? resources.range : undefined} />
       </div>}
-      {showURLs && <div className={styles.domain}><PermissionMatrix joinedStart={!showResources} query={urlQuery ?? urlView!.query} view={urlView} awaiting={!urls.current}
+      {showURLs && <div className={styles.domain}><PermissionMatrix query={urlQuery ?? urlView!.query} view={urlView} awaiting={!urls.current}
         next={!failure && urls.current?.view?.nextCursor ? urls.next : undefined} /></div>}
     </div>
     {((failure && !blocking) || onlyURLMatches || incomplete || snapshot) && <div className={styles.feedback}>

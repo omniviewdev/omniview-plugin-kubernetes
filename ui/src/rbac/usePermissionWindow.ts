@@ -1,7 +1,8 @@
 import type { MatrixHeader, PendingSource } from '@omniviewdev/kit';
-import { parseAppError } from '@omniviewdev/runtime/ui/v1';
+import { parseAppError, typeVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
+import { PROVIDER } from '../kinds/definition';
 
 import type { PermissionGrid, PermissionQuery, PermissionRow } from './read';
 
@@ -34,6 +35,16 @@ interface Controls {
 }
 const none: readonly string[] = [];
 
+export const groupID = (group: string) => `group:${group}`;
+
+function permissionHeader({ id, group, resource, nonResourceURL }: PermissionRow): MatrixHeader {
+  if (nonResourceURL !== '') return { id, label: nonResourceURL, visual: { fallback: 'globe' } };
+  const slash = resource.indexOf('/');
+  const parent = slash === -1 ? resource : resource.slice(0, slash);
+  return { id, label: resource, group: { id: groupID(group), label: group || '(core)' },
+    visual: parent === '*' || group === '*' ? { fallback: 'layers' } : { type: typeVisualKey(PROVIDER, `k8s:${group}/${parent}`), fallback: 'box' } };
+}
+
 function failure(error: unknown): Failure {
   const { code, status } = parseAppError(error);
   if (code === 'RESET_REQUIRED') return 'reset';
@@ -48,7 +59,7 @@ function failure(error: unknown): Failure {
 /** One inventory, one query. Only user-reached windows are acquired. The catalog's
  * opaque global cursor crosses folded groups without reading their members. A reopened
  * group can fill its own gap independently, without dropping later groups or focus. */
-export function usePermissionWindow(authority: string, query: PermissionQuery | undefined, expectedRevision: string | undefined, attempt: number, read: ReadWindow, header: (row: PermissionRow) => MatrixHeader, collapsed: ReadonlySet<string>) {
+export function usePermissionWindow(authority: string, query: PermissionQuery | undefined, expectedRevision: string | undefined, attempt: number, read: ReadWindow, collapsed: ReadonlySet<string>) {
   const key = useMemo<WindowKey | undefined>(() => query && ({ authority, query, expectedRevision, attempt }), [authority, query, expectedRevision, attempt]);
   const [publication, publish] = useState<Publication>();
   const controls = useRef<Controls | undefined>(undefined);
@@ -100,7 +111,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
       if (!bucket) { bucket = { group: row.group, rows: [], start: byID.size }; buckets.set(row.group, bucket); }
       if (!byID.has(row.id)) {
         byID.set(row.id, row);
-        const target = header(row);
+        const target = permissionHeader(row);
         bucket.rows.push(target);
         added?.push(target);
       }
@@ -197,7 +208,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
     controls.current = active;
     next();
     return () => { controller.abort(); updateActivity(); if (controls.current === active) controls.current = undefined; };
-  }, [key, read, header]);
+  }, [key, read]);
   const next = useCallback(() => { const active = controls.current; if (active && active.key === key) active.next(); }, [key]);
   const range = useCallback((start: number, end: number) => { const active = controls.current; if (active && active.key === key) active.range(start, end); }, [key]);
   const fold = useCallback((groups: ReadonlySet<string>) => { const active = controls.current; if (active && active.key === key) active.fold(groups); }, [key]);

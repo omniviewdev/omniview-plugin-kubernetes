@@ -128,7 +128,8 @@ func (p *rbacProjection) declaredGroupDirectory(ctx context.Context, rules []*rb
 				}
 			} else if search != "" && !resourceMatch {
 				label := rbacGroupLabel(group)
-				if !strings.Contains(label, search) && !(prefixMatch && strings.HasSuffix(label, groupSuffix)) {
+				groupMatch := strings.Contains(label, search) || prefixMatch && strings.HasSuffix(label, groupSuffix)
+				if !groupMatch {
 					continue
 				}
 			}

@@ -2,6 +2,7 @@
 .workspace {
   display: flex;
   flex-direction: column;
+  gap: var(--ov-spacing-8);
   box-sizing: border-box;
   block-size: 100%;
   min-block-size: 0;
@@ -11,12 +12,6 @@
 
 .toolbar {
   flex: none;
-  padding: var(--ov-spacing-4) var(--ov-spacing-8);
-  border: 1px solid var(--ov-border-subtle);
-  border-block-end: 0;
-  border-start-start-radius: var(--ov-radius-control);
-  border-start-end-radius: var(--ov-radius-control);
-  background: var(--ov-bg-island);
 }
 
 .panes {
@@ -25,13 +20,13 @@
   display: flex;
   flex: 1 0 var(--domain-min);
   flex-direction: column;
+  gap: var(--ov-spacing-8);
   min-block-size: var(--domain-min);
   min-inline-size: 0;
 }
 
 .panes[data-compact] {
-  gap: var(--ov-spacing-4);
-  min-block-size: calc(2 * var(--domain-min) + var(--ov-spacing-4));
+  min-block-size: calc(2 * var(--domain-min) + var(--ov-spacing-8));
 }
 
 .domain,
@@ -57,12 +52,6 @@
   background: var(--ov-bg-island);
 }
 
-.domain:empty:first-child,
-.message {
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
-}
-
 .message {
   display: grid;
   align-items: start;
@@ -74,5 +63,4 @@
   flex: none;
   flex-direction: column;
   gap: var(--ov-spacing-4);
-  padding-block-start: var(--ov-spacing-4);
 }
