@@ -180,7 +180,7 @@ func (c *collector) addLine(line []byte) error {
 			return actorName(who.Username) && ((actor != nil && subject(who) == value) || (actor == nil && who.Username == value))
 		}
 		useAuthenticated, useEffective := role != audit.ActorRole_EFFECTIVE, role != audit.ActorRole_AUTHENTICATED
-		if !(useAuthenticated && matches(authenticated) || useEffective && matches(effective)) {
+		if (!useAuthenticated || !matches(authenticated)) && (!useEffective || !matches(effective)) {
 			return nil
 		}
 		if identifier(ref.UID) {
@@ -353,7 +353,7 @@ func auditUUID(id string) bool {
 			if ch != '-' {
 				return false
 			}
-		} else if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F') {
+		} else if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
 			return false
 		}
 	}

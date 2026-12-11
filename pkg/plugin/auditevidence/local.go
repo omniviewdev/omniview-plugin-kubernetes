@@ -32,7 +32,7 @@ func (s fileStamp) credentialID() string {
 func currentCredential(path string) (fileStamp, error) {
 	file, stamp, err := openCredential(path)
 	if err == nil {
-		file.Close()
+		_ = file.Close()
 	}
 	return stamp, err
 }
@@ -56,11 +56,11 @@ func openCredential(path string) (*os.File, fileStamp, error) {
 		return nil, fileStamp{}, err
 	}
 	if stamp.permissions&0o077 != 0 || stamp.owner != uint64(os.Geteuid()) {
-		file.Close()
+		_ = file.Close()
 		return nil, fileStamp{}, audit.ErrForbidden
 	}
 	if stamp.size == 0 || stamp.size > maxCredentialBytes {
-		file.Close()
+		_ = file.Close()
 		return nil, fileStamp{}, audit.ErrUnavailable
 	}
 	return file, stamp, nil
@@ -71,7 +71,7 @@ func probeKind(cfg *profile) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	cfg.dirID, cfg.fileID = initial.parentID(), initial.identity()
 	return checkKind(*cfg, initial)
 }
@@ -81,7 +81,7 @@ func captureKind(ctx context.Context, cfg profile, capture *collector) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if initial.identity() != cfg.fileID {
 		return audit.ErrResetRequired
 	}
@@ -99,7 +99,7 @@ func checkKind(cfg profile, initial fileStamp) error {
 	if err != nil {
 		return err
 	}
-	current.Close()
+	_ = current.Close()
 	if initial.dev != now.dev || initial.inode != now.inode || initial.owner != now.owner ||
 		initial.permissions != now.permissions || now.size < initial.size ||
 		(now.size == initial.size && (now.mtime != initial.mtime || now.ctime != initial.ctime)) {

@@ -35,7 +35,7 @@ func captureMinikube(ctx context.Context, cfg profile, owner *clients.ClientSet,
 		return err
 	}
 	err = capture.scan(ctx, response, false)
-	response.Close()
+	_ = response.Close()
 	if err != nil {
 		return err
 	}
@@ -83,11 +83,11 @@ func minikubeClient(cfg *profile, owner *clients.ClientSet) (*podSource, error) 
 	}
 	credentialID := stamp.credentialID()
 	if cfg.credentialID != "" && credentialID != cfg.credentialID {
-		file.Close()
+		_ = file.Close()
 		return nil, audit.ErrResetRequired
 	}
 	data, err := readBounded(file, maxCredentialBytes)
-	file.Close()
+	_ = file.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func minikubeClient(cfg *profile, owner *clients.ClientSet) (*podSource, error) 
 
 func bearer(token string) bool {
 	return token != "" && len(token) <= 8192 && !strings.ContainsFunc(token, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-._~+/=", r))
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-._~+/=", r)
 	})
 }
 
@@ -170,7 +170,7 @@ func (a *podSource) get(ctx context.Context, path string) (io.ReadCloser, error)
 	if response.StatusCode == http.StatusOK && response.Header.Get("Content-Encoding") == "" {
 		return response.Body, nil
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusForbidden:
 		return nil, audit.ErrForbidden
@@ -189,7 +189,7 @@ func (a *podSource) proveLogAccess(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	proof.Close()
+	_ = proof.Close()
 	return nil
 }
 
@@ -211,7 +211,7 @@ func (a *podSource) podAttempt(ctx context.Context) (podAttempt, error) {
 	if err != nil {
 		return podAttempt{}, err
 	}
-	defer response.Close()
+	defer func() { _ = response.Close() }()
 	data, err := readBounded(response, maxPodBytes)
 	if err != nil {
 		return podAttempt{}, err

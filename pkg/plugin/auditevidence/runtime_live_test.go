@@ -207,7 +207,11 @@ func TestLiveAuditPlugin(t *testing.T) {
 	info, err := os.Stat(active)
 	require.NoError(t, err)
 	require.NoError(t, os.Chmod(active, 0o200))
-	defer os.Chmod(active, info.Mode().Perm())
+	defer func() {
+		if err := os.Chmod(active, info.Mode().Perm()); err != nil {
+			t.Errorf("restore audit fixture permissions: %v", err)
+		}
+	}()
 	revoked, err := evidence.Query(ctx, reqs[0])
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
 	require.Nil(t, revoked)

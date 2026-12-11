@@ -139,7 +139,7 @@ func TestAuditMaterializeAPIProofRejectsRevocationAndRestamp(t *testing.T) {
 					if pods.Add(1) > 1 && tc.name == "container restarted" {
 						pod = strings.ReplaceAll(pod, "docker://container-id", "docker://replacement")
 					}
-					fmt.Fprint(w, pod)
+					writeAuditFixtureResponse(t, w, pod)
 				case fixturePodPath + "/log":
 					logs.Add(1)
 					if r.URL.RawQuery != "container=kube-apiserver&tailLines=1&limitBytes=1" {
@@ -156,7 +156,7 @@ func TestAuditMaterializeAPIProofRejectsRevocationAndRestamp(t *testing.T) {
 							t.Error(err)
 						}
 					}
-					fmt.Fprint(w, "{")
+					writeAuditFixtureResponse(t, w, "{")
 				default:
 					t.Errorf("setup tried a request outside its approved pod: %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)

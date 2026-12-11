@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,22 +236,29 @@ func minikubeFixture(t *testing.T, raw string, revoke bool) (*httptest.Server, p
 	srv, cfg, owner := apiFixture(t, filepath.Join(testPath(t), "source.yaml"), func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case fixturePodPath:
-			fmt.Fprint(w, fixturePod)
+			writeAuditFixtureResponse(t, w, fixturePod)
 		case fixturePodPath + "/log":
 			if calls.Add(1) == 2 {
 				if revoke {
 					w.WriteHeader(http.StatusForbidden)
 					return
 				}
-				fmt.Fprint(w, "{")
+				writeAuditFixtureResponse(t, w, "{")
 				return
 			}
-			fmt.Fprint(w, raw)
+			writeAuditFixtureResponse(t, w, raw)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
 	return srv, cfg, owner, calls
+}
+
+func writeAuditFixtureResponse(t *testing.T, w http.ResponseWriter, body string) {
+	t.Helper()
+	if _, err := io.WriteString(w, body); err != nil {
+		t.Errorf("write audit fixture response: %v", err)
+	}
 }
 
 func apiFixture(t *testing.T, kubeconfig string, handler http.HandlerFunc) (*httptest.Server, profile, *clients.ClientSet) {

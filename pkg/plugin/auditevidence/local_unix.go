@@ -34,13 +34,13 @@ func openLocalFile(dir, name, expectedDirectory string) (*os.File, fileStamp, er
 			continue
 		}
 		next, err := unix.Openat(fd, component, dirFlags, 0)
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		if err != nil {
 			return nil, fileStamp{}, localError(err)
 		}
 		fd = next
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	var stat unix.Stat_t
 	if unix.Fstat(fd, &stat) != nil {
 		return nil, fileStamp{}, audit.ErrUnavailable
@@ -54,11 +54,11 @@ func openLocalFile(dir, name, expectedDirectory string) (*os.File, fileStamp, er
 		return nil, fileStamp{}, localError(err)
 	}
 	if unix.Fstat(native, &stat) != nil {
-		unix.Close(native)
+		_ = unix.Close(native)
 		return nil, fileStamp{}, audit.ErrUnavailable
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
-		unix.Close(native)
+		_ = unix.Close(native)
 		return nil, fileStamp{}, audit.ErrForbidden
 	}
 	stamp := fileStamp{dev: uint64(stat.Dev), inode: stat.Ino, owner: uint64(stat.Uid), size: stat.Size,
