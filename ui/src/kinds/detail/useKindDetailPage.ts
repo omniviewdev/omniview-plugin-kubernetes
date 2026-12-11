@@ -17,7 +17,7 @@ import type { useDetailEditor } from './editor/useDetailEditor';
 import type { KindOverview, ObjectRef } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
-import { detailView, primaryTabContent } from './view';
+import { detailView, objectTabContent } from './view';
 
 // The page of one object's data hook, for every kind (the contribution contract's `usePage` of a detail page): which connection it reads, the object and the state it is in, and the scope it sits in. The
 // host calls it inside the page's own error boundary with the route's parameters (the identity the kind's definition names) and draws what it returns: the lane's faces, and the object's source. It is the
@@ -150,7 +150,7 @@ export function useKindDetailPage(
   // The key of the object's visual in the window's store, while the page shows the object.
   const visual = status.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const { currentRecord } = view;
-  const { page, placeExtensions, primaryTab } = kind.detail;
+  const { page, placeExtensions, primaryTab, secondaryTab } = kind.detail;
   const selected = connection.chosen?.id;
   // The Containers tab of a kind that makes Pods: an element that holds nothing until the host shows the tab, and the number of containers its template lists.
   const containers = useMemo(
@@ -191,7 +191,8 @@ export function useKindDetailPage(
       ? detailView(overview, {
           kind: kind.kind, namespace, age, commands, ...own, actions,
           operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual, containers,
-          ownerTabs: primaryTab && primaryTabContent(primaryTab, plugin, view, actionable, connection.unambiguous),
+          ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, actionable, connection.unambiguous),
+          secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, actionable, connection.unambiguous),
         })
       : undefined;
   const source: DetailSource = {

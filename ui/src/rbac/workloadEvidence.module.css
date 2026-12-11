@@ -1,0 +1,78 @@
+.table {
+  inline-size: 100%;
+  border-spacing: 0;
+  white-space: nowrap;
+}
+
+.table caption {
+  padding: 0 var(--ov-spacing-8) var(--ov-spacing-4);
+  color: var(--ov-fg-muted);
+  text-align: start;
+}
+
+.table :is(th, td) {
+  padding-inline: var(--ov-spacing-8);
+  text-align: start;
+  vertical-align: top;
+}
+
+/* Size namespaces and kinds to their text. The popup scrolls when evidence
+   exceeds its available room. */
+.table thead th:not(:last-child) {
+  inline-size: 1%;
+}
+
+.table thead th:first-child,
+.table tbody th[scope='rowgroup'] {
+  padding-inline-end: var(--ov-spacing-16);
+}
+
+.table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  padding-block: var(--ov-spacing-4);
+  border-block-end: 1px solid var(--ov-border-subtle);
+  background: var(--ov-bg-popup);
+  color: var(--ov-fg-muted);
+  font-weight: 500;
+}
+
+.table tbody + tbody tr:first-child > * {
+  border-block-start: 1px solid var(--ov-border-subtle);
+}
+
+.table tbody th[scope='rowgroup'] {
+  font-weight: 500;
+}
+
+.role > * {
+  padding-block-start: var(--ov-spacing-8);
+  font-weight: 600;
+}
+
+.role:first-child > * {
+  padding-block-start: var(--ov-spacing-4);
+}
+
+.table tbody tr:last-child > * {
+  padding-block-end: var(--ov-spacing-4);
+}
+
+.table code {
+  font-family: var(--ov-font-code);
+}
+
+.binding,
+.restrictions {
+  color: var(--ov-fg-muted);
+}
+
+.names {
+  display: flex;
+  column-gap: var(--ov-spacing-8);
+  margin: 0;
+  padding: 0;
+  /* Use an invisible marker without dropping native list semantics in Safari. */
+  list-style-type: '\200b';
+  color: var(--ov-fg);
+}

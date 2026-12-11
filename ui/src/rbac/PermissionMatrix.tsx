@@ -1,7 +1,7 @@
 import { Matrix, usePendingVisible, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 
-import type { PermissionQuery, PermissionRow } from './read';
+import { permissionFilterLabels, type PermissionContext, type PermissionQuery, type PermissionRow } from './read';
 import type { WindowView } from './usePermissionWindow';
 
 const granted: MatrixMark = { icon: 'check', tone: 'success', label: 'Granted by these rules' };
@@ -30,31 +30,43 @@ function mark(row: PermissionRow, verb: string): MatrixMark | typeof Matrix.notA
     details: { label: subresourceCreate ? 'Subresource create only: parent resource names' : 'Resource names', values: names } };
 }
 
-const filterNames = { all: 'all permission states', granted: 'with grants', limited: 'name-limited grants', ungranted: 'without grants', available: 'advertised operations' };
 function selection(query: PermissionQuery) {
   const domain = query.domain === 'urls' ? 'Declared permissions by URL' : query.mode === 'all' ? 'Permissions by discovered resource' : 'Declared permissions by rule target';
-  return [domain, ...(query.domain === 'resources' ? [query.group === undefined ? 'all API groups' : query.group || '(core)'] : []), filterNames[query.filter], ...(query.search ? [`“${query.search}”`] : [])].join(' · ');
+  const groups = query.groups;
+  const groupName = !groups?.length ? 'all API groups' : groups.length === 1 ? groups[0] || '(core)' : `${groups.length} API groups`;
+  const filters = query.filters.length ? query.filters.map(value => permissionFilterLabels[value].toLowerCase()).join(' or ') : 'all permission states';
+  return [domain, ...(query.domain === 'resources' ? [groupName] : []), filters, ...(query.search ? [`“${query.search}”`] : [])].join(' · ');
 }
 
-interface Props {
+type CellMark = MatrixMark | readonly MatrixMark[] | typeof Matrix.notApplicable | null;
+interface Props<TRow extends PermissionRow> {
   readonly query: PermissionQuery;
-  readonly view?: WindowView;
+  readonly view?: WindowView<TRow, PermissionContext>;
+  readonly label?: string;
+  readonly markSample?: MatrixHeader['markSample'];
+  readonly renderMark?: (row: TRow, verb: string) => CellMark | undefined;
   readonly awaiting: boolean;
   readonly next?: () => void;
   readonly range?: (start: number, end: number) => void;
   readonly disclosure?: { readonly collapsed: ReadonlySet<string>; readonly onToggle: (id: string) => void };
 }
 
-export function PermissionMatrix({ query, view, awaiting, next, range, disclosure }: Props) {
+export function PermissionMatrix<TRow extends PermissionRow>({ query, view, label: title, markSample, renderMark, awaiting, next, range, disclosure }: Props<TRow>) {
   const slow = usePendingVisible(awaiting, { minVisibleMs: 0 });
   const more = usePendingVisible(awaiting ? false : view?.continuation ?? false, { minVisibleMs: 0 });
   const byID = view?.byID;
-  const cell = useCallback((id: string, verb: string) => mark(byID!.get(id)!, verb), [byID]);
+  const headers = view?.columns ?? empty;
+  const columns = useMemo(() => markSample ? headers.map(header => ({ ...header, markSample })) : headers, [headers, markSample]);
+  const cell = useCallback((id: string, verb: string): CellMark => {
+    const row = byID!.get(id)!;
+    const custom = renderMark?.(row, verb);
+    return custom === undefined ? mark(row, verb) : custom;
+  }, [byID, renderMark]);
   if (!view && !slow) return null;
   const shown = view?.query ?? query;
   const urls = shown.domain === 'urls';
-  const label = selection(shown);
-  return <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={view?.columns ?? empty} cell={cell}
+  const label = title ?? selection(shown);
+  return <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={columns} cell={cell}
     pending={slow && !view} groupDisclosure={disclosure} viewport={{ height: 'fill', resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
     activity={slow && view ? { placement: 'header', label: 'Updating permissions' } : !awaiting && more ? { placement: 'tail', label: urls ? 'Loading more URL patterns' : 'Loading more resource targets' } : undefined} />;
 }

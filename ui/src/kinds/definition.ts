@@ -206,6 +206,13 @@ export type KindActionsInput = {
   readonly scope: string;
 };
 
+export type DetailTabContribution = {
+  readonly tab: DetailTab;
+  /** The body owns its scrolling and fills the space under the detail tab strip. Documents leave this off. */
+  readonly fill?: boolean;
+  readonly Body: ComponentType<{ readonly pluginID: string; readonly record: HostRecord; readonly target: ResolvedResourceTarget }>;
+};
+
 /**
  * What a kind says of its page of one object, as data (the mock's `overview(record)` and `LAYOUT`): the page's id, the route parameters that name an object, and the overview of the record of one.
  * ONE generic page (`detail/page.ts`) draws any kind that has an `overview`; a kind that has none has a page of its own (the Pod's, `ui/src/pod/`), which the plugin contributes itself.
@@ -217,12 +224,9 @@ export type KindDetail = {
   /** What the page says of the object the record holds: its header, summary, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord) => KindOverview;
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
-  readonly primaryTab?: {
-    readonly tab: DetailTab;
-    /** The body owns its scrolling and fills the space under the detail tab strip. Documents leave this off. */
-    readonly fill?: boolean;
-    readonly Body: ComponentType<{ readonly pluginID: string; readonly record: HostRecord; readonly target: ResolvedResourceTarget }>;
-  };
+  readonly primaryTab?: DetailTabContribution;
+  /** A selected, current-object tab that follows Overview and any template content. */
+  readonly secondaryTab?: DetailTabContribution;
   /**
    * What the object says of the Pods it makes: the template of its spec, with the labels and annotations its Pods are made with and the namespace they are made in. A pure function of the record, read once for each record object
    * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.

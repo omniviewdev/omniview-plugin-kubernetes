@@ -10,8 +10,10 @@ import type { PermissionGrid, PermissionRow } from './read';
 
 vi.mock('@omniviewdev/runtime/ui/v1', async original => ({ ...await original<typeof runtime>(), callAction: vi.fn(), useConnectionMetadata: vi.fn() }));
 const call = vi.mocked(runtime.callAction);
-function subject(version: string) {
-  const record = hostRecord({ metadata: { name: 'reader', namespace: 'test' } }, 'role-1', 'k8s:rbac.authorization.k8s.io/roles');
+function subject(version: string, kind: 'Role' | 'ClusterRole' = 'Role') {
+  const roles = kind === 'Role';
+  const record = hostRecord({ metadata: { name: 'reader', ...(roles && { namespace: 'test' }) } }, 'role-1', `k8s:rbac.authorization.k8s.io/${roles ? 'roles' : 'clusterroles'}`);
+  if (!roles) record.record.reference.address.scope = [];
   record.record.sourceRevision = version;
   record.record.reference.incarnation = 'uid';
   const target = { targetId: record.targetId, catalogRevision: 'epoch', authority: { continuity: 'stable', limitations: [] }, target: { ...record.record.reference.address, route: record.route, scope: [], representation: record.record.representation.id } };
@@ -362,21 +364,57 @@ it('queries every target, not just loaded rows; a superseded search cannot repla
   expect(search).toHaveFocus();
 });
 
-it('distinguishes the exact core group and grant-state filters from an empty role, with keyboard-accessible clearing', async () => {
-  call.mockResolvedValueOnce(data('1', [rule], ['get'], [], [], { groups: ['', 'core'] })).mockResolvedValueOnce(data('1'))
-    .mockResolvedValueOnce(data('1', [], [], [], [], { groups: ['', 'core'] })).mockResolvedValueOnce(data('1'));
-  render(subject('1'));
+it.each(['Role', 'ClusterRole'] as const)('%s combines searchable group and state choices and clears them without changing projection', async kind => {
+  const core = { ...rule, cells: { get: null }, operations: {} };
+  const widgets = { ...core, id: 'widgets', group: 'core', resource: 'widgets' };
+  const apps = { ...core, id: 'deployments', group: 'apps', resource: 'deployments' };
+  const groups = ['', 'core', 'apps'];
+  const initial = data('1', [core, widgets, apps], ['get'], [], [], { groups });
+  const selected = data('1', [core, widgets], ['get'], [], [], { groups });
+  const empty = data('1', [], [], [], [], { groups });
+  const first = Promise.withResolvers<runtime.Value>();
+  call.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial).mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(selected).mockResolvedValueOnce(empty).mockResolvedValueOnce(empty).mockResolvedValueOnce(initial);
+  render(subject('1', kind));
   await screen.findByRole('rowheader', { name: 'pods/log' });
-  fireEvent.click(screen.getByRole('combobox', { name: 'API group' }));
-  fireEvent.click(await screen.findByRole('option', { name: '(core)' }));
-  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, group: '' }));
-  fireEvent.change(screen.getByRole('combobox', { name: 'Permission state' }), { target: { value: 'ungranted' } });
+  fireEvent.click(screen.getByRole('radio', { name: 'Discovered' }));
+  await screen.findByRole('table', { name: /^Permissions by discovered resource/u });
+  const groupTrigger = screen.getByRole('combobox', { name: 'API groups' });
+  fireEvent.click(groupTrigger);
+  const groupSearch = screen.getByRole('combobox', { name: 'Search API groups' });
+  const groupList = within(screen.getByRole('listbox', { name: 'API groups' }));
+  fireEvent.change(groupSearch, { target: { value: 'core' } });
+  expect(groupList.queryByRole('option', { name: 'apps' })).toBeNull();
+  fireEvent.click(groupList.getByRole('option', { name: '(core)' }));
+  const superseded = call.mock.lastCall![0];
+  expect(runtime.valueToJSON(superseded.request.input!)).toMatchObject({ groups: [''] });
+  fireEvent.click(groupList.getByRole('option', { name: 'core' }));
+  expect(superseded.signal?.aborted).toBe(true);
+  expect(runtime.valueToJSON(call.mock.lastCall![0].request.input!)).toMatchObject({ groups: ['', 'core'] });
+  expect(groupList.getByRole('option', { name: '(core)' })).toHaveAttribute('aria-selected', 'true');
+  expect(groupList.getByRole('option', { name: 'core' })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.keyDown(groupSearch, { key: 'Escape' });
+  expect(groupTrigger).toHaveFocus();
+  await act(async () => first.resolve(data('1', [{ ...core, resource: 'obsolete' }])));
+  expect(screen.queryByRole('rowheader', { name: 'obsolete' })).toBeNull();
+
+  const stateTrigger = screen.getByRole('combobox', { name: 'Permission states' });
+  fireEvent.click(stateTrigger);
+  const stateList = within(screen.getByRole('listbox', { name: 'Permission states' }));
+  fireEvent.click(stateList.getByRole('option', { name: 'Without grants' }));
+  fireEvent.click(stateList.getByRole('option', { name: 'Name-limited grants' }));
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search Permission states' }), { key: 'Escape' });
   await screen.findByText('No matching resource targets');
-  expect(call.mock.lastCall![0].request.input).toEqual(runtime.jsonToValue({ resourceVersion: '1', pageSize: 32, group: '', filter: 'ungranted' }));
-  expect(screen.queryByText('No rules')).toBeNull();
+  expect(runtime.valueToJSON(call.mock.lastCall![0].request.input!)).toMatchObject({ groups: ['', 'core'], filters: ['ungranted', 'limited'] });
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  await screen.findByRole('rowheader', { name: 'pods/log' });
-  expect(screen.getByRole('combobox', { name: 'API group' })).toHaveTextContent('All API groups');
+  await screen.findByRole('rowheader', { name: 'deployments' });
+  const cleared = runtime.valueToJSON(call.mock.lastCall![0].request.input!);
+  expect(cleared).toMatchObject({ mode: 'all' });
+  expect(cleared).not.toHaveProperty('groups');
+  expect(cleared).not.toHaveProperty('filters');
+  expect(groupTrigger).toHaveTextContent('All API groups');
+  expect(stateTrigger).toHaveTextContent('All permission states');
+  expect(screen.getByRole('radio', { name: 'Discovered' })).toBeChecked();
 });
 
 it('retains the folded outline and fetches a skipped group tail only when reopened and reached, without losing later groups', async () => {

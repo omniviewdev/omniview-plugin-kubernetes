@@ -14,19 +14,19 @@ func rbacWindowFixture(t *testing.T) (rbacConsumer, resourcev2.ActionRequest) {
 	t.Helper()
 	extra := []*metav1.APIResourceList{
 		{GroupVersion: "v1", APIResources: []metav1.APIResource{
-			{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get"}},
+			{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get", "stream"}},
 			{Name: "pods/exec", Kind: "PodExecOptions", Namespaced: true, Verbs: metav1.Verbs{"create"}},
 			{Name: "services", Kind: "Service", Namespaced: true, Verbs: metav1.Verbs{"list"}},
 		}},
 		{GroupVersion: "apps/v1", APIResources: []metav1.APIResource{
 			{Name: "daemonsets", Kind: "DaemonSet", Namespaced: true, Verbs: metav1.Verbs{"list"}},
-			{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: metav1.Verbs{"get", "create"}},
+			{Name: "deployments", Kind: "Deployment", Namespaced: true, Verbs: metav1.Verbs{"get", "create", "restart"}},
 			{Name: "deployments/scale", Kind: "Scale", Namespaced: true, Verbs: metav1.Verbs{"update"}},
 			{Name: "statefulsets", Kind: "StatefulSet", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 		}},
 		{GroupVersion: "batch/v1", APIResources: []metav1.APIResource{{Name: "jobs", Kind: "Job", Namespaced: true, Verbs: metav1.Verbs{"get"}}}},
 		{GroupVersion: "late.example/v1", APIResources: []metav1.APIResource{
-			{Name: "widgets", Kind: "Widget", Namespaced: true, Verbs: metav1.Verbs{"get"}},
+			{Name: "widgets", Kind: "Widget", Namespaced: true, Verbs: metav1.Verbs{"get", "reconcile"}},
 			{Name: "widgets/status", Kind: "Widget", Namespaced: true},
 		}},
 	}
@@ -69,6 +69,46 @@ func TestRBACPermissionsFiltersBeforeSelectingAWindow(t *testing.T) {
 			require.True(t, matrix.DiscoveryIncomplete)
 			requireRBACPointRead(t, consumer.kube, "roles", "shop", "viewer")
 		})
+	}
+}
+
+func TestRBACPermissionsMultiSelectPagesMatchingTargets(t *testing.T) {
+	consumer, base := rbacWindowFixture(t)
+	options := map[string]any{
+		"mode": "all", "search": " S ", "pageSize": 2,
+		"group": "", "groups": []any{"late.example", "late.example"},
+		"filter": "limited", "filters": []any{"ungranted"},
+	}
+	request := rbacWindowRequest(t, base, options)
+	require.NoError(t, resourcev2.ValidateActionInput(rbacPermissionsDescriptor(), request.Input))
+	first := readRBACMatrix(t, consumer, request)
+	require.Equal(t, []string{"/pods/exec", "/services"}, discoveryRowNames(first.Rows))
+	require.NotEmpty(t, first.NextCursor)
+	require.Contains(t, first.Groups, "apps", "the group picker keeps unselected options")
+	require.Contains(t, first.Columns, "stream")
+	require.Contains(t, first.Columns, "reconcile")
+	require.NotContains(t, first.Columns, "restart")
+
+	delete(options, "group")
+	delete(options, "filter")
+	options["groups"], options["filters"] = []any{"late.example", "", "late.example"}, []any{"ungranted", "limited"}
+	options["cursor"] = first.NextCursor
+	second := readRBACMatrix(t, consumer, rbacWindowRequest(t, base, options))
+	require.Equal(t, []string{"late.example/widgets", "late.example/widgets/status"}, discoveryRowNames(second.Rows))
+	require.Empty(t, second.NextCursor)
+	require.Equal(t, first.Columns, second.Columns)
+
+	for _, change := range []struct {
+		key   string
+		value []any
+	}{{"groups", []any{"", "apps"}}, {"filters", []any{"ungranted"}}} {
+		consumer.kube.ClearActions()
+		previous := options[change.key]
+		options[change.key] = change.value
+		_, err := consumer.provider.Action(consumer.ctx, rbacWindowRequest(t, base, options))
+		require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+		require.Empty(t, consumer.kube.Actions())
+		options[change.key] = previous
 	}
 }
 
@@ -127,7 +167,9 @@ func TestRBACPermissionsURLWindowsAndSummary(t *testing.T) {
 	require.Empty(t, second.NextCursor)
 	require.Equal(t, first.URLCount, second.URLCount)
 	require.Equal(t, first.URLColumns, second.URLColumns)
-	narrow := readRBACMatrix(t, consumer, rbacWindowRequest(t, base, map[string]any{"domain": "urls", "search": "v1", "group": "other"}))
+	narrow := readRBACMatrix(t, consumer, rbacWindowRequest(t, base, map[string]any{
+		"domain": "urls", "search": "v1", "groups": []any{"", "other"}, "filters": []any{"granted", "ungranted"},
+	}))
 	require.Equal(t, second.URLRows, narrow.URLRows, "covering patterns need not match the search, and API group does not constrain URL targets")
 	for _, filter := range []string{"limited", "ungranted", "available"} {
 		empty := readRBACMatrix(t, consumer, rbacWindowRequest(t, base, map[string]any{"domain": "urls", "filter": filter}))

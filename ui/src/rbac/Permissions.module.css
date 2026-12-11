@@ -7,6 +7,9 @@
   block-size: 100%;
   min-block-size: 0;
   min-inline-size: 0;
+  /* Keep the toolbar rings inside the scrollport (up to 2px outline + 2px offset), without shifting controls relative to the matrices. */
+  padding: var(--ov-spacing-4);
+  scroll-padding: var(--ov-spacing-4);
   overflow: auto;
 }
 

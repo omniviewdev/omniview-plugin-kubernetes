@@ -62,6 +62,9 @@ func editorActionDescriptors(binding nativeType) []resourcev2.ActionDescriptor {
 			add(crossplaneActivationProtocol, "Review revision activation", resourcev2.ActionScopeInstance)
 		}
 	}
+	if supportsWorkloadRBAC(binding) {
+		result = append(result, workloadRBACDescriptor())
+	}
 	if binding.GVR.Group == "metrics.k8s.io" || binding.GVR.Group == "custom.metrics.k8s.io" || binding.GVR.Group == "external.metrics.k8s.io" {
 		add("kubernetes.metrics.v1", "Query metrics", resourcev2.ActionScopeType)
 	}

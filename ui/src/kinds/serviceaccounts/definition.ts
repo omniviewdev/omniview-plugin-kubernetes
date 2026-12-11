@@ -1,3 +1,4 @@
+import { serviceAccountPermissionsTab } from '../../rbac/workloadTab';
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -83,6 +84,7 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     page: 'serviceaccount',
     identity: ['namespace', 'name'],
     overview: serviceAccountOverview,
+    secondaryTab: serviceAccountPermissionsTab,
     commands: serviceAccountCommands,
   },
 };

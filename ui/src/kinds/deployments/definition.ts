@@ -4,6 +4,7 @@ import { useRowCapabilities } from '../../extensions/capabilities';
 import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
 import { workloadActions } from '../../forward/workload';
+import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
@@ -115,6 +116,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     identity: ['namespace', 'name'],
     overview: deploymentOverview,
     podTemplate: readTemplate,
+    secondaryTab: workloadPermissionsTab,
     commands: deploymentCommands,
     // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
     useActions: workloadActions({ kind: () => deploymentDefinition, podCounts: deploymentPodCounts, running: deploymentPodCounts, template: readTemplate }),

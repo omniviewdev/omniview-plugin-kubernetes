@@ -1,4 +1,5 @@
 import { workloadActions } from '../../forward/workload';
+import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
@@ -103,6 +104,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     identity: ['namespace', 'name'],
     overview: daemonSetOverview,
     podTemplate: readTemplate,
+    secondaryTab: workloadPermissionsTab,
     commands: daemonSetCommands,
     // Logs reads the pods the DaemonSet controls, through the host's Logs tool: the page's own command, which a DaemonSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods
     // (`../../forward/workload`). A DaemonSet's status counts nodes and not pods, and none of its counts is of the pods that run: `numberReady` is of the ones that are ready, and the forwarder takes a pod that runs and is not ready too. So the pods it can

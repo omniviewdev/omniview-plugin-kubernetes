@@ -102,12 +102,13 @@ export type PodViewInputs = {
   readonly placement?: PodPlacement;
   /** The Containers tab: the content the host draws as given, and the number of containers on the tab. */
   readonly containers?: ContainersTabView | undefined;
+  readonly secondaryTabs?: DetailView['tabs'];
 };
 
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual, resolve, containers }: PodViewInputs,
+  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation ?? deleteOperation;
   return {
@@ -128,6 +129,7 @@ export function podView(
           : { outlets: placement.overview }),
       },
       ...(containers === undefined ? {} : { containers: { kind: 'custom', content: containers.content } }),
+      ...secondaryTabs,
     },
   };
 }

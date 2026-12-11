@@ -1,14 +1,22 @@
 import { callAction, jsonToValue, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
 
 export type PermissionMode = 'declared' | 'all';
-export type PermissionFilter = 'all' | 'granted' | 'limited' | 'ungranted' | 'available';
+export const permissionFilterLabels = {
+  granted: 'With grants',
+  ungranted: 'Without grants',
+  limited: 'Name-limited grants',
+  available: 'Advertised operations',
+} as const;
+export type PermissionFilter = keyof typeof permissionFilterLabels;
+export const noSelection: readonly [] = [];
+
 export interface PermissionQuery {
   readonly resourceVersion: string;
   readonly mode: PermissionMode;
   readonly domain: 'resources' | 'urls';
   readonly search: string;
-  readonly group?: string;
-  readonly filter: PermissionFilter;
+  readonly groups?: readonly string[];
+  readonly filters: readonly PermissionFilter[];
 }
 const WINDOW_SIZE = 32;
 
@@ -16,6 +24,7 @@ export interface PermissionRow {
   readonly id: string;
   readonly group: string;
   readonly resource: string;
+  readonly label?: string;
   /** Missing verb: not granted. Null: all names. A nonempty list: only those names. */
   readonly cells: Readonly<Record<string, readonly string[] | null>>;
   /** Discovery evidence only. Missing keys are unknown, not unsupported. */
@@ -23,22 +32,27 @@ export interface PermissionRow {
   readonly nonResourceURL: string;
 }
 
-export interface PermissionGrid {
+export interface PermissionContext {
+  readonly rulesRevision: string;
+}
+
+export interface PermissionGrid<TRow extends PermissionRow = PermissionRow, TContext extends PermissionContext = never> {
   readonly resourceVersion: string;
   /** Revision of the backend's discovery inventory, not the host acquisition's catalog revision. */
   readonly catalogRevision: string;
   readonly discoveryIncomplete: boolean;
   readonly nextCursor: string;
   readonly columns: readonly string[];
-  readonly rows: readonly PermissionRow[];
+  readonly rows: readonly TRow[];
   readonly groups: readonly string[];
   readonly urlCount: number;
+  readonly context?: TContext;
 }
 
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
-const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
+export const object = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function cells(value: unknown): value is PermissionRow['cells'] {
+function grantMap(value: unknown): value is PermissionRow['cells'] {
   if (!object(value)) return false;
   for (const verb in value) {
     if (!Object.hasOwn(value, verb)) continue;
@@ -56,20 +70,31 @@ function operations(value: unknown): value is PermissionRow['operations'] {
   return true;
 }
 
-const row = (value: unknown): value is PermissionRow => object(value) && typeof value.id === 'string' && typeof value.group === 'string' && typeof value.resource === 'string' && typeof value.nonResourceURL === 'string' && cells(value.cells) && operations(value.operations);
-const rows = (value: unknown): value is PermissionRow[] => Array.isArray(value) && value.every(row);
+export const permissionTarget = (value: unknown): value is Omit<PermissionRow, 'cells'> & Record<string, unknown> =>
+  object(value) && typeof value.id === 'string' && typeof value.group === 'string' && typeof value.resource === 'string' && typeof value.nonResourceURL === 'string' && operations(value.operations);
 
-export async function readPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal): Promise<PermissionGrid> {
-  const { resourceVersion, mode, domain, search, group, filter } = query;
+const permissionRow = (value: unknown): value is PermissionRow => permissionTarget(value) && grantMap(value.cells);
+
+export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: Readonly<Record<string, string | boolean | readonly string[]>>): Promise<unknown> {
+  const { resourceVersion, mode, domain, search, groups, filters } = query;
   const input = { resourceVersion, pageSize: WINDOW_SIZE, ...(mode === 'all' && { mode }), ...(domain === 'urls' && { domain }),
-    ...(search && { search }), ...(group !== undefined && { group }), ...(filter !== 'all' && { filter }),
-    ...(collapsedGroups.length > 0 && { collapsedGroups }), ...(cursor && { cursor }) };
-  const result: unknown = valueToJSON(await callAction({ pluginID, signal, request: { route, reference, action: 'kubernetes.rbac-permissions.v1', input: jsonToValue(input) } }));
+    ...(search && { search }), ...(groups?.length && { groups }), ...(filters.length > 0 && { filters }),
+    ...(collapsedGroups.length > 0 && { collapsedGroups }), ...(cursor && { cursor }), ...extra };
+  return valueToJSON(await callAction({ pluginID, signal, request: { route, reference, action, input: jsonToValue(input) } }));
+}
+
+export function decodePermissionGrid<TRow extends PermissionRow>(result: unknown, { resourceVersion, domain }: PermissionQuery, readRows: (values: readonly unknown[]) => readonly TRow[] | undefined): PermissionGrid<TRow> {
   if (!object(result) || result.resourceVersion !== resourceVersion || typeof result.catalogRevision !== 'string' || typeof result.discoveryIncomplete !== 'boolean' || typeof result.nextCursor !== 'string' || !strings(result.groups) || typeof result.urlCount !== 'number' || !Number.isSafeInteger(result.urlCount) || result.urlCount < 0) {
     throw new TypeError('Invalid permission grid for this resource version.');
   }
   const axis = domain === 'urls' ? result.urlColumns : result.columns;
   const targets = domain === 'urls' ? result.urlRows : result.rows;
-  if (!strings(axis) || !rows(targets)) throw new TypeError('Invalid permission target window.');
-  return { resourceVersion, catalogRevision: result.catalogRevision, discoveryIncomplete: result.discoveryIncomplete, nextCursor: result.nextCursor, groups: result.groups, urlCount: result.urlCount, columns: axis, rows: targets };
+  const rows = Array.isArray(targets) ? readRows(targets) : undefined;
+  if (!strings(axis) || !rows) throw new TypeError('Invalid permission target window.');
+  return { resourceVersion, catalogRevision: result.catalogRevision, discoveryIncomplete: result.discoveryIncomplete, nextCursor: result.nextCursor, groups: result.groups, urlCount: result.urlCount, columns: axis, rows };
+}
+
+export async function readPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal): Promise<PermissionGrid> {
+  const result = await callPermissionAction(pluginID, route, reference, 'kubernetes.rbac-permissions.v1', query, cursor, collapsedGroups, signal);
+  return decodePermissionGrid(result, query, values => values.every(permissionRow) ? values : undefined);
 }

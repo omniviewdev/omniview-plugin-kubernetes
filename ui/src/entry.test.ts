@@ -193,13 +193,23 @@ describe('the contribution', () => {
     }
   });
 
-  // The Containers tab is of the objects that hold containers: a Pod, and the six workloads that make Pods. It is declared where the host draws the strip from, before any data is read, so that nothing moves when the object arrives.
-  it('has the Containers tab between the Overview and the Editor on a Pod and on each workload that makes Pods, and on no other detail page', () => {
+  it('keeps Overview first and adds Permissions between Containers and Editor on Pod and native template workload pages', () => {
     const withTab = Object.entries(contributionV1.pages).flatMap(([id, page]) => (page.kind === 'detail' && page.definition.tabs.some((tab) => tab.id === 'containers') ? [id] : []));
     expect(withTab.sort()).toEqual(['cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'statefulset']);
     for (const id of withTab) {
       const page = contributionV1.pages[id as keyof typeof contributionV1.pages];
-      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'editor']);
+      expect(page.kind === 'detail' ? page.definition.tabs.map((tab) => tab.id) : [], id).toEqual(['overview', 'containers', 'permissions', 'editor']);
+    }
+  });
+
+  it('does not add workload permissions to unrelated detail pages or change the Role defaults', () => {
+    const withTab = Object.entries(contributionV1.pages).flatMap(([id, page]) => (
+      page.kind === 'detail' && page.definition.tabs.some(tab => tab.id === 'permissions') ? [id] : []
+    ));
+    expect(withTab.sort()).toEqual(['clusterrole', 'cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'role', 'serviceaccount', 'statefulset']);
+    for (const id of ['clusterrole', 'role'] as const) {
+      const page = contributionV1.pages[id];
+      expect(page.kind === 'detail' ? page.definition.tabs[0]?.id : undefined, id).toBe('permissions');
     }
   });
 

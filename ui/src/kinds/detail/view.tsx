@@ -3,7 +3,7 @@ import { ErrorBody, LoadingBody, type DataTableColumn, type KeyValueRow, type Li
 import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
 import { podSpecSections } from '../../podspec/sections';
 import type { ContainersTabView } from '../../podspec/tab/view';
-import type { KindCommands, KindDetail, KindPageActions } from '../definition';
+import type { DetailTabContribution, KindCommands, KindPageActions } from '../definition';
 import type { KindStatus } from '../status';
 
 import { DetailValueView, Run, Since, StateCell } from './cells';
@@ -70,6 +70,7 @@ export type DetailViewInputs = Partial<KindPageActions> & {
   /** The Containers tab, for a kind that makes Pods: the content the host draws as given, and the number of containers on the tab. Absent for any other kind. */
   readonly containers?: ContainersTabView | undefined;
   readonly ownerTabs?: DetailView['tabs'] | undefined;
+  readonly secondaryTabs?: DetailView['tabs'] | undefined;
 };
 
 /** The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card first, the kind's tables, the Conditions; the aside after). */
@@ -96,8 +97,8 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
 }
 
 /** Construct the selected tab's element, not its data. The host mounts it only when the tab is shown. */
-export function primaryTabContent(
-  { tab, Body, fill }: NonNullable<KindDetail['primaryTab']>,
+export function objectTabContent(
+  { tab, Body, fill }: DetailTabContribution,
   pluginID: string,
   { readableRecord: record, readableTarget: target, refreshing, failure }: KindObjectView,
   ready: boolean,
@@ -112,7 +113,7 @@ export function primaryTabContent(
 }
 
 /** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them (its actions, and the entries it makes for items of the menu). */
-export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, menu, dialog, operation, resolve, visual, containers, ownerTabs }: DetailViewInputs): DetailView {
+export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, menu, dialog, operation, resolve, visual, containers, ownerTabs, secondaryTabs }: DetailViewInputs): DetailView {
   return {
     state: stateOf(overview.state),
     ...(visual === undefined ? {} : { visual }),
@@ -124,6 +125,7 @@ export function detailView(overview: KindOverview, { kind, namespace, age, comma
       ...ownerTabs,
       overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview, resolve, dialog) },
       ...(containers === undefined ? {} : { containers: { kind: 'custom', content: containers.content } }),
+      ...secondaryTabs,
     },
   };
 }

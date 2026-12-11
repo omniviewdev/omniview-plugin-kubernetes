@@ -819,7 +819,7 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
 });
 
 describe('podPage: what it contributes', () => {
-  it('contributes Overview, Containers and Editor tabs, in that order, for a Pod named by its name and namespace', () => {
+  it('keeps Overview first, followed by Containers, Permissions and Editor', () => {
     expect(podPage.kind).toBe('detail');
     expect(podPage.usePage).toBe(usePodPage);
     expect(podPage.definition).toBe(podPageDefinition);
@@ -829,7 +829,7 @@ describe('podPage: what it contributes', () => {
       tile: { icon: 'box', tone: 'blue', type: 'type:kubernetes/k8s:/pods' },
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
-      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'editor', label: 'Editor', icon: 'code' }],
+      tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'permissions', label: 'Permissions' }, { id: 'editor', label: 'Editor', icon: 'code' }],
       tabPoints: [podTabs.id],
     });
   });
@@ -848,6 +848,14 @@ describe('podPage: what it contributes', () => {
   it('keeps the Containers tab while a failure comes after the Pod, as it keeps the Overview', () => {
     usePod.mockReturnValue(view({ state: { kind: 'loaded' }, failure: { kind: 'unreachable' } }));
     const { view: shown } = mount().result.current.source;
-    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'editor']);
+    expect(Object.keys(shown?.tabs ?? {})).toEqual(['overview', 'containers', 'permissions', 'editor']);
+  });
+
+  it('does not mount a read-only permission lookup for a retained Pod', () => {
+    usePod.mockReturnValue(view({ failure: { kind: 'unreachable' } }));
+    const permissions = mount().result.current.source.view?.tabs.permissions;
+    if (permissions?.kind !== 'custom') throw new Error('Expected a custom Permissions tab');
+    render(permissions.content);
+    expect(screen.getByText('Permissions unavailable')).toBeInTheDocument();
   });
 });

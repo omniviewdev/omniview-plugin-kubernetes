@@ -12,10 +12,12 @@ import { detailTarget } from '../kinds';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../kinds/delete';
 import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
+import { objectTabContent } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
 import type { PodSubject } from '../podspec/subject';
 import { containersTab } from '../podspec/tab/view';
+import { podPermissionsTab } from '../rbac/workloadTab';
 
 import { usePod, type PodView } from './data/usePod';
 import { usePodForward } from './forward/command';
@@ -187,6 +189,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           resolve: detailTarget,
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
+          secondaryTabs: objectTabContent(podPermissionsTab, plugin, view, actionable, connection.unambiguous),
         })
       : undefined;
   const source: DetailSource = {
