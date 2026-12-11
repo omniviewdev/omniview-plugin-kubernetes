@@ -28,6 +28,7 @@ capabilities:
     - metric
     - visuals
     - credential
+    - audit.evidence
 visuals:
     packs:
         - visuals/kubernetes-kinds.json
