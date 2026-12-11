@@ -4,11 +4,12 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 
 import { PROVIDER } from '../kinds/definition';
 
-import type { PermissionGrid, PermissionQuery, PermissionRow } from './read';
+import type { PermissionContext, PermissionGrid, PermissionQuery, PermissionRow } from './read';
 
 export type Failure = 'denied' | 'sign-in' | 'changed' | 'removed' | 'limit' | 'reset' | 'failed';
-export type ReadWindow = (query: PermissionQuery, cursor: string, folded: readonly string[], signal: AbortSignal) => Promise<PermissionGrid>;
-export interface WindowView {
+export type ReadWindow<TQuery extends PermissionQuery = PermissionQuery, TRow extends PermissionRow = PermissionRow, TContext extends PermissionContext = never> =
+  (query: TQuery, cursor: string, folded: readonly string[], signal: AbortSignal) => Promise<PermissionGrid<TRow, TContext>>;
+export interface WindowView<TRow extends PermissionRow = PermissionRow, TContext extends PermissionContext = never> {
   /** Changes when a new query is accepted, never when its next window arrives. */
   readonly snapshotKey: object;
   /** Only outstanding reads beyond the first window. Subscribers need not render to start their delay. */
@@ -20,13 +21,14 @@ export interface WindowView {
   readonly urlCount: number;
   readonly columns: readonly MatrixHeader[];
   readonly rows: readonly MatrixHeader[];
-  readonly byID: ReadonlyMap<string, PermissionRow>;
+  readonly byID: ReadonlyMap<string, TRow>;
   readonly nextCursor: string;
+  readonly context?: TContext;
 }
 interface Gap { readonly cursor: string; readonly seek: boolean; readonly folded: readonly string[] }
 interface Bucket { readonly group: string; readonly rows: MatrixHeader[]; start: number; gap?: Gap }
 interface WindowKey { readonly authority: string; readonly query: PermissionQuery; readonly expectedRevision?: string; readonly attempt: number }
-interface Publication { readonly key: WindowKey; readonly view?: WindowView; readonly failure?: Failure }
+interface Publication<TRow extends PermissionRow, TContext extends PermissionContext> { readonly key: WindowKey; readonly view?: WindowView<TRow, TContext>; readonly failure?: Failure }
 interface Controls {
   readonly key: WindowKey;
   readonly next: () => void;
@@ -37,11 +39,11 @@ const none: readonly string[] = [];
 
 export const groupID = (group: string) => `group:${group}`;
 
-function permissionHeader({ id, group, resource, nonResourceURL }: PermissionRow): MatrixHeader {
+function permissionHeader({ id, group, resource, nonResourceURL, label = resource }: PermissionRow): MatrixHeader {
   if (nonResourceURL !== '') return { id, label: nonResourceURL, visual: { fallback: 'globe' } };
   const slash = resource.indexOf('/');
   const parent = slash === -1 ? resource : resource.slice(0, slash);
-  return { id, label: resource, group: { id: groupID(group), label: group || '(core)' },
+  return { id, label, group: { id: groupID(group), label: group || '(core)' },
     visual: parent === '*' || group === '*' ? { fallback: 'layers' } : { type: typeVisualKey(PROVIDER, `k8s:${group}/${parent}`), fallback: 'box' } };
 }
 
@@ -59,9 +61,12 @@ function failure(error: unknown): Failure {
 /** One inventory, one query. Only user-reached windows are acquired. The catalog's
  * opaque global cursor crosses folded groups without reading their members. A reopened
  * group can fill its own gap independently, without dropping later groups or focus. */
-export function usePermissionWindow(authority: string, query: PermissionQuery | undefined, expectedRevision: string | undefined, attempt: number, read: ReadWindow, collapsed: ReadonlySet<string>) {
-  const key = useMemo<WindowKey | undefined>(() => query && ({ authority, query, expectedRevision, attempt }), [authority, query, expectedRevision, attempt]);
-  const [publication, publish] = useState<Publication>();
+export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends PermissionRow, TContext extends PermissionContext>(
+  authority: string, query: TQuery | undefined, expectedRevision: string | undefined, attempt: number,
+  read: ReadWindow<TQuery, TRow, TContext>, collapsed: ReadonlySet<string>,
+) {
+  const key = useMemo(() => query && ({ authority, query, expectedRevision, attempt }), [authority, query, expectedRevision, attempt]);
+  const [publication, publish] = useState<Publication<TRow, TContext>>();
   const controls = useRef<Controls | undefined>(undefined);
   const getFolded = useEffectEvent(() => collapsed);
   useEffect(() => {
@@ -71,9 +76,9 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
     const controller = new AbortController();
     const { signal } = controller;
     const buckets = new Map<string, Bucket>();
-    const byID = new Map<string, PermissionRow>();
+    const byID = new Map<string, TRow>();
     let folded = getFolded();
-    let view: WindowView | undefined;
+    let view: WindowView<TRow, TContext> | undefined;
     let rootBusy = false;
     let gapBusy = false;
     let stopped = false;
@@ -106,7 +111,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
       publish({ key: activeKey, view });
     }
 
-    function add(row: PermissionRow, added?: MatrixHeader[]): Bucket {
+    function add(row: TRow, added?: MatrixHeader[]): Bucket {
       let bucket = buckets.get(row.group);
       if (!bucket) { bucket = { group: row.group, rows: [], start: byID.size }; buckets.set(row.group, bucket); }
       if (!byID.has(row.id)) {
@@ -118,10 +123,11 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
       return bucket;
     }
 
-    function check(cursor: string, page: PermissionGrid): boolean {
+    function check(cursor: string, page: PermissionGrid<TRow, TContext>): boolean {
       if (signal.aborted || stopped) return false;
       const revision = view?.catalogRevision ?? activeKey.expectedRevision;
-      if ((revision !== undefined && revision !== page.catalogRevision) || (cursor !== '' && cursor === page.nextCursor)) {
+      if ((revision !== undefined && revision !== page.catalogRevision) || (cursor !== '' && cursor === page.nextCursor) ||
+        (view && view.context?.rulesRevision !== page.context?.rulesRevision)) {
         stopped = true;
         updateActivity();
         publish({ key: activeKey, failure: 'reset' });
@@ -195,7 +201,7 @@ export function usePermissionWindow(authority: string, query: PermissionQuery | 
         }
         if (!view) {
           view = { snapshotKey: activeKey, continuation, query: base, catalogRevision: page.catalogRevision, discoveryIncomplete: page.discoveryIncomplete, groups: page.groups, urlCount: page.urlCount,
-            columns: page.columns.map(id => ({ id, label: id })), rows: added, byID, nextCursor: page.nextCursor };
+            columns: page.columns.map(id => ({ id, label: id })), rows: added, byID, nextCursor: page.nextCursor, context: page.context };
         } else view = { ...view, rows: added.length ? view.rows.concat(added) : view.rows, nextCursor: page.nextCursor };
         rootBusy = false;
         if (!view.rows.length && view.nextCursor) next();

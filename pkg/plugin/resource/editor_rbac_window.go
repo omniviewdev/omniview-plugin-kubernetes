@@ -42,7 +42,7 @@ func rbacTargetMatchesText(key rbacPermissionTarget, search string) bool {
 		strings.Contains(search, "/") && strings.Contains(group+"/"+resource, search)
 }
 
-func (p *rbacProjection) declaredTargets(ctx context.Context, rules []rbacPreparedRule, group *string) ([]rbacPermissionTarget, error) {
+func (p *rbacProjection) declaredTargets(ctx context.Context, rules []rbacPreparedRule, view rbacProjectionView) ([]rbacPermissionTarget, error) {
 	keys := make(map[rbacPermissionTarget]struct{})
 	add := func(key rbacPermissionTarget) error {
 		if err := ctx.Err(); err != nil {
@@ -50,6 +50,13 @@ func (p *rbacProjection) declaredTargets(ctx context.Context, rules []rbacPrepar
 		}
 		if err := p.attempt(1, key.textBytes()); err != nil {
 			return err
+		}
+		if view.scoped && key.group != rbacv1.APIGroupAll && !strings.Contains(key.resource, "*") {
+			if _, inScope := view.catalog.lookup(key, view.scope); !inScope {
+				if _, known := view.catalog.lookup(key, rbacTargetsAll); known {
+					return nil
+				}
+			}
 		}
 		if _, found := keys[key]; !found {
 			if err := p.stored.charge(1, key.textBytes()); err != nil {
@@ -62,8 +69,8 @@ func (p *rbacProjection) declaredTargets(ctx context.Context, rules []rbacPrepar
 	for i := range rules {
 		rule := &rules[i]
 		groups := rule.groups
-		if group != nil {
-			index, found := slices.BinarySearch(groups, *group)
+		if view.group != nil {
+			index, found := slices.BinarySearch(groups, *view.group)
 			if !found {
 				continue
 			}
@@ -143,20 +150,20 @@ func (p *rbacProjection) declaredGroupDirectory(ctx context.Context, rules []*rb
 // order is a sorted set of rule keys only, not a materialized grants matrix.
 type rbacResourceSource struct {
 	catalog    *rbacTargetCatalog
-	namespaced bool
+	scope      rbacTargetScope
 	declared   []rbacPermissionTarget
 }
 
 func (s rbacResourceSource) len() int {
 	if s.catalog != nil {
-		return s.catalog.count(s.namespaced)
+		return s.catalog.count(s.scope)
 	}
 	return len(s.declared)
 }
 
 func (s rbacResourceSource) at(i int) rbacPermissionTarget {
 	if s.catalog != nil {
-		return s.catalog.at(i, s.namespaced).key
+		return s.catalog.at(i, s.scope).key
 	}
 	return s.declared[i]
 }
@@ -176,10 +183,7 @@ func (s rbacResourceSource) bounds(group *string) (start, end int) {
 
 func (p *rbacProjection) groupDirectory(ctx context.Context, view rbacProjectionView, source rbacResourceSource) ([]string, error) {
 	if view.search == "" && source.catalog != nil {
-		if source.namespaced {
-			return source.catalog.namespacedGroups, nil
-		}
-		return source.catalog.groups, nil
+		return source.catalog.scopes[source.scope].groups, nil
 	}
 	var groups []string
 	end := source.len()
@@ -222,9 +226,9 @@ func (p *rbacProjection) resourceWindow(ctx context.Context, view rbacProjection
 	}
 	keys := make([]rbacPermissionTarget, 0, min(view.pageSize, end-start))
 	resume := start
-	var flags map[string]uint8
+	var flags map[rbacScopedVerb]uint8
 	if view.filter == rbacFilterLimited {
-		flags = make(map[string]uint8)
+		flags = make(map[rbacScopedVerb]uint8)
 	}
 	for i := start; i < end; {
 		if err := ctx.Err(); err != nil {
@@ -241,11 +245,11 @@ func (p *rbacProjection) resourceWindow(ctx context.Context, view rbacProjection
 		var matches bool
 		switch view.filter {
 		case rbacFilterAvailable:
-			known, found := view.catalog.lookup(key, view.namespaced)
+			known, found := view.catalog.lookup(key, view.scope)
 			matches = found && len(known.Advertised) != 0
 		case rbacFilterGranted, rbacFilterLimited, rbacFilterUngranted:
 			var err error
-			matches, err = p.matchesGrantFilter(ctx, key, rules, view.filter, flags)
+			matches, err = p.matchesGrantFilter(ctx, key, rules, view, flags)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -267,9 +271,11 @@ func (p *rbacProjection) resourceWindow(ctx context.Context, view rbacProjection
 	return keys, 0, nil
 }
 
+type rbacScopedVerb struct{ namespace, verb string }
+
 // Evaluate row predicates with the same covering targets and name applicability
 // as the cells, without allocating or unioning name sets for off-window rows.
-func (p *rbacProjection) matchesGrantFilter(ctx context.Context, key rbacPermissionTarget, rules []rbacPreparedRule, filter rbacRowFilter, flags map[string]uint8) (bool, error) {
+func (p *rbacProjection) matchesGrantFilter(ctx context.Context, key rbacPermissionTarget, rules []rbacPreparedRule, view rbacProjectionView, flags map[rbacScopedVerb]uint8) (bool, error) {
 	const limited, full = uint8(1), uint8(2)
 	var buffer [6]rbacPermissionTarget
 	candidates := rbacResourceCandidates(buffer[:0], key)
@@ -297,32 +303,49 @@ func (p *rbacProjection) matchesGrantFilter(ctx context.Context, key rbacPermiss
 		if err := p.attempt(len(rule.terms.verbs), rule.terms.verbBytes); err != nil {
 			return false, err
 		}
-		restricted := len(rule.terms.names) != 0
+		names := rule.terms.names
+		empty := len(names) != 0 && names[0] == ""
 		for _, verb := range rule.terms.verbs {
-			if restricted && !rbacVerbHasName(verb, key.resource) {
+			grant := rbacNameGrant(verb, key.resource, len(names), empty)
+			if grant == rbacNoGrant {
 				continue
 			}
-			if filter != rbacFilterLimited {
-				return filter == rbacFilterGranted, nil
+			if view.filter != rbacFilterLimited {
+				return view.filter == rbacFilterGranted, nil
 			}
-			if !restricted && verb == rbacv1.VerbAll {
-				return false, nil // Full wildcard dominates every limited cell.
+			flag := limited
+			if grant == rbacFullGrant {
+				flag = full
 			}
-			if restricted {
-				flags[verb] |= limited
-			} else {
-				flags[verb] |= full
+			if !view.across {
+				if flag == full && verb == rbacv1.VerbAll {
+					return false, nil
+				}
+				flags[rbacScopedVerb{verb: verb}] |= flag
+				continue
+			}
+			namespaces := p.evidence.roles[rule.terms.origin-1].namespaces
+			if err := p.attempt(len(namespaces), 0); err != nil {
+				return false, err
+			}
+			for _, namespace := range namespaces {
+				flags[rbacScopedVerb{namespace, verb}] |= flag
 			}
 		}
 	}
-	if filter == rbacFilterLimited {
-		for _, flag := range flags {
-			if flag == limited {
-				return true, nil
-			}
+	if view.filter != rbacFilterLimited {
+		return view.filter == rbacFilterUngranted, nil
+	}
+	if flags[rbacScopedVerb{verb: rbacv1.VerbAll}]&full != 0 {
+		return false, nil // A global wildcard dominates every local grant.
+	}
+	for scope, flag := range flags {
+		if flag == limited && flags[rbacScopedVerb{verb: scope.verb}]&full == 0 &&
+			flags[rbacScopedVerb{scope.namespace, rbacv1.VerbAll}]&full == 0 {
+			return true, nil
 		}
 	}
-	return filter == rbacFilterUngranted, nil
+	return false, nil
 }
 
 func (p *rbacProjection) urlWindow(ctx context.Context, view rbacProjectionView, rules []*rbacv1.PolicyRule) ([]rbacPermissionTarget, int, int, error) {

@@ -49,9 +49,10 @@ func compareRBACTargets(a, b rbacPermissionTarget) int {
 }
 
 type rbacNameSet struct {
-	names   map[string]struct{}
-	bytes   int
-	ordered []string
+	names     map[string]struct{}
+	bytes     int
+	ordered   []string
+	temporary bool // An on-demand union, not a declaration retained by the projection.
 }
 
 func (s *rbacNameSet) sorted() []string {
@@ -81,6 +82,7 @@ func (s *rbacSize) charge(nodes, bytes int) error {
 type rbacProjection struct {
 	stored, output, work rbacSize
 	selection            map[rbacPermissionTarget]struct{} // Covering patterns for the current resource window.
+	evidence             *rbacProjectionEvidence
 }
 
 // Deduplication and dominance can leave a small result despite many attempts.
@@ -95,17 +97,21 @@ func (p *rbacProjection) attempt(nodes, bytes int) error {
 }
 
 func projectRBACPermissionsV1(ctx context.Context, version string, rules []rbacv1.PolicyRule, view rbacProjectionView) (rbacPermissionsV1, error) {
-	projection := rbacProjection{output: rbacSize{nodes: 11, bytes: len(version) + len(view.catalog.revision)}}
+	return projectRBACPermissionWindow(ctx, version, rules, view, nil)
+}
+
+func projectRBACPermissionWindow(ctx context.Context, version string, rules []rbacv1.PolicyRule, view rbacProjectionView, evidence *rbacProjectionEvidence) (rbacPermissionsV1, error) {
+	projection := rbacProjection{output: rbacSize{nodes: 11, bytes: len(version) + len(view.catalog.revision)}, evidence: evidence}
 	resources, urls, err := projection.partitionRules(ctx, rules)
 	if err != nil {
 		return rbacPermissionsV1{}, err
 	}
-	source := rbacResourceSource{namespaced: view.namespaced}
+	source := rbacResourceSource{scope: view.scope}
 	var groups []string
 	if view.all {
 		source.catalog = view.catalog
 		groups, err = projection.groupDirectory(ctx, view, source)
-	} else {
+	} else if !view.scoped || view.urls || view.group != nil {
 		groups, err = projection.declaredGroupDirectory(ctx, resources, view.search)
 	}
 	if err != nil {
@@ -145,15 +151,24 @@ func (p *rbacProjection) projectResources(ctx context.Context, view rbacProjecti
 	var advertised rbacAdvertisedAxis
 	visible := false
 	if view.all {
-		advertised = view.catalog.advertisedExtras(view.namespaced, view.group)
+		advertised = view.catalog.advertisedExtras(view.scope, view.group)
 		start, end := source.bounds(view.group)
 		visible = start != end
-	} else if view.summary {
+	} else if view.summary && !view.scoped {
 		visible = hasRBACDeclaredGroup(prepared, view.group)
 	} else {
-		source.declared, err = p.declaredTargets(ctx, prepared, view.group)
+		source.declared, err = p.declaredTargets(ctx, prepared, view)
 		if err != nil {
 			return err
+		}
+		if view.scoped && view.group == nil {
+			result.Groups, err = p.groupDirectory(ctx, view, source)
+			if err != nil {
+				return err
+			}
+			if err := p.output.charge(len(result.Groups), rbacTextBytes(result.Groups)); err != nil {
+				return err
+			}
 		}
 		visible = len(source.declared) != 0
 	}
@@ -215,6 +230,7 @@ func (p *rbacProjection) projectURLs(ctx context.Context, rules []*rbacv1.Policy
 type rbacRuleTerms struct {
 	verbs, names         []string
 	verbBytes, nameBytes int
+	origin               int // One-based role group when collecting evidence.
 }
 
 type rbacPreparedRule struct {
@@ -269,6 +285,9 @@ func (p *rbacProjection) prepareRules(ctx context.Context, rules []*rbacv1.Polic
 			return nil, nil, invalidRBACRoleRead()
 		}
 		next := rbacPreparedRule{terms: rbacRuleTerms{verbs: verbs, verbBytes: rbacTextBytes(verbs)}}
+		if p.evidence != nil {
+			next.terms.origin = p.evidence.origins[rule]
+		}
 		if len(rule.NonResourceURLs) != 0 {
 			next.urls = sortedRBACSet(rule.NonResourceURLs)
 			if next.urls[0] == "" {
@@ -338,6 +357,16 @@ func (p *rbacProjection) addResourceRule(ctx context.Context, declared map[rbacP
 func (p *rbacProjection) addTarget(ctx context.Context, declared map[rbacPermissionTarget]rbacVerbGrants, target rbacPermissionTarget, terms rbacRuleTerms) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if terms.origin != 0 {
+		origin := &p.evidence.roles[terms.origin-1]
+		if origin.grants == nil {
+			origin.grants = make(map[rbacPermissionTarget]rbacVerbGrants)
+		}
+		terms.origin = 0
+		if err := p.addTarget(ctx, origin.grants, target, terms); err != nil {
+			return err
+		}
 	}
 	if err := p.attempt(1+len(terms.verbs), target.textBytes()+terms.verbBytes); err != nil {
 		return err
@@ -500,8 +529,16 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 	}
 	columnBytes := rbacTextBytes(columns)
 	rows := make([]rbacPermissionRowV1, 0, len(keys))
+	if keys[0].url != "" {
+		for i := range p.evidenceRoles() {
+			role := &p.evidence.roles[i]
+			if len(role.grants) != 0 {
+				targets := slices.SortedFunc(maps.Keys(role.grants), compareRBACTargets)
+				role.prefixes = indexRBACURLPrefixes(targets, role.grants)
+			}
+		}
+	}
 	var buffer [6]rbacVerbGrants
-	matches := buffer[:0]
 	for _, target := range keys {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -510,20 +547,7 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 		if err := p.output.charge(7, 2*sha256.Size+target.textBytes()); err != nil {
 			return nil, err
 		}
-		matches = matches[:0]
-		if exact := declared[target]; exact != nil {
-			matches = append(matches, exact)
-		}
-		var err error
-		if target.url != "" {
-			matches, err = p.urlMatches(target, prefixes, matches)
-		} else {
-			matches, err = p.resourceMatches(declared, target, matches)
-		}
-		if err != nil {
-			return nil, err
-		}
-		cells, err := p.cells(ctx, matches, columns, columnBytes, target.resource)
+		matches, err := p.targetGrants(target, declared, prefixes, buffer[:0])
 		if err != nil {
 			return nil, err
 		}
@@ -531,18 +555,195 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 		if err != nil {
 			return nil, err
 		}
-		rows = append(rows, rbacPermissionRowV1{
-			ID: target.id(), Group: target.group, Resource: target.resource, NonResourceURL: target.url, Cells: cells, Operations: operations,
-		})
+		row := rbacPermissionRowV1{ID: target.id(), Group: target.group, Resource: target.resource, NonResourceURL: target.url, Operations: operations}
+		if p.evidence != nil {
+			if err := p.workloadRow(ctx, target, rowScopeUnknown(view, target), matches, columns, columnBytes, &row); err != nil {
+				return nil, err
+			}
+		} else if err := p.cells(ctx, matches, columns, columnBytes, target.resource, func(verb string) bool {
+			_, ok := row.Cells[verb]
+			return ok
+		}, func(verb string, names *rbacNameSet, omitEmpty bool) error {
+			if row.Cells == nil {
+				row.Cells = make(map[string][]string)
+			}
+			if names == nil {
+				row.Cells[verb] = nil
+				return nil
+			}
+			if err := p.output.charge(len(names.names), names.bytes); err != nil {
+				return err
+			}
+			row.Cells[verb] = projectedNames(names, omitEmpty)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
 	}
 	return rows, ctx.Err()
+}
+
+type rbacProjectionEvidence struct {
+	origins   map[*rbacv1.PolicyRule]int
+	roles     []rbacEvidenceRole
+	nameSets  [][]string
+	nameRefs  map[rbacNameRefKey]int
+	nameIndex map[[sha256.Size]byte]int
+}
+
+type rbacNameRefKey struct {
+	names     *rbacNameSet
+	omitEmpty bool
+}
+
+type rbacEvidenceRole struct {
+	id         string
+	sourceIDs  []string
+	namespaces []string // Empty namespace means a ClusterRoleBinding.
+	grants     map[rbacPermissionTarget]rbacVerbGrants
+	prefixes   rbacURLPrefixes
+}
+
+func (p *rbacProjection) evidenceRoles() []rbacEvidenceRole {
+	if p.evidence == nil {
+		return nil
+	}
+	return p.evidence.roles
+}
+
+func (p *rbacProjection) targetGrants(target rbacPermissionTarget, declared map[rbacPermissionTarget]rbacVerbGrants, prefixes rbacURLPrefixes, matches []rbacVerbGrants) ([]rbacVerbGrants, error) {
+	if exact := declared[target]; exact != nil {
+		matches = append(matches, exact)
+	}
+	if target.url != "" {
+		return p.urlMatches(target, prefixes, matches)
+	}
+	return p.resourceMatches(declared, target, matches)
+}
+
+func rowScopeUnknown(view rbacProjectionView, target rbacPermissionTarget) bool {
+	if !view.scoped || view.all || target.url != "" || target.group == rbacv1.APIGroupAll || strings.Contains(target.resource, "*") {
+		return false
+	}
+	_, known := view.catalog.lookup(target, rbacTargetsAll)
+	return !known
+}
+
+func (p *rbacProjection) workloadRow(ctx context.Context, target rbacPermissionTarget, unknown bool, matches []rbacVerbGrants, columns []string, columnBytes int, row *rbacPermissionRowV1) error {
+	if err := p.output.charge(2, len("evidence")+len("scopeUnknown")); err != nil {
+		return err
+	}
+	workload := &rbacWorkloadRow{scopeUnknown: unknown}
+	row.workload = workload
+	if err := p.cells(ctx, matches, columns, columnBytes, target.resource, func(verb string) bool {
+		_, ok := workload.cells[verb]
+		return ok
+	}, func(verb string, names *rbacNameSet, omitEmpty bool) error {
+		ref, err := p.nameReference(names, omitEmpty)
+		if err != nil {
+			return err
+		}
+		if workload.cells == nil {
+			workload.cells = make(map[string]int)
+		}
+		workload.cells[verb] = ref
+		return nil
+	}); err != nil || len(workload.cells) == 0 {
+		return err
+	}
+	workload.evidence = make(map[string]map[string]int, len(workload.cells))
+	var buffer [6]rbacVerbGrants
+	for i := range p.evidence.roles {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		role := &p.evidence.roles[i]
+		if len(role.grants) == 0 {
+			continue
+		}
+		matches, err := p.targetGrants(target, role.grants, role.prefixes, buffer[:0])
+		if err != nil {
+			return err
+		}
+		if err := p.cells(ctx, matches, columns, columnBytes, target.resource, func(verb string) bool {
+			_, ok := workload.evidence[verb][role.id]
+			return ok
+		}, func(verb string, names *rbacNameSet, omitEmpty bool) error {
+			ref, err := p.nameReference(names, omitEmpty)
+			if err != nil {
+				return err
+			}
+			if err := p.output.charge(1, len(role.id)); err != nil {
+				return err
+			}
+			if workload.evidence[verb] == nil {
+				workload.evidence[verb] = make(map[string]int)
+			}
+			workload.evidence[verb][role.id] = ref
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func projectedNames(names *rbacNameSet, omitEmpty bool) []string {
+	sorted := names.sorted()
+	if omitEmpty {
+		return sorted[1:]
+	}
+	return sorted
+}
+
+// Zero is unrestricted; named grants reference one sorted set for the whole
+// window. Different declarations with the same names reuse the same entry.
+func (p *rbacProjection) nameReference(names *rbacNameSet, omitEmpty bool) (int, error) {
+	if names == nil {
+		return 0, nil
+	}
+	e := p.evidence
+	key := rbacNameRefKey{names, omitEmpty}
+	if ref := e.nameRefs[key]; ref != 0 {
+		return ref, nil
+	}
+	if err := p.attempt(len(names.names), names.bytes); err != nil {
+		return 0, err
+	}
+	sorted := projectedNames(names, omitEmpty)
+	hash := sha256.New()
+	var size [binary.MaxVarintLen64]byte
+	for _, name := range sorted {
+		_, _ = hash.Write(binary.AppendUvarint(size[:0], uint64(len(name))))
+		_, _ = hash.Write([]byte(name))
+	}
+	var digest [sha256.Size]byte
+	hash.Sum(digest[:0])
+	ref := e.nameIndex[digest]
+	if ref == 0 {
+		if err := p.output.charge(1+len(sorted), names.bytes); err != nil {
+			return 0, err
+		}
+		if e.nameIndex == nil {
+			e.nameIndex = make(map[[sha256.Size]byte]int)
+			e.nameRefs = make(map[rbacNameRefKey]int)
+		}
+		e.nameSets = append(e.nameSets, sorted)
+		ref = len(e.nameSets)
+		e.nameIndex[digest] = ref
+	}
+	if !names.temporary {
+		e.nameRefs[key] = ref
+	}
+	return ref, nil
 }
 
 func (p *rbacProjection) operations(view rbacProjectionView, target rbacPermissionTarget, displayed map[string]struct{}) (map[string]string, error) {
 	if view.catalog == nil {
 		return nil, nil // URL rows are not part of Kubernetes API discovery.
 	}
-	known, found := view.catalog.lookup(target, view.namespaced)
+	known, found := view.catalog.lookup(target, view.scope)
 	if !found {
 		return nil, nil
 	}
@@ -572,90 +773,120 @@ func (p *rbacProjection) operations(view rbacProjectionView, target rbacPermissi
 	return operations, nil
 }
 
-func (p *rbacProjection) cells(ctx context.Context, matches []rbacVerbGrants, columns []string, columnBytes int, resource string) (map[string][]string, error) {
+func (p *rbacProjection) cells(ctx context.Context, matches []rbacVerbGrants, columns []string, columnBytes int, resource string, has func(string) bool, write func(string, *rbacNameSet, bool) error) error {
 	if len(matches) == 0 {
-		return nil, nil
+		return nil
+	}
+	emit := func(verb string, names *rbacNameSet, charge bool) error {
+		omitEmpty := false
+		if names != nil {
+			_, empty := names.names[""]
+			switch rbacNameGrant(verb, resource, len(names.names), empty) {
+			case rbacNoGrant:
+				return nil
+			case rbacFullGrant:
+				names = nil
+			case rbacNamedGrant:
+				omitEmpty = true
+			}
+		}
+		if charge {
+			if err := p.output.charge(1, len(verb)); err != nil {
+				return err
+			}
+		}
+		return write(verb, names, omitEmpty)
 	}
 	wildcard, hasWildcard, err := p.resolveVerb(ctx, matches, rbacv1.VerbAll, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if hasWildcard {
 		if err := p.output.charge(len(columns), columnBytes); err != nil {
-			return nil, err
+			return err
 		}
-		cells := make(map[string][]string, len(columns))
 		for _, verb := range columns {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return err
 			}
 			names := wildcard
 			if wildcard != nil && verb != rbacv1.VerbAll {
 				names, _, err = p.resolveVerb(ctx, matches, verb, wildcard)
 				if err != nil {
-					return nil, err
+					return err
 				}
 			}
-			if names != nil && !rbacVerbHasName(verb, resource) {
-				continue
-			}
-			if err := p.setCell(cells, verb, names); err != nil {
-				return nil, err
+			if err := emit(verb, names, false); err != nil {
+				return err
 			}
 		}
-		return cells, nil
+		return nil
 	}
 
 	// Sparse rows visit only verbs from matching declarations, not every column.
-	cells := make(map[string][]string, len(matches[0]))
 	for _, grants := range matches {
 		for verb, names := range grants {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return err
 			}
 			if err := p.attempt(1, len(verb)); err != nil {
-				return nil, err
+				return err
 			}
-			if _, found := cells[verb]; found {
+			if has(verb) {
 				continue
 			}
 			if len(matches) > 1 && names != nil {
 				names, _, err = p.resolveVerb(ctx, matches, verb, nil)
 				if err != nil {
-					return nil, err
+					return err
 				}
 			}
-			if names != nil && !rbacVerbHasName(verb, resource) {
-				continue
-			}
-			if err := p.output.charge(1, len(verb)); err != nil {
-				return nil, err
-			}
-			if err := p.setCell(cells, verb, names); err != nil {
-				return nil, err
+			if err := emit(verb, names, true); err != nil {
+				return err
 			}
 		}
 	}
-	return cells, nil
-}
-
-// Top-level creates and collection deletes are authorized without an object
-// name. A subresource create can name its parent; the symbolic resource "*"
-// includes those named subresource requests.
-func rbacVerbHasName(verb, resource string) bool {
-	return verb != "deletecollection" && (verb != "create" || resource == rbacv1.ResourceAll || strings.Contains(resource, "/"))
-}
-
-func (p *rbacProjection) setCell(cells map[string][]string, verb string, names *rbacNameSet) error {
-	if names == nil {
-		cells[verb] = nil
-		return nil
-	}
-	if err := p.output.charge(len(names.names), names.bytes); err != nil {
-		return err
-	}
-	cells[verb] = names.sorted()
 	return nil
+}
+
+type rbacNameMatch uint8
+
+const (
+	rbacNoGrant rbacNameMatch = iota
+	rbacFullGrant
+	rbacLimitedGrant
+	rbacNamedGrant // Limited, with the nameless entry inapplicable to this verb.
+)
+
+// An empty resourceNames entry matches the empty name used by genuinely
+// nameless requests. List and watch can also carry a metadata.name selector.
+func rbacNameGrant(verb, resource string, count int, empty bool) rbacNameMatch {
+	if count == 0 {
+		return rbacFullGrant
+	}
+	subresource := strings.Contains(resource, "/")
+	if verb == "deletecollection" || verb == "create" && resource != rbacv1.ResourceAll && !subresource {
+		if empty {
+			return rbacFullGrant
+		}
+		return rbacNoGrant
+	}
+	if empty {
+		switch verb {
+		case "get", "update", "patch", "delete":
+		case "create", "list", "watch":
+			if !subresource {
+				return rbacLimitedGrant
+			}
+		default:
+			return rbacLimitedGrant // Wildcards and custom verbs can cover nameless requests.
+		}
+		if count == 1 {
+			return rbacNoGrant
+		}
+		return rbacNamedGrant
+	}
+	return rbacLimitedGrant
 }
 
 // Resolve every covering declaration for one verb. A restricted wildcard, when
@@ -697,7 +928,7 @@ func (p *rbacProjection) resolveVerb(ctx context.Context, matches []rbacVerbGran
 				if err := p.attempt(len(base.names), base.bytes); err != nil {
 					return nil, false, err
 				}
-				base = &rbacNameSet{names: maps.Clone(base.names), bytes: base.bytes}
+				base = &rbacNameSet{names: maps.Clone(base.names), bytes: base.bytes, temporary: true}
 				cloned = true
 			}
 			base.names[name] = struct{}{}

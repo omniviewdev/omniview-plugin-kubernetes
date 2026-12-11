@@ -1,0 +1,518 @@
+package resource
+
+import (
+	"context"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	sdktypes "github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	metadatafake "k8s.io/client-go/metadata/fake"
+	ktesting "k8s.io/client-go/testing"
+)
+
+func TestWorkloadRBACUsesExactPodTemplateIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		group, resource, kind, name string
+		path                        []string
+	}{
+		{"", "pods", "Pod", "runner", []string{"spec"}},
+		{"apps", "deployments", "Deployment", "runner", []string{"spec", "template", "spec"}},
+		{"batch", "cronjobs", "CronJob", "default", []string{"spec", "jobTemplate", "spec", "template", "spec"}},
+		{"", "replicationcontrollers", "ReplicationController", "legacy", []string{"spec", "template", "spec"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			gvr := schema.GroupVersionResource{Group: tc.group, Version: "v1", Resource: tc.resource}
+			object := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "work", "namespace": "team", "uid": "old", "resourceVersion": "10"}}}
+			object.SetAPIVersion(gvr.GroupVersion().String())
+			object.SetKind(tc.kind)
+			spec := map[string]any{}
+			if tc.name == "legacy" {
+				spec["serviceAccount"] = tc.name
+			} else if tc.name != "default" {
+				spec["serviceAccountName"] = tc.name
+			}
+			require.NoError(t, unstructured.SetNestedMap(object.Object, spec, tc.path...))
+			client := &clients.ClientSet{DynamicClient: fake.NewSimpleDynamicClient(runtime.NewScheme(), object)}
+			uid := "old"
+			ref := resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "work"}, Incarnation: &uid}
+			subject, err := readWorkloadRBACIdentity(t.Context(), client, gvr, ref, "team", "10")
+			require.NoError(t, err)
+			require.Equal(t, workloadServiceAccount{name: tc.name, namespace: "team"}, subject)
+			_, err = readWorkloadRBACIdentity(t.Context(), client, gvr, ref, "team", "11")
+			require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+		})
+	}
+}
+
+func TestWorkloadRBACScopedProvenance(t *testing.T) {
+	ctx := t.Context()
+	meta := func(namespace, name string) metav1.ObjectMeta { return metav1.ObjectMeta{Namespace: namespace, Name: name} }
+	roleRef := func(kind, name string) rbacv1.RoleRef { return rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: name} }
+	subject := workloadServiceAccount{name: "runner", namespace: "team"}
+	direct := rbacv1.Subject{Kind: "ServiceAccount", Name: "runner", Namespace: "team"}
+	group := rbacv1.Subject{Kind: "Group", Name: "system:serviceaccounts:team"}
+	user := rbacv1.Subject{Kind: "User", Name: "system:serviceaccount:team:runner"}
+	readNamed := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods", "nodes"}, Verbs: []string{"get"}, ResourceNames: []string{"one"}}
+	readPods := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}
+	readURL := rbacv1.PolicyRule{NonResourceURLs: []string{"/apis/*"}, Verbs: []string{"get"}}
+	readLog := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"*/log"}, Verbs: []string{"*"}}
+	client := kubefake.NewSimpleClientset(
+		&rbacv1.ClusterRole{ObjectMeta: meta("", "global"), Rules: []rbacv1.PolicyRule{readNamed, readURL}},
+		&rbacv1.ClusterRoleBinding{ObjectMeta: meta("", "global-bind"), RoleRef: roleRef("ClusterRole", "global"), Subjects: []rbacv1.Subject{group}},
+		&rbacv1.ClusterRole{ObjectMeta: meta("", "log"), Rules: []rbacv1.PolicyRule{readLog}},
+		&rbacv1.RoleBinding{ObjectMeta: meta("other", "log-bind"), RoleRef: roleRef("ClusterRole", "log"), Subjects: []rbacv1.Subject{direct}},
+		&rbacv1.RoleBinding{ObjectMeta: meta("other", "log-again"), RoleRef: roleRef("ClusterRole", "log"), Subjects: []rbacv1.Subject{direct}},
+		&rbacv1.Role{ObjectMeta: meta("team", "local"), Rules: []rbacv1.PolicyRule{readPods}},
+		&rbacv1.RoleBinding{ObjectMeta: meta("team", "local-bind"), RoleRef: roleRef("Role", "local"), Subjects: []rbacv1.Subject{user}},
+		&rbacv1.RoleBinding{ObjectMeta: meta("wrong", "not-our-sa"), RoleRef: roleRef("ClusterRole", "missing"), Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "runner"}}},
+	)
+	apis := []*metav1.APIResourceList{{GroupVersion: "v1", APIResources: []metav1.APIResource{
+		{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+		{Name: "pods/log", Namespaced: true, Verbs: metav1.Verbs{"get"}},
+		{Name: "nodes", Verbs: metav1.Verbs{"get"}},
+	}}}
+	catalog, err := buildRBACTargetCatalog(ctx, nativeDiscovery{lists: apis}, nil, nil)
+	require.NoError(t, err)
+
+	check := func(selection workloadRBACSelection, scope rbacTargetScope, source string, urls bool) (rbacPermissionsV1, *workloadRBACSnapshot, *rbacProjectionEvidence) {
+		resolved, err := resolveWorkloadRBAC(ctx, client.RbacV1(), subject, selection)
+		require.NoError(t, err)
+		require.Empty(t, resolved.issues)
+		view := rbacProjectionView{catalog: &catalog, scope: scope, scoped: true,
+			rbacPermissionsParams: rbacPermissionsParams{all: !urls, urls: urls, pageSize: 32, filter: rbacFilterAll}}
+		rules, evidence := resolved.projection(source, selection.scope)
+		projected, err := projectRBACPermissionWindow(ctx, "10", rules, view, evidence)
+		require.NoError(t, err)
+		return projected, resolved, evidence
+	}
+	client.ClearActions()
+	all, snapshot, evidence := check(workloadRBACSelection{scope: workloadRBACAllNamespaces, bindings: []string{""}}, rbacTargetsNamespace, "", false)
+	require.Len(t, snapshot.sources, 4)
+	require.Len(t, all.Rows, 2)
+	require.Equal(t, "pods", all.Rows[0].Resource)
+	require.Contains(t, all.Rows[0].workload.cells, "get")
+	require.Zero(t, all.Rows[0].workload.cells["get"])
+	require.Equal(t, map[string]int{"ClusterRole//global": 1, "Role/team/local": 0}, all.Rows[0].workload.evidence["get"])
+	require.Equal(t, [][]string{{"one"}}, evidence.nameSets)
+	require.Equal(t, "pods/log", all.Rows[1].Resource)
+	require.Equal(t, map[string]int{"ClusterRole//log": 0}, all.Rows[1].workload.evidence["get"])
+	wire, err := all.value(ctx)
+	require.NoError(t, err)
+	wire = snapshot.value(wire, subject, workloadRBACSelection{}, evidence, false)
+	require.Equal(t, rbacStringList([]string{"RoleBinding/other/log-again", "RoleBinding/other/log-bind"}), wire.Map["roleSources"].Map["ClusterRole//log"])
+	require.Equal(t, 1, countWorkloadRBACGets(client.Actions(), "clusterroles", "log"), "two bindings of one role still read it once")
+
+	other, _, filtered := check(workloadRBACSelection{scope: workloadRBACNamespace, bindings: []string{"other"}}, rbacTargetsNamespace, "ClusterRole//global", false)
+	require.Equal(t, []string{"one"}, filtered.nameSets[other.Rows[0].workload.cells["get"]-1])
+	require.Empty(t, other.Rows[1].workload.evidence)
+	cluster, _, _ := check(workloadRBACSelection{scope: workloadRBACCluster}, rbacTargetsCluster, "", false)
+	require.Len(t, cluster.Rows, 1)
+	require.Equal(t, "nodes", cluster.Rows[0].Resource)
+	urls, _, _ := check(workloadRBACSelection{scope: workloadRBACCluster}, rbacTargetsCluster, "", true)
+	require.Len(t, urls.URLRows, 1)
+	require.Equal(t, map[string]int{"ClusterRole//global": 0}, urls.URLRows[0].workload.evidence["get"])
+}
+
+func countWorkloadRBACGets(actions []ktesting.Action, resource, name string) int {
+	count := 0
+	for _, action := range actions {
+		if get, ok := action.(ktesting.GetAction); ok && action.GetResource().Resource == resource && get.GetName() == name {
+			count++
+		}
+	}
+	return count
+}
+
+func TestWorkloadRBACPartialAllNamespaceReadRetainsLocalEvidence(t *testing.T) {
+	subject := workloadServiceAccount{name: "runner", namespace: "team"}
+	client := kubefake.NewSimpleClientset(
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "local"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "read"}, Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: "runner"}}},
+		&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "read"}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}},
+	)
+	client.PrependReactor("list", "rolebindings", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "" {
+			return true, nil, apierrors.NewForbidden(rbacv1.Resource("rolebindings"), "", nil)
+		}
+		return false, nil, nil
+	})
+	result, err := resolveWorkloadRBAC(t.Context(), client.RbacV1(), subject, workloadRBACSelection{scope: workloadRBACAllNamespaces, bindings: []string{""}})
+	require.NoError(t, err)
+	require.Len(t, result.sources, 1)
+	require.Equal(t, "team", result.sources[0].binding.namespace)
+	require.Equal(t, []workloadRBACIssue{{object: workloadRBACObject{kind: "RoleBinding"}, reason: "forbidden"}}, result.issues)
+}
+
+func TestWorkloadRBACSelectionNeverWidensConfiguredScope(t *testing.T) {
+	names := []string{"team", "other"}
+	configured := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &names}}
+	selected, err := selectWorkloadRBACScope(configured, workloadRBACParams{scope: workloadRBACAllNamespaces}, "team")
+	require.NoError(t, err)
+	require.True(t, selected.restricted)
+	require.Equal(t, []string{"other", "team"}, selected.bindings)
+	_, err = selectWorkloadRBACScope(configured, workloadRBACParams{scope: workloadRBACNamespace, namespace: "foreign"}, "team")
+	require.Equal(t, "FORBIDDEN", resourcev2.ErrorCode(err))
+}
+
+type workloadRBACFixture struct {
+	provider *kubernetesProvider
+	kube     *kubefake.Clientset
+	dynamic  *fake.FakeDynamicClient
+	client   *clients.ClientSet
+	binding  nativeType
+	request  resourcev2.ActionRequest
+}
+
+func workloadRBACFixtureRole(namespace string, rules ...rbacv1.PolicyRule) (*rbacv1.Role, *rbacv1.RoleBinding) {
+	role := &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "read"}, Rules: rules}
+	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "local"},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: role.Name},
+		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: "team", Name: "runner"}},
+	}
+	return role, binding
+}
+
+func newWorkloadRBACFixture(t *testing.T, objects ...runtime.Object) workloadRBACFixture {
+	t.Helper()
+	object := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "work", UID: "old", ResourceVersion: "10"},
+		Spec: corev1.PodSpec{ServiceAccountName: "runner"}}
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	kube, dynamic := kubefake.NewSimpleClientset(objects...), fake.NewSimpleDynamicClient(scheme, object)
+	client := &clients.ClientSet{KubeClient: kube, DynamicClient: dynamic}
+	discovery := nativeDiscovery{lists: []*metav1.APIResourceList{{GroupVersion: "v1", APIResources: []metav1.APIResource{
+		{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+		{Name: "services", Kind: "Service", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+		{Name: "nodes", Kind: "Node", Verbs: metav1.Verbs{"get"}},
+	}}}}
+	bindings, err := buildNativeTypes(t.Context(), discovery)
+	require.NoError(t, err)
+	targets, err := buildRBACTargetCatalog(t.Context(), discovery, nil, nil)
+	require.NoError(t, err)
+	native := bindings["k8s:/pods"]
+	provider := &kubernetesProvider{catalogs: make(map[string]*nativeCatalogSnapshot)}
+	provider.installNativeCatalogLocked("fixture", &nativeCatalogSnapshot{
+		generation: &nativeCatalogGeneration{client: client}, rbacTargets: targets,
+	})
+	t.Cleanup(func() { provider.retireNativeCatalog("fixture", client) })
+	uid := string(object.UID)
+	request := resourcev2.ActionRequest{
+		Route: resourcev2.AccessRoute{Connection: "fixture"}, Action: workloadRBACAction,
+		Reference: resourcev2.ResourceReference{Incarnation: &uid, Address: resourcev2.ResourceAddress{
+			Provider: "kubernetes", Authority: "fixture", Type: native.Descriptor.Type, ID: object.Name,
+			Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: object.Namespace}},
+		}},
+		Input: resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
+			"resourceVersion": workloadRBACString(object.ResourceVersion), "pageSize": {Kind: "int64", Int: "1"},
+		}},
+	}
+	return workloadRBACFixture{provider, kube, dynamic, client, native, request}
+}
+
+func (f workloadRBACFixture) read(ctx context.Context) (resourcev2.Value, error) {
+	return f.provider.workloadRBACAction(ctx, f.client, f.binding, f.request)
+}
+
+func (f workloadRBACFixture) setScope(names ...string) *workloadRBACState {
+	p := f.provider
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	previous := p.catalogs[f.request.Route.Connection]
+	snapshot := *previous
+	snapshot.workloadRBAC = nil
+	snapshot.watchScope = resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &names}}
+	p.installNativeCatalogLocked(f.request.Route.Connection, &snapshot)
+	return snapshot.workloadRBAC
+}
+
+func TestWorkloadRBACActionWindowsReuseReadsAndRejectChangedRules(t *testing.T) {
+	ctx := t.Context()
+	role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods", "services"}, Verbs: []string{"get"}})
+	f := newWorkloadRBACFixture(t, binding, role)
+	first, err := f.read(ctx)
+	require.NoError(t, err)
+	require.NoError(t, resourcev2.ValidateActionOutput(workloadRBACDescriptor(), first))
+	require.Len(t, first.Map["rows"].List, 1)
+	require.Equal(t, "pods", first.Map["rows"].List[0].Map["resource"].String)
+	next := first.Map["nextCursor"]
+	require.NotEmpty(t, next.String)
+	require.Len(t, f.kube.Actions(), 3)
+	for _, action := range f.kube.Actions() {
+		require.Contains(t, []string{"list", "get"}, action.GetVerb())
+	}
+	f.kube.ClearActions()
+	f.request.Input.Map["cursor"] = next
+	second, err := f.read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "services", second.Map["rows"].List[0].Map["resource"].String)
+	require.Empty(t, f.kube.Actions(), "continuation must not list bindings or fetch roles again")
+
+	role.Rules[0].Verbs = []string{"list"}
+	require.NoError(t, f.kube.Tracker().Update(rbacv1.SchemeGroupVersion.WithResource("roles"), role, role.Namespace))
+	f.provider.catalogs[f.request.Route.Connection].workloadRBAC.revision.Add(1)
+	_, err = f.read(ctx)
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+}
+
+func TestWorkloadRBACScopeChangeRejectsOldEvidenceAndCursors(t *testing.T) {
+	for _, foreignGrant := range []bool{false, true} {
+		name := "same-evidence"
+		if foreignGrant {
+			name = "retired-evidence"
+		}
+		t.Run(name, func(t *testing.T) {
+			rule := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods", "services"}, Verbs: []string{"get"}}
+			role, binding := workloadRBACFixtureRole("team", rule)
+			var objects []runtime.Object
+			objects = append(objects, role, binding)
+			if foreignGrant {
+				extra, ref := workloadRBACFixtureRole("other", rule)
+				objects = append(objects, extra, ref)
+			}
+			f := newWorkloadRBACFixture(t, objects...)
+			f.setScope("other", "team")
+			f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACAllNamespaces))
+			initial, err := f.read(t.Context())
+			require.NoError(t, err)
+			require.NotEmpty(t, initial.Map["nextCursor"].String)
+			f.setScope("team")
+			f.kube.ClearActions()
+			f.request.Input.Map["cursor"] = initial.Map["nextCursor"]
+			_, err = f.read(t.Context())
+			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+			delete(f.request.Input.Map, "cursor")
+			current, err := f.read(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, rbacStringList([]string{"team"}), current.Map["namespaceBounds"])
+			require.Len(t, current.Map["sources"].List, 1)
+			for _, action := range f.kube.Actions() {
+				require.NotEqual(t, "other", action.GetNamespace())
+			}
+			if !foreignGrant {
+				require.Equal(t, initial.Map["rulesRevision"], current.Map["rulesRevision"],
+					"the scope fence must not depend on role content changing")
+			}
+		})
+	}
+}
+
+func TestWorkloadRBACRejectsRoleReadCrossingInvalidation(t *testing.T) {
+	for _, reason := range []string{"scope-change", "watch-event"} {
+		t.Run(reason, func(t *testing.T) {
+			role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}})
+			f := newWorkloadRBACFixture(t, role, binding)
+			state := f.setScope("other", "team")
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			held, release := make(chan struct{}), make(chan struct{})
+			f.kube.PrependReactor("get", "roles", func(ktesting.Action) (bool, runtime.Object, error) {
+				close(held)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				return false, nil, nil
+			})
+			done := make(chan error, 1)
+			go func() {
+				_, err := f.read(ctx)
+				done <- err
+			}()
+			receiveNativeCatalogWatch(t, ctx, held)
+			if reason == "scope-change" {
+				f.setScope("team")
+			} else {
+				state.revision.Add(1)
+			}
+			close(release)
+			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(receiveNativeCatalogWatch(t, ctx, done)))
+		})
+	}
+}
+
+func TestWorkloadRBACMalformedCursorDoesNotReadKubernetes(t *testing.T) {
+	f := newWorkloadRBACFixture(t)
+	f.request.Input.Map["cursor"] = workloadRBACString("not-a-cursor")
+	_, err := f.read(t.Context())
+	require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
+	require.Empty(t, f.dynamic.Actions())
+	require.Empty(t, f.kube.Actions())
+}
+
+func TestWorkloadRBACDeclaresUnknownScopeWithoutMisclassifyingKnownTargets(t *testing.T) {
+	role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"forgotten", "nodes"}, Verbs: []string{"get"}})
+	f := newWorkloadRBACFixture(t, role, binding)
+	found, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Len(t, found.Map["rows"].List, 1)
+	unknown := found.Map["rows"].List[0].Map
+	require.Equal(t, "forgotten", unknown["resource"].String)
+	require.True(t, unknown["scopeUnknown"].Bool)
+	require.Equal(t, "null", unknown["cells"].Map["get"].Kind)
+	require.Empty(t, found.Map["nextCursor"].String, "known cluster resources must not appear in namespace scope")
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACCluster))
+	cluster, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, cluster.Map["rows"].List, "namespace bindings cannot grant cluster-scoped requests")
+}
+
+func TestWorkloadRBACLimitedFilterKeepsLimitsInAnotherNamespace(t *testing.T) {
+	rule := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}
+	full, local := workloadRBACFixtureRole("team", rule)
+	rule.ResourceNames = []string{"one"}
+	limited, remote := workloadRBACFixtureRole("other", rule)
+	f := newWorkloadRBACFixture(t, full, local, limited, remote)
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACAllNamespaces))
+	f.request.Input.Map["filter"] = workloadRBACString("limited")
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Len(t, window.Map["rows"].List, 1)
+	row := window.Map["rows"].List[0].Map
+	require.Equal(t, "null", row["evidence"].Map["get"].Map["Role/team/read"].Kind)
+	require.Equal(t, "0", row["evidence"].Map["get"].Map["Role/other/read"].Int)
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACNamespace))
+	localWindow, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, localWindow.Map["rows"].List)
+}
+
+func TestWorkloadRBACNamelessRequestsMatchEmptyResourceName(t *testing.T) {
+	rule := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, ResourceNames: []string{""},
+		Verbs: []string{"create", "deletecollection", "get", "list", "watch"}}
+	role, binding := workloadRBACFixtureRole("team", rule)
+	f := newWorkloadRBACFixture(t, role, binding)
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	cells := window.Map["rows"].List[0].Map["cells"].Map
+	require.Equal(t, "null", cells["create"].Kind)
+	require.Equal(t, "null", cells["deletecollection"].Kind)
+	require.NotContains(t, cells, "get")
+	require.Equal(t, "0", cells["list"].Int)
+	require.Equal(t, "0", cells["watch"].Int)
+	require.Equal(t, []resourcev2.Value{rbacStringList([]string{""})}, window.Map["nameSets"].List)
+}
+
+func TestWorkloadRBACEvidenceSharesNamesAcrossBindingsAndCells(t *testing.T) {
+	names := make([]string, 5_000)
+	for i := range names {
+		names[i] = "example-" + strconv.Itoa(i)
+	}
+	role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{
+		APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}, ResourceNames: names,
+	})
+	objects := []runtime.Object{role}
+	for i := range 64 {
+		alias := binding.DeepCopy()
+		alias.Name = "binding-" + strconv.Itoa(i)
+		objects = append(objects, alias)
+	}
+	f := newWorkloadRBACFixture(t, objects...)
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, resourcev2.ValidateActionOutput(workloadRBACDescriptor(), window))
+	require.Len(t, window.Map["nameSets"].List, 1)
+	require.Len(t, window.Map["nameSets"].List[0].List, len(names))
+	require.Len(t, window.Map["roleSources"].Map["Role/team/read"].List, 64)
+	row := window.Map["rows"].List[0].Map
+	for _, verb := range []string{"get", "list"} {
+		require.Equal(t, "0", row["cells"].Map[verb].Int)
+		require.Equal(t, "0", row["evidence"].Map[verb].Map["Role/team/read"].Int)
+	}
+}
+
+func TestWorkloadRBACWatchSharesStreamsAndPublishesChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		meta := metadatafake.NewSimpleMetadataClient(runtime.NewScheme())
+		type openedWatch struct {
+			key    string
+			stream *watch.RaceFreeFakeWatcher
+		}
+		opened := make(chan openedWatch, 8)
+		meta.PrependWatchReactor("*", func(action ktesting.Action) (bool, watch.Interface, error) {
+			stream := watch.NewRaceFreeFake()
+			opened <- openedWatch{key: action.GetNamespace() + "/" + action.GetResource().Resource, stream: stream}
+			return true, stream, nil
+		})
+		client := &clients.ClientSet{MetadataClient: meta}
+		generation := &nativeCatalogGeneration{client: client, metadata: nativeCatalogMetadata{observed: true}}
+		connection := sdktypes.Connection{ID: "fixture", Name: "Fixture"}
+		route := resourcev2.AccessRoute{Connection: connection.ID}
+		provider := &kubernetesProvider{catalogs: make(map[string]*nativeCatalogSnapshot)}
+		provider.installNativeCatalogLocked(connection.ID, &nativeCatalogSnapshot{generation: generation})
+		state := provider.catalogs[connection.ID].workloadRBAC
+		defer state.retire()
+		controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
+			Catalog: provider.catalog, ConnectionMetadata: provider.connectionMetadataFacts,
+			Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
+				LoadConnections: func(context.Context) ([]sdktypes.Connection, error) { return []sdktypes.Connection{connection}, nil },
+				CreateClient:    func(context.Context, sdktypes.Connection) (*clients.ClientSet, error) { return client, nil },
+				DestroyClient:   func(context.Context, *clients.ClientSet) error { return nil },
+			},
+		})
+		require.NoError(t, err)
+		provider.Controller = controller
+		defer func() { require.NoError(t, controller.Close()) }()
+		_, err = controller.LoadConnections(ctx)
+		require.NoError(t, err)
+		_, err = controller.StartConnection(ctx, connection.ID)
+		require.NoError(t, err)
+		before, err := controller.RefreshConnectionMetadata(ctx, connection.ID)
+		require.NoError(t, err)
+		scope := workloadRBACSelection{scope: workloadRBACNamespace, namespace: "team", bindings: []string{"team"}}
+		subject := workloadServiceAccount{name: "runner", namespace: "team"}
+		observation := &workloadRBACSnapshot{}
+		require.True(t, provider.watchWorkloadRBAC(ctx, route, generation, state, scope, observation, subject))
+		streams := make(map[string]*watch.RaceFreeFakeWatcher)
+		for range 4 {
+			started := <-opened
+			streams[started.key] = started.stream
+		}
+		require.Contains(t, streams, "/clusterroles")
+		require.Contains(t, streams, "/clusterrolebindings")
+		require.Contains(t, streams, "team/roles")
+		require.Contains(t, streams, "team/rolebindings")
+		synctest.Wait()
+		time.Sleep(workloadRBACPublishDelay)
+		synctest.Wait()
+		armed, err := controller.GetConnectionMetadata(ctx, connection.ID)
+		require.NoError(t, err)
+		require.NotEqual(t, before.Entries[FactWorkloadRBACRevision].Value, armed.Entries[FactWorkloadRBACRevision].Value)
+		require.False(t, provider.watchWorkloadRBAC(ctx, route, generation, state, scope, observation, subject))
+		synctest.Wait()
+		require.Empty(t, opened, "another workload in the same scope must reuse watches")
+
+		streams["team/roles"].Modify(&metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: "read", ResourceVersion: "12"}})
+		synctest.Wait()
+		time.Sleep(workloadRBACPublishDelay)
+		synctest.Wait()
+		changed, err := controller.GetConnectionMetadata(ctx, connection.ID)
+		require.NoError(t, err)
+		require.NotEqual(t, armed.Entries[FactWorkloadRBACRevision].Value, changed.Entries[FactWorkloadRBACRevision].Value)
+		names := []string{"other"}
+		provider.mu.Lock()
+		provider.installNativeCatalogLocked(connection.ID, &nativeCatalogSnapshot{generation: generation,
+			watchScope: resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &names}}})
+		provider.mu.Unlock()
+		synctest.Wait()
+		for key, stream := range streams {
+			require.True(t, stream.IsStopped(), "watch leaked outside its retired scope: %s", key)
+		}
+		_, err = controller.StopConnection(ctx, connection.ID)
+		require.NoError(t, err)
+	})
+}

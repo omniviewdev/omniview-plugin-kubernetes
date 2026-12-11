@@ -1,0 +1,22 @@
+.summary,
+.legend {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.summary {
+  flex-wrap: wrap;
+}
+
+.legend {
+  block-size: var(--ov-lh-16);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.legend > * {
+  flex: none;
+}

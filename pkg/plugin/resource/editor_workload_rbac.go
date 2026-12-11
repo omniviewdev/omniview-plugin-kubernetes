@@ -1,0 +1,323 @@
+package resource
+
+import (
+	"context"
+	"slices"
+	"strconv"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+const workloadRBACAction = "kubernetes.workload-rbac-permissions.v1"
+
+type workloadRBACScope string
+
+const (
+	workloadRBACNamespace     workloadRBACScope = "namespace"
+	workloadRBACCluster       workloadRBACScope = "cluster"
+	workloadRBACAllNamespaces workloadRBACScope = "all-namespaces"
+)
+
+type workloadRBACParams struct {
+	rbacPermissionsParams
+	scope             workloadRBACScope
+	namespace, source string
+	refresh           bool
+}
+
+type workloadRBACSelection struct {
+	scope               workloadRBACScope
+	namespace           string
+	bindings            []string // Empty namespace entry requests an all-namespace RoleBinding list.
+	namespaceBounds     []string // Nil if the connection's scope is unrestricted.
+	restricted, limited bool
+}
+
+var (
+	workloadPodSpec      = []string{"spec"}
+	workloadTemplateSpec = []string{"spec", "template", "spec"}
+	workloadCronJobSpec  = []string{"spec", "jobTemplate", "spec", "template", "spec"}
+)
+
+func workloadPodSpecPath(gvr schema.GroupVersionResource) []string {
+	switch gvr.GroupResource() {
+	case schema.GroupResource{Group: "", Resource: "pods"}:
+		return workloadPodSpec
+	case schema.GroupResource{Group: "apps", Resource: "deployments"},
+		schema.GroupResource{Group: "apps", Resource: "daemonsets"},
+		schema.GroupResource{Group: "apps", Resource: "replicasets"},
+		schema.GroupResource{Group: "apps", Resource: "statefulsets"},
+		schema.GroupResource{Group: "", Resource: "replicationcontrollers"},
+		schema.GroupResource{Group: "batch", Resource: "jobs"}:
+		return workloadTemplateSpec
+	case schema.GroupResource{Group: "batch", Resource: "cronjobs"}:
+		return workloadCronJobSpec
+	default:
+		return nil
+	}
+}
+
+func supportsWorkloadRBAC(binding nativeType) bool {
+	return binding.API.Namespaced && verbSliceContains(binding.API.Verbs, "get") && workloadPodSpecPath(binding.GVR) != nil
+}
+
+func workloadRBACDescriptor() resourcev2.ActionDescriptor {
+	d := rbacPermissionsDescriptor()
+	d.ID = workloadRBACAction
+	d.Label = "Workload RBAC permissions"
+	d.Description = "Resolves readable Kubernetes RBAC grants for the workload's service account, with role and binding evidence. Does not impersonate the service account or check other authorizers."
+	params := d.ParamsSchema.Properties
+	params["resourceVersion"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "The resourceVersion of the workload record."}
+	params["scope"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}
+	params["namespace"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "Selected namespace; defaults to the workload namespace in namespace scope."}
+	params["source"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "An exact role or binding source ID from the scoped source directory."}
+	params["refresh"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaBoolean, Description: "Read RBAC again instead of reusing a recent observation for the first window."}
+	output := d.OutputSchema
+	for key, kind := range map[string]resourcev2.SchemaType{
+		"serviceAccount": resourcev2.SchemaObject, "scope": resourcev2.SchemaString, "namespace": resourcev2.SchemaString,
+		"sources": resourcev2.SchemaArray, "issues": resourcev2.SchemaArray, "rulesRevision": resourcev2.SchemaString, "watchIncomplete": resourcev2.SchemaBoolean,
+		"nameSets": resourcev2.SchemaArray, "roleSources": resourcev2.SchemaObject,
+	} {
+		output.Properties[key] = resourcev2.SchemaProperty{Type: kind}
+	}
+	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "sources", "issues", "rulesRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
+	return d
+}
+
+func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error) {
+	params := workloadRBACParams{scope: workloadRBACNamespace}
+	var err error
+	params.rbacPermissionsParams, err = parseRBACPermissionsParams(input, "workload", func(key string, value resourcev2.Value) bool {
+		switch key {
+		case "scope":
+			if value.Kind != "string" {
+				return false
+			}
+			params.scope = workloadRBACScope(value.String)
+			return params.scope == workloadRBACNamespace || params.scope == workloadRBACCluster || params.scope == workloadRBACAllNamespaces
+		case "namespace":
+			params.namespace = value.String
+			return value.Kind == "string" && (value.String == "" || len(validation.IsDNS1123Label(value.String)) == 0)
+		case "source":
+			params.source = value.String
+			return value.Kind == "string" && len(value.String) <= 1024
+		case "refresh":
+			params.refresh = value.Bool
+			return value.Kind == "bool"
+		default:
+			return false
+		}
+	})
+	if err != nil {
+		return workloadRBACParams{}, err
+	}
+	if params.namespace != "" && params.scope != workloadRBACNamespace || params.refresh && params.start != 0 {
+		return workloadRBACParams{}, invalidRBACWindow()
+	}
+	return params, nil
+}
+
+func selectWorkloadRBACScope(configured resourcev2.QueryScope, params workloadRBACParams, workloadNamespace string) (workloadRBACSelection, error) {
+	allowed, err := nativeQuerySelection(configured, true)
+	if err != nil {
+		return workloadRBACSelection{}, err
+	}
+	all := len(allowed.namespaces) == 1 && allowed.namespaces[0] == ""
+	if !all && !slices.Contains(allowed.namespaces, workloadNamespace) {
+		return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The workload namespace is outside this connection's configured scope")
+	}
+	selection := workloadRBACSelection{scope: params.scope}
+	if !all {
+		selection.namespaceBounds = allowed.namespaces
+	}
+	switch params.scope {
+	case workloadRBACNamespace:
+		selection.namespace = params.namespace
+		if params.namespace == "" {
+			selection.namespace = workloadNamespace
+		}
+		if !all && !slices.Contains(allowed.namespaces, selection.namespace) {
+			return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The selected namespace is outside this connection's configured scope")
+		}
+		selection.bindings = []string{selection.namespace}
+	case workloadRBACAllNamespaces:
+		selection.restricted = !all
+		selection.bindings = allowed.namespaces
+		if len(selection.bindings) > workloadRBACMaxNamespaces {
+			selection.limited = true
+			selection.bindings = selection.bindings[:workloadRBACMaxNamespaces]
+			if !slices.Contains(selection.bindings, workloadNamespace) {
+				selection.bindings = slices.Clone(selection.bindings)
+				selection.bindings[len(selection.bindings)-1] = workloadNamespace
+			}
+		}
+	}
+	return selection, nil
+}
+
+func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
+	defer func() { err = editorSafeError(err) }()
+	if !supportsWorkloadRBAC(binding) || request.TypeTarget != nil {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Workload RBAC permissions require an exact native workload record")
+	}
+	ref := request.Reference
+	if ref.Address.ID == "" || ref.Incarnation == nil || *ref.Incarnation == "" {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Workload RBAC permissions require a name and incarnation")
+	}
+	workloadNamespace, err := nativeIdentityNamespace(ref.Address.Scope, true)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	params, err := parseWorkloadRBACParams(request.Input)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	snapshot, err := p.snapshot(request.Route)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	if client == nil || client != snapshot.generation.client || client.DynamicClient == nil || client.KubeClient == nil || snapshot.rbacTargets.revision == "" {
+		return resourcev2.Value{}, resourcev2.NewError("UNAVAILABLE", "The Kubernetes client or discovery snapshot is unavailable")
+	}
+	selection, err := selectWorkloadRBACScope(snapshot.watchScope, params, workloadNamespace)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	state := snapshot.workloadRBAC
+	if state.ctx.Err() != nil {
+		return resourcev2.Value{}, changedWorkloadRBAC()
+	}
+	caller := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(state.ctx, cancel)
+	defer func() {
+		stop()
+		cancel()
+		if state.ctx.Err() != nil && caller.Err() == nil {
+			result, err = resourcev2.Value{}, changedWorkloadRBAC()
+		}
+	}()
+	subject, err := readWorkloadRBACIdentity(ctx, client, binding.GVR, ref, workloadNamespace, params.version)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	generation := snapshot.generation
+	resolved, revision, err := state.read(ctx, client.KubeClient.RbacV1(), subject, selection, params.refresh)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	scope := rbacTargetsNamespace
+	if selection.scope == workloadRBACCluster {
+		scope = rbacTargetsCluster
+	}
+	view, err := rbacView(&snapshot.rbacTargets, request, params.rbacPermissionsParams, scope, workloadNamespace,
+		strconv.FormatUint(state.epoch, 10), string(selection.scope), selection.namespace, params.source, resolved.revision)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	view.scoped = true
+	view.across = selection.scope == workloadRBACAllNamespaces
+	rules, evidence := resolved.projection(params.source, selection.scope)
+	grid, err := projectRBACPermissionWindow(ctx, params.version, rules, view, evidence)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	value, err := grid.value(ctx)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	current, err := p.snapshot(request.Route)
+	if err != nil || current.generation != generation || current.rbacTargets.revision != snapshot.rbacTargets.revision {
+		return resourcev2.Value{}, resourcev2.NewError("RESET_REQUIRED", "The permission target inventory changed; start again")
+	}
+	if current.workloadRBAC != state || state.revision.Load() != revision {
+		return resourcev2.Value{}, changedWorkloadRBAC()
+	}
+	if err := ctx.Err(); err != nil {
+		return resourcev2.Value{}, err
+	}
+	watchIncomplete := p.watchWorkloadRBAC(ctx, request.Route, generation, state, selection, resolved, subject)
+	return resolved.value(value, subject, selection, evidence, watchIncomplete), nil
+}
+
+func readWorkloadRBACIdentity(ctx context.Context, client *clients.ClientSet, gvr schema.GroupVersionResource, ref resourcev2.ResourceReference, namespace, version string) (workloadServiceAccount, error) {
+	object, err := nativeResourceClient(client.DynamicClient, gvr, true, namespace).Get(ctx, ref.Address.ID, metav1.GetOptions{})
+	if apierrors.IsUnauthorized(err) {
+		return workloadServiceAccount{}, resourcev2.NewError("UNAUTHORIZED", "The cluster could not authenticate the request")
+	}
+	if err != nil {
+		return workloadServiceAccount{}, err
+	}
+	if object.GetName() != ref.Address.ID || object.GetNamespace() != namespace || object.GetUID() == "" || object.GetResourceVersion() == "" {
+		return workloadServiceAccount{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes returned an incomplete workload record")
+	}
+	if string(object.GetUID()) != *ref.Incarnation || object.GetResourceVersion() != version {
+		return workloadServiceAccount{}, resourcev2.NewError("CONFLICT", "The workload changed; reload it to read its RBAC permissions")
+	}
+	path := workloadPodSpecPath(gvr)
+	field, _, readErr := unstructured.NestedFieldNoCopy(object.Object, path...)
+	spec, ok := field.(map[string]any)
+	if !ok || readErr != nil {
+		return workloadServiceAccount{}, resourcev2.NewError("UNAVAILABLE", "The workload has no readable pod specification")
+	}
+	name, _, err := unstructured.NestedString(spec, "serviceAccountName")
+	if err == nil && name == "" {
+		name, _, err = unstructured.NestedString(spec, "serviceAccount")
+	}
+	if name == "" {
+		name = "default"
+	}
+	if err != nil || len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return workloadServiceAccount{}, resourcev2.NewError("UNAVAILABLE", "The workload has an invalid service account name")
+	}
+	return workloadServiceAccount{name: name, namespace: namespace}, nil
+}
+
+func workloadRBACString(value string) resourcev2.Value { return resourcev2.Value{Kind: "string", String: value} }
+
+func (o workloadRBACObject) fields() map[string]resourcev2.Value {
+	return map[string]resourcev2.Value{"kind": workloadRBACString(o.kind), "namespace": workloadRBACString(o.namespace), "name": workloadRBACString(o.name)}
+}
+
+func (s *workloadRBACSnapshot) value(grid resourcev2.Value, subject workloadServiceAccount, selection workloadRBACSelection, evidence *rbacProjectionEvidence, watchIncomplete bool) resourcev2.Value {
+	grid.Map["serviceAccount"] = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
+		"name": workloadRBACString(subject.name), "namespace": workloadRBACString(subject.namespace),
+	}}
+	grid.Map["scope"] = workloadRBACString(string(selection.scope))
+	grid.Map["namespace"] = workloadRBACString(selection.namespace)
+	grid.Map["namespaceBounds"] = rbacGrantValue(selection.namespaceBounds)
+	grid.Map["rulesRevision"] = workloadRBACString(s.revision)
+	grid.Map["watchIncomplete"] = resourcev2.Value{Kind: "bool", Bool: watchIncomplete}
+	nameSets := make([]resourcev2.Value, len(evidence.nameSets))
+	for i, names := range evidence.nameSets {
+		nameSets[i] = rbacStringList(names)
+	}
+	grid.Map["nameSets"] = resourcev2.Value{Kind: "list", List: nameSets}
+	roleSources := make(map[string]resourcev2.Value, len(evidence.roles))
+	for _, role := range evidence.roles {
+		roleSources[role.id] = rbacStringList(role.sourceIDs)
+	}
+	grid.Map["roleSources"] = resourcev2.Value{Kind: "map", Map: roleSources}
+	sources := make([]resourcev2.Value, len(s.sources))
+	for i, source := range s.sources {
+		sources[i] = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
+			"id": workloadRBACString(source.id), "roleID": workloadRBACString(source.roleID),
+			"binding": {Kind: "map", Map: source.binding.fields()}, "role": {Kind: "map", Map: source.role.fields()},
+		}}
+	}
+	grid.Map["sources"] = resourcev2.Value{Kind: "list", List: sources}
+	issues := make([]resourcev2.Value, len(s.issues))
+	for i, issue := range s.issues {
+		fields := issue.object.fields()
+		fields["reason"] = workloadRBACString(issue.reason)
+		issues[i] = resourcev2.Value{Kind: "map", Map: fields}
+	}
+	grid.Map["issues"] = resourcev2.Value{Kind: "list", List: issues}
+	return grid
+}

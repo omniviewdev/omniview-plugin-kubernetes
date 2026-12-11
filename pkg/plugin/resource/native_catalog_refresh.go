@@ -94,7 +94,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 		}
 	} else {
 		if err == nil && changed {
-			p.catalogs[connectionID] = snapshot
+			p.installNativeCatalogLocked(connectionID, snapshot)
 			pruneNativeSchemas(snapshot)
 			// The catalog that is installed decides whether a heal is pending, whichever path installed it.
 			p.followCatalogHealLocked(ctx, connectionID, snapshot)
@@ -111,6 +111,7 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	close(refresh.done)
 	p.mu.Unlock()
 	if installed && (previous.rbacTargets.revision != snapshot.rbacTargets.revision ||
+		previous.workloadRBAC != snapshot.workloadRBAC ||
 		(previous.identityHint == nil && snapshot.identityHint != nil) ||
 		!slices.Equal(previous.unavailable, snapshot.unavailable) ||
 		capabilitiesOf(previous.answeredGroups()) != capabilitiesOf(snapshot.answeredGroups())) {

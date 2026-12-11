@@ -90,7 +90,7 @@ func rbacPermissions(ctx context.Context, client *clients.ClientSet, binding nat
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
-	params, err := parseRBACPermissionsParams(request.Input)
+	params, err := parseRBACPermissionsParams(request.Input, "Role or ClusterRole", nil)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
@@ -98,7 +98,11 @@ func rbacPermissions(ctx context.Context, client *clients.ClientSet, binding nat
 	if ref.Address.ID == "" || ref.Incarnation == nil || *ref.Incarnation == "" {
 		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Declared permissions require a Role or ClusterRole name and incarnation")
 	}
-	view, err := rbacView(catalog, request, params, namespace)
+	scope := rbacTargetsAll
+	if namespace != "" {
+		scope = rbacTargetsNamespace
+	}
+	view, err := rbacView(catalog, request, params, scope, namespace)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
@@ -175,6 +179,13 @@ type rbacPermissionRowV1 struct {
 	NonResourceURL string              `json:"nonResourceURL"`
 	Cells          map[string][]string `json:"cells"`      // Absent = not granted; nil = unrestricted.
 	Operations     map[string]string   `json:"operations"` // Absent = not known from discovery.
+	workload       *rbacWorkloadRow
+}
+
+type rbacWorkloadRow struct {
+	cells        map[string]int
+	evidence     map[string]map[string]int
+	scopeUnknown bool
 }
 
 func (r rbacPermissionsV1) value(ctx context.Context) (resourcev2.Value, error) {
@@ -210,31 +221,71 @@ func rbacRowsValue(ctx context.Context, rows []rbacPermissionRowV1) (resourcev2.
 			return resourcev2.Value{}, err
 		}
 		row := &rows[i]
-		cells := make(map[string]resourcev2.Value, len(row.Cells))
-		for verb, names := range row.Cells {
-			if err := ctx.Err(); err != nil {
+		var cells map[string]resourcev2.Value
+		if row.workload != nil {
+			var err error
+			cells, err = rbacReferencesValue(ctx, row.workload.cells)
+			if err != nil {
 				return resourcev2.Value{}, err
 			}
-			if names == nil {
-				cells[verb] = resourcev2.Value{Kind: "null"}
-			} else {
-				cells[verb] = rbacStringList(names)
+		} else {
+			cells = make(map[string]resourcev2.Value, len(row.Cells))
+			for verb, names := range row.Cells {
+				if err := ctx.Err(); err != nil {
+					return resourcev2.Value{}, err
+				}
+				cells[verb] = rbacGrantValue(names)
 			}
 		}
 		operations := make(map[string]resourcev2.Value, len(row.Operations))
 		for verb, status := range row.Operations {
 			operations[verb] = resourcev2.Value{Kind: "string", String: status}
 		}
-		values[i] = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
+		fields := map[string]resourcev2.Value{
 			"id":             {Kind: "string", String: row.ID},
 			"group":          {Kind: "string", String: row.Group},
 			"resource":       {Kind: "string", String: row.Resource},
 			"nonResourceURL": {Kind: "string", String: row.NonResourceURL},
 			"cells":          {Kind: "map", Map: cells},
 			"operations":     {Kind: "map", Map: operations},
-		}}
+		}
+		if row.workload != nil {
+			evidence := make(map[string]resourcev2.Value, len(row.workload.evidence))
+			for verb, sources := range row.workload.evidence {
+				grants, err := rbacReferencesValue(ctx, sources)
+				if err != nil {
+					return resourcev2.Value{}, err
+				}
+				evidence[verb] = resourcev2.Value{Kind: "map", Map: grants}
+			}
+			fields["evidence"] = resourcev2.Value{Kind: "map", Map: evidence}
+			fields["scopeUnknown"] = resourcev2.Value{Kind: "bool", Bool: row.workload.scopeUnknown}
+		}
+		values[i] = resourcev2.Value{Kind: "map", Map: fields}
 	}
 	return resourcev2.Value{Kind: "list", List: values}, nil
+}
+
+func rbacReferencesValue(ctx context.Context, refs map[string]int) (map[string]resourcev2.Value, error) {
+	values := make(map[string]resourcev2.Value, len(refs))
+	for key, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if ref == 0 {
+			values[key] = resourcev2.Value{Kind: "null"}
+		} else {
+			values[key] = resourcev2.Value{Kind: "int64", Int: strconv.Itoa(ref - 1)}
+		}
+	}
+	return values, nil
+}
+
+func rbacGrantValue(names []string) resourcev2.Value {
+	if names == nil {
+		return resourcev2.Value{Kind: "null"}
+	}
+	return rbacStringList(names)
 }
 
 func rbacStringList(strings []string) resourcev2.Value {

@@ -47,6 +47,7 @@ import (
 //	kubernetes.capabilities            FactCapabilities           the notable API groups installed and answering, by short name (capabilityGroups), sorted and separated by a comma. Absent when there is none
 //	kubernetes.unavailable_api_groups  FactUnavailableAPIGroups   the API group versions discovery could not read, while the catalog lacks them: { count, groups: [{ groupVersion, reason }] }. Absent while every group answers
 //	kubernetes.discovery.inventory_revision FactDiscoveryInventoryRevision the digest of the installed discovery inventory used by the permissions matrix
+//	kubernetes.rbac.workload_revision       FactWorkloadRBACRevision the invalidation revision of the workload RBAC watches
 //
 // What said a platform or a distribution (so that a display may tell a guess from a confirmation):
 //
@@ -80,6 +81,7 @@ const (
 	FactCapabilities               = "kubernetes.capabilities"
 	FactUnavailableAPIGroups       = "kubernetes.unavailable_api_groups"
 	FactDiscoveryInventoryRevision = "kubernetes.discovery.inventory_revision"
+	FactWorkloadRBACRevision        = "kubernetes.rbac.workload_revision"
 
 	FactUserName         = "kubernetes.user.name"
 	FactUserGroups       = "kubernetes.user.groups"
@@ -333,12 +335,13 @@ func (p *kubernetesProvider) connectionMetadataFacts(ctx context.Context, connec
 		evidence, nodesFailed := metadata.evidence, metadata.nodesFailed
 		metadata.openShift = openShift
 		p.mu.Unlock()
-		keys := []string{FactClusterUID, FactCapabilities, FactUnavailableAPIGroups, FactDiscoveryInventoryRevision}
+		keys := []string{FactClusterUID, FactCapabilities, FactUnavailableAPIGroups, FactDiscoveryInventoryRevision, FactWorkloadRBACRevision}
 		if distributionChanged {
 			keys = append(keys, FactDistribution, FactDistributionSource)
 		}
 		facts := newFactSet(len(keys))
 		catalog.setFacts(facts)
+		facts.text(FactWorkloadRBACRevision, snapshot.workloadRBAC.factRevision())
 		if distributionChanged {
 			evidence.groups = catalog.groups
 			environment := inferConnectionEnvironment(connection, metadataEndpoint(client), evidence)
@@ -362,6 +365,11 @@ func (p *kubernetesProvider) connectionMetadataFacts(ctx context.Context, connec
 	p.mu.Lock()
 	probe.finished = true
 	*metadata = nativeCatalogMetadata{observed: true, evidence: evidence, nodesFailed: reads.nodes.state == readFailed, openShift: openShift}
+	if revision := p.catalogs[connection.ID]; revision != nil && revision.generation == snapshot.generation && revision.workloadRBAC != nil {
+		update.Set[FactWorkloadRBACRevision] = resourcev2.ConnectionMetadataObservation{
+			State: "success", Value: revision.workloadRBAC.factRevision(), ObservedAt: time.Now().UTC(),
+		}
+	}
 	p.mu.Unlock()
 	return update, nil
 }

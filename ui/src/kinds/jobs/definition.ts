@@ -1,4 +1,5 @@
 import { workloadActions } from '../../forward/workload';
+import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
@@ -160,6 +161,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
     identity: ['namespace', 'name'],
     overview: jobOverview,
     podTemplate: readTemplate,
+    secondaryTab: workloadPermissionsTab,
     commands: jobCommands,
     // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of its pods that run
     // (`../../forward/workload`): the pods a finished Job made have logs to read and nothing to forward to.

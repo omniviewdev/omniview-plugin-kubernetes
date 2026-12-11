@@ -27,6 +27,7 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
         ...(kind.detail.primaryTab ? [kind.detail.primaryTab.tab] : []),
         { id: 'overview', label: 'Overview' },
         ...(kind.detail.podTemplate === undefined ? [] : [CONTAINERS_TAB]),
+        ...(kind.detail.secondaryTab ? [kind.detail.secondaryTab.tab] : []),
         ...(withEditor ? [EDITOR_TAB] : []),
       ],
       // The tab points the page places, stated ahead of its data, so that a row's menu is offered a tab of this page only for one of them.

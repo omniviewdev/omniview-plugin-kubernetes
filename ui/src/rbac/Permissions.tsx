@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { readFact } from '../overview/facts';
 
 import { PermissionMatrix } from './PermissionMatrix';
+import { PermissionProblem } from './PermissionProblem';
 import styles from './Permissions.module.css';
 import { readPermissions, type PermissionFilter, type PermissionMode, type PermissionQuery } from './read';
 import { groupID, usePermissionWindow, type Failure, type ReadWindow } from './usePermissionWindow';
@@ -25,18 +26,6 @@ interface Props {
   readonly pluginID: string;
   readonly record: HostRecord;
   readonly target: ResolvedResourceTarget;
-}
-function Problem({ problem, partial, retry }: { readonly problem: Failure; readonly partial: boolean; readonly retry: () => void }) {
-  switch (problem) {
-    case 'denied': return <EmptyState compact icon="lock" title="Permission to read rules denied" />;
-    case 'sign-in': return <EmptyState compact icon="lock" title="Sign in to this connection" />;
-    case 'changed': return <EmptyState compact icon="shield" title="Rules changed" hint="Refresh this resource." />;
-    case 'removed': return <EmptyState compact icon="shield" title="Resource no longer found" hint="Refresh this resource." />;
-    case 'limit': return <EmptyState compact icon="shield" title="Permission grid exceeds the result limit" />;
-    case 'reset': return <EmptyState compact icon="refresh" title="API discovery changed" action={{ label: 'Refresh results', onSelect: retry }} />;
-    case 'failed': return <EmptyState compact icon="shield" title={partial ? 'Some permission targets could not be loaded' : 'Rules unavailable'}
-      hint={partial ? 'Showing only the targets read so far.' : undefined} action={{ label: 'Retry', onSelect: retry }} />;
-  }
 }
 
 function Scoped({ pluginID, record, target, version }: Props & { readonly version: string }) {
@@ -131,7 +120,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
       </WorkspaceToolbar>
     </div>
     <div className={styles.panes} data-compact={compact}>
-      {blocking && <div className={styles.message}><Problem problem={blocking} partial={false} retry={retry} /></div>}
+      {blocking && <div className={styles.message}><PermissionProblem problem={blocking} partial={false} retry={retry} /></div>}
       {showResources && empty ? <div className={styles.message}><EmptyState compact icon="shield" title={narrowed ? 'No matching resource targets' : mode === 'declared' ? 'No rules' : namespaced ? 'No namespaced resources discovered' : 'No resources discovered'}
         action={narrowed ? { label: 'Clear filters', onSelect: clear } : undefined} /></div> : showResources && <div className={styles.domain}>
         <PermissionMatrix query={query} view={resourceView} awaiting={!resources.current} disclosure={disclosure}
@@ -142,7 +131,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
     </div>
     {((failure && !blocking) || onlyURLMatches || incomplete || snapshot) && <div className={styles.feedback}>
       {onlyURLMatches && <Text variant="caption">No matching resource targets</Text>}
-      {failure && !blocking && <Problem problem={failure} partial retry={retry} />}
+      {failure && !blocking && <PermissionProblem problem={failure} partial retry={retry} />}
       {incomplete && <Notice tone="warning" live="status">API discovery is incomplete. Some resources and operations may be missing.</Notice>}
       {snapshot && <Text variant="caption">Live discovery updates are unavailable. Showing a snapshot.</Text>}
     </div>}

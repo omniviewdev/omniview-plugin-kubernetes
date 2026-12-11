@@ -1,3 +1,4 @@
+import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
@@ -128,6 +129,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
     identity: ['namespace', 'name'],
     overview: cronJobOverview,
     podTemplate: templateReader('jobTemplate'),
+    secondaryTab: workloadPermissionsTab,
     commands: cronJobCommands,
   },
 };
