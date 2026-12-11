@@ -316,6 +316,13 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 	}
 	if verbSliceContains(binding.API.Verbs, "list") {
 		registration.Enumerate = func(ctx context.Context, client *clients.ClientSet, request resourcev2.EnumerateRequest) (resourcev2.SourcePage, error) {
+			if request.Target.Representation == nativePodPhaseRepresentationID {
+				if !nativePodPhaseServed(binding.GVR, binding.API) {
+					return resourcev2.SourcePage{}, nativePodPhaseSnapshotOnly()
+				}
+				// Never replace exact snapshot evidence with a live count.
+				return NativeEnumerate(ctx, nil, client.DynamicClient, binding.GVR, true, request, nativePodPhaseRepresentation)
+			}
 			served, representation, err := nativeRepresentation(binding, request.Target.Representation, "list")
 			if err != nil {
 				return resourcev2.SourcePage{}, err
@@ -352,12 +359,24 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 	}
 	if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR, resourcers.WithFacts(binding.Facts))
-		registration.Source = labelSource(watcher.Source)
+		source := watcher.Source
+		if nativePodPhaseServed(binding.GVR, binding.API) {
+			source = func(ctx context.Context, client *clients.ClientSet, request resourcev2.SourceRequest, emit resourcev2.SourceEmitter) error {
+				if request.Representation.ID == nativePodPhaseRepresentationID {
+					return nativePodPhaseSnapshotOnly()
+				}
+				return watcher.Source(ctx, client, request, emit)
+			}
+		}
+		registration.Source = labelSource(source)
 	}
 	return registration
 }
 
 func nativeRepresentation(binding nativeType, id, verb string) (nativeServedType, resourcev2.Representation, error) {
+	if id == nativePodPhaseRepresentationID {
+		return nativeServedType{}, resourcev2.Representation{}, nativePodPhaseSnapshotOnly()
+	}
 	for _, representation := range binding.Descriptor.Representations {
 		if representation.ID != id {
 			continue

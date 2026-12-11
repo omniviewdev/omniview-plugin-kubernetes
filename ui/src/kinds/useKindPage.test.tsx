@@ -399,11 +399,12 @@ describe('podsPage: what it contributes', () => {
     expect(definition.lines).toBe(1);
     expect(definition).not.toHaveProperty('quickFilters');
     expect(definition.filters.primary).toBe('state');
-    expect(definition.filters.fields.map(({ id, label }) => [id, label])).toEqual([
-      ['state', 'State'],
-      ['node', 'Node'],
-      ['labels', 'Labels'],
-      ['annotations', 'Annotations'],
+    expect(definition.filters.fields.map(({ id, label, kind }) => [id, label, kind])).toEqual([
+      ['state', 'State', 'choice'],
+      ['node', 'Node', 'string'],
+      ['labels', 'Labels', 'keyed'],
+      ['annotations', 'Annotations', 'keyed'],
+      ['phase', 'Phase', 'provider-choice'],
     ]);
     expect(definition.columns.map((column) => column.header)).toEqual([
       'Name',

@@ -115,6 +115,20 @@ describe('the list rules', () => {
     });
   });
 
+  it('offers raw Phase from the provider without reclassifying the live State', () => {
+    const phase = list.filters.fields.find(({ id }) => id === 'phase');
+    expect(phase?.kind).toBe('provider-choice');
+    if (phase?.kind !== 'provider-choice') throw new Error('Expected the Phase snapshot filter');
+    expect(phase.options.map(({ value }) => value)).toEqual(['Pending', 'Running', 'Succeeded', 'Failed', 'Unknown']);
+    expect(list.providerFacet).toEqual({ field: 'phase', representation: 'kubernetes.pod-phase.v1', path: ['status', 'phase'] });
+    const terminating = row({
+      metadata: { name: 'terminating', deletionTimestamp: '2026-10-30T20:00:00Z' },
+      status: { phase: 'Running' },
+    });
+    expect(terminating.status?.word).toBe('Terminating');
+    expect(state.read(terminating)).toBe('pending');
+  });
+
   describe('State: Running is the word, Pending and Failed are roles, Completed is two words', () => {
     const withStatus = (phase: string, containerState?: Record<string, unknown>) =>
       row({
@@ -227,9 +241,9 @@ describe('metadata filters', () => {
   const keySnapshot = (keys: { readonly names: Iterable<string>; readonly complete: boolean } | null) =>
     keys === null ? null : { names: Array.from(keys.names).sort(), complete: keys.complete };
 
-  it('recommends State, Node, Labels and Annotations in that order', () => {
+  it('recommends Phase beside State without removing the live facets', () => {
     expect(filters.primary).toBe('state');
-    expect(filters.pinned).toEqual(['state', 'node', 'labels', 'annotations']);
+    expect(filters.pinned).toEqual(['state', 'phase', 'node', 'labels', 'annotations']);
   });
 
   it('gives each recommended facet a distinct glyph, tone and description', () => {
@@ -245,9 +259,9 @@ describe('metadata filters', () => {
       tones.add(field.visual.tone);
       descriptions.add(field.description ?? '');
     }
-    expect(icons.size).toBe(4);
-    expect(tones.size).toBe(4);
-    expect(descriptions.size).toBe(4);
+    expect(icons.size).toBe(filters.pinned?.length);
+    expect(tones.size).toBe(filters.pinned?.length);
+    expect(descriptions.size).toBe(filters.pinned?.length);
   });
 
   it('finds observed keys in complete object and model records and returns exact label text', () => {

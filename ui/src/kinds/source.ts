@@ -129,6 +129,7 @@ export function kindFilterListSource<TRow extends KindRow>(view: KindReadView<TR
   return {
     state,
     filtering,
+    providerQuery: view.providerQuery,
     rows: shown ? view.rows : NO_ROWS,
     complete: readable && filtering.enumeration === 'exhausted',
     // A readable list's: a reply that is stale is not one being refreshed (the runtime reports `isSyncing` while the live feed opens again, and the page would hold its Refresh for it, which is how the person asks again).
