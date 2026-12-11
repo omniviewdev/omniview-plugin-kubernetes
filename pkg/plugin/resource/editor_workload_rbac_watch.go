@@ -22,6 +22,7 @@ const (
 	workloadRBACCacheTTL         = 10 * time.Second
 	workloadRBACPartialTTL       = 3 * time.Second
 	workloadRBACPublishDelay     = time.Second
+	workloadRBACWatchStartBudget = 250 * time.Millisecond
 )
 
 type workloadRBACKey struct {
@@ -43,7 +44,16 @@ type workloadRBACWatchKey struct {
 	namespace string
 }
 
-type workloadRBACWatchState struct{ healthy [2]bool }
+type workloadRBACWatchState struct {
+	healthy       [2]bool
+	starting      int
+	firstAttempts chan struct{}
+	startBy       time.Time
+}
+
+func (w *workloadRBACWatchState) live() bool {
+	return w != nil && w.healthy[0] && w.healthy[1]
+}
 
 // An observation belongs to one admitted namespace scope of one connection
 // generation. Changing the scope cancels its reads and stops its watches.
@@ -74,7 +84,12 @@ func (s *workloadRBACState) factRevision() string {
 	if s == nil {
 		return ""
 	}
-	return strconv.FormatUint(s.epoch, 10) + ":" + strconv.FormatUint(s.revision.Load(), 10)
+	return s.factRevisionAt(s.revision.Load())
+}
+
+// The action and metadata fact share the scope epoch and monotonic revision.
+func (s *workloadRBACState) factRevisionAt(revision uint64) string {
+	return strconv.FormatUint(s.epoch, 10) + ":" + strconv.FormatUint(revision, 10)
 }
 
 func changedWorkloadRBAC() error {
@@ -152,50 +167,70 @@ func (s *workloadRBACState) read(ctx context.Context, client rbacclient.RbacV1In
 // Share the cheap metadata streams across workload tabs and leave the native
 // resourcers' full object informers alone. No new source is opened on page,
 // search, role filter, or cell interaction. Namespace streams are capped.
-func (p *kubernetesProvider) watchWorkloadRBAC(ctx context.Context, route resourcev2.AccessRoute, generation *nativeCatalogGeneration, s *workloadRBACState, selection workloadRBACSelection, observation *workloadRBACSnapshot, subject workloadServiceAccount) bool {
+// Before a read, wait briefly for the selected streams' first HTTP result and
+// its gap invalidation. Do not wait for watch bookmarks or a retry.
+func (p *kubernetesProvider) watchWorkloadRBAC(ctx context.Context, route resourcev2.AccessRoute, generation *nativeCatalogGeneration, s *workloadRBACState, selection workloadRBACSelection, observation *workloadRBACSnapshot, subject workloadServiceAccount) (bool, uint64) {
 	if generation.client.MetadataClient == nil || s.ctx.Err() != nil {
-		return true
+		return true, s.revision.Load()
 	}
-	session, _ := resourcev2.SessionFromContext(ctx)
-	watchContext := resourcev2.WithSession(s.ctx, session)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	start := func(key workloadRBACWatchKey) bool {
-		if watcher := s.watches[key]; watcher != nil {
-			return watcher.healthy[0] && watcher.healthy[1]
-		}
-		if s.watches == nil {
-			s.watches = make(map[workloadRBACWatchKey]*workloadRBACWatchState)
-		}
-		if key.namespace != "" {
-			count := len(s.watches)
-			if s.watches[workloadRBACWatchKey{cluster: true}] != nil {
-				count--
-			}
-			if s.watches[workloadRBACWatchKey{}] != nil {
-				count--
-			}
-			if count >= workloadRBACNamespaceWatches {
-				return false
-			}
-		}
-		watcher := &workloadRBACWatchState{}
-		s.watches[key] = watcher
-		go p.runWorkloadRBACWatch(watchContext, route, generation, s, key, watcher)
-		return false
-	}
-	complete := start(workloadRBACWatchKey{cluster: true})
+	preparing := observation == nil
 	namespaces := selection.bindings
-	if len(namespaces) == 1 && namespaces[0] == "" && slices.Contains(observation.issues, workloadRBACIssue{
+	if !preparing && len(namespaces) == 1 && namespaces[0] == "" && slices.Contains(observation.issues, workloadRBACIssue{
 		object: workloadRBACObject{kind: "RoleBinding"}, reason: "forbidden",
 	}) {
 		// The bounded reader fell back to the workload's namespace.
 		namespaces = []string{subject.namespace}
 	}
-	if len(namespaces) != 0 && namespaces[0] != "" {
-		if broad := s.watches[workloadRBACWatchKey{}]; broad != nil && broad.healthy[0] && broad.healthy[1] {
-			return !complete
+	var watchContext context.Context
+	var startBy, waitUntil time.Time
+	var pending [workloadRBACNamespaceWatches + 1]<-chan struct{}
+	countPending := 0
+	s.mu.Lock()
+	start := func(key workloadRBACWatchKey) bool {
+		watcher := s.watches[key]
+		if watcher == nil {
+			if preparing && key == (workloadRBACWatchKey{}) {
+				// First try the wide list. A refusal must open only local watches,
+				// not speculative watches on both scopes.
+				return false
+			}
+			if key.namespace != "" {
+				count := len(s.watches)
+				if s.watches[workloadRBACWatchKey{cluster: true}] != nil {
+					count--
+				}
+				if s.watches[workloadRBACWatchKey{}] != nil {
+					count--
+				}
+				if count >= workloadRBACNamespaceWatches {
+					return false
+				}
+			}
+			if s.watches == nil {
+				s.watches = make(map[workloadRBACWatchKey]*workloadRBACWatchState)
+			}
+			if watchContext == nil {
+				session, _ := resourcev2.SessionFromContext(ctx)
+				watchContext = resourcev2.WithSession(s.ctx, session)
+				startBy = time.Now().Add(workloadRBACWatchStartBudget)
+			}
+			watcher = &workloadRBACWatchState{starting: 2, firstAttempts: make(chan struct{}), startBy: startBy}
+			s.watches[key] = watcher
+			go p.runWorkloadRBACWatch(watchContext, route, generation, s, key, watcher)
 		}
+		if preparing && watcher.starting != 0 && time.Now().Before(watcher.startBy) {
+			pending[countPending] = watcher.firstAttempts
+			countPending++
+			if watcher.startBy.After(waitUntil) {
+				waitUntil = watcher.startBy
+			}
+		}
+		return watcher.live()
+	}
+	complete := start(workloadRBACWatchKey{cluster: true})
+	if len(namespaces) != 0 && namespaces[0] != "" && s.watches[workloadRBACWatchKey{}].live() {
+		start(workloadRBACWatchKey{})
+		namespaces = nil
 	}
 	for _, namespace := range namespaces {
 		key := workloadRBACWatchKey{namespace: namespace}
@@ -206,10 +241,40 @@ func (p *kubernetesProvider) watchWorkloadRBAC(ctx context.Context, route resour
 			}
 		}
 	}
-	return !complete
+	revision := s.revision.Load()
+	s.mu.Unlock()
+
+	if countPending != 0 {
+		waitWorkloadRBACWatches(ctx, waitUntil, pending[:countPending])
+	}
+	return !complete, revision
+}
+
+func waitWorkloadRBACWatches(ctx context.Context, deadline time.Time, pending []<-chan struct{}) {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	for _, firstAttempts := range pending {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		case <-firstAttempts:
+		}
+	}
 }
 
 func (p *kubernetesProvider) runWorkloadRBACWatch(ctx context.Context, route resourcev2.AccessRoute, generation *nativeCatalogGeneration, scope *workloadRBACState, key workloadRBACWatchKey, state *workloadRBACWatchState) {
+	// Release a bounded waiter promptly if the lease retires before either
+	// watch can open.
+	defer func() {
+		scope.mu.Lock()
+		if state.starting != 0 {
+			state.starting = 0
+			close(state.firstAttempts)
+		}
+		scope.mu.Unlock()
+	}()
 	_ = p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
 		if client != generation.client {
 			return nil
@@ -238,6 +303,13 @@ func (p *kubernetesProvider) runWorkloadRBACWatch(ctx context.Context, route res
 						state.healthy[i] = healthy
 						return true
 					})
+				}, func() {
+					scope.mu.Lock()
+					state.starting--
+					if state.starting == 0 {
+						close(state.firstAttempts)
+					}
+					scope.mu.Unlock()
 				})
 			})
 		}

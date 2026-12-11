@@ -118,10 +118,10 @@ func runNativeCatalogWatch(ctx context.Context, changes <-chan struct{}, refresh
 }
 
 func watchNativeRegistration(ctx context.Context, resource metadata.ResourceInterface, signal func()) {
-	watchNativeMetadata(ctx, resource, signal, nil)
+	watchNativeMetadata(ctx, resource, signal, nil, nil)
 }
 
-func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterface, signal func(), health func(bool)) {
+func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterface, signal func(), health func(bool), firstAttempt func()) {
 	timeout := int64(nativeRegistrationWatchTimeout / time.Second)
 	var version string
 	for ctx.Err() == nil {
@@ -130,11 +130,15 @@ func watchNativeMetadata(ctx context.Context, resource metadata.ResourceInterfac
 		if health != nil {
 			health(err == nil)
 		}
+		if err == nil && version == "" {
+			// A first or expired watch cannot cover the preceding observation gap.
+			signal()
+		}
+		if firstAttempt != nil {
+			firstAttempt()
+			firstAttempt = nil
+		}
 		if err == nil {
-			if version == "" {
-				// A first or expired watch cannot cover the gap since discovery.
-				signal()
-			}
 			version, err = readNativeRegistrationWatch(attempt, stream, version, signal)
 			if health != nil && err != nil && ctx.Err() == nil && attempt.Err() == nil {
 				health(false)

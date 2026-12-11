@@ -344,10 +344,16 @@ describe('the original record that may establish a placement or resource operati
       reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9',
     });
 
-    for (const change of [{ current: false }, { fetching: true }, { synced: false }, { collectionError: FORBIDDEN }]) {
+    answer({ ...baseline, fetching: true });
+    rerender(props);
+    expect(result.current.readableRecord).toBe(wanted);
+    expect(result.current.deleteTarget).toBeUndefined();
+
+    for (const change of [{ current: false }, { fetching: true, placeholder: true }, { syncing: true }, { synced: false }, { collectionError: FORBIDDEN }]) {
       answer({ ...baseline, ...change });
       rerender(props);
       expect(result.current.record).toBe(wanted);
+      expect(result.current.readableRecord).toBeUndefined();
       expect(result.current.deleteTarget).toBeUndefined();
     }
   });

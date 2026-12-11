@@ -100,12 +100,13 @@ func workloadRBACDescriptor() resourcev2.ActionDescriptor {
 	for key, kind := range map[string]resourcev2.SchemaType{
 		"serviceAccount": resourcev2.SchemaObject, "scope": resourcev2.SchemaString, "namespace": resourcev2.SchemaString,
 		"namespaces": resourcev2.SchemaArray,
-		"sources": resourcev2.SchemaArray, "issues": resourcev2.SchemaArray, "rulesRevision": resourcev2.SchemaString, "watchIncomplete": resourcev2.SchemaBoolean,
+		"sources": resourcev2.SchemaArray, "issues": resourcev2.SchemaArray, "rulesRevision": resourcev2.SchemaString,
+		"watchRevision": resourcev2.SchemaString, "watchIncomplete": resourcev2.SchemaBoolean,
 		"nameSets": resourcev2.SchemaArray, "roleSources": resourcev2.SchemaObject,
 	} {
 		output.Properties[key] = resourcev2.SchemaProperty{Type: kind}
 	}
-	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
+	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "watchRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
 	return d
 }
 
@@ -264,6 +265,7 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 		return resourcev2.Value{}, err
 	}
 	generation := snapshot.generation
+	p.watchWorkloadRBAC(ctx, request.Route, generation, state, selection, nil, subject)
 	resolved, revision, err := state.read(ctx, client.KubeClient.RbacV1(), subject, selection, params.refresh)
 	if err != nil {
 		return resourcev2.Value{}, err
@@ -291,13 +293,17 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 	if err != nil || current.generation != generation || current.rbacTargets.revision != snapshot.rbacTargets.revision {
 		return resourcev2.Value{}, resourcev2.NewError("RESET_REQUIRED", "The permission target inventory changed; start again")
 	}
-	if current.workloadRBAC != state || state.revision.Load() != revision {
+	if current.workloadRBAC != state {
+		return resourcev2.Value{}, changedWorkloadRBAC()
+	}
+	watchIncomplete, watchRevision := p.watchWorkloadRBAC(ctx, request.Route, generation, state, selection, resolved, subject)
+	if watchRevision != revision {
 		return resourcev2.Value{}, changedWorkloadRBAC()
 	}
 	if err := ctx.Err(); err != nil {
 		return resourcev2.Value{}, err
 	}
-	watchIncomplete := p.watchWorkloadRBAC(ctx, request.Route, generation, state, selection, resolved, subject)
+	value.Map["watchRevision"] = workloadRBACString(state.factRevisionAt(revision))
 	return resolved.value(value, subject, selection, evidence, watchIncomplete), nil
 }
 

@@ -8,7 +8,7 @@ import type { PermissionContext, PermissionGrid, PermissionQuery, PermissionRow 
 
 export type Failure = 'denied' | 'sign-in' | 'changed' | 'removed' | 'limit' | 'reset' | 'failed';
 export type ReadWindow<TQuery extends PermissionQuery = PermissionQuery, TRow extends PermissionRow = PermissionRow, TContext extends PermissionContext = never> =
-  (query: TQuery, cursor: string, folded: readonly string[], signal: AbortSignal) => Promise<PermissionGrid<TRow, TContext>>;
+  (query: TQuery, cursor: string, folded: readonly string[], signal: AbortSignal, initial: boolean) => Promise<PermissionGrid<TRow, TContext>>;
 export interface WindowView<TRow extends PermissionRow = PermissionRow, TContext extends PermissionContext = never> {
   /** Changes when a new query is accepted, never when its next window arrives. */
   readonly snapshotKey: object;
@@ -25,8 +25,8 @@ export interface WindowView<TRow extends PermissionRow = PermissionRow, TContext
   readonly nextCursor: string;
   readonly context?: TContext;
 }
-interface Gap { readonly cursor: string; readonly seek: boolean; readonly folded: readonly string[] }
-interface Bucket { readonly group: string; readonly rows: MatrixHeader[]; start: number; gap?: Gap }
+interface Gap { readonly cursor: string; readonly endCursor: string; readonly seek: boolean; readonly folded: readonly string[] }
+interface Bucket { readonly group: string; readonly rows: MatrixHeader[]; start: number; gap?: Gap | null }
 interface WindowKey { readonly authority: string; readonly query: PermissionQuery; readonly expectedRevision?: string; readonly attempt: number }
 interface Publication<TRow extends PermissionRow, TContext extends PermissionContext> { readonly key: WindowKey; readonly view?: WindowView<TRow, TContext>; readonly failure?: Failure }
 interface Controls {
@@ -69,10 +69,14 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
   const [publication, publish] = useState<Publication<TRow, TContext>>();
   const controls = useRef<Controls | undefined>(undefined);
   const getFolded = useEffectEvent(() => collapsed);
+  const getReader = useEffectEvent(() => read);
   useEffect(() => {
     if (!key) return;
     const activeKey = key;
     const base = key.query;
+    // Transport callbacks may be recreated by watch renders. Callers put every
+    // admission input in the key; only a new key starts a new acquisition.
+    const acquire = getReader();
     const controller = new AbortController();
     const { signal } = controller;
     const buckets = new Map<string, Bucket>();
@@ -81,7 +85,6 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
     let view: WindowView<TRow, TContext> | undefined;
     let rootBusy = false;
     let gapBusy = false;
-    let stopped = false;
     let lastGroup: string | undefined;
     let rangeStart = 0;
     let rangeEnd = 0;
@@ -92,7 +95,7 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
       subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };
     function updateActivity() {
-      const busy = !signal.aborted && !stopped && !!view?.rows.length && (rootBusy || gapBusy);
+      const busy = !signal.aborted && !!view?.rows.length && (rootBusy || gapBusy);
       if (busy === loadingMore) return;
       loadingMore = busy;
       for (const listener of listeners) listener();
@@ -124,42 +127,42 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
     }
 
     function check(cursor: string, page: PermissionGrid<TRow, TContext>): boolean {
-      if (signal.aborted || stopped) return false;
+      if (signal.aborted) return false;
       const revision = view?.catalogRevision ?? activeKey.expectedRevision;
       if ((revision !== undefined && revision !== page.catalogRevision) || (cursor !== '' && cursor === page.nextCursor) ||
         (view && view.context?.rulesRevision !== page.context?.rulesRevision)) {
-        stopped = true;
-        updateActivity();
-        publish({ key: activeKey, failure: 'reset' });
+        stop('reset');
         return false;
       }
       return true;
     }
 
-    function reject(reason: unknown) {
-      if (signal.aborted || stopped) return;
-      stopped = true;
+    function stop(problem: Failure) {
+      controller.abort();
       updateActivity();
-      const problem = failure(reason);
       // A network failure may leave a readable prefix. Never retain grants after
       // access, role identity, inventory or the provider's evidence limit changes.
       publish({ key: activeKey, failure: problem, view: problem === 'failed' ? view : undefined });
     }
 
+    function reject(reason: unknown) {
+      if (!signal.aborted) stop(failure(reason));
+    }
+
     function fillVisibleGap() {
-      if (stopped || gapBusy || !view || base.domain !== 'resources') return;
+      if (signal.aborted || gapBusy || !view || base.domain !== 'resources') return;
       const end = Math.min(rangeEnd, view.rows.length);
       for (let i = rangeStart; i < end;) {
         const bucket = buckets.get(byID.get(view.rows[i].id)!.group)!;
         i = bucket.start + bucket.rows.length;
         const gap = bucket.gap;
         if (!gap || folded.has(bucket.group) || i > end) continue;
-        gapBusy = true;
-        updateActivity();
         // Reuse the original window and axis. Reading by exact group instead
         // would omit verbs contributed by other groups and mislabel missing evidence.
         const rest = gap.folded.includes(bucket.group) ? gap.folded.filter(group => group !== bucket.group) : gap.folded;
-        void read(base, gap.cursor, rest, signal).then(page => {
+        gapBusy = true;
+        updateActivity();
+        void acquire(base, gap.cursor, rest, signal, false).then(page => {
           if (!check(gap.cursor, page)) return;
           let passed = false;
           let reached = !gap.seek;
@@ -169,7 +172,11 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
             reached = true;
             add(member);
           }
-          bucket.gap = !passed && page.nextCursor ? { cursor: page.nextCursor, seek: !reached, folded: rest } : undefined;
+          // The root's folded window already crossed this group. Reaching its
+          // raw continuation proves there are no children left to recover.
+          bucket.gap = !passed && page.nextCursor && page.nextCursor !== gap.endCursor
+            ? { cursor: page.nextCursor, endCursor: gap.endCursor, seek: !reached, folded: rest }
+            : null;
           gapBusy = false;
           if (bucket.rows.length !== previous) reindex();
           // The group's first page can be entirely inside the prefix already seen.
@@ -181,22 +188,22 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
     }
 
     function next() {
-      if (stopped || rootBusy || (view && !view.nextCursor)) return;
-      rootBusy = true;
-      updateActivity();
+      if (signal.aborted || rootBusy || (view && !view.nextCursor)) return;
       const cursor = view?.nextCursor ?? '';
       const requestedFold = folded;
       const projection = base.domain === 'resources' && requestedFold.size ? [...requestedFold] : none;
-      void read(base, cursor, projection, signal).then(page => {
+      rootBusy = true;
+      updateActivity();
+      void acquire(base, cursor, projection, signal, !view).then(page => {
         if (!check(cursor, page)) return;
         if (cursor && lastGroup !== undefined && requestedFold.has(lastGroup)) {
           const previous = buckets.get(lastGroup)!;
-          previous.gap ??= { cursor, seek: false, folded: projection };
+          if (previous.gap === undefined) previous.gap = { cursor, endCursor: page.nextCursor, seek: false, folded: projection };
         }
         const added: MatrixHeader[] = [];
         for (const row of page.rows) {
           const bucket = add(row, added);
-          if (base.domain === 'resources' && requestedFold.has(row.group)) bucket.gap ??= { cursor, seek: true, folded: projection };
+          if (bucket.gap === undefined && requestedFold.has(row.group)) bucket.gap = { cursor, endCursor: page.nextCursor, seek: true, folded: projection };
           lastGroup = row.group;
         }
         if (!view) {
@@ -214,7 +221,7 @@ export function usePermissionWindow<TQuery extends PermissionQuery, TRow extends
     controls.current = active;
     next();
     return () => { controller.abort(); updateActivity(); if (controls.current === active) controls.current = undefined; };
-  }, [key, read]);
+  }, [key]);
   const next = useCallback(() => { const active = controls.current; if (active && active.key === key) active.next(); }, [key]);
   const range = useCallback((start: number, end: number) => { const active = controls.current; if (active && active.key === key) active.range(start, end); }, [key]);
   const fold = useCallback((groups: ReadonlySet<string>) => { const active = controls.current; if (active && active.key === key) active.fold(groups); }, [key]);
