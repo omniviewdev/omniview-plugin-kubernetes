@@ -207,7 +207,8 @@ describe('the row: the role it binds and the subjects it binds it to', () => {
 describe('the cells', () => {
   it('draws the name of a ClusterRole, which a ClusterRoleBinding implies, with Kind/name in the tip', () => {
     expect(cell('role', binding({ roleRef: roleRef('ClusterRole', 'cluster-admin') }))).toEqual({
-      kind: 'text',
+      kind: 'ref',
+      ref: { kind: 'ClusterRole', name: 'cluster-admin' },
       text: 'cluster-admin',
       tip: 'ClusterRole/cluster-admin',
     });

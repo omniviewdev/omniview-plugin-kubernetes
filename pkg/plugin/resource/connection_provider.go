@@ -118,6 +118,7 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 		KubeClient:          bundle.Clientset,
 		DiscoveryClient:     bundle.Discovery,
 		DynamicClient:       bundle.Dynamic,
+		MetadataClient:      bundle.Metadata,
 		RESTConfig:          bundle.RestConfig,
 		HTTPClient:          bundle.HTTPClient,
 		StreamingClientset:  bundle.StreamingClientset,
@@ -546,6 +547,7 @@ func (p *kubeConnectionProvider) RefreshClient(ctx context.Context, client *clie
 	client.KubeClient = fresh.Clientset
 	client.DiscoveryClient = fresh.Discovery
 	client.DynamicClient = fresh.Dynamic
+	client.MetadataClient = fresh.Metadata
 	client.RESTConfig = fresh.RestConfig
 	client.HTTPClient = fresh.HTTPClient
 	client.ResetInformerLifecycle()

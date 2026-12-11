@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 )
@@ -47,6 +48,7 @@ type ClientSet struct {
 	KubeClient      kubernetes.Interface
 	DiscoveryClient discovery.DiscoveryInterface
 	DynamicClient   dynamic.Interface
+	MetadataClient  metadata.Interface
 	RESTConfig      *rest.Config
 	HTTPClient      *http.Client
 	// StreamingClientset borrows the same generation without finite resource budgets.

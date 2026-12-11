@@ -23,6 +23,9 @@ type nativeCatalogSnapshot struct {
 	bindings          map[string]nativeType
 	registrations     map[string]resourcev2.Registration[clients.ClientSet]
 	identityHint      *resourcev2.NativeAuthorityHint
+	watchScope        resourcev2.QueryScope
+	generation        *nativeCatalogGeneration
+	rbacTargets       rbacTargetCatalog
 	environmentFacts  []resourcev2.EnvironmentIdentity
 	schemas           *nativeSchemaState
 	discoveryRevision string
@@ -41,7 +44,13 @@ type nativeCatalogSnapshot struct {
 }
 
 type nativeCatalogLoad struct {
+	client *clients.ClientSet
 	cancel context.CancelFunc
+}
+
+type nativeCatalogGeneration struct {
+	client   *clients.ClientSet
+	metadata nativeCatalogMetadata // protected by kubernetesProvider.mu
 }
 
 type kubernetesProvider struct {
@@ -108,10 +117,11 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 			},
 			DestroyClient:   provider.connections.DestroyClient,
 			CheckConnection: provider.checkConnection,
-			OnStart:         labelConnectStart(provider.startNativeConnectionObserved),
-			OnStop: func(_ context.Context, connection types.Connection, _ *clients.ClientSet) error {
-				provider.retireNativeCatalog(connection.ID)
-				retireMetrics(connection.ID)
+			OnStart:         labelConnectStart(provider.startNativeConnectionCatalogWatch),
+			OnStop: func(_ context.Context, connection types.Connection, client *clients.ClientSet) error {
+				if provider.retireNativeCatalog(connection.ID, client) {
+					retireMetrics(connection.ID)
+				}
 				return nil
 			},
 		},
@@ -145,7 +155,7 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	load := &nativeCatalogLoad{cancel: cancel}
+	load := &nativeCatalogLoad{client: client, cancel: cancel}
 	p.mu.Lock()
 	if p.catalogLoads == nil {
 		p.catalogLoads = make(map[string]*nativeCatalogLoad)
@@ -153,6 +163,7 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 	previousLoad, previousSnapshot := p.catalogLoads[connection.ID], p.catalogs[connection.ID]
 	p.catalogLoads[connection.ID] = load
 	delete(p.catalogs, connection.ID)
+	delete(p.catalogRefreshes, connection.ID)
 	p.stopCatalogHealLocked(connection.ID)
 	p.mu.Unlock()
 	if previousLoad != nil {
@@ -169,7 +180,7 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 		}
 		p.mu.Unlock()
 	}()
-	snapshot, _, err := p.acquireNativeCatalog(ctx, connection.ID, client, nil)
+	snapshot, _, err := p.acquireNativeCatalog(ctx, connection.ID, client, nil, false)
 	if err != nil {
 		return err
 	}
@@ -186,11 +197,17 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 	return nil
 }
 
-func (p *kubernetesProvider) retireNativeCatalog(connectionID string) {
+func (p *kubernetesProvider) retireNativeCatalog(connectionID string, client *clients.ClientSet) bool {
 	p.mu.Lock()
 	load, snapshot := p.catalogLoads[connectionID], p.catalogs[connectionID]
+	// The SDK can destroy a late startup after a new client has started.
+	if (load != nil && load.client != client) || (snapshot != nil && snapshot.generation.client != client) {
+		p.mu.Unlock()
+		return false
+	}
 	delete(p.catalogLoads, connectionID)
 	delete(p.catalogs, connectionID)
+	delete(p.catalogRefreshes, connectionID)
 	p.stopCatalogHealLocked(connectionID)
 	p.mu.Unlock()
 	if load != nil {
@@ -199,6 +216,7 @@ func (p *kubernetesProvider) retireNativeCatalog(connectionID string) {
 	if snapshot != nil {
 		p.retireNativeSchemas(snapshot.schemas)
 	}
+	return true
 }
 
 // nativeNameDimension selects the objects of a read by name, within the namespaces it covers. It is a query dimension of every native kind and never an identity
@@ -327,6 +345,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 	registration.Action = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 		if delegated, ok := ctx.Value(actionAdmissionKey{}).(*bool); ok {
 			*delegated = true
+		}
+		if request.Action == rbacPermissionsAction {
+			return p.rbacPermissionsAction(ctx, client, binding, request)
 		}
 		if strings.HasPrefix(request.Action, "kubernetes.") {
 			return editorAction(ctx, client, binding, request)

@@ -9,6 +9,7 @@ import { isObject, objects, text } from '../object';
 
 /** The role a binding names: the kind (`Role` or `ClusterRole`) and the name. */
 export type RoleRef = {
+  readonly apiGroup: string | undefined;
   readonly kind: string;
   readonly name: string;
 };
@@ -21,7 +22,7 @@ export function roleRefOf(value: unknown): RoleRef | undefined {
 
   const kind = text(value.kind);
   const name = text(value.name);
-  return kind === undefined || name === undefined ? undefined : { kind, name };
+  return kind === undefined || name === undefined ? undefined : { apiGroup: text(value.apiGroup), kind, name };
 }
 
 /**
@@ -41,13 +42,18 @@ export function subjectNamesOf(value: unknown): readonly string[] | undefined {
  * The Role cell as the mock draws it (`displayCell`, `'reference'`): a role of the kind the binding implies (`implied`: a RoleBinding's `Role`, a ClusterRoleBinding's `ClusterRole`) is the name alone, with
  * `Kind/name` in the tip; any other kind is `Kind/name` with no tip. A binding that names no role is a dash.
  */
-export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRole'): Cell {
+export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRole', namespace?: string): Cell {
   if (role === undefined) {
     return none('The binding names no role.');
   }
 
   const whole = `${role.kind}/${role.name}`;
-  return role.kind === implied ? { kind: 'text', text: role.name, tip: whole } : { kind: 'text', text: whole };
+  const label = role.kind === implied ? { text: role.name, tip: whole } : { text: whole };
+  if (role.name && role.apiGroup === 'rbac.authorization.k8s.io') {
+    if (role.kind === 'ClusterRole') return { kind: 'ref', ref: { kind: role.kind, name: role.name }, ...label };
+    if (role.kind === 'Role' && namespace) return { kind: 'ref', ref: { kind: role.kind, name: role.name, namespace }, ...label };
+  }
+  return { kind: 'text', ...label };
 }
 
 type TaggedMap = Extract<Value, { kind: 'map' }>;

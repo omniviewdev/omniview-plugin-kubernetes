@@ -1,0 +1,66 @@
+/* The fill tab supplies a definite height. Its controls and feedback keep their natural size; the matrices own both scroll axes. Only a pane too short for its controls and one row per domain scrolls here. */
+.workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  box-sizing: border-box;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+}
+
+.toolbar {
+  flex: none;
+}
+
+.panes {
+  --domain-min: calc(2 * var(--ov-row-height) + var(--ov-spacing-8));
+
+  display: flex;
+  flex: 1 0 var(--domain-min);
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-block-size: var(--domain-min);
+  min-inline-size: 0;
+}
+
+.panes[data-compact] {
+  min-block-size: calc(2 * var(--domain-min) + var(--ov-spacing-8));
+}
+
+.domain,
+.message {
+  box-sizing: border-box;
+  flex: 1 1 0;
+  min-block-size: var(--domain-min);
+  min-inline-size: 0;
+}
+
+/* For mixed rules, the shorter domain takes its content height up to half of the available pane. A long second domain therefore stays reachable without putting the two grids in a scrolling document. */
+.panes[data-compact='resources'] > :first-child,
+.panes[data-compact='urls'] > :last-child {
+  flex: 0 1 auto;
+  max-block-size: 50%;
+}
+
+/* Keep the same perimeter during a fast initial read or a non-table state, without inserting a fake row or replacing the toolbar. A ready Matrix paints its own perimeter, including keyboard focus. */
+.domain:empty,
+.message {
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-control);
+  background: var(--ov-bg-island);
+}
+
+.message {
+  display: grid;
+  align-items: start;
+  overflow: auto;
+}
+
+.feedback {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--ov-spacing-4);
+}

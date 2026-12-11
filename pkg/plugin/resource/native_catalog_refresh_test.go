@@ -158,7 +158,7 @@ func TestNativeRefreshSettingsFailureIsSharedAndCached(t *testing.T) {
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("settings-cluster")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
 	before := f.count("")
 	entered, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -216,7 +216,7 @@ func TestNativeHTTPRefreshObservesServedVersionsOnlyWhenEligible(t *testing.T) {
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("cluster-a")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog(connection.ID) })
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
 	original := p.catalogs[connection.ID]
 	ids := []string{}
 	for _, rep := range original.bindings["k8s:refresh.example/widgets"].Descriptor.Representations {
@@ -284,7 +284,7 @@ func TestNativeHTTPRefreshClustersRemainIndependent(t *testing.T) {
 	b, bc := refreshTestContext("b")
 	require.NoError(t, p.startNativeConnection(a, ac, ca))
 	require.NoError(t, p.startNativeConnection(b, bc, cb))
-	t.Cleanup(func() { p.retireNativeCatalog("a"); p.retireNativeCatalog("b") })
+	t.Cleanup(func() { p.retireNativeCatalog("a", ca); p.retireNativeCatalog("b", cb) })
 	oldB, requestsB := p.catalogs["b"], fb.count("")
 	fa.setVersions(t, "v3")
 	expireRefresh(p, "a")
@@ -302,7 +302,7 @@ func TestNativeHTTPDiscoveryFailureRetainsCatalogAndError(t *testing.T) {
 			p := refreshTestProvider()
 			ctx, connection := refreshTestContext("cluster")
 			require.NoError(t, p.startNativeConnection(ctx, connection, client))
-			t.Cleanup(func() { p.retireNativeCatalog("cluster") })
+			t.Cleanup(func() { p.retireNativeCatalog("cluster", client) })
 			original := p.catalogs["cluster"]
 			f.mu.Lock()
 			f.fail = path
@@ -402,7 +402,7 @@ func TestNativeHTTPRefreshCoalescesAndFencesRetiredPublication(t *testing.T) {
 			p := refreshTestProvider()
 			ctx, connection := refreshTestContext("cluster")
 			require.NoError(t, p.startNativeConnection(ctx, connection, client))
-			t.Cleanup(func() { p.retireNativeCatalog("cluster") })
+			t.Cleanup(func() { p.retireNativeCatalog("cluster", client) })
 			f.setVersions(t, "v3")
 			entered, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -433,7 +433,7 @@ func TestNativeHTTPRefreshCoalescesAndFencesRetiredPublication(t *testing.T) {
 				go func() { done <- p.refreshNativeCatalog(ctx, "cluster", client) }()
 			}
 			if retire {
-				p.retireNativeCatalog("cluster")
+				p.retireNativeCatalog("cluster", client)
 			}
 			once.Do(func() { close(release) })
 			for range 16 {
@@ -466,7 +466,7 @@ func TestNativeHTTPUnavailableGroupVersionKeepsTheCatalogComplete(t *testing.T) 
 	p := refreshTestProvider()
 	ctx, connection := refreshTestContext("unavailable")
 	require.NoError(t, p.startNativeConnection(ctx, connection, client))
-	t.Cleanup(func() { p.retireNativeCatalog("unavailable") })
+	t.Cleanup(func() { p.retireNativeCatalog("unavailable", client) })
 	snapshot := p.catalogs["unavailable"]
 	require.Equal(t, "complete", snapshot.catalog.Coverage.Kind)
 	require.Empty(t, snapshot.catalog.Coverage.Reason)
