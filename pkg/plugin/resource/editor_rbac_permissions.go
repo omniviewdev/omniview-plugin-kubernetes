@@ -32,7 +32,9 @@ func rbacPermissionsDescriptor() resourcev2.ActionDescriptor {
 				"domain":          {Type: resourcev2.SchemaString, Enum: []string{"resources", "urls"}},
 				"search":          {Type: resourcev2.SchemaString, Description: "Case-insensitive target text."},
 				"group":           {Type: resourcev2.SchemaString, Description: "Exact API group; an empty string selects core."},
+				"groups":          {Type: resourcev2.SchemaArray, Description: "Match any of these exact API groups, including an empty string for core. Does not filter URL targets."},
 				"filter":          {Type: resourcev2.SchemaString, Enum: []string{"all", "granted", "limited", "ungranted", "available"}},
+				"filters":         {Type: resourcev2.SchemaArray, Description: "Match any of these states: granted, limited, ungranted, available, or all."},
 				"collapsedGroups": {Type: resourcev2.SchemaArray, Description: "API groups shown with only their first matching target."},
 				"summary":         {Type: resourcev2.SchemaBoolean, Description: "Return the group directory and axes without rows."},
 			},
@@ -102,7 +104,7 @@ func rbacPermissions(ctx context.Context, client *clients.ClientSet, binding nat
 	if namespace != "" {
 		scope = rbacTargetsNamespace
 	}
-	view, err := rbacView(catalog, request, params, scope, namespace)
+	view, err := rbacView(catalog, request, params, scope, namespace, nil)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}

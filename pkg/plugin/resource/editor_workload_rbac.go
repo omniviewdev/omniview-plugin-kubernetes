@@ -28,10 +28,10 @@ const (
 
 type workloadRBACParams struct {
 	rbacPermissionsParams
-	scope             workloadRBACScope
-	namespace, source string
-	namespaces        []string
-	refresh           bool
+	scope               workloadRBACScope
+	namespace           string
+	namespaces, sources []string
+	refresh             bool
 }
 
 type workloadRBACSelection struct {
@@ -74,21 +74,27 @@ func workloadPodSpecPath(gvr schema.GroupVersionResource) []string {
 	}
 }
 
+func isWorkloadRBACServiceAccount(gvr schema.GroupVersionResource) bool {
+	return gvr.GroupResource() == (schema.GroupResource{Resource: "serviceaccounts"})
+}
+
 func supportsWorkloadRBAC(binding nativeType) bool {
-	return binding.API.Namespaced && verbSliceContains(binding.API.Verbs, "get") && workloadPodSpecPath(binding.GVR) != nil
+	return binding.API.Namespaced && verbSliceContains(binding.API.Verbs, "get") &&
+		(isWorkloadRBACServiceAccount(binding.GVR) || workloadPodSpecPath(binding.GVR) != nil)
 }
 
 func workloadRBACDescriptor() resourcev2.ActionDescriptor {
 	d := rbacPermissionsDescriptor()
 	d.ID = workloadRBACAction
-	d.Label = "Workload RBAC permissions"
-	d.Description = "Resolves readable Kubernetes RBAC grants for the workload's service account, with role and binding evidence. Does not impersonate the service account or check other authorizers."
+	d.Label = "Service account RBAC permissions"
+	d.Description = "Resolves readable Kubernetes RBAC grants for a ServiceAccount or the service account selected by a workload, with role and binding evidence. Does not impersonate the service account or check other authorizers."
 	params := d.ParamsSchema.Properties
-	params["resourceVersion"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "The resourceVersion of the workload record."}
+	params["resourceVersion"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "The resourceVersion of the target record."}
 	params["scope"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACNamespaces), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}
-	params["namespace"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "Selected namespace; defaults to the workload namespace in namespace scope."}
+	params["namespace"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "Selected namespace; defaults to the target namespace in namespace scope."}
 	params["namespaces"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaArray, Description: "Nonempty set of selected namespaces in namespaces scope."}
 	params["source"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "An exact role or binding source ID from the scoped source directory."}
+	params["sources"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaArray, Description: "Match any of these exact role or binding source IDs from the scoped source directory."}
 	params["refresh"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaBoolean, Description: "Read RBAC again instead of reusing a recent observation for the first window."}
 	output := d.OutputSchema
 	for key, kind := range map[string]resourcev2.SchemaType{
@@ -105,6 +111,7 @@ func workloadRBACDescriptor() resourcev2.ActionDescriptor {
 
 func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error) {
 	params := workloadRBACParams{scope: workloadRBACNamespace}
+	var source string
 	var err error
 	params.rbacPermissionsParams, err = parseRBACPermissionsParams(input, "workload", func(key string, value resourcev2.Value) bool {
 		switch key {
@@ -132,8 +139,12 @@ func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error)
 			params.namespaces = slices.Compact(params.namespaces)
 			return true
 		case "source":
-			params.source = value.String
+			source = value.String
 			return value.Kind == "string" && len(value.String) <= 1024
+		case "sources":
+			var ok bool
+			params.sources, ok = parseRBACStringList(value, 2*workloadRBACMaxSources, 1024, 128<<10)
+			return ok && !slices.Contains(params.sources, "")
 		case "refresh":
 			params.refresh = value.Bool
 			return value.Kind == "bool"
@@ -144,6 +155,11 @@ func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error)
 	if err != nil {
 		return workloadRBACParams{}, err
 	}
+	if source != "" {
+		params.sources = append(params.sources, source)
+	}
+	slices.Sort(params.sources)
+	params.sources = slices.Compact(params.sources)
 	_, hasNamespace := input.Map["namespace"]
 	if (params.scope == workloadRBACNamespaces) != (params.namespaces != nil) ||
 		params.scope == workloadRBACNamespaces && hasNamespace ||
@@ -160,7 +176,7 @@ func selectWorkloadRBACScope(configured resourcev2.QueryScope, params workloadRB
 	}
 	all := len(allowed.namespaces) == 1 && allowed.namespaces[0] == ""
 	if _, found := slices.BinarySearch(allowed.namespaces, workloadNamespace); !all && !found {
-		return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The workload namespace is outside this connection's configured scope")
+		return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The target namespace is outside this connection's configured scope")
 	}
 	selection := workloadRBACSelection{scope: params.scope}
 	if !all {
@@ -204,11 +220,11 @@ func selectWorkloadRBACScope(configured resourcev2.QueryScope, params workloadRB
 func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
 	defer func() { err = editorSafeError(err) }()
 	if !supportsWorkloadRBAC(binding) || request.TypeTarget != nil {
-		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Workload RBAC permissions require an exact native workload record")
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Service account RBAC permissions require an exact native workload or ServiceAccount record")
 	}
 	ref := request.Reference
 	if ref.Address.ID == "" || ref.Incarnation == nil || *ref.Incarnation == "" {
-		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Workload RBAC permissions require a name and incarnation")
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Service account RBAC permissions require a name and incarnation")
 	}
 	workloadNamespace, err := nativeIdentityNamespace(ref.Address.Scope, true)
 	if err != nil {
@@ -256,13 +272,13 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 	if selection.scope == workloadRBACCluster {
 		scope = rbacTargetsCluster
 	}
-	view, err := rbacView(&snapshot.rbacTargets, request, params.rbacPermissionsParams, scope, workloadNamespace,
-		strconv.FormatUint(state.epoch, 10), string(selection.scope), selection.key, params.source, resolved.revision)
+	view, err := rbacView(&snapshot.rbacTargets, request, params.rbacPermissionsParams, scope, workloadNamespace, params.sources,
+		strconv.FormatUint(state.epoch, 10), string(selection.scope), selection.key, resolved.revision)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
 	view.scoped = true
-	rules, evidence := resolved.projection(params.source, selection)
+	rules, evidence := resolved.projection(params.sources, selection)
 	grid, err := projectRBACPermissionWindow(ctx, params.version, rules, view, evidence)
 	if err != nil {
 		return resourcev2.Value{}, err
@@ -294,10 +310,13 @@ func readWorkloadRBACIdentity(ctx context.Context, client *clients.ClientSet, gv
 		return workloadServiceAccount{}, err
 	}
 	if object.GetName() != ref.Address.ID || object.GetNamespace() != namespace || object.GetUID() == "" || object.GetResourceVersion() == "" {
-		return workloadServiceAccount{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes returned an incomplete workload record")
+		return workloadServiceAccount{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes returned an incomplete target record")
 	}
 	if string(object.GetUID()) != *ref.Incarnation || object.GetResourceVersion() != version {
-		return workloadServiceAccount{}, resourcev2.NewError("CONFLICT", "The workload changed; reload it to read its RBAC permissions")
+		return workloadServiceAccount{}, resourcev2.NewError("CONFLICT", "The target changed; reload it to read its RBAC permissions")
+	}
+	if isWorkloadRBACServiceAccount(gvr) {
+		return workloadServiceAccount{name: ref.Address.ID, namespace: namespace}, nil
 	}
 	path := workloadPodSpecPath(gvr)
 	field, _, readErr := unstructured.NestedFieldNoCopy(object.Object, path...)

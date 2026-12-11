@@ -370,7 +370,7 @@ func (s *workloadRBACSnapshot) fingerprint() error {
 	return nil
 }
 
-func (s *workloadRBACSnapshot) projection(source string, selection workloadRBACSelection) ([]rbacv1.PolicyRule, *rbacProjectionEvidence) {
+func (s *workloadRBACSnapshot) projection(sources []string, selection workloadRBACSelection) ([]rbacv1.PolicyRule, *rbacProjectionEvidence) {
 	evidence := &rbacProjectionEvidence{namespaceCount: 1}
 	switch selection.scope {
 	case workloadRBACNamespaces:
@@ -382,8 +382,12 @@ func (s *workloadRBACSnapshot) projection(source string, selection workloadRBACS
 	var namespaces map[string]int
 	ids := make(map[workloadRBACObject]rbacEvidenceRole, len(s.roles))
 	for _, binding := range s.sources {
-		if source != "" && source != binding.roleID && source != binding.id {
-			continue
+		if len(sources) != 0 {
+			if _, roleSelected := slices.BinarySearch(sources, binding.roleID); !roleSelected {
+				if _, sourceSelected := slices.BinarySearch(sources, binding.id); !sourceSelected {
+					continue
+				}
+			}
 		}
 		role := ids[binding.role]
 		role.id = binding.roleID

@@ -2,6 +2,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v1';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
+import { serviceAccountDefinition } from '../kinds/serviceaccounts/definition';
 import { hostRecord } from '../kinds/testing';
 import * as kindRows from '../kinds/useKindRows';
 
@@ -36,12 +37,14 @@ function observation(revision: string) {
   } });
 }
 
-function subject(incarnation = 'u1', isPod = false) {
-  const record = hostRecord({ metadata: { name: 'cart', namespace: 'shop' } }, 'cart', isPod ? 'k8s:/pods' : 'k8s:batch/cronjobs');
+function subject(incarnation = 'u1', type = 'k8s:batch/cronjobs') {
+  const account = type === 'k8s:/serviceaccounts';
+  const name = account ? 'worker' : 'cart';
+  const record = hostRecord({ metadata: { name, namespace: 'shop' } }, name, type);
   record.record.sourceRevision = '27';
   record.record.reference.incarnation = incarnation;
   const target = { targetId: record.targetId, catalogRevision: '1', authority: { continuity: 'stable', limitations: [] }, target: { ...record.record.reference.address, route: record.route, scope: [], representation: record.record.representation.id } };
-  const Body = isPod ? PodPermissions : WorkloadPermissions;
+  const Body = account ? serviceAccountDefinition.detail!.secondaryTab!.Body : type === 'k8s:/pods' ? PodPermissions : WorkloadPermissions;
   return <Body pluginID="kubernetes" record={record} target={target} />;
 }
 
@@ -54,6 +57,11 @@ function openNamespaces() {
   const toolbar = within(screen.getByRole('group', { name: 'Workload permission scope' }));
   fireEvent.click(toolbar.getByRole('button', { name: /namespace/iu }));
   return within(screen.getByRole('listbox', { name: 'Namespaces' }));
+}
+
+function openFilter(name: string) {
+  fireEvent.click(screen.getByRole('combobox', { name }));
+  return { list: within(screen.getByRole('listbox', { name })), search: screen.getByRole('combobox', { name: `Search ${name}` }) };
 }
 
 beforeAll(() => {
@@ -105,19 +113,29 @@ it('shows the account in the scope toolbar and opens structured grant evidence o
   expect(request()).toMatchObject({ action: 'kubernetes.workload-rbac-permissions.v1', input: { scope: 'namespace', namespace: 'shop' }, reference: { incarnation: 'u1' } });
 });
 
-it('asks the backend to filter by role and scope, and does not show the old namespace while switching', async () => {
+it('filters by multiple bound roles and clears scope-specific choices when switching namespaces', async () => {
   const pending = Promise.withResolvers<runtime.Value>();
   call.mockResolvedValueOnce(grid()).mockResolvedValueOnce(grid({ rows: [{ ...pod, cells: { get: 0 }, evidence: { get: { [local.roleID]: 0 } } }], roleSources: { [local.roleID]: [local.id] } }))
+    .mockResolvedValueOnce(grid()).mockResolvedValueOnce(grid())
     .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(grid({
       scope: 'all-namespaces', namespace: '', namespaces: [], rows: [{ ...pod, coverage: { get: 3 } }],
     }));
   render(subject());
   await screen.findByRole('rowheader', { name: 'pods' });
-  fireEvent.click(screen.getByRole('combobox', { name: 'Bound role' }));
-  fireEvent.click(screen.getByRole('option', { name: 'Role shop/reader' }));
+  const roles = openFilter('Bound roles');
+  fireEvent.click(roles.list.getByRole('option', { name: 'Role shop/reader' }));
   const reader = await screen.findByRole('button', { name: /get pods: partially granted/u });
-  expect(request().input).toMatchObject({ source: local.roleID });
+  expect(request().input).toMatchObject({ sources: [local.roleID] });
   expect(within(reader.closest('tr')!).queryByRole('button', { name: /watch pods: granted/u })).toBeNull();
+  fireEvent.click(roles.list.getByRole('option', { name: 'ClusterRole inspect' }));
+  await screen.findByRole('button', { name: 'watch pods: granted' });
+  expect(request().input).toMatchObject({ sources: [local.roleID, global.roleID] });
+  expect(roles.list.getByRole('option', { name: 'Role shop/reader' })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.keyDown(roles.search, { key: 'Escape' });
+  const groups = openFilter('API groups');
+  fireEvent.click(groups.list.getByRole('option', { name: '(core)' }));
+  expect(request().input).toMatchObject({ sources: [local.roleID, global.roleID], groups: [''] });
+  fireEvent.keyDown(groups.search, { key: 'Escape' });
 
   const picker = openNamespaces();
   const search = screen.getByRole('combobox', { name: 'Namespaces' });
@@ -125,8 +143,9 @@ it('asks the backend to filter by role and scope, and does not show the old name
   expect(picker.queryByRole('option', { name: /^shop\b/u })).toBeNull();
   fireEvent.keyDown(search, { key: 'Enter' });
   expect(request().input).toMatchObject({ scope: 'namespaces', namespaces: ['monitoring', 'shop'] });
-  expect(call).toHaveBeenCalledTimes(3);
-  expect(request().input).not.toHaveProperty('source');
+  expect(request().input).not.toHaveProperty('sources');
+  expect(request().input).not.toHaveProperty('groups');
+  expect(screen.getByRole('combobox', { name: 'Bound roles' })).toHaveTextContent('All bound roles');
   expect(screen.queryByRole('rowheader', { name: 'pods' })).toBeNull();
   fireEvent.change(search, { target: { value: '' } });
   fireEvent.click(picker.getByRole('option', { name: 'All namespaces' }));
@@ -150,24 +169,30 @@ it('keeps non-granting bound roles selectable by name without a role legend', as
   render(subject());
   await screen.findByRole('rowheader', { name: 'pods' });
   expect(screen.queryByRole('group', { name: 'Role markers' })).toBeNull();
-  fireEvent.click(screen.getByRole('combobox', { name: 'Bound role' }));
-  expect(screen.getByRole('option', { name: 'ClusterRole inspect' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('option', { name: 'Role shop/unread' }));
-  expect(request().input).toMatchObject({ source: unread.roleID });
+  const roles = openFilter('Bound roles');
+  expect(roles.list.getByRole('option', { name: 'ClusterRole inspect' })).toBeInTheDocument();
+  fireEvent.change(roles.search, { target: { value: 'unread' } });
+  expect(roles.list.queryByRole('option', { name: 'ClusterRole inspect' })).toBeNull();
+  fireEvent.keyDown(roles.search, { key: 'Enter' });
+  expect(request().input).toMatchObject({ sources: [unread.roleID] });
   expect(await screen.findByText('No matching permission targets')).toBeInTheDocument();
 });
 
-it('does not broaden on an empty or pending choice and offers only admitted namespaces', async () => {
+it.each(['k8s:/pods', 'k8s:/serviceaccounts'])('does not broaden on empty or pending namespace choices for %s', async type => {
   const pending = Promise.withResolvers<runtime.Value>();
   call.mockReturnValueOnce(pending.promise);
-  render(subject('u1', true));
+  render(subject('u1', type));
   const picker = openNamespaces();
   expect(picker.queryByRole('option', { name: /^monitoring\b/u })).toBeNull();
   const own = picker.getByRole('option', { name: /^shop\b/u });
   expect(own).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(own);
   expect(call).toHaveBeenCalledTimes(1);
-  expect(request().input).toMatchObject({ scope: 'namespace', namespace: 'shop' });
+  expect(request()).toMatchObject({
+    action: 'kubernetes.workload-rbac-permissions.v1',
+    input: { scope: 'namespace', namespace: 'shop' },
+    reference: { address: { type, id: type === 'k8s:/serviceaccounts' ? 'worker' : 'cart' }, incarnation: 'u1' },
+  });
   await act(async () => { pending.resolve(grid({ namespaceBounds: ['shop', 'metrics'] })); });
   expect(await screen.findByText('Service account')).toBeInTheDocument();
   expect(picker.getByRole('option', { name: /^metrics\b/u })).toBeInTheDocument();
@@ -319,8 +344,7 @@ it('drops old grants when RBAC changes, and hides both cell and source evidence 
   expect(screen.queryByText('shop/worker')).toBeNull();
   expect(screen.queryByText(/Showing a snapshot/u)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Refresh grants' })).toBeNull();
-  fireEvent.click(screen.getByRole('combobox', { name: 'Bound role' }));
-  expect(screen.queryByRole('option', { name: 'Role shop/reader' })).toBeNull();
+  expect(openFilter('Bound roles').list.queryByRole('option', { name: 'Role shop/reader' })).toBeNull();
 });
 
 it('marks an unobserved watch as a snapshot and bypasses the grant cache only on an explicit refresh', async () => {
@@ -343,16 +367,20 @@ it('marks an unobserved watch as a snapshot and bypasses the grant cache only on
   await screen.findByRole('rowheader', { name: 'pods' });
 });
 
-it('reads URL evidence only in cluster scope', async () => {
+it('filters URL evidence by state and bound role, but not API group, in cluster scope only', async () => {
   const url = { ...pod, id: 'health', nonResourceURL: '/healthz', resource: '', cells: { get: null }, operations: {}, coverage: {}, evidence: { get: { [global.roleID]: null } } };
-  call.mockResolvedValueOnce(grid()).mockResolvedValueOnce(grid({ scope: 'cluster', namespace: '', namespaces: [], rows: [], urlCount: 1, sources: [global] }))
-    .mockResolvedValueOnce(grid({ scope: 'cluster', namespace: '', namespaces: [], urlColumns: ['get'], urlRows: [url], urlCount: 1, sources: [global] }))
-    .mockResolvedValueOnce(grid());
+  const cluster = { scope: 'cluster', namespace: '', namespaces: [], urlCount: 1, sources: [global] };
+  const clusterRow = { ...pod, cells: { watch: null }, coverage: {}, evidence: { watch: { [global.roleID]: null } } };
+  call.mockImplementation(async ({ request }) => {
+    const { scope, domain } = runtime.valueToJSON(request.input!) as { scope: string; domain?: string };
+    if (scope !== 'cluster') return grid();
+    return domain === 'urls' ? grid({ ...cluster, urlColumns: ['get'], urlRows: [url] }) : grid({ ...cluster, rows: [clusterRow] });
+  });
   render(subject());
   await screen.findByRole('rowheader', { name: 'pods' });
-  const cluster = screen.getByRole('button', { name: 'Cluster' });
-  fireEvent.click(cluster);
-  expect(cluster).toHaveAttribute('aria-pressed', 'true');
+  const clusterToggle = screen.getByRole('button', { name: 'Cluster' });
+  fireEvent.click(clusterToggle);
+  expect(clusterToggle).toHaveAttribute('aria-pressed', 'true');
   const table = await screen.findByRole('table', { name: /Non-resource URL grants/u });
   expect(within(table).getByRole('rowheader', { name: '/healthz' })).toBeInTheDocument();
   const grant = within(table).getByRole('button', { name: 'get /healthz: granted' });
@@ -363,9 +391,20 @@ it('reads URL evidence only in cluster scope', async () => {
   expect(within(clusterGroup).getByRole('cell', { name: 'all-inspectors' })).toBeInTheDocument();
   expect(clusterGroup).not.toHaveTextContent(/resource names/iu);
   expect(request().input).toMatchObject({ scope: 'cluster', domain: 'urls' });
-  fireEvent.click(cluster);
-  expect(cluster).toHaveAttribute('aria-pressed', 'false');
-  expect(request().input).toMatchObject({ scope: 'namespace', namespace: 'shop' });
+  fireEvent.keyDown(grant, { key: 'Escape' });
+  for (const [name, option] of [['API groups', '(core)'], ['Permission states', 'With grants'], ['Bound roles', 'ClusterRole inspect']] as const) {
+    const { list, search } = openFilter(name);
+    fireEvent.click(list.getByRole('option', { name: option }));
+    fireEvent.keyDown(search, { key: 'Escape' });
+  }
+  await screen.findByRole('rowheader', { name: '/healthz' });
+  expect(request().input).toMatchObject({ scope: 'cluster', domain: 'urls', filters: ['granted'], sources: [global.roleID] });
+  expect(request().input).not.toHaveProperty('groups');
+  fireEvent.click(clusterToggle);
+  expect(clusterToggle).toHaveAttribute('aria-pressed', 'false');
+  expect(request().input).toMatchObject({ scope: 'namespace', namespace: 'shop', filters: ['granted'] });
+  expect(request().input).not.toHaveProperty('sources');
+  expect(request().input).not.toHaveProperty('groups');
   expect(screen.queryByRole('table', { name: /Non-resource URL grants/u })).toBeNull();
   expect(await screen.findByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
 });

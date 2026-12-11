@@ -1,4 +1,4 @@
-import { Button, EmptyState, Matrix, Notice, ResourceChip, RichSelect, ScopePicker, SearchField, SegmentedControl, Select, Text, WorkspaceToolbar, useScopePicker, type ScopePickerModel, type ScopePickerOption } from '@omniviewdev/kit';
+import { Button, EmptyState, IconButton, Matrix, Notice, ResourceChip, ScopePicker, SearchField, SegmentedControl, Text, ValuePicker, WorkspaceToolbar, useScopePicker, type ScopePickerModel, type ScopePickerOption } from '@omniviewdev/kit';
 import { useConnectionMetadata, type HostRecord, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -7,18 +7,17 @@ import { useKindRows } from '../kinds/useKindRows';
 import { readFact, type Fact } from '../overview/facts';
 import { NAMESPACE_SCOPE, scopeFaceText } from '../sidebar/scope';
 
+import { PermissionFilters } from './PermissionFilters';
 import { PermissionMatrix } from './PermissionMatrix';
 import { PermissionProblem } from './PermissionProblem';
 import styles from './Permissions.module.css';
-import { permissionFilters, type PermissionFilter, type PermissionMode } from './read';
+import { noSelection, type PermissionFilter, type PermissionMode } from './read';
 import { groupID, usePermissionWindow, type ReadWindow } from './usePermissionWindow';
 import { grantMark, issueText, qualifiedName, roleDirectory } from './workloadEvidence';
 import { readWorkloadPermissions, type GrantSource, type RoleSources, type WorkloadContext, type WorkloadQuery, type WorkloadRow, type WorkloadSelection } from './workloadRead';
 
 const inventoryKey = 'kubernetes.discovery.inventory_revision';
 const rbacKey = 'kubernetes.rbac.workload_revision';
-const allGroups = { value: 'all', label: 'All API groups' };
-const allRoles = { value: 'all', label: 'All bound roles' };
 const noGroups: ReadonlySet<string> = new Set();
 const noSources: readonly GrantSource[] = [];
 const noRoleSources: RoleSources = {};
@@ -35,11 +34,12 @@ const modes = [
   { value: 'all', label: 'Discovered', tip: 'API resources and subresources in scope, including those without a known grant.' },
 ] as const;
 
+type Subject = 'pod' | 'template' | 'serviceaccount';
+
 interface Props {
   readonly pluginID: string;
   readonly record: HostRecord;
   readonly target: ResolvedResourceTarget;
-  readonly subject?: 'pod' | 'template';
 }
 
 function currentRevision(fact: Fact | undefined) {
@@ -105,13 +105,13 @@ function WorkloadScopeControls({ pluginID, connectionID, ownNamespace, namespace
   </>;
 }
 
-function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Props & { readonly version: string; readonly ownNamespace: string }) {
+function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Props & { readonly subject: Subject; readonly version: string; readonly ownNamespace: string }) {
   const [cluster, setCluster] = useState(false);
   const [namespaces, setNamespaces] = useState<readonly string[]>(() => [ownNamespace]);
-  const [source, setSource] = useState<string>();
+  const [roleIDs, setRoleIDs] = useState<readonly string[]>(noSelection);
   const [mode, setMode] = useState<PermissionMode>('declared');
-  const [filter, setFilter] = useState<PermissionFilter>('all');
-  const [group, setGroup] = useState<string>();
+  const [filters, setFilters] = useState<readonly PermissionFilter[]>(noSelection);
+  const [groups, setGroups] = useState<readonly string[]>(noSelection);
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState(noGroups);
@@ -142,8 +142,8 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const force = reload?.authority === authority ? reload.query : undefined;
   const read = useCallback<ReadWindow<WorkloadQuery, WorkloadRow, WorkloadContext>>((request, cursor, folded, signal) =>
     readWorkloadPermissions(pluginID, address.route, address.reference, request, cursor, folded, signal, cursor === '' && request === force), [pluginID, address, force]);
-  const query = useMemo<WorkloadQuery>(() => ({ resourceVersion: version, mode, search, group, filter, source, domain: 'resources', ...selectionScope }),
-    [version, mode, search, group, filter, source, selectionScope]);
+  const query = useMemo<WorkloadQuery>(() => ({ resourceVersion: version, mode, search, groups, filters, sources: roleIDs, domain: 'resources', ...selectionScope }),
+    [version, mode, search, groups, filters, roleIDs, selectionScope]);
   const attempt = reload?.attempt ?? 0;
   const refresh = () => setReload(previous => ({ attempt: (previous?.attempt ?? 0) + 1, authority, query }));
   const resources = usePermissionWindow(authority, query, inventory, attempt, read, collapsed);
@@ -151,8 +151,8 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const resourceContext = resourceView?.context;
   const urlCount = scope === 'cluster' ? resourceView?.urlCount ?? 0 : 0;
   const hasURLs = urlCount > 0;
-  const urlQuery = useMemo<WorkloadQuery | undefined>(() => hasURLs ? { resourceVersion: version, scope: 'cluster', mode: 'declared', search, filter, source, domain: 'urls' } : undefined,
-    [hasURLs, version, search, filter, source]);
+  const urlQuery = useMemo<WorkloadQuery | undefined>(() => hasURLs ? { resourceVersion: version, scope: 'cluster', mode: 'declared', search, filters, sources: roleIDs, domain: 'urls' } : undefined,
+    [hasURLs, version, search, filters, roleIDs]);
   const urlAuthority = JSON.stringify([authority, resourceContext?.rulesRevision]);
   const urls = usePermissionWindow(urlAuthority, urlQuery, resourceView?.catalogRevision, attempt, read, noGroups);
   const urlView = urls.current?.view;
@@ -164,26 +164,25 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const blocking = terminal ?? (failure && !resourceView?.rows.length && !urlView?.rows.length ? failure : undefined);
 
   // Keep controls usable during a filter read, but never carry grants across a new authority or a refusal.
-  const previous = !resources.current && resources.last?.key.authority === authority && !urls.last?.failure ? resources.last.view?.context : undefined;
-  const context = blocking ? undefined : resourceContext ?? previous;
+  const previous = !resources.current && resources.last?.key.authority === authority && !urls.last?.failure ? resources.last.view : undefined;
+  const context = blocking ? undefined : resourceContext ?? previous?.context;
   const sources = context?.sources ?? noSources;
   const roleSources = context?.roleSources ?? noRoleSources;
   const directory = useMemo(() => roleDirectory(sources, roleSources), [sources, roleSources]);
-  const selectedRole = directory.roles.find(role => role.id === source);
-  const roleOptions = useMemo(() => [allRoles, ...directory.roles.map(role => ({ value: `role:${role.id}`, label: role.label })),
-    ...(source && !selectedRole ? [{ value: `role:${source}`, label: 'Selected role' }] : []),
-  ], [directory, source, selectedRole]);
-  const groups = resourceView?.groups;
-  const groupOptions = useMemo(() => {
-    const options = groups?.map(name => ({ value: groupID(name), label: name || '(core)' })) ?? [];
-    if (group !== undefined && !groups?.includes(group)) options.push({ value: groupID(group), label: group || '(core)' });
-    return [allGroups, ...options];
-  }, [groups, group]);
+  const selectedRole = roleIDs.length === 1 ? directory.roles.find(role => role.id === roleIDs[0]) : undefined;
+  const roleOptions = useMemo(() => {
+    const options = directory.roles.map(role => ({ value: role.id, label: role.label }));
+    for (const [index, value] of roleIDs.entries()) {
+      if (!directory.roles.some(role => role.id === value)) options.push({ value, label: roleIDs.length === 1 ? 'Selected role' : `Selected role ${index + 1}` });
+    }
+    return options;
+  }, [directory.roles, roleIDs]);
+  const groupDirectory = blocking ? undefined : (resourceView ?? previous)?.groups;
 
   const namespaceBounds = !blocking && resources.last?.key.authority.startsWith(admission) ? resources.last.view?.context?.namespaceBounds : undefined;
   const resetScopeFilters = () => {
-    setSource(undefined);
-    setGroup(undefined);
+    setRoleIDs(noSelection);
+    setGroups(noSelection);
     setCollapsed(noGroups);
   };
   const changeNamespaces = (names: readonly string[]) => {
@@ -209,7 +208,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const scopeLabel = scope === 'namespace' ? `Namespace ${selectionScope.namespace}`
     : scope === 'namespaces' ? `${namespaces.length} selected namespaces`
     : scope === 'cluster' ? 'Cluster' : NAMESPACE_SCOPE.words.all;
-  const selection = selectedRole ? ` · ${selectedRole.label}` : '';
+  const selection = roleIDs.length > 1 ? ` · ${roleIDs.length} bound roles` : selectedRole ? ` · ${selectedRole.label}` : '';
   const noResources = resourceView && !resourceView.rows.length && !resourceView.nextCursor;
   const showURLs = !blocking && urlQuery && (!urlProblem || urlView);
   const showResources = !blocking && (!showURLs || !noResources);
@@ -226,31 +225,30 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
     if (!activeElement || activeElement === body) node.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
   }, [shownResources?.snapshotKey, shownURLs?.snapshotKey]);
   const compact = showResources && showURLs && resourceView ? !resourceView.nextCursor && resourceView.rows.length < urlCount ? 'resources' : 'urls' : undefined;
-  const narrowed = source !== undefined || group !== undefined || filter !== 'all' || search !== '';
-  const clear = () => { setSource(undefined); setGroup(undefined); setFilter('all'); setDraft(''); setSearch(''); };
+  const narrowed = roleIDs.length > 0 || groups.length > 0 || filters.length > 0 || search !== '';
+  const clear = () => { setRoleIDs(noSelection); setGroups(noSelection); setFilters(noSelection); setDraft(''); setSearch(''); };
   const snapshot = !blocking && resourceContext && (resourceContext.watchIncomplete || ((!rbacRevision || !inventory) && !metadata.isLoading));
 
   return <div className={styles.workspace} ref={workspace} onFocusCapture={event => {
     heldFocus.current = event.target instanceof HTMLElement ? event.target : null;
   }}>
     <div className={styles.toolbar}>
-      <WorkspaceToolbar label="Workload permission scope" end={context && (
-        <ResourceChip kind={subject === 'pod' ? 'Service account' : 'Pod template service account'} icon="key-round" mono>
+      <WorkspaceToolbar label="Workload permission scope" endSizing="remaining" end={context && (
+        <ResourceChip kind={subject === 'template' ? 'Pod template service account' : 'Service account'} icon="key-round" mono>
           {qualifiedName(context.serviceAccount)}
         </ResourceChip>
       )}>
         <WorkloadScopeControls pluginID={pluginID} connectionID={connectionID} ownNamespace={ownNamespace} namespaceBounds={namespaceBounds}
           unavailable={!!blocking} chosen={namespaces} cluster={cluster} onChange={changeNamespaces} onCluster={toggleCluster} />
         <SegmentedControl label="Permission targets" value={mode} options={modes} onValueChange={setMode} />
-        {snapshot && !failure && <Button size="compact" icon="refresh" onClick={refresh}>Refresh grants</Button>}
+        {snapshot && !failure && <IconButton icon="refresh" label="Refresh grants" onClick={refresh} />}
       </WorkspaceToolbar>
     </div>
     <div className={styles.toolbar}>
       <WorkspaceToolbar label="Search and filter workload permissions">
         <SearchField label="Search API groups, resources and URL paths" placeholder="Search groups, resources, URLs…" value={draft} onValueChange={value => { setDraft(value); if (!value.trim()) setSearch(''); }} onSubmit={() => setSearch(draft.trim())} />
-        <RichSelect label="API group" options={groupOptions} value={group === undefined ? allGroups.value : groupID(group)} onValueChange={id => setGroup(id === allGroups.value ? undefined : id.slice(groupID('').length))} />
-        <Select label="Permission state" options={permissionFilters} value={filter} onValueChange={value => { const option = permissionFilters.find(item => item.value === value); if (option) setFilter(option.value); }} />
-        <RichSelect label="Bound role" options={roleOptions} value={source === undefined ? allRoles.value : `role:${source}`} onValueChange={id => setSource(id === allRoles.value ? undefined : id.slice('role:'.length))} />
+        <PermissionFilters directory={groupDirectory} groups={groups} filters={filters} onGroupsChange={setGroups} onFiltersChange={setFilters} knownGrantsOnly />
+        <ValuePicker label="Bound roles" allOption="All bound roles" options={roleOptions} value={roleIDs} onValueChange={next => setRoleIDs(next.length ? next : noSelection)} />
       </WorkspaceToolbar>
     </div>
     <div className={styles.panes} data-compact={compact}>
@@ -276,7 +274,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   </div>;
 }
 
-export function WorkloadPermissions({ pluginID, target, record, subject }: Props) {
+export function WorkloadPermissions({ pluginID, target, record, subject = 'template' }: Props & { readonly subject?: Subject }) {
   if (typeof ScopePicker !== 'function' || typeof useScopePicker !== 'function'
     || Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true
     || Matrix.supportsStructuredCellDetails !== true || Matrix.notApplicable !== 'not-applicable') {
@@ -284,11 +282,15 @@ export function WorkloadPermissions({ pluginID, target, record, subject }: Props
   }
   const { sourceRevision: version, reference } = record.record;
   const ownNamespace = reference.address.scope.find(part => part.dimension === 'namespace')?.value;
-  if (!version || !reference.incarnation || !ownNamespace) return <EmptyState compact icon="shield" title="Workload permissions unavailable" />;
+  if (!version || !reference.incarnation || !ownNamespace) return <EmptyState compact icon="shield" title={subject === 'serviceaccount' ? 'Service account permissions unavailable' : 'Workload permissions unavailable'} />;
   const key = JSON.stringify([pluginID, record.route.connection, record.addressKey, reference.incarnation]);
   return <Scoped key={key} pluginID={pluginID} record={record} target={target} subject={subject} version={version} ownNamespace={ownNamespace} />;
 }
 
 export function PodPermissions(props: Props) {
   return <WorkloadPermissions {...props} subject="pod" />;
+}
+
+export function ServiceAccountPermissions(props: Props) {
+  return <WorkloadPermissions {...props} subject="serviceaccount" />;
 }

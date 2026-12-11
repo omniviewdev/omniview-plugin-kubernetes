@@ -22,8 +22,8 @@ const (
 	rbacPermissionsMaxPage     = 128
 	rbacPermissionsMaxVerbs    = 128
 	rbacMaxSearchBytes         = 512
-	rbacMaxCollapsedGroups     = 1024
-	rbacMaxCollapsedGroupBytes = 64 << 10
+	rbacMaxGroupSelections     = 1024
+	rbacMaxGroupSelectionBytes = 64 << 10
 )
 
 var rbacResourceVerbs = [...]string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}
@@ -282,11 +282,27 @@ func addRBACDiscoveredExtras(advertised []string, dst, group map[string]struct{}
 	}
 }
 
-func (c *rbacTargetCatalog) advertisedExtras(scope rbacTargetScope, group *string) rbacAdvertisedAxis {
-	if group != nil {
-		return c.groupExtras[*group][scope]
+func (c *rbacTargetCatalog) advertisedExtras(scope rbacTargetScope, groups []string, verbs map[string]struct{}) (rbacAdvertisedAxis, error) {
+	switch len(groups) {
+	case 0:
+		return c.scopes[scope].extras, nil
+	case 1:
+		return c.groupExtras[groups[0]][scope], nil
 	}
-	return c.scopes[scope].extras
+	// Merge selected discovery axes into the policy set without copying a cached axis.
+	for _, group := range groups {
+		axis := c.groupExtras[group][scope]
+		if len(rbacResourceVerbs)+axis.size.nodes > rbacPermissionsMaxVerbs {
+			return rbacAdvertisedAxis{}, oversizedRBACAxis()
+		}
+		for _, verb := range axis.verbs {
+			verbs[verb] = struct{}{}
+			if len(verbs) > rbacPermissionsMaxVerbs {
+				return rbacAdvertisedAxis{}, oversizedRBACAxis()
+			}
+		}
+	}
+	return rbacAdvertisedAxis{}, nil
 }
 
 func (c *rbacTargetCatalog) lookup(key rbacPermissionTarget, scope rbacTargetScope) (rbacVerbDiscovery, bool) {
@@ -315,24 +331,42 @@ func (c *rbacTargetCatalog) at(index int, scope rbacTargetScope) *rbacDiscovered
 	return &c.targets[index]
 }
 
-type rbacRowFilter string
+type rbacRowFilter uint8
+
+const rbacFilterAll rbacRowFilter = 0
 
 const (
-	rbacFilterAll       rbacRowFilter = "all"
-	rbacFilterGranted   rbacRowFilter = "granted"
-	rbacFilterLimited   rbacRowFilter = "limited"
-	rbacFilterUngranted rbacRowFilter = "ungranted"
-	rbacFilterAvailable rbacRowFilter = "available"
+	rbacFilterGranted rbacRowFilter = 1 << iota
+	rbacFilterLimited
+	rbacFilterUngranted
+	rbacFilterAvailable
 )
+
+func parseRBACRowFilter(value resourcev2.Value) (rbacRowFilter, bool) {
+	if value.Kind == "string" {
+		switch value.String {
+		case "all":
+			return rbacFilterAll, true
+		case "granted":
+			return rbacFilterGranted, true
+		case "limited":
+			return rbacFilterLimited, true
+		case "ungranted":
+			return rbacFilterUngranted, true
+		case "available":
+			return rbacFilterAvailable, true
+		}
+	}
+	return 0, false
+}
 
 type rbacPermissionsParams struct {
 	version, search         string
 	cursor                  [sha256.Size + 8]byte
 	start                   int
 	all, urls, summary      bool
-	group                   *string
-	filter                  rbacRowFilter
-	collapsed               []string
+	filters                 rbacRowFilter
+	groups, collapsed       []string
 	pageSize                int
 }
 
@@ -344,13 +378,15 @@ func parseRBACPermissionsParams(input resourcev2.Value, subject string, extra fu
 	if version.Kind != "string" || version.String == "" {
 		return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Permissions require the resourceVersion of the "+subject+" record")
 	}
-	params := rbacPermissionsParams{version: version.String, pageSize: rbacPermissionsDefaultPage, filter: rbacFilterAll}
+	params := rbacPermissionsParams{version: version.String, pageSize: rbacPermissionsDefaultPage}
 	if mode, ok := input.Map["mode"]; ok {
 		if mode.Kind != "string" || mode.String != "declared" && mode.String != "all" {
 			return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Permissions mode must be declared or all")
 		}
 		params.all = mode.String == "all"
 	}
+	var group string
+	var hasGroup, allStates bool
 	for key, value := range input.Map {
 		switch key {
 		case "resourceVersion", "mode":
@@ -404,36 +440,40 @@ func parseRBACPermissionsParams(input resourcev2.Value, subject string, extra fu
 			if value.Kind != "string" || len(value.String) > rbacMaxSearchBytes {
 				return rbacPermissionsParams{}, invalidRBACWindow()
 			}
-			group := value.String
-			params.group = &group
-		case "filter":
-			switch rbacRowFilter(value.String) {
-			case rbacFilterAll, rbacFilterGranted, rbacFilterLimited, rbacFilterUngranted, rbacFilterAvailable:
-				if value.Kind == "string" {
-					params.filter = rbacRowFilter(value.String)
-					continue
-				}
+			group, hasGroup = value.String, true
+		case "groups":
+			var ok bool
+			params.groups, ok = parseRBACStringList(value, rbacMaxGroupSelections, rbacMaxSearchBytes, rbacMaxGroupSelectionBytes)
+			if !ok {
+				return rbacPermissionsParams{}, invalidRBACWindow()
 			}
-			return rbacPermissionsParams{}, invalidRBACWindow()
+		case "filter", "filters":
+			values := value.List
+			if key == "filter" {
+				values = []resourcev2.Value{value}
+			} else if value.Kind != "list" || len(values) > 5 {
+				return rbacPermissionsParams{}, invalidRBACWindow()
+			}
+			for _, item := range values {
+				filter, ok := parseRBACRowFilter(item)
+				if !ok {
+					return rbacPermissionsParams{}, invalidRBACWindow()
+				}
+				allStates = allStates || filter == rbacFilterAll
+				params.filters |= filter
+			}
 		case "summary":
 			if value.Kind != "bool" {
 				return rbacPermissionsParams{}, invalidRBACWindow()
 			}
 			params.summary = value.Bool
 		case "collapsedGroups":
-			if value.Kind != "list" || len(value.List) > rbacMaxCollapsedGroups {
+			names, ok := parseRBACStringList(value, rbacMaxGroupSelections, rbacMaxGroupSelectionBytes, rbacMaxGroupSelectionBytes)
+			if !ok {
 				return rbacPermissionsParams{}, invalidRBACWindow()
 			}
-			names := make([]string, 0, len(value.List))
-			size := 0
-			for _, item := range value.List {
-				size += len(item.String)
-				if item.Kind != "string" || size > rbacMaxCollapsedGroupBytes {
-					return rbacPermissionsParams{}, invalidRBACWindow()
-				}
-				names = append(names, item.String)
-			}
-			params.collapsed = sortedRBACSet(names)
+			slices.Sort(names)
+			params.collapsed = slices.Compact(names)
 		default:
 			if extra != nil && extra(key, value) {
 				continue
@@ -441,10 +481,40 @@ func parseRBACPermissionsParams(input resourcev2.Value, subject string, extra fu
 			return rbacPermissionsParams{}, resourcev2.NewError("INVALID_REQUEST", "Unknown permissions input property")
 		}
 	}
+	if hasGroup {
+		params.groups = append(params.groups, group)
+	}
+	slices.Sort(params.groups)
+	params.groups = slices.Compact(params.groups)
+	if allStates || params.filters&(rbacFilterGranted|rbacFilterUngranted) == rbacFilterGranted|rbacFilterUngranted {
+		params.filters = rbacFilterAll
+	} else if params.filters&rbacFilterGranted != 0 {
+		params.filters &^= rbacFilterLimited
+	}
 	if params.summary && params.start != 0 {
 		return rbacPermissionsParams{}, invalidRBACWindow()
 	}
 	return params, nil
+}
+
+func parseRBACStringList(value resourcev2.Value, maxItems, maxItemBytes, maxBytes int) ([]string, bool) {
+	if value.Kind != "list" || len(value.List) > maxItems {
+		return nil, false
+	}
+	if len(value.List) == 0 {
+		return nil, true
+	}
+	items := make([]string, len(value.List))
+	bytes := 0
+	for i, item := range value.List {
+		size := len(item.String)
+		bytes += size
+		if item.Kind != "string" || size > maxItemBytes || bytes > maxBytes {
+			return nil, false
+		}
+		items[i] = item.String
+	}
+	return items, true
 }
 
 func invalidRBACWindow() error {
@@ -463,7 +533,7 @@ type rbacProjectionView struct {
 	binding    [sha256.Size]byte
 }
 
-func rbacView(catalog *rbacTargetCatalog, request resourcev2.ActionRequest, params rbacPermissionsParams, scope rbacTargetScope, namespace string, evidence ...string) (rbacProjectionView, error) {
+func rbacView(catalog *rbacTargetCatalog, request resourcev2.ActionRequest, params rbacPermissionsParams, scope rbacTargetScope, namespace string, sources []string, evidence ...string) (rbacProjectionView, error) {
 	view := rbacProjectionView{rbacPermissionsParams: params, catalog: catalog, scope: scope}
 	if params.summary {
 		return view, nil
@@ -474,18 +544,19 @@ func rbacView(catalog *rbacTargetCatalog, request resourcev2.ActionRequest, para
 	for _, value := range [...]string{
 		request.Action, request.Route.Connection, ref.Address.Provider, ref.Address.Authority, ref.Address.Type,
 		namespace, ref.Address.ID, *ref.Incarnation, params.version, catalog.revision,
-		strconv.FormatBool(params.all), strconv.FormatBool(params.urls), params.search, string(params.filter),
+		strconv.FormatBool(params.all), strconv.FormatBool(params.urls), params.search,
 	} {
 		key = append(binary.AppendUvarint(key, uint64(len(value))), value...)
 	}
 	for _, value := range evidence {
 		key = append(binary.AppendUvarint(key, uint64(len(value))), value...)
 	}
-	if params.group == nil {
-		key = append(key, 0)
-	} else {
-		key = append(key, 1)
-		key = append(binary.AppendUvarint(key, uint64(len(*params.group))), *params.group...)
+	key = append(key, byte(params.filters))
+	for _, values := range [...][]string{params.groups, sources} {
+		key = binary.AppendUvarint(key, uint64(len(values)))
+		for _, value := range values {
+			key = append(binary.AppendUvarint(key, uint64(len(value))), value...)
+		}
 	}
 	// Collapse changes what the raw continuation skips, not what it identifies.
 	view.binding = sha256.Sum256(key)

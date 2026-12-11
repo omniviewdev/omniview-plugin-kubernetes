@@ -1,26 +1,21 @@
-import { EmptyState, Matrix, Notice, RichSelect, SearchField, SegmentedControl, Select, Text, WorkspaceToolbar } from '@omniviewdev/kit';
+import { EmptyState, Matrix, Notice, SearchField, SegmentedControl, Text, WorkspaceToolbar } from '@omniviewdev/kit';
 import { useConnectionMetadata, type HostRecord, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { readFact } from '../overview/facts';
 
+import { PermissionFilters } from './PermissionFilters';
 import { PermissionMatrix } from './PermissionMatrix';
 import { PermissionProblem } from './PermissionProblem';
 import styles from './Permissions.module.css';
-import { readPermissions, type PermissionFilter, type PermissionMode, type PermissionQuery } from './read';
+import { noSelection, readPermissions, type PermissionFilter, type PermissionMode, type PermissionQuery } from './read';
 import { groupID, usePermissionWindow, type Failure, type ReadWindow } from './usePermissionWindow';
 
 const inventoryKey = 'kubernetes.discovery.inventory_revision';
 const noGroups: ReadonlySet<string> = new Set();
-const noDirectory: readonly string[] = [];
-const allGroups = { value: 'all', label: 'All API groups' };
 const declared = { value: 'declared', label: 'Declared', tip: 'Resource patterns named in these rules, including wildcards.' } as const;
 const namespacedOptions = [declared, { value: 'all', label: 'Discovered', tip: 'All namespaced resources and subresources advertised by the API server, including those not granted by this Role.' }] as const;
 const clusterOptions = [declared, { value: 'all', label: 'Discovered', tip: 'All resources and subresources advertised by the API server, including those not granted by this ClusterRole.' }] as const;
-const filters = [
-  { value: 'all', label: 'All permission states' }, { value: 'granted', label: 'With grants' }, { value: 'ungranted', label: 'Without grants' },
-  { value: 'limited', label: 'Name-limited grants' }, { value: 'available', label: 'Advertised operations' },
-] as const;
 
 interface Props {
   readonly pluginID: string;
@@ -32,8 +27,8 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
   const [mode, setMode] = useState<PermissionMode>('declared');
   const [draft, setDraft] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<PermissionFilter>('all');
-  const [group, setGroup] = useState<string>();
+  const [filters, setFilters] = useState<readonly PermissionFilter[]>(noSelection);
+  const [groups, setGroups] = useState<readonly string[]>(noSelection);
   const [collapsed, setCollapsed] = useState(noGroups);
   const [attempt, setAttempt] = useState(0);
   // Enter applies immediately; ordinary typing makes just one target search after the draft settles.
@@ -54,8 +49,8 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
   const [fence, setFence] = useState(() => ({ authority, expected: digest }));
   if (fence.authority !== authority) setFence({ authority, expected: digest });
   const expected = fence.expected;
-  const query = useMemo<PermissionQuery>(() => ({ resourceVersion: version, mode, search, filter, group, domain: 'resources' }), [version, mode, search, filter, group]);
-  const selection = JSON.stringify([authority, expected, attempt, mode, search, group, filter]);
+  const query = useMemo<PermissionQuery>(() => ({ resourceVersion: version, mode, search, filters, groups, domain: 'resources' }), [version, mode, search, filters, groups]);
+  const selection = JSON.stringify([authority, expected, attempt, mode, search, groups, filters]);
   const [revoked, setRevoked] = useState<{ readonly selection?: string; readonly failure: Failure; readonly epoch: number; readonly inventory?: string }>();
   const blocked = revoked?.selection === selection ? revoked : undefined;
   if (revoked?.selection !== undefined && !blocked) setRevoked({ ...revoked, selection: undefined });
@@ -68,8 +63,8 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
   const evidence = resources.current?.view?.catalogRevision ?? expected ?? last?.catalogRevision ?? blocked?.inventory;
   if (digest !== undefined && evidence !== undefined && digest !== evidence && (!blocked || blocked.failure === 'reset') && (!problem || problem === 'reset')) setFence({ authority, expected: digest });
   const resourceView = resources.current?.view ?? (!resources.current && last && (expected === undefined || last.catalogRevision === expected) ? last : undefined);
-  const hasURLs = resourceView !== undefined && resourceView.urlCount > 0 && resourceView.query.search === search && resourceView.query.filter === filter;
-  const urlQuery = useMemo<PermissionQuery | undefined>(() => hasURLs ? { resourceVersion: version, mode: 'declared', domain: 'urls', search, filter } : undefined, [hasURLs, version, search, filter]);
+  const hasURLs = resourceView !== undefined && resourceView.urlCount > 0 && resourceView.query.search === search && resourceView.query.filters === filters;
+  const urlQuery = useMemo<PermissionQuery | undefined>(() => hasURLs ? { resourceVersion: version, mode: 'declared', domain: 'urls', search, filters } : undefined, [hasURLs, version, search, filters]);
   const urls = usePermissionWindow(trust, blocked ? undefined : urlQuery, urlQuery && resourceView?.catalogRevision, attempt, read, noGroups);
   // URL grants have their own search and cursor. Changing only the resource group or scope does not reacquire them.
   const oldURLs = urls.last?.key.authority === trust && resourceView?.catalogRevision === urls.last.view?.catalogRevision ? urls.last.view : undefined;
@@ -84,12 +79,6 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
     || (metadata.error !== undefined && metadata.error !== null) || (metadata.snapshot !== undefined && metadata.snapshot.connectionID !== address.route.connection)
     || (fact !== undefined && fact.state !== 'loading'));
   const namespaced = address.reference.address.scope.some(part => part.dimension === 'namespace');
-  const directory = resourceView?.groups ?? noDirectory;
-  const options = useMemo(() => {
-    const groups = directory.map(name => ({ value: groupID(name), label: name || '(core)' }));
-    if (group !== undefined && !directory.includes(group)) groups.push({ value: groupID(group), label: group || '(core)' });
-    return [allGroups, ...groups];
-  }, [directory, group]);
   const { fold } = resources;
   const disclosure = { collapsed: useMemo(() => new Set([...collapsed].map(groupID)), [collapsed]), onToggle: (id: string) => {
     const raw = id.slice(groupID('').length);
@@ -98,8 +87,8 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
     setCollapsed(next);
     fold(next);
   } };
-  const narrowed = search !== '' || group !== undefined || filter !== 'all';
-  const clear = () => { setDraft(''); setSearch(''); setGroup(undefined); setFilter('all'); };
+  const narrowed = search !== '' || groups.length > 0 || filters.length > 0;
+  const clear = () => { setDraft(''); setSearch(''); setGroups(noSelection); setFilters(noSelection); };
   const anyRows = !!resourceView?.rows.length || !!urlView?.rows.length;
   const blocking = failure && (hide || !anyRows) ? failure : undefined;
   const showURLs = !blocking && (urlQuery !== undefined || urlView !== undefined) && (!urls.current?.failure || urlView !== undefined);
@@ -115,8 +104,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
       <WorkspaceToolbar label="Search and filter permissions">
         <SegmentedControl label="Permission targets" value={mode} options={namespaced ? namespacedOptions : clusterOptions} onValueChange={setMode} />
         <SearchField label="Search API groups, resources and URL paths" placeholder="Search groups, resources, URLs…" value={draft} onValueChange={value => { setDraft(value); if (!value.trim()) setSearch(''); }} onSubmit={() => setSearch(draft.trim())} />
-        <RichSelect label="API group" options={options} value={group === undefined ? allGroups.value : groupID(group)} onValueChange={id => setGroup(id === allGroups.value ? undefined : id.slice(groupID('').length))} />
-        <Select label="Permission state" width="normal" options={filters} value={filter} onValueChange={value => { const option = filters.find(item => item.value === value); if (option) setFilter(option.value); }} />
+        <PermissionFilters directory={resourceView?.groups} groups={groups} filters={filters} onGroupsChange={setGroups} onFiltersChange={setFilters} />
       </WorkspaceToolbar>
     </div>
     <div className={styles.panes} data-compact={compact}>

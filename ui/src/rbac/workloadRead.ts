@@ -8,7 +8,7 @@ export type WorkloadSelection =
   | { readonly scope: 'all-namespaces' | 'cluster' };
 
 export type WorkloadQuery = PermissionQuery & WorkloadSelection & {
-  readonly source?: string;
+  readonly sources: readonly string[];
 };
 
 interface ResourceName {
@@ -113,10 +113,10 @@ function matchesNamespaces(value: unknown, query: WorkloadSelection): boolean {
 }
 
 export async function readWorkloadPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, query: WorkloadQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, refresh: boolean): Promise<PermissionGrid<WorkloadRow, WorkloadContext>> {
-  const { scope, source: roleID } = query;
+  const { scope, sources: roleIDs } = query;
   const namespace = scope === 'namespace' ? query.namespace : '';
   const result = await callPermissionAction(pluginID, route, reference, 'kubernetes.workload-rbac-permissions.v1', query, cursor, collapsedGroups, signal, {
-    scope, ...(namespace && { namespace }), ...(scope === 'namespaces' && { namespaces: query.namespaces }), ...(roleID && { source: roleID }), ...(refresh && { refresh }),
+    scope, ...(namespace && { namespace }), ...(scope === 'namespaces' && { namespaces: query.namespaces }), ...(roleIDs.length > 0 && { sources: roleIDs }), ...(refresh && { refresh }),
   });
   if (!object(result) || result.scope !== scope || result.namespace !== namespace || !matchesNamespaces(result.namespaces, query) || typeof result.rulesRevision !== 'string' || !result.rulesRevision ||
     typeof result.watchIncomplete !== 'boolean' || !resourceName(result.serviceAccount) || (result.namespaceBounds !== null && !strings(result.namespaceBounds)) ||

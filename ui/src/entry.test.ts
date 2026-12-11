@@ -206,7 +206,7 @@ describe('the contribution', () => {
     const withTab = Object.entries(contributionV1.pages).flatMap(([id, page]) => (
       page.kind === 'detail' && page.definition.tabs.some(tab => tab.id === 'permissions') ? [id] : []
     ));
-    expect(withTab.sort()).toEqual(['clusterrole', 'cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'role', 'statefulset']);
+    expect(withTab.sort()).toEqual(['clusterrole', 'cronjob', 'daemonset', 'deployment', 'job', 'pod', 'replicaset', 'role', 'serviceaccount', 'statefulset']);
     for (const id of ['clusterrole', 'role'] as const) {
       const page = contributionV1.pages[id];
       expect(page.kind === 'detail' ? page.definition.tabs[0]?.id : undefined, id).toBe('permissions');

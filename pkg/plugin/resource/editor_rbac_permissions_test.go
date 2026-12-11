@@ -442,6 +442,9 @@ func TestRBACPermissionsRejectsInvalidOrChangedRecords(t *testing.T) {
 		{"non-string revision", versionInput(map[string]any{"resourceVersion": 52}), "INVALID_REQUEST", 0},
 		{"unknown parameter", versionInput(map[string]any{"resourceVersion": "opaque:52", "subject": "viewer"}), "INVALID_REQUEST", 0},
 		{"non-string collapsed group", versionInput(map[string]any{"resourceVersion": "opaque:52", "collapsedGroups": []any{"apps", true}}), "INVALID_REQUEST", 0},
+		{"non-string API group", versionInput(map[string]any{"resourceVersion": "opaque:52", "groups": []any{true}}), "INVALID_REQUEST", 0},
+		{"unknown plural permission state", versionInput(map[string]any{"resourceVersion": "opaque:52", "filters": []any{"granted", "unknown"}}), "INVALID_REQUEST", 0},
+		{"source filters on a declared role", versionInput(map[string]any{"resourceVersion": "opaque:52", "sources": []any{"Role/shop/viewer"}}), "INVALID_REQUEST", 0},
 		{"excessive page size", versionInput(map[string]any{"resourceVersion": "opaque:52", "mode": "all", "pageSize": 129}), "INVALID_REQUEST", 0},
 		{"malformed cursor", versionInput(map[string]any{"resourceVersion": "opaque:52", "mode": "all", "cursor": "not-a-cursor"}), "INVALID_REQUEST", 0},
 		{"missing incarnation", func(r *resourcev2.ActionRequest) { r.Reference.Incarnation = nil }, "INVALID_REQUEST", 0},
@@ -649,7 +652,7 @@ func BenchmarkRBACPermissionsProjection(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			view := rbacProjectionView{catalog: &catalog, rbacPermissionsParams: rbacPermissionsParams{pageSize: rbacPermissionsDefaultPage, filter: rbacFilterAll}}
+			view := rbacProjectionView{catalog: &catalog, rbacPermissionsParams: rbacPermissionsParams{pageSize: rbacPermissionsDefaultPage}}
 			b.ReportAllocs()
 			for b.Loop() {
 				matrix, err := projectRBACPermissionsV1(ctx, "42", rules, view)

@@ -1,7 +1,7 @@
 import { Matrix, usePendingVisible, type MatrixHeader, type MatrixMark } from '@omniviewdev/kit';
 import { useCallback, useMemo } from 'react';
 
-import type { PermissionContext, PermissionQuery, PermissionRow } from './read';
+import { permissionFilterLabels, type PermissionContext, type PermissionQuery, type PermissionRow } from './read';
 import type { WindowView } from './usePermissionWindow';
 
 const granted: MatrixMark = { icon: 'check', tone: 'success', label: 'Granted by these rules' };
@@ -30,10 +30,12 @@ function mark(row: PermissionRow, verb: string): MatrixMark | typeof Matrix.notA
     details: { label: subresourceCreate ? 'Subresource create only: parent resource names' : 'Resource names', values: names } };
 }
 
-const filterNames = { all: 'all permission states', granted: 'with grants', limited: 'name-limited grants', ungranted: 'without grants', available: 'advertised operations' };
 function selection(query: PermissionQuery) {
   const domain = query.domain === 'urls' ? 'Declared permissions by URL' : query.mode === 'all' ? 'Permissions by discovered resource' : 'Declared permissions by rule target';
-  return [domain, ...(query.domain === 'resources' ? [query.group === undefined ? 'all API groups' : query.group || '(core)'] : []), filterNames[query.filter], ...(query.search ? [`“${query.search}”`] : [])].join(' · ');
+  const groups = query.groups;
+  const groupName = !groups?.length ? 'all API groups' : groups.length === 1 ? groups[0] || '(core)' : `${groups.length} API groups`;
+  const filters = query.filters.length ? query.filters.map(value => permissionFilterLabels[value].toLowerCase()).join(' or ') : 'all permission states';
+  return [domain, ...(query.domain === 'resources' ? [groupName] : []), filters, ...(query.search ? [`“${query.search}”`] : [])].join(' · ');
 }
 
 type CellMark = MatrixMark | readonly MatrixMark[] | typeof Matrix.notApplicable | null;

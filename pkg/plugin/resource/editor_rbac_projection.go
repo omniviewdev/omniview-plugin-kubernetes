@@ -112,8 +112,8 @@ func projectRBACPermissionWindow(ctx context.Context, version string, rules []rb
 	if view.all {
 		source.catalog = view.catalog
 		groups, err = projection.groupDirectory(ctx, view, source)
-	} else if !view.scoped || view.urls || view.group != nil {
-		groups, err = projection.declaredGroupDirectory(ctx, resources, view.search)
+	} else if !view.scoped || view.urls || len(view.groups) != 0 {
+		groups, err = projection.declaredGroupDirectory(ctx, resources, view)
 	}
 	if err != nil {
 		return rbacPermissionsV1{}, err
@@ -145,24 +145,29 @@ func projectRBACPermissionWindow(ctx context.Context, version string, rules []rb
 }
 
 func (p *rbacProjection) projectResources(ctx context.Context, view rbacProjectionView, source rbacResourceSource, rules []*rbacv1.PolicyRule, result *rbacPermissionsV1) error {
-	prepared, verbs, err := p.prepareRules(ctx, rules, view.group)
+	prepared, verbs, err := p.prepareRules(ctx, rules, view.groups)
 	if err != nil {
 		return err
 	}
 	var advertised rbacAdvertisedAxis
 	visible := false
 	if view.all {
-		advertised = view.catalog.advertisedExtras(view.scope, view.group)
-		start, end := source.bounds(view.group)
+		start, end := source.bounds(view.groups)
 		visible = start != end
+		if visible {
+			advertised, err = view.catalog.advertisedExtras(view.scope, view.groups, verbs)
+			if err != nil {
+				return err
+			}
+		}
 	} else if view.summary && !view.scoped {
-		visible = hasRBACDeclaredGroup(prepared, view.group)
+		visible = hasRBACDeclaredGroup(prepared, view.groups)
 	} else {
 		source.declared, err = p.declaredTargets(ctx, prepared, view)
 		if err != nil {
 			return err
 		}
-		if view.scoped && view.group == nil {
+		if view.scoped && len(view.groups) == 0 {
 			result.Groups, err = p.groupDirectory(ctx, view, source)
 			if err != nil {
 				return err
@@ -266,18 +271,21 @@ func (p *rbacProjection) partitionRules(ctx context.Context, rules []rbacv1.Poli
 	return resources, urls, nil
 }
 
-func (p *rbacProjection) prepareRules(ctx context.Context, rules []*rbacv1.PolicyRule, group *string) ([]rbacPreparedRule, map[string]struct{}, error) {
+func (p *rbacProjection) prepareRules(ctx context.Context, rules []*rbacv1.PolicyRule, groups []string) ([]rbacPreparedRule, map[string]struct{}, error) {
 	var prepared []rbacPreparedRule
 	declaredVerbs := make(map[string]struct{})
 	for _, rule := range rules {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if group != nil {
+		if len(groups) != 0 {
 			if err := p.attempt(len(rule.APIGroups), rbacTextBytes(rule.APIGroups)); err != nil {
 				return nil, nil, err
 			}
-			if !slices.Contains(rule.APIGroups, *group) && !slices.Contains(rule.APIGroups, rbacv1.APIGroupAll) {
+			if !slices.ContainsFunc(rule.APIGroups, func(group string) bool {
+				_, found := slices.BinarySearch(groups, group)
+				return found || group == rbacv1.APIGroupAll
+			}) {
 				continue
 			}
 		}
@@ -1051,6 +1059,10 @@ func sortedRBACSet(values []string) []string {
 	return values
 }
 
+func oversizedRBACAxis() error {
+	return resourcev2.NewError("RESOURCE_LIMIT", "A permissions axis cannot exceed 128 verbs")
+}
+
 func (p *rbacProjection) columns(declared map[string]struct{}, defaults []string, advertised rbacAdvertisedAxis, visible bool) ([]string, error) {
 	if !visible {
 		return []string{}, nil
@@ -1059,7 +1071,7 @@ func (p *rbacProjection) columns(declared map[string]struct{}, defaults []string
 	// it. Charge only policy extras that do not already appear in discovery.
 	count := len(defaults) + advertised.size.nodes
 	if count > rbacPermissionsMaxVerbs {
-		return nil, resourcev2.NewError("RESOURCE_LIMIT", "A permissions axis cannot exceed 128 verbs")
+		return nil, oversizedRBACAxis()
 	}
 	if err := p.output.charge(len(defaults)+advertised.size.nodes, rbacTextBytes(defaults)+advertised.size.bytes); err != nil {
 		return nil, err
@@ -1073,7 +1085,7 @@ func (p *rbacProjection) columns(declared map[string]struct{}, defaults []string
 		} else {
 			count++
 			if count > rbacPermissionsMaxVerbs {
-				return nil, resourcev2.NewError("RESOURCE_LIMIT", "A permissions axis cannot exceed 128 verbs")
+				return nil, oversizedRBACAxis()
 			}
 			if err := p.output.charge(1, len(verb)); err != nil {
 				return nil, err

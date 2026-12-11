@@ -1,18 +1,22 @@
 import { callAction, jsonToValue, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
 
 export type PermissionMode = 'declared' | 'all';
-export type PermissionFilter = 'all' | 'granted' | 'limited' | 'ungranted' | 'available';
-export const permissionFilters = [
-  { value: 'all', label: 'All permission states' }, { value: 'granted', label: 'With grants' }, { value: 'ungranted', label: 'Without known grants' },
-  { value: 'limited', label: 'Name-limited grants' }, { value: 'available', label: 'Advertised operations' },
-] as const satisfies readonly { readonly value: PermissionFilter; readonly label: string }[];
+export const permissionFilterLabels = {
+  granted: 'With grants',
+  ungranted: 'Without grants',
+  limited: 'Name-limited grants',
+  available: 'Advertised operations',
+} as const;
+export type PermissionFilter = keyof typeof permissionFilterLabels;
+export const noSelection: readonly [] = [];
+
 export interface PermissionQuery {
   readonly resourceVersion: string;
   readonly mode: PermissionMode;
   readonly domain: 'resources' | 'urls';
   readonly search: string;
-  readonly group?: string;
-  readonly filter: PermissionFilter;
+  readonly groups?: readonly string[];
+  readonly filters: readonly PermissionFilter[];
 }
 const WINDOW_SIZE = 32;
 
@@ -72,9 +76,9 @@ export const permissionTarget = (value: unknown): value is Omit<PermissionRow, '
 const permissionRow = (value: unknown): value is PermissionRow => permissionTarget(value) && grantMap(value.cells);
 
 export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: Readonly<Record<string, string | boolean | readonly string[]>>): Promise<unknown> {
-  const { resourceVersion, mode, domain, search, group, filter } = query;
+  const { resourceVersion, mode, domain, search, groups, filters } = query;
   const input = { resourceVersion, pageSize: WINDOW_SIZE, ...(mode === 'all' && { mode }), ...(domain === 'urls' && { domain }),
-    ...(search && { search }), ...(group !== undefined && { group }), ...(filter !== 'all' && { filter }),
+    ...(search && { search }), ...(groups?.length && { groups }), ...(filters.length > 0 && { filters }),
     ...(collapsedGroups.length > 0 && { collapsedGroups }), ...(cursor && { cursor }), ...extra };
   return valueToJSON(await callAction({ pluginID, signal, request: { route, reference, action, input: jsonToValue(input) } }));
 }
