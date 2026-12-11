@@ -1,19 +1,22 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { useConnectionSettings } from '../connectionSettings';
 import { accessorOf, held } from '../connectionSettings.testing';
-import type { ConnectionSettingsResultV1 } from '../contract/v1';
+import type { ConnectionSettingsResultV1, ConnectionSettingsV1 } from '../contract/v1';
 
 import { NodeShellSettings } from './nodeShellSettings';
 import { settle } from './organization/testing';
 
-// The Node shell card of one connection's settings, over a fake of the host's accessor: a field for each setting it answers (the connection's own value, else the inherited one as the placeholder), one write for a Save, Use default, the plugin's words on the field
-// it refuses, and every state the accessor can say. What is typed goes to the accessor only.
+function NodeCard({ accessor }: { readonly accessor: ConnectionSettingsV1 }) {
+  const [answer, reload] = useConnectionSettings(accessor, 'north');
+  return <NodeShellSettings accessor={accessor} connection="north" answer={answer} reload={reload} openSettings={() => undefined} />;
+}
 
 const SAVED = { node_shell_image: 'busybox:1.35.0' };
 const mount = (first?: ConnectionSettingsResultV1) => {
   const fake = accessorOf(first);
-  render(<NodeShellSettings accessor={fake.accessor} connection="north" name="North prod" openSettings={() => undefined} />);
+  render(<NodeCard accessor={fake.accessor} />);
   return fake;
 };
 const box = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name });
@@ -25,16 +28,17 @@ const type = (name: string, value: string) => {
 };
 const card = () => screen.findByRole('heading', { name: 'Node shell' });
 const values = () => [box('Image'), box('Namespace')].map((field) => field.value);
-const inDialog = (name: string) => {
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name }));
-};
 
 describe('the Node shell card: its fields', () => {
-  it('draws a field for each setting the host answers, without the card\'s title in its label: the connection\'s own value, else empty with the inherited one as the placeholder; a setting of another label and type appears with no code, read-only', async () => {
+  it('edits only Node shell overrides; other kinds of Node shell fields are read-only', async () => {
     const first = held(SAVED);
-    mount({ ...first, settings: [...first.settings, { id: 'retries', label: 'Retries', type: 'integer', inherited: '3', value: '5' }] });
+    mount({ ...first, settings: [...first.settings,
+      { id: 'node_shell_retries', label: 'Retries', type: 'integer', inherited: '3', value: '5' },
+      { id: 'audit_evidence_source', label: 'Audit evidence source', type: 'select', inherited: '', value: 'kind-file' },
+    ] });
     await card();
     expect([box('Image'), box('Namespace'), box('Retries')].map((field) => [field.getAttribute('placeholder'), field.value, field.readOnly])).toEqual([['busybox:1.37.0', 'busybox:1.35.0', false], ['kube-system', '', false], ['3', '5', true]]);
+    expect(screen.queryByRole('textbox', { name: 'Audit evidence source' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Use default' })).toHaveLength(1);
   });
 
@@ -119,35 +123,12 @@ describe('the Node shell card: its states', () => {
     expect(screen.queryByRole('button', { name: 'Save' })?.getAttribute('aria-disabled')).toBe(readOnly === undefined ? undefined : 'true');
   });
 
-  it('says how many stored values are not applied, with Clear, which asks first (titled for the connection) and then clears everything this connection holds, and no more', async () => {
-    const { write } = mount(held(SAVED, { withheld: 2 }));
-    expect(await screen.findByText('2 not applied')).toBeInTheDocument();
-    press('Clear');
-    expect(within(screen.getByRole('dialog', { name: 'Clear Node shell settings for North prod?' })).getByRole('button', { name: 'Cancel' })).toHaveFocus();
-    inDialog('Cancel');
-    expect(write).not.toHaveBeenCalled();
-    write.mockResolvedValueOnce({ ok: false, reason: 'notRunning' });
-    press('Clear');
-    inDialog('Clear');
-    expect(await screen.findByText('Could not clear')).toBeInTheDocument();
-    inDialog('Clear');
-    await waitFor(() => { expect(screen.queryByText(/\d not applied/)).toBeNull(); });
-    expect(write).toHaveBeenLastCalledWith('north', { clearAll: true });
-    expect([screen.queryByRole('dialog'), box('Image').value]).toEqual([null, '']);
-  });
-
-  it('says the saved settings cannot be read, with Reset…, which asks first (for every connection) and then empties them and draws the card from a fresh read', async () => {
-    const { resetAll } = mount({ ok: false, reason: 'corrupt' });
-    expect(await screen.findByText('Saved Node shell settings cannot be read. Reset to continue.')).toBeInTheDocument();
-    expect(screen.queryByRole('textbox')).toBeNull();
-    press('Reset…');
-    expect(screen.getByRole('dialog', { name: 'Reset Node shell settings for all connections?' })).toBeInTheDocument();
-    inDialog('Cancel');
+  it('reports unreadable settings without offering to wipe overrides from other cards or connections', async () => {
+    const { resetAll, write } = mount({ ok: false, reason: 'corrupt' });
+    expect(await screen.findByText('Saved plugin connection settings cannot be read.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reset|clear/i })).toBeNull();
     expect(resetAll).not.toHaveBeenCalled();
-    press('Reset…');
-    inDialog('Reset');
-    expect(await screen.findByRole('textbox', { name: 'Image' })).toBeInTheDocument();
-    expect([resetAll.mock.calls.length, screen.queryByText(/cannot be read/)]).toEqual([1, null]);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -160,9 +141,10 @@ describe('the Node shell card: its states', () => {
     expect([read.mock.calls.length, screen.queryByRole('heading')]).toEqual([1, null]);
   });
 
-  it('draws the card for values that are kept and no setting uses, so that they can be cleared', async () => {
+  it('reports withheld plugin-wide values without clearing that table from this card', async () => {
     mount(held({}, { settings: [], withheld: 1 }));
-    expect(await screen.findByText('1 not applied')).toBeInTheDocument();
+    expect(await screen.findByText('1 not applied across plugin connections')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
 });
 
@@ -183,7 +165,7 @@ describe('the Node shell card: what it follows', () => {
     const fake = accessorOf();
     const older = Promise.withResolvers<ConnectionSettingsResultV1>();
     fake.read.mockImplementationOnce(() => older.promise);
-    render(<NodeShellSettings accessor={fake.accessor} connection="north" name="North prod" openSettings={() => undefined} />);
+    render(<NodeCard accessor={fake.accessor} />);
     act(() => {
       fake.change(held(SAVED));
     });

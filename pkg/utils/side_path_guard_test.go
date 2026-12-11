@@ -78,6 +78,7 @@ const (
 	buildersWhy  = "the layer that builds the clients of a connection: the tie to the identity is installed here (WithRequestWrap), and so is the leased credential (WithBoundAuth)"
 	helmSettings = "Helm's settings, for the paths of its repositories and caches: the cluster it acts on is the generation's (Helm's own getter, restClientGetter), and the getters are listed below"
 	generationOf = "uses the clients, the configuration and the HTTP client of the connection's generation, which its lifetime and its credential tie"
+	auditReader  = "plugin/auditevidence/minikube.go"
 )
 
 // streamPackages are the packages that open an upgraded stream; every selector of them counts, and only streamsFile may use them.
@@ -129,12 +130,14 @@ var allowed = map[string]map[string]string{
 		"plugin/helm/service.go":                   "Helm " + generationOf,
 		"plugin/helm/release_resourcer.go":         "Helm " + generationOf,
 		"plugin/helm/storage.go":                   "Helm " + generationOf,
+		auditReader:                               "the selected audit credential is separate from the connection's user; reject kubeconfig auth providers and inspect only TLS trust on the live owner transport",
 	},
 }
 
 // needs are the names that a file has to use as well, as the proof of what it is listed for.
 var needs = map[string]string{
 	"plugin/metric/handler.go": "KubeClientsFromContext",
+	"plugin/auditevidence/provider.go": "StreamContext",
 }
 
 func isAllowed(class, file string) bool {
@@ -223,6 +226,10 @@ func TestNoClientIsBuiltAndNoStreamOpenedAndNoCredentialReadOutsideThePlacesThat
 		for file, names := range files {
 			sort.Strings(names)
 			assert.True(t, isAllowed(class, file), "%s uses %v (%s), which builds a client, opens a stream or reads the credential of one: take what it needs from KubeClientsFromContext, and open a stream through NewTerminalExecutor or NewPortForwarder with a context from FileIdentitySession or ClientSet.StreamContext; if this is a place whose clients something else ties, list it in allowed with why", file, names, class)
+			if class == "credentials" && file == auditReader {
+				assert.Equal(t, []string{"AuthProvider", "HTTPClient", "Transport"}, names,
+					"the API audit reader may reject a source auth provider and compare owner TLS trust, but cannot read the connection credential")
+			}
 		}
 		for entry := range allowed[class] {
 			used := false

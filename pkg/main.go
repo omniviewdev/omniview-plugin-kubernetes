@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/auditevidence"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
@@ -66,7 +67,7 @@ func main() {
 
 	plugin := sdk.NewPlugin(sdk.PluginOpts{
 		ID: pluginid.ID,
-		Settings: []settings.Setting{
+		Settings: append([]settings.Setting{
 			{
 				ID:          "kubeconfigs",
 				Label:       "Kubeconfigs",
@@ -126,7 +127,7 @@ func main() {
 			},
 			exec.NodeShellImageSetting(),
 			exec.NodeShellNamespaceSetting(),
-		},
+		}, auditevidence.Settings()...),
 	})
 
 	// sdk.NewPlugin has installed the SDK logger and its level. Route zap's

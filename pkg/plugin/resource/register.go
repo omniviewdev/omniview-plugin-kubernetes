@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/omniview/kubernetes/pkg/plugin/auditevidence"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -21,6 +22,9 @@ func Register(plugin *sdk.Plugin, retireMetrics func(string), broker *credential
 		panic(fmt.Sprintf("failed to build resource provider: %v", err))
 	}
 	sdk.RegisterResourcePlugin(plugin, provider)
+	if err := auditevidence.Register(plugin, provider.WithClient); err != nil {
+		panic(fmt.Sprintf("failed to register audit evidence: %v", err))
+	}
 	return provider.withStreamingClient, provider.WithClient
 }
 
