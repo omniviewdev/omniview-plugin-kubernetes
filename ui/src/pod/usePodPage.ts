@@ -119,8 +119,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const overview = useMemo(() => (pod === undefined ? undefined : podOverview(pod, addressKey)), [pod, addressKey]);
   const selected = connection.chosen?.id;
   const { currentRecord } = view;
-  const actionable = status.kind === 'ready' && !view.refreshing && route.page === podDefinition.detail.page &&
-    !Object.hasOwn(route.params, 'connection');
+  const readableRoute = status.kind === 'ready' && route.page === podDefinition.detail.page && !Object.hasOwn(route.params, 'connection');
+  const actionable = readableRoute && !view.refreshing;
   const current = actionable && route.connection === selected;
   const terminating = deletionInProgress(record);
   const remove = detailDeleteAction(deleteResources, actionable && connection.unambiguous ? view.deleteTarget : undefined, terminating);
@@ -189,7 +189,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           resolve: detailTarget,
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
-          secondaryTabs: objectTabContent(podPermissionsTab, plugin, view, actionable, connection.unambiguous),
+          secondaryTabs: objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
         })
       : undefined;
   const source: DetailSource = {

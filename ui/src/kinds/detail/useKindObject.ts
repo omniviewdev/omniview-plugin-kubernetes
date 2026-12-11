@@ -155,12 +155,12 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const snapshot = collection.acquired?.page;
   // A receipt from another publication cannot authorize the displayed record.
   const publication = snapshot === everything ? snapshot?.view : undefined;
-  const observed =
+  const admitted =
     record !== undefined &&
     reading &&
     state.kind === 'loaded' &&
     failure === undefined &&
-    !refreshing &&
+    !collection.isSyncing && !collection.resources.isPlaceholderData &&
     collection.isAcquiredRequestCurrent &&
     collection.isSynced &&
     publication?.readableGeneration !== undefined &&
@@ -171,6 +171,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     matchesAcquisition(record, acquired)
       ? record
       : undefined;
+  // Background fetching leaves the current readable generation intact. Mutations
+  // and live outlets still require the fetch to settle.
+  const observed = refreshing ? undefined : admitted;
   let deleteTarget: KindObjectView['deleteTarget'];
   if (observed !== undefined && acquired !== undefined && served !== undefined && collection.isSynced && collection.resources.isSuccess) {
     const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);
@@ -179,7 +182,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
       deleteTarget = () => !following || extensionRootOf(observed) !== undefined ? target : undefined;
     }
   }
-  const readable = observed !== undefined && observed.record.representation.id === acquired?.target.representation ? observed : undefined;
+  const readable = admitted !== undefined && admitted.record.representation.id === acquired?.target.representation ? admitted : undefined;
 
   return {
     state,

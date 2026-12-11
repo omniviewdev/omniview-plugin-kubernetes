@@ -56,6 +56,8 @@ export function PermissionMatrix<TRow extends PermissionRow>({ query, view, labe
   const more = usePendingVisible(awaiting ? false : view?.continuation ?? false, { minVisibleMs: 0 });
   const byID = view?.byID;
   const headers = view?.columns ?? empty;
+  const shown = view?.query ?? query;
+  const label = useMemo(() => title ?? selection(shown), [title, shown]);
   const columns = useMemo(() => markSample ? headers.map(header => ({ ...header, markSample })) : headers, [headers, markSample]);
   const cell = useCallback((id: string, verb: string): CellMark => {
     const row = byID!.get(id)!;
@@ -63,10 +65,8 @@ export function PermissionMatrix<TRow extends PermissionRow>({ query, view, labe
     return custom === undefined ? mark(row, verb) : custom;
   }, [byID, renderMark]);
   if (!view && !slow) return null;
-  const shown = view?.query ?? query;
   const urls = shown.domain === 'urls';
-  const label = title ?? selection(shown);
-  return <Matrix label={awaiting && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={columns} cell={cell}
-    pending={slow && !view} groupDisclosure={disclosure} viewport={{ height: 'fill', resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: next, onRangeChange: range }}
+  return <Matrix label={slow && view ? `Previous results: ${label}` : label} layout="expanded" columnSizing="content" corner={urls ? 'Non-resource URLs' : ''} rows={view?.rows ?? empty} columns={columns} cell={cell}
+    pending={slow && !view} groupDisclosure={disclosure} viewport={{ height: 'fill', resetKey: view?.snapshotKey, endKey: view?.nextCursor, onEndReached: awaiting ? undefined : next, onRangeChange: awaiting ? undefined : range }}
     activity={slow && view ? { placement: 'header', label: 'Updating permissions' } : !awaiting && more ? { placement: 'tail', label: urls ? 'Loading more URL patterns' : 'Loading more resource targets' } : undefined} />;
 }

@@ -33,6 +33,7 @@ export interface WorkloadContext extends PermissionContext {
   readonly sources: readonly GrantSource[];
   readonly roleSources: RoleSources;
   readonly issues: readonly CoverageIssue[];
+  readonly watchRevision?: string;
   readonly watchIncomplete: boolean;
   /** Null permits namespace discovery. Otherwise the connection admits only these namespaces. */
   readonly namespaceBounds: readonly string[] | null;
@@ -119,12 +120,13 @@ export async function readWorkloadPermissions(pluginID: string, route: AccessRou
     scope, ...(namespace && { namespace }), ...(scope === 'namespaces' && { namespaces: query.namespaces }), ...(roleIDs.length > 0 && { sources: roleIDs }), ...(refresh && { refresh }),
   });
   if (!object(result) || result.scope !== scope || result.namespace !== namespace || !matchesNamespaces(result.namespaces, query) || typeof result.rulesRevision !== 'string' || !result.rulesRevision ||
+    (result.watchRevision !== undefined && (typeof result.watchRevision !== 'string' || !/^[^:\s]+:(?:0|[1-9]\d*)$/u.test(result.watchRevision))) ||
     typeof result.watchIncomplete !== 'boolean' || !resourceName(result.serviceAccount) || (result.namespaceBounds !== null && !strings(result.namespaceBounds)) ||
     !Array.isArray(result.sources) || !result.sources.every(source) || !Array.isArray(result.issues) || !result.issues.every(issue) ||
     !Array.isArray(result.nameSets) || !result.nameSets.every(nameSet) || !roleBindings(result.roleSources, result.sources)) {
     throw new TypeError('Invalid workload permission scope or evidence.');
   }
-  const { nameSets, roleSources, rulesRevision, serviceAccount, sources, issues, watchIncomplete, namespaceBounds } = result;
+  const { nameSets, roleSources, rulesRevision, serviceAccount, sources, issues, watchRevision, watchIncomplete, namespaceBounds } = result;
   const grid = decodePermissionGrid(result, query, values => workloadRows(values, nameSets, roleSources));
-  return { ...grid, context: { rulesRevision, serviceAccount, sources, roleSources, issues, watchIncomplete, namespaceBounds } };
+  return { ...grid, context: { rulesRevision, serviceAccount, sources, roleSources, issues, ...(watchRevision !== undefined && { watchRevision }), watchIncomplete, namespaceBounds } };
 }

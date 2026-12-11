@@ -159,7 +159,8 @@ export function useKindDetailPage(
   );
   // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own; not known (or not yet) is no fact, so a contributor's condition on it never matches.
   const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
-  const actionable = status.kind === 'ready' && !view.refreshing && route.page === page && !Object.hasOwn(route.params, 'connection');
+  const readableRoute = status.kind === 'ready' && route.page === page && !Object.hasOwn(route.params, 'connection');
+  const actionable = readableRoute && !view.refreshing;
   // Kind-specific actions and outlets still require the explicit route.
   const current = actionable && route.connection === selected;
   const eligible = placeExtensions && plugin === 'kubernetes' && current;
@@ -191,8 +192,8 @@ export function useKindDetailPage(
       ? detailView(overview, {
           kind: kind.kind, namespace, age, commands, ...own, actions,
           operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual, containers,
-          ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, actionable, connection.unambiguous),
-          secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, actionable, connection.unambiguous),
+          ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
+          secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous),
         })
       : undefined;
   const source: DetailSource = {
