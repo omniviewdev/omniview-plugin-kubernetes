@@ -460,7 +460,6 @@ type rbacProjectionView struct {
 	catalog    *rbacTargetCatalog
 	scope      rbacTargetScope
 	scoped     bool // Workload views separate request scopes, not just discovery evidence.
-	across     bool // Preserve name limits independently in each namespace.
 	binding    [sha256.Size]byte
 }
 

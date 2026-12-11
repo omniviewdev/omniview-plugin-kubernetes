@@ -226,9 +226,9 @@ func (p *rbacProjection) resourceWindow(ctx context.Context, view rbacProjection
 	}
 	keys := make([]rbacPermissionTarget, 0, min(view.pageSize, end-start))
 	resume := start
-	var flags map[rbacScopedVerb]uint8
+	var coverage map[string]rbacVerbCoverage
 	if view.filter == rbacFilterLimited {
-		flags = make(map[rbacScopedVerb]uint8)
+		coverage = make(map[string]rbacVerbCoverage)
 	}
 	for i := start; i < end; {
 		if err := ctx.Err(); err != nil {
@@ -249,7 +249,7 @@ func (p *rbacProjection) resourceWindow(ctx context.Context, view rbacProjection
 			matches = found && len(known.Advertised) != 0
 		case rbacFilterGranted, rbacFilterLimited, rbacFilterUngranted:
 			var err error
-			matches, err = p.matchesGrantFilter(ctx, key, rules, view, flags)
+			matches, err = p.matchesGrantFilter(ctx, key, rules, view.filter, coverage)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -271,15 +271,12 @@ func (p *rbacProjection) resourceWindow(ctx context.Context, view rbacProjection
 	return keys, 0, nil
 }
 
-type rbacScopedVerb struct{ namespace, verb string }
-
 // Evaluate row predicates with the same covering targets and name applicability
 // as the cells, without allocating or unioning name sets for off-window rows.
-func (p *rbacProjection) matchesGrantFilter(ctx context.Context, key rbacPermissionTarget, rules []rbacPreparedRule, view rbacProjectionView, flags map[rbacScopedVerb]uint8) (bool, error) {
-	const limited, full = uint8(1), uint8(2)
+func (p *rbacProjection) matchesGrantFilter(ctx context.Context, key rbacPermissionTarget, rules []rbacPreparedRule, filter rbacRowFilter, coverage map[string]rbacVerbCoverage) (bool, error) {
 	var buffer [6]rbacPermissionTarget
 	candidates := rbacResourceCandidates(buffer[:0], key)
-	clear(flags)
+	clear(coverage)
 	for i := range rules {
 		rule := &rules[i]
 		if err := ctx.Err(); err != nil {
@@ -305,43 +302,39 @@ func (p *rbacProjection) matchesGrantFilter(ctx context.Context, key rbacPermiss
 		}
 		names := rule.terms.names
 		empty := len(names) != 0 && names[0] == ""
+		var role *rbacEvidenceRole
+		if p.evidence != nil {
+			role = &p.evidence.roles[rule.terms.origin-1]
+		}
 		for _, verb := range rule.terms.verbs {
 			grant := rbacNameGrant(verb, key.resource, len(names), empty)
 			if grant == rbacNoGrant {
 				continue
 			}
-			if view.filter != rbacFilterLimited {
-				return view.filter == rbacFilterGranted, nil
+			if filter != rbacFilterLimited {
+				return filter == rbacFilterGranted, nil
 			}
-			flag := limited
-			if grant == rbacFullGrant {
-				flag = full
+			current := coverage[verb]
+			current.add(role, grant == rbacFullGrant)
+			if verb == rbacv1.VerbAll && current.broadFull {
+				return false, nil // A broad wildcard dominates every local grant.
 			}
-			if !view.across {
-				if flag == full && verb == rbacv1.VerbAll {
-					return false, nil
-				}
-				flags[rbacScopedVerb{verb: verb}] |= flag
-				continue
-			}
-			namespaces := p.evidence.roles[rule.terms.origin-1].namespaces
-			if err := p.attempt(len(namespaces), 0); err != nil {
-				return false, err
-			}
-			for _, namespace := range namespaces {
-				flags[rbacScopedVerb{namespace, verb}] |= flag
-			}
+			coverage[verb] = current
 		}
 	}
-	if view.filter != rbacFilterLimited {
-		return view.filter == rbacFilterUngranted, nil
+	if filter != rbacFilterLimited {
+		return filter == rbacFilterUngranted, nil
 	}
-	if flags[rbacScopedVerb{verb: rbacv1.VerbAll}]&full != 0 {
-		return false, nil // A global wildcard dominates every local grant.
+	namespaceCount := 1
+	if p.evidence != nil {
+		namespaceCount = p.evidence.namespaceCount
 	}
-	for scope, flag := range flags {
-		if flag == limited && flags[rbacScopedVerb{verb: scope.verb}]&full == 0 &&
-			flags[rbacScopedVerb{scope.namespace, rbacv1.VerbAll}]&full == 0 {
+	wildcard := coverage[rbacv1.VerbAll]
+	for _, grant := range coverage {
+		for i := range grant.full {
+			grant.full[i] |= wildcard.full[i]
+		}
+		if grant.flags(namespaceCount)&rbacCoverageNames != 0 {
 			return true, nil
 		}
 	}

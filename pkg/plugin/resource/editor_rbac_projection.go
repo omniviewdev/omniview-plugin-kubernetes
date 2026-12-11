@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"maps"
+	"math/bits"
 	"slices"
 	"strings"
 
@@ -529,6 +530,10 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 	}
 	columnBytes := rbacTextBytes(columns)
 	rows := make([]rbacPermissionRowV1, 0, len(keys))
+	var coverage map[string]rbacVerbCoverage
+	if p.evidence != nil && p.evidence.namespaceCount != 1 {
+		coverage = make(map[string]rbacVerbCoverage)
+	}
 	if keys[0].url != "" {
 		for i := range p.evidenceRoles() {
 			role := &p.evidence.roles[i]
@@ -557,7 +562,7 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 		}
 		row := rbacPermissionRowV1{ID: target.id(), Group: target.group, Resource: target.resource, NonResourceURL: target.url, Operations: operations}
 		if p.evidence != nil {
-			if err := p.workloadRow(ctx, target, rowScopeUnknown(view, target), matches, columns, columnBytes, &row); err != nil {
+			if err := p.workloadRow(ctx, target, rowScopeUnknown(view, target), matches, columns, columnBytes, coverage, &row); err != nil {
 				return nil, err
 			}
 		} else if err := p.cells(ctx, matches, columns, columnBytes, target.resource, func(verb string) bool {
@@ -585,11 +590,12 @@ func (p *rbacProjection) rows(ctx context.Context, declared map[rbacPermissionTa
 }
 
 type rbacProjectionEvidence struct {
-	origins   map[*rbacv1.PolicyRule]int
-	roles     []rbacEvidenceRole
-	nameSets  [][]string
-	nameRefs  map[rbacNameRefKey]int
-	nameIndex map[[sha256.Size]byte]int
+	origins        map[*rbacv1.PolicyRule]int
+	roles          []rbacEvidenceRole
+	nameSets       [][]string
+	nameRefs       map[rbacNameRefKey]int
+	nameIndex      map[[sha256.Size]byte]int
+	namespaceCount int // Zero means the query covers an unbounded set of namespaces.
 }
 
 type rbacNameRefKey struct {
@@ -600,9 +606,77 @@ type rbacNameRefKey struct {
 type rbacEvidenceRole struct {
 	id         string
 	sourceIDs  []string
-	namespaces []string // Empty namespace means a ClusterRoleBinding.
+	namespaces rbacNamespaceMask
+	broad      bool // Applies across the query without a local namespace constraint.
 	grants     map[rbacPermissionTarget]rbacVerbGrants
 	prefixes   rbacURLPrefixes
+}
+
+// One bit per namespace with local evidence, not per requested namespace.
+// An observation cannot have more binding namespaces than retained sources.
+type rbacNamespaceMask [(workloadRBACMaxSources + 63) / 64]uint64
+
+type rbacCoverageFlags uint8
+
+const (
+	rbacCoverageNamespaceGap rbacCoverageFlags = 1 << iota
+	rbacCoverageNames
+)
+
+type rbacVerbCoverage struct {
+	full, named           rbacNamespaceMask
+	broadFull, broadNamed bool
+}
+
+func (c *rbacVerbCoverage) add(role *rbacEvidenceRole, full bool) {
+	if role == nil || role.broad {
+		if full {
+			c.broadFull = true
+		} else {
+			c.broadNamed = true
+		}
+		return
+	}
+	dst := &c.named
+	if full {
+		dst = &c.full
+	}
+	for i := range dst {
+		dst[i] |= role.namespaces[i]
+	}
+}
+
+// Report name restrictions only where full grants do not dominate them.
+// A broad named grant covers every namespace but may be made unrestricted
+// by a combination of local grants in every member of a finite selection.
+func (c rbacVerbCoverage) flags(namespaceCount int) rbacCoverageFlags {
+	if c.broadFull {
+		return 0
+	}
+	if c.broadNamed && namespaceCount == 0 {
+		return rbacCoverageNames
+	}
+	var fullCount, anyCount int
+	var named bool
+	for i := range c.full {
+		fullCount += bits.OnesCount64(c.full[i])
+		anyCount += bits.OnesCount64(c.full[i] | c.named[i])
+		named = named || c.named[i]&^c.full[i] != 0
+	}
+	if c.broadNamed {
+		if fullCount < namespaceCount {
+			return rbacCoverageNames
+		}
+		return 0
+	}
+	var flags rbacCoverageFlags
+	if namespaceCount == 0 || anyCount < namespaceCount {
+		flags |= rbacCoverageNamespaceGap
+	}
+	if named {
+		flags |= rbacCoverageNames
+	}
+	return flags
 }
 
 func (p *rbacProjection) evidenceRoles() []rbacEvidenceRole {
@@ -630,8 +704,8 @@ func rowScopeUnknown(view rbacProjectionView, target rbacPermissionTarget) bool 
 	return !known
 }
 
-func (p *rbacProjection) workloadRow(ctx context.Context, target rbacPermissionTarget, unknown bool, matches []rbacVerbGrants, columns []string, columnBytes int, row *rbacPermissionRowV1) error {
-	if err := p.output.charge(2, len("evidence")+len("scopeUnknown")); err != nil {
+func (p *rbacProjection) workloadRow(ctx context.Context, target rbacPermissionTarget, unknown bool, matches []rbacVerbGrants, columns []string, columnBytes int, coverage map[string]rbacVerbCoverage, row *rbacPermissionRowV1) error {
+	if err := p.output.charge(3, len("evidence")+len("scopeUnknown")+len("coverage")); err != nil {
 		return err
 	}
 	workload := &rbacWorkloadRow{scopeUnknown: unknown}
@@ -648,10 +722,14 @@ func (p *rbacProjection) workloadRow(ctx context.Context, target rbacPermissionT
 			workload.cells = make(map[string]int)
 		}
 		workload.cells[verb] = ref
+		if coverage == nil && ref != 0 {
+			return p.addWorkloadCoverage(workload, verb, rbacCoverageNames)
+		}
 		return nil
 	}); err != nil || len(workload.cells) == 0 {
 		return err
 	}
+	clear(coverage)
 	workload.evidence = make(map[string]map[string]int, len(workload.cells))
 	var buffer [6]rbacVerbGrants
 	for i := range p.evidence.roles {
@@ -681,11 +759,34 @@ func (p *rbacProjection) workloadRow(ctx context.Context, target rbacPermissionT
 				workload.evidence[verb] = make(map[string]int)
 			}
 			workload.evidence[verb][role.id] = ref
+			if coverage != nil {
+				grant := coverage[verb]
+				grant.add(role, names == nil)
+				coverage[verb] = grant
+			}
 			return nil
 		}); err != nil {
 			return err
 		}
 	}
+	for verb, grant := range coverage {
+		if flags := grant.flags(p.evidence.namespaceCount); flags != 0 {
+			if err := p.addWorkloadCoverage(workload, verb, flags); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (p *rbacProjection) addWorkloadCoverage(row *rbacWorkloadRow, verb string, flags rbacCoverageFlags) error {
+	if err := p.output.charge(1, len(verb)+1); err != nil {
+		return err
+	}
+	if row.coverage == nil {
+		row.coverage = make(map[string]rbacCoverageFlags)
+	}
+	row.coverage[verb] = flags
 	return nil
 }
 

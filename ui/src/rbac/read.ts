@@ -71,7 +71,7 @@ export const permissionTarget = (value: unknown): value is Omit<PermissionRow, '
 
 const permissionRow = (value: unknown): value is PermissionRow => permissionTarget(value) && grantMap(value.cells);
 
-export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: Readonly<Record<string, string | boolean>>): Promise<unknown> {
+export async function callPermissionAction(pluginID: string, route: AccessRoute, reference: ResourceReference, action: string, query: PermissionQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, extra?: Readonly<Record<string, string | boolean | readonly string[]>>): Promise<unknown> {
   const { resourceVersion, mode, domain, search, group, filter } = query;
   const input = { resourceVersion, pageSize: WINDOW_SIZE, ...(mode === 'all' && { mode }), ...(domain === 'urls' && { domain }),
     ...(search && { search }), ...(group !== undefined && { group }), ...(filter !== 'all' && { filter }),

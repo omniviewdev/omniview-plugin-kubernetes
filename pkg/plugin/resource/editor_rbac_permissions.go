@@ -184,6 +184,7 @@ type rbacPermissionRowV1 struct {
 
 type rbacWorkloadRow struct {
 	cells        map[string]int
+	coverage     map[string]rbacCoverageFlags
 	evidence     map[string]map[string]int
 	scopeUnknown bool
 }
@@ -259,6 +260,11 @@ func rbacRowsValue(ctx context.Context, rows []rbacPermissionRowV1) (resourcev2.
 				evidence[verb] = resourcev2.Value{Kind: "map", Map: grants}
 			}
 			fields["evidence"] = resourcev2.Value{Kind: "map", Map: evidence}
+			coverage := make(map[string]resourcev2.Value, len(row.workload.coverage))
+			for verb, flags := range row.workload.coverage {
+				coverage[verb] = resourcev2.Value{Kind: "int64", Int: strconv.Itoa(int(flags))}
+			}
+			fields["coverage"] = resourcev2.Value{Kind: "map", Map: coverage}
 			fields["scopeUnknown"] = resourcev2.Value{Kind: "bool", Bool: row.workload.scopeUnknown}
 		}
 		values[i] = resourcev2.Value{Kind: "map", Map: fields}

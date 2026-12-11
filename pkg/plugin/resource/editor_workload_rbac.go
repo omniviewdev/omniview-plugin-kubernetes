@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"crypto/sha256"
 	"slices"
 	"strconv"
 
@@ -20,6 +21,7 @@ type workloadRBACScope string
 
 const (
 	workloadRBACNamespace     workloadRBACScope = "namespace"
+	workloadRBACNamespaces    workloadRBACScope = "namespaces"
 	workloadRBACCluster       workloadRBACScope = "cluster"
 	workloadRBACAllNamespaces workloadRBACScope = "all-namespaces"
 )
@@ -28,15 +30,24 @@ type workloadRBACParams struct {
 	rbacPermissionsParams
 	scope             workloadRBACScope
 	namespace, source string
+	namespaces        []string
 	refresh           bool
 }
 
 type workloadRBACSelection struct {
-	scope               workloadRBACScope
-	namespace           string
-	bindings            []string // Empty namespace entry requests an all-namespace RoleBinding list.
-	namespaceBounds     []string // Nil if the connection's scope is unrestricted.
-	restricted, limited bool
+	scope           workloadRBACScope
+	namespace       string
+	key             string
+	bindings        []string // Empty namespace entry requests an all-namespace RoleBinding list.
+	namespaceBounds []string // Nil if the connection's scope is unrestricted.
+	restricted      bool
+}
+
+func (s workloadRBACSelection) namespaces() []string {
+	if s.scope == workloadRBACNamespace || s.scope == workloadRBACNamespaces {
+		return s.bindings
+	}
+	return nil
 }
 
 var (
@@ -74,19 +85,21 @@ func workloadRBACDescriptor() resourcev2.ActionDescriptor {
 	d.Description = "Resolves readable Kubernetes RBAC grants for the workload's service account, with role and binding evidence. Does not impersonate the service account or check other authorizers."
 	params := d.ParamsSchema.Properties
 	params["resourceVersion"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "The resourceVersion of the workload record."}
-	params["scope"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}
+	params["scope"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACNamespaces), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}
 	params["namespace"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "Selected namespace; defaults to the workload namespace in namespace scope."}
+	params["namespaces"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaArray, Description: "Nonempty set of selected namespaces in namespaces scope."}
 	params["source"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "An exact role or binding source ID from the scoped source directory."}
 	params["refresh"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaBoolean, Description: "Read RBAC again instead of reusing a recent observation for the first window."}
 	output := d.OutputSchema
 	for key, kind := range map[string]resourcev2.SchemaType{
 		"serviceAccount": resourcev2.SchemaObject, "scope": resourcev2.SchemaString, "namespace": resourcev2.SchemaString,
+		"namespaces": resourcev2.SchemaArray,
 		"sources": resourcev2.SchemaArray, "issues": resourcev2.SchemaArray, "rulesRevision": resourcev2.SchemaString, "watchIncomplete": resourcev2.SchemaBoolean,
 		"nameSets": resourcev2.SchemaArray, "roleSources": resourcev2.SchemaObject,
 	} {
 		output.Properties[key] = resourcev2.SchemaProperty{Type: kind}
 	}
-	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "sources", "issues", "rulesRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
+	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
 	return d
 }
 
@@ -100,10 +113,24 @@ func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error)
 				return false
 			}
 			params.scope = workloadRBACScope(value.String)
-			return params.scope == workloadRBACNamespace || params.scope == workloadRBACCluster || params.scope == workloadRBACAllNamespaces
+			return params.scope == workloadRBACNamespace || params.scope == workloadRBACNamespaces || params.scope == workloadRBACCluster || params.scope == workloadRBACAllNamespaces
 		case "namespace":
 			params.namespace = value.String
 			return value.Kind == "string" && (value.String == "" || len(validation.IsDNS1123Label(value.String)) == 0)
+		case "namespaces":
+			if value.Kind != "list" || len(value.List) == 0 {
+				return false
+			}
+			params.namespaces = make([]string, 0, len(value.List))
+			for _, item := range value.List {
+				if item.Kind != "string" || len(validation.IsDNS1123Label(item.String)) != 0 {
+					return false
+				}
+				params.namespaces = append(params.namespaces, item.String)
+			}
+			slices.Sort(params.namespaces)
+			params.namespaces = slices.Compact(params.namespaces)
+			return true
 		case "source":
 			params.source = value.String
 			return value.Kind == "string" && len(value.String) <= 1024
@@ -117,7 +144,10 @@ func parseWorkloadRBACParams(input resourcev2.Value) (workloadRBACParams, error)
 	if err != nil {
 		return workloadRBACParams{}, err
 	}
-	if params.namespace != "" && params.scope != workloadRBACNamespace || params.refresh && params.start != 0 {
+	_, hasNamespace := input.Map["namespace"]
+	if (params.scope == workloadRBACNamespaces) != (params.namespaces != nil) ||
+		params.scope == workloadRBACNamespaces && hasNamespace ||
+		params.scope != workloadRBACNamespace && params.namespace != "" || params.refresh && params.start != 0 {
 		return workloadRBACParams{}, invalidRBACWindow()
 	}
 	return params, nil
@@ -129,7 +159,7 @@ func selectWorkloadRBACScope(configured resourcev2.QueryScope, params workloadRB
 		return workloadRBACSelection{}, err
 	}
 	all := len(allowed.namespaces) == 1 && allowed.namespaces[0] == ""
-	if !all && !slices.Contains(allowed.namespaces, workloadNamespace) {
+	if _, found := slices.BinarySearch(allowed.namespaces, workloadNamespace); !all && !found {
 		return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The workload namespace is outside this connection's configured scope")
 	}
 	selection := workloadRBACSelection{scope: params.scope}
@@ -142,21 +172,31 @@ func selectWorkloadRBACScope(configured resourcev2.QueryScope, params workloadRB
 		if params.namespace == "" {
 			selection.namespace = workloadNamespace
 		}
-		if !all && !slices.Contains(allowed.namespaces, selection.namespace) {
-			return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The selected namespace is outside this connection's configured scope")
-		}
+		selection.key = selection.namespace
 		selection.bindings = []string{selection.namespace}
+	case workloadRBACNamespaces:
+		selection.bindings = params.namespaces
 	case workloadRBACAllNamespaces:
 		selection.restricted = !all
 		selection.bindings = allowed.namespaces
-		if len(selection.bindings) > workloadRBACMaxNamespaces {
-			selection.limited = true
-			selection.bindings = selection.bindings[:workloadRBACMaxNamespaces]
-			if !slices.Contains(selection.bindings, workloadNamespace) {
-				selection.bindings = slices.Clone(selection.bindings)
-				selection.bindings[len(selection.bindings)-1] = workloadNamespace
+	}
+	if !all {
+		for _, namespace := range selection.namespaces() {
+			if _, found := slices.BinarySearch(allowed.namespaces, namespace); !found {
+				return workloadRBACSelection{}, resourcev2.NewError("FORBIDDEN", "The selected namespace is outside this connection's configured scope")
 			}
 		}
+	}
+	if selection.scope == workloadRBACNamespaces {
+		// DNS labels cannot contain the separator.
+		hash := sha256.New()
+		var label [validation.DNS1123LabelMaxLength + 1]byte
+		for _, namespace := range selection.bindings {
+			n := copy(label[:], namespace)
+			label[n] = 0
+			_, _ = hash.Write(label[:n+1])
+		}
+		selection.key = string(hash.Sum(nil))
 	}
 	return selection, nil
 }
@@ -217,13 +257,12 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 		scope = rbacTargetsCluster
 	}
 	view, err := rbacView(&snapshot.rbacTargets, request, params.rbacPermissionsParams, scope, workloadNamespace,
-		strconv.FormatUint(state.epoch, 10), string(selection.scope), selection.namespace, params.source, resolved.revision)
+		strconv.FormatUint(state.epoch, 10), string(selection.scope), selection.key, params.source, resolved.revision)
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
 	view.scoped = true
-	view.across = selection.scope == workloadRBACAllNamespaces
-	rules, evidence := resolved.projection(params.source, selection.scope)
+	rules, evidence := resolved.projection(params.source, selection)
 	grid, err := projectRBACPermissionWindow(ctx, params.version, rules, view, evidence)
 	if err != nil {
 		return resourcev2.Value{}, err
@@ -291,6 +330,7 @@ func (s *workloadRBACSnapshot) value(grid resourcev2.Value, subject workloadServ
 	}}
 	grid.Map["scope"] = workloadRBACString(string(selection.scope))
 	grid.Map["namespace"] = workloadRBACString(selection.namespace)
+	grid.Map["namespaces"] = rbacStringList(selection.namespaces())
 	grid.Map["namespaceBounds"] = rbacGrantValue(selection.namespaceBounds)
 	grid.Map["rulesRevision"] = workloadRBACString(s.revision)
 	grid.Map["watchIncomplete"] = resourcev2.Value{Kind: "bool", Bool: watchIncomplete}

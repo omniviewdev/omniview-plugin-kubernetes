@@ -2,8 +2,12 @@ import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v1'
 
 import { callPermissionAction, decodePermissionGrid, object, permissionTarget, strings, type PermissionContext, type PermissionGrid, type PermissionQuery, type PermissionRow } from './read';
 
-export type WorkloadScope = 'namespace' | 'all-namespaces' | 'cluster';
-export type WorkloadQuery = PermissionQuery & ({ readonly scope: 'namespace'; readonly namespace: string } | { readonly scope: Exclude<WorkloadScope, 'namespace'>; readonly namespace?: never }) & {
+export type WorkloadSelection =
+  | { readonly scope: 'namespace'; readonly namespace: string }
+  | { readonly scope: 'namespaces'; readonly namespaces: readonly string[] }
+  | { readonly scope: 'all-namespaces' | 'cluster' };
+
+export type WorkloadQuery = PermissionQuery & WorkloadSelection & {
   readonly source?: string;
 };
 
@@ -38,6 +42,8 @@ type GrantTokens = Readonly<Record<string, number | null>>;
 type NameSets = readonly (readonly string[])[];
 export interface WorkloadRow extends PermissionRow {
   readonly scopeUnknown: boolean;
+  /** Sparse flags: bit 1 for missing namespaces, bit 2 for effective name restrictions. */
+  readonly coverage: Readonly<Partial<Record<string, 1 | 2 | 3>>>;
   readonly evidence: Readonly<Record<string, GrantTokens>>;
   /** Tokens in a row index this row's window, not the merged view. */
   readonly nameSets: NameSets;
@@ -70,6 +76,16 @@ function rowEvidence(value: unknown, cells: PermissionRow['cells'], count: numbe
   return true;
 }
 
+function rowCoverage(value: unknown, cells: PermissionRow['cells']): value is WorkloadRow['coverage'] {
+  if (!object(value)) return false;
+  for (const verb in value) {
+    if (!Object.hasOwn(value, verb)) continue;
+    const flags = value[verb];
+    if (!Object.hasOwn(cells, verb) || (flags !== 1 && flags !== 2 && flags !== 3)) return false;
+  }
+  return true;
+}
+
 function workloadRows(values: readonly unknown[], nameSets: NameSets, roles: RoleSources): WorkloadRow[] | undefined {
   const rows: WorkloadRow[] = [];
   for (const value of values) {
@@ -79,20 +95,30 @@ function workloadRows(values: readonly unknown[], nameSets: NameSets, roles: Rol
       if (!validToken(token, nameSets.length)) return undefined;
       cells[verb] = token === null ? null : nameSets[token];
     }
-    if (!rowEvidence(value.evidence, cells, nameSets.length, roles)) return undefined;
-    const { id, group, resource, operations, nonResourceURL, scopeUnknown, evidence } = value;
-    rows.push({ id, group, resource, operations, nonResourceURL, scopeUnknown, evidence, nameSets, cells,
+    if (!rowEvidence(value.evidence, cells, nameSets.length, roles) || !rowCoverage(value.coverage, cells)) return undefined;
+    const { id, group, resource, operations, nonResourceURL, scopeUnknown, evidence, coverage } = value;
+    rows.push({ id, group, resource, operations, nonResourceURL, scopeUnknown, evidence, coverage, nameSets, cells,
       ...(scopeUnknown && { label: `${resource} · Scope unknown` }) });
   }
   return rows;
 }
 
+function matchesNamespaces(value: unknown, query: WorkloadSelection): boolean {
+  if (!strings(value)) return false;
+  switch (query.scope) {
+    case 'namespace': return value.length === 1 && value[0] === query.namespace;
+    case 'namespaces': return value.length === query.namespaces.length && query.namespaces.every((name, index) => value[index] === name);
+    default: return value.length === 0;
+  }
+}
+
 export async function readWorkloadPermissions(pluginID: string, route: AccessRoute, reference: ResourceReference, query: WorkloadQuery, cursor: string, collapsedGroups: readonly string[], signal: AbortSignal, refresh: boolean): Promise<PermissionGrid<WorkloadRow, WorkloadContext>> {
-  const { scope, namespace, source: roleID } = query;
+  const { scope, source: roleID } = query;
+  const namespace = scope === 'namespace' ? query.namespace : '';
   const result = await callPermissionAction(pluginID, route, reference, 'kubernetes.workload-rbac-permissions.v1', query, cursor, collapsedGroups, signal, {
-    scope, ...(namespace && { namespace }), ...(roleID && { source: roleID }), ...(refresh && { refresh }),
+    scope, ...(namespace && { namespace }), ...(scope === 'namespaces' && { namespaces: query.namespaces }), ...(roleID && { source: roleID }), ...(refresh && { refresh }),
   });
-  if (!object(result) || result.scope !== scope || result.namespace !== (namespace ?? '') || typeof result.rulesRevision !== 'string' || !result.rulesRevision ||
+  if (!object(result) || result.scope !== scope || result.namespace !== namespace || !matchesNamespaces(result.namespaces, query) || typeof result.rulesRevision !== 'string' || !result.rulesRevision ||
     typeof result.watchIncomplete !== 'boolean' || !resourceName(result.serviceAccount) || (result.namespaceBounds !== null && !strings(result.namespaceBounds)) ||
     !Array.isArray(result.sources) || !result.sources.every(source) || !Array.isArray(result.issues) || !result.issues.every(issue) ||
     !Array.isArray(result.nameSets) || !result.nameSets.every(nameSet) || !roleBindings(result.roleSources, result.sources)) {

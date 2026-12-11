@@ -1,18 +1,21 @@
 import type { MatrixMark } from '@omniviewdev/kit';
 
 import { GrantEvidence } from './GrantEvidence';
-import type { CoverageIssue, GrantSource, RoleSources, WorkloadRow, WorkloadScope } from './workloadRead';
+import type { CoverageIssue, GrantSource, RoleSources, WorkloadRow, WorkloadSelection } from './workloadRead';
 
 const unknown: MatrixMark = { text: '?', tone: 'muted', label: 'Grant unknown: RBAC data is incomplete' };
 
-interface RoleFace {
+interface EvidenceObject {
   readonly id: string;
+  readonly kind: string;
+  readonly name: string;
+}
+interface RoleFace extends EvidenceObject {
   readonly label: string;
 }
 interface RoleEvidence {
   readonly role: RoleFace;
   readonly sources: readonly GrantSource[];
-  readonly clusterWide: boolean;
 }
 type BoundRoles = ReadonlyMap<string, RoleEvidence>;
 
@@ -25,37 +28,33 @@ export function roleDirectory(sources: readonly GrantSource[], roleSources: Role
   const bySource = new Map<string, GrantSource>();
   for (const source of sources) {
     const { id, roleID, role } = source;
-    if (!byRole.has(roleID)) byRole.set(roleID, { id: roleID, label: `${role.kind} ${qualifiedName(role)}` });
+    if (!byRole.has(roleID)) {
+      const { kind } = role;
+      const name = qualifiedName(role);
+      byRole.set(roleID, { id: roleID, kind, name, label: `${kind} ${name}` });
+    }
     bySource.set(id, source);
   }
   const grants = new Map<string, RoleEvidence>();
   for (const [roleID, ids] of Object.entries(roleSources)) {
     const bindings = ids.map(id => bySource.get(id)!);
-    grants.set(roleID, { role: byRole.get(roleID)!, sources: bindings, clusterWide: bindings.some(({ binding }) => binding.namespace === '') });
+    grants.set(roleID, { role: byRole.get(roleID)!, sources: bindings });
   }
   return { grants, roles: [...byRole.values()] };
 }
 
 type Claims = WorkloadRow['evidence'][string];
 
-function namespaceCoverage(claims: Claims, grants: BoundRoles): 'some' | 'all-named' | 'all' {
-  let coverage: 'some' | 'all-named' = 'some';
-  for (const id in claims) {
-    if (!grants.get(id)!.clusterWide) continue;
-    if (claims[id] === null) return 'all';
-    coverage = 'all-named';
-  }
-  return coverage;
-}
-
-export function grantMark(row: WorkloadRow, verb: string, grants: BoundRoles, scope: WorkloadScope, incomplete: boolean): MatrixMark | undefined {
+export function grantMark(row: WorkloadRow, verb: string, grants: BoundRoles, scope: WorkloadSelection['scope'], incomplete: boolean): MatrixMark | undefined {
   if (!Object.hasOwn(row.evidence, verb)) return incomplete ? unknown : undefined;
   const claims = row.evidence[verb];
-  const coverage = scope === 'all-namespaces' ? namespaceCoverage(claims, grants) : undefined;
-  // An unrestricted local grant can mask a name restriction on the cluster-wide grant in the aggregate cell.
-  const named = coverage === 'all-named' || (coverage !== 'all' && row.cells[verb] !== null);
-  const partial = row.scopeUnknown || coverage === 'some' || named;
-  const where = row.scopeUnknown ? '; target scope is unknown' : coverage === 'some' ? '; some namespaces' : coverage ? '; all namespaces' : '';
+  const coverage = Object.hasOwn(row.coverage, verb) ? row.coverage[verb]! : 0;
+  const some = (coverage & 1) !== 0;
+  const named = (coverage & 2) !== 0;
+  const partial = row.scopeUnknown || some || named;
+  const where = row.scopeUnknown ? '; target scope is unknown'
+    : scope === 'namespaces' ? `; ${some ? 'some' : 'all'} selected namespaces`
+    : scope === 'all-namespaces' ? `; ${some ? 'some' : 'all'} namespaces` : '';
   const notAdvertised = Object.hasOwn(row.operations, verb) && row.operations[verb] === 'not-served';
   const target = row.nonResourceURL || row.resource;
   return {
@@ -79,7 +78,7 @@ export function grantMark(row: WorkloadRow, verb: string, grants: BoundRoles, sc
 interface NamespaceRoleEvidence {
   readonly role: RoleFace;
   readonly names: readonly string[] | null;
-  readonly bindings: { readonly id: string; readonly kind: string; readonly name: string }[];
+  readonly bindings: EvidenceObject[];
 }
 
 function evidenceByNamespace(claims: Claims, grants: BoundRoles, nameSets: WorkloadRow['nameSets']): EvidenceGroups {

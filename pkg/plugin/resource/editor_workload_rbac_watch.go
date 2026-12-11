@@ -16,17 +16,18 @@ import (
 )
 
 const (
-	workloadRBACCacheEntries = 8
-	workloadRBACMaxActive    = 4
-	workloadRBACCacheTTL     = 10 * time.Second
-	workloadRBACPartialTTL   = 3 * time.Second
-	workloadRBACPublishDelay = time.Second
+	workloadRBACCacheEntries     = 8
+	workloadRBACMaxActive        = 4
+	workloadRBACNamespaceWatches = 8
+	workloadRBACCacheTTL         = 10 * time.Second
+	workloadRBACPartialTTL       = 3 * time.Second
+	workloadRBACPublishDelay     = time.Second
 )
 
 type workloadRBACKey struct {
-	subject   workloadServiceAccount
-	scope     workloadRBACScope
-	namespace string
+	subject  workloadServiceAccount
+	scope    workloadRBACScope
+	scopeKey string
 }
 
 type workloadRBACRead struct {
@@ -81,7 +82,7 @@ func changedWorkloadRBAC() error {
 }
 
 func (s *workloadRBACState) read(ctx context.Context, client rbacclient.RbacV1Interface, subject workloadServiceAccount, selection workloadRBACSelection, fresh bool) (*workloadRBACSnapshot, uint64, error) {
-	key := workloadRBACKey{subject: subject, scope: selection.scope, namespace: selection.namespace}
+	key := workloadRBACKey{subject: subject, scope: selection.scope, scopeKey: selection.key}
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		revision := s.revision.Load()
@@ -160,11 +161,6 @@ func (p *kubernetesProvider) watchWorkloadRBAC(ctx context.Context, route resour
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	start := func(key workloadRBACWatchKey) bool {
-		if !key.cluster && key.namespace != "" {
-			if broad := s.watches[workloadRBACWatchKey{}]; broad != nil && broad.healthy[0] && broad.healthy[1] {
-				return true
-			}
-		}
 		if watcher := s.watches[key]; watcher != nil {
 			return watcher.healthy[0] && watcher.healthy[1]
 		}
@@ -179,7 +175,7 @@ func (p *kubernetesProvider) watchWorkloadRBAC(ctx context.Context, route resour
 			if s.watches[workloadRBACWatchKey{}] != nil {
 				count--
 			}
-			if count >= workloadRBACMaxNamespaces {
+			if count >= workloadRBACNamespaceWatches {
 				return false
 			}
 		}
@@ -189,15 +185,25 @@ func (p *kubernetesProvider) watchWorkloadRBAC(ctx context.Context, route resour
 		return false
 	}
 	complete := start(workloadRBACWatchKey{cluster: true})
-	if selection.scope == workloadRBACAllNamespaces && slices.Contains(observation.issues, workloadRBACIssue{
+	namespaces := selection.bindings
+	if len(namespaces) == 1 && namespaces[0] == "" && slices.Contains(observation.issues, workloadRBACIssue{
 		object: workloadRBACObject{kind: "RoleBinding"}, reason: "forbidden",
 	}) {
 		// The bounded reader fell back to the workload's namespace.
-		return !start(workloadRBACWatchKey{namespace: subject.namespace}) || !complete
+		namespaces = []string{subject.namespace}
 	}
-	for _, namespace := range selection.bindings {
-		if !start(workloadRBACWatchKey{namespace: namespace}) {
+	if len(namespaces) != 0 && namespaces[0] != "" {
+		if broad := s.watches[workloadRBACWatchKey{}]; broad != nil && broad.healthy[0] && broad.healthy[1] {
+			return !complete
+		}
+	}
+	for _, namespace := range namespaces {
+		key := workloadRBACWatchKey{namespace: namespace}
+		if !start(key) {
 			complete = false
+			if s.watches[key] == nil {
+				break // Remaining namespaces cannot get a watch either.
+			}
 		}
 	}
 	return !complete

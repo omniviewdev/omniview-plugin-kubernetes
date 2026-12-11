@@ -23,7 +23,6 @@ const (
 	workloadRBACListPages     = 32
 	workloadRBACMaxSubjects   = 100_000
 	workloadRBACMaxSources    = 128
-	workloadRBACMaxNamespaces = 8
 	workloadRBACRoleReads     = 8
 	workloadRBACRoleTerms     = 8_192
 	workloadRBACRoleBytes     = 128 << 10
@@ -90,9 +89,6 @@ func resolveWorkloadRBAC(ctx context.Context, client rbacclient.RbacV1Interface,
 	if selection.restricted {
 		result.note(workloadRBACObject{kind: "RoleBinding"}, "scope-restricted")
 	}
-	if selection.limited {
-		result.note(workloadRBACObject{kind: "RoleBinding"}, "limit")
-	}
 
 	// List each binding scope once per snapshot, then get only the distinct
 	// roles referred to by matching bindings. A viewer may have Get but not List
@@ -103,11 +99,20 @@ func resolveWorkloadRBAC(ctx context.Context, client rbacclient.RbacV1Interface,
 	lists.Go(func() { cluster.listClusterBindings(listCtx, client, subject) })
 	if len(selection.bindings) != 0 {
 		lists.Go(func() {
+			budget := newWorkloadRBACBindingBudget()
 			for _, namespace := range selection.bindings {
-				reason := local.listNamespacedBindings(listCtx, client, subject, namespace)
+				if listCtx.Err() != nil {
+					local.note(workloadRBACObject{kind: "RoleBinding"}, "unavailable")
+					break
+				}
+				if budget.exhausted() || len(local.sources) == workloadRBACMaxSources {
+					local.note(workloadRBACObject{kind: "RoleBinding"}, "limit")
+					break
+				}
+				reason := local.listNamespacedBindings(listCtx, client, subject, namespace, &budget)
 				if namespace == "" && reason == "forbidden" {
 					// A cluster-wide refusal says nothing about this individual namespace.
-					local.listNamespacedBindings(listCtx, client, subject, subject.namespace)
+					local.listNamespacedBindings(listCtx, client, subject, subject.namespace, &budget)
 				}
 			}
 		})
@@ -172,7 +177,8 @@ func resolveWorkloadRBAC(ctx context.Context, client rbacclient.RbacV1Interface,
 
 func (s *workloadRBACSnapshot) listClusterBindings(ctx context.Context, client rbacclient.RbacV1Interface, subject workloadServiceAccount) {
 	bindings := client.ClusterRoleBindings()
-	reason := scanWorkloadBindingPages(ctx, func(ctx context.Context, options metav1.ListOptions) ([]rbacv1.ClusterRoleBinding, string, error) {
+	budget := newWorkloadRBACBindingBudget()
+	reason := scanWorkloadBindingPages(ctx, &budget, func(ctx context.Context, options metav1.ListOptions) ([]rbacv1.ClusterRoleBinding, string, error) {
 		page, err := bindings.List(ctx, options)
 		if err != nil {
 			return nil, "", err
@@ -184,9 +190,9 @@ func (s *workloadRBACSnapshot) listClusterBindings(ctx context.Context, client r
 	s.note(workloadRBACObject{kind: "ClusterRoleBinding"}, reason)
 }
 
-func (s *workloadRBACSnapshot) listNamespacedBindings(ctx context.Context, client rbacclient.RbacV1Interface, subject workloadServiceAccount, namespace string) string {
+func (s *workloadRBACSnapshot) listNamespacedBindings(ctx context.Context, client rbacclient.RbacV1Interface, subject workloadServiceAccount, namespace string, budget *workloadRBACBindingBudget) string {
 	bindings := client.RoleBindings(namespace)
-	reason := scanWorkloadBindingPages(ctx, func(ctx context.Context, options metav1.ListOptions) ([]rbacv1.RoleBinding, string, error) {
+	reason := scanWorkloadBindingPages(ctx, budget, func(ctx context.Context, options metav1.ListOptions) ([]rbacv1.RoleBinding, string, error) {
 		page, err := bindings.List(ctx, options)
 		if err != nil {
 			return nil, "", err
@@ -202,13 +208,25 @@ func (s *workloadRBACSnapshot) listNamespacedBindings(ctx context.Context, clien
 	return reason
 }
 
-func scanWorkloadBindingPages[T any](ctx context.Context, list func(context.Context, metav1.ListOptions) ([]T, string, error), visit func(*T) ([]rbacv1.Subject, string)) string {
+// Share one list budget across all selected namespaces. Give cluster bindings
+// a separate budget so large or slow local scopes cannot starve that read.
+type workloadRBACBindingBudget struct{ pages, items, subjects int }
+
+func newWorkloadRBACBindingBudget() workloadRBACBindingBudget {
+	return workloadRBACBindingBudget{workloadRBACListPages, workloadRBACListPage * workloadRBACListPages, workloadRBACMaxSubjects}
+}
+
+func (b workloadRBACBindingBudget) exhausted() bool {
+	return b.pages == 0 || b.items == 0 || b.subjects < 0
+}
+
+func scanWorkloadBindingPages[T any](ctx context.Context, budget *workloadRBACBindingBudget, list func(context.Context, metav1.ListOptions) ([]T, string, error), visit func(*T) ([]rbacv1.Subject, string)) string {
 	options := metav1.ListOptions{Limit: workloadRBACListPage}
-	remainingItems, remainingSubjects := workloadRBACListPage*workloadRBACListPages, workloadRBACMaxSubjects
-	for range workloadRBACListPages {
+	for !budget.exhausted() {
 		if ctx.Err() != nil {
 			return "unavailable"
 		}
+		budget.pages--
 		items, next, err := list(ctx, options)
 		if err != nil {
 			return workloadRBACErrorReason(err)
@@ -217,17 +235,17 @@ func scanWorkloadBindingPages[T any](ctx context.Context, list func(context.Cont
 			if ctx.Err() != nil {
 				return "unavailable"
 			}
-			if remainingItems == 0 || remainingSubjects < 0 {
+			if budget.items == 0 || budget.subjects < 0 {
 				return "limit"
 			}
-			remainingItems--
+			budget.items--
 			subjects, reason := visit(&items[i])
-			remainingSubjects -= len(subjects)
+			budget.subjects -= len(subjects)
 			if reason != "" {
 				return reason
 			}
 		}
-		if remainingSubjects < 0 {
+		if budget.subjects < 0 {
 			return "limit"
 		}
 		if next == "" {
@@ -352,7 +370,16 @@ func (s *workloadRBACSnapshot) fingerprint() error {
 	return nil
 }
 
-func (s *workloadRBACSnapshot) projection(source string, scope workloadRBACScope) ([]rbacv1.PolicyRule, *rbacProjectionEvidence) {
+func (s *workloadRBACSnapshot) projection(source string, selection workloadRBACSelection) ([]rbacv1.PolicyRule, *rbacProjectionEvidence) {
+	evidence := &rbacProjectionEvidence{namespaceCount: 1}
+	switch selection.scope {
+	case workloadRBACNamespaces:
+		evidence.namespaceCount = len(selection.bindings)
+	case workloadRBACAllNamespaces:
+		evidence.namespaceCount = 0
+	}
+	across := evidence.namespaceCount != 1
+	var namespaces map[string]int
 	ids := make(map[workloadRBACObject]rbacEvidenceRole, len(s.roles))
 	for _, binding := range s.sources {
 		if source != "" && source != binding.roleID && source != binding.id {
@@ -361,18 +388,23 @@ func (s *workloadRBACSnapshot) projection(source string, scope workloadRBACScope
 		role := ids[binding.role]
 		role.id = binding.roleID
 		role.sourceIDs = append(role.sourceIDs, binding.id)
-		if scope == workloadRBACAllNamespaces {
-			namespace := binding.binding.namespace
-			if namespace == "" {
-				role.namespaces = []string{""}
-			} else if len(role.namespaces) == 0 || role.namespaces[0] != "" && !slices.Contains(role.namespaces, namespace) {
-				role.namespaces = append(role.namespaces, namespace)
+		if namespace := binding.binding.namespace; !across || namespace == "" {
+			role.broad = true
+		} else if !role.broad {
+			index, ok := namespaces[namespace]
+			if !ok {
+				if namespaces == nil {
+					namespaces = make(map[string]int)
+				}
+				index = len(namespaces)
+				namespaces[namespace] = index
 			}
+			role.namespaces[index/64] |= 1 << (index % 64)
 		}
 		ids[binding.role] = role
 	}
 	if len(ids) == 0 {
-		return nil, &rbacProjectionEvidence{}
+		return nil, evidence
 	}
 	var count int
 	for _, role := range s.roles {
@@ -380,8 +412,9 @@ func (s *workloadRBACSnapshot) projection(source string, scope workloadRBACScope
 			count += len(role.rules)
 		}
 	}
-	rules, origins := make([]rbacv1.PolicyRule, 0, count), make(map[*rbacv1.PolicyRule]int, count)
-	evidence := &rbacProjectionEvidence{origins: origins, roles: make([]rbacEvidenceRole, 0, len(ids))}
+	rules := make([]rbacv1.PolicyRule, 0, count)
+	evidence.origins = make(map[*rbacv1.PolicyRule]int, count)
+	evidence.roles = make([]rbacEvidenceRole, 0, len(ids))
 	for _, role := range s.roles {
 		origin := ids[role.object]
 		if len(origin.sourceIDs) == 0 || len(role.rules) == 0 {
@@ -389,11 +422,11 @@ func (s *workloadRBACSnapshot) projection(source string, scope workloadRBACScope
 		}
 		evidence.roles = append(evidence.roles, origin)
 		for _, rule := range role.rules {
-			if scope != workloadRBACCluster && len(rule.NonResourceURLs) != 0 {
+			if selection.scope != workloadRBACCluster && len(rule.NonResourceURLs) != 0 {
 				continue
 			}
 			rules = append(rules, rule)
-			origins[&rules[len(rules)-1]] = len(evidence.roles)
+			evidence.origins[&rules[len(rules)-1]] = len(evidence.roles)
 		}
 	}
 	return rules, evidence

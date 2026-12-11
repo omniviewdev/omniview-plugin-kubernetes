@@ -95,7 +95,7 @@ func TestWorkloadRBACScopedProvenance(t *testing.T) {
 		require.Empty(t, resolved.issues)
 		view := rbacProjectionView{catalog: &catalog, scope: scope, scoped: true,
 			rbacPermissionsParams: rbacPermissionsParams{all: !urls, urls: urls, pageSize: 32, filter: rbacFilterAll}}
-		rules, evidence := resolved.projection(source, selection.scope)
+		rules, evidence := resolved.projection(source, selection)
 		projected, err := projectRBACPermissionWindow(ctx, "10", rules, view, evidence)
 		require.NoError(t, err)
 		return projected, resolved, evidence
@@ -248,6 +248,8 @@ func TestWorkloadRBACActionWindowsReuseReadsAndRejectChangedRules(t *testing.T) 
 	require.NoError(t, resourcev2.ValidateActionOutput(workloadRBACDescriptor(), first))
 	require.Len(t, first.Map["rows"].List, 1)
 	require.Equal(t, "pods", first.Map["rows"].List[0].Map["resource"].String)
+	require.Equal(t, workloadRBACString("team"), first.Map["namespace"])
+	require.Equal(t, rbacStringList([]string{"team"}), first.Map["namespaces"])
 	next := first.Map["nextCursor"]
 	require.NotEmpty(t, next.String)
 	require.Len(t, f.kube.Actions(), 3)
@@ -266,6 +268,117 @@ func TestWorkloadRBACActionWindowsReuseReadsAndRejectChangedRules(t *testing.T) 
 	f.provider.catalogs[f.request.Route.Connection].workloadRBAC.revision.Add(1)
 	_, err = f.read(ctx)
 	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+}
+
+func TestWorkloadRBACNamespaceSetFencesCacheAndCursor(t *testing.T) {
+	ctx := t.Context()
+	rule := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods", "services"}, Verbs: []string{"get"}}
+	role, binding := workloadRBACFixtureRole("team", rule)
+	f := newWorkloadRBACFixture(t, role, binding)
+	f.setScope("quiet", "team", "other")
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACNamespaces))
+	f.request.Input.Map["namespaces"] = rbacStringList([]string{"team", "other", "team"})
+	require.NoError(t, resourcev2.ValidateActionInput(workloadRBACDescriptor(), f.request.Input))
+	first, err := f.read(ctx)
+	require.NoError(t, err)
+	require.NoError(t, resourcev2.ValidateActionOutput(workloadRBACDescriptor(), first))
+	require.Equal(t, workloadRBACString(""), first.Map["namespace"])
+	require.Equal(t, rbacStringList([]string{"other", "team"}), first.Map["namespaces"])
+	require.NotEmpty(t, first.Map["nextCursor"].String)
+	listed := func() []string {
+		var names []string
+		for _, action := range f.kube.Actions() {
+			if action.Matches("list", "rolebindings") {
+				names = append(names, action.GetNamespace())
+			}
+		}
+		return names
+	}
+	require.Equal(t, []string{"other", "team"}, listed())
+
+	f.kube.ClearActions()
+	f.request.Input.Map["cursor"] = first.Map["nextCursor"]
+	f.request.Input.Map["namespaces"] = rbacStringList([]string{"other", "team"})
+	second, err := f.read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "services", second.Map["rows"].List[0].Map["resource"].String)
+	require.Empty(t, f.kube.Actions(), "the canonical set must share its observation and cursor")
+
+	f.request.Input.Map["namespaces"] = rbacStringList([]string{"team", "quiet"})
+	_, err = f.read(ctx)
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+	require.Equal(t, []string{"quiet", "team"}, listed())
+	delete(f.request.Input.Map, "cursor")
+	changed, err := f.read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, first.Map["rulesRevision"], changed.Map["rulesRevision"], "same evidence must not allow a different selection to reuse a cursor")
+
+	f.setScope("team", "other")
+	f.kube.ClearActions()
+	f.dynamic.ClearActions()
+	f.request.Input.Map["cursor"] = changed.Map["nextCursor"]
+	_, err = f.read(ctx)
+	require.Equal(t, "FORBIDDEN", resourcev2.ErrorCode(err))
+	require.Empty(t, f.kube.Actions())
+	require.Empty(t, f.dynamic.Actions())
+}
+
+func TestWorkloadRBACNamespaceSetDoesNotImplicitlySelectAll(t *testing.T) {
+	f := newWorkloadRBACFixture(t)
+	f.setScope("team", "other")
+	set := rbacStringList([]string{"other", "team"})
+	for _, tc := range []struct {
+		name, code string
+		params     map[string]resourcev2.Value
+	}{
+		{"omitted-scope", "INVALID_REQUEST", map[string]resourcev2.Value{"namespaces": set}},
+		{"omitted-set", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces")}},
+		{"empty-set", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces"), "namespaces": rbacStringList(nil)}},
+		{"empty-member", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces"), "namespaces": rbacStringList([]string{"team", ""})}},
+		{"wildcard-member", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces"), "namespaces": rbacStringList([]string{"*"})}},
+		{"non-string-member", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces"), "namespaces": {Kind: "list", List: []resourcev2.Value{{Kind: "null"}}}}},
+		{"ambiguous-set", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces"), "namespaces": set, "namespace": workloadRBACString("")}},
+		{"all-with-set", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("all-namespaces"), "namespaces": set}},
+		{"cluster-with-set", "INVALID_REQUEST", map[string]resourcev2.Value{"scope": workloadRBACString("cluster"), "namespaces": set}},
+		{"foreign-namespace", "FORBIDDEN", map[string]resourcev2.Value{"scope": workloadRBACString("namespaces"), "namespaces": rbacStringList([]string{"team", "foreign"})}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.params["resourceVersion"] = workloadRBACString("10")
+			request := f.request
+			request.Input.Map = tc.params
+			_, err := f.provider.workloadRBACAction(t.Context(), f.client, f.binding, request)
+			require.Equal(t, tc.code, resourcev2.ErrorCode(err))
+			require.Empty(t, f.kube.Actions())
+			require.Empty(t, f.dynamic.Actions())
+		})
+	}
+}
+
+func TestWorkloadRBACNamespaceListBudgetDoesNotUseWatchCap(t *testing.T) {
+	names := make([]string, workloadRBACListPages+1)
+	for i := range names {
+		names[i] = "team-" + strconv.Itoa(100+i)
+	}
+	role, binding := workloadRBACFixtureRole(names[workloadRBACNamespaceWatches], rbacv1.PolicyRule{
+		APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"},
+	})
+	f := newWorkloadRBACFixture(t, role, binding)
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACNamespaces))
+	f.request.Input.Map["namespaces"] = rbacStringList(names)
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, rbacStringList(names), window.Map["namespaces"])
+	require.Len(t, window.Map["issues"].List, 1)
+	require.Equal(t, "limit", window.Map["issues"].List[0].Map["reason"].String)
+	require.Len(t, window.Map["rows"].List, 1, "a namespace beyond the watch cap can still contribute grants")
+	require.Equal(t, "1", window.Map["rows"].List[0].Map["coverage"].Map["get"].Int)
+	var listed []string
+	for _, action := range f.kube.Actions() {
+		if action.Matches("list", "rolebindings") {
+			listed = append(listed, action.GetNamespace())
+		}
+	}
+	require.Equal(t, names[:workloadRBACListPages], listed, "degrade rather than widen the selection to an all-namespace list")
 }
 
 func TestWorkloadRBACScopeChangeRejectsOldEvidenceAndCursors(t *testing.T) {
@@ -390,6 +503,114 @@ func TestWorkloadRBACLimitedFilterKeepsLimitsInAnotherNamespace(t *testing.T) {
 	require.Empty(t, localWindow.Map["rows"].List)
 }
 
+func TestWorkloadRBACNamespaceSetCombinesLocalGrantsAndKeepsAttribution(t *testing.T) {
+	pods := func(verbs, names []string) rbacv1.PolicyRule {
+		return rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: verbs, ResourceNames: names}
+	}
+	team, teamBinding := workloadRBACFixtureRole("team",
+		pods([]string{"delete", "update", "watch"}, nil),
+		pods([]string{"list", "patch"}, []string{"team-pod"}),
+		pods([]string{"create"}, []string{""}),
+	)
+	other, otherBinding := workloadRBACFixtureRole("other",
+		pods([]string{"delete"}, nil),
+		pods([]string{"list", "update"}, []string{"other-pod"}),
+		pods([]string{"create"}, []string{""}),
+	)
+	shared := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "shared"}, Rules: []rbacv1.PolicyRule{pods([]string{"get"}, nil)}}
+	localShared := teamBinding.DeepCopy()
+	localShared.Name = "shared"
+	localShared.RoleRef.Kind, localShared.RoleRef.Name = "ClusterRole", shared.Name
+	remoteShared := localShared.DeepCopy()
+	remoteShared.Namespace = "other"
+	wide := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "wide"}, Rules: []rbacv1.PolicyRule{pods([]string{"delete"}, []string{"any-pod"})}}
+	wideBinding := &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "wide"}, Subjects: teamBinding.Subjects,
+		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: wide.Name},
+	}
+	f := newWorkloadRBACFixture(t, team, teamBinding, other, otherBinding, shared, localShared, remoteShared, wide, wideBinding)
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACNamespaces))
+	f.request.Input.Map["namespaces"] = rbacStringList([]string{"team", "other"})
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Len(t, window.Map["rows"].List, 1)
+	row := window.Map["rows"].List[0].Map
+	require.Equal(t, map[string]resourcev2.Value{
+		"list": {Kind: "int64", Int: "2"}, "patch": {Kind: "int64", Int: "3"},
+		"update": {Kind: "int64", Int: "2"}, "watch": {Kind: "int64", Int: "1"},
+	}, row["coverage"].Map)
+	require.Equal(t, "null", row["cells"].Map["create"].Kind, "the nameless create grant applies in both namespaces")
+	require.Equal(t, "null", row["cells"].Map["delete"].Kind, "local unrestricted roles dominate a cluster-wide named grant")
+	require.Equal(t, "null", row["cells"].Map["get"].Kind, "the same role in two local bindings covers both selections")
+	require.Equal(t, "null", row["cells"].Map["update"].Kind, "the aggregate token alone cannot describe coverage")
+	require.Equal(t, rbacStringList([]string{"RoleBinding/other/shared", "RoleBinding/team/shared"}), window.Map["roleSources"].Map["ClusterRole//shared"])
+	require.Equal(t, 1, countWorkloadRBACGets(f.kube.Actions(), "clusterroles", "shared"))
+	require.Equal(t, "null", row["evidence"].Map["delete"].Map["Role/team/read"].Kind)
+	named := row["evidence"].Map["delete"].Map["ClusterRole//wide"]
+	require.Equal(t, "int64", named.Kind)
+	ref, err := strconv.Atoi(named.Int)
+	require.NoError(t, err)
+	require.Equal(t, rbacStringList([]string{"any-pod"}), window.Map["nameSets"].List[ref])
+
+	f.request.Input.Map["source"] = workloadRBACString("RoleBinding/team/shared")
+	filtered, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "1", filtered.Map["rows"].List[0].Map["coverage"].Map["get"].Int)
+	require.Equal(t, rbacStringList([]string{"RoleBinding/team/shared"}), filtered.Map["roleSources"].Map["ClusterRole//shared"])
+
+	delete(f.request.Input.Map, "source")
+	delete(f.request.Input.Map, "namespaces")
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACAllNamespaces))
+	all, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, rbacStringList(nil), all.Map["namespaces"])
+	coverage := all.Map["rows"].List[0].Map["coverage"].Map
+	require.Equal(t, "2", coverage["delete"].Int, "a global named grant is not made unrestricted in every namespace")
+	require.Equal(t, "1", coverage["get"].Int, "a ClusterRole used by local bindings alone does not cover every namespace")
+}
+
+func TestWorkloadRBACNamespaceSetLimitedFilterMatchesEffectiveCoverage(t *testing.T) {
+	get := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}
+	wildcard := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"*"}}
+	named := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods", "services"}, Verbs: []string{"get"}, ResourceNames: []string{"one"}}
+	team, teamBinding := workloadRBACFixtureRole("team", get, named)
+	other, otherBinding := workloadRBACFixtureRole("other", wildcard, named)
+	f := newWorkloadRBACFixture(t, team, teamBinding, other, otherBinding)
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACNamespaces))
+	f.request.Input.Map["namespaces"] = rbacStringList([]string{"team", "other"})
+	f.request.Input.Map["filter"] = workloadRBACString("limited")
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Len(t, window.Map["rows"].List, 1)
+	row := window.Map["rows"].List[0].Map
+	require.Equal(t, "services", row["resource"].String, "the name-limited calls on pods are dominated in each namespace")
+	require.Equal(t, "2", row["coverage"].Map["get"].Int)
+	require.Empty(t, window.Map["nextCursor"].String)
+}
+
+func TestWorkloadRBACNamespaceSetKeepsEvidenceWhenAnotherNamespaceIsUnreadable(t *testing.T) {
+	role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}})
+	f := newWorkloadRBACFixture(t, role, binding)
+	f.kube.PrependReactor("list", "rolebindings", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "other" {
+			return true, nil, apierrors.NewForbidden(rbacv1.Resource("rolebindings"), "", nil)
+		}
+		return false, nil, nil
+	})
+	f.request.Input.Map["scope"] = workloadRBACString(string(workloadRBACNamespaces))
+	f.request.Input.Map["namespaces"] = rbacStringList([]string{"team", "other"})
+	window, err := f.read(t.Context())
+	require.NoError(t, err)
+	require.Len(t, window.Map["issues"].List, 1)
+	issue := window.Map["issues"].List[0].Map
+	require.Equal(t, "other", issue["namespace"].String)
+	require.Equal(t, "forbidden", issue["reason"].String)
+	require.Len(t, window.Map["rows"].List, 1)
+	row := window.Map["rows"].List[0].Map
+	require.Equal(t, "1", row["coverage"].Map["get"].Int)
+	require.Equal(t, "null", row["evidence"].Map["get"].Map["Role/team/read"].Kind)
+}
+
 func TestWorkloadRBACNamelessRequestsMatchEmptyResourceName(t *testing.T) {
 	rule := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, ResourceNames: []string{""},
 		Verbs: []string{"create", "deletecollection", "get", "list", "watch"}}
@@ -442,7 +663,7 @@ func TestWorkloadRBACWatchSharesStreamsAndPublishesChanges(t *testing.T) {
 			key    string
 			stream *watch.RaceFreeFakeWatcher
 		}
-		opened := make(chan openedWatch, 8)
+		opened := make(chan openedWatch, 2*(workloadRBACNamespaceWatches+1))
 		meta.PrependWatchReactor("*", func(action ktesting.Action) (bool, watch.Interface, error) {
 			stream := watch.NewRaceFreeFake()
 			opened <- openedWatch{key: action.GetNamespace() + "/" + action.GetResource().Resource, stream: stream}
@@ -473,30 +694,39 @@ func TestWorkloadRBACWatchSharesStreamsAndPublishesChanges(t *testing.T) {
 		require.NoError(t, err)
 		before, err := controller.RefreshConnectionMetadata(ctx, connection.ID)
 		require.NoError(t, err)
-		scope := workloadRBACSelection{scope: workloadRBACNamespace, namespace: "team", bindings: []string{"team"}}
+		namespaces := make([]string, workloadRBACNamespaceWatches+1)
+		for i := range namespaces {
+			namespaces[i] = "team-" + strconv.Itoa(i)
+		}
+		scope := workloadRBACSelection{scope: workloadRBACNamespaces, bindings: namespaces}
 		subject := workloadServiceAccount{name: "runner", namespace: "team"}
 		observation := &workloadRBACSnapshot{}
 		require.True(t, provider.watchWorkloadRBAC(ctx, route, generation, state, scope, observation, subject))
 		streams := make(map[string]*watch.RaceFreeFakeWatcher)
-		for range 4 {
+		for range 2 * (workloadRBACNamespaceWatches + 1) {
 			started := <-opened
 			streams[started.key] = started.stream
 		}
 		require.Contains(t, streams, "/clusterroles")
 		require.Contains(t, streams, "/clusterrolebindings")
-		require.Contains(t, streams, "team/roles")
-		require.Contains(t, streams, "team/rolebindings")
+		for _, namespace := range namespaces[:workloadRBACNamespaceWatches] {
+			require.Contains(t, streams, namespace+"/roles")
+			require.Contains(t, streams, namespace+"/rolebindings")
+		}
+		require.NotContains(t, streams, "/roles", "an explicit selection cannot open an all-namespace watch")
 		synctest.Wait()
 		time.Sleep(workloadRBACPublishDelay)
 		synctest.Wait()
 		armed, err := controller.GetConnectionMetadata(ctx, connection.ID)
 		require.NoError(t, err)
 		require.NotEqual(t, before.Entries[FactWorkloadRBACRevision].Value, armed.Entries[FactWorkloadRBACRevision].Value)
+		require.True(t, provider.watchWorkloadRBAC(ctx, route, generation, state, scope, observation, subject), "unwatched namespaces must report incomplete")
+		scope.bindings = scope.bindings[:workloadRBACNamespaceWatches]
 		require.False(t, provider.watchWorkloadRBAC(ctx, route, generation, state, scope, observation, subject))
 		synctest.Wait()
 		require.Empty(t, opened, "another workload in the same scope must reuse watches")
 
-		streams["team/roles"].Modify(&metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: "read", ResourceVersion: "12"}})
+		streams[namespaces[0]+"/roles"].Modify(&metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: "read", ResourceVersion: "12"}})
 		synctest.Wait()
 		time.Sleep(workloadRBACPublishDelay)
 		synctest.Wait()
