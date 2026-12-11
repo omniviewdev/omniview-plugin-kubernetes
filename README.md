@@ -1383,6 +1383,11 @@ Run local rule regressions from the plugin root:
 node --test ui/scripts/eslint/*.test.mjs
 ```
 
+For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
+This syntax-only pass checks for native selects and background fetches that directly replace mounted content.
+It does not load a TypeScript project, run tests, or start a browser. The regular CI lint command includes both rules.
+Use `node scripts/bench-view-guards.mjs` from `ui/` to compare the same files with the rules off and on.
+
 ### Isolated workspace development
 
 Select this plugin in an Omniview feature workspace and start its host with the

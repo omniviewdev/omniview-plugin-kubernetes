@@ -9,6 +9,7 @@
     "build": "pnpm run typecheck && vite build && node scripts/check-bundle.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.extensions.json && tsc --noEmit -p fixtures/pod-contributor/ui/tsconfig.json && tsc --noEmit -p fixtures/pod-gates/ui/tsconfig.json && tsc --noEmit -p fixtures/workload-contributor/ui/tsconfig.json && tsc --noEmit -p fixtures/landing-contributor/ui/tsconfig.json",
     "lint": "eslint src/",
+    "lint:views": "eslint --no-inline-config --config eslint.views.config.mjs",
     "lint:fix": "eslint src/ --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\"",
