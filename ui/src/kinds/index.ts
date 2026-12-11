@@ -1,6 +1,7 @@
 import type { IconName, LinkTarget } from '@omniviewdev/kit';
+import type { VisualKey } from '@omniviewdev/runtime/ui/v1';
 
-import type { PageV1, SidebarNodeV1 } from '../contract/v1';
+import type { PageV1, PaletteV1, SidebarNodeV1 } from '../contract/v1';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import { SHORT_NAMES } from '../palette/shortNames';
 import type { SidebarCounts } from '../sidebar/count';
@@ -81,6 +82,25 @@ export const SIDEBAR_GROUPS = [
 
 /** Every kind, in the order of the sidebar: the pages are made from it. */
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
+
+// Additive palette metadata; the vendored V1 contract predates resource ranking.
+// Prefer workload entry points and lower supporting configuration and network projections. Other kinds stay neutral.
+export const KIND_PALETTE: PaletteV1 & {
+  readonly resourcePriorities: Readonly<Record<VisualKey, 'low' | 'normal' | 'high'>>;
+} = {
+  resourcePriorities: {
+    [typeKeyOf(podDefinition)]: 'high',
+    [typeKeyOf(deploymentDefinition)]: 'high',
+    [typeKeyOf(statefulSetDefinition)]: 'high',
+    [typeKeyOf(daemonSetDefinition)]: 'high',
+    [typeKeyOf(jobDefinition)]: 'high',
+    [typeKeyOf(cronJobDefinition)]: 'high',
+    [typeKeyOf(configMapDefinition)]: 'low',
+    [typeKeyOf(secretDefinition)]: 'low',
+    [typeKeyOf(endpointsDefinition)]: 'low',
+    [typeKeyOf(endpointSliceDefinition)]: 'low',
+  },
+};
 
 /** The kinds whose entries are on screen: the top level, which always is, and the kinds of each group that is open, in the order of the sidebar whatever order the groups are given in. */
 export function kindsOnScreen(open: readonly string[]): readonly AnyKind[] {

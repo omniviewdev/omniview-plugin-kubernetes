@@ -1,11 +1,12 @@
 import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import type { VisualKey } from '@omniviewdev/runtime/ui/v1';
 
 import type { ListFilterDefinition, RowDetail } from '../contract/page';
 import type { FilterListPageV1 } from '../contract/v1';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
-import { rowLabel, rowTarget, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
+import { rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
 import type { ObjectRef } from './detail/overview';
 import { tableDefaultSort, tableSort } from './sortKey';
 import { useKindPage } from './useKindPage';
@@ -124,6 +125,14 @@ export function listDefinition<TRow extends KindRow>(
 
 // The list page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's list page draws, and its one data hook. The return type is where the page's types meet
 // the contract's: a definition or a source the host's list page cannot draw does not compile here.
-export function listPage<TRow extends KindRow>(kind: KindDefinition<TRow>, resolve: DetailLink): FilterListPageV1<TRow> {
-  return { kind: 'filter-list', definition: listDefinition(kind, resolve), usePage: (context) => useKindPage(kind, context) };
+export function listPage<TRow extends KindRow>(
+  kind: KindDefinition<TRow>,
+  resolve: DetailLink,
+): FilterListPageV1<TRow> & { readonly resourceType: VisualKey } {
+  return {
+    kind: 'filter-list',
+    definition: listDefinition(kind, resolve),
+    resourceType: typeKeyOf(kind),
+    usePage: (context) => useKindPage(kind, context),
+  };
 }

@@ -3,7 +3,7 @@ import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
 import type { ContributionV1 } from './contract/v1';
 import { DISCOVERED_PAGE } from './discovered/catalog';
 import { discoveredPage } from './discovered/page';
-import { kindPages, sidebarNodes } from './kinds';
+import { KIND_PALETTE, kindPages, sidebarNodes } from './kinds';
 import { LANDING_PAGE } from './landing/entry';
 import { recorded, recordedEach } from './landing/organization/recent';
 import { landingPages } from './landing/pages';
@@ -43,6 +43,7 @@ export const contributionV1 = {
   pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...landingPages, [DISCOVERED_PAGE]: discoveredPage },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
+  palette: KIND_PALETTE,
   panel: {
     sessions: { logs: { card: logsCard }, terminal: { useMenuOutlet: usePodTerminalMenu } },
   },

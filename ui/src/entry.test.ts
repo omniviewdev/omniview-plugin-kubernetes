@@ -1,8 +1,9 @@
 import { isIconName } from '@omniviewdev/kit';
+import { typeVisualKey } from '@omniviewdev/runtime/ui/v1';
 import { describe, expect, it } from 'vitest';
 
 import type { ShellTreeNode } from './contract/shell';
-import type { PanelSessionV1, SidebarNodeV1 } from './contract/v1';
+import type { PageV1, PanelSessionV1, SidebarNodeV1 } from './contract/v1';
 import * as entry from './entry';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
@@ -148,6 +149,34 @@ describe('the contribution', () => {
     }
   });
 
+  it('binds lists and details to the same native types so either page provides palette context', () => {
+    const pages: Readonly<Record<string, PageV1>> = contributionV1.pages;
+    for (const id of LISTS) {
+      expect(pages[id], id).toHaveProperty('resourceType', expect.stringMatching(/^type:kubernetes\/k8s:/));
+    }
+    for (const [id, page] of Object.entries(pages)) {
+      if (page.kind === 'detail') {
+        expect(page.definition.tile.type, id).toBeTypeOf('string');
+        expect(pages[page.definition.list.page], id).toHaveProperty('resourceType', page.definition.tile.type);
+      }
+    }
+  });
+
+  it('prefers workload hits over supporting configuration without promoting unrelated kinds', () => {
+    const { resourcePriorities } = contributionV1.palette;
+    const pages: Readonly<Record<string, PageV1>> = contributionV1.pages;
+    for (const [page, type, tier] of [
+      ['pods', 'k8s:/pods', 'high'],
+      ['deployments', 'k8s:apps/deployments', 'high'],
+      ['configmaps', 'k8s:/configmaps', 'low'],
+      ['services', 'k8s:/services', undefined],
+    ] as const) {
+      const key = typeVisualKey('kubernetes', type);
+      expect(pages[page], page).toHaveProperty('resourceType', key);
+      expect(resourcePriorities[key], page).toBe(tier);
+    }
+  });
+
   // What the host's admission asks of a landing (`admit.ts` in omniviewdev/omniview): it names a custom page of scope `plugin`, a page that is read in no connection. Such a page has no sidebar entry (the window draws no
   // sidebar for it), and the page a chosen connection opens is `home`, which stays the Overview.
   it('declares its landing, the plugin\'s home page, and the page of all the connections and the settings of one beside it: all are custom pages read in no connection, with no sidebar entry, and a chosen connection still opens the Overview', () => {
@@ -266,10 +295,9 @@ describe('the contribution', () => {
     expect(contributionV1.sidebar.useOutletContext).toBe(useSidebarFacts);
   });
 
-  // The palette (C1d, C1e): the plugin registers NO palette provider. Its kinds are rows of the host's own Go to, found by the `keywords` of its sidebar entries (`kinds/index.ts`); resource search is a later
-  // `search` provider. The `palette` member of the contract is optional, so a bundle without it is the contract as it was.
+  // Sidebar keywords feed the host's Go to rows. Type priorities rank the host's resource results without adding a provider.
   it('registers no palette provider: its kinds are found through the keywords of its sidebar entries', () => {
-    expect(contributionV1).not.toHaveProperty('palette');
+    expect(contributionV1.palette.providers).toBeUndefined();
     expect(leaves(contributionV1.sidebar.nodes).every((leaf) => (leaf.keywords?.length ?? 0) > 0)).toBe(true);
   });
 
@@ -288,7 +316,6 @@ describe('the contribution', () => {
     const strip = (nodes: readonly SidebarNodeV1[]): unknown => nodes.map(({ keywords: _keywords, children, ...node }) => (children === undefined ? node : { ...node, children: strip(children) }));
 
     expect(older.length).toBe(contributionV1.sidebar.nodes.length);
-    expect(Object.keys(contributionV1)).toEqual(['plugin', 'rail', 'sidebar', 'pages', 'home', 'landing', 'panel', 'scopes']);
     expect(JSON.stringify(strip(contributionV1.sidebar.nodes))).not.toContain('keywords');
     expect(leaves(strip(contributionV1.sidebar.nodes) as readonly SidebarNodeV1[]).map((leaf) => leaf.id)).toEqual(leaves(contributionV1.sidebar.nodes).map((leaf) => leaf.id));
   });
