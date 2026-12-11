@@ -1,0 +1,70 @@
+.table {
+  inline-size: 100%;
+  border-spacing: 0;
+  white-space: nowrap;
+}
+
+.table caption {
+  padding: 0 var(--ov-spacing-8) var(--ov-spacing-4);
+  color: var(--ov-fg-muted);
+  text-align: start;
+}
+
+.table :is(th, td) {
+  padding: var(--ov-spacing-4) var(--ov-spacing-8);
+  text-align: start;
+  vertical-align: top;
+}
+
+/* Size namespaces to their text, leaving the remaining width for roles. The
+   popup scrolls in both directions when evidence exceeds its available room. */
+.table th:first-child {
+  inline-size: 1%;
+  padding-inline-end: var(--ov-spacing-16);
+}
+
+.table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  border-block-end: 1px solid var(--ov-border-subtle);
+  background: var(--ov-bg-popup);
+  color: var(--ov-fg-muted);
+  font-weight: 500;
+}
+
+.table tbody tr + tr > * {
+  border-block-start: 1px solid var(--ov-border-subtle);
+}
+
+.table tbody th {
+  font-weight: 500;
+}
+
+.table code {
+  font-family: var(--ov-font-code);
+}
+
+.roles,
+.bindings,
+.names {
+  margin: 0;
+  padding: 0;
+  /* Use an invisible marker without dropping native list semantics in Safari. */
+  list-style-type: '\200b';
+}
+
+.roles > li + li {
+  margin-block-start: var(--ov-spacing-8);
+}
+
+.bindings,
+.restrictions {
+  color: var(--ov-fg-muted);
+}
+
+.names {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--ov-spacing-8);
+  color: var(--ov-fg);
+}

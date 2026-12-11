@@ -1,4 +1,4 @@
-import { Button, Chip, EmptyState, Matrix, Notice, RichSelect, SearchField, SegmentedControl, Select, Text, WorkspaceToolbar } from '@omniviewdev/kit';
+import { Button, EmptyState, Matrix, Notice, ResourceChip, RichSelect, SearchField, SegmentedControl, Select, Text, WorkspaceToolbar } from '@omniviewdev/kit';
 import { useConnectionMetadata, type HostRecord, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -11,8 +11,7 @@ import { PermissionProblem } from './PermissionProblem';
 import styles from './Permissions.module.css';
 import { permissionFilters, type PermissionFilter, type PermissionMode } from './read';
 import { groupID, usePermissionWindow, type ReadWindow } from './usePermissionWindow';
-import { addVisibleRoleIDs, grantMark, issueText, qualifiedName, roleDirectory, type LegendRange } from './workloadEvidence';
-import workloadStyles from './WorkloadPermissions.module.css';
+import { grantMark, issueText, qualifiedName, roleDirectory } from './workloadEvidence';
 import { readWorkloadPermissions, type GrantSource, type RoleSources, type WorkloadContext, type WorkloadQuery, type WorkloadRow, type WorkloadScope } from './workloadRead';
 
 const inventoryKey = 'kubernetes.discovery.inventory_revision';
@@ -23,9 +22,7 @@ const noGroups: ReadonlySet<string> = new Set();
 const noSources: readonly GrantSource[] = [];
 const noRoleSources: RoleSources = {};
 const noNames: readonly { readonly name: string }[] = [];
-// Windowed cells do not size columns. Reserve room for one attribution without evaluating offscreen grants.
-const scopeMarkSample = [{ text: '99 +99 · All + local', icon: true }];
-const compactMarkSample = [{ text: '99 +99', icon: true }];
+const grantMarkSample = [{ icon: true }];
 const scopes = [
   { value: 'namespace', label: 'Namespace' },
   { value: 'all-namespaces', label: 'Across namespaces' },
@@ -45,15 +42,6 @@ interface Props {
 
 function currentRevision(fact: Fact | undefined) {
   return fact?.state === 'current' && typeof fact.value === 'string' && fact.value !== '' ? fact.value : undefined;
-}
-
-function useLegendRange(snapshotKey: object | undefined, readRange?: (start: number, end: number) => void) {
-  const [range, setRange] = useState<LegendRange>();
-  const report = useCallback((start: number, end: number) => {
-    readRange?.(start, end);
-    if (snapshotKey) setRange(last => last?.snapshotKey === snapshotKey && last.start === start && last.end === end ? last : { snapshotKey, start, end });
-  }, [readRange, snapshotKey]);
-  return { range, report };
 }
 
 function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Props & { readonly version: string; readonly ownNamespace: string }) {
@@ -116,7 +104,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const roleSources = context?.roleSources ?? noRoleSources;
   const directory = useMemo(() => roleDirectory(sources, roleSources), [sources, roleSources]);
   const selectedRole = directory.roles.find(role => role.id === source);
-  const roleOptions = useMemo(() => [allRoles, ...directory.roles.map(role => ({ value: `role:${role.id}`, label: `${role.code} · ${role.label}` })),
+  const roleOptions = useMemo(() => [allRoles, ...directory.roles.map(role => ({ value: `role:${role.id}`, label: role.label })),
     ...(source && !selectedRole ? [{ value: `role:${source}`, label: 'Selected role' }] : []),
   ], [directory, source, selectedRole]);
   const groups = resourceView?.groups;
@@ -161,24 +149,12 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const { grants } = directory;
   const renderMark = useCallback((row: WorkloadRow, verb: string) => grantMark(row, verb, grants, scope, incomplete), [grants, scope, incomplete]);
   const scopeLabel = scope === 'namespace' ? `Namespace ${namespace}` : scope === 'cluster' ? 'Cluster' : 'Across namespaces';
-  const markSample = scope === 'all-namespaces' ? scopeMarkSample : compactMarkSample;
-  const scopeHint = scope === 'namespace' ? `Showing namespaced resources in ${namespace}.` : scope === 'cluster'
-    ? 'Showing cluster-scoped resources and non-resource URLs.' : 'A grant can apply in one namespace without applying in others.';
   const selection = selectedRole ? ` · ${selectedRole.label}` : '';
   const noResources = resourceView && !resourceView.rows.length && !resourceView.nextCursor;
   const showURLs = !blocking && urlQuery && (!urlProblem || urlView);
   const showResources = !blocking && (!showURLs || !noResources);
   const shownResources = showResources ? resourceView : undefined;
   const shownURLs = showURLs ? urlView : undefined;
-  const resourceRange = useLegendRange(shownResources?.snapshotKey, !failure ? resources.range : undefined);
-  const urlRange = useLegendRange(shownURLs?.snapshotKey);
-  const hiddenGroups = disclosure.collapsed;
-  const legend = useMemo(() => {
-    const ids = new Set<string>();
-    addVisibleRoleIDs(ids, shownResources, resourceRange.range, hiddenGroups);
-    addVisibleRoleIDs(ids, shownURLs, urlRange.range);
-    return directory.roles.filter(role => ids.has(role.id));
-  }, [directory, hiddenGroups, shownResources, shownURLs, resourceRange.range, urlRange.range]);
 
   const workspace = useRef<HTMLDivElement>(null);
   const heldFocus = useRef<HTMLElement>(null);
@@ -192,18 +168,18 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const compact = showResources && showURLs && resourceView ? !resourceView.nextCursor && resourceView.rows.length < urlCount ? 'resources' : 'urls' : undefined;
   const narrowed = source !== undefined || group !== undefined || filter !== 'all' || search !== '';
   const clear = () => { setSource(undefined); setGroup(undefined); setFilter('all'); setDraft(''); setSearch(''); };
-  const snapshot = context && (context.watchIncomplete || ((!rbacRevision || !inventory) && !metadata.isLoading));
+  const snapshot = !blocking && resourceContext && (resourceContext.watchIncomplete || ((!rbacRevision || !inventory) && !metadata.isLoading));
   const directoryUnavailable = namespaceConnection !== undefined && (namespaces.failure !== undefined || !['loaded', 'empty', 'loading', 'connecting'].includes(namespaces.state.kind));
 
   return <div className={styles.workspace} ref={workspace} onFocusCapture={event => {
     heldFocus.current = event.target instanceof HTMLElement ? event.target : null;
   }}>
-    <div className={workloadStyles.summary}>
-      {context && <><Text variant="caption">{subject === 'pod' ? 'Service account' : 'Pod template service account'}</Text><Chip mono tone="info">{qualifiedName(context.serviceAccount)}</Chip></>}
-      <Text variant="caption" tone="muted">{scopeHint} RBAC only; token mounting, other authorizers, and admission are not checked.</Text>
-    </div>
     <div className={styles.toolbar}>
-      <WorkspaceToolbar label="Workload permission scope">
+      <WorkspaceToolbar label="Workload permission scope" end={context && (
+        <ResourceChip kind={subject === 'pod' ? 'Service account' : 'Pod template service account'} icon="key-round" mono>
+          {qualifiedName(context.serviceAccount)}
+        </ResourceChip>
+      )}>
         <Select label="Permission scope" options={scopes} value={scope} onValueChange={setPermissionScope} />
         {targetNamespace !== undefined && <Select label="Target namespace" mono options={namespaceOptions} value={namespace} onValueChange={value => { setNamespace(value); setSource(undefined); }} />}
         <SegmentedControl label="Permission targets" value={mode} options={modes} onValueChange={setMode} />
@@ -218,21 +194,17 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
         <RichSelect label="Bound role" options={roleOptions} value={source === undefined ? allRoles.value : `role:${source}`} onValueChange={id => setSource(id === allRoles.value ? undefined : id.slice('role:'.length))} />
       </WorkspaceToolbar>
     </div>
-    {directory.roles.length > 0 && (!!shownResources?.rows.length || !!shownURLs?.rows.length) && <div className={workloadStyles.legend} role="group" aria-label="Role markers">
-      <Text variant="caption" tone="muted">{legend.length ? 'Granting roles' : 'No known grants in view'}</Text>
-      {legend.map(role => <Chip key={role.id} size="small" tone={role.tone} tip={role.label}>{`${role.code} · ${role.label}`}</Chip>)}
-    </div>}
     <div className={styles.panes} data-compact={compact}>
       {blocking && <div className={styles.message}><PermissionProblem problem={blocking} partial={false} retry={refresh} workload /></div>}
       {showResources && (noResources ? <div className={styles.message}><EmptyState compact icon="shield"
         title={incomplete ? 'No known grants for these targets' : narrowed ? 'No matching permission targets' : mode === 'declared' ? 'No RBAC grants in this scope' : 'No discovered permission targets'}
         action={narrowed ? { label: 'Clear filters', onSelect: clear } : undefined} /></div> : <div className={styles.domain}>
-        <PermissionMatrix query={query} view={resourceView} label={`Resource grants · ${scopeLabel}${selection}`} markSample={markSample} renderMark={renderMark} awaiting={!resources.current} disclosure={disclosure}
-          next={!failure && resourceView?.nextCursor ? resources.next : undefined} range={resourceRange.report} />
+        <PermissionMatrix query={query} view={resourceView} label={`Resource grants · ${scopeLabel}${selection}`} markSample={grantMarkSample} renderMark={renderMark} awaiting={!resources.current} disclosure={disclosure}
+          next={!failure && resourceView?.nextCursor ? resources.next : undefined} range={!failure && resourceView ? resources.range : undefined} />
       </div>)}
       {showURLs && <div className={styles.domain}>
-        <PermissionMatrix query={urlQuery} view={urlView} label={`Non-resource URL grants · ${scopeLabel}${selection}`} markSample={compactMarkSample} renderMark={renderMark} awaiting={!urls.current}
-          next={!failure && urlView?.nextCursor ? urls.next : undefined} range={urlRange.report} />
+        <PermissionMatrix query={urlQuery} view={urlView} label={`Non-resource URL grants · ${scopeLabel}${selection}`} markSample={grantMarkSample} renderMark={renderMark} awaiting={!urls.current}
+          next={!failure && urlView?.nextCursor ? urls.next : undefined} />
       </div>}
     </div>
     {((failure && !blocking) || (!blocking && (incomplete || resourceView?.discoveryIncomplete || snapshot)) || directoryUnavailable) && <div className={styles.feedback}>
@@ -247,7 +219,8 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
 }
 
 export function WorkloadPermissions({ pluginID, target, record, subject }: Props) {
-  if (Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true || Matrix.supportsCellDetails !== true || Matrix.notApplicable !== 'not-applicable') {
+  if (Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true
+    || Matrix.supportsStructuredCellDetails !== true || Matrix.notApplicable !== 'not-applicable') {
     return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
   }
   const { sourceRevision: version, reference } = record.record;
