@@ -61,7 +61,7 @@ export function grantMark(row: WorkloadRow, verb: string, grants: BoundRoles, sc
     icon: notAdvertised ? 'circle-minus' : partial ? 'circle-dashed-check' : 'check',
     tone: notAdvertised ? 'muted' : partial ? 'info' : 'success',
     label: `${verb} ${target}: ${partial ? 'partially granted' : 'granted'}${where}${named ? '; name restrictions' : ''}${notAdvertised ? '; the API does not advertise this operation' : ''}`,
-    details: {
+    detailContent: {
       label: 'Grant evidence',
       width: 640,
       render: () => <GrantEvidence
