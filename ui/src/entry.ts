@@ -3,7 +3,7 @@ import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
 import type { ContributionV1 } from './contract/v1';
 import { DISCOVERED_PAGE } from './discovered/catalog';
 import { discoveredPage } from './discovered/page';
-import { KIND_PALETTE, kindPages, sidebarNodes } from './kinds';
+import { KIND_PALETTE, kindPages, resourceTarget, sidebarNodes } from './kinds';
 import { LANDING_PAGE } from './landing/entry';
 import { recorded, recordedEach } from './landing/organization/recent';
 import { landingPages } from './landing/pages';
@@ -15,6 +15,8 @@ import { usePodTerminalMenu } from './pod/terminal/menu';
 import { NAMESPACE_SCOPE } from './sidebar/scope';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';
+
+const palette = { ...KIND_PALETTE, resourceTarget };
 
 // The bundle's one export: what this plugin contributes to the new shell (contribution contract, version 1). The host loads `assets/entry.js`, reads this
 // value and builds the frame from it; the plugin never imports the shell. The plugin is opened at its LANDING (`landing/`): the plugin's home page, and the page of all its connections one link from it, which the
@@ -43,7 +45,7 @@ export const contributionV1 = {
   pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...landingPages, [DISCOVERED_PAGE]: discoveredPage },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
-  palette: KIND_PALETTE,
+  palette,
   panel: {
     sessions: { logs: { card: logsCard }, terminal: { useMenuOutlet: usePodTerminalMenu } },
   },

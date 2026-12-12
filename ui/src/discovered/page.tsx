@@ -13,7 +13,7 @@ import { identityOf, rowModel } from '../kinds/rows';
 import { useKindPage } from '../kinds/useKindPage';
 import { useRecordOpen } from '../landing/organization/recent';
 
-import { DISCOVERED_PAGE, DISCOVERED_TITLE, isDiscovered, useDiscoveredCatalog } from './catalog';
+import { DISCOVERED_PAGE, DISCOVERED_TITLE, discoveredDetail, discoveredListTarget, isDiscovered, useDiscoveredCatalog } from './catalog';
 
 type ValueMap = Extract<Value, { kind: 'map' }>['value'];
 
@@ -50,7 +50,7 @@ function kindOf(resource: ResourceType): DiscoveredKind {
     columns: [],
     fields: [{ id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) }],
     list: { defaultSort: { id: 'name', direction: 'asc' }, identity: { tail: () => 0 }, filters: filterCatalog },
-    detail: { page: DISCOVERED_PAGE, identity: namespaced ? ['namespace', 'name'] : ['name'] },
+    detail: discoveredDetail(resource.type, namespaced),
   };
 }
 
@@ -71,7 +71,7 @@ function stateOf(record: HostRecord | undefined) {
 function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableColumn<KindRow>[] {
   return [
     { id: 'name', header: 'Name', fit: 'flex', lead: 28, text: (row) => row.name, cell: (row) => (
-      <IdentityCell kind={kind} row={row} target={{ page: DISCOVERED_PAGE, params: { type: kind.type, name: row.name, ...(kind.namespaced ? { namespace: row.namespace } : {}) } }} />
+      <IdentityCell kind={kind} row={row} />
     ) },
     ...(kind.namespaced ? [{ id: 'namespace', header: 'Namespace', fit: 'fixed' as const, width: 124, cell: (row: KindRow) => row.namespace }] : []),
     { id: 'status', header: 'Status', fit: 'fixed', width: 104, cell: (row) => {
@@ -116,7 +116,7 @@ function DiscoveredObject({ kind, context, connectionID, name }: {
   const age = useAge(text(fields(body?.metadata)?.creationTimestamp), compactAge);
   const kindFact = { text: kind.kind };
   const facts = [kindFact, ...(namespace ? [{ text: namespace }] : []), ...(age ? [{ text: age }] : [])];
-  const goBack = context.openPage === undefined ? undefined : () => { context.openPage?.({ page: DISCOVERED_PAGE, params: { type: kind.type } }); };
+  const goBack = context.openPage === undefined ? undefined : () => { context.openPage?.(discoveredListTarget(kind.type)); };
   const apiVersion = text(body?.apiVersion);
   return (
     <Stack gap={12}>
@@ -133,7 +133,7 @@ function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) 
   // A page of a connection: it records that the connection was opened while it is on screen and connected, as every other page of a connection does through `recorded`.
   useRecordOpen(context);
   const { plugin, route } = context;
-  const { chosen, pending } = useChosenConnection(plugin, route.connection);
+  const { chosen, pending } = useChosenConnection(plugin, route.connection, 'none');
   const connectionID = chosen?.id;
   const { phase, connect, retry, message } = useConnectionReadiness({ pluginID: plugin, connectionID: connectionID ?? '', enabled: connectionID !== undefined });
   useEffect(() => {

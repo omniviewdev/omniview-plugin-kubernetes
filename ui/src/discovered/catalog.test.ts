@@ -1,6 +1,8 @@
 import type { ResourceType } from '@omniviewdev/runtime/ui/v1';
 import { expect, it } from 'vitest';
 
+import { contributionV1 } from '../entry';
+
 import { discoveredGroup } from './catalog';
 
 function type(type: string, displayName: string, listed = true): ResourceType {
@@ -21,6 +23,34 @@ it('routes two discovered kinds with the same name to their distinct admitted ca
     ['Prometheus · custom.example', 'k8s:custom.example/prometheusresources'],
     ['Prometheus · monitoring.coreos.com', 'k8s:monitoring.coreos.com/prometheuses'],
   ]);
+});
+
+it('opens a ConfigMap and equally named custom objects by exact type and namespace', () => {
+  const read = contributionV1.palette.resourceTarget;
+  const address = { provider: 'kubernetes', id: 'settings' };
+  const scope = [{ dimension: 'namespace', value: 'checkout' }];
+  expect(read({ ...address, type: 'k8s:/configmaps', scope })).toEqual({
+    page: 'configmap', params: { namespace: 'checkout', name: 'settings' },
+  });
+
+  const namespaced = 'k8s:inventory.example/widgets';
+  const cluster = 'k8s:global.example/widgets';
+  expect(read({ ...address, type: namespaced, scope })).toEqual({
+    page: 'custom-resource', params: { type: namespaced, namespace: 'checkout', name: 'settings' },
+  });
+  expect(read({ ...address, type: cluster, scope: [] })).toEqual({
+    page: 'custom-resource', params: { type: cluster, name: 'settings' },
+  });
+});
+
+it('does not substitute a route for a foreign provider, unsupported kind, or invalid scope', () => {
+  const read = contributionV1.palette.resourceTarget;
+  const address = { provider: 'kubernetes', type: 'k8s:/configmaps', id: 'settings', scope: [{ dimension: 'namespace', value: 'checkout' }] };
+  expect(read({ ...address, provider: 'other' })).toBeUndefined();
+  expect(read({ ...address, type: 'k8s:apps/controllerrevisions' })).toBeUndefined();
+  expect(read({ ...address, scope: [] })).toBeUndefined();
+  expect(read({ ...address, type: 'k8s:/namespaces' })).toBeUndefined();
+  expect(read({ ...address, type: 'k8s:inventory.example/widgets', scope: [{ dimension: 'zone', value: 'checkout' }] })).toBeUndefined();
 });
 
 it('draws each discovered kind as its type is drawn by the packs and the rules: the entry carries the type key, which the sidebar reads over its glyph', () => {

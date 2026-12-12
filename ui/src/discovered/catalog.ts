@@ -2,7 +2,7 @@ import { typeVisualKey, useResourceTypes, type ResourceType } from '@omniviewdev
 import { useMemo } from 'react';
 
 import type { SidebarNodeV1 } from '../contract/v1';
-import { GENERIC_TILE, PROVIDER } from '../kinds/definition';
+import { GENERIC_TILE, PROVIDER, type KindDetail } from '../kinds/definition';
 
 export const DISCOVERED_PAGE = 'custom-resource';
 export const DISCOVERED_GROUP = 'custom-resources';
@@ -20,11 +20,22 @@ const BUILT_IN_GROUPS = {
 
 const NATIVE_GROUPED_TYPE = /^k8s:([a-z0-9.-]+)\/[a-z0-9-]+$/u;
 
+/** The group of a native type the plugin displays under Custom resources. */
+export function discoveredApiGroup(type: string): string | undefined {
+  const group = NATIVE_GROUPED_TYPE.exec(type)?.[1];
+  return group !== undefined && !Object.hasOwn(BUILT_IN_GROUPS, group) ? group : undefined;
+}
+
 export function isDiscovered(type: ResourceType): boolean {
-  const group = NATIVE_GROUPED_TYPE.exec(type.type)?.[1];
-  return group !== undefined && !Object.hasOwn(BUILT_IN_GROUPS, group) &&
+  return discoveredApiGroup(type.type) !== undefined &&
     type.capabilities.some(({ operation }) => operation === 'enumerate') &&
     type.queryDimensions.some(({ name }) => name === 'name');
+}
+
+export const discoveredListTarget = (type: string) => ({ page: DISCOVERED_PAGE, params: { type } });
+
+export function discoveredDetail(type: string, namespaced: boolean): KindDetail {
+  return { ...discoveredListTarget(type), identity: namespaced ? ['namespace', 'name'] : ['name'] };
 }
 
 export function discoveredGroup(types: readonly ResourceType[] | undefined): SidebarNodeV1 | undefined {
@@ -38,9 +49,8 @@ export function discoveredGroup(types: readonly ResourceType[] | undefined): Sid
   }
   const children = discovered.map(({ type, displayName }) => ({
     id: `custom:${type}`,
-    page: DISCOVERED_PAGE,
-    params: { type },
-    label: duplicates.has(displayName) ? `${displayName} · ${type.slice(4, type.indexOf('/'))}` : displayName,
+    ...discoveredListTarget(type),
+    label: duplicates.has(displayName) ? `${displayName} · ${discoveredApiGroup(type)}` : displayName,
     icon: GENERIC_TILE.icon,
     // What the packs and the user's rules say of this type (a group's glyph, the official one for a custom resource), which the sidebar draws over the generic glyph.
     visual: typeVisualKey(PROVIDER, type),

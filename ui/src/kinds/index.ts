@@ -1,7 +1,8 @@
 import type { IconName, LinkTarget } from '@omniviewdev/kit';
-import type { VisualKey } from '@omniviewdev/runtime/ui/v1';
+import type { ResourceReference, VisualKey } from '@omniviewdev/runtime/ui/v1';
 
 import type { PageV1, PaletteV1, SidebarNodeV1 } from '../contract/v1';
+import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import { SHORT_NAMES } from '../palette/shortNames';
 import type { SidebarCounts } from '../sidebar/count';
@@ -11,7 +12,7 @@ import { clusterRoleDefinition } from './clusterroles/definition';
 import { configMapDefinition } from './configmaps/definition';
 import { cronJobDefinition } from './cronjobs/definition';
 import { daemonSetDefinition } from './daemonsets/definition';
-import { detailParams, typeKeyOf, type KindDefinition } from './definition';
+import { PROVIDER, rowTarget, typeKeyOf, type KindDefinition } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
@@ -83,6 +84,21 @@ export const SIDEBAR_GROUPS = [
 /** Every kind, in the order of the sidebar: the pages are made from it. */
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
 
+/** Turns the host's verified native address into the same object route a list row opens. */
+export function resourceTarget({ provider, type, id, scope }: Pick<ResourceReference['address'], 'provider' | 'type' | 'id' | 'scope'>): LinkTarget | undefined {
+  if (provider !== PROVIDER) return undefined;
+
+  const namespace = scope[0]?.dimension === 'namespace' ? scope[0].value : undefined;
+  const namespaced = namespace !== undefined;
+  if (scope.length !== (namespaced ? 1 : 0) || namespace === '') return undefined;
+
+  const kind = KINDS.find((candidate) => candidate.type === type);
+  const detail = kind !== undefined
+    ? (kind.namespaced === namespaced ? kind.detail : undefined)
+    : (discoveredApiGroup(type) === undefined ? undefined : discoveredDetail(type, namespaced));
+  return rowTarget(detail, { name: id, namespace });
+}
+
 // Additive palette metadata; the vendored V1 contract predates resource ranking.
 // Prefer workload entry points and lower supporting configuration and network projections. Other kinds stay neutral.
 export const KIND_PALETTE: PaletteV1 & {
@@ -140,8 +156,7 @@ export function sidebarNodes(counts?: SidebarCounts): readonly SidebarNodeV1[] {
  */
 export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget | undefined {
   const found = KINDS.find((candidate) => candidate.kind === kind);
-  const params = found?.detail === undefined ? undefined : detailParams(found.detail.identity, { name, namespace });
-  return found?.detail === undefined || params === undefined ? undefined : { page: found.detail.page, params };
+  return rowTarget(found?.detail, { name, namespace });
 }
 
 /**

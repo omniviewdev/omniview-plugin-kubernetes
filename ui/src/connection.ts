@@ -102,12 +102,13 @@ export function connectionName(connection: Nameable, list: readonly Nameable[]):
  * plugin's first connection. A route holds an id. The page of a restored tab can hold an old one (before connection ids were derived they were the name of the context) or one of a connection
  * that has since gone: the page is not broken for it. It reads the first connection, and the lane says which one by its name, so the person sees what they are looking at; nothing prints the
  * stale id. While the connections are on their way there is no connection yet, so the page names none (the lane says it is loading) rather than print the route.
+ * Object pages pass `none` so an explicit route cannot read an unrelated connection when the named connection goes away.
  */
-export function useChosenConnection(plugin: string, route: string | undefined): PageConnection {
+export function useChosenConnection(plugin: string, route: string | undefined, missing: 'first' | 'none' = 'first'): PageConnection {
   const { connections } = useConnections({ plugin });
   const list = connections.data ?? [];
   const namedConnection = list.find((candidate) => candidate.id === route);
-  const chosen = namedConnection ?? list[0];
+  const chosen = namedConnection ?? (route === undefined || missing === 'first' ? list[0] : undefined);
   const pending = connections.isPending;
   const unambiguous = !pending && (namedConnection !== undefined || (route === undefined && list.length === 1));
   return { chosen, pending, unambiguous, named: chosen === undefined ? undefined : connectionName(chosen, list) };

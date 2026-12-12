@@ -221,6 +221,8 @@ export type KindDetail = {
   /** The id of the detail page of the kind: the key of `contributionV1.pages` and the `page` of the link to it. */
   readonly page: string;
   readonly identity: ObjectIdentity;
+  /** Fixed route parameters of a detail page shared by more than one kind. */
+  readonly params?: Readonly<Record<string, string>>;
   /** What the page says of the object the record holds: its header, summary, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord) => KindOverview;
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
@@ -252,7 +254,7 @@ export type KindDetail = {
 };
 
 /** The route parameters that name an object, or undefined when the object cannot be named: a kind that lives in a namespace, and an object with none to say. */
-export function detailParams(
+function detailParams(
   identity: ObjectIdentity,
   object: { readonly namespace?: string | undefined; readonly name: string },
 ): Readonly<Record<string, string>> | undefined {
@@ -270,14 +272,16 @@ export function detailParams(
 }
 
 /**
- * Where a row's own page is, in the words of the link of its name and of the list's `rowDetail`: ONE function, so that the two cannot disagree. Undefined when the kind has no page or the row names no object.
+ * Where an object opens: the name cell, row menu, and palette use the same identity and destination.
  */
 export function rowTarget(
   detail: KindDetail | undefined,
-  row: KindRow,
+  row: { readonly name: string; readonly namespace?: string | undefined },
 ): { readonly page: string; readonly params: Readonly<Record<string, string>> } | undefined {
   const params = detail === undefined ? undefined : detailParams(detail.identity, row);
-  return detail === undefined || params === undefined ? undefined : { page: detail.page, params };
+  return detail === undefined || params === undefined
+    ? undefined
+    : { page: detail.page, params: detail.params === undefined ? params : { ...detail.params, ...params } };
 }
 
 /** The longest name the host takes of a row (`ListPageDefinition.rowLabel`). */
