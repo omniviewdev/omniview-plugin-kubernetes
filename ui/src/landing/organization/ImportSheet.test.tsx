@@ -1,7 +1,7 @@
 import { inspect } from 'node:util';
 
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
-import type { PluginData } from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
+import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ const world = vi.hoisted(() => ({
   listed: [] as Array<{ id: string; name: string; data: { context: string } }> | undefined,
 }));
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof runtime>()),
   pluginData: ({ key }: { key: string }) => world.stores.get(key),
   useConnections: () => ({ connections: { data: world.listed, isPending: false } }),

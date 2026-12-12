@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -39,7 +40,7 @@ func newRBACConsumer(t *testing.T, roleVerbs metav1.Verbs, objects ...runtime.Ob
 	return newRBACConsumerWithDiscovery(t, roleVerbs, nil, objects...)
 }
 
-func newRBACConsumerWithDiscovery(t *testing.T, roleVerbs metav1.Verbs, extra []*metav1.APIResourceList, objects ...runtime.Object) rbacConsumer {
+func newRBACConsumerWithDiscovery(t testing.TB, roleVerbs metav1.Verbs, extra []*metav1.APIResourceList, objects ...runtime.Object) rbacConsumer {
 	t.Helper()
 	ctx := t.Context()
 	scheme := runtime.NewScheme()
@@ -66,9 +67,8 @@ func newRBACConsumerWithDiscovery(t *testing.T, roleVerbs metav1.Verbs, extra []
 	return connectRBACConsumer(t, ctx, provider, connection, client, kube)
 }
 
-func connectRBACConsumer(t *testing.T, ctx context.Context, provider *kubernetesProvider, connection types.Connection, client *clients.ClientSet, kube *fake.Clientset) rbacConsumer {
+func connectNativeActionTestProvider(t testing.TB, ctx context.Context, provider *kubernetesProvider, connection types.Connection, client *clients.ClientSet) {
 	t.Helper()
-	route := resourcev2.AccessRoute{Connection: connection.ID}
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		Catalog:             provider.catalog,
 		ResolveRegistration: provider.registration,
@@ -86,23 +86,29 @@ func connectRBACConsumer(t *testing.T, ctx context.Context, provider *kubernetes
 	require.NoError(t, err)
 	_, err = controller.StartConnection(ctx, connection.ID)
 	require.NoError(t, err)
+}
+
+func connectRBACConsumer(t testing.TB, ctx context.Context, provider *kubernetesProvider, connection types.Connection, client *clients.ClientSet, kube *fake.Clientset) rbacConsumer {
+	t.Helper()
+	connectNativeActionTestProvider(t, ctx, provider, connection, client)
+	route := resourcev2.AccessRoute{Connection: connection.ID}
 	catalog, err := provider.Catalog(ctx, resourcev2.CatalogRequest{Route: route})
 	require.NoError(t, err)
 	return rbacConsumer{provider, kube, resourcev2.WithCatalogRevisionForRoute(ctx, "kubernetes", route, catalog.Revision), route}
 }
 
 // Use the discovered descriptor, reference and version a consumer gets from the provider.
-func (c rbacConsumer) request(t *testing.T, resource, name, namespace string) resourcev2.ActionRequest {
+func (c rbacConsumer) request(t testing.TB, resource, name, namespace string) resourcev2.ActionRequest {
 	t.Helper()
 	token := "k8s:rbac.authorization.k8s.io/" + resource
 	descriptors, err := c.provider.GetActions(c.ctx, c.route, token)
 	require.NoError(t, err)
-	index := slices.IndexFunc(descriptors, func(d resourcev2.ActionDescriptor) bool { return d.ID == rbacPermissionsID })
+	index := slices.IndexFunc(descriptors, func(d sdkaction.Descriptor) bool { return d.ID == rbacPermissionsID })
 	require.NotEqual(t, -1, index, "declared permissions must be available for %s", token)
 	descriptor := &descriptors[index]
-	require.Equal(t, resourcev2.ActionScopeInstance, descriptor.Scope)
+	require.Equal(t, sdkaction.ScopeInstance, descriptor.Scope)
 	require.False(t, descriptor.Streaming)
-	require.False(t, descriptor.Dangerous)
+	require.Equal(t, sdkaction.EffectRead, descriptor.Effect)
 	require.NotNil(t, descriptor.ParamsSchema)
 	require.Equal(t, []string{"resourceVersion"}, descriptor.ParamsSchema.Required)
 	require.NotNil(t, descriptor.OutputSchema)

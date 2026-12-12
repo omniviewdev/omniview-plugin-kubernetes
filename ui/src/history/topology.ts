@@ -1,5 +1,5 @@
 import type { DataColor, GraphEdge, GraphEdgeState, GraphKind, GraphNode, GraphNodeState, VisualRef } from '@omniviewdev/kit';
-import { resourceVisualKey, typeVisualKey, unobservedSet, type GraphHistoryNeighbourhood, type GraphHistoryResource } from '@omniviewdev/runtime/ui/v1';
+import { resourceVisualKey, typeVisualKey, unobservedSet, type GraphHistoryNeighbourhood, type GraphHistoryResource } from '@omniviewdev/runtime/ui/v2';
 
 import { TOPOLOGY, relationshipWord } from './words';
 

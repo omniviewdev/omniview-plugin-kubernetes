@@ -1,5 +1,5 @@
 import type { IconName } from '@omniviewdev/kit';
-import type { PluginData } from '@omniviewdev/runtime/ui/v1';
+import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';

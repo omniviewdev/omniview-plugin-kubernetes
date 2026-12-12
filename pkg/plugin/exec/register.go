@@ -22,6 +22,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	pluginutils "github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -48,7 +49,7 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 		NativeCommandHandler: podNativeCommand,
 		HandlesResize:        true,
 		DefaultCommand:       podShellCommand(),
-		TargetBuilder: exec.ActionTargetBuilder{
+		TargetBuilder: sdkaction.TargetBuilder{
 			Paths: []string{"$.status.containerStatuses[*]"},
 			Selectors: map[string]string{
 				"container":        "$.name",

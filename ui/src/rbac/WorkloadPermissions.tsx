@@ -1,5 +1,5 @@
 import { Button, EmptyState, IconButton, Matrix, Notice, ResourceChip, ScopePicker, SearchField, SegmentedControl, Text, ValuePicker, WorkspaceToolbar, useScopePicker, type ScopePickerModel, type ScopePickerOption } from '@omniviewdev/kit';
-import type { HostRecord, ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { namespaceDefinition } from '../kinds/namespaces/definition';

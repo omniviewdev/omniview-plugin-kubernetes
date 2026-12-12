@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RouteV1 } from '../../contract/v1';
@@ -15,7 +15,7 @@ import { workloadLogTarget, workloadLogTargetId, type WorkloadLogTargetInputs } 
 // ReplicaSet and a Job. The id names what is read and is the same each time the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openLogSession` of the
 // runtime's curated entry, on the workload as its own resource (the backend finds its pods), with the options the host reopens it with. The runtime is replaced by a recorder: what is under test is the request it
 // is given and that its answer reaches the host as it is. `openLogStream` throws: a workload's logs are read through the session API only.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

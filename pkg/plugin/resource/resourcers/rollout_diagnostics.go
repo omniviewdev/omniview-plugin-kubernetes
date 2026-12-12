@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -16,6 +17,7 @@ type rolloutDiagnostic struct {
 	log                                             *zap.SugaredLogger
 	action, stage, operation                        string
 	connection, resourceType, resourceID, namespace string
+	observationErr                                  error
 }
 
 func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, action string, input resource.ActionRequest) (context.Context, *rolloutDiagnostic) {
@@ -34,10 +36,24 @@ func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, a
 		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace}
 }
 
+func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], cause error) error {
+	if err := sendUnknownActionOutcome(ctx, stream, "The restart was requested, but its outcome could not be observed."); err != nil {
+		return err
+	}
+	d.observationErr = cause
+	return nil
+}
+
 func (d *rolloutDiagnostic) finish(err error) {
 	defer d.span.End()
+	if d.observationErr != nil {
+		err = d.observationErr
+	}
 	classification := diag.ClassifyError(err, d.stage == "validation")
 	outcome, class, reason, status := classification.Outcome, classification.Class, classification.Reason, classification.StatusCode
+	if d.observationErr != nil {
+		outcome = "unknown"
+	}
 	if err != nil {
 		d.span.SetStatus(codes.Error, class)
 	}

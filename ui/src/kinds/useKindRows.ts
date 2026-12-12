@@ -1,4 +1,4 @@
-import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { ListFilterSource } from '../contract/page';

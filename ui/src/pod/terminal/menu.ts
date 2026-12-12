@@ -1,6 +1,6 @@
 import { terminalActions } from '@omniviewdev/kubernetes-extension-points';
 import { menuOutlet } from '@omniviewdev/runtime/ui/extensions/v1';
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
 
 import type { TerminalMenuOriginV1, TerminalMenuOutletV1 } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';

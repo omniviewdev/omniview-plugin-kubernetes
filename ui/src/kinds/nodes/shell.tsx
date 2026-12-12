@@ -1,4 +1,4 @@
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
 import { useRef, useState } from 'react';
 
 import type { KindActionsInput, KindPageActions } from '../definition';

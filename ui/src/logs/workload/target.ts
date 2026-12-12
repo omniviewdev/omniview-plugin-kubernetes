@@ -1,4 +1,4 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { LogTargetV1, RouteV1 } from '../../contract/v1';
 import { PROVIDER, type KindDefinition, type KindRow } from '../../kinds/definition';

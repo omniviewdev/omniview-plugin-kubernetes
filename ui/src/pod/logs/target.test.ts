@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RouteV1 } from '../../contract/v1';
@@ -12,7 +12,7 @@ import { podLogTarget, podLogTargetId, podSourceVisual, type PodLogTargetInputs 
 // the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openLogSession` of the runtime's curated entry, for the Pod, following, with the options the host
 // reopens it with. The runtime is replaced by a recorder: what is under test is the request it is given and that its answer reaches the host as it is. `openLogStream` throws: the Pod's logs are read through the
 // session API only.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ import { hostRecord } from '../../kinds/testing';
 // one of them for a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job. The read is its own seam (`useKindObject`): here it answers the workload the page shows. What is under test is what the page
 // gives the header: the command is the Logs command, enabled when the workload has pods and pressing it asks the host for a session that reads the workload itself; it is disabled with its reason when the host
 // gave no panel handle or the workload has no pods, and the label that the commands that cannot be used share is not given to it. A CronJob keeps its Logs entry unavailable.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

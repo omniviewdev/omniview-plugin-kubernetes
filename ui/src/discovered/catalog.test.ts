@@ -1,4 +1,4 @@
-import type { ResourceType } from '@omniviewdev/runtime/ui/v1';
+import type { ResourceType } from '@omniviewdev/runtime/ui/v2';
 import { expect, it } from 'vitest';
 
 import { discoveredGroup } from './catalog';

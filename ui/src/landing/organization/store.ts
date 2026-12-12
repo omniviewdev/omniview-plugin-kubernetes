@@ -1,4 +1,4 @@
-import { pluginData, type PluginData, type PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
+import { pluginData, type PluginData, type PluginDataSnapshot } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { admit, documentOf, EMPTY, ORGANIZATION_KEY, refusal, REFUSED, UNREADABLE, type Operation, type OrganizationV1 } from './schema';

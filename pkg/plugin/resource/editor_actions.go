@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	certificatesv1 "k8s.io/api/certificates/v1"
@@ -15,35 +16,59 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kubejson "k8s.io/apimachinery/pkg/util/json"
+	"k8s.io/utils/ptr"
 )
 
-const editorReview = "kubernetes.review.v1"
+const (
+	editorReview      = "kubernetes.review.v1"
+	editorTokenReview = "k8s:authentication.k8s.io/tokenreviews"
+	editorScaleRead   = "kubernetes.scale.v1"
+	editorScaleUpdate = "kubernetes.scale-update.v1"
+)
 
-func editorActionDescriptors(binding nativeType) []resourcev2.ActionDescriptor {
-	result := []resourcev2.ActionDescriptor{}
+func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
+	result := []sdkaction.Descriptor{}
+	add := func(id, label string, scope sdkaction.Scope, effect sdkaction.Effect) *sdkaction.Descriptor {
+		result = append(result, sdkaction.Descriptor{ID: id, Label: label, Scope: scope, Effect: effect})
+		return &result[len(result)-1]
+	}
 	if verbSliceContains(binding.API.Verbs, "list") {
-		result = append(result, resourcev2.ActionDescriptor{ID: "kubernetes.references.v1", Label: "Reference lookup", Scope: resourcev2.ActionScopeType})
+		add("kubernetes.references.v1", "Reference lookup", sdkaction.ScopeType, sdkaction.EffectRead)
 	}
 	token := binding.Descriptor.Type
-	add := func(id, label string, scope resourcev2.ActionScope) {
-		result = append(result, resourcev2.ActionDescriptor{ID: id, Label: label, Scope: scope})
-	}
 	switch token {
-	case "k8s:authentication.k8s.io/tokenreviews", "k8s:authentication.k8s.io/selfsubjectreviews", "k8s:authorization.k8s.io/subjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectaccessreviews", "k8s:authorization.k8s.io/localsubjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectrulesreviews":
+	case editorTokenReview, "k8s:authentication.k8s.io/selfsubjectreviews", "k8s:authorization.k8s.io/subjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectaccessreviews", "k8s:authorization.k8s.io/localsubjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectrulesreviews":
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "create") {
-			add(editorReview, "Execute review", resourcev2.ActionScopeType)
+			review := add(editorReview, "Execute review", sdkaction.ScopeType, sdkaction.EffectRead)
+			if token == editorTokenReview {
+				review.Presentation = &sdkaction.Presentation{Agent: ptr.To(false)}
+			}
 		}
 	case "k8s:/serviceaccounts":
 		if verbSliceContains(binding.Subresources["token"].Verbs, "create") {
-			add("kubernetes.service-account-token.v1", "Request token", resourcev2.ActionScopeInstance)
+			token := add("kubernetes.service-account-token.v1", "Request token", sdkaction.ScopeInstance, sdkaction.EffectWrite)
+			token.Presentation = &sdkaction.Presentation{Agent: ptr.To(false)}
+			token.Confirmation = &sdkaction.Confirmation{
+				Title:   "Issue a token for ServiceAccount {name}?",
+				Message: "The token grants access as this service account until it expires. Do not share it.",
+				Label:   "Issue Token",
+			}
 		}
 	case "k8s:certificates.k8s.io/certificatesigningrequests":
 		if verbSliceContains(binding.Subresources["approval"].Verbs, "update") {
-			add("kubernetes.csr-approval.v1", "Update approval", resourcev2.ActionScopeInstance)
+			add("kubernetes.csr-approval.v1", "Update approval", sdkaction.ScopeInstance, sdkaction.EffectWrite).Confirmation = &sdkaction.Confirmation{
+				Title:   "Decide certificate request {name}?",
+				Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
+				Label:   "Update Approval",
+			}
 		}
 	case "k8s:/pods":
 		if verbSliceContains(binding.Subresources["eviction"].Verbs, "create") {
-			add("kubernetes.pod-eviction.v1", "Evict pod", resourcev2.ActionScopeInstance)
+			add("kubernetes.pod-eviction.v1", "Evict pod", sdkaction.ScopeInstance, sdkaction.EffectDestructive).Confirmation = &sdkaction.Confirmation{
+				Title:   "Evict Pod {name}?",
+				Message: "Evicting this pod terminates it. This may interrupt workloads that depend on it.",
+				Label:   "Evict Pod",
+			}
 		}
 	case "k8s:/secrets":
 		if verbSliceContains(binding.API.Verbs, "get") {
@@ -55,21 +80,34 @@ func editorActionDescriptors(binding nativeType) []resourcev2.ActionDescriptor {
 		}
 	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
-			add("kubernetes.cert-manager.v1", "cert-manager workflow", resourcev2.ActionScopeInstance)
+			add("kubernetes.cert-manager.v1", "cert-manager workflow", sdkaction.ScopeInstance, sdkaction.EffectWrite).Confirmation = &sdkaction.Confirmation{
+				Title:   "Run cert-manager workflow for {name}?",
+				Message: "This requests certificate renewal or records the selected approval or denial.",
+				Label:   "Run Workflow",
+			}
 		}
 	case "k8s:pkg.crossplane.io/providerrevisions", "k8s:pkg.crossplane.io/configurationrevisions", "k8s:pkg.crossplane.io/functionrevisions":
 		if verbSliceContains(binding.API.Verbs, "get") && verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "patch") {
-			add(crossplaneActivationProtocol, "Review revision activation", resourcev2.ActionScopeInstance)
+			add(crossplaneActivationProtocol, "Review revision activation", sdkaction.ScopeInstance, sdkaction.EffectRead)
+			add(crossplaneApplyProtocol, "Apply revision activation", sdkaction.ScopeInstance, sdkaction.EffectDestructive).Confirmation = &sdkaction.Confirmation{
+				Title:   "Activate Crossplane revision {name}?",
+				Message: "This deactivates the reviewed competing revisions and then activates the selected revision. The changes are not atomic.",
+				Label:   "Apply Activation",
+			}
 		}
 	}
 	if supportsWorkloadRBAC(binding) {
 		result = append(result, workloadRBACDescriptor())
 	}
 	if binding.GVR.Group == "metrics.k8s.io" || binding.GVR.Group == "custom.metrics.k8s.io" || binding.GVR.Group == "external.metrics.k8s.io" {
-		add("kubernetes.metrics.v1", "Query metrics", resourcev2.ActionScopeType)
+		add("kubernetes.metrics.v1", "Query metrics", sdkaction.ScopeType, sdkaction.EffectRead)
 	}
-	if verbSliceContains(binding.Subresources["scale"].Verbs, "get") {
-		add("kubernetes.scale.v1", "Read or update scale", resourcev2.ActionScopeInstance)
+	verbs := binding.Subresources["scale"].Verbs
+	if verbSliceContains(verbs, "get") {
+		add(editorScaleRead, "Read scale", sdkaction.ScopeInstance, sdkaction.EffectRead).ParamsSchema = &sdkaction.Schema{AdditionalProperties: ptr.To(false)}
+		if verbSliceContains(verbs, "update") {
+			add(editorScaleUpdate, "Update scale", sdkaction.ScopeInstance, sdkaction.EffectWrite)
+		}
 	}
 	return result
 }
@@ -110,14 +148,20 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	declared := false
+	var scope sdkaction.Scope
 	for _, descriptor := range editorActionDescriptors(binding) {
 		if descriptor.ID == request.Action {
-			declared = true
+			scope = descriptor.Scope
+			break
 		}
 	}
-	if !declared {
+	switch {
+	case scope == "":
 		return result, resourcev2.NewError("UNSUPPORTED", "Unsupported editor protocol")
+	case scope == sdkaction.ScopeInstance && request.TypeTarget != nil:
+		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
+	case scope == sdkaction.ScopeType && request.TypeTarget == nil:
+		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires a resource type target")
 	}
 	if client == nil {
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
@@ -127,12 +171,12 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
-	case "kubernetes.scale.v1", "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", crossplaneActivationProtocol:
+	case editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", crossplaneActivationProtocol, crossplaneApplyProtocol:
 		if client.DynamicClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes dynamic client is unavailable")
 		}
 	}
-	if request.Action == crossplaneActivationProtocol && client.KubeClient == nil {
+	if (request.Action == crossplaneActivationProtocol || request.Action == crossplaneApplyProtocol) && client.KubeClient == nil {
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes authorization client is unavailable")
 	}
 	namespace := ""
@@ -154,43 +198,31 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 			return
 		}
 	}
-	if request.TypeTarget != nil && request.Action != editorReview && request.Action != "kubernetes.references.v1" && request.Action != "kubernetes.metrics.v1" {
-		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
-	}
-	if request.TypeTarget != nil && binding.API.Namespaced && namespace == "" && request.Action == editorReview {
+	if binding.API.Namespaced && namespace == "" && request.Action == editorReview {
 		return result, resourcev2.NewError("INVALID_REQUEST", "Namespaced reviews require a namespace")
 	}
-	if request.Action == "kubernetes.references.v1" {
+	switch request.Action {
+	case "kubernetes.references.v1":
 		return editorReferences(ctx, client, binding, namespace, request.Input)
-	}
-	if request.Action == secretValueAction {
+	case secretValueAction:
 		return secretValue(ctx, client, binding, request, namespace)
-	}
-	if request.Action == "kubernetes.cert-manager.v1" {
+	case "kubernetes.cert-manager.v1":
 		return editorCertManager(ctx, client, binding, request, namespace)
+	case crossplaneActivationProtocol:
+		return editorCrossplaneReview(ctx, client, binding, request)
+	case crossplaneApplyProtocol:
+		return editorCrossplaneApply(ctx, client, binding, request)
+	case editorScaleRead, editorScaleUpdate:
+		return editorScale(ctx, client, binding, request, namespace)
 	}
-	if request.Action == crossplaneActivationProtocol {
-		return editorCrossplaneActivation(ctx, client, binding, request)
-	}
-	native, err := resourcev2.NativeFromValue(request.Input)
+	object, err := editorRequestObject(request.Input)
 	if err != nil {
 		return result, err
 	}
-	native, err = nativeMutationJSON(native)
+	data, err := json.Marshal(object.Object)
 	if err != nil {
 		return result, err
 	}
-	objectMap, ok := native.(map[string]any)
-	if !ok {
-		return result, resourcev2.NewError("INVALID_REQUEST", "Expected a Kubernetes request object")
-	}
-	data, err := json.Marshal(native)
-	if err != nil {
-		return result, err
-	}
-	// Action DTOs (approval, scale-read, metric query) need not carry TypeMeta.
-	// Only explicit review requests require kind/apiVersion below.
-	object := &unstructured.Unstructured{Object: objectMap}
 	name := request.Reference.Address.ID
 	if object.GetNamespace() != "" && object.GetNamespace() != namespace {
 		return result, resourcev2.NewError("INVALID_REQUEST", "Request namespace differs from target")
@@ -301,32 +333,6 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		body.DeleteOptions.Preconditions = &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion}
 		err = client.KubeClient.PolicyV1().Evictions(namespace).Evict(ctx, &body)
 		output = map[string]any{"accepted": err == nil}
-	case "kubernetes.scale.v1":
-		// The API server, not a guessed workload plural, decides whether scale exists.
-		resource := nativeResourceClient(client.DynamicClient, binding.GVR, binding.API.Namespaced, namespace)
-		if request.TypeTarget != nil {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Scale requires an object target")
-		}
-		if request.Reference.Incarnation != nil {
-			parent, getErr := resource.Get(ctx, name, metav1.GetOptions{})
-			if getErr != nil {
-				return result, getErr
-			}
-			if string(parent.GetUID()) != *request.Reference.Incarnation {
-				return result, resourcev2.NewError("CONFLICT", "Scale target changed")
-			}
-		}
-		if object.GetName() == "" {
-			output, err = resource.Get(ctx, name, metav1.GetOptions{}, "scale")
-		} else {
-			if !verbSliceContains(binding.Subresources["scale"].Verbs, "update") {
-				return result, resourcev2.NewError("UNSUPPORTED", "Scale API does not support updates")
-			}
-			if object.GetName() != name || object.GetKind() != "Scale" || object.GetResourceVersion() == "" {
-				return result, resourcev2.NewError("INVALID_REQUEST", "Scale update requires exact name and observed resourceVersion")
-			}
-			output, err = resource.Update(ctx, object, metav1.UpdateOptions{}, "scale")
-		}
 	case "kubernetes.metrics.v1":
 		if !strings.HasSuffix(binding.GVR.Group, "metrics.k8s.io") {
 			return result, resourcev2.NewError("INVALID_REQUEST", "Not a metrics API")
@@ -356,4 +362,66 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		decoded.Object = map[string]any{"apiVersion": decoded.GetAPIVersion(), "kind": decoded.GetKind(), "status": status}
 	}
 	return resourcev2.ValueFromNative(decoded.Object)
+}
+
+func editorRequestObject(input resourcev2.Value) (*unstructured.Unstructured, error) {
+	native, err := resourcev2.NativeFromValue(input)
+	if err != nil {
+		return nil, err
+	}
+	native, err = nativeMutationJSON(native)
+	if err != nil {
+		return nil, err
+	}
+	object, ok := native.(map[string]any)
+	if !ok {
+		return nil, resourcev2.NewError("INVALID_REQUEST", "Expected a Kubernetes request object")
+	}
+	return &unstructured.Unstructured{Object: object}, nil
+}
+
+func editorScale(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest, namespace string) (resourcev2.Value, error) {
+	ref := request.Reference
+	name := ref.Address.ID
+	if name == "" {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Scale requires an exact object name")
+	}
+	var body *unstructured.Unstructured
+	var err error
+	if request.Action == editorScaleUpdate {
+		body, err = editorRequestObject(request.Input)
+		if err != nil {
+			return resourcev2.Value{}, err
+		}
+		if body.GetName() != name || body.GetKind() != "Scale" || body.GetResourceVersion() == "" {
+			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Scale update requires exact name and observed resourceVersion")
+		}
+		if body.GetNamespace() != "" && body.GetNamespace() != namespace {
+			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Request namespace differs from target")
+		}
+		body.SetNamespace(namespace)
+	} else if request.Input.Kind != "map" || len(request.Input.Map) != 0 {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Scale read takes no parameters")
+	}
+
+	resource := nativeResourceClient(client.DynamicClient, binding.GVR, binding.API.Namespaced, namespace)
+	if ref.Incarnation != nil {
+		parent, err := resource.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return resourcev2.Value{}, err
+		}
+		if string(parent.GetUID()) != *ref.Incarnation {
+			return resourcev2.Value{}, resourcev2.NewError("CONFLICT", "Scale target changed")
+		}
+	}
+	var scale *unstructured.Unstructured
+	if request.Action == editorScaleUpdate {
+		scale, err = resource.Update(ctx, body, metav1.UpdateOptions{}, "scale")
+	} else {
+		scale, err = resource.Get(ctx, name, metav1.GetOptions{}, "scale")
+	}
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	return resourcev2.ValueFromNative(scale.Object)
 }

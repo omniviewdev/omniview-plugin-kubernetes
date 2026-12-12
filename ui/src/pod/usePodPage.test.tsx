@@ -1,6 +1,6 @@
 import { MenuHost, PageHeader } from '@omniviewdev/kit';
 import { podActions, podOverview, podTabs } from '@omniviewdev/kubernetes-extension-points';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,7 +20,7 @@ import { podPage, podPageDefinition } from './index';
 
 // The read is its own seam, tested in ./data: here `usePod` answers a view, and the runtime answers the list of connections. What is under test is what the page hands the host: which
 // Pod it reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, the one connection it starts, and the Logs command it gives the header.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

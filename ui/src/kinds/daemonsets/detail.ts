@@ -1,5 +1,5 @@
 import type { StatusSummaryItem, TagItem } from '@omniviewdev/kit';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -149,17 +150,24 @@ func TestPodExecResultEncodesNonUTF8Output(t *testing.T) {
 func TestPodResourcerAdvertisesExec(t *testing.T) {
 	actions, err := NewPodResourcer(zap.NewNop().Sugar()).GetActions(context.Background(), nil)
 	require.NoError(t, err)
-	var found *resource.ActionDescriptor
+	var found *sdkaction.Descriptor
 	for i := range actions {
 		if actions[i].ID == "exec" {
 			found = &actions[i]
 		}
 	}
 	require.NotNil(t, found)
-	assert.True(t, found.Dangerous)
+	assert.Equal(t, sdkaction.EffectDestructive, found.Effect)
+	require.NotNil(t, found.Confirmation)
 	assert.False(t, found.Streaming)
 	require.NotNil(t, found.ParamsSchema)
 	assert.Equal(t, []string{"command"}, found.ParamsSchema.Required)
+	valid, err := resource.ValueFromNative(map[string]any{"command": []any{"printf", ""}, "timeoutSeconds": podExecMaxTimeoutSeconds})
+	require.NoError(t, err)
+	require.NoError(t, resource.ValidateActionInput(*found, valid))
+	invalid, err := resource.ValueFromNative(map[string]any{"command": []any{"printf", 1}})
+	require.NoError(t, err)
+	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(*found, invalid)))
 }
 
 func TestPodExecRejectsInvalidParamsBeforeClientUse(t *testing.T) {

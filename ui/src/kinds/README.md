@@ -6,7 +6,7 @@ Declare `list.filters` with [`resourceFilters`](resourceFilters.ts). Give each f
 
 ## The rules
 
-1. **It imports only what a new-UI plugin may:** the runtime's curated entry (`@omniviewdev/runtime/ui/v1`, never its main barrel, which holds the previous UI library), the kit (`@omniviewdev/kit`, never its stylesheet, which the host loads once), React and third-party packages; the tests use `vitest` and `@testing-library/react`. The build holds the same line: `vite/omniview.ts` fails on any other bare import and `scripts/check-bundle.mjs` reads the finished bundle.
+1. **It imports only what a new-UI plugin may:** the runtime's curated entry (`@omniviewdev/runtime/ui/v2`, never its main barrel, which holds the previous UI library), the kit (`@omniviewdev/kit`, never its stylesheet, which the host loads once), React and third-party packages; the tests use `vitest` and `@testing-library/react`. The build holds the same line: `vite/omniview.ts` fails on any other bare import and `scripts/check-bundle.mjs` reads the finished bundle.
 2. **It reads only through the fenced hooks** (`useResourceTypes`, `useResolvedResourceTarget`, `useResources`, `useConnectionReadiness`, `useConnections`): no raw RPC, no Wails binding. The providers those hooks read (the QueryClient, the theme, the activity provider) are the host's.
 3. **A generic file never branches on a kind** (the plugin's `CLAUDE.md`: composition, never a switch on a resource key). What differs between kinds is data in a definition.
 

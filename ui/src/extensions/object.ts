@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 
 type ValueMap = Extract<Value, { kind: 'map' }>['value'];
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -24,7 +25,7 @@ type restartStreamCase struct {
 	name   string
 	kind   string
 	object runtime.Object
-	stream func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error
+	stream func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
 }
 
 func restartStreamCases() []restartStreamCase {
@@ -63,21 +64,21 @@ func (tc restartStreamCase) cluster() (client *fake.Clientset, refreshes *atomic
 }
 
 // startRestart runs the stream of the case on the cluster, with a watch that the test drives, and returns that watch, the events and the stream's result. It has read the ready event.
-func (tc restartStreamCase) startRestart(t *testing.T, ctx context.Context, client *fake.Clientset) (*watch.RaceFreeFakeWatcher, chan resource.ActionEvent, <-chan error) {
+func (tc restartStreamCase) startRestart(t *testing.T, ctx context.Context, client *fake.Clientset) (*watch.RaceFreeFakeWatcher, chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], <-chan error) {
 	t.Helper()
 	client.PrependReactor("patch", "*", func(ktesting.Action) (bool, runtime.Object, error) { return true, tc.object.DeepCopyObject(), nil })
 	watcher := watch.NewRaceFreeFake()
 	client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) { return true, watcher, nil })
-	events := make(chan resource.ActionEvent, 10)
+	events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 	done := make(chan error, 1)
 	go func() {
 		done <- tc.stream(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
 	}()
-	expectEvent(t, events, "ready")
+	expectEvent(t, events, sdkaction.EventReady)
 	return watcher, events, done
 }
 
-func expectEvent(t *testing.T, events <-chan resource.ActionEvent, eventType string) {
+func expectEvent(t *testing.T, events <-chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], eventType sdkaction.EventType) {
 	t.Helper()
 	select {
 	case event := <-events:
@@ -110,7 +111,7 @@ func TestRestartStreamsReportTheContextErrorWhenTheContextEndsWithTheirObservati
 				})
 				watcher, events, done := tc.startRestart(t, ctx, client)
 				watcher.Modify(tc.object.DeepCopyObject()) // the first observation is reported as progress
-				expectEvent(t, events, "progress")
+				expectEvent(t, events, sdkaction.EventProgress)
 				armed.Store(true)
 				watcher.Modify(tc.object.DeepCopyObject()) // the next has nothing new to report: the stream goes back to its select
 				select {
@@ -132,11 +133,13 @@ func TestRestartStreamsStillReportAWatchThatEndsWhileTheContextLives(t *testing.
 			client, _ := tc.cluster()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			watcher, _, done := tc.startRestart(t, ctx, client)
+			watcher, events, done := tc.startRestart(t, ctx, client)
 			watcher.Stop()
 			select {
 			case err := <-done:
-				require.ErrorContains(t, err, "watch channel closed")
+				require.NoError(t, err)
+				expectEvent(t, events, sdkaction.EventUnknown)
+				require.Empty(t, events)
 				require.NoError(t, ctx.Err(), "the context is alive: the watch is what ended")
 			case <-time.After(5 * time.Second):
 				t.Fatal("the stream did not end when its watch did")
@@ -158,7 +161,7 @@ func TestRestartStreamsGoOnThroughTheRefreshOfTheirObservations(t *testing.T) {
 				defer cancel()
 				watcher, events, done := tc.startRestart(t, ctx, client)
 				watcher.Modify(tc.object.DeepCopyObject())
-				expectEvent(t, events, "progress")
+				expectEvent(t, events, sdkaction.EventProgress)
 				require.Eventually(t, func() bool { return refreshes.Load() > 0 }, 5*time.Second, 10*time.Millisecond, "the refresh did not come")
 				select {
 				case err := <-done:
@@ -175,7 +178,9 @@ func TestRestartStreamsGoOnThroughTheRefreshOfTheirObservations(t *testing.T) {
 					if ending == "the context ends" {
 						require.ErrorIs(t, err, context.Canceled)
 					} else {
-						require.ErrorContains(t, err, "watch channel closed")
+						require.NoError(t, err)
+						expectEvent(t, events, sdkaction.EventUnknown)
+						require.Empty(t, events)
 					}
 				case <-time.After(5 * time.Second):
 					t.Fatal("the stream did not end")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdktypes "github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -103,7 +104,7 @@ func TestWorkloadRBACServiceAccountTarget(t *testing.T) {
 			token := "k8s:/" + tc.resource
 			actions, err := provider.GetActions(consumer.ctx, consumer.route, token)
 			require.NoError(t, err)
-			var descriptor *resourcev2.ActionDescriptor
+			var descriptor *sdkaction.Descriptor
 			for _, action := range actions {
 				if action.ID == workloadRBACAction {
 					descriptor = &action
@@ -111,7 +112,8 @@ func TestWorkloadRBACServiceAccountTarget(t *testing.T) {
 				}
 			}
 			require.NotNil(t, descriptor)
-			require.Equal(t, resourcev2.ActionScopeInstance, descriptor.Scope)
+			require.Equal(t, sdkaction.ScopeInstance, descriptor.Scope)
+			require.Equal(t, sdkaction.EffectRead, descriptor.Effect)
 			require.False(t, descriptor.Streaming)
 
 			dynamic.ClearActions()
@@ -152,8 +154,12 @@ func TestWorkloadRBACServiceAccountTarget(t *testing.T) {
 
 func TestWorkloadRBACScopedProvenance(t *testing.T) {
 	ctx := t.Context()
-	meta := func(namespace, name string) metav1.ObjectMeta { return metav1.ObjectMeta{Namespace: namespace, Name: name} }
-	roleRef := func(kind, name string) rbacv1.RoleRef { return rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: name} }
+	meta := func(namespace, name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Namespace: namespace, Name: name}
+	}
+	roleRef := func(kind, name string) rbacv1.RoleRef {
+		return rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: name}
+	}
 	subject := workloadServiceAccount{name: "runner", namespace: "team"}
 	direct := rbacv1.Subject{Kind: "ServiceAccount", Name: "runner", Namespace: "team"}
 	group := rbacv1.Subject{Kind: "Group", Name: "system:serviceaccounts:team"}

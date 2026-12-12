@@ -1,4 +1,4 @@
-import { coverageUnitsOf, isCancelledError, type GraphHistoryCoverage, type GraphHistoryGap, type GraphHistoryTruncation, type GraphHistoryVersion, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import { coverageUnitsOf, isCancelledError, type GraphHistoryCoverage, type GraphHistoryGap, type GraphHistoryTruncation, type GraphHistoryVersion, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { follow } from './follow';

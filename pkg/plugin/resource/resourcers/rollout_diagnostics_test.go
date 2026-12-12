@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -67,7 +68,7 @@ func TestWorkloadActionDiagnostics(t *testing.T) {
 }
 
 func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
-	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error
+	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
 	for _, kind := range []string{"deployment", "statefulset", "daemonset"} {
 		for _, cancelStream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cancel=%t", kind, cancelStream), func(t *testing.T) {
@@ -94,13 +95,13 @@ func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
 				})
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				events := make(chan resource.ActionEvent, 1)
+				events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 1)
 				done := make(chan error, 1)
 				go func() {
 					done <- run(ctx, &clients.ClientSet{KubeClient: kube}, workloadActionRequest("restart", "private-name", "private-namespace", nil), events)
 				}()
 				if cancelStream {
-					require.Equal(t, "ready", (<-events).Type)
+					require.Equal(t, sdkaction.EventReady, (<-events).Type)
 					cancel()
 				}
 				require.Error(t, <-done)

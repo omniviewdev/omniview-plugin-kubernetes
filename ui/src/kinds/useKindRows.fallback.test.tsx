@@ -1,5 +1,5 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,7 @@ import { useKindRows } from './useKindRows';
 // A choice above the cap is read as ONE source of every namespace, and the page keeps the rows of the namespaces chosen (`readPlan`). A person who may list in some namespaces and not in the cluster is refused that read, and would be refused at nine
 // namespaces what is allowed at eight. So when the read of every namespace is refused the page reads the namespaces chosen on their own, for that choice in that connection: one source more, opened only after the refusal, and not again for the same
 // choice. The runtime is the fake of the sidebar's tests (`../sidebar/testing.ts`), which keeps every read, so that what is opened and what is let go can be counted. The factory loads the fakes itself: `vi.mock` is hoisted above the imports.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
   return { ...actual, ...fakes };

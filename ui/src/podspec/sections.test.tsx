@@ -1,5 +1,5 @@
 import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
