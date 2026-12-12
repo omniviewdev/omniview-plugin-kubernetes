@@ -1,5 +1,5 @@
 import { clusterCapabilityNames } from '@omniviewdev/kubernetes-extension-points';
-import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { readFact, type MetadataRead } from '../overview/facts';

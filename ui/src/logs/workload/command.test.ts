@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { LogSessionV1, PanelHostV1, RouteV1 } from '../../contract/v1';
@@ -13,7 +13,7 @@ import { workloadLogs, workloadLogsCommand, type WorkloadLogsInputs } from './co
 // The Logs command of a workload's header, which a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job share: what pressing it does, and why it cannot be pressed. It asks the host, through the panel
 // handle the host gave the page (`ctx.panel`), to open a session in ITS Logs tool for this workload's target (`./target.ts`). The press is the shared command's (`../command.ts`); what is the workload's is when it
 // has no logs: no pods, which its status says by the counts of its kind (`podCounts`), and no current record of it to open the session from. The runtime is replaced by a recorder, for the one test that opens the session.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, openLogSession: vi.fn() };
 });

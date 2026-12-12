@@ -1,5 +1,5 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ import { usePod, type PodView } from './usePod';
 
 // `usePod` is the seam of the Pod page (see its file): it reads the Pod by its namespace and its name. The plugin's catalog declares `name` as a query dimension of every kind, so the resolved target
 // narrows the read to that one object and the source view holds that record and no other. What is under test is the arguments of the read chain, which record it picks, and what it says when the Pod is not there.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

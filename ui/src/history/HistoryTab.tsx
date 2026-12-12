@@ -1,5 +1,5 @@
 import { Badge, DiffView, HistoryList, KeyValue, TagList, type HistoryRow } from '@omniviewdev/kit';
-import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import { MASK } from '../kinds/detail/metadata';

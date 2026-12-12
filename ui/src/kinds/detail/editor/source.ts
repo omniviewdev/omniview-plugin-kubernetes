@@ -1,4 +1,4 @@
-import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v1';
+import { jsonToValue, type ResourceRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 import { isMap, isScalar, isSeq, LineCounter, Pair, parseDocument, Scalar, stringify, YAMLMap, YAMLSeq, type Node, type ScalarTag } from 'yaml';
 
 import { findAmbiguousScalar, quoteGoNumber, SOURCE_YAML_OPTIONS } from './sourceYaml';

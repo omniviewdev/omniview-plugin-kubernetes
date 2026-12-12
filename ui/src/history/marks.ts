@@ -1,5 +1,5 @@
 import type { BadgeProps, TimeBand } from '@omniviewdev/kit';
-import type { GraphHistoryNeighbourhood } from '@omniviewdev/runtime/ui/v1';
+import type { GraphHistoryNeighbourhood } from '@omniviewdev/runtime/ui/v2';
 
 import { momentText } from './format';
 import type { Followed } from './recording';

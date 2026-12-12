@@ -1,6 +1,6 @@
 import { DATA_COLORS } from '@omniviewdev/kit';
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
-import type { PluginData } from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
+import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ import { diskOf, type Disk } from './testing';
 // and how it is read and written over the host's saved data with two windows on it: no page.
 
 const host = vi.hoisted(() => ({ store: undefined as PluginData | undefined, asked: [] as Array<{ pluginID: string; key: string }> }));
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

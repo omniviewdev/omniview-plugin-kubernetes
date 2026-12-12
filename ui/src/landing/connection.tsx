@@ -1,5 +1,5 @@
 import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, Pending, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
-import { connectionVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { connectionVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import type { CustomPageContextV1 } from '../contract/v1';

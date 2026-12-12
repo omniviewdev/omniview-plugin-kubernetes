@@ -1,4 +1,4 @@
-import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v1';
+import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 
 import type { Reveal } from './env';
 

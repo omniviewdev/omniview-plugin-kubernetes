@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import type { KindActionsInput, KindPageActions } from '../../kinds/definition';

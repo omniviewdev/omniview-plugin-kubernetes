@@ -6,7 +6,7 @@ import {
   serviceActions,
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +27,7 @@ import { KINDS, detailTarget, kindPages } from './index';
 
 // What the lists add to a row's context menu, what they call the row in selection and command labels, and the identity of a detail page opened from the row's menu.
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   useConnectionMetadata: vi.fn(),
 }));

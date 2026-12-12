@@ -1,4 +1,4 @@
-import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
 import { callPermissionAction, decodePermissionGrid, object, permissionTarget, strings, type PermissionContext, type PermissionGrid, type PermissionQuery, type PermissionRow } from './read';
 

@@ -1,4 +1,4 @@
-import type { ResourceRecord } from '@omniviewdev/runtime/ui/v1';
+import type { ResourceRecord } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import type { CheckResult } from './source';

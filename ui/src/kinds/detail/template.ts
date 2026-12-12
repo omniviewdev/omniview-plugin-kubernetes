@@ -1,4 +1,4 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { TemplateSubject } from '../../podspec/subject';
 import { bodyOf, isObject, type Json } from '../object';

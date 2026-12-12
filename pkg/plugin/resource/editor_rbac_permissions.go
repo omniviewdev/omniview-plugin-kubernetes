@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,41 +18,42 @@ const (
 	rbacClusterRoleType   = "k8s:rbac.authorization.k8s.io/clusterroles"
 )
 
-func rbacPermissionsDescriptor() resourcev2.ActionDescriptor {
-	return resourcev2.ActionDescriptor{
+func rbacPermissionsDescriptor() sdkaction.Descriptor {
+	return sdkaction.Descriptor{
 		ID:          rbacPermissionsAction,
 		Label:       "Declared permissions",
 		Description: "Reads this Role or ClusterRole's declared grants without checking a subject's effective access.",
-		Scope:       resourcev2.ActionScopeInstance,
-		ParamsSchema: &resourcev2.Schema{
-			Properties: map[string]resourcev2.SchemaProperty{
-				"resourceVersion": {Type: resourcev2.SchemaString, Description: "The resourceVersion of the Role or ClusterRole record."},
-				"mode":            {Type: resourcev2.SchemaString, Enum: []string{"declared", "all"}, Description: "Declared rule targets (default) or a page of discovered targets."},
-				"pageSize":        {Type: resourcev2.SchemaInteger, Minimum: resourcev2.PtrFloat64(1), Maximum: resourcev2.PtrFloat64(rbacPermissionsMaxPage), Description: "Maximum targets in one window."},
-				"cursor":          {Type: resourcev2.SchemaString, Description: "Opaque continuation for the same record, discovery snapshot, and window filters."},
-				"domain":          {Type: resourcev2.SchemaString, Enum: []string{"resources", "urls"}},
-				"search":          {Type: resourcev2.SchemaString, Description: "Case-insensitive target text."},
-				"group":           {Type: resourcev2.SchemaString, Description: "Exact API group; an empty string selects core."},
-				"groups":          {Type: resourcev2.SchemaArray, Description: "Match any of these exact API groups, including an empty string for core. Does not filter URL targets."},
-				"filter":          {Type: resourcev2.SchemaString, Enum: []string{"all", "granted", "limited", "ungranted", "available"}},
-				"filters":         {Type: resourcev2.SchemaArray, Description: "Match any of these states: granted, limited, ungranted, available, or all."},
-				"collapsedGroups": {Type: resourcev2.SchemaArray, Description: "API groups shown with only their first matching target."},
-				"summary":         {Type: resourcev2.SchemaBoolean, Description: "Return the group directory and axes without rows."},
+		Scope:       sdkaction.ScopeInstance,
+		Effect:      sdkaction.EffectRead,
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"resourceVersion": {Type: sdkaction.SchemaString, Description: "The resourceVersion of the Role or ClusterRole record."},
+				"mode":            {Type: sdkaction.SchemaString, Enum: []string{"declared", "all"}, Description: "Declared rule targets (default) or a page of discovered targets."},
+				"pageSize":        {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number(strconv.Itoa(rbacPermissionsMaxPage)), Description: "Maximum targets in one window."},
+				"cursor":          {Type: sdkaction.SchemaString, Description: "Opaque continuation for the same record, discovery snapshot, and window filters."},
+				"domain":          {Type: sdkaction.SchemaString, Enum: []string{"resources", "urls"}},
+				"search":          {Type: sdkaction.SchemaString, Description: "Case-insensitive target text."},
+				"group":           {Type: sdkaction.SchemaString, Description: "Exact API group; an empty string selects core."},
+				"groups":          {Type: sdkaction.SchemaArray, Description: "Match any of these exact API groups, including an empty string for core. Does not filter URL targets."},
+				"filter":          {Type: sdkaction.SchemaString, Enum: []string{"all", "granted", "limited", "ungranted", "available"}},
+				"filters":         {Type: sdkaction.SchemaArray, Description: "Match any of these states: granted, limited, ungranted, available, or all."},
+				"collapsedGroups": {Type: sdkaction.SchemaArray, Description: "API groups shown with only their first matching target."},
+				"summary":         {Type: sdkaction.SchemaBoolean, Description: "Return the group directory and axes without rows."},
 			},
 			Required: []string{"resourceVersion"},
 		},
-		OutputSchema: &resourcev2.Schema{
-			Properties: map[string]resourcev2.SchemaProperty{
-				"resourceVersion":     {Type: resourcev2.SchemaString},
-				"columns":             {Type: resourcev2.SchemaArray, Description: "Resource verb columns, including any literal wildcard verb declared for resources."},
-				"rows":                {Type: resourcev2.SchemaArray, Description: "Resource targets, verb grants, and separately observed operation availability."},
-				"urlColumns":          {Type: resourcev2.SchemaArray, Description: "Non-resource URL verb columns, including any literal wildcard verb declared for URLs."},
-				"urlRows":             {Type: resourcev2.SchemaArray, Description: "Declared non-resource URL targets and their verb cells."},
-				"catalogRevision":     {Type: resourcev2.SchemaString, Description: "Revision of this connection's permission target inventory."},
-				"discoveryIncomplete": {Type: resourcev2.SchemaBoolean, Description: "Some discovery data needed for availability is unknown."},
-				"nextCursor":          {Type: resourcev2.SchemaString, Description: "Next matching window, or empty when complete."},
-				"groups":              {Type: resourcev2.SchemaArray, Description: "Scoped API groups matching the target search."},
-				"urlCount":            {Type: resourcev2.SchemaInteger, Description: "Number of matching declared URL targets."},
+		OutputSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"resourceVersion":     {Type: sdkaction.SchemaString},
+				"columns":             {Type: sdkaction.SchemaArray, Description: "Resource verb columns, including any literal wildcard verb declared for resources."},
+				"rows":                {Type: sdkaction.SchemaArray, Description: "Resource targets, verb grants, and separately observed operation availability."},
+				"urlColumns":          {Type: sdkaction.SchemaArray, Description: "Non-resource URL verb columns, including any literal wildcard verb declared for URLs."},
+				"urlRows":             {Type: sdkaction.SchemaArray, Description: "Declared non-resource URL targets and their verb cells."},
+				"catalogRevision":     {Type: sdkaction.SchemaString, Description: "Revision of this connection's permission target inventory."},
+				"discoveryIncomplete": {Type: sdkaction.SchemaBoolean, Description: "Some discovery data needed for availability is unknown."},
+				"nextCursor":          {Type: sdkaction.SchemaString, Description: "Next matching window, or empty when complete."},
+				"groups":              {Type: sdkaction.SchemaArray, Description: "Scoped API groups matching the target search."},
+				"urlCount":            {Type: sdkaction.SchemaInteger, Description: "Number of matching declared URL targets."},
 			},
 			Required: []string{"resourceVersion", "columns", "rows", "urlColumns", "urlRows", "catalogRevision", "discoveryIncomplete", "nextCursor", "groups", "urlCount"},
 		},

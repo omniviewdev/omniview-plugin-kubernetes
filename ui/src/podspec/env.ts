@@ -1,4 +1,4 @@
-import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
 import { looksLikeCredential } from '../kinds/detail/metadata';
 import type { PodDetail } from '../pod/data/object';

@@ -1,5 +1,5 @@
 import { Avatar, MissingValue, ResourceCard, type DataTableColumn } from '@omniviewdev/kit';
-import { connectionVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { connectionVisualKey } from '@omniviewdev/runtime/ui/v2';
 import type { ReactNode } from 'react';
 
 import { Since } from '../kinds/detail/cells';

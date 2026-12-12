@@ -1,5 +1,5 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ import { useReferencedObjects, type ReferencedNames } from './useReferencedObjec
 
 // The ConfigMaps and the Secrets the containers of a Pod or a template name, read for the Environment of the Containers tab: one read for each kind, narrowed to the namespace and to the names asked for, through the runtime's fenced hooks as the page
 // of one object is. What is under test is what is asked of the runtime (and what is not), and what the objects come to: each ConfigMap as its keys and their text, each Secret as its keys and their sizes, and never a value of a Secret.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

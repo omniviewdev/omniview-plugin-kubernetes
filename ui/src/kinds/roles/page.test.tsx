@@ -1,5 +1,5 @@
 import { LinkProvider, TabPanel, Tabs, ViewFrame, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { roleDefinition } from './definition';
 
 // Exercise the contributed list/link, the object watch and the mounted tab together.
 // Only the runtime boundary is replaced; grants come from the action, never the list body.
-vi.mock('@omniviewdev/runtime/ui/v1', async (original) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({
   ...await original<typeof runtime>(),
   useConnections: vi.fn(), useConnectionReadiness: vi.fn(), useConnectionMetadata: vi.fn(),
   useResolvedResourceTarget: vi.fn(), useResources: vi.fn(), useResourceTypes: vi.fn(), callAction: vi.fn(),

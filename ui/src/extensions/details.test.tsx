@@ -4,7 +4,7 @@ import {
   serviceActions,
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,7 @@ import { useKindObject, type KindObjectView } from '../kinds/detail/useKindObjec
 import { serviceDefinition } from '../kinds/services/definition';
 import { hostRecord } from '../kinds/testing';
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   useConnections: () => ({ connections: { data: [{ id: 'west', name: 'West' }] } }),
   useConnectionMetadata: vi.fn(),

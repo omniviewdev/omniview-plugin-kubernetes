@@ -13,7 +13,7 @@ import type {
   ResourceType,
   ResourceView,
   UseResourcesOptions,
-} from '@omniviewdev/runtime/ui/v1';
+} from '@omniviewdev/runtime/ui/v2';
 import { act } from '@testing-library/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -341,7 +341,7 @@ function useFakeResources({ request, collection = false }: UseResourcesOptions) 
   };
 }
 
-/** The runtime's hooks, as fakes of one world. A test mocks `@omniviewdev/runtime/ui/v1` with them (`vi.mock`, spreading the actual module first) and reads their calls like any other mock's. */
+/** The runtime's hooks, as fakes of one world. A test mocks `@omniviewdev/runtime/ui/v2` with them (`vi.mock`, spreading the actual module first) and reads their calls like any other mock's. */
 export const hooks = {
   useConnections: vi.fn(useFakeConnections),
   useConnectionReadiness: vi.fn(useFakeReadiness),

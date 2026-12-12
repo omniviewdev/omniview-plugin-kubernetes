@@ -1,4 +1,4 @@
-import type { HistoryChangeV1, HistoryHostV1 } from '@omniviewdev/runtime/ui/v1';
+import type { HistoryChangeV1, HistoryHostV1 } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useState } from 'react';
 
 // How the tabs follow the history: a tab reads what it shows when it is shown, and again when the host tells it that the history changed, and on no other cause. No timer reads the history, and none waits to read it again. The host tells a page

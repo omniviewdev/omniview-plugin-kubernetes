@@ -1,5 +1,5 @@
 import { Badge, Button, Notice, StaleIndicator, tip } from '@omniviewdev/kit';
-import type { HistoryHostV1 } from '@omniviewdev/runtime/ui/v1';
+import type { HistoryHostV1 } from '@omniviewdev/runtime/ui/v2';
 import type { ReactNode } from 'react';
 
 import { useLive } from './follow';

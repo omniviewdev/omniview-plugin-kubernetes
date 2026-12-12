@@ -1,5 +1,5 @@
 import { Icon, menuTrigger, tip, useMenu, type CodeEditorInitialFold, type CodeEditorPresentation, type CodeEditorPresentationMark } from '@omniviewdev/kit';
-import type { Value } from '@omniviewdev/runtime/ui/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { findManagedFieldsFold, hasFieldManagerEvidence, indexFieldOwnership, mapFieldOwnership, type FieldOwnershipIndex, type FieldOwnershipMapping, type ManagedFieldsFold } from './ownership';

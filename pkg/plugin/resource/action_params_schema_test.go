@@ -6,13 +6,13 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
-// TestUnaryActionsDeclareParamsSchema keeps every unary action schema-typed so
-// generated MCP tools advertise an explicit (possibly empty) params object.
+// Helper-declared unary actions have typed parameters for agent discovery.
+// Raw Kubernetes editor DTOs are not part of this contract.
 func TestUnaryActionsDeclareParamsSchema(t *testing.T) {
 	logger := zap.NewNop().Sugar()
 	helpers := map[string]any{
@@ -26,7 +26,7 @@ func TestUnaryActionsDeclareParamsSchema(t *testing.T) {
 	checked := 0
 	for token, helper := range helpers {
 		actions, ok := helper.(interface {
-			GetActions(context.Context, *clients.ClientSet) ([]resourcev2.ActionDescriptor, error)
+			GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error)
 		})
 		if !ok {
 			continue

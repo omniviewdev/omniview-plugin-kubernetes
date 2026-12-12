@@ -1,4 +1,4 @@
-import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import { readFact, type Fact } from '../overview/facts';

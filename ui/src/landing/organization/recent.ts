@@ -1,4 +1,4 @@
-import { useConnectionReadiness, type PluginData } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionReadiness, type PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { useChosenConnection } from '../../connection';

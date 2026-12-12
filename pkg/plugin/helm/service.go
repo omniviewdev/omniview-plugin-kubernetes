@@ -47,8 +47,7 @@ func newActionConfig(ctx context.Context, config *rest.Config, client *http.Clie
 }
 
 // newNamedReleaseConfig avoids Helm's context-free SQL connection and migrations.
-// SQL configurations are named-read-only: Releases is deliberately unset, so no
-// native action can silently write through a different storage driver.
+// SQL storage stays unset until a native read action supplies an exact release.
 func newNamedReleaseConfig(ctx context.Context, config *rest.Config, client *http.Client, namespace string) (*action.Configuration, error) {
 	if os.Getenv("HELM_DRIVER") != "sql" {
 		return newActionConfig(ctx, config, client, namespace)

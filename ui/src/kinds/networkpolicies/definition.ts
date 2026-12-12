@@ -1,4 +1,4 @@
-import type { Value } from '@omniviewdev/runtime/ui/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, textCell } from '../display';

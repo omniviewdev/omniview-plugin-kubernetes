@@ -1,4 +1,4 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { KindRow, RowModel } from './definition';
 import { createdAt, nameTail } from './fields';

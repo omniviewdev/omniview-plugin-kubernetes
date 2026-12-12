@@ -9,6 +9,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -18,7 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (h *HelmAncillary) GetActions(ctx context.Context, c *clients.ClientSet, t string) ([]resource.ActionDescriptor, error) {
+func (h *HelmAncillary) GetActions(ctx context.Context, c *clients.ClientSet, t string) ([]sdkaction.Descriptor, error) {
 	switch t {
 	case ReleaseType:
 		return h.release.GetActions(ctx, c)
@@ -30,7 +31,7 @@ func (h *HelmAncillary) GetActions(ctx context.Context, c *clients.ClientSet, t 
 	return nil, fmt.Errorf("unknown Helm type")
 }
 
-func (h *HelmAncillary) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error {
+func (h *HelmAncillary) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error {
 	return resource.NewError("UNSUPPORTED", "Helm exposes no streaming actions")
 }
 

@@ -3,7 +3,7 @@
 # docs/ui-next/slices/n19-plugin-seam.md and docs/ui-next/status/N19b.md):
 #
 #   ui/vendor/omniviewdev-kit-<version>.tgz         `pnpm pack` of packages/kit
-#   ui/vendor/omniviewdev-runtime-<version>.tgz     `pnpm pack` of packages/omniviewdev-runtime (it holds the `./ui/v1` entry)
+#   ui/vendor/omniviewdev-runtime-<version>.tgz     `pnpm pack` of packages/omniviewdev-runtime (it holds the `./ui/v2` entry)
 #   ui/vendor/omniviewdev-vite-plugin-<version>.tgz `pnpm pack` of packages/omniviewdev-vite-plugin: the preset (`omniviewExtensionsV1()`) that compiles the extension descriptor in a build and serves the page and the descriptor from a dev server
 #   ui/vendor/omniviewdev-kubernetes-extension-points-<version>.tgz  this owner's public point package, built against the packed runtime
 #   ui/vendor/shared-specifiers.json                the names the host's loader serves to a new-UI bundle (ui-next/plugins/loader/specifiers.ts)
@@ -14,10 +14,10 @@
 #
 # Until those host packages are available together under a public dist-tag, the plugin builds against
 # the packs above; the public point package retains its exact registry version through a local override.
-# Run this from a CLEAN checkout of the host at the commit to vendor, never from the owner's working tree:
+# Run this from a CLEAN checkout of the host at a commit that shares the runtime's ui/v2 entry, never from the owner's working tree:
 #
 #   git -C <omniview> fetch origin
-#   git -C <omniview> worktree add <dir> --detach origin/main
+#   git -C <omniview> worktree add <dir> --detach <host-commit>
 #   hack/vendor-host.sh <dir>
 #
 # The host revision and the checked-in point declarations identify the inputs to this vendor set. The packs are reproducible: the same host commit gives the same bytes
@@ -34,6 +34,19 @@ if [ -n "$(git -C "$host" status --porcelain -- packages ui-next)" ]; then
   exit 1
 fi
 commit="$(git -C "$host" rev-parse HEAD)"
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+
+# Reject an incompatible host before building or replacing the current vendor set.
+node --input-type=module - "$host/ui-next/plugins/loader/specifiers.ts" >"$stage/shared-specifiers.json" <<'NODE'
+import { pathToFileURL } from 'node:url';
+const { SHARED_SPECIFIERS_V1 } = await import(pathToFileURL(process.argv[2]).href);
+if (!SHARED_SPECIFIERS_V1.includes('@omniviewdev/runtime/ui/v2')) {
+  console.error('The host checkout does not share @omniviewdev/runtime/ui/v2; vendor from a host commit that does.');
+  process.exit(1);
+}
+process.stdout.write(`${JSON.stringify(SHARED_SPECIFIERS_V1, null, 2)}\n`);
+NODE
 
 # All host packages come from the same checkout; the Vite compiler uses the same runtime as the author.
 (
@@ -45,8 +58,6 @@ commit="$(git -C "$host" rev-parse HEAD)"
   pnpm --filter @omniviewdev/vite-plugin run build
 )
 
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
 packs="$stage/packs"
 points="$stage/points"
 mkdir -p "$packs" "$points/node_modules/@omniviewdev/runtime" "$vendor" "$contract"
@@ -65,14 +76,8 @@ tar -xzf "$packs"/omniviewdev-runtime-*.tgz -C "$points/node_modules/@omniviewde
 
 # Do not discard a working vendor set if the contract fails to compile, or remove unrelated archives.
 rm -f "$vendor"/{omniviewdev-kit-,omniviewdev-runtime-,omniviewdev-vite-plugin-,omniviewdev-kubernetes-extension-points-}*.tgz
-mv "$packs"/*.tgz "$vendor/"
+mv "$packs"/*.tgz "$stage/shared-specifiers.json" "$vendor/"
 printf '%s\n' "$commit" >"$vendor/HOST_COMMIT"
-
-node --input-type=module - "$host/ui-next/plugins/loader/specifiers.ts" >"$vendor/shared-specifiers.json" <<'NODE'
-import { pathToFileURL } from 'node:url';
-const { SHARED_SPECIFIERS_V1 } = await import(pathToFileURL(process.argv[2]).href);
-process.stdout.write(`${JSON.stringify(SHARED_SPECIFIERS_V1, null, 2)}\n`);
-NODE
 
 # The contract's types are the host's, so they are copied, not written again: only the two relative imports of the contract file change, to
 # the sibling files. They go when the runtime's curated entry carries them (design 2.3.1 of the host's slice document).

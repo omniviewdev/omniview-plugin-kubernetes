@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -83,28 +84,28 @@ func supportsWorkloadRBAC(binding nativeType) bool {
 		(isWorkloadRBACServiceAccount(binding.GVR) || workloadPodSpecPath(binding.GVR) != nil)
 }
 
-func workloadRBACDescriptor() resourcev2.ActionDescriptor {
+func workloadRBACDescriptor() sdkaction.Descriptor {
 	d := rbacPermissionsDescriptor()
 	d.ID = workloadRBACAction
 	d.Label = "Service account RBAC permissions"
 	d.Description = "Resolves readable Kubernetes RBAC grants for a ServiceAccount or the service account selected by a workload, with role and binding evidence. Does not impersonate the service account or check other authorizers."
 	params := d.ParamsSchema.Properties
-	params["resourceVersion"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "The resourceVersion of the target record."}
-	params["scope"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACNamespaces), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}
-	params["namespace"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "Selected namespace; defaults to the target namespace in namespace scope."}
-	params["namespaces"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaArray, Description: "Nonempty set of selected namespaces in namespaces scope."}
-	params["source"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaString, Description: "An exact role or binding source ID from the scoped source directory."}
-	params["sources"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaArray, Description: "Match any of these exact role or binding source IDs from the scoped source directory."}
-	params["refresh"] = resourcev2.SchemaProperty{Type: resourcev2.SchemaBoolean, Description: "Read RBAC again instead of reusing a recent observation for the first window."}
+	params["resourceVersion"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: "The resourceVersion of the target record."}
+	params["scope"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACNamespaces), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}
+	params["namespace"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: "Selected namespace; defaults to the target namespace in namespace scope."}
+	params["namespaces"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Description: "Nonempty set of selected namespaces in namespaces scope."}
+	params["source"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: "An exact role or binding source ID from the scoped source directory."}
+	params["sources"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Description: "Match any of these exact role or binding source IDs from the scoped source directory."}
+	params["refresh"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaBoolean, Description: "Read RBAC again instead of reusing a recent observation for the first window."}
 	output := d.OutputSchema
-	for key, kind := range map[string]resourcev2.SchemaType{
-		"serviceAccount": resourcev2.SchemaObject, "scope": resourcev2.SchemaString, "namespace": resourcev2.SchemaString,
-		"namespaces": resourcev2.SchemaArray,
-		"sources": resourcev2.SchemaArray, "issues": resourcev2.SchemaArray, "rulesRevision": resourcev2.SchemaString,
-		"watchRevision": resourcev2.SchemaString, "watchIncomplete": resourcev2.SchemaBoolean,
-		"nameSets": resourcev2.SchemaArray, "roleSources": resourcev2.SchemaObject,
+	for key, kind := range map[string]sdkaction.SchemaType{
+		"serviceAccount": sdkaction.SchemaObject, "scope": sdkaction.SchemaString, "namespace": sdkaction.SchemaString,
+		"namespaces": sdkaction.SchemaArray,
+		"sources":    sdkaction.SchemaArray, "issues": sdkaction.SchemaArray, "rulesRevision": sdkaction.SchemaString,
+		"watchRevision": sdkaction.SchemaString, "watchIncomplete": sdkaction.SchemaBoolean,
+		"nameSets": sdkaction.SchemaArray, "roleSources": sdkaction.SchemaObject,
 	} {
-		output.Properties[key] = resourcev2.SchemaProperty{Type: kind}
+		output.Properties[key] = sdkaction.SchemaProperty{Type: kind}
 	}
 	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "watchRevision", "watchIncomplete", "nameSets", "roleSources", "namespaceBounds")
 	return d
@@ -343,7 +344,9 @@ func readWorkloadRBACIdentity(ctx context.Context, client *clients.ClientSet, gv
 	return workloadServiceAccount{name: name, namespace: namespace}, nil
 }
 
-func workloadRBACString(value string) resourcev2.Value { return resourcev2.Value{Kind: "string", String: value} }
+func workloadRBACString(value string) resourcev2.Value {
+	return resourcev2.Value{Kind: "string", String: value}
+}
 
 func (o workloadRBACObject) fields() map[string]resourcev2.Value {
 	return map[string]resourcev2.Value{"kind": workloadRBACString(o.kind), "namespace": workloadRBACString(o.namespace), "name": workloadRBACString(o.name)}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -40,12 +41,40 @@ import (
 
 func TestHelmRegisteredActionsMatchCatalog(t *testing.T) {
 	h := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	wantOpenWorld := map[string][]string{
+		ReleaseType:    {"upgrade", "install", "dry-run-install", "dry-run-upgrade"},
+		RepositoryType: {"refresh", "add"},
+		ChartType:      {"get-values", "get-readme", "get-chart-detail"},
+	}
 	for _, registration := range h.Registrations() {
 		descriptors, err := h.GetActions(context.Background(), nil, registration.Type)
 		require.NoError(t, err)
 		require.NotEmpty(t, registration.Actions)
 		require.Equal(t, descriptors, registration.Actions)
-		require.NoError(t, resource.ValidateActionDescriptors(registration.Actions))
+		require.NoError(t, sdkaction.ValidateCatalog(registration.Actions))
+		var openWorld []string
+		for _, descriptor := range descriptors {
+			if descriptor.OpenWorld {
+				openWorld = append(openWorld, descriptor.ID)
+			}
+			if registration.Type == RepositoryType && descriptor.ID == "add" {
+				require.False(t, descriptor.AgentEligible(), "add accepts repository credentials")
+			}
+			if registration.Type != ReleaseType {
+				continue
+			}
+			switch descriptor.ID {
+			case "rollback":
+				require.Equal(t, sdkaction.EffectDestructive, descriptor.Effect)
+			case "upgrade", "install":
+				require.Equal(t, sdkaction.EffectWrite, descriptor.Effect, descriptor.ID)
+				require.False(t, descriptor.AgentEligible(), "%s returns the full release configuration", descriptor.ID)
+			case "get-values", "get-manifest", "get-notes", "get-history", "dry-run-install", "dry-run-upgrade", "diff-revisions":
+				require.Equal(t, sdkaction.EffectRead, descriptor.Effect, descriptor.ID)
+				require.False(t, descriptor.AgentEligible(), "%s can return sensitive release data", descriptor.ID)
+			}
+		}
+		require.ElementsMatch(t, wantOpenWorld[registration.Type], openWorld, registration.Type)
 	}
 }
 
@@ -163,6 +192,12 @@ func TestHelmActionDiagnostics(t *testing.T) {
 	require.NotContains(t, entry.ContextMap(), "error")
 	require.NotContains(t, entry.ContextMap(), "input")
 	require.NotContains(t, entry.Message, "secret")
+
+	request.Reference.Address.ID = "z-selected"
+	request.Action = "list-charts"
+	request.Input = resource.Value{Kind: "map", Map: map[string]resource.Value{"unexpected": {Kind: "bool", Bool: true}}}
+	_, err = h.Action(context.Background(), nil, request)
+	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), "an action with no parameters must reject extra input")
 }
 
 type helmActionStoredRelease struct {

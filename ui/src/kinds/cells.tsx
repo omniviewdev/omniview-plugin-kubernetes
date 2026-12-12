@@ -8,7 +8,7 @@ import {
   useAge,
   type LinkTarget,
 } from '@omniviewdev/kit';
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import styles from './cells.module.css';

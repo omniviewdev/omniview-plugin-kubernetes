@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ import { readOf, usePublishRead } from './reads';
 // A connection menu is made when it opens, outside React, so what the cluster last said of a connection is said to it by the rows that are mounted: held for as long as a row is, by connection, and the read that was said last is the menu's.
 
 const reads = vi.hoisted(() => ({ read: vi.fn<(options: unknown) => unknown>() }));
-vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   useConnectionMetadata: (options: unknown) => reads.read(options),
 }));

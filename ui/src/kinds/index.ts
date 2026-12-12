@@ -1,7 +1,6 @@
 import type { IconName, LinkTarget } from '@omniviewdev/kit';
-import type { ResourceReference } from '@omniviewdev/runtime/ui/v1';
 
-import type { PageV1, PaletteV1, SidebarNodeV1 } from '../contract/v1';
+import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '../contract/v1';
 import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import { SHORT_NAMES } from '../palette/shortNames';
@@ -85,7 +84,7 @@ export const SIDEBAR_GROUPS = [
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
 
 /** Turns the host's verified native address into the same object route a list row opens. */
-function resourceTarget({ provider, type, id, scope }: Pick<ResourceReference['address'], 'provider' | 'type' | 'id' | 'scope'>): LinkTarget | undefined {
+function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1): LinkTarget | undefined {
   if (provider !== PROVIDER) return undefined;
 
   const namespace = scope[0]?.dimension === 'namespace' ? scope[0].value : undefined;
@@ -113,8 +112,8 @@ export const KIND_PALETTE = {
     [typeKeyOf(secretDefinition)]: 'low',
     [typeKeyOf(endpointsDefinition)]: 'low',
     [typeKeyOf(endpointSliceDefinition)]: 'low',
-  } satisfies NonNullable<PaletteV1['resourcePriorities']>,
-};
+  },
+} satisfies PaletteV1;
 
 /** The kinds whose entries are on screen: the top level, which always is, and the kinds of each group that is open, in the order of the sidebar whatever order the groups are given in. */
 export function kindsOnScreen(open: readonly string[]): readonly AnyKind[] {

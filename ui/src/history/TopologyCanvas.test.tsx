@@ -1,4 +1,4 @@
-import { createHistoryDouble } from '@omniviewdev/runtime/ui/v1';
+import { createHistoryDouble } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

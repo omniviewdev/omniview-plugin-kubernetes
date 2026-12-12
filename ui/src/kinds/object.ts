@@ -1,4 +1,4 @@
-import { valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v1';
+import { valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 // What every kind's decoder reads an object with. A record body is an exact `Value` tree, not a Kubernetes object: `valueToJSON` is the presentation projection (integers become
 // numbers, timestamps stay strings). A decoder keeps a field only when it has the type the API gives it, so anything the object does not hold is absent in what it returns, and

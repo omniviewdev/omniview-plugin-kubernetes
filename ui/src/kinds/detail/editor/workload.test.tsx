@@ -1,5 +1,5 @@
 import * as kit from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { hostRecord } from '../../testing';
 
 const kitSupport = vi.hoisted(() => ({ editors: true, presentation: true }));
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (importOriginal) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
   ...await importOriginal<typeof runtime>(),
   extensionRootOf: vi.fn(),
   resolveResourceSchema: vi.fn(),

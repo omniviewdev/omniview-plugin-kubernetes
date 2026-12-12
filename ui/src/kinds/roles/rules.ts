@@ -1,4 +1,4 @@
-import type { Value } from '@omniviewdev/runtime/ui/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 
 import { isObject } from '../object';
 

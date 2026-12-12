@@ -1,5 +1,5 @@
 import type { MatrixHeader, PendingSource } from '@omniviewdev/kit';
-import { parseAppError, typeVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { parseAppError, typeVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 
 import { PROVIDER } from '../kinds/definition';

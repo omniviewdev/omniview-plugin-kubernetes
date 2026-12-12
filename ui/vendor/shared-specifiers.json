@@ -4,5 +4,5 @@
   "react/compiler-runtime",
   "react/jsx-dev-runtime",
   "@omniviewdev/kit",
-  "@omniviewdev/runtime/ui/v1"
+  "@omniviewdev/runtime/ui/v2"
 ]

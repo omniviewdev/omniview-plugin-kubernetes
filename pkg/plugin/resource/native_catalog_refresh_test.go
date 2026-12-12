@@ -14,6 +14,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	sdktypes "github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/settings"
@@ -121,7 +122,9 @@ func (f *refreshHTTPFixture) count(path string) int {
 }
 
 func refreshTestProvider() *kubernetesProvider {
-	return &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
+	p := &kubernetesProvider{catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(), connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes()}
+	p.helmAncillary = helm.NewHelmAncillary(p.logger, p.nativeKinds)
+	return p
 }
 
 func refreshTestContext(id string) (context.Context, sdktypes.Connection) {
@@ -249,6 +252,57 @@ func TestNativeHTTPRefreshObservesServedVersionsOnlyWhenEligible(t *testing.T) {
 	require.Same(t, updated, p.catalogs[connection.ID], "unchanged support must reuse snapshot")
 	require.Equal(t, updated.catalog.Revision, p.catalogs[connection.ID].catalog.Revision)
 	require.Equal(t, openAPI, f.count("/openapi/v3/apis/refresh.example/v2"), "discovery refresh must not acquire optional schemas")
+}
+
+type changingCatalogAction struct {
+	nativeActionHelper
+	change func(*sdkaction.Descriptor)
+}
+
+func (h *changingCatalogAction) GetActions(ctx context.Context, client *clients.ClientSet) ([]sdkaction.Descriptor, error) {
+	actions, err := h.nativeActionHelper.GetActions(ctx, client)
+	if err == nil && h.change != nil {
+		h.change(&actions[0])
+	}
+	return actions, err
+}
+
+func TestNativeCatalogRefreshTracksActionDescriptorChanges(t *testing.T) {
+	_, client := newRefreshHTTPFixture(t)
+	p := refreshTestProvider()
+	const token = "k8s:/pods"
+	p.helpers = nativeSpecializedHelpers(p.logger, nil)
+	helper := &changingCatalogAction{nativeActionHelper: p.helpers[token].(nativeActionHelper)}
+	p.helpers[token] = helper
+	ctx, connection := refreshTestContext("action-catalog")
+	require.NoError(t, p.startNativeConnection(ctx, connection, client))
+	t.Cleanup(func() { p.retireNativeCatalog(connection.ID, client) })
+
+	refresh := func() error {
+		expireRefresh(p, connection.ID)
+		return p.refreshNativeCatalog(ctx, connection.ID, client)
+	}
+	original := p.catalogs[connection.ID]
+	require.NoError(t, refresh())
+	require.Same(t, original, p.catalogs[connection.ID])
+
+	helper.change = func(d *sdkaction.Descriptor) {
+		d.Confirmation.Message = "The added container remains until the pod is removed."
+	}
+	require.NoError(t, refresh())
+	changed := p.catalogs[connection.ID]
+	require.Equal(t, original.catalog.Types, changed.catalog.Types)
+	require.NotEqual(t, original.catalog.Revision, changed.catalog.Revision)
+	require.NoError(t, refresh())
+	require.Same(t, changed, p.catalogs[connection.ID])
+
+	helper.change = func(d *sdkaction.Descriptor) { d.Confirmation = nil }
+	require.Error(t, refresh())
+	require.Same(t, changed, p.catalogs[connection.ID])
+
+	helper.change = nil
+	require.NoError(t, refresh())
+	require.Equal(t, original.catalog.Revision, p.catalogs[connection.ID].catalog.Revision)
 }
 
 func TestNativeCatalogObservationDoesNotRefreshOrInheritRefreshErrors(t *testing.T) {

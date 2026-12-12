@@ -1,7 +1,7 @@
 packages: []
 linkWorkspacePackages: false
 strictPeerDependencies: true
-# The runtime declares peers the new UI never loads: its `ui/v1` entry reads React and TanStack Query only. The old UI library and the router are
+# The runtime declares peers the new UI never loads: its `ui/v2` entry reads React and TanStack Query only. The old UI library and the router are
 # the previous shell's, so a plugin of the new shell does not install them (the host's decision R3).
 autoInstallPeers: false
 peerDependencyRules:

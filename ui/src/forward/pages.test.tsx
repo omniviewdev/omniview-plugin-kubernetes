@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,7 +13,7 @@ import { panelOf } from './forward.testing';
 // The Forward port on the pages of the six kinds that have it, as the host draws them: the generic detail page (`useKindDetailPage`) asks each kind's own hook for what it does, and the layout of each kind (`detail.ts`) says where the command is: the
 // `forward-port` item of the overflow menu of a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job, and the primary command of a Service. The two are written apart, by the one id, and this holds them to it: what is under test is the header
 // the page gives the host. The read is its own seam (`useKindObject`): here it answers the object the page shows. What the entries and the request are is the hooks' (`./workload.test.ts`, `./service.test.ts`).
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, useConnections: vi.fn() };
 });

@@ -1,4 +1,4 @@
-import { resolveResourceSchema, type Representation, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
+import { resolveResourceSchema, type Representation, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo, useState } from 'react';
 
 const MAX_SCHEMA_AGE_MS = 30_000;

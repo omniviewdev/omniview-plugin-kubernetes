@@ -1,4 +1,4 @@
-import type { ConnectionMetadataState, ConnectionMetadataValue } from '@omniviewdev/runtime/ui/v1';
+import type { ConnectionMetadataState, ConnectionMetadataValue } from '@omniviewdev/runtime/ui/v2';
 
 import { timeOf } from '../kinds/fields';
 

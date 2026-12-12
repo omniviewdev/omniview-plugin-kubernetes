@@ -1,5 +1,5 @@
 import { Button } from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ import { useNodeShell } from './shell';
 // The Node's "Node shell" as the page gives it: unavailable with a short reason, else a confirmation that opens nothing by itself, and on Open the host's shell for the Node, once, from the verified record, with the
 // route and no parameters. The command is the kit's button (a reason stays a description and does nothing), and the page's own part draws the hook's dialog and operation.
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({ ...(await load<typeof runtime>()), extensionRootOf: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({ ...(await load<typeof runtime>()), extensionRootOf: vi.fn() }));
 
 const open = vi.fn<NonNullable<PanelHostV1['terminal']>['open']>();
 const panel = { logs: { open: vi.fn() }, terminal: { open } } as unknown as PanelHostV1;

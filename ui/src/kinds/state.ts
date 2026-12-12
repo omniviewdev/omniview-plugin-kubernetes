@@ -1,4 +1,4 @@
-import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type HostSourceStatus } from '@omniviewdev/runtime/ui/v1';
+import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
 
 // What a kind's list says about the connection and the read, mapped from what the runtime hooks return (docs/ui-next/status/1a.2.md has the capture from the real host). It is the
 // same for every kind: the type the list reads is the one thing the catalog is asked for. The runtime reports a connection through `useConnectionReadiness`, and a read through the

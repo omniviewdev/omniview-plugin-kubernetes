@@ -1,4 +1,4 @@
-import { useConnections, type PluginData } from '@omniviewdev/runtime/ui/v1';
+import { useConnections, type PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { connectionName, type Nameable } from '../../connection';

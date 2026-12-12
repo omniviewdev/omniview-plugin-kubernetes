@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -106,24 +107,25 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 	r := newTestNodeResourcer()
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, actions, 6)
-
-	ids := make([]string, len(actions))
-	for i, a := range actions {
-		ids[i] = a.ID
+	wantEffects := map[string]sdkaction.Effect{
+		"cordon":         sdkaction.EffectWrite,
+		"uncordon":       sdkaction.EffectWrite,
+		"drain":          sdkaction.EffectDestructive,
+		"add-taint":      sdkaction.EffectDestructive,
+		"remove-taint":   sdkaction.EffectDestructive,
+		"get-conditions": sdkaction.EffectRead,
 	}
-	assert.Contains(t, ids, "cordon")
-	assert.Contains(t, ids, "uncordon")
-	assert.Contains(t, ids, "drain")
-	assert.Contains(t, ids, "add-taint")
-	assert.Contains(t, ids, "remove-taint")
-	assert.Contains(t, ids, "get-conditions")
-
+	require.Len(t, actions, len(wantEffects))
+	require.NoError(t, sdkaction.ValidateCatalog(actions))
 	for _, a := range actions {
-		assert.Equal(t, resource.ActionScopeInstance, a.Scope)
+		assert.Equal(t, wantEffects[a.ID], a.Effect, a.ID)
+		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
 		assert.NotEmpty(t, a.Label)
 		assert.NotEmpty(t, a.Description)
 		assert.Equal(t, a.ID == "drain", a.Streaming)
+		if a.ID == "drain" {
+			assert.Equal(t, sdkaction.CancellationStop, a.Cancellation)
+		}
 	}
 }
 
@@ -350,13 +352,20 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			err := r.StreamAction(ctx, cs, request, make(chan resource.ActionEvent, 32))
-			require.Error(t, err)
+			err := r.StreamAction(ctx, cs, request, make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
+			if tc.stage == "observing" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 			require.Equal(t, 1, logs.Len())
 			entry := logs.All()[0]
 			fields := entry.ContextMap()
 			assert.Equal(t, tc.stage, fields["stage"])
 			assert.Equal(t, tc.operation, fields["operation"])
+			if tc.stage == "observing" {
+				assert.Equal(t, "unknown", fields["outcome"])
+			}
 			assert.Equal(t, "worker", fields["resource_id"])
 			assert.Equal(t, "cluster", fields["connection"])
 			if tc.verb != "" {
@@ -384,14 +393,14 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 
 func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 	cs := newNodeClientSet(testNode("worker"))
-	stream := make(chan resource.ActionEvent, 32)
-	var events []resource.ActionEvent
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	cs.KubeClient.(*fake.Clientset).PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
 		// The real handler must establish readiness before it mutates Kubernetes.
 		require.Len(t, stream, 2)
 		events = append(events, <-stream, <-stream)
-		require.Equal(t, "ready", events[0].Type)
-		require.Equal(t, "progress", events[1].Type)
+		require.Equal(t, sdkaction.EventReady, events[0].Type)
+		require.Equal(t, sdkaction.EventProgress, events[1].Type)
 		require.Equal(t, "cordoning", events[1].Data.Map["stage"].String)
 		return false, nil, nil
 	})
@@ -401,14 +410,14 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		events = append(events, event)
 	}
 	require.NotEmpty(t, events)
-	require.Equal(t, "ready", events[0].Type)
+	require.Equal(t, sdkaction.EventReady, events[0].Type)
 	readyCount := 0
 	for i, event := range events {
 		switch event.Type {
-		case "ready":
+		case sdkaction.EventReady:
 			readyCount++
 			require.Zero(t, i, "ready must precede every action event")
-		case "progress", "complete":
+		case sdkaction.EventProgress, sdkaction.EventComplete:
 			require.Equal(t, 1, readyCount, "SDK requires exactly one ready before action events")
 			require.NotNil(t, event.Activity)
 			require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
@@ -417,13 +426,13 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, readyCount)
-	require.Equal(t, "complete", events[len(events)-1].Type)
+	require.Equal(t, sdkaction.EventComplete, events[len(events)-1].Type)
 }
 
 func TestNodeResourcer_Drain_CanceledBeforeReadyNeverMutates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	stream := make(chan resource.ActionEvent, 16)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 16)
 	err := newTestNodeResourcer().StreamAction(ctx, nil, workloadActionRequest("drain", "worker", "", nil), stream)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, stream)
@@ -432,14 +441,14 @@ func TestNodeResourcer_Drain_CanceledBeforeReadyNeverMutates(t *testing.T) {
 func TestNodeResourcer_Drain_CanceledAfterReadyNeverMutates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stream := make(chan resource.ActionEvent)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation])
 	done := make(chan error, 1)
 	go func() {
 		done <- newTestNodeResourcer().StreamAction(ctx, nil, workloadActionRequest("drain", "worker", "", nil), stream)
 	}()
 	select {
 	case event := <-stream:
-		require.Equal(t, "ready", event.Type)
+		require.Equal(t, sdkaction.EventReady, event.Type)
 	case <-time.After(5 * time.Second):
 		t.Fatal("drain did not become ready")
 	}
@@ -488,7 +497,7 @@ func TestNodeResourcer_Drain_GracePeriodOptions(t *testing.T) {
 				request.Input.Map["gracePeriodSeconds"] = *tc.value
 			}
 
-			stream := make(chan resource.ActionEvent, 32)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 			err := newTestNodeResourcer().StreamAction(context.Background(), cs, request, stream)
 			require.NoError(t, err)
 			require.NotNil(t, eviction)
@@ -511,7 +520,7 @@ func TestNodeResourcer_Drain_InvalidGraceNeverAcquiresNativeClient(t *testing.T)
 	} {
 		request := workloadActionRequest("drain", "worker", "", nil)
 		request.Input = resource.Value{Kind: "map", Map: map[string]resource.Value{"gracePeriodSeconds": value}}
-		stream := make(chan resource.ActionEvent, 16)
+		stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 16)
 		err := newTestNodeResourcer().StreamAction(context.Background(), nil, request, stream)
 		require.ErrorContains(t, err, "gracePeriodSeconds")
 		require.Empty(t, stream)
@@ -529,17 +538,17 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stream := make(chan resource.ActionEvent)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation])
 	done := make(chan error, 1)
 	go func() {
 		done <- newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream)
 	}()
 	for {
 		event := <-stream
-		if event.Type == "ready" {
+		if event.Type == sdkaction.EventReady {
 			continue
 		}
-		require.NotEqual(t, "complete", event.Type)
+		require.NotEqual(t, sdkaction.EventComplete, event.Type)
 		if event.Data.Map["stage"].String == "waiting" {
 			require.Equal(t, "0", event.Data.Map["drained"].Int)
 			require.Equal(t, "0", event.Activity.Progress.Current)
@@ -548,7 +557,7 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 	}
 	require.NoError(t, cs.KubeClient.(*fake.Clientset).Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), pod.Namespace, pod.Name))
 	for _, event := range streamUntilDone(t, stream, done) {
-		if event.Type == "complete" {
+		if event.Type == sdkaction.EventComplete {
 			require.Equal(t, "1", event.Data.Map["drained"].Int)
 			return
 		}
@@ -574,12 +583,12 @@ func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stream := make(chan resource.ActionEvent, 32)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 	require.NoError(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
 	close(stream)
 	waiting := 0
 	for event := range stream {
-		if event.Type == "ready" {
+		if event.Type == sdkaction.EventReady {
 			continue
 		}
 		require.NotNil(t, event.Activity)
@@ -592,9 +601,9 @@ func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
 	require.Equal(t, 2, waiting, "initial waiting and changed removal count only")
 }
 
-func streamUntilDone(t *testing.T, stream <-chan resource.ActionEvent, done <-chan error) []resource.ActionEvent {
+func streamUntilDone(t *testing.T, stream <-chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], done <-chan error) []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation] {
 	t.Helper()
-	var events []resource.ActionEvent
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	for {
 		select {
 		case event := <-stream:
@@ -617,16 +626,16 @@ func TestNodeResourcer_Drain_SkipsUnselectedPods(t *testing.T) {
 	} {
 		t.Run(pod.Name, func(t *testing.T) {
 			cs := newNodeClientSet(testNode("worker"), pod)
-			stream := make(chan resource.ActionEvent, 32)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 			require.NoError(t, newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", nil), stream))
 			close(stream)
 			for event := range stream {
-				if event.Type == "ready" {
+				if event.Type == sdkaction.EventReady {
 					continue
 				}
 				require.NotNil(t, event.Activity)
 				require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
-				if event.Type == "complete" {
+				if event.Type == sdkaction.EventComplete {
 					assert.Equal(t, "0", event.Data.Map["drained"].Int)
 					assert.Equal(t, "1", event.Data.Map["skipped"].Int)
 				}
@@ -668,11 +677,24 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 					return true, node, nil
 				})
 			}
-			stream := make(chan resource.ActionEvent, 32)
-			require.Error(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
+			err := newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream)
+			if stage == "observation" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 			close(stream)
+			var terminal sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 			for event := range stream {
-				require.NotEqual(t, "complete", event.Type)
+				require.NotEqual(t, sdkaction.EventComplete, event.Type)
+				terminal = event
+			}
+			if stage == "observation" {
+				require.Equal(t, sdkaction.EventUnknown, terminal.Type)
+				require.Equal(t, "PARTIAL_RESULT", resource.ErrorCode(terminal.Error))
+			} else {
+				require.NotEqual(t, sdkaction.EventUnknown, terminal.Type)
 			}
 		})
 	}
@@ -682,13 +704,13 @@ func TestNodeResourcer_Drain_RejectsUnsafeEmptyDirAndInvalidInput(t *testing.T) 
 	pod := testPodOnNode("app", "default", "worker")
 	pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 	cs := newNodeClientSet(testNode("worker"), pod)
-	err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"deleteEmptyDirData": false}), make(chan resource.ActionEvent, 32))
+	err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"deleteEmptyDirData": false}), make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
 	require.ErrorContains(t, err, "emptyDir")
 	for _, action := range cs.KubeClient.(*fake.Clientset).Actions() {
 		require.NotEqual(t, "eviction", action.GetSubresource())
 	}
 	for _, key := range []string{"force", "ignoreDaemonSets", "deleteEmptyDirData", "unknown"} {
-		err := newTestNodeResourcer().StreamAction(context.Background(), nil, workloadActionRequest("drain", "worker", "", map[string]interface{}{key: "invalid"}), make(chan resource.ActionEvent, 32))
+		err := newTestNodeResourcer().StreamAction(context.Background(), nil, workloadActionRequest("drain", "worker", "", map[string]interface{}{key: "invalid"}), make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32))
 		require.Error(t, err)
 	}
 }
@@ -719,7 +741,7 @@ func TestNodeResourcer_Drain_ObservesOriginalPodAndGuardsForceDelete(t *testing.
 				require.Equal(t, int64(0), *options.GracePeriodSeconds)
 				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "pods"}, pod.Name, errors.New("UID changed"))
 			})
-			stream := make(chan resource.ActionEvent, 32)
+			stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 32)
 			err := newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{"force": force}), stream)
 			if force {
 				require.ErrorContains(t, err, "force-delete")
@@ -731,7 +753,7 @@ func TestNodeResourcer_Drain_ObservesOriginalPodAndGuardsForceDelete(t *testing.
 			close(stream)
 			completed := false
 			for event := range stream {
-				if event.Type == "complete" {
+				if event.Type == sdkaction.EventComplete {
 					completed = true
 					require.Equal(t, "1", event.Data.Map["drained"].Int)
 				}

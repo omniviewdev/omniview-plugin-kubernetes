@@ -1,4 +1,4 @@
-import { valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v1';
+import { valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecOf, type PodSpecDetail, type Quantities } from '../../podspec/object';
 

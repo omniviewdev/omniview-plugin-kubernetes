@@ -1,5 +1,5 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,7 +11,7 @@ import { useKindObject, useKindObjectSource, type KindObjectView } from './useKi
 // `useKindObject` is the read of the page of one object, for every kind (the Pod page's `usePod`, which it generalises): the plugin's catalog declares `name` as a query dimension of every native kind, so the
 // resolved target narrows the read to that one object, and the source view holds that record and no other. What is under test is the arguments of the read chain for a kind that lives in a namespace
 // and for one that does not, which record it picks, and what it says when the object is not there.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

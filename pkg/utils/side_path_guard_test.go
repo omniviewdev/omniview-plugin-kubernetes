@@ -116,6 +116,7 @@ var allowed = map[string]map[string]string{
 		"plugin/helm/repo_resourcer.go":        helmSettings,
 		"plugin/helm/operations.go":            helmSettings,
 		"plugin/helm/storage.go":               "Helm " + generationOf,
+		"plugin/helm/sql_read_storage.go":      "only retrieves the SQL connector and namespace from Helm's already-bound operation getter; builds no Kubernetes client",
 	},
 	"credentials": {
 		buildersDir:                                buildersWhy,

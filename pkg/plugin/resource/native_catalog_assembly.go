@@ -5,17 +5,23 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"sort"
 )
 
-// assembleNativeCatalog builds support and body-format contracts only. The
-// catalog is complete: an API group that did not answer is not support to declare.
-func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, client *clients.ClientSet, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
+// assembleNativeCatalog builds the catalog and pins its action declarations
+// from local metadata. API groups that did not answer do not declare support.
+func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
-	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
+	route := resourcev2.AccessRoute{Connection: connectionID}
+	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings)+1)
 	kinds := facts.NewKinds(len(bindings))
 	for token, binding := range bindings {
 		kinds.Add(binding.GVR.Group, binding.API.Kind, token, binding.API.Namespaced)
@@ -36,7 +42,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			binding.Descriptor.Representations = append(binding.Descriptor.Representations, representation, model)
 		}
 		if actions, ok := p.helpers[token].(nativeActionHelper); ok {
-			descriptors, err := actions.GetActions(ctx, client)
+			descriptors, err := actions.GetActions(ctx, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -60,28 +66,58 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			}
 		}
 		bindings[token] = binding
-		registrations[token] = p.nativeRegistration(resourcev2.AccessRoute{Connection: connectionID}, binding)
+		registrations[token] = p.nativeRegistration(route, binding)
 	}
+	editorQueries := editorQueryRegistration()
+	editorQueries.Connection = route.Connection
+	registrations[editorQueryType] = editorQueries
+
 	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage()}
-	catalog.Types = append(catalog.Types, p.helmTypes...)
-	catalog.Types = append(catalog.Types, auditResourceType())
-	catalog.Types = append(catalog.Types, editorQueryResourceType())
-	for index := range catalog.Types {
-		if catalog.Types[index].Type == "helm:releases" {
-			catalog.Types[index].NativeAuthorityHint = identityHint
-			catalog.Types[index].Environment = cloneNativeEnvironment(environment)
-			capabilities := append([]resourcev2.Capability(nil), catalog.Types[index].Capabilities...)
-			for capability := range capabilities {
-				capabilities[capability].Scope = watchScope
+	var helmActions map[string][]sdkaction.Descriptor
+	if len(p.helmTypes) != 0 {
+		helmActions = make(map[string][]sdkaction.Descriptor, len(p.helmTypes))
+		for _, typ := range p.helmTypes {
+			actions, err := p.helmAncillary.GetActions(ctx, nil, typ.Type)
+			if err != nil {
+				return nil, err
 			}
-			catalog.Types[index].Capabilities = capabilities
+			helmActions[typ.Type] = actions
+			if typ.Type == helm.ReleaseType {
+				typ.NativeAuthorityHint = identityHint
+				typ.Environment = cloneNativeEnvironment(environment)
+				typ.Capabilities = slices.Clone(typ.Capabilities)
+				for i := range typ.Capabilities {
+					typ.Capabilities[i].Scope = watchScope
+				}
+			}
+			catalog.Types = append(catalog.Types, typ)
 		}
+	}
+	catalog.Types = append(catalog.Types, auditResourceType(), editorQueryResourceType())
+	snapshot := &nativeCatalogSnapshot{bindings: bindings, registrations: registrations, helmActions: helmActions, identityHint: identityHint, kinds: kinds}
+
+	// Use catalog type order and each declaration's order. The revision itself
+	// and discovery's refresh key are not inputs to the digest.
+	var actionDigests []nativeTypeActionDigests
+	for _, typ := range catalog.Types {
+		if !slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool {
+			return capability.Operation == resourcev2.OperationAction
+		}) {
+			continue
+		}
+		actions, _ := snapshot.actions(typ.Type)
+		digests, err := nativeActionDigests(route, typ.Type, actions)
+		if err != nil {
+			return nil, fmt.Errorf("catalog actions for %s: %w", typ.Type, err)
+		}
+		actionDigests = append(actionDigests, nativeTypeActionDigests{Type: typ.Type, Descriptors: digests})
 	}
 	encoded, err := json.Marshal(struct {
 		Provider string                    `json:"provider"`
 		Types    []resourcev2.ResourceType `json:"types"`
 		Coverage resourcev2.Coverage       `json:"coverage"`
-	}{catalog.Provider, catalog.Types, catalog.Coverage})
+		Actions  []nativeTypeActionDigests `json:"actions"`
+	}{catalog.Provider, catalog.Types, catalog.Coverage, actionDigests})
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +126,28 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	if err := resourcev2.ValidateCatalog(catalog); err != nil {
 		return nil, err
 	}
-	return &nativeCatalogSnapshot{catalog: catalog, bindings: bindings, registrations: registrations, identityHint: identityHint, kinds: kinds}, nil
+	snapshot.catalog = catalog
+	return snapshot, nil
+}
+
+type nativeTypeActionDigests struct {
+	Type        string   `json:"type"`
+	Descriptors []string `json:"descriptors"`
+}
+
+func nativeActionDigests(route resourcev2.AccessRoute, typ string, actions []sdkaction.Descriptor) ([]string, error) {
+	if err := resourcev2.ValidateActionCatalogResponse(route, typ, actions); err != nil {
+		return nil, err
+	}
+	digests := make([]string, len(actions))
+	for i, descriptor := range actions {
+		digest, err := sdkaction.DescriptorDigest(descriptor)
+		if err != nil {
+			return nil, err
+		}
+		digests[i] = digest
+	}
+	return digests, nil
 }
 
 // Keep the preferred raw representation first for existing UI/watch consumers.

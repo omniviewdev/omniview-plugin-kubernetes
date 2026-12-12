@@ -1,4 +1,4 @@
-import { callAction, jsonToValue, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import { callAction, jsonToValue, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 
 export type PermissionMode = 'declared' | 'all';
 export const permissionFilterLabels = {

@@ -1,4 +1,4 @@
-import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type HostRecord, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ResourceDeleteTargetV1 } from '../../contract/v1';

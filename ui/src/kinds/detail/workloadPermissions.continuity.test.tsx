@@ -1,5 +1,5 @@
 import { PENDING_DELAY_MS, TabPanel, Tabs } from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useId, useState } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { kindPages } from '..';
 import type { ContextV1 } from '../../contract/v1';
 import { hostRecord } from '../testing';
 
-vi.mock('@omniviewdev/runtime/ui/v1', async original => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof runtime>(),
   callAction: vi.fn(),
   useConnectionMetadata: vi.fn(),

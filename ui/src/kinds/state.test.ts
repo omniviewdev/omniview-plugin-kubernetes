@@ -1,4 +1,4 @@
-import type { HostSourceStatus } from '@omniviewdev/runtime/ui/v1';
+import type { HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import { connectionState, readKindState, type KindReads } from './state';

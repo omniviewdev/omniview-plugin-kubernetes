@@ -1,5 +1,5 @@
 import type { IconName, KindTileTone, MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
-import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
 import type { ListFilterCatalog, MenuOutlet } from '../contract/page';

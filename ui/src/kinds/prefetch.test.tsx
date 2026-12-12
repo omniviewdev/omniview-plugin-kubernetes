@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,7 @@ import { useKindRows } from './useKindRows';
 
 // A read ahead of a page is the page's own read chain, called with the arguments the page gives it: what a click then finds was read, and nothing is read twice. The runtime's hooks are fakes that keep the arguments they were
 // asked with, so what is compared is the keys the runtime would have been given.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

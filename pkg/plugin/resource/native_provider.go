@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.uber.org/zap"
@@ -23,6 +25,7 @@ type nativeCatalogSnapshot struct {
 	catalog           resourcev2.Catalog
 	bindings          map[string]nativeType
 	registrations     map[string]resourcev2.Registration[clients.ClientSet]
+	helmActions       map[string][]sdkaction.Descriptor
 	identityHint      *resourcev2.NativeAuthorityHint
 	watchScope        resourcev2.QueryScope
 	generation        *nativeCatalogGeneration
@@ -105,13 +108,14 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
-		DynamicSources:      true,
-		Catalog:             provider.catalog,
-		Registrations:       append(provider.helmAncillary.Registrations(), auditRegistration()),
-		ResolveRegistration: provider.registration,
-		RelatedReads:        []resourcev2.RelatedReadRegistration[clients.ClientSet]{serviceNeighborsRegistration()},
-		ErrorClassifier:     &kubeErrorClassifier{},
-		ConnectionMetadata:  provider.connectionMetadataFacts,
+		DynamicSources:          true,
+		DynamicStreamingActions: true,
+		Catalog:                 provider.catalog,
+		Registrations:           append(provider.helmAncillary.Registrations(), auditRegistration()),
+		ResolveRegistration:     provider.registration,
+		RelatedReads:            []resourcev2.RelatedReadRegistration[clients.ClientSet]{serviceNeighborsRegistration()},
+		ErrorClassifier:         &kubeErrorClassifier{},
+		ConnectionMetadata:      provider.connectionMetadataFacts,
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 			LoadConnections: provider.connections.LoadConnections,
 			CreateClient: func(ctx context.Context, _ types.Connection) (*clients.ClientSet, error) {
@@ -304,11 +308,6 @@ func (p *kubernetesProvider) registration(_ context.Context, route resourcev2.Ac
 			return registration, nil
 		}
 	}
-	if token == editorQueryType {
-		registration = editorQueryRegistration()
-		registration.Connection = route.Connection
-		return registration, nil
-	}
 	if token == auditType {
 		return registration, nil
 	}
@@ -375,6 +374,24 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unknown Kubernetes action")
 	}
+	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Streaming }) {
+		registration.StreamAction = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error {
+			operation, _ := ctx.Value(streamActionPreflightKey{}).(*string)
+			if operation != nil {
+				*operation = "get_resource"
+				if request.Action == "drain" {
+					*operation = "get_node"
+				}
+			}
+			if _, err := NativeGet(ctx, nil, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, representation); err != nil {
+				return err
+			}
+			if operation != nil {
+				*operation = "" // The helper owns subsequent diagnostics.
+			}
+			return helper.StreamAction(ctx, client, request, stream)
+		}
+	}
 	if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR, resourcers.WithFacts(binding.Facts))
 		registration.Source = labelSource(watcher.Source)
@@ -427,6 +444,6 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 }
 
 type nativeActionHelper interface {
-	GetActions(context.Context, *clients.ClientSet) ([]resourcev2.ActionDescriptor, error)
+	GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error)
 	ExecuteAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)
 }

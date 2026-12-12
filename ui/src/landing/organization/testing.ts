@@ -1,4 +1,4 @@
-import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
+import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v2';
 import { act } from '@testing-library/react';
 
 // Test support only: nothing in the product imports this file. The host's saved data of ONE key as a test holds it: the stored value and the revision that names it (the host's data service), and any number of WINDOWS over it,

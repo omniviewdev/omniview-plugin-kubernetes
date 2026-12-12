@@ -1,4 +1,4 @@
-import type { ConnectionReadinessPhase } from '@omniviewdev/runtime/ui/v1';
+import type { ConnectionReadinessPhase } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PodRow } from '../kinds/pods/row';

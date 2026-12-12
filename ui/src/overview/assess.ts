@@ -1,4 +1,4 @@
-import type { Count } from '@omniviewdev/runtime/ui/v1';
+import type { Count } from '@omniviewdev/runtime/ui/v2';
 
 import type { DaemonSetRow } from '../kinds/daemonsets/row';
 import type { KindDefinition, KindRow, Ratio } from '../kinds/definition';

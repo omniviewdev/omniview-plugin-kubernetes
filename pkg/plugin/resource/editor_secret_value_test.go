@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -131,7 +132,7 @@ func apiCalls(typedClient *fake.Clientset) int { return len(typedClient.Actions(
 func TestSecretValueIsDeclaredOnTheCoreSecretsAndOnNothingElse(t *testing.T) {
 	registrations, _ := secretsRegistrations(t)
 	for token, registration := range registrations {
-		var declared *resourcev2.ActionDescriptor
+		var declared *sdkaction.Descriptor
 		for index := range registration.Actions {
 			if registration.Actions[index].ID == secretValueID {
 				declared = &registration.Actions[index]
@@ -142,18 +143,23 @@ func TestSecretValueIsDeclaredOnTheCoreSecretsAndOnNothingElse(t *testing.T) {
 			continue
 		}
 		require.NotNil(t, declared, "the Secrets offer the action")
-		assert.Equal(t, resourcev2.ActionScopeInstance, declared.Scope, "one Secret, never the type")
-		assert.True(t, declared.Dangerous, "the host and the MCP relay say it hands a credential out")
+		assert.Equal(t, sdkaction.ScopeInstance, declared.Scope, "one Secret, never the type")
+		assert.Equal(t, sdkaction.EffectRead, declared.Effect)
+		require.NotNil(t, declared.Presentation)
+		require.NotNil(t, declared.Presentation.Agent)
+		assert.False(t, *declared.Presentation.Agent, "revealed credentials must not be offered to agents")
+		assert.False(t, declared.AgentEligible())
+		require.NotNil(t, declared.Confirmation, "a sensitive read still requires confirmation")
 		assert.False(t, declared.Streaming)
 		require.NotNil(t, declared.ParamsSchema)
 		assert.Equal(t, []string{"key"}, declared.ParamsSchema.Required)
-		assert.Equal(t, resourcev2.SchemaString, declared.ParamsSchema.Properties["key"].Type)
+		assert.Equal(t, sdkaction.SchemaString, declared.ParamsSchema.Properties["key"].Type)
 		require.NotNil(t, declared.OutputSchema)
 		assert.ElementsMatch(t, []string{"key", "size", "encoding", "value"}, declared.OutputSchema.Required)
 		assert.Equal(t, []string{"base64"}, declared.OutputSchema.Properties["encoding"].Enum)
-		assert.Equal(t, resourcev2.SchemaInteger, declared.OutputSchema.Properties["size"].Type)
-		assert.NoError(t, resourcev2.ValidateSchema(*declared.ParamsSchema))
-		assert.NoError(t, resourcev2.ValidateSchema(*declared.OutputSchema))
+		assert.Equal(t, sdkaction.SchemaInteger, declared.OutputSchema.Properties["size"].Type)
+		assert.NoError(t, sdkaction.ValidateSchema(*declared.ParamsSchema))
+		assert.NoError(t, sdkaction.ValidateSchema(*declared.OutputSchema))
 	}
 
 	// A kind of another group that is called `secrets` is no Secret, and a connection that cannot `get` Secrets offers nothing to read one with.
@@ -281,7 +287,7 @@ func TestSecretValueHandsOutTheVersionThePersonSawWhenItIsGiven(t *testing.T) {
 	registrations, _ := secretsRegistrations(t)
 	for _, descriptor := range registrations[secretsToken].Actions {
 		if descriptor.ID == secretValueID {
-			assert.Equal(t, resourcev2.SchemaString, descriptor.ParamsSchema.Properties["resourceVersion"].Type)
+			assert.Equal(t, sdkaction.SchemaString, descriptor.ParamsSchema.Properties["resourceVersion"].Type)
 			assert.Equal(t, []string{"key"}, descriptor.ParamsSchema.Required, "the version is a precondition a caller may add, never one it must")
 		}
 	}

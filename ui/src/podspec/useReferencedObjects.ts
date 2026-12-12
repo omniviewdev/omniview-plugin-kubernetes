@@ -1,4 +1,4 @@
-import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, valueToJSON, type HostRecord, type QueryScope, type Value } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, valueToJSON, type HostRecord, type QueryScope, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { configMapDefinition } from '../kinds/configmaps/definition';

@@ -18,7 +18,7 @@ const HEALTHY = [
   '@omniviewdev/kit',
   'react',
   'react/jsx-runtime',
-  '@omniviewdev/runtime/ui/v1',
+  '@omniviewdev/runtime/ui/v2',
 ];
 const STYLE = (css) =>
   `\n;(function(){var s=document.createElement('style');s.setAttribute('data-omniview-plugin-css','kubernetes');s.textContent=${JSON.stringify(css)};document.head.appendChild(s);})();\n`;
@@ -92,10 +92,16 @@ for (const [name, files, expectedStatus, pattern] of [
     /imports "@omniviewdev\/base-ui", which the host does not share/,
   ],
   [
-    "rejects the runtime's main entry (only its curated `ui/v1` is shared)",
+    "rejects the runtime's main entry (only its curated `ui/v2` is shared)",
     { 'entry.js': bundle([...HEALTHY, '@omniviewdev/runtime']) },
     1,
     /imports "@omniviewdev\/runtime", which the host does not share/,
+  ],
+  [
+    'rejects a bundle built for the old curated runtime entry',
+    { 'entry.js': bundle(['@omniviewdev/runtime/ui/v1']) },
+    1,
+    /imports "@omniviewdev\/runtime\/ui\/v1", which the host does not share/,
   ],
   [
     'rejects any other name the host does not share (react-dom)',

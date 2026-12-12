@@ -9,6 +9,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.opentelemetry.io/otel"
@@ -158,43 +159,38 @@ func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<-
 	}
 }
 
-func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []resourcev2.ActionDescriptor, err error) {
-	err = p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
-		snapshot, snapshotErr := p.snapshot(route)
-		if snapshotErr != nil {
-			return snapshotErr
+func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []sdkaction.Descriptor, err error) {
+	err = p.WithClient(ctx, route, func(context.Context, *clients.ClientSet) error {
+		snapshot, err := p.snapshot(route)
+		if err != nil {
+			return err
 		}
-		found := false
+		var ok bool
+		if actions, ok = snapshot.actions(token); ok {
+			return nil
+		}
 		for _, descriptor := range snapshot.catalog.Types {
 			if descriptor.Type == token {
-				found = true
-				break
+				return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide actions")
 			}
 		}
-		if !found {
-			return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
-		}
-		if token == editorQueryType {
-			actions = editorQueryRegistration().Actions
-			return nil
-		}
-		if binding, ok := snapshot.bindings[token]; ok {
-			actions = binding.Actions
-			return nil
-		}
-		for _, descriptor := range p.helmTypes {
-			if descriptor.Type == token {
-				actions, err = p.helmAncillary.GetActions(ctx, client, token)
-				return err
-			}
-		}
-		return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide actions")
+		return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 	})
 	return actions, err
 }
 
-func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- resourcev2.ActionEvent) (resultErr error) {
-	operation, delegated := "admit", false
+func (s *nativeCatalogSnapshot) actions(token string) ([]sdkaction.Descriptor, bool) {
+	if registration, ok := s.registrations[token]; ok {
+		return registration.Actions, true
+	}
+	actions, ok := s.helmActions[token]
+	return actions, ok
+}
+
+type streamActionPreflightKey struct{}
+
+// StreamAction observes controller admission and the target read before the native helper takes over.
+func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) (resultErr error) {
 	name := ""
 	switch {
 	case request.Action == "drain" && request.Reference.Address.Type == "k8s:/nodes":
@@ -207,8 +203,10 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 		var span trace.Span
 		ctx, span = otel.Tracer("omniview.plugin.kubernetes").Start(ctx, name)
 		defer span.End()
+		operation := "admit"
+		ctx = context.WithValue(ctx, streamActionPreflightKey{}, &operation)
 		defer func() {
-			if delegated || resultErr == nil {
+			if operation == "" || resultErr == nil {
 				return
 			}
 			classification, reason, status := "other", "", 0
@@ -267,39 +265,11 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 			p.logger.Infow(message, fields...)
 		}()
 	}
-	if _, err := resourcev2.AdmitStreamingAction(ctx, p, request); err != nil {
-		return err
-	}
-	operation = "lookup_helper"
-	helper, ok := p.helpers[request.Reference.Address.Type].(nativeStreamingActionHelper)
-	if !ok {
-		return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide streaming actions")
-	}
-	operation = "lookup_catalog"
-	snapshot, err := p.snapshot(request.Route)
-	if err != nil {
-		return err
-	}
-	binding, ok := snapshot.bindings[request.Reference.Address.Type]
-	if !ok {
-		return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
-	}
-	operation = "acquire_client"
-	return p.WithClient(ctx, request.Route, func(ctx context.Context, client *clients.ClientSet) error {
-		operation = "get_resource"
-		if request.Action == "drain" {
-			operation = "get_node"
-		}
-		if _, err := NativeGet(ctx, nil, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, binding.Descriptor.Representations[0]); err != nil {
-			return err
-		}
-		delegated = true
-		return helper.StreamAction(ctx, client, request, stream)
-	})
+	return p.Controller.StreamAction(ctx, request, stream)
 }
 
 type nativeStreamingActionHelper interface {
-	StreamAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- resourcev2.ActionEvent) error
+	StreamAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error
 }
 
 func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSet, error) {
@@ -317,7 +287,6 @@ func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSe
 		resourcev2.FeatureRelationships,
 		resourcev2.FeatureHealth,
 		resourcev2.FeatureActionCatalog,
-		resourcev2.FeatureStreamingActions,
 	} {
 		if !features.Has(feature) {
 			features.Traits = append(features.Traits, feature)

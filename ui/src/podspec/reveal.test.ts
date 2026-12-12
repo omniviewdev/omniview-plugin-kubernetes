@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Reveal } from './env';
@@ -7,7 +7,7 @@ import { revealKeyOf, secretReader } from './reveal';
 // What a press of Reveal asks of the host, and what it keeps: one call of the plugin's `kubernetes.secret-value.v1` for one key, through the runtime's one-shot `callAction` (nothing in the query client, no notification, no activity record), with the
 // signal that ends the value's time, the incarnation of the Secret the page read and the version of it the page showed. What the answer is checked for, and that a failure keeps nothing of the value. And the key a revealed value is held under: every
 // input of the read, so that a value read for one thing is never shown for another.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
 
 const call = vi.mocked(runtime.callAction);
 

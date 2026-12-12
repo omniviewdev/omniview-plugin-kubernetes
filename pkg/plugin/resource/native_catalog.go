@@ -10,6 +10,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -28,7 +29,7 @@ type nativeType struct {
 	API          metav1.APIResource
 	Descriptor   resourcev2.ResourceType
 	Served       map[string]nativeServedType
-	Actions      []resourcev2.ActionDescriptor
+	Actions      []sdkaction.Descriptor
 	Subresources map[string]metav1.APIResource
 	// Facts derives the kind's facts into its source observations. The catalog
 	// sets it once every kind is known, so controllers resolve to their types.
@@ -337,9 +338,9 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 				binding.Descriptor.NativeQueries = []resourcev2.NativeQueryDescriptor{{
 					Language:    nativeLabelSelectorLanguage,
 					Description: "Select resources using native Kubernetes label selectors within the admitted scope; returns one bounded source page",
-					InputSchema: resourcev2.Schema{
-						Properties: map[string]resourcev2.SchemaProperty{"labelSelector": {
-							Type: resourcev2.SchemaString, Description: "Kubernetes label selector; an empty string selects all labels within the admitted scope",
+					InputSchema: sdkaction.Schema{
+						Properties: map[string]sdkaction.SchemaProperty{"labelSelector": {
+							Type: sdkaction.SchemaString, Description: "Kubernetes label selector; an empty string selects all labels within the admitted scope",
 						}},
 						Required: []string{"labelSelector"},
 					},

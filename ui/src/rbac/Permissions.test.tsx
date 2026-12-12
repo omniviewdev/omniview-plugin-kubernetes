@@ -1,5 +1,5 @@
 import { Matrix, PENDING_DELAY_MS, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -8,7 +8,7 @@ import { hostRecord } from '../kinds/testing';
 import { Permissions } from './Permissions';
 import type { PermissionGrid, PermissionRow } from './read';
 
-vi.mock('@omniviewdev/runtime/ui/v1', async original => ({ ...await original<typeof runtime>(), callAction: vi.fn(), useConnectionMetadata: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof runtime>(), callAction: vi.fn(), useConnectionMetadata: vi.fn() }));
 const call = vi.mocked(runtime.callAction);
 function subject(version: string, kind: 'Role' | 'ClusterRole' = 'Role') {
   const roles = kind === 'Role';

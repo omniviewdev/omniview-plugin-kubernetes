@@ -490,7 +490,7 @@ func (api *countAPI) connection(kinds ...countKind) (*clients.ClientSet, map[str
 	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(api.t, err)
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
-	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", &clients.ClientSet{}, bindings, nil, nativeTestAny())
+	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, nativeTestAny())
 	require.NoError(api.t, err)
 	client := &clients.ClientSet{DynamicClient: api.client()}
 	api.t.Cleanup(client.ShutdownInformers)

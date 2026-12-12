@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,7 +7,7 @@ import { ALL_NAMESPACES, type NamespaceScope } from './sidebar/scope';
 
 // The runtime answers the list of connections: what is under test is which connection the page reads and what the frame calls it. The ID of a connection is a key and a route
 // (`<slug>-<10 hex>`); the frame prints the connection's NAME, so no fake here has an id that equals its name.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, useConnections: vi.fn() };
 });

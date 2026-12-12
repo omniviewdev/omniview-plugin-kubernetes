@@ -1,4 +1,4 @@
-import type { ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import type { ContextV1, DetailSource, DetailTabContent } from '../contract/v1';

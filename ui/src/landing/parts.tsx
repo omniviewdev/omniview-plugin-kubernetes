@@ -1,5 +1,5 @@
 import { Avatar, Button, Icon, IconButton, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
-import { connectionVisualKey, useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
+import { connectionVisualKey, useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
 
 import { usePublishRead } from '../extensions/reads';
 

@@ -1,4 +1,4 @@
-import { openLogSession, type HostRecord, type LogSession, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v1';
+import { openLogSession, type HostRecord, type LogSession, type LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v2';
 
 import type { LogOpenOptionsV1, LogSourceSelectionV1 } from '../contract/v1';
 

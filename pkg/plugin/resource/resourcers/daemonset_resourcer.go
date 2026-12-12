@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
@@ -114,25 +115,30 @@ func (d *DaemonSetResourcer) ResolveRelationships(
 func (d *DaemonSetResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
-			ID:          "restart",
-			Label:       "Rollout Restart",
-			Description: "Restart all pods in this daemonset via a rolling update",
-			Icon:        "LuRefreshCw",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			Streaming:   true,
+			ID:           "restart",
+			Label:        "Rollout Restart",
+			Description:  "Restart all pods in this daemonset via a rolling update",
+			Icon:         "LuRefreshCw",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Bulk:         true,
+			Presentation: &sdkaction.Presentation{Primary: true},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Streaming:    true,
+			Confirmation: rolloutRestartConfirmation("DaemonSet"),
 		},
 		{
 			ID:           "rollout-restart",
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Confirmation: rolloutRestartConfirmation("DaemonSet"),
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
 }
@@ -154,7 +160,7 @@ func (d *DaemonSetResourcer) StreamAction(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) error {
 	switch input.Action {
 	case "restart":
@@ -200,7 +206,7 @@ func (d *DaemonSetResourcer) streamRestart(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
 	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", "restart", input)
 	defer func() { diagnostic.finish(resultErr) }()
@@ -245,7 +251,7 @@ func (d *DaemonSetResourcer) streamRestart(
 	}
 	diagnostic.operation = "emit_ready"
 	select {
-	case stream <- resource.ActionEvent{Type: "ready"}:
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -271,20 +277,13 @@ func (d *DaemonSetResourcer) streamRestart(
 			return ctx.Err()
 
 		case observation, ok := <-observations:
-			if !ok {
-				// The channel also closes when the context ends (the goroutine that fills it stops with it): both cases are then ready and the select may take this one.
-				if err := ctx.Err(); err != nil {
-					return err
+			if err, lost := observation.failure(ok); err != nil {
+				if lost {
+					return diagnostic.observationLost(ctx, stream, err)
 				}
-				return fmt.Errorf("watch channel closed")
-			}
-			if observation.err != nil {
-				return observation.err
+				return err
 			}
 			event := observation.event
-			if event.Type == watch.Error || event.Type == watch.Deleted {
-				return fmt.Errorf("daemonset rollout observation lost: %s", event.Type)
-			}
 			if object, ok := event.Object.(metav1.Object); ok {
 				if err := nativeActionObjectMatches(input, object); err != nil {
 					return err
@@ -308,7 +307,7 @@ func (d *DaemonSetResourcer) streamRestart(
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "DaemonSet", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
-				return err
+				return diagnostic.observationLost(ctx, stream, err)
 			}
 			diagnostic.operation = "observe"
 
@@ -325,7 +324,7 @@ func (d *DaemonSetResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: "progress", Data: progress, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return ctx.Err()
@@ -346,7 +345,7 @@ func (d *DaemonSetResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: "complete", Data: complete, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
 				case <-ctx.Done():
 					return ctx.Err()
 				}

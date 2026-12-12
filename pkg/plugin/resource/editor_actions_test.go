@@ -11,6 +11,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -29,7 +30,7 @@ import (
 func editorTestBinding(group, version, plural, kind string, namespaced bool) nativeType {
 	return nativeType{GVR: schema.GroupVersionResource{Group: group, Version: version, Resource: plural}, API: metav1.APIResource{Name: plural, Kind: kind, Namespaced: namespaced, Verbs: metav1.Verbs{"create", "list", "get", "update"}}, Descriptor: resourcev2.ResourceType{Type: "k8s:" + group + "/" + plural}, Subresources: map[string]metav1.APIResource{"approval": {Verbs: metav1.Verbs{"update"}}}}
 }
-func editorTestValue(t *testing.T, input any) resourcev2.Value {
+func editorTestValue(t testing.TB, input any) resourcev2.Value {
 	t.Helper()
 	value, err := resourcev2.ValueFromNative(input)
 	if err != nil {
@@ -257,6 +258,89 @@ func TestEditorScaleReadAcceptsTypelessDTOUsingOnlyDynamicClient(t *testing.T) {
 	if err != nil || reads != 1 || result.Map["spec"].Map["replicas"].Int != "3" {
 		t.Fatal("typeless scale read DTO was rejected or misrouted")
 	}
+}
+
+func TestEditorScaleUpdateRequiresDiscoveredVerbAndExactTarget(t *testing.T) {
+	binding := editorTestBinding("apps", "v1", "deployments", "Deployment", true)
+	binding.Subresources["scale"] = metav1.APIResource{Verbs: metav1.Verbs{"get"}}
+	parent := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"name": "deployment", "namespace": "team", "uid": "live-uid", "resourceVersion": "7"},
+	}}
+	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), parent)
+	client := &clients.ClientSet{DynamicClient: dynamic}
+	body := func(name, namespace, revision string) resourcev2.Value {
+		return editorTestValue(t, map[string]any{
+			"apiVersion": "autoscaling/v1", "kind": "Scale",
+			"metadata": map[string]any{"name": name, "namespace": namespace, "resourceVersion": revision},
+			"spec":     map[string]any{"replicas": int64(5)},
+		})
+	}
+	uid := "live-uid"
+	request := resourcev2.ActionRequest{
+		Action: "kubernetes.scale-update.v1",
+		Reference: resourcev2.ResourceReference{
+			Address: resourcev2.ResourceAddress{
+				ID: "deployment", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "team"}},
+			},
+			Incarnation: &uid,
+		},
+		Input: body("deployment", "team", "7"),
+	}
+
+	_, err := editorAction(t.Context(), client, binding, request)
+	require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
+	require.Empty(t, dynamic.Actions(), "the read verb does not authorize scale updates")
+
+	binding.Subresources["scale"] = metav1.APIResource{Verbs: metav1.Verbs{"get", "update"}}
+	for _, tc := range []struct {
+		name   string
+		action string
+		input  resourcev2.Value
+	}{
+		{"read with a valid write body", "kubernetes.scale.v1", request.Input},
+		{"write with a read body", request.Action, editorTestValue(t, map[string]any{})},
+		{"no observed revision", request.Action, body("deployment", "team", "")},
+		{"different name", request.Action, body("other", "team", "7")},
+		{"different namespace", request.Action, body("deployment", "other", "7")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := request
+			bad.Action, bad.Input = tc.action, tc.input
+			_, err := editorAction(t.Context(), client, binding, bad)
+			require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
+			require.Empty(t, dynamic.Actions(), "invalid requests must not reach Kubernetes")
+		})
+	}
+
+	stale := request
+	staleUID := "deleted-uid"
+	stale.Reference.Incarnation = &staleUID
+	_, err = editorAction(t.Context(), client, binding, stale)
+	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+	require.Len(t, dynamic.Actions(), 1)
+	require.True(t, dynamic.Actions()[0].Matches("get", "deployments"))
+	require.Empty(t, dynamic.Actions()[0].GetSubresource())
+
+	dynamic.ClearActions()
+	dynamic.PrependReactor("update", "deployments", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		return true, action.(clienttesting.UpdateAction).GetObject(), nil
+	})
+	result, err := editorAction(t.Context(), client, binding, request)
+	require.NoError(t, err)
+	require.Equal(t, "5", result.Map["spec"].Map["replicas"].Int)
+
+	calls := dynamic.Actions()
+	require.Len(t, calls, 2)
+	require.True(t, calls[0].Matches("get", "deployments"))
+	require.Empty(t, calls[0].GetSubresource())
+	require.True(t, calls[1].Matches("update", "deployments"))
+	update := calls[1].(clienttesting.UpdateAction)
+	require.Equal(t, "scale", update.GetSubresource())
+	require.Equal(t, "team", update.GetNamespace())
+	scale := update.GetObject().(*unstructured.Unstructured)
+	require.Equal(t, "deployment", scale.GetName())
+	require.Equal(t, "7", scale.GetResourceVersion(), "Kubernetes must receive the observed version")
 }
 
 func TestEditorActionDTORejectsNonObjectWithoutAPICall(t *testing.T) {

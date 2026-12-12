@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
@@ -140,35 +141,41 @@ func (s *StatefulSetResourcer) ResolveRelationships(
 func (s *StatefulSetResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
-			ID:          "restart",
-			Label:       "Rollout Restart",
-			Description: "Restart all pods in this statefulset via a rolling update",
-			Icon:        "LuRefreshCw",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			Streaming:   true,
+			ID:           "restart",
+			Label:        "Rollout Restart",
+			Description:  "Restart all pods in this statefulset via a rolling update",
+			Icon:         "LuRefreshCw",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Bulk:         true,
+			Presentation: &sdkaction.Presentation{Primary: true},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Streaming:    true,
+			Confirmation: rolloutRestartConfirmation("StatefulSet"),
 		},
 		{
 			ID:           "rollout-restart",
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Confirmation: rolloutRestartConfirmation("StatefulSet"),
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:          "scale",
 			Label:       "Scale",
 			Description: "Change the number of replicas",
 			Icon:        "LuScaling",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"replicas": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(0), Description: "Desired number of replicas"},
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Description: "Desired number of replicas"},
 				},
 				Required: []string{"replicas"},
 			},
@@ -195,7 +202,7 @@ func (s *StatefulSetResourcer) StreamAction(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) error {
 	switch input.Action {
 	case "restart":
@@ -241,7 +248,7 @@ func (s *StatefulSetResourcer) streamRestart(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
 	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "restart", input)
 	defer func() { diagnostic.finish(resultErr) }()
@@ -286,7 +293,7 @@ func (s *StatefulSetResourcer) streamRestart(
 	}
 	diagnostic.operation = "emit_ready"
 	select {
-	case stream <- resource.ActionEvent{Type: "ready"}:
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -312,20 +319,13 @@ func (s *StatefulSetResourcer) streamRestart(
 			return ctx.Err()
 
 		case observation, ok := <-observations:
-			if !ok {
-				// The channel also closes when the context ends (the goroutine that fills it stops with it): both cases are then ready and the select may take this one.
-				if err := ctx.Err(); err != nil {
-					return err
+			if err, lost := observation.failure(ok); err != nil {
+				if lost {
+					return diagnostic.observationLost(ctx, stream, err)
 				}
-				return fmt.Errorf("watch channel closed")
-			}
-			if observation.err != nil {
-				return observation.err
+				return err
 			}
 			event := observation.event
-			if event.Type == watch.Error || event.Type == watch.Deleted {
-				return fmt.Errorf("statefulset rollout observation lost: %s", event.Type)
-			}
 			if object, ok := event.Object.(metav1.Object); ok {
 				if err := nativeActionObjectMatches(input, object); err != nil {
 					return err
@@ -352,7 +352,7 @@ func (s *StatefulSetResourcer) streamRestart(
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "StatefulSet", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
-				return err
+				return diagnostic.observationLost(ctx, stream, err)
 			}
 			diagnostic.operation = "observe"
 
@@ -369,7 +369,7 @@ func (s *StatefulSetResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: "progress", Data: progress, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", false)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return ctx.Err()
@@ -391,7 +391,7 @@ func (s *StatefulSetResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: "complete", Data: complete, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", true)}:
 				case <-ctx.Done():
 					return ctx.Err()
 				}

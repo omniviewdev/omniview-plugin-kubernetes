@@ -1,5 +1,5 @@
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
-import type { ConnectionReadinessPhase, PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
+import type { ConnectionReadinessPhase, PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ const world = vi.hoisted(() => ({
   connections: [{ id: 'north' }, { id: 'south' }] as Array<{ id: string }>,
 }));
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

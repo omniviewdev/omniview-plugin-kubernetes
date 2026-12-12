@@ -1,5 +1,5 @@
 import { isIconName } from '@omniviewdev/kit';
-import { typeVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { typeVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import type { ShellTreeNode } from './contract/shell';

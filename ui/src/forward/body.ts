@@ -1,4 +1,4 @@
-import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 
 // What a forward reads of a record, and what it sends the host of one. A page makes the reads on every render, so they are made on the record's own tree of values, with nothing converted or kept (the Logs command reads the counts of a status the same
 // way, `../logs/workload/command.ts`): a few property reads. A record of an unknown shape says nothing, and is never an error.

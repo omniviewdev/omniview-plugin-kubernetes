@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -18,7 +19,16 @@ func editorQueryResourceType() resourcev2.ResourceType {
 	return resourcev2.ResourceType{Type: editorQueryType, DisplayName: "Kubernetes API queries", IdentityDimensions: []resourcev2.Dimension{}, QueryDimensions: []resourcev2.Dimension{}, DefaultRepresentation: "kubernetes.editor-query.v1", Representations: []resourcev2.Representation{{ID: "kubernetes.editor-query.v1", Revision: "kubernetes.editor-query.v1"}}, Capabilities: []resourcev2.Capability{{Operation: resourcev2.OperationAction, Scope: resourcev2.QueryScope{}}}}
 }
 func editorQueryRegistration() resourcev2.Registration[clients.ClientSet] {
-	return resourcev2.Registration[clients.ClientSet]{Type: editorQueryType, Actions: []resourcev2.ActionDescriptor{{ID: tigeraEvidenceProtocol, Label: "Read Tigera operator evidence", Scope: resourcev2.ActionScopeType}, {ID: "kubernetes.server-info.v1", Label: "Read server version", Scope: resourcev2.ActionScopeType}, {ID: "kubernetes.discovery.v1", Label: "Discover APIs", Scope: resourcev2.ActionScopeType}, {ID: "kubernetes.metrics.v1", Label: "Query adapter metrics", Scope: resourcev2.ActionScopeType}}, Action: editorQueryAction}
+	return resourcev2.Registration[clients.ClientSet]{
+		Type: editorQueryType,
+		Actions: []sdkaction.Descriptor{
+			{ID: tigeraEvidenceProtocol, Label: "Read Tigera operator evidence", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
+			{ID: "kubernetes.server-info.v1", Label: "Read server version", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
+			{ID: "kubernetes.discovery.v1", Label: "Discover APIs", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
+			{ID: "kubernetes.metrics.v1", Label: "Query adapter metrics", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
+		},
+		Action: editorQueryAction,
+	}
 }
 func editorQueryAction(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 	if client == nil {

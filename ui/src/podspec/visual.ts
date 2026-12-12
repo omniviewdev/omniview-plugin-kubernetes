@@ -1,4 +1,4 @@
-import { resourceVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import type { ContainerKind } from './containers';
 

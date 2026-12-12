@@ -1,5 +1,5 @@
 import { diffRecords, MICROS, parseInstant, type DiffCell, type DiffCounts, type DiffEnd, type DiffGroup, type DiffRecord, type DiffRow, type DiffUnchangedItem, type DiffValue, type HistoryChip, type HistoryRow } from '@omniviewdev/kit';
-import type { GraphHistoryGap, GraphHistoryVersion } from '@omniviewdev/runtime/ui/v1';
+import type { GraphHistoryGap, GraphHistoryVersion } from '@omniviewdev/runtime/ui/v2';
 
 import { momentText } from './format';
 import { FACT_ORDER, HISTORY, LAST_KNOWN, factValue, factWord } from './words';
