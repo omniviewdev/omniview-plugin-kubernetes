@@ -90,7 +90,7 @@ func TestNativeCatalogSourceContinuityAndAcquisition(t *testing.T) {
 	require.NoError(t, err)
 	p := &kubernetesProvider{logger: zap.NewNop().Sugar()}
 	scope := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}
-	snapshot, err := p.assembleNativeCatalog(context.Background(), "route", nil, bindings, nil, scope)
+	snapshot, err := p.assembleNativeCatalog(context.Background(), "route", bindings, nil, scope)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		token   string
@@ -175,6 +175,7 @@ func TestNativeCatalogAuthorityHintIsObservedAndConnectionLocal(t *testing.T) {
 				catalogs: map[string]*nativeCatalogSnapshot{}, logger: zap.NewNop().Sugar(),
 				connections: &kubeConnectionProvider{}, helmTypes: helm.HelmResourceTypes(),
 			}
+			provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
 			connection := sdktypes.Connection{ID: "route"}
 			ctx := resourcev2.WithSession(context.Background(), resourcev2.Session{Connection: &connection})
 			err = provider.startNativeConnection(ctx, connection, &clients.ClientSet{

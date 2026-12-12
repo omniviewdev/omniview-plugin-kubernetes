@@ -160,38 +160,31 @@ func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<-
 }
 
 func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []sdkaction.Descriptor, err error) {
-	err = p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
-		snapshot, snapshotErr := p.snapshot(route)
-		if snapshotErr != nil {
-			return snapshotErr
+	err = p.WithClient(ctx, route, func(context.Context, *clients.ClientSet) error {
+		snapshot, err := p.snapshot(route)
+		if err != nil {
+			return err
 		}
-		found := false
+		var ok bool
+		if actions, ok = snapshot.actions(token); ok {
+			return nil
+		}
 		for _, descriptor := range snapshot.catalog.Types {
 			if descriptor.Type == token {
-				found = true
-				break
+				return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide actions")
 			}
 		}
-		if !found {
-			return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
-		}
-		if token == editorQueryType {
-			actions = editorQueryRegistration().Actions
-			return nil
-		}
-		if binding, ok := snapshot.bindings[token]; ok {
-			actions = binding.Actions
-			return nil
-		}
-		for _, descriptor := range p.helmTypes {
-			if descriptor.Type == token {
-				actions, err = p.helmAncillary.GetActions(ctx, client, token)
-				return err
-			}
-		}
-		return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide actions")
+		return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 	})
 	return actions, err
+}
+
+func (s *nativeCatalogSnapshot) actions(token string) ([]sdkaction.Descriptor, bool) {
+	if registration, ok := s.registrations[token]; ok {
+		return registration.Actions, true
+	}
+	actions, ok := s.helmActions[token]
+	return actions, ok
 }
 
 type streamActionPreflightKey struct{}

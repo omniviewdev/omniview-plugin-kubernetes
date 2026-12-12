@@ -1323,7 +1323,7 @@ connection, but preserve active drafts when saved defaults refresh.
 
 ### Building
 
-This checkout uses [Plugin SDK v0.37.0](https://github.com/omniviewdev/plugin-sdk/releases/tag/v0.37.0). Build with an Omniview host that supports the same resource wire version (`4`) and shares `@omniviewdev/runtime/ui/v2` for the UI bundle. The SDK release does not imply a compatible desktop release.
+This checkout uses [Plugin SDK v0.38.0](https://github.com/omniviewdev/plugin-sdk/releases/tag/v0.38.0). Use an Omniview host that supports resource wire `4` and shares `@omniviewdev/runtime/ui/v2` for the UI bundle. Prepared dispatch is used only when negotiated with `FeaturePreparedActions`; same-wire peers without it use ordinary discovery and dispatch. The SDK release does not imply a compatible desktop release.
 
 ```sh
 # Build the backend and UI (Make forces GOWORK=off)

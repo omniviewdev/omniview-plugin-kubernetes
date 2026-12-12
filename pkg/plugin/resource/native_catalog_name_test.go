@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -33,7 +32,8 @@ func nameCatalog(t *testing.T, watchScope resourcev2.QueryScope) (*kubernetesPro
 	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helm.HelmResourceTypes()}
-	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", &clients.ClientSet{}, bindings, nil, watchScope)
+	provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
+	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, watchScope)
 	require.NoError(t, err)
 	require.NoError(t, resourcev2.ValidateCatalog(snapshot.catalog))
 	return provider, snapshot

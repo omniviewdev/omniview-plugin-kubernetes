@@ -43,8 +43,9 @@ func TestNativeCatalogDeclaresWhatHistoryMayKeep(t *testing.T) {
 	bindings, _, err := discoverNativeTypes(context.Background(), discovery)
 	require.NoError(t, err)
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar(), helmTypes: helm.HelmResourceTypes()}
+	provider.helmAncillary = helm.NewHelmAncillary(provider.logger, provider.nativeKinds)
 	scope := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}}
-	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", nil, bindings, nil, scope)
+	snapshot, err := provider.assembleNativeCatalog(context.Background(), "route", bindings, nil, scope)
 	require.NoError(t, err, "the catalog with its history declarations is not admitted")
 	types := make(map[string]resourcev2.ResourceType, len(snapshot.catalog.Types))
 	for _, resourceType := range snapshot.catalog.Types {

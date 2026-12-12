@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -87,18 +88,18 @@ func newActionBaselineProvider(t testing.TB) *kubernetesProvider {
 	return provider
 }
 
-func assembleActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider, client *clients.ClientSet, discovery nativeDiscovery) (*nativeCatalogSnapshot, error) {
+func assembleActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider, discovery nativeDiscovery) (*nativeCatalogSnapshot, error) {
 	bindings, err := buildNativeTypes(ctx, discovery)
 	if err != nil {
 		return nil, err
 	}
-	return provider.assembleNativeCatalog(ctx, actionBaselineConnection, client, bindings, nil, nativeTestAny())
+	return provider.assembleNativeCatalog(ctx, actionBaselineConnection, bindings, nil, nativeTestAny())
 }
 
 func connectActionBaselineProvider(t testing.TB, provider *kubernetesProvider, client *clients.ClientSet, discovery nativeDiscovery) resourcev2.AccessRoute {
 	t.Helper()
 	ctx := t.Context()
-	snapshot, err := assembleActionBaselineCatalog(ctx, provider, client, discovery)
+	snapshot, err := assembleActionBaselineCatalog(ctx, provider, discovery)
 	require.NoError(t, err)
 	provider.catalogs = map[string]*nativeCatalogSnapshot{actionBaselineConnection: snapshot}
 	connection := types.Connection{ID: actionBaselineConnection, Name: "Action baseline fixture"}
@@ -195,7 +196,7 @@ func BenchmarkActionBaselineKubernetesDiscovery(b *testing.B) {
 		ctx := b.Context()
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := assembleActionBaselineCatalog(ctx, provider, client, discovery); err != nil {
+			if _, err := assembleActionBaselineCatalog(ctx, provider, discovery); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -217,6 +218,7 @@ func BenchmarkActionBaselineKubernetesDiscovery(b *testing.B) {
 const (
 	actionBaselineRBACPages    = 50
 	actionBaselineRBACPageSize = 8
+	actionBaselineRBACRows     = actionBaselineRBACPages * actionBaselineRBACPageSize
 	actionBaselineRBACGroup    = "action-baseline.example"
 )
 
@@ -224,9 +226,9 @@ func actionBaselineRBACResource(index int) string {
 	return fmt.Sprintf("widgets-%03d", index)
 }
 
-func actionBaselineRBACFixture(t testing.TB) (rbacConsumer, resourcev2.ActionRequest) {
+func actionBaselineRBACFixture(t testing.TB, pageSize int) (rbacConsumer, resourcev2.ActionRequest) {
 	t.Helper()
-	apis := make([]metav1.APIResource, actionBaselineRBACPages*actionBaselineRBACPageSize)
+	apis := make([]metav1.APIResource, actionBaselineRBACRows)
 	for i := range apis {
 		apis[i] = metav1.APIResource{Name: actionBaselineRBACResource(i), Kind: "Widget", Namespaced: true, Verbs: metav1.Verbs{"get", "list", "patch"}}
 	}
@@ -242,23 +244,25 @@ func actionBaselineRBACFixture(t testing.TB) (rbacConsumer, resourcev2.ActionReq
 	consumer := newRBACConsumerWithDiscovery(t, metav1.Verbs{"get"}, discovery, role)
 	request := consumer.request(t, "roles", role.Name, role.Namespace)
 	request.Input = editorTestValue(t, map[string]any{
-		"resourceVersion": role.ResourceVersion, "mode": "all", "group": actionBaselineRBACGroup, "pageSize": actionBaselineRBACPageSize,
+		"resourceVersion": role.ResourceVersion, "mode": "all", "group": actionBaselineRBACGroup, "pageSize": pageSize,
 	})
 	consumer.kube.ClearActions()
 	return consumer, request
 }
 
-func readActionBaselineRBACPages(consumer rbacConsumer, request resourcev2.ActionRequest, observe func(int, resourcev2.Value)) error {
+func readActionBaselineRBACPages(ctx context.Context, action func(context.Context, resourcev2.ActionRequest) (resourcev2.Value, error), request resourcev2.ActionRequest, pageSize int, observe func(int, resourcev2.Value)) error {
 	cursor := ""
-	for page := range actionBaselineRBACPages {
+	for start := 0; start < actionBaselineRBACRows; start += pageSize {
+		page := start / pageSize
 		request.Input.Map["cursor"] = resourcev2.Value{Kind: "string", String: cursor}
-		value, err := consumer.provider.Action(consumer.ctx, request)
+		value, err := action(ctx, request)
 		if err != nil {
 			return fmt.Errorf("page %d: %w", page+1, err)
 		}
 		rows := value.Map["rows"].List
 		cursor = value.Map["nextCursor"].String
-		if len(rows) != actionBaselineRBACPageSize || (cursor == "") != (page == actionBaselineRBACPages-1) {
+		remaining := actionBaselineRBACRows - start
+		if len(rows) != min(pageSize, remaining) || (cursor == "") != (remaining <= pageSize) {
 			return fmt.Errorf("page %d: unexpected window of %d rows (more=%t)", page+1, len(rows), cursor != "")
 		}
 		if observe != nil {
@@ -269,9 +273,9 @@ func readActionBaselineRBACPages(consumer rbacConsumer, request resourcev2.Actio
 }
 
 func TestActionBaselineKubernetesRBACPages(t *testing.T) {
-	consumer, request := actionBaselineRBACFixture(t)
+	consumer, request := actionBaselineRBACFixture(t, actionBaselineRBACPageSize)
 	var wireBytes, minPageBytes, maxPageBytes, apiCalls, pointReads int
-	require.NoError(t, readActionBaselineRBACPages(consumer, request, func(page int, value resourcev2.Value) {
+	require.NoError(t, readActionBaselineRBACPages(consumer.ctx, consumer.provider.Action, request, actionBaselineRBACPageSize, func(page int, value resourcev2.Value) {
 		for i, row := range value.Map["rows"].List {
 			index := page*actionBaselineRBACPageSize + i
 			require.Equal(t, actionBaselineRBACGroup, row.Map["group"].String)
@@ -282,7 +286,7 @@ func TestActionBaselineKubernetesRBACPages(t *testing.T) {
 			case 0:
 				require.Len(t, cells["patch"].List, 1)
 				require.Equal(t, "first", cells["patch"].List[0].String)
-			case actionBaselineRBACPages*actionBaselineRBACPageSize - 1:
+			case actionBaselineRBACRows - 1:
 				require.Len(t, cells["patch"].List, 1)
 				require.Equal(t, "last", cells["patch"].List[0].String)
 			default:
@@ -308,19 +312,74 @@ func TestActionBaselineKubernetesRBACPages(t *testing.T) {
 		maxPageBytes = max(maxPageBytes, size)
 	}))
 	t.Logf("requests=%d rows_per_page=%d rows=%d fake_api_calls=%d fake_role_gets=%d response_value_proto_bytes=%d min_page_bytes=%d max_page_bytes=%d",
-		actionBaselineRBACPages, actionBaselineRBACPageSize, actionBaselineRBACPages*actionBaselineRBACPageSize,
+		actionBaselineRBACPages, actionBaselineRBACPageSize, actionBaselineRBACRows,
 		apiCalls, pointReads, wireBytes, minPageBytes, maxPageBytes)
 }
 
 func BenchmarkActionBaselineKubernetesRBACPages(b *testing.B) {
-	consumer, request := actionBaselineRBACFixture(b)
+	consumer, request := actionBaselineRBACFixture(b, actionBaselineRBACPageSize)
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := readActionBaselineRBACPages(consumer, request, nil); err != nil {
+		if err := readActionBaselineRBACPages(consumer.ctx, consumer.provider.Action, request, actionBaselineRBACPageSize, nil); err != nil {
 			b.Fatal(err)
 		}
 		consumer.kube.ClearActions()
 	}
 	b.ReportMetric(actionBaselineRBACPages, "requests/op")
-	b.ReportMetric(actionBaselineRBACPages*actionBaselineRBACPageSize, "rows/op")
+	b.ReportMetric(actionBaselineRBACRows, "rows/op")
+}
+
+func BenchmarkActionBaselineKubernetesRBACPageLatency(b *testing.B) {
+	for _, pageSize := range []int{actionBaselineRBACPageSize, 32, 64} {
+		b.Run(fmt.Sprintf("page-size=%d", pageSize), func(b *testing.B) {
+			consumer, request := actionBaselineRBACFixture(b, pageSize)
+			var minBytes, maxBytes int
+			// Warm a full cursor traversal. Measure response sizes outside the timer.
+			require.NoError(b, readActionBaselineRBACPages(consumer.ctx, consumer.provider.Action, request, pageSize, func(page int, value resourcev2.Value) {
+				wire, err := resourcev2.ToProtoValue(value)
+				require.NoError(b, err)
+				size := proto.Size(wire)
+				if page == 0 {
+					minBytes = size
+				}
+				minBytes = min(minBytes, size)
+				maxBytes = max(maxBytes, size)
+			}))
+			consumer.kube.ClearActions()
+
+			// Sample individual provider calls against the fake API, not a
+			// traversal average or transport latency. Bound the sample buffer.
+			const sampleLimit = 1000
+			var samples [sampleLimit]time.Duration
+			var calls int
+			sampledAction := func(ctx context.Context, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+				start := time.Now()
+				value, err := consumer.provider.Action(ctx, request)
+				samples[calls%sampleLimit] = time.Since(start)
+				calls++
+				return value, err
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := readActionBaselineRBACPages(consumer.ctx, sampledAction, request, pageSize, nil); err != nil {
+					b.Fatal(err)
+				}
+				consumer.kube.ClearActions()
+			}
+
+			timings := samples[:min(calls, len(samples))]
+			slices.Sort(timings)
+			percentile := func(p int) float64 {
+				return float64(timings[(p*len(timings)+99)/100-1].Nanoseconds())
+			}
+			b.ReportMetric(percentile(50), "p50-ns/page")
+			b.ReportMetric(percentile(95), "p95-ns/page")
+			b.ReportMetric(float64(len(timings)), "sampled-pages")
+			b.ReportMetric(float64((actionBaselineRBACRows+pageSize-1)/pageSize), "requests/op")
+			b.ReportMetric(float64(pageSize), "max-rows/page")
+			b.ReportMetric(float64((actionBaselineRBACRows-1)%pageSize+1), "min-rows/page")
+			b.ReportMetric(float64(minBytes), "min-proto-B/page")
+			b.ReportMetric(float64(maxBytes), "max-proto-B/page")
+		})
+	}
 }
