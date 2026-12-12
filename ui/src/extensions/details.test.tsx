@@ -152,7 +152,6 @@ describe('published Kubernetes placements', () => {
     for (const route of [
       { page: 'other', params: identity, connection: 'west' },
       { page: 'deployment', params: identity, connection: undefined },
-      { page: 'deployment', params: identity, connection: 'unknown' },
       { page: 'deployment', params: { ...identity, connection: 'other' }, connection: 'west' },
       { page: 'deployment', params: { ...identity, namespace: 'elsewhere' }, connection: 'west' },
       { page: 'deployment', params: { ...identity, name: 'another' }, connection: 'west' },
@@ -160,6 +159,8 @@ describe('published Kubernetes placements', () => {
       rerender(route);
       none();
     }
+    rerender({ page: 'deployment', params: identity, connection: 'unknown' });
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
     for (const bad of [
       (r: runtime.HostRecord) => {
         r.record.reference.incarnation = 'replaced';

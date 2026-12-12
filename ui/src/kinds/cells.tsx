@@ -33,12 +33,11 @@ import { spanSince } from './fields';
 export function IdentityCell<TRow extends KindRow>({
   kind,
   row,
-  target = rowTarget(kind.detail, row),
 }: {
   readonly kind: KindDefinition<TRow>;
   readonly row: TRow;
-  readonly target?: LinkTarget | undefined;
 }) {
+  const target = rowTarget(kind.detail, row);
   const { tail } = kind.list.identity;
   const id = kind.kind.toLowerCase();
   const addressKey = kind.model.record?.(row)?.addressKey;

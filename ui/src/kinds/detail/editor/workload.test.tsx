@@ -410,10 +410,9 @@ it('does not reveal a clean Pod manifest replayed after a 403', async () => {
   const other = { ...record('other:1', '18', 'pod-b'), route: { connection: fallbackConnection.id } };
   present(other);
   page.rerender(<Page />);
-  await settleEditorMount();
-  expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-b');
-  expect(source()).toHaveAttribute('readonly');
-  expect(source().value).toContain('other:1');
+  expect(screen.getByRole('region', { name: 'Resource not found' })).toBeVisible();
+  expect(screen.getByLabelText('Detail connection')).not.toHaveTextContent('kind-b');
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
   setConnections(primaryConnection, fallbackConnection);
   present(initial, { readableRecord: undefined, currentRecord: undefined });
@@ -630,7 +629,7 @@ it('keeps a shared revoked source hidden in a new visit until a readable snapsho
 it.each([
   ['pod', 'Pod'],
   ['deployment', 'Deployment'],
-] as const)('does not show a %s draft under a fallback connection', async (pageName, kind) => {
+] as const)('keeps a %s draft private while its connection is unavailable', async (pageName, kind) => {
   const isPod = pageName === 'pod';
   const held = isPod ? initial : workload('k8s:apps/deployments');
   const display = isPod ? present : following;
@@ -645,8 +644,8 @@ it.each([
   const other = isPod ? record('other:1', '18', 'pod-b') : workload('k8s:apps/deployments', '18', 'fallback');
   display({ ...other, route: { connection: fallbackConnection.id } });
   page.rerender(<Page location={location} />);
-  expect(screen.getByLabelText('Detail connection')).toHaveTextContent('kind-b');
-  expect(screen.getByText('This draft belongs to the original connection.')).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Resource not found' })).toBeVisible();
+  expect(screen.getByLabelText('Detail connection')).not.toHaveTextContent('kind-b');
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 

@@ -13,7 +13,7 @@ import { identityOf, rowModel } from '../kinds/rows';
 import { useKindPage } from '../kinds/useKindPage';
 import { useRecordOpen } from '../landing/organization/recent';
 
-import { DISCOVERED_PAGE, DISCOVERED_TITLE, isDiscovered, useDiscoveredCatalog } from './catalog';
+import { DISCOVERED_PAGE, DISCOVERED_TITLE, discoveredApiGroup, discoveredDetail, discoveredListTarget, isDiscovered, useDiscoveredCatalog } from './catalog';
 
 type ValueMap = Extract<Value, { kind: 'map' }>['value'];
 
@@ -50,7 +50,7 @@ function kindOf(resource: ResourceType): DiscoveredKind {
     columns: [],
     fields: [{ id: 'name', sortValue: (row) => row.name, display: (row) => ({ kind: 'text', text: row.name }) }],
     list: { defaultSort: { id: 'name', direction: 'asc' }, identity: { tail: () => 0 }, filters: filterCatalog },
-    detail: { page: DISCOVERED_PAGE, identity: namespaced ? ['namespace', 'name'] : ['name'] },
+    detail: discoveredDetail(resource.type, namespaced),
   };
 }
 
@@ -71,7 +71,7 @@ function stateOf(record: HostRecord | undefined) {
 function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableColumn<KindRow>[] {
   return [
     { id: 'name', header: 'Name', fit: 'flex', lead: 28, text: (row) => row.name, cell: (row) => (
-      <IdentityCell kind={kind} row={row} target={{ page: DISCOVERED_PAGE, params: { type: kind.type, name: row.name, ...(kind.namespaced ? { namespace: row.namespace } : {}) } }} />
+      <IdentityCell kind={kind} row={row} />
     ) },
     ...(kind.namespaced ? [{ id: 'namespace', header: 'Namespace', fit: 'fixed' as const, width: 124, cell: (row: KindRow) => row.namespace }] : []),
     { id: 'status', header: 'Status', fit: 'fixed', width: 104, cell: (row) => {
@@ -104,19 +104,23 @@ function DiscoveredObject({ kind, context, connectionID, name }: {
   readonly connectionID: string | undefined;
   readonly name: string;
 }) {
-  const namespace = kind.namespaced ? context.route.params.namespace ?? '' : undefined;
-  const view = useKindObject(kind, { pluginID: context.plugin, connectionID, name, namespace });
-  const { connect, record } = view;
+  const suppliedNamespace = context.route.params.namespace;
+  const namespace = kind.namespaced ? suppliedNamespace : undefined;
+  // The catalog may no longer describe the scope that the verified address named.
+  const scopeMatches = suppliedNamespace !== '' && kind.namespaced === (suppliedNamespace !== undefined);
+  const view = useKindObject(kind, { pluginID: context.plugin, connectionID: scopeMatches ? connectionID : undefined, name, namespace });
+  const { connect } = view;
+  const record = scopeMatches ? view.record : undefined;
   useEffect(() => {
     if (view.state.kind === 'disconnected') void connect();
   }, [view.state.kind, connect]);
-  const state: DetailState = namespace === '' ? { kind: 'not-found' } : detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace });
+  const state: DetailState = scopeMatches ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace }) : { kind: 'not-found' };
   const visual = state.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const body = fields(record?.record.body);
   const age = useAge(text(fields(body?.metadata)?.creationTimestamp), compactAge);
   const kindFact = { text: kind.kind };
   const facts = [kindFact, ...(namespace ? [{ text: namespace }] : []), ...(age ? [{ text: age }] : [])];
-  const goBack = context.openPage === undefined ? undefined : () => { context.openPage?.({ page: DISCOVERED_PAGE, params: { type: kind.type } }); };
+  const goBack = context.openPage === undefined ? undefined : () => { context.openPage?.(discoveredListTarget(kind.type)); };
   const apiVersion = text(body?.apiVersion);
   return (
     <Stack gap={12}>
@@ -133,7 +137,7 @@ function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) 
   // A page of a connection: it records that the connection was opened while it is on screen and connected, as every other page of a connection does through `recorded`.
   useRecordOpen(context);
   const { plugin, route } = context;
-  const { chosen, pending } = useChosenConnection(plugin, route.connection);
+  const { chosen, pending } = useChosenConnection(plugin, route.connection, 'none');
   const connectionID = chosen?.id;
   const { phase, connect, retry, message } = useConnectionReadiness({ pluginID: plugin, connectionID: connectionID ?? '', enabled: connectionID !== undefined });
   useEffect(() => {
@@ -141,12 +145,20 @@ function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) 
   }, [phase, connect]);
   const connected = phase === 'connected';
   const catalog = useDiscoveredCatalog(plugin, connected ? connectionID : undefined);
-  const descriptor = connected ? catalog.data?.find((type) => type.type === route.params.type && isDiscovered(type)) : undefined;
-  const kind = useMemo(() => descriptor === undefined ? undefined : kindOf(descriptor), [descriptor]);
+  const { type } = route.params;
+  const descriptor = connected ? catalog.data?.find((candidate) => candidate.type === type) : undefined;
+  const kind = useMemo(() => descriptor === undefined || !isDiscovered(descriptor) ? undefined : kindOf(descriptor), [descriptor]);
+  const { refetch } = catalog;
+  const missingType = connected && catalog.isSuccess && descriptor === undefined &&
+    type !== undefined && discoveredApiGroup(type) !== undefined;
+  useEffect(() => {
+    // A newly discovered type can be verified by the host before the shared UI catalog sees it.
+    if (missingType) void refetch({ cancelRefetch: false });
+  }, [connectionID, type, missingType, refetch]);
   if (kind === undefined) {
     const loading = pending || (connectionID !== undefined && (
       phase === 'checking' || phase === 'disconnected' || phase === 'connecting' ||
-      (connected && catalog.data === undefined && catalog.error == null)
+      (connected && (catalog.isFetching || (catalog.data === undefined && catalog.error == null)))
     ));
     return (
       <Stack gap={12}>

@@ -201,7 +201,7 @@ export function useRecent(plugin: string, enabled = true): ReadonlyMap<string, n
  * so what another window writes starts no record here. A host that predates `pluginData` records nothing.
  */
 export function useRecordOpen({ plugin, route }: Pick<ContextV1, 'plugin' | 'route'>): void {
-  const { chosen } = useChosenConnection(plugin, route.connection);
+  const { chosen } = useChosenConnection(plugin, route.connection, 'none');
   const id = chosen?.id;
   const { phase } = useConnectionReadiness({ pluginID: plugin, connectionID: id ?? '', enabled: id !== undefined });
   const open = phase === 'connected' ? id : undefined;

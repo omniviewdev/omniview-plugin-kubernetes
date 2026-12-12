@@ -100,13 +100,11 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     expect(useKindObject).toHaveBeenCalledWith(NODE, { pluginID: 'kubernetes', connectionID: idOf('kind-a'), namespace: undefined, name: 'kind-control-plane' });
   });
 
-  it('reads the plugin\'s first connection when the route names none, or one the plugin does not know: the plugin owns what an absent connection means', () => {
+  it('does not read another connection if an explicitly named connection is gone', () => {
     know('kind-a', 'kind-b');
-    mount();
-    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: idOf('kind-a') }));
-    cleanup();
-    mount({ connection: 'kind-gone' });
-    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: idOf('kind-a') }));
+    const { result } = mount({ connection: 'kind-gone' });
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -332,8 +330,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     const command = () => result.current.source.view?.commands?.danger;
 
     rerender({ ...active, route: { ...active.route, connection: 'other' } });
-    expect(command()?.disabledReason).toBeDefined();
-    command()?.onSelect();
+    expect(result.current.source.view).toBeUndefined();
     expect(deleteResources).not.toHaveBeenCalled();
 
     know('kind-a', 'kind-b');

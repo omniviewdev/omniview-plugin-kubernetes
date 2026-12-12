@@ -36,7 +36,7 @@ export function usePrefetchKind(kind: Pick<KindDefinition<KindRow>, 'type' | 'na
 /** The page of one object of a kind, read ahead: its readiness, catalog, target and the object's own source view, as `useKindObject` reads them for the route. */
 export function usePrefetchObject(kind: Parameters<typeof useKindObjectSource>[0], { plugin, route }: ContextV1): void {
   const inNamespace = kind.detail.identity.length === 2;
-  const connectionID = useChosenConnection(plugin, route.connection).chosen?.id;
+  const connectionID = useChosenConnection(plugin, route.connection, 'none').chosen?.id;
   useKindObjectSource(kind, {
     pluginID: plugin,
     connectionID,
