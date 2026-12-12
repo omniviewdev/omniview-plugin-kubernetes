@@ -1,4 +1,4 @@
-import type { ResourceRecord } from '@omniviewdev/runtime/ui/v1';
+import type { ResourceRecord } from '@omniviewdev/runtime/ui/v2';
 
 export function sameResource(left: ResourceRecord, right: ResourceRecord): boolean {
   const { address: a, incarnation } = left.reference;

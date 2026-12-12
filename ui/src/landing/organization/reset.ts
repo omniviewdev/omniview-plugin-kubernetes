@@ -1,4 +1,4 @@
-import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v1';
+import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v2';
 
 import { admit as admitFolders, documentOf as foldersDocument, EMPTY as FOLDERS_EMPTY, FOLDERS_KEY } from './folders';
 import { admit as admitIdentities, documentOf as identitiesDocument, EMPTY as IDENTITIES_EMPTY, IDENTITIES_KEY } from './identities';

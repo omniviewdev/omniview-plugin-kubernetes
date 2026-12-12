@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -26,7 +26,7 @@ type PodsView = kindRows.KindReadView<PodRow>;
 // The data layer is its own seam, tested in ./useKindRows.test.tsx: here the hook (`useKindRows`, called `usePods` below) answers a view, and the runtime answers the list of connections. What is under
 // test is what the page hands the host: which connection it reads, what it puts in the frame, what the page lists and in what state, and the one
 // connection it starts.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn() };
 });

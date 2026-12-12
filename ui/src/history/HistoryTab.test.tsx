@@ -1,4 +1,4 @@
-import { createHistoryDouble, type GraphHistoryCoverageResult, type GraphHistoryVersions, type HistoryDouble, type HistoryShowRequestV1, type HistoryShowResultV1 } from '@omniviewdev/runtime/ui/v1';
+import { createHistoryDouble, type GraphHistoryCoverageResult, type GraphHistoryVersions, type HistoryDouble, type HistoryShowRequestV1, type HistoryShowResultV1 } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

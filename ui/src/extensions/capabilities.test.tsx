@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,7 +15,7 @@ import {
 // never `[]`, because a Pod point that said "this cluster serves none" for what it had not read would be saying a thing it does not know.
 
 const reads = vi.hoisted(() => ({ read: vi.fn<(options: unknown) => unknown>() }));
-vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   useConnectionMetadata: (options: unknown) => reads.read(options),
 }));

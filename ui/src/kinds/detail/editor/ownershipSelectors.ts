@@ -1,4 +1,4 @@
-import type { Value } from '@omniviewdev/runtime/ui/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { isAlias, isMap, isScalar, isSeq, type Pair, type ParsedNode, type YAMLMap } from 'yaml';
 
 export const OWNERSHIP_DEPTH_LIMIT = 64;

@@ -1,4 +1,4 @@
-import { jsonToValue } from '@omniviewdev/runtime/ui/v1';
+import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

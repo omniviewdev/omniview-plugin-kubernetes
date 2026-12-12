@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,7 @@ import * as read from './useKindObject';
 
 // The read is its own seam, tested in ./useKindObject: here `useKindObject` answers a view, and the runtime answers the list of connections. What is under test is what the page hands the host: which object it
 // reads and in which connection, the lane it declares, the state of the page and the view it keeps beside a failure, and the one connection it starts.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, useConnections: vi.fn() };
 });

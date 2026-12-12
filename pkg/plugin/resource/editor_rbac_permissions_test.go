@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -102,12 +103,12 @@ func (c rbacConsumer) request(t testing.TB, resource, name, namespace string) re
 	token := "k8s:rbac.authorization.k8s.io/" + resource
 	descriptors, err := c.provider.GetActions(c.ctx, c.route, token)
 	require.NoError(t, err)
-	index := slices.IndexFunc(descriptors, func(d resourcev2.ActionDescriptor) bool { return d.ID == rbacPermissionsID })
+	index := slices.IndexFunc(descriptors, func(d sdkaction.Descriptor) bool { return d.ID == rbacPermissionsID })
 	require.NotEqual(t, -1, index, "declared permissions must be available for %s", token)
 	descriptor := &descriptors[index]
-	require.Equal(t, resourcev2.ActionScopeInstance, descriptor.Scope)
+	require.Equal(t, sdkaction.ScopeInstance, descriptor.Scope)
 	require.False(t, descriptor.Streaming)
-	require.False(t, descriptor.Dangerous)
+	require.Equal(t, sdkaction.EffectRead, descriptor.Effect)
 	require.NotNil(t, descriptor.ParamsSchema)
 	require.Equal(t, []string{"resourceVersion"}, descriptor.ParamsSchema.Required)
 	require.NotNil(t, descriptor.OutputSchema)

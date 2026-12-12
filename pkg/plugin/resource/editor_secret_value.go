@@ -7,6 +7,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -14,10 +15,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/utils/ptr"
 )
 
 // secretValueAction is the one deliberate read of a Secret's value (SEC1, "Reveal"). No read of the plugin sends one: a list, a page, a Get, the result of a mutation and a live source all send each key's name and size.
-// This action sends the value of ONE key of ONE Secret to the person who pressed Reveal, and the host answers it to the caller that asked and to nothing else (`callAction` in `ui/v1`: no query cache, no notification,
+// This action sends the value of ONE key of ONE Secret to the person who pressed Reveal, and the host answers it to the caller that asked and to nothing else (`callAction` in `ui/v2`: no query cache, no notification,
 // no activity record).
 //
 // What it holds to:
@@ -30,37 +32,38 @@ import (
 //   - Errors that say nothing the Secret holds. Every refusal has a fixed text for its class (`editorSafeError`), so what the API server said, which may carry anything, never reaches a person's page or a log. A login that the cluster does not accept (a 401: an expired token) is UNAUTHORIZED, which the
 //     host reads as a connection to sign in again, and not the FORBIDDEN that `editorSafeError` makes of it for the other actions: FORBIDDEN is a refusal of this Secret, and the page locks Reveal on every key of a Secret that was refused.
 //   - A trail of ids and outcome. The span and the log line name the connection, the Secret and how the call ended; never a value, the key that was asked for or the words of an error.
-//   - A declared hazard. The descriptor is `Dangerous`: the host marks the action, and the MCP relay describes the tool it makes of it as one that is dangerous and asks the person for each call unless the person turned that off.
+//   - Confirmation and no agent exposure. Revealing a credential is a sensitive read, not a change to the Secret.
 const secretValueAction = "kubernetes.secret-value.v1"
 
 // secretValueEncoding is how the bytes of a value travel: a Secret's data is bytes, and bytes that are not text must arrive whole. The page decodes them, and shows what is text as text.
 const secretValueEncoding = "base64"
 
-func secretValueDescriptor() resourcev2.ActionDescriptor {
-	return resourcev2.ActionDescriptor{
-		ID:          secretValueAction,
-		Label:       "Reveal value",
-		Description: "Reads the value of one key of this Secret. It hands out a credential: run it only for a person who asked to see that value.",
-		Scope:       resourcev2.ActionScopeInstance,
-		Dangerous:   true,
-		Confirmation: &resourcev2.ActionConfirmation{
+func secretValueDescriptor() sdkaction.Descriptor {
+	return sdkaction.Descriptor{
+		ID:           secretValueAction,
+		Label:        "Reveal value",
+		Description:  "Reads the value of one key of this Secret. It hands out a credential: run it only for a person who asked to see that value.",
+		Scope:        sdkaction.ScopeInstance,
+		Effect:       sdkaction.EffectRead,
+		Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
+		Confirmation: &sdkaction.Confirmation{
 			Title:   "Reveal a value from Secret {name}?",
 			Message: "This displays the selected key's value. It may contain credentials; do not share it.",
 			Label:   "Reveal Value",
 		},
-		ParamsSchema: &resourcev2.Schema{
-			Properties: map[string]resourcev2.SchemaProperty{
-				"key":             {Type: resourcev2.SchemaString, Description: "The key of the entry of the Secret's data to read."},
-				"resourceVersion": {Type: resourcev2.SchemaString, Description: "The version of the Secret the person was shown: the value is handed out only for it."},
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"key":             {Type: sdkaction.SchemaString, Description: "The key of the entry of the Secret's data to read."},
+				"resourceVersion": {Type: sdkaction.SchemaString, Description: "The version of the Secret the person was shown: the value is handed out only for it."},
 			},
 			Required: []string{"key"},
 		},
-		OutputSchema: &resourcev2.Schema{
-			Properties: map[string]resourcev2.SchemaProperty{
-				"key":      {Type: resourcev2.SchemaString},
-				"size":     {Type: resourcev2.SchemaInteger, Description: "The size of the value in bytes."},
-				"encoding": {Type: resourcev2.SchemaString, Enum: []string{secretValueEncoding}},
-				"value":    {Type: resourcev2.SchemaString, Description: "The bytes of the value, as the encoding says."},
+		OutputSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"key":      {Type: sdkaction.SchemaString},
+				"size":     {Type: sdkaction.SchemaInteger, Description: "The size of the value in bytes."},
+				"encoding": {Type: sdkaction.SchemaString, Enum: []string{secretValueEncoding}},
+				"value":    {Type: sdkaction.SchemaString, Description: "The bytes of the value, as the encoding says."},
 			},
 			Required: []string{"key", "size", "encoding", "value"},
 		},

@@ -5,7 +5,7 @@ import {
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
 import { menuOutlet, tabOutlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v1';
-import { extensionRootOf, type Value } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf, type Value } from '@omniviewdev/runtime/ui/v2';
 
 import { count, defined, labelFacts, list, text, timestamp } from './facts';
 import { ownLabels, type LocatedObject } from './object';

@@ -162,7 +162,7 @@ func TestRBACPermissionsIncludesAggregatedSubresourceWithoutResponseKind(t *test
 				Scope: apidiscoveryv2.ScopeNamespace, Verbs: []string{"get"},
 				Subresources: []apidiscoveryv2.APISubresourceDiscovery{
 					{Subresource: "exec", Verbs: []string{"create"}},
-					{Subresource: "scale", Verbs: []string{"get"}},
+					{Subresource: "scale", Verbs: []string{"get", "update"}},
 				},
 			}},
 		}},
@@ -180,10 +180,11 @@ func TestRBACPermissionsIncludesAggregatedSubresourceWithoutResponseKind(t *test
 	require.Equal(t, "served", matrix.Rows[1].Operations["create"])
 	require.Equal(t, []string{"blue"}, matrix.Rows[1].Cells["create"])
 	require.Equal(t, "served", matrix.Rows[2].Operations["get"])
+	require.Equal(t, "served", matrix.Rows[2].Operations["update"])
 	actions, err := consumer.provider.GetActions(consumer.ctx, consumer.route, "k8s:/pods")
 	require.NoError(t, err)
 	for _, action := range actions {
-		require.NotEqual(t, "kubernetes.scale.v1", action.ID, "the permission inventory must not enable native editors")
+		require.NotContains(t, []string{"kubernetes.scale.v1", "kubernetes.scale-update.v1"}, action.ID, "the permission inventory must not enable native editors")
 	}
 }
 

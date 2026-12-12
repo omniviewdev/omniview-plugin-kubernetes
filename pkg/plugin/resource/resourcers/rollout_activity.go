@@ -4,11 +4,12 @@ import (
 	"fmt"
 	"strconv"
 
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-func rolloutRestartConfirmation(kind string) *resource.ActionConfirmation {
-	return &resource.ActionConfirmation{
+func rolloutRestartConfirmation(kind string) *sdkaction.Confirmation {
+	return &sdkaction.Confirmation{
 		Title:   "Restart " + kind + " {name}?",
 		Message: "This starts a rolling replacement of its pods and may interrupt workloads.",
 		Label:   "Restart Pods",

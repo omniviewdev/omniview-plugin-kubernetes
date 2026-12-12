@@ -1,5 +1,5 @@
 import type { PageOperation } from '@omniviewdev/kit';
-import type { HostRecord, ResolvedResourceTarget, ResourceCapability } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, ResolvedResourceTarget, ResourceCapability } from '@omniviewdev/runtime/ui/v2';
 
 import type { ContextV1, ResourceDeleteTargetV1 } from '../contract/v1';
 

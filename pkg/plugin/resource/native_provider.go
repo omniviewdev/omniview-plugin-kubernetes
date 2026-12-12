@@ -13,6 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.uber.org/zap"
@@ -377,8 +378,8 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unknown Kubernetes action")
 	}
-	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action resourcev2.ActionDescriptor) bool { return action.Streaming }) {
-		registration.StreamAction = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, stream chan<- resourcev2.ActionEvent) error {
+	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Streaming }) {
+		registration.StreamAction = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error {
 			operation, _ := ctx.Value(streamActionPreflightKey{}).(*string)
 			if operation != nil {
 				*operation = "get_resource"
@@ -447,6 +448,6 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 }
 
 type nativeActionHelper interface {
-	GetActions(context.Context, *clients.ClientSet) ([]resourcev2.ActionDescriptor, error)
+	GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error)
 	ExecuteAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)
 }

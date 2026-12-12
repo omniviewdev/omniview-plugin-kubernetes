@@ -9,6 +9,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -81,51 +82,43 @@ func releaseToMap(rel *release.Release) map[string]interface{} {
 func (r *ReleaseResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	chartVersionParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"chart":                  {Type: resource.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
-			"values":                 {Type: resource.SchemaObject, Description: "Override values"},
-			"version":                {Type: resource.SchemaString, Description: "Chart version constraint"},
-			"reuse_values":           {Type: resource.SchemaBoolean, Description: "Reuse existing values from the release"},
-			"expectedSourceRevision": {Type: resource.SchemaString, Description: "Opaque source revision observed when the upgrade draft was opened"},
+) ([]sdkaction.Descriptor, error) {
+	chartVersionParams := &sdkaction.Schema{
+		Properties: map[string]sdkaction.SchemaProperty{
+			"chart":                  {Type: sdkaction.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
+			"values":                 {Type: sdkaction.SchemaObject, Description: "Override values"},
+			"version":                {Type: sdkaction.SchemaString, Description: "Chart version constraint"},
+			"reuse_values":           {Type: sdkaction.SchemaBoolean, Description: "Reuse existing values from the release"},
+			"expectedSourceRevision": {Type: sdkaction.SchemaString, Description: "Opaque source revision observed when the upgrade draft was opened"},
 		},
 		Required: []string{"chart", "expectedSourceRevision"},
 	}
 
-	installParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"name":    {Type: resource.SchemaString, Description: "New release name"},
-			"chart":   {Type: resource.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
-			"values":  {Type: resource.SchemaObject, Description: "Override values"},
-			"version": {Type: resource.SchemaString, Description: "Chart version constraint"},
+	installParams := &sdkaction.Schema{
+		Properties: map[string]sdkaction.SchemaProperty{
+			"name":    {Type: sdkaction.SchemaString, Description: "New release name"},
+			"chart":   {Type: sdkaction.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
+			"values":  {Type: sdkaction.SchemaObject, Description: "Override values"},
+			"version": {Type: sdkaction.SchemaString, Description: "Chart version constraint"},
 		},
 		Required: []string{"name", "chart"},
 	}
 
-	dryRunInstallParams := &resource.Schema{
-		Properties: map[string]resource.SchemaProperty{
-			"name":    {Type: resource.SchemaString, Description: "New release name"},
-			"chart":   {Type: resource.SchemaString, Description: "Chart reference (e.g. repo/chart)"},
-			"values":  {Type: resource.SchemaObject, Description: "Override values"},
-			"version": {Type: resource.SchemaString, Description: "Chart version constraint"},
-		},
-		Required: []string{"name", "chart"},
-	}
-
-	return []resource.ActionDescriptor{
+	return []sdkaction.Descriptor{
 		{
 			ID:          "upgrade",
 			Label:       "Upgrade Release",
 			Description: "Upgrade an installed release with new chart or values",
 			Icon:        "LuArrowUpCircle",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			Confirmation: &resource.ActionConfirmation{
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectWrite,
+			OpenWorld:   true,
+			Confirmation: &sdkaction.Confirmation{
 				Title:   "Upgrade Helm release {name}?",
 				Message: "Helm will apply the selected chart and values. This may replace or remove resources and interrupt workloads.",
 				Label:   "Upgrade Release",
 			},
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: chartVersionParams,
 		},
 		{
@@ -133,41 +126,45 @@ func (r *ReleaseResourcer) GetActions(
 			Label:       "Rollback Release",
 			Description: "Rollback a release to a previous revision",
 			Icon:        "LuUndo2",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			Confirmation: &resource.ActionConfirmation{
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectDestructive,
+			Confirmation: &sdkaction.Confirmation{
 				Title:   "Roll back Helm release {name}?",
 				Message: "Helm will apply a previous revision. This can interrupt workloads and does not restore application data.",
 				Label:   "Roll Back Release",
 			},
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"revision": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(0), Description: "Revision number to rollback to (0 = previous)"},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"revision": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Description: "Revision number to rollback to (0 = previous)"},
 				},
 			},
 		},
 		{
-			ID:          "get-values",
-			Label:       "Get Values",
-			Description: "Get the computed values for a release",
-			Icon:        "LuFileText",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"all":                    {Type: resource.SchemaBoolean, Description: "Return all computed values (including defaults)"},
-					"expectedSourceRevision": {Type: resource.SchemaString, Description: "Require values from this observed installed release source revision"},
+			ID:           "get-values",
+			Label:        "Get Values",
+			Description:  "Get the computed values for a release",
+			Icon:         "LuFileText",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"all":                    {Type: sdkaction.SchemaBoolean, Description: "Return all computed values (including defaults)"},
+					"expectedSourceRevision": {Type: sdkaction.SchemaString, Description: "Require values from this observed installed release source revision"},
 				},
 			},
 		},
 		{
-			ID:          "get-manifest",
-			Label:       "Get Manifest",
-			Description: "Get the rendered manifest for a release",
-			Icon:        "LuFileCode",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"revision": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Description: "Specific revision to get manifest for"},
+			ID:           "get-manifest",
+			Label:        "Get Manifest",
+			Description:  "Get the rendered manifest for a release",
+			Icon:         "LuFileCode",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"revision": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Description: "Specific revision to get manifest for"},
 				},
 			},
 		},
@@ -176,26 +173,31 @@ func (r *ReleaseResourcer) GetActions(
 			Label:        "Get Notes",
 			Description:  "Get the release notes",
 			Icon:         "LuStickyNote",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "get-hooks",
 			Label:        "Get Hooks",
 			Description:  "Get the release hooks",
 			Icon:         "LuAnchor",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
-			ID:          "get-history",
-			Label:       "Get History",
-			Description: "Get the revision history for a release",
-			Icon:        "LuHistory",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"max": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Maximum: resource.PtrFloat64(256), Description: "Maximum number of revisions to return (default 256)"},
+			ID:           "get-history",
+			Label:        "Get History",
+			Description:  "Get the revision history for a release",
+			Icon:         "LuHistory",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"max": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of revisions to return (default 256)"},
 				},
 			},
 		},
@@ -204,7 +206,10 @@ func (r *ReleaseResourcer) GetActions(
 			Label:        "Install Chart",
 			Description:  "Install a chart as a new release",
 			Icon:         "LuDownload",
-			Scope:        resource.ActionScopeType,
+			Scope:        sdkaction.ScopeType,
+			Effect:       sdkaction.EffectWrite,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: installParams,
 		},
 		{
@@ -212,27 +217,35 @@ func (r *ReleaseResourcer) GetActions(
 			Label:        "Dry Run Install",
 			Description:  "Preview what an install would render without applying",
 			Icon:         "LuEye",
-			Scope:        resource.ActionScopeType,
-			ParamsSchema: dryRunInstallParams,
+			Scope:        sdkaction.ScopeType,
+			Effect:       sdkaction.EffectRead,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: installParams,
 		},
 		{
 			ID:           "dry-run-upgrade",
 			Label:        "Dry Run Upgrade",
 			Description:  "Preview what an upgrade would render without applying",
 			Icon:         "LuEye",
-			Scope:        resource.ActionScopeInstance,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: chartVersionParams,
 		},
 		{
-			ID:          "diff-revisions",
-			Label:       "Diff Revisions",
-			Description: "Compare manifests between two revisions",
-			Icon:        "LuGitCompare",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"revision1": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Description: "First revision to compare"},
-					"revision2": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(1), Description: "Second revision to compare"},
+			ID:           "diff-revisions",
+			Label:        "Diff Revisions",
+			Description:  "Compare manifests between two revisions",
+			Icon:         "LuGitCompare",
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"revision1": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Description: "First revision to compare"},
+					"revision2": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Description: "Second revision to compare"},
 				},
 				Required: []string{"revision1", "revision2"},
 			},
@@ -242,8 +255,9 @@ func (r *ReleaseResourcer) GetActions(
 			Label:        "Test Release",
 			Description:  "Run test hooks for a release",
 			Icon:         "LuFlaskConical",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
 }
@@ -267,13 +281,18 @@ func (r *ReleaseResourcer) Action(
 	}
 	trace.SpanFromContext(ctx).AddEvent("configure")
 	var cfg *action.Configuration
-	if fenced {
-		cfg, err = r.getReadConfig(ctx, client, namespace)
-	} else {
+	switch input.Action {
+	case "rollback", "install", "test":
 		cfg, err = r.getConfig(ctx, client, namespace)
+	default:
+		cfg, err = r.getReadConfig(ctx, client, namespace)
 	}
 	if err != nil {
 		return resource.Value{}, err
+	}
+	switch input.Action {
+	case "get-manifest", "get-notes", "get-hooks", "diff-revisions":
+		bindSQLReleaseReadStorage(ctx, cfg, input.Reference.Address.ID, 1, nil)
 	}
 	var snapshot namedReleaseSnapshot
 	if fenced {
@@ -303,7 +322,7 @@ func (r *ReleaseResourcer) Action(
 	case "get-hooks":
 		run = func(context.Context) (resource.Value, error) { return r.executeGetHooks(cfg, input) }
 	case "get-history":
-		run = func(context.Context) (resource.Value, error) { return r.executeGetHistory(cfg, input) }
+		run = func(ctx context.Context) (resource.Value, error) { return r.executeGetHistory(ctx, cfg, input) }
 	case "install":
 		run = func(ctx context.Context) (resource.Value, error) { return r.executeInstall(ctx, cfg, input) }
 	case "dry-run-install":
@@ -598,6 +617,7 @@ func (r *ReleaseResourcer) executeGetHooks(
 }
 
 func (r *ReleaseResourcer) executeGetHistory(
+	ctx context.Context,
 	cfg *action.Configuration,
 	input resource.ActionRequest,
 ) (resource.Value, error) {
@@ -605,14 +625,15 @@ func (r *ReleaseResourcer) executeGetHistory(
 	if err != nil {
 		return resource.Value{}, err
 	}
-	history := action.NewHistory(cfg)
-	history.Max = 256
-	maxF, ok := params["max"].(int64)
-	if ok && maxF > 0 {
-		history.Max = int(maxF)
+	// Helm's History.Run does not apply Max; bound the SQL query itself.
+	limit := maxSQLReleaseHistory
+	if max, ok := params["max"].(int64); ok && max > 0 {
+		limit = int(min(max, maxSQLReleaseHistory))
 	}
+	name := input.Reference.Address.ID
+	bindSQLReleaseReadStorage(ctx, cfg, name, limit, nil)
 
-	releases, err := history.Run(input.Reference.Address.ID)
+	releases, err := action.NewHistory(cfg).Run(name)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to get history: %w", err)
 	}
@@ -729,7 +750,7 @@ func (r *ReleaseResourcer) executeDryRunInstall(
 		install.Version = version
 	}
 
-	rel, err := install.Run(chart, values)
+	rel, err := install.RunWithContext(ctx, chart, values)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("dry-run install failed: %w", err)
 	}
@@ -777,25 +798,21 @@ func (r *ReleaseResourcer) executeDryRunUpgrade(
 		return resource.Value{}, err
 	}
 
-	nativeConfig := cfg
-	if nativeConfig.Releases == nil {
-		nativeConfig, err = r.getConfig(ctx, client, namespaceOf(input.Reference))
-		if err != nil {
-			return resource.Value{}, err
-		}
-	}
-	if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
+	name := input.Reference.Address.ID
+	if cfg.Releases == nil {
+		bindSQLReleaseReadStorage(ctx, cfg, name, 1, snapshot.sourceRevision())
+	} else if err := snapshot.verifyCurrent(ctx, client, cfg); err != nil {
 		return resource.Value{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return resource.Value{}, err
 	}
-	upgrade := action.NewUpgrade(nativeConfig)
+	upgrade := action.NewUpgrade(cfg)
 	upgrade.Namespace = namespaceOf(input.Reference)
 	upgrade.DryRun = true
 	upgrade.ReuseValues = reuseValues
 
-	rel, err := upgrade.RunWithContext(ctx, input.Reference.Address.ID, chart, values)
+	rel, err := upgrade.RunWithContext(ctx, name, chart, values)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("dry-run upgrade failed: %w", err)
 	}

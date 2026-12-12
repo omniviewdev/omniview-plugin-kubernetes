@@ -1,4 +1,4 @@
-import { useConnectionMetadata, useConnectionReadiness, useResourceTypes } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionMetadata, useConnectionReadiness, useResourceTypes } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { useChosenConnection } from '../connection';

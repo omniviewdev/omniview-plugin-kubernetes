@@ -1,4 +1,4 @@
-import type { QueryScope, ResourceType } from '@omniviewdev/runtime/ui/v1';
+import type { QueryScope, ResourceType } from '@omniviewdev/runtime/ui/v2';
 
 import type { ScopeDimensionV1, ScopeSelectionV1 } from '../contract/v1';
 

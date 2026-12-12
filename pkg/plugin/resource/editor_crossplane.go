@@ -15,7 +15,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-const crossplaneActivationProtocol = "kubernetes.crossplane-revision-activation.v1"
+const (
+	crossplaneActivationProtocol = "kubernetes.crossplane-revision-activation.v1"
+	crossplaneApplyProtocol      = "kubernetes.crossplane-apply.v1"
+)
 
 type activationIdentity struct {
 	Resource        string `json:"resource"`
@@ -45,7 +48,7 @@ type activationConfirmation struct {
 	UID             string `json:"uid"`
 	ResourceVersion string `json:"resourceVersion"`
 }
-type activationInput struct {
+type activationApplyInput struct {
 	Phase     string                   `json:"phase"`
 	Plan      activationPlan           `json:"plan"`
 	Confirmed []activationConfirmation `json:"confirmed"`
@@ -240,7 +243,20 @@ func checkActivationBoundary(ctx context.Context, client *clients.ClientSet, bin
 	return nil
 }
 
-func editorCrossplaneActivation(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+func editorCrossplaneReview(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+	input := request.Input
+	phase := input.Map["phase"]
+	if input.Kind != "map" || len(input.Map) != 1 || phase.Kind != "string" || phase.String != "preview" {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Activation review takes only the preview phase")
+	}
+	plan, err := previewCrossplaneActivation(ctx, client, binding, request)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
+	return activationResultValue(plan)
+}
+
+func editorCrossplaneApply(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 	native, err := resourcev2.NativeFromValue(request.Input)
 	if err != nil {
 		return resourcev2.Value{}, err
@@ -249,19 +265,13 @@ func editorCrossplaneActivation(ctx context.Context, client *clients.ClientSet, 
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
-	var input activationInput
-	if json.Unmarshal(bytes, &input) != nil {
-		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Invalid activation request")
-	}
-	if input.Phase != "preview" && input.Phase != "execute" {
-		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Choose activation preview or execute")
+	var input activationApplyInput
+	if json.Unmarshal(bytes, &input) != nil || input.Phase != "execute" {
+		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Activation apply requires the execute phase and a confirmed plan")
 	}
 	plan, err := previewCrossplaneActivation(ctx, client, binding, request)
 	if err != nil {
 		return resourcev2.Value{}, err
-	}
-	if input.Phase == "preview" {
-		return activationResultValue(plan)
 	}
 	if !reflect.DeepEqual(input.Plan, plan) || len(input.Confirmed) != len(plan.Changes) {
 		return resourcev2.Value{}, resourcev2.NewError("CONFLICT", "Activation plan changed; review every affected revision again")

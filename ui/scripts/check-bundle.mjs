@@ -12,7 +12,7 @@ import { POINTS_OWNER, resolvePluginId } from '../vite/pluginId.ts';
 //
 //   - it is a SystemJS bundle (`System.register`), and `assets/entry.js` is there: the one file the host fetches;
 //   - every dependency it declares is a file of its own or a name the host shares (ui/vendor/shared-specifiers.json: React, the kit and the runtime's
-//     curated `ui/v1` entry): not the runtime's main entry, not the previous UI library, not anything the build bundled in by mistake;
+//     curated `ui/v2` entry): not the runtime's main entry, not the previous UI library, not anything the build bundled in by mistake;
 //   - it exports `contributionV1`, the contribution contract's version 1;
 //   - no stylesheet is left beside it (the host loads the entry only; the build folds the CSS into it), and the folded CSS is in the plugin layer;
 //   - only the canonical build advertises points, and the catalogue is one the host's own decoder (the runtime's `internal/extensions-v1`) accepts for the installed ID

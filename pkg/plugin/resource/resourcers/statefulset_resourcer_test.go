@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,6 +54,7 @@ func TestStatefulSetResourcer_GetActions(t *testing.T) {
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, actions, 3)
+	requireRestartActionContract(t, actions)
 
 	assert.Equal(t, "restart", actions[0].ID)
 	assert.Equal(t, "rollout-restart", actions[1].ID)
@@ -60,10 +62,10 @@ func TestStatefulSetResourcer_GetActions(t *testing.T) {
 	assert.Equal(t, "scale", actions[2].ID)
 
 	for _, a := range actions {
-		assert.Equal(t, resource.ActionScopeInstance, a.Scope)
+		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
+		assert.Equal(t, sdkaction.EffectWrite, a.Effect, a.ID)
+		assert.Equal(t, a.ID == "restart", a.Streaming, a.ID)
 	}
-	assert.True(t, actions[0].Streaming, "restart should be streaming")
-	assert.False(t, actions[1].Streaming, "scale should not be streaming")
 }
 
 // ===================== Restart =====================
@@ -170,7 +172,7 @@ func TestStatefulSetResourcer_UnknownAction(t *testing.T) {
 
 func TestStatefulSetResourcer_StreamAction_UnsupportedAction(t *testing.T) {
 	r := newTestStatefulSetResourcer()
-	stream := make(chan resource.ActionEvent, 10)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 
 	err := r.StreamAction(context.Background(), nil, workloadActionRequest("scale", "", "", nil), stream)
 
@@ -183,13 +185,13 @@ func TestStatefulSetResourcer_StreamAction_UnsupportedAction(t *testing.T) {
 func TestStatefulSetResourcer_StreamAction_Restart_NotFound(t *testing.T) {
 	cs := newAppsStatefulSetClientSet()
 	r := newTestStatefulSetResourcer()
-	stream := make(chan resource.ActionEvent, 10)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 
 	err := r.StreamAction(context.Background(), cs, workloadActionRequest("restart", "nonexistent", "default", nil), stream)
 
 	require.Error(t, err)
 
-	var events []resource.ActionEvent
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	close(stream)
 	for ev := range stream {
 		events = append(events, ev)

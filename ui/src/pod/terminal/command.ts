@@ -1,5 +1,5 @@
 import type { MenuItem, PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
-import { extensionRootOf } from '@omniviewdev/runtime/ui/v1';
+import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { PanelHostV1 } from '../../contract/v1';

@@ -1,5 +1,5 @@
 import { PENDING_DELAY_MS } from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
@@ -10,7 +10,7 @@ import * as kindRows from '../kinds/useKindRows';
 import { PodPermissions, WorkloadPermissions } from './WorkloadPermissions';
 import type { GrantSource, RoleSources } from './workloadRead';
 
-vi.mock('@omniviewdev/runtime/ui/v1', async original => ({ ...await original<typeof runtime>(), callAction: vi.fn(), useConnectionMetadata: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof runtime>(), callAction: vi.fn(), useConnectionMetadata: vi.fn() }));
 vi.mock('../kinds/useKindRows', async original => ({ ...await original<typeof kindRows>(), useKindRows: vi.fn() }));
 
 const call = vi.mocked(runtime.callAction);

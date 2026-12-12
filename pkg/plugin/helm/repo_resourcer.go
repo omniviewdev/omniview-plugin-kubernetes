@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	"helm.sh/helm/v3/pkg/cli"
@@ -86,41 +87,47 @@ func NewRepoResourcerWithActions(logger *zap.SugaredLogger) *RepoResourcerWithAc
 func (r *RepoResourcerWithActions) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
 			ID:           "refresh",
 			Label:        "Refresh Repository",
 			Description:  "Re-download the repository index",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			OpenWorld:    true,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "list-charts",
 			Label:        "List Charts",
 			Description:  "List all charts in this repository",
 			Icon:         "LuList",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectRead,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
-			ID:          "add",
-			Label:       "Add Repository",
-			Description: "Add a new Helm chart repository",
-			Icon:        "LuPlus",
-			Scope:       resource.ActionScopeType,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"name":            {Type: resource.SchemaString, Description: "New repository name"},
-					"url":             {Type: resource.SchemaString, Description: "Repository URL"},
-					"username":        {Type: resource.SchemaString, Description: "Auth username"},
-					"password":        {Type: resource.SchemaString, Description: "Auth password"},
-					"certFile":        {Type: resource.SchemaString, Description: "TLS client certificate file"},
-					"keyFile":         {Type: resource.SchemaString, Description: "TLS client key file"},
-					"caFile":          {Type: resource.SchemaString, Description: "TLS CA certificate file"},
-					"insecureSkipTLS": {Type: resource.SchemaBoolean, Description: "Skip TLS verification"},
-					"plainHTTP":       {Type: resource.SchemaBoolean, Description: "Use plain HTTP for OCI registries"},
+			ID:           "add",
+			Label:        "Add Repository",
+			Description:  "Add a new Helm chart repository",
+			Icon:         "LuPlus",
+			Scope:        sdkaction.ScopeType,
+			Effect:       sdkaction.EffectWrite,
+			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"name":            {Type: sdkaction.SchemaString, Description: "New repository name"},
+					"url":             {Type: sdkaction.SchemaString, Description: "Repository URL"},
+					"username":        {Type: sdkaction.SchemaString, Description: "Auth username"},
+					"password":        {Type: sdkaction.SchemaString, Description: "Auth password"},
+					"certFile":        {Type: sdkaction.SchemaString, Description: "TLS client certificate file"},
+					"keyFile":         {Type: sdkaction.SchemaString, Description: "TLS client key file"},
+					"caFile":          {Type: sdkaction.SchemaString, Description: "TLS CA certificate file"},
+					"insecureSkipTLS": {Type: sdkaction.SchemaBoolean, Description: "Skip TLS verification"},
+					"plainHTTP":       {Type: sdkaction.SchemaBoolean, Description: "Use plain HTTP for OCI registries"},
 				},
 				Required: []string{"name", "url"},
 			},

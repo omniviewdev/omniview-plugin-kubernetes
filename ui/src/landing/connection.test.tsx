@@ -1,5 +1,5 @@
 import { LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,7 +16,7 @@ import { connectionOf, hostOf, viewOf } from './testing';
 
 const world = vi.hoisted(() => ({ stores: {} as Record<string, runtime.PluginData | undefined> }));
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

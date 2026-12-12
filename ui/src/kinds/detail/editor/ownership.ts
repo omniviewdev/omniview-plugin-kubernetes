@@ -1,4 +1,4 @@
-import type { Value } from '@omniviewdev/runtime/ui/v1';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { isAlias, isMap, isSeq, LineCounter, parseDocument, type ParsedNode, type YAMLMap, type YAMLSeq } from 'yaml';
 
 import { decodePathStep, OWNERSHIP_DEPTH_LIMIT, recordField, recordSelector, sameValue, yamlLookups, type PathStep, type YamlLookups } from './ownershipSelectors';

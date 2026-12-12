@@ -1,4 +1,4 @@
-import { createHistoryDouble, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1 } from '@omniviewdev/runtime/ui/v1';
+import { createHistoryDouble, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1 } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

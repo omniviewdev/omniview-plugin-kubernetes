@@ -1,5 +1,5 @@
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
-import type { PluginData } from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
+import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ import { diskOf, settle, type Disk } from './testing';
 // (`test-setup.ts` stands one in): what a modal does in a real engine (the top layer, Escape) is checked on the real host.
 
 const host = vi.hoisted(() => ({ store: undefined as PluginData | undefined }));
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, pluginData: () => host.store };
 });

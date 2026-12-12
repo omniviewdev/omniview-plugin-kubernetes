@@ -1,11 +1,7 @@
 package helm
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +22,6 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/storage/driver"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -430,82 +424,9 @@ func namedReleaseSQLConnector(cfg *action.Configuration) *helmSQLConnector {
 	return nil
 }
 
-// getSQLNamedRelease reads Helm's existing SQL tables under the configured
-// PostgreSQL identity and RLS policies. It never migrates or enumerates storage.
-func getSQLNamedRelease(ctx context.Context, connector *helmSQLConnector, namespace, name string) (_ *release.Release, resultErr error) {
-	defer func() {
-		if resultErr != nil && ctx.Err() != nil {
-			resultErr = ctx.Err()
-		}
-	}()
-	db := sql.OpenDB(connector)
-	defer db.Close()
-	var key, body string
-	var version int
-	err := db.QueryRowContext(ctx, `SELECT key, body, version FROM releases_v1
-		WHERE namespace = $1 AND name = $2 AND owner = 'helm'
-		ORDER BY version DESC LIMIT 1`, namespace, name).Scan(&key, &body, &version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, driver.ErrReleaseNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	rel, err := decodeHelmSQLRelease(body)
-	if err != nil {
-		return nil, err
-	}
-	if rel.Name != name || rel.Namespace != namespace || rel.Version != version {
-		return nil, resource.NewError("RESET_REQUIRED", "The installed Helm release target changed")
-	}
-	rows, err := db.QueryContext(ctx, `SELECT key, value FROM custom_labels_v1
-		WHERE releaseKey = $1 AND releaseNamespace = $2`, key, namespace)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	rel.Labels = make(map[string]string)
-	for rows.Next() {
-		var label, value string
-		if err := rows.Scan(&label, &value); err != nil {
-			return nil, err
-		}
-		if !slices.Contains(driver.GetSystemLabels(), label) {
-			rel.Labels[label] = value
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return rel, nil
-}
-
-// Helm stores base64 JSON, with gzip used by current versions. Retain support
-// for the uncompressed records accepted by Helm's SQL driver.
-func decodeHelmSQLRelease(body string) (*release.Release, error) {
-	data, err := base64.StdEncoding.DecodeString(body)
-	if err != nil {
-		return nil, err
-	}
-	if bytes.HasPrefix(data, []byte{0x1f, 0x8b, 0x08}) {
-		reader, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, err
-		}
-		defer reader.Close()
-		data, err = io.ReadAll(reader)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var rel release.Release
-	if err := json.Unmarshal(data, &rel); err != nil {
-		return nil, err
-	}
-	return &rel, nil
+func getSQLNamedRelease(ctx context.Context, connector *helmSQLConnector, namespace, name string) (*release.Release, error) {
+	read := sqlReleaseReadDriver{ctx: ctx, connector: connector, namespace: namespace, name: name}
+	return read.readOne("")
 }
 
 // latestReleaseIdentity scans native metadata pages, never release bodies.

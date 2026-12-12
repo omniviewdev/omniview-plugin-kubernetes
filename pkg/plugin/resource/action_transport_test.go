@@ -15,6 +15,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -80,46 +81,90 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, features.Has(resourcev2.FeatureStreamingActions))
 
-	want := map[string][]string{
-		helm.ReleaseType:        {"upgrade", "rollback"},
-		"k8s:/nodes":            {"drain"},
-		"k8s:/pods":             {"debug-create", "exec"},
-		"k8s:/secrets":          {secretValueAction},
-		"k8s:apps/daemonsets":   {"restart", "rollout-restart"},
-		"k8s:apps/deployments":  {"restart", "rollout-restart"},
-		"k8s:apps/statefulsets": {"restart", "rollout-restart"},
-	}
-	got := make(map[string][]string, len(want))
+	byType := make(map[string][]sdkaction.Descriptor)
 	for _, typ := range catalog.Types {
 		if !slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool { return capability.Operation == resourcev2.OperationAction }) {
 			continue
 		}
 		actions, err := client.GetActions(ctx, route, typ.Type)
 		require.NoError(t, err, "discover actions for %s", typ.Type)
-		for _, action := range actions {
-			if !action.Dangerous || action.Hidden {
-				continue
-			}
-			got[typ.Type] = append(got[typ.Type], action.ID)
-			require.NotNil(t, action.Confirmation, "%s %s", typ.Type, action.ID)
-			require.Contains(t, action.Confirmation.Title, "{name}")
-			require.NotEmpty(t, strings.TrimSpace(action.Confirmation.Message))
+		byType[typ.Type] = actions
+	}
+	for typ, actions := range map[string]map[string]sdkaction.Effect{
+		helm.ReleaseType:        {"upgrade": sdkaction.EffectWrite, "rollback": sdkaction.EffectDestructive},
+		"k8s:/nodes":            {"drain": sdkaction.EffectDestructive, "add-taint": sdkaction.EffectDestructive, "remove-taint": sdkaction.EffectDestructive},
+		"k8s:/pods":             {"debug-create": sdkaction.EffectDestructive, "exec": sdkaction.EffectDestructive, "kubernetes.pod-eviction.v1": sdkaction.EffectDestructive},
+		"k8s:/secrets":          {secretValueAction: sdkaction.EffectRead},
+		"k8s:/serviceaccounts":  {"kubernetes.service-account-token.v1": sdkaction.EffectWrite},
+		"k8s:apps/daemonsets":   {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
+		"k8s:apps/deployments":  {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
+		"k8s:apps/statefulsets": {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
+		"k8s:certificates.k8s.io/certificatesigningrequests": {"kubernetes.csr-approval.v1": sdkaction.EffectWrite},
+		"k8s:cert-manager.io/certificates":                   {"kubernetes.cert-manager.v1": sdkaction.EffectWrite},
+		"k8s:pkg.crossplane.io/providerrevisions":            {"kubernetes.crossplane-apply.v1": sdkaction.EffectDestructive},
+	} {
+		for id, effect := range actions {
+			descriptor := discoveredAction(t, byType[typ], id)
+			require.Equal(t, effect, descriptor.Effect, "%s %s", typ, id)
+			require.NotNil(t, descriptor.Confirmation, "%s %s", typ, id)
+			require.Contains(t, descriptor.Confirmation.Title, "{name}")
+			require.NotEmpty(t, strings.TrimSpace(descriptor.Confirmation.Message))
+			require.NotEmpty(t, strings.TrimSpace(descriptor.Confirmation.Label))
 		}
 	}
-	require.Len(t, got, len(want))
-	for typ, ids := range want {
-		require.ElementsMatch(t, ids, got[typ], "%s visible dangerous actions", typ)
+
+	deploymentActions := byType["k8s:apps/deployments"]
+	scaleRead := discoveredAction(t, deploymentActions, "kubernetes.scale.v1")
+	require.Equal(t, sdkaction.EffectRead, scaleRead.Effect)
+	require.Equal(t, sdkaction.ScopeInstance, scaleRead.Scope)
+	require.Nil(t, scaleRead.Confirmation)
+	require.NotNil(t, scaleRead.ParamsSchema)
+	require.NotNil(t, scaleRead.ParamsSchema.AdditionalProperties)
+	require.False(t, *scaleRead.ParamsSchema.AdditionalProperties)
+	scaleUpdate := discoveredAction(t, deploymentActions, "kubernetes.scale-update.v1")
+	require.Equal(t, sdkaction.EffectWrite, scaleUpdate.Effect)
+	require.Equal(t, sdkaction.ScopeInstance, scaleUpdate.Scope)
+
+	crossplaneActions := byType["k8s:pkg.crossplane.io/providerrevisions"]
+	activationReview := discoveredAction(t, crossplaneActions, "kubernetes.crossplane-revision-activation.v1")
+	require.Equal(t, sdkaction.EffectRead, activationReview.Effect)
+	require.Equal(t, sdkaction.ScopeInstance, activationReview.Scope)
+	require.Nil(t, activationReview.Confirmation)
+	require.Equal(t, sdkaction.ScopeInstance, discoveredAction(t, crossplaneActions, "kubernetes.crossplane-apply.v1").Scope)
+
+	for _, descriptor := range []sdkaction.Descriptor{
+		discoveredAction(t, byType["k8s:/secrets"], secretValueAction),
+		discoveredAction(t, byType["k8s:/serviceaccounts"], "kubernetes.service-account-token.v1"),
+		discoveredAction(t, byType["k8s:authentication.k8s.io/tokenreviews"], "kubernetes.review.v1"),
+	} {
+		require.NotNil(t, descriptor.Presentation, descriptor.ID)
+		require.NotNil(t, descriptor.Presentation.Agent, descriptor.ID)
+		require.False(t, *descriptor.Presentation.Agent, descriptor.ID)
+		require.False(t, descriptor.AgentEligible(), descriptor.ID)
 	}
+
+	standIn := byType[editorQueryType]
+	for _, id := range []string{"kubernetes.server-info.v1", "kubernetes.discovery.v1", "kubernetes.metrics.v1", tigeraEvidenceProtocol} {
+		descriptor := discoveredAction(t, standIn, id)
+		require.Equal(t, sdkaction.EffectRead, descriptor.Effect, id)
+		require.Equal(t, sdkaction.ScopeType, descriptor.Scope, id)
+	}
+}
+
+func discoveredAction(t *testing.T, actions []sdkaction.Descriptor, id string) sdkaction.Descriptor {
+	t.Helper()
+	index := slices.IndexFunc(actions, func(action sdkaction.Descriptor) bool { return action.ID == id })
+	require.NotEqual(t, -1, index, "action %s is not discoverable", id)
+	return actions[index]
 }
 
 func discoveredStreamRequest(t *testing.T, ctx context.Context, client *resourceplugin.Client, route resourcev2.AccessRoute, ref resourcev2.ResourceReference, id string) resourcev2.ActionRequest {
 	t.Helper()
 	actions, err := client.GetActions(ctx, route, ref.Address.Type)
 	require.NoError(t, err)
-	index := slices.IndexFunc(actions, func(action resourcev2.ActionDescriptor) bool { return action.ID == id })
-	require.NotEqual(t, -1, index, "action %s is not discoverable", id)
+	descriptor := discoveredAction(t, actions, id)
 	return resourcev2.ActionRequest{
-		Route: route, Reference: ref, Action: id, ExpectedDescriptor: &actions[index],
+		Route: route, Reference: ref, Action: id, ExpectedDescriptor: &descriptor,
 		Input: resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{}},
 	}
 }
@@ -153,7 +198,8 @@ func TestNativeDrainAdmissionThroughGRPC(t *testing.T) {
 		Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
 		Incarnation: &uid,
 	}, "drain")
-	events := make(chan resourcev2.ActionEvent, 8)
+	require.Equal(t, sdkaction.CancellationStop, request.ExpectedDescriptor.Cancellation)
+	events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 8)
 	replaced := request
 	staleUID := "replaced-uid"
 	replaced.Reference.Incarnation = &staleUID
@@ -163,17 +209,17 @@ func TestNativeDrainAdmissionThroughGRPC(t *testing.T) {
 
 	require.NoError(t, client.StreamAction(ctx, request, events))
 	require.GreaterOrEqual(t, len(events), 3)
-	require.Equal(t, resourcev2.ActionEventReady, (<-events).Type)
+	require.Equal(t, sdkaction.EventReady, (<-events).Type)
 	progress := <-events
-	require.Equal(t, resourcev2.ActionEventProgress, progress.Type)
+	require.Equal(t, sdkaction.EventProgress, progress.Type)
 	require.NotNil(t, progress.Data)
 	require.Equal(t, "cordoning", progress.Data.Map["stage"].String)
 	close(events)
-	var terminal resourcev2.ActionEvent
+	var terminal sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
 	for event := range events {
 		terminal = event
 	}
-	require.Equal(t, resourcev2.ActionEventComplete, terminal.Type)
+	require.Equal(t, sdkaction.EventComplete, terminal.Type)
 	require.Equal(t, int32(1), patches.Load())
 }
 
@@ -229,18 +275,18 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 	}, "restart")
 	wrongLane := request
 	wrongLane.Action, wrongLane.ExpectedDescriptor = "rollout-restart", nil
-	rejectedEvents := make(chan resourcev2.ActionEvent, 8)
+	rejectedEvents := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 8)
 	require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(client.StreamAction(ctx, wrongLane, rejectedEvents)))
 	require.Empty(t, rejectedEvents)
 	require.Zero(t, patches.Load(), "finite actions must not dispatch on the streaming lane")
 
 	request.OperationID = "fixture-restart"
-	events := make(chan resourcev2.ActionEvent)
+	events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation])
 	done := make(chan error, 1)
 	go func() { done <- client.StreamAction(ctx, request, events) }()
 	select {
 	case ready := <-events:
-		require.Equal(t, resourcev2.ActionEventReady, ready.Type)
+		require.Equal(t, sdkaction.EventReady, ready.Type)
 	case err := <-done:
 		t.Fatalf("restart ended before readiness: %v", err)
 	case <-ctx.Done():
@@ -257,10 +303,10 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 	select {
 	case terminal := <-events:
 		if closeWatch {
-			require.Equal(t, resourcev2.ActionEventUnknown, terminal.Type)
+			require.Equal(t, sdkaction.EventUnknown, terminal.Type)
 			require.Equal(t, "PARTIAL_RESULT", resourcev2.ErrorCode(terminal.Error))
 		} else {
-			require.Equal(t, resourcev2.ActionEventCancelled, terminal.Type)
+			require.Equal(t, sdkaction.EventCancelled, terminal.Type)
 			require.Nil(t, terminal.Error)
 		}
 	case err := <-done:

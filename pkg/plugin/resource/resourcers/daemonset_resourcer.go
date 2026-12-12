@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
@@ -114,15 +115,18 @@ func (d *DaemonSetResourcer) ResolveRelationships(
 func (d *DaemonSetResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
 			ID:           "restart",
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods in this daemonset via a rolling update",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Bulk:         true,
+			Presentation: &sdkaction.Presentation{Primary: true},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
 			Confirmation: rolloutRestartConfirmation("DaemonSet"),
 		},
@@ -131,10 +135,10 @@ func (d *DaemonSetResourcer) GetActions(
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
 			Confirmation: rolloutRestartConfirmation("DaemonSet"),
-			ParamsSchema: &resource.Schema{},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
 }
@@ -156,7 +160,7 @@ func (d *DaemonSetResourcer) StreamAction(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) error {
 	switch input.Action {
 	case "restart":
@@ -202,7 +206,7 @@ func (d *DaemonSetResourcer) streamRestart(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
 	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", "restart", input)
 	defer func() { diagnostic.finish(resultErr) }()
@@ -247,7 +251,7 @@ func (d *DaemonSetResourcer) streamRestart(
 	}
 	diagnostic.operation = "emit_ready"
 	select {
-	case stream <- resource.ActionEvent{Type: resource.ActionEventReady}:
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -320,7 +324,7 @@ func (d *DaemonSetResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: resource.ActionEventProgress, Data: progress, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return ctx.Err()
@@ -341,7 +345,7 @@ func (d *DaemonSetResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: resource.ActionEventComplete, Data: complete, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
 				case <-ctx.Done():
 					return ctx.Err()
 				}

@@ -1,6 +1,6 @@
 import type { MenuItem } from '@omniviewdev/kit';
 import { podActions, terminalActions } from '@omniviewdev/kubernetes-extension-points';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ import { hostRecord } from '../../kinds/testing';
 import { usePodShell, type PodShellCommand } from './command';
 import { usePodTerminalMenu } from './menu';
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (load) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
   ...(await load<typeof runtime>()),
   extensionRootOf: vi.fn(),
   useConnectionMetadata: vi.fn(),

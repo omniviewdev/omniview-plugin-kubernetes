@@ -1,5 +1,5 @@
 import { EmptyState, Matrix, Notice, SearchField, SegmentedControl, Text, WorkspaceToolbar } from '@omniviewdev/kit';
-import type { HostRecord, ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord, ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo, useState } from 'react';
 
 import { PermissionFilters } from './PermissionFilters';

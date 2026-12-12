@@ -1,5 +1,5 @@
 import { adjacentChange, GraphCanvas, isRangePresetValue, TimeAxis, type GraphLegend, type GraphTime, type GraphView, type TimeBand } from '@omniviewdev/kit';
-import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v1';
+import type { HistoryHostV1, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
 import { whereAt } from './axis';
