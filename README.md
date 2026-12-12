@@ -1377,11 +1377,23 @@ TypeScript handles duplicate/undefined JSX props, string refs, removed `isMounte
 and invalid class render return types. Existing prop-types/display-name allowances
 remain unchanged.
 
-Run local rule regressions from the plugin root:
+Run local ESLint adapter and shared-guard integration tests from the plugin root:
 
 ```sh
 node --test ui/scripts/eslint/*.test.mjs
 ```
+
+For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
+The full CI config and this syntax-only config both use `@omniviewdev/vite-plugin/eslint`.
+Both check `src/**/*.{ts,tsx}` except vendored contracts and `*.test.ts` / `*.test.tsx` files.
+The guards flag native `<select>` elements and background-fetch checks that hide readable content.
+The fast command does not load a TypeScript project, run tests, or start a browser.
+Use `node scripts/bench-view-guards.mjs` from `ui/` to compare the same files with the rules off and on.
+
+For another plugin, add `viewGuards({ files, ignores })` to its ESLint flat config.
+Set `files` and `ignores` to that plugin's view scope. The returned config does not
+choose a parser; use the plugin's existing parser or supply a syntax-only parser
+in a separate fast config. The `plugin-view/*` rule IDs are the same in both configs.
 
 ### Isolated workspace development
 
