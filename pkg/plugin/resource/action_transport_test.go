@@ -64,7 +64,7 @@ func startActionTransport(t *testing.T, ctx context.Context, hook func(http.Resp
 	require.NoError(t, err)
 	require.Equal(t, types.ConnectionStatusConnected, status.Status)
 
-	client := nativeBoundaryGRPCClient(t, ctx, provider)
+	client := nativeBoundaryGRPCClient(t, provider)
 	route := resourcev2.AccessRoute{Connection: connection.ID}
 	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: route})
 	require.NoError(t, err)

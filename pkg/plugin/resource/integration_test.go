@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -67,16 +68,25 @@ func boundaryProvider(t *testing.T, client *dynamicfake.FakeDynamicClient) (*res
 	return controller, destroyed
 }
 
-func nativeBoundaryGRPCClient(t *testing.T, ctx context.Context, provider resourcev2.Provider) *resourceplugin.Client {
+func nativeBoundaryGRPCClient(t *testing.T, provider resourcev2.Provider) *resourceplugin.Client {
 	t.Helper()
 	server := grpc.NewServer(resourceplugin.ServerOptions()...)
 	resourceplugin.RegisterServer(server, provider)
 	listener := bufconn.Listen(1 << 20)
-	go server.Serve(listener)
-	t.Cleanup(func() { server.Stop(); listener.Close() })
-	connection, err := grpc.DialContext(ctx, "passthrough:///native", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		if err := <-served; !errors.Is(err, grpc.ErrServerStopped) {
+			require.NoError(t, err)
+		}
+	})
+	connection, err := grpc.NewClient("passthrough:///native",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
 	require.NoError(t, err)
-	t.Cleanup(func() { connection.Close() })
+	t.Cleanup(func() { require.NoError(t, connection.Close()) })
 	return resourceplugin.NewClient(connection)
 }
 
@@ -87,7 +97,7 @@ func TestIntegrationNativeBoundaryThroughGRPC(t *testing.T) {
 	controller, destroyed := boundaryProvider(t, backend)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client := nativeBoundaryGRPCClient(t, ctx, controller)
+	client := nativeBoundaryGRPCClient(t, controller)
 	request := boundaryGet()
 	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: request.Route})
 	require.NoError(t, err)
