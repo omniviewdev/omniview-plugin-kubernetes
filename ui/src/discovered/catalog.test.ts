@@ -48,8 +48,11 @@ it('does not substitute a route for a foreign provider, unsupported kind, or inv
   const address = { provider: 'kubernetes', type: 'k8s:/configmaps', id: 'settings', scope: [{ dimension: 'namespace', value: 'checkout' }] };
   expect(read({ ...address, provider: 'other' })).toBeUndefined();
   expect(read({ ...address, type: 'k8s:apps/controllerrevisions' })).toBeUndefined();
+  expect(read({ ...address, type: 'k8s:/resourcequotas' })).toBeUndefined();
+  expect(read({ ...address, id: '' })).toBeUndefined();
   expect(read({ ...address, scope: [] })).toBeUndefined();
   expect(read({ ...address, type: 'k8s:/namespaces' })).toBeUndefined();
+  expect(read({ ...address, scope: [...address.scope, { dimension: 'namespace', value: 'another' }] })).toBeUndefined();
   expect(read({ ...address, type: 'k8s:inventory.example/widgets', scope: [{ dimension: 'zone', value: 'checkout' }] })).toBeUndefined();
 });
 

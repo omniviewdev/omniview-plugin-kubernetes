@@ -98,11 +98,9 @@ export function connectionName(connection: Nameable, list: readonly Nameable[]):
 }
 
 /**
- * The connection a page reads. Until the scope menus exist (tier C) the plugin owns what an absent connection means: a route that names none, or one the plugin does not know, takes the
- * plugin's first connection. A route holds an id. The page of a restored tab can hold an old one (before connection ids were derived they were the name of the context) or one of a connection
- * that has since gone: the page is not broken for it. It reads the first connection, and the lane says which one by its name, so the person sees what they are looking at; nothing prints the
- * stale id. While the connections are on their way there is no connection yet, so the page names none (the lane says it is loading) rather than print the route.
- * Object pages pass `none` so an explicit route cannot read an unrelated connection when the named connection goes away.
+ * A route without a connection reads the first one, if any. List and overview pages also use that fallback for an obsolete route id.
+ * Object pages pass `none`: an explicit route can only read the connection it names, never an unrelated one.
+ * While the connections are pending, the lane says it is loading instead of printing the route id.
  */
 export function useChosenConnection(plugin: string, route: string | undefined, missing: 'first' | 'none' = 'first'): PageConnection {
   const { connections } = useConnections({ plugin });

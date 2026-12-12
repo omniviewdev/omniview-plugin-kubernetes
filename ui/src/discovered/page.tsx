@@ -104,13 +104,17 @@ function DiscoveredObject({ kind, context, connectionID, name }: {
   readonly connectionID: string | undefined;
   readonly name: string;
 }) {
-  const namespace = kind.namespaced ? context.route.params.namespace ?? '' : undefined;
-  const view = useKindObject(kind, { pluginID: context.plugin, connectionID, name, namespace });
-  const { connect, record } = view;
+  const suppliedNamespace = context.route.params.namespace;
+  const namespace = kind.namespaced ? suppliedNamespace : undefined;
+  // The catalog may no longer describe the scope that the verified address named.
+  const scopeMatches = suppliedNamespace !== '' && kind.namespaced === (suppliedNamespace !== undefined);
+  const view = useKindObject(kind, { pluginID: context.plugin, connectionID: scopeMatches ? connectionID : undefined, name, namespace });
+  const { connect } = view;
+  const record = scopeMatches ? view.record : undefined;
   useEffect(() => {
     if (view.state.kind === 'disconnected') void connect();
   }, [view.state.kind, connect]);
-  const state: DetailState = namespace === '' ? { kind: 'not-found' } : detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace });
+  const state: DetailState = scopeMatches ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace }) : { kind: 'not-found' };
   const visual = state.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const body = fields(record?.record.body);
   const age = useAge(text(fields(body?.metadata)?.creationTimestamp), compactAge);

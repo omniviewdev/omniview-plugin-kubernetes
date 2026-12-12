@@ -61,7 +61,7 @@ it('starts the connection before the custom type can be discovered and offers re
   expect(native.refetch).toHaveBeenCalledOnce();
 });
 
-it('refreshes a cached catalog missing the requested kind, then opens the scoped object', () => {
+it('refreshes a missing catalog type but never reads outside the selected scope', () => {
   const type = 'k8s:inventory.late.example/inventorywidgets';
   const apiVersion = 'inventory.late.example/v1';
   const name = 'late-object';
@@ -90,11 +90,12 @@ it('refreshes a cached catalog missing the requested kind, then opens the scoped
   expect(native.refetch).toHaveBeenCalledOnce();
 
   native.fetching = false;
-  native.catalogData = [{
+  const descriptor: Runtime.ResourceType = {
     type, displayName: 'InventoryWidget', identityDimensions: [{ name: 'namespace', allowEmpty: false }],
     queryDimensions: [{ name: 'name', allowEmpty: false }], representations: [],
     capabilities: [{ operation: 'enumerate', scope: [] }],
-  }];
+  };
+  native.catalogData = [descriptor];
   view.rerender(<Body context={context} />);
   expect(screen.getByRole('heading', { name, exact: true })).toBeVisible();
   expect(screen.getByText(apiVersion)).toBeVisible();
@@ -102,4 +103,12 @@ it('refreshes a cached catalog missing the requested kind, then opens the scoped
     pluginID: 'kubernetes', connectionID: 'test-connection', namespace, name,
   });
   expect(native.refetch).toHaveBeenCalledOnce();
+
+  native.catalogData = [{ ...descriptor, identityDimensions: [] }];
+  view.rerender(<Body context={context} />);
+  expect(screen.getByText('Resource not found')).toBeVisible();
+  expect(screen.queryByText(apiVersion)).not.toBeInTheDocument();
+  expect(read.useKindObject).toHaveBeenLastCalledWith(expect.objectContaining({ type }), {
+    pluginID: 'kubernetes', connectionID: undefined, namespace: undefined, name,
+  });
 });
