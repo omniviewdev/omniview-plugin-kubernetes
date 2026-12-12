@@ -1,4 +1,4 @@
-import { isCancelledError, type HistoryHostV1, type HistoryInfoV1 } from '@omniviewdev/runtime/ui/v1';
+import { isCancelledError, type HistoryHostV1, type HistoryInfoV1 } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useState } from 'react';
 
 import { follow, recordingChanged } from './follow';

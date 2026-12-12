@@ -9,6 +9,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.opentelemetry.io/otel"
@@ -158,7 +159,7 @@ func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<-
 	}
 }
 
-func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []resourcev2.ActionDescriptor, err error) {
+func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []sdkaction.Descriptor, err error) {
 	err = p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {
 		snapshot, snapshotErr := p.snapshot(route)
 		if snapshotErr != nil {
@@ -196,7 +197,7 @@ func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.Ac
 type streamActionPreflightKey struct{}
 
 // StreamAction observes controller admission and the target read before the native helper takes over.
-func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- resourcev2.ActionEvent) (resultErr error) {
+func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) (resultErr error) {
 	name := ""
 	switch {
 	case request.Action == "drain" && request.Reference.Address.Type == "k8s:/nodes":
@@ -275,7 +276,7 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 }
 
 type nativeStreamingActionHelper interface {
-	StreamAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- resourcev2.ActionEvent) error
+	StreamAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest, chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error
 }
 
 func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSet, error) {

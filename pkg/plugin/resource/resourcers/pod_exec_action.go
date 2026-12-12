@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,28 +28,28 @@ const (
 	podDefaultContainerKey       = "kubectl.kubernetes.io/default-container"
 )
 
-func podExecActionDescriptor() resource.ActionDescriptor {
-	return resource.ActionDescriptor{
+func podExecActionDescriptor() sdkaction.Descriptor {
+	return sdkaction.Descriptor{
 		ID:    "exec",
 		Label: "Run Command",
 		Description: "Run one command in a pod container without a TTY and return stdout, stderr and exit code. " +
 			"Each stream is capped at 256 KiB. On timeout (default 30s, max 100s) the stream closes; the remote process may keep running.",
-		Icon:      "LuTerminal",
-		Scope:     resource.ActionScopeInstance,
-		Dangerous: true,
-		Confirmation: &resource.ActionConfirmation{
+		Icon:   "LuTerminal",
+		Scope:  sdkaction.ScopeInstance,
+		Effect: sdkaction.EffectDestructive,
+		Confirmation: &sdkaction.Confirmation{
 			Title:   "Run a command in pod {name}?",
 			Message: "The command can change workloads or access data available to the selected container. It may keep running after a timeout.",
 			Label:   "Run Command",
 		},
-		ParamsSchema: &resource.Schema{
-			Properties: map[string]resource.SchemaProperty{
-				"command":   {Type: resource.SchemaArray, Description: "Program and arguments; no shell is implied"},
-				"container": {Type: resource.SchemaString, Description: "Container name; defaults to the pod's default container"},
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments; no shell is implied"},
+				"container": {Type: sdkaction.SchemaString, Description: "Container name; defaults to the pod's default container"},
 				"timeoutSeconds": {
-					Type:        resource.SchemaInteger,
-					Minimum:     resource.PtrFloat64(1),
-					Maximum:     resource.PtrFloat64(podExecMaxTimeoutSeconds),
+					Type:        sdkaction.SchemaInteger,
+					Minimum:     sdkaction.Number("1"),
+					Maximum:     sdkaction.Number(strconv.Itoa(podExecMaxTimeoutSeconds)),
 					Description: "Seconds before the stream is closed (default 30)",
 				},
 			},

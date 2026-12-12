@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -40,34 +41,46 @@ type debugMount struct {
 	ReadOnly  bool   `json:"readOnly"`
 }
 
-func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{{
+func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{{
 		ID: "debug-create", Label: "Debug", Description: "Add a targeted ephemeral inspection container",
-		Icon: "LuBug", Scope: resource.ActionScopeInstance, Dangerous: true,
-		Confirmation: &resource.ActionConfirmation{
+		Icon: "LuBug", Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive,
+		Confirmation: &sdkaction.Confirmation{
 			Title:   "Add a debug container to pod {name}?",
 			Message: "This container cannot be removed from the pod. An elevated profile can grant additional access.",
 			Label:   "Add Debug Container",
 		},
-		ParamsSchema: &resource.Schema{
-			Properties: map[string]resource.SchemaProperty{
-				"podUID":               {Type: resource.SchemaString},
-				"name":                 {Type: resource.SchemaString},
-				"targetContainerName":  {Type: resource.SchemaString},
-				"image":                {Type: resource.SchemaString},
-				"command":              {Type: resource.SchemaArray},
-				"profile":              {Type: resource.SchemaString, Enum: []string{"restricted", "netadmin", "sysadmin"}},
-				"elevatedAcknowledged": {Type: resource.SchemaBoolean},
-				"imagePullPolicy":      {Type: resource.SchemaString, Enum: []string{"IfNotPresent", "Always"}},
-				"env":                  {Type: resource.SchemaObject},
-				"volumeMounts":         {Type: resource.SchemaArray},
+		ParamsSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"podUID":               {Type: sdkaction.SchemaString},
+				"name":                 {Type: sdkaction.SchemaString},
+				"targetContainerName":  {Type: sdkaction.SchemaString},
+				"image":                {Type: sdkaction.SchemaString},
+				"command":              {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}},
+				"profile":              {Type: sdkaction.SchemaString, Enum: []string{"restricted", "netadmin", "sysadmin"}},
+				"elevatedAcknowledged": {Type: sdkaction.SchemaBoolean},
+				"imagePullPolicy":      {Type: sdkaction.SchemaString, Enum: []string{"IfNotPresent", "Always"}},
+				"env":                  {Type: sdkaction.SchemaObject},
+				"volumeMounts": {
+					Type: sdkaction.SchemaArray,
+					Items: &sdkaction.SchemaProperty{
+						Type: sdkaction.SchemaObject,
+						Properties: map[string]sdkaction.SchemaProperty{
+							"name":      {Type: sdkaction.SchemaString},
+							"mountPath": {Type: sdkaction.SchemaString},
+							"readOnly":  {Type: sdkaction.SchemaBoolean},
+						},
+						Required:             []string{"name", "mountPath", "readOnly"},
+						AdditionalProperties: new(false),
+					},
+				},
 			},
 			Required: []string{"podUID", "name", "targetContainerName", "image"},
 		},
 	}, podExecActionDescriptor()}, nil
 }
 
-func (p *PodResourcer) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- resource.ActionEvent) error {
+func (p *PodResourcer) StreamAction(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error {
 	return &resource.ResourceOperationError{Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "Debug creation is not a streaming action."}
 }
 

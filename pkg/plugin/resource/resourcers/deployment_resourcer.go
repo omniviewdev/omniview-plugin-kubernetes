@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
@@ -130,15 +131,18 @@ func (d *DeploymentResourcer) ResolveRelationships(
 func (d *DeploymentResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
 			ID:           "restart",
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods in this deployment via a rolling update",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			Bulk:         true,
+			Presentation: &sdkaction.Presentation{Primary: true},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
 			Confirmation: rolloutRestartConfirmation("Deployment"),
 		},
@@ -147,20 +151,21 @@ func (d *DeploymentResourcer) GetActions(
 			Label:        "Rollout Restart",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "LuRefreshCw",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
 			Confirmation: rolloutRestartConfirmation("Deployment"),
-			ParamsSchema: &resource.Schema{},
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:          "scale",
 			Label:       "Scale",
 			Description: "Change the number of replicas",
 			Icon:        "LuScaling",
-			Scope:       resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{
-				Properties: map[string]resource.SchemaProperty{
-					"replicas": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(0), Description: "Desired number of replicas"},
+			Scope:       sdkaction.ScopeInstance,
+			Effect:      sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Description: "Desired number of replicas"},
 				},
 				Required: []string{"replicas"},
 			},
@@ -170,16 +175,18 @@ func (d *DeploymentResourcer) GetActions(
 			Label:        "Pause Rollout",
 			Description:  "Pause the current rollout",
 			Icon:         "LuPause",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "resume",
 			Label:        "Resume Rollout",
 			Description:  "Resume a paused rollout",
 			Icon:         "LuPlay",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
 }
@@ -207,7 +214,7 @@ func (d *DeploymentResourcer) StreamAction(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) error {
 	switch input.Action {
 	case "restart":
@@ -255,7 +262,7 @@ func (d *DeploymentResourcer) streamRestart(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
-	stream chan<- resource.ActionEvent,
+	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
 	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "restart", input)
 	defer func() { diagnostic.finish(resultErr) }()
@@ -302,7 +309,7 @@ func (d *DeploymentResourcer) streamRestart(
 	}
 	diagnostic.operation = "emit_ready"
 	select {
-	case stream <- resource.ActionEvent{Type: resource.ActionEventReady}:
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -378,7 +385,7 @@ func (d *DeploymentResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: resource.ActionEventProgress, Data: progress, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", false)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return ctx.Err()
@@ -398,7 +405,7 @@ func (d *DeploymentResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: resource.ActionEventComplete, Data: complete, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", true)}:
 				case <-ctx.Done():
 					return ctx.Err()
 				}

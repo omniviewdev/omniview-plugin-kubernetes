@@ -2,7 +2,7 @@ import { inspect } from 'node:util';
 
 import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
 import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -56,7 +56,7 @@ const world = vi.hoisted(() => ({
   listed: [] as Array<{ id: string; name: string; data: { context: string } }>,
 }));
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

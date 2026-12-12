@@ -1,5 +1,5 @@
 import type { IconName, LinkTarget } from '@omniviewdev/kit';
-import type { VisualKey } from '@omniviewdev/runtime/ui/v1';
+import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import type { PageV1, PaletteV1, SidebarNodeV1 } from '../contract/v1';
 import { OVERVIEW_ENTRY } from '../overview/entry';

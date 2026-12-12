@@ -1,5 +1,5 @@
 import type { MenuItem } from '@omniviewdev/kit';
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { LogSessionV1, PanelHostV1, RouteV1 } from '../../contract/v1';
@@ -13,7 +13,7 @@ import { podLogsCommand, type PodLogsCommand, type PodLogsInputs } from './comma
 // The Logs command of a Pod's header: what it does when it is pressed, and why it cannot be pressed. The panel handle is the host's (`ctx.panel`); here it is a recorder that answers a session. A
 // host that predates it leaves `ctx.panel` absent, and the command says so (the contract's rule: a plugin that needs the handle tests for it). The press itself is `../../logs/command`'s; what is the Pod's
 // is the reason it has no logs and the target it hands the host.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, openLogSession: vi.fn() };
 });

@@ -1,4 +1,4 @@
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { bodyOf, isObject, metadataOf, type ObjectMeta } from '../object';
 import { rulesOf, type Rules } from '../roles/rules';

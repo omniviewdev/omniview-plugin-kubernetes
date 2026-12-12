@@ -1,5 +1,5 @@
 import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
-import type { VisualKey } from '@omniviewdev/runtime/ui/v1';
+import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import type { ListFilterDefinition, RowDetail } from '../contract/page';
 import type { FilterListPageV1 } from '../contract/v1';

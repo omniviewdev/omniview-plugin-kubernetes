@@ -1,4 +1,4 @@
-import type * as Runtime from '@omniviewdev/runtime/ui/v1';
+import type * as Runtime from '@omniviewdev/runtime/ui/v2';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
@@ -15,7 +15,7 @@ const native = vi.hoisted(() => ({
   refetch: vi.fn(async () => {}),
 }));
 
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => ({
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...await importActual<typeof Runtime>(),
   useConnections: () => ({ connections: { data: [{ id: 'test-connection', name: 'Test' }], isPending: false } }),
   useConnectionReadiness: () => ({ phase: native.phase, connect: native.connect, retry: native.connect }),

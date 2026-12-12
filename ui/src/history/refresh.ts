@@ -1,5 +1,5 @@
 import { parseInstant } from '@omniviewdev/kit';
-import type { GraphHistoryNeighbourhood } from '@omniviewdev/runtime/ui/v1';
+import type { GraphHistoryNeighbourhood } from '@omniviewdev/runtime/ui/v2';
 
 // What a read that is made again does with what the tab already holds: whether the answer says anything the last one did not, and what instant it is complete up to. Pure.
 

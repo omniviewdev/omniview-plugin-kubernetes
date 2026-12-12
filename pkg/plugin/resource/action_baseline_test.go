@@ -12,6 +12,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ import (
 const actionBaselineConnection = "action-baseline"
 
 // Freeze the discovery inputs, not a copy of the action declarations. The fake
-// APIs expose every action template from the reviewed P0 inventory, including
+// APIs expose every action template from the reviewed inventory, including
 // verb- and subresource-gated editors. ConfigMap is an actionless control.
 func actionBaselineDiscovery() nativeDiscovery {
 	api := func(name, kind string, namespaced bool, verbs ...string) metav1.APIResource {
@@ -108,8 +109,8 @@ func connectActionBaselineProvider(t testing.TB, provider *kubernetesProvider, c
 // The serialized fixture contains public registry metadata only. No resource
 // records, action inputs, credentials, local Helm state, or kubeconfig are read.
 type actionBaselineCatalogFixture struct {
-	Catalog resourcev2.Catalog                       `json:"catalog"`
-	Actions map[string][]resourcev2.ActionDescriptor `json:"actions"`
+	Catalog resourcev2.Catalog                `json:"catalog"`
+	Actions map[string][]sdkaction.Descriptor `json:"actions"`
 }
 
 func readActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider, route resourcev2.AccessRoute) (actionBaselineCatalogFixture, error) {
@@ -119,7 +120,7 @@ func readActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider
 	if err != nil {
 		return actionBaselineCatalogFixture{}, err
 	}
-	fixture := actionBaselineCatalogFixture{Catalog: catalog, Actions: make(map[string][]resourcev2.ActionDescriptor, len(catalog.Types))}
+	fixture := actionBaselineCatalogFixture{Catalog: catalog, Actions: make(map[string][]sdkaction.Descriptor, len(catalog.Types))}
 	for _, typ := range catalog.Types {
 		if !slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool {
 			return capability.Operation == resourcev2.OperationAction
@@ -142,46 +143,43 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.NoError(t, err)
 	wantCounts := map[string]int{
 		"k8s:/configmaps": 0, "k8s:/nodes": 7, "k8s:/pods": 5, "k8s:/secrets": 2, "k8s:/serviceaccounts": 3,
-		"k8s:apps/daemonsets": 4, "k8s:apps/deployments": 8, "k8s:apps/statefulsets": 6, "k8s:batch/cronjobs": 5,
+		"k8s:apps/daemonsets": 4, "k8s:apps/deployments": 9, "k8s:apps/statefulsets": 7, "k8s:batch/cronjobs": 5,
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
-		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 2, "k8s:metrics.k8s.io/pods": 2,
+		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
 		helm.ReleaseType: 12, helm.RepositoryType: 3, helm.ChartType: 4, editorQueryType: 4, auditType: 0,
 	}
 	gotCounts := make(map[string]int, len(fixture.Catalog.Types))
 	ids := map[string]struct{}{}
-	scopes := map[resourcev2.ActionScope]int{}
-	var streaming, dangerous int
+	scopes := map[sdkaction.Scope]int{}
+	effects := map[sdkaction.Effect]int{}
+	var streaming int
 	for _, typ := range fixture.Catalog.Types {
 		actions := fixture.Actions[typ.Type]
 		gotCounts[typ.Type] = len(actions)
-		seen := make(map[string]bool, len(actions))
+		require.NoError(t, sdkaction.ValidateCatalog(actions), typ.Type)
 		for _, action := range actions {
-			require.False(t, seen[action.ID], "%s repeats %s", typ.Type, action.ID)
-			seen[action.ID] = true
 			ids[action.ID] = struct{}{}
 			scopes[action.Scope]++
+			effects[action.Effect]++
 			if action.Streaming {
 				streaming++
-			}
-			if action.Dangerous {
-				dangerous++
 			}
 		}
 	}
 	require.Len(t, fixture.Catalog.Types, len(wantCounts))
 	require.Equal(t, wantCounts, gotCounts)
 	require.Len(t, fixture.Actions, 19)
-	require.Len(t, ids, 48)
-	require.Equal(t, map[resourcev2.ActionScope]int{resourcev2.ActionScopeInstance: 53, resourcev2.ActionScopeType: 23}, scopes)
+	require.Len(t, ids, 50)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 56, sdkaction.ScopeType: 23}, scopes)
 	require.Equal(t, 4, streaming)
 
 	data, err := json.MarshalIndent(fixture, "", "  ")
 	require.NoError(t, err)
 	data = append(data, '\n')
-	t.Logf("types=%d action_types=%d descriptors=%d distinct_ids=%d instance=%d type=%d streaming=%d dangerous=%d json_bytes=%d sha256=%x",
-		len(gotCounts), len(fixture.Actions), scopes[resourcev2.ActionScopeInstance]+scopes[resourcev2.ActionScopeType],
-		len(ids), scopes[resourcev2.ActionScopeInstance], scopes[resourcev2.ActionScopeType], streaming, dangerous, len(data), sha256.Sum256(data))
+	t.Logf("types=%d action_types=%d descriptors=%d distinct_ids=%d instance=%d type=%d streaming=%d effects=%v json_bytes=%d sha256=%x",
+		len(gotCounts), len(fixture.Actions), scopes[sdkaction.ScopeInstance]+scopes[sdkaction.ScopeType],
+		len(ids), scopes[sdkaction.ScopeInstance], scopes[sdkaction.ScopeType], streaming, effects, len(data), sha256.Sum256(data))
 	if path := os.Getenv("OMNIVIEW_ACTION_BASELINE_CATALOG_OUT"); path != "" {
 		require.NoError(t, os.WriteFile(path, data, 0o644))
 	}

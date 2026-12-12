@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"go.uber.org/zap"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/storage/driver"
 	helmtime "helm.sh/helm/v3/pkg/time"
@@ -128,11 +130,79 @@ func TestHelmSQLNamedReadCancelsConnectionStartup(t *testing.T) {
 	}
 }
 
+func TestHelmSQLDryRunInstallDoesNotConnect(t *testing.T) {
+	t.Setenv("HELM_DRIVER", "sql")
+	t.Setenv("HELM_DRIVER_SQL_CONNECTION_STRING", helmSQLTestDSN("dbname=helm", map[string]string{"host": t.TempDir()}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("client-only preview called Kubernetes: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	ctx := resource.WithSession(context.Background(), resource.Session{Connection: &types.Connection{ID: "preview-fixture"}})
+	client := &clients.ClientSet{RESTConfig: &rest.Config{Host: server.URL}, HTTPClient: &http.Client{Transport: http.DefaultTransport}}
+	input, err := resource.ValueFromNative(map[string]interface{}{"name": "preview", "chart": saveHelmSQLPreviewChart(t)})
+	require.NoError(t, err)
+	namespaces := []string{"selected"}
+	result, err := NewHelmAncillary(zap.NewNop().Sugar(), nil).Action(ctx, client, resource.ActionRequest{
+		Action: "dry-run-install", Input: input,
+		TypeTarget: &resource.TypeActionTarget{Type: ReleaseType, Scope: resource.QueryScope{
+			{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &namespaces},
+		}},
+	})
+	require.NoError(t, err)
+	require.Contains(t, result.Map["data"].Map["manifest"].String, "# preview/selected revision 1")
+}
+
+func TestHelmSQLReadStorageRefusesMutationAndUnscopedReads(t *testing.T) {
+	read := &sqlReleaseReadDriver{ctx: context.Background(), namespace: "selected", name: "installed"}
+	const key = "sh.helm.release.v1.installed.v1"
+	rel := &release.Release{Name: "installed", Namespace: "selected", Version: 1}
+	require.ErrorIs(t, read.Create(key, rel), errHelmSQLReadOnly)
+	require.ErrorIs(t, read.Update(key, rel), errHelmSQLReadOnly)
+	_, err := read.Delete(key)
+	require.ErrorIs(t, err, errHelmSQLReadOnly)
+	_, err = read.List(func(*release.Release) bool { return true })
+	require.ErrorIs(t, err, errHelmSQLReadScope)
+	for _, key := range []string{"sh.helm.release.v1.other.v1", "sh.helm.release.v1.installed.v01", "sh.helm.release.v1.installed.v0"} {
+		_, err = read.Get(key)
+		require.ErrorIs(t, err, errHelmSQLReadScope)
+	}
+	for _, labels := range []map[string]string{
+		{"owner": "helm"},
+		{"name": "installed"},
+		{"name": "installed", "owner": "other"},
+		{"name": "other", "owner": "helm"},
+		{"name": "installed", "owner": "helm", "namespace": "other"},
+		{"name": "installed", "owner": "helm", "status": "failed"},
+		{"name": "installed", "owner": "helm", "status": "deployed"},
+	} {
+		_, err = read.Query(labels)
+		require.ErrorIs(t, err, errHelmSQLReadScope)
+	}
+
+	read.expectedRevision = new("observed")
+	_, err = read.Get(key)
+	require.ErrorIs(t, err, errHelmSQLReadScope)
+}
+
+func saveHelmSQLPreviewChart(t *testing.T) string {
+	t.Helper()
+	directory := t.TempDir()
+	require.NoError(t, chartutil.SaveDir(&chart.Chart{
+		Metadata: &chart.Metadata{Name: "preview", Version: "1.0.0", APIVersion: "v2"},
+		// A rendered comment lets Helm run its native validation and diff without objects to fetch.
+		Templates: []*chart.File{{Name: "templates/preview.yaml", Data: []byte(
+			"# {{ .Release.Name }}/{{ .Release.Namespace }} revision {{ .Release.Revision }}: {{ .Values.marker }}",
+		)}},
+	}, directory))
+	return filepath.Join(directory, "preview")
+}
+
 // These integration tests opt in with HELM_SQL_TEST_DSN. They use actual Helm SQL
 // migrations, PostgreSQL table locks, and pg_stat_activity, not a mock SQL driver.
 // The database user must be able to create schemas and roles in a disposable DB.
 func TestHelmSQLNamedReadCancelsBlockedQueries(t *testing.T) {
-	for _, phase := range []string{"schema acquisition", "initial named read", "custom labels", "current verification"} {
+	for _, phase := range []string{"schema acquisition", "initial named read", "custom labels", "current verification", "action history"} {
 		for _, ending := range []string{"cancel", "deadline", "acquisition policy"} {
 			if ending == "acquisition policy" && phase != "schema acquisition" {
 				continue
@@ -201,6 +271,10 @@ func TestHelmSQLNamedReadCancelsBlockedQueries(t *testing.T) {
 						}
 					case "current verification":
 						operationErr = snapshot.verifyCurrent(operationCtx, fixture.client, fixture.cfg)
+					case "action history":
+						_, operationErr = NewHelmAncillary(zap.NewNop().Sugar(), nil).Action(operationCtx, fixture.client, resource.ActionRequest{
+							Action: "get-history", Reference: fixture.target.Reference, Input: resource.Value{Kind: "map"},
+						})
 					default:
 						_, operationErr = getNamedRelease(operationCtx, fixture.client, fixture.cfg, "selected", "installed", nil)
 					}
@@ -298,9 +372,157 @@ func TestHelmSQLNamedReadPreservesIdentityAndAuthorization(t *testing.T) {
 	denied.Address.Scope = []resource.ScopeEntry{{Dimension: "namespace", Value: "other"}}
 	_, err = ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: denied})
 	require.ErrorIs(t, err, driver.ErrReleaseNotFound, "RLS-hidden releases must stay hidden")
+	input, err := resource.ValueFromNative(map[string]interface{}{"revision": int64(2)})
+	require.NoError(t, err)
+	_, err = ancillary.Action(fixture.ctx, fixture.client, resource.ActionRequest{
+		Action: "get-manifest", Reference: fixture.target.Reference, Input: input,
+	})
+	require.NoError(t, err, "versioned action reads must work under the same role")
+	input, err = resource.ValueFromNative(map[string]interface{}{"revision": int64(99)})
+	require.NoError(t, err)
+	_, err = ancillary.Action(fixture.ctx, fixture.client, resource.ActionRequest{
+		Action: "get-manifest", Reference: denied, Input: input,
+	})
+	require.ErrorIs(t, err, driver.ErrReleaseNotFound, "versioned action reads must respect RLS")
 	stillOwned, err := getNamedRelease(fixture.ctx, fixture.client, fixture.cfg, "selected", "installed", nil)
 	require.NoError(t, err, "configuration must keep its original SQL identity when environment changes")
 	require.Equal(t, 2, stillOwned.release.Version)
+}
+
+func TestHelmSQLReadActionsWithoutMigrations(t *testing.T) {
+	fixture := newHelmSQLFixture(t)
+	first := fixture.installed
+	first.Chart.Metadata = &chart.Metadata{Name: "installed", Version: "1.0.0", APIVersion: "v2"}
+	first.Config = map[string]interface{}{"marker": "deployed"}
+	first.Manifest = "# stored revision 1\n"
+	require.NoError(t, fixture.cfg.Releases.Update(first))
+
+	latest := *first
+	latest.Version = 10
+	latest.Manifest = "# stored revision 10\n"
+	latest.Info = &release.Info{FirstDeployed: first.Info.FirstDeployed, Status: release.StatusFailed, Notes: "latest notes"}
+	latest.Hooks = []*release.Hook{{Name: "verify-latest", Events: []release.HookEvent{release.HookTest}}}
+	latest.Config = map[string]interface{}{"marker": "failed"}
+	require.NoError(t, fixture.cfg.Releases.Create(&latest))
+	middle := *first
+	middle.Version = 2
+	middle.Manifest = "# stored revision 2\n"
+	middle.Info = &release.Info{FirstDeployed: first.Info.FirstDeployed, Status: release.StatusSuperseded}
+	require.NoError(t, fixture.cfg.Releases.Create(&middle))
+	foreign := *first
+	foreign.Version = 20
+	require.NoError(t, fixture.cfg.Releases.Create(&foreign))
+	_, err := fixture.db.ExecContext(fixture.ctx, "UPDATE releases_v1 SET owner = 'foreign' WHERE version = 20")
+	require.NoError(t, err)
+	foreign.Namespace, foreign.Version = "other", 99
+	require.NoError(t, fixture.cfg.Releases.Create(&foreign))
+
+	_, err = fixture.db.ExecContext(fixture.ctx, "ALTER TABLE gorp_migrations RENAME TO disabled_migrations")
+	require.NoError(t, err)
+	t.Setenv("HELM_DRIVER_SQL_CONNECTION_STRING", helmSQLTestDSN(fixture.dsn, map[string]string{
+		"default_transaction_read_only": "on",
+	}))
+	ancillary := NewHelmAncillary(zap.NewNop().Sugar(), nil)
+	run := func(actionID string, params map[string]interface{}) (resource.Value, error) {
+		t.Helper()
+		input, err := resource.ValueFromNative(params)
+		require.NoError(t, err)
+		return ancillary.Action(fixture.ctx, fixture.client, resource.ActionRequest{
+			Action: actionID, Reference: fixture.target.Reference, Input: input,
+		})
+	}
+
+	manifest, err := run("get-manifest", map[string]interface{}{})
+	require.NoError(t, err)
+	require.Equal(t, latest.Manifest, manifest.Map["data"].Map["manifest"].String)
+	manifest, err = run("get-manifest", map[string]interface{}{"revision": int64(2)})
+	require.NoError(t, err)
+	require.Equal(t, middle.Manifest, manifest.Map["data"].Map["manifest"].String)
+	_, err = run("get-manifest", map[string]interface{}{"revision": int64(20)})
+	require.ErrorIs(t, err, driver.ErrReleaseNotFound)
+
+	notes, err := run("get-notes", map[string]interface{}{})
+	require.NoError(t, err)
+	require.Equal(t, "latest notes", notes.Map["data"].Map["notes"].String)
+	hooks, err := run("get-hooks", map[string]interface{}{})
+	require.NoError(t, err)
+	require.Len(t, hooks.Map["data"].Map["hooks"].List, 1)
+	require.Equal(t, "verify-latest", hooks.Map["data"].Map["hooks"].List[0].Map["name"].String)
+
+	history, err := run("get-history", map[string]interface{}{"max": int64(2)})
+	require.NoError(t, err)
+	revisions := history.Map["data"].Map["revisions"].List
+	require.Len(t, revisions, 2)
+	require.Equal(t, "2", revisions[0].Map["version"].Int)
+	require.Equal(t, "10", revisions[1].Map["version"].Int)
+	diff, err := run("diff-revisions", map[string]interface{}{"revision1": int64(10), "revision2": int64(1)})
+	require.NoError(t, err)
+	require.Equal(t, latest.Manifest, diff.Map["data"].Map["revision1"].Map["manifest"].String)
+	require.Equal(t, first.Manifest, diff.Map["data"].Map["revision2"].Map["manifest"].String)
+
+	record, err := ancillary.Get(fixture.ctx, fixture.client, resource.GetRequest{Reference: fixture.target.Reference})
+	require.NoError(t, err)
+	require.NotNil(t, record.SourceRevision)
+	previewParams := map[string]interface{}{
+		"chart": saveHelmSQLPreviewChart(t), "expectedSourceRevision": *record.SourceRevision, "reuse_values": true,
+	}
+	preview, err := run("dry-run-upgrade", previewParams)
+	require.NoError(t, err)
+	require.Contains(t, preview.Map["data"].Map["manifest"].String, "# installed/selected revision 11: deployed")
+
+	readConfig, err := ancillary.release.getReadConfig(fixture.ctx, fixture.client, "selected")
+	require.NoError(t, err)
+	snapshot, err := getNamedRelease(fixture.ctx, fixture.client, readConfig, "selected", "installed", record.SourceRevision)
+	require.NoError(t, err)
+	latest.Info.FirstDeployed = latest.Info.FirstDeployed.Add(time.Hour)
+	require.NoError(t, fixture.cfg.Releases.Update(&latest))
+	previewInput, err := resource.ValueFromNative(previewParams)
+	require.NoError(t, err)
+	_, err = ancillary.release.executeDryRunUpgrade(fixture.ctx, fixture.client, readConfig, resource.ActionRequest{
+		Action: "dry-run-upgrade", Reference: fixture.target.Reference, Input: previewInput,
+	}, snapshot)
+	require.Equal(t, "RESET_REQUIRED", resource.ErrorCode(err), "Helm must not render a different source than the acquired snapshot")
+
+	_, err = fixture.db.ExecContext(fixture.ctx, "UPDATE releases_v1 SET status = 'failed' WHERE namespace = 'selected' AND version = 2")
+	require.NoError(t, err)
+	_, err = run("get-manifest", map[string]interface{}{"revision": int64(2)})
+	require.Equal(t, "RESET_REQUIRED", resource.ErrorCode(err), "SQL status must match the decoded release")
+
+	var migrationTableMissing bool
+	require.NoError(t, fixture.db.QueryRowContext(fixture.ctx, "SELECT to_regclass('gorp_migrations') IS NULL").Scan(&migrationTableMissing))
+	require.True(t, migrationTableMissing)
+}
+
+func TestHelmSQLUpgradePreviewKeepsDeployedFallbackFromSnapshot(t *testing.T) {
+	fixture := newHelmSQLFixture(t)
+	deployed := fixture.installed
+	failed := *deployed
+	failed.Version = 2
+	failed.Info = &release.Info{FirstDeployed: deployed.Info.FirstDeployed, Status: release.StatusFailed}
+	require.NoError(t, fixture.cfg.Releases.Create(&failed))
+
+	snapshot, err := getNamedRelease(fixture.ctx, fixture.client, fixture.cfg, deployed.Namespace, deployed.Name, nil)
+	require.NoError(t, err)
+	revision := snapshot.sourceRevision()
+	require.NotNil(t, revision)
+
+	cfg, err := newNamedReleaseConfig(fixture.ctx, fixture.client.RESTConfig, fixture.client.HTTPClient, deployed.Namespace)
+	require.NoError(t, err)
+	bindSQLReleaseReadStorage(fixture.ctx, cfg, deployed.Name, 1, revision)
+	latest, err := cfg.Releases.Last(deployed.Name)
+	require.NoError(t, err)
+	require.Equal(t, failed.Version, latest.Version)
+	require.Equal(t, release.StatusFailed, latest.Info.Status)
+
+	// Commit a new deployment between Helm's latest and deployed lookups.
+	replacement := *deployed
+	replacement.Version = 3
+	require.NoError(t, fixture.cfg.Releases.Create(&replacement))
+
+	fallback, err := cfg.Releases.Deployed(deployed.Name)
+	require.NoError(t, err)
+	require.Equal(t, deployed.Version, fallback.Version)
+	require.Equal(t, release.StatusDeployed, fallback.Info.Status)
 }
 
 type helmSQLFixture struct {
@@ -342,12 +564,29 @@ func newHelmSQLFixture(t *testing.T) *helmSQLFixture {
 	t.Setenv("HELM_DRIVER", "sql")
 	t.Setenv("HELM_DRIVER_SQL_CONNECTION_STRING", scopedDSN)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/version" {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected Kubernetes mutation: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var body string
+		switch r.URL.Path {
+		case "/version":
+			body = `{"major":"1","minor":"35","gitVersion":"v1.35.0"}`
+		case "/api":
+			body = `{"kind":"APIVersions","apiVersion":"v1","versions":["v1"]}`
+		case "/api/v1":
+			body = `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"v1","resources":[]}`
+		case "/apis":
+			body = `{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`
+		default:
 			http.Error(w, "unexpected Kubernetes request: "+r.URL.Path, http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"major":"1","minor":"35","gitVersion":"v1.35.0"}`)
+		if _, err := io.WriteString(w, body); err != nil && r.Context().Err() == nil {
+			t.Errorf("write Kubernetes discovery response: %v", err)
+		}
 	}))
 	t.Cleanup(server.Close)
 	client := &clients.ClientSet{RESTConfig: &rest.Config{Host: server.URL}, HTTPClient: &http.Client{Transport: http.DefaultTransport}}

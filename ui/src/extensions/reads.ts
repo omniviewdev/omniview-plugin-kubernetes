@@ -1,4 +1,4 @@
-import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v1';
+import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import type { MetadataRead } from '../overview/facts';

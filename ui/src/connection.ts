@@ -1,4 +1,4 @@
-import { useConnections, type Connection } from '@omniviewdev/runtime/ui/v1';
+import { useConnections, type Connection } from '@omniviewdev/runtime/ui/v2';
 
 import type { ShellScopeFace } from './contract/v1';
 import { namespacesOf, NAMESPACE_SCOPE, scopeFaceText, type NamespaceScope } from './sidebar/scope';

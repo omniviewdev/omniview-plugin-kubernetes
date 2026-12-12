@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -35,7 +36,7 @@ func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, a
 		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace}
 }
 
-func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- resource.ActionEvent, cause error) error {
+func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], cause error) error {
 	if err := sendUnknownActionOutcome(ctx, stream, "The restart was requested, but its outcome could not be observed."); err != nil {
 		return err
 	}

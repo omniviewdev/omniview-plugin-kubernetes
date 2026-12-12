@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,13 +53,13 @@ func TestDaemonSetResourcer_GetActions(t *testing.T) {
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, actions, 2)
+	requireRestartActionContract(t, actions)
 
 	assert.Equal(t, "restart", actions[0].ID)
-	assert.Equal(t, resource.ActionScopeInstance, actions[0].Scope)
+	assert.Equal(t, sdkaction.ScopeInstance, actions[0].Scope)
 	assert.True(t, actions[0].Streaming)
 	assert.Equal(t, "rollout-restart", actions[1].ID)
 	assert.False(t, actions[1].Streaming)
-	assert.NotNil(t, actions[1].ParamsSchema)
 }
 
 // ===================== Restart =====================
@@ -108,7 +109,7 @@ func TestDaemonSetResourcer_UnknownAction(t *testing.T) {
 
 func TestDaemonSetResourcer_StreamAction_UnsupportedAction(t *testing.T) {
 	r := newTestDaemonSetResourcer()
-	stream := make(chan resource.ActionEvent, 10)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 
 	err := r.StreamAction(context.Background(), nil, workloadActionRequest("foo", "", "", nil), stream)
 
@@ -121,13 +122,13 @@ func TestDaemonSetResourcer_StreamAction_UnsupportedAction(t *testing.T) {
 func TestDaemonSetResourcer_StreamAction_Restart_NotFound(t *testing.T) {
 	cs := newAppsDaemonSetClientSet()
 	r := newTestDaemonSetResourcer()
-	stream := make(chan resource.ActionEvent, 10)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 
 	err := r.StreamAction(context.Background(), cs, workloadActionRequest("restart", "nonexistent", "default", nil), stream)
 
 	require.Error(t, err)
 
-	var events []resource.ActionEvent
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	close(stream)
 	for ev := range stream {
 		events = append(events, ev)

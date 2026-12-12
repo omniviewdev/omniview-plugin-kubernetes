@@ -1,5 +1,5 @@
 import { avatarColorOf } from '@omniviewdev/kit';
-import { connectionVisualKey, folderVisualKey } from '@omniviewdev/runtime/ui/v1';
+import { connectionVisualKey, folderVisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import type { ConnectionsViewV1, SidebarNodeV1 } from '../contract/v1';
 

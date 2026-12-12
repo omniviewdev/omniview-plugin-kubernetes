@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
 	batchv1 "k8s.io/api/batch/v1"
@@ -41,31 +42,34 @@ func NewCronJobResourcer(logger *zap.SugaredLogger, opts ...Option) *CronJobReso
 func (c *CronJobResourcer) GetActions(
 	_ context.Context,
 	_ *clients.ClientSet,
-) ([]resource.ActionDescriptor, error) {
-	return []resource.ActionDescriptor{
+) ([]sdkaction.Descriptor, error) {
+	return []sdkaction.Descriptor{
 		{
 			ID:           "trigger",
 			Label:        "Run Now",
 			Description:  "Create a Job from this CronJob's job template immediately",
 			Icon:         "LuPlay",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "suspend",
 			Label:        "Suspend",
 			Description:  "Stop scheduling new Jobs for this CronJob",
 			Icon:         "LuPause",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "resume",
 			Label:        "Resume",
 			Description:  "Resume scheduling Jobs for this CronJob",
 			Icon:         "LuPlay",
-			Scope:        resource.ActionScopeInstance,
-			ParamsSchema: &resource.Schema{},
+			Scope:        sdkaction.ScopeInstance,
+			Effect:       sdkaction.EffectWrite,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 	}, nil
 }

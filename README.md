@@ -25,8 +25,8 @@ The native plugin and UI still ship together. `main` keeps the old UI until the 
 editors, the old UI's tests and tooling) describe `main`; they are rewritten when this branch is promoted.
 
 **The bundle.** `ui/dist/assets/entry.js`, one SystemJS bundle that exports `contributionV1` (`ui/src/entry.ts`): the sidebar entry Workloads › Pods and the
-Pods list page with its data hook. It imports only `react`, `@omniviewdev/kit` and the runtime's curated `@omniviewdev/runtime/ui/v1`, all served by the
-host as shared modules. The extension SDK's pure builders and the owner's point references are bundled locally;
+Pods list page with its data hook. It imports only `react`, `@omniviewdev/kit` and the runtime's curated `@omniviewdev/runtime/ui/v2`, all served by the
+host as shared modules. Hosts that only share `@omniviewdev/runtime/ui/v1` cannot load this bundle. The extension SDK's pure builders and the owner's point references are bundled locally;
 `ui/scripts/check-bundle.mjs` rejects external imports the host does not share.
 
 **Public UI extension points.** The package [`@omniviewdev/kubernetes-extension-points@1.1.0`](ui/extension-points/index.ts) exposes these named root exports:
@@ -98,11 +98,11 @@ plugin and ignores them. Resource search will be a `search` provider of the plug
 
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
 (`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package. `ui/src/contract/` holds the host contract as types only.
-To build against another host commit, from a clean checkout of it (never the owner's working tree):
+To build against another host commit that shares `@omniviewdev/runtime/ui/v2`, vendor from a clean checkout (never the owner's working tree):
 
 ```sh
 git -C <omniview> fetch origin
-git -C <omniview> worktree add <dir> --detach origin/main
+git -C <omniview> worktree add <dir> --detach <host-commit>
 hack/vendor-host.sh <dir>
 ```
 
@@ -1322,6 +1322,8 @@ Debug preferences discard unsaved drafts when reopened or switched to another
 connection, but preserve active drafts when saved defaults refresh.
 
 ### Building
+
+This checkout uses [Plugin SDK v0.37.0](https://github.com/omniviewdev/plugin-sdk/releases/tag/v0.37.0). Build with an Omniview host that supports the same resource wire version (`4`) and shares `@omniviewdev/runtime/ui/v2` for the UI bundle. The SDK release does not imply a compatible desktop release.
 
 ```sh
 # Build the backend and UI (Make forces GOWORK=off)

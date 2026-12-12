@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -67,6 +68,7 @@ func TestDeploymentResourcer_GetActions(t *testing.T) {
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, actions, 5)
+	requireRestartActionContract(t, actions)
 
 	ids := make([]string, len(actions))
 	for i, a := range actions {
@@ -76,18 +78,15 @@ func TestDeploymentResourcer_GetActions(t *testing.T) {
 	assert.True(t, actions[0].Streaming)
 	assert.Equal(t, "rollout-restart", ids[1])
 	assert.False(t, actions[1].Streaming)
-	assert.NotNil(t, actions[1].ParamsSchema)
 	assert.Equal(t, "scale", ids[2])
 	assert.Equal(t, "pause", ids[3])
 	assert.Equal(t, "resume", ids[4])
 
 	for _, a := range actions {
-		assert.Equal(t, resource.ActionScopeInstance, a.Scope)
+		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
+		assert.Equal(t, sdkaction.EffectWrite, a.Effect, a.ID)
+		assert.Equal(t, a.ID == "restart", a.Streaming, a.ID)
 	}
-	assert.True(t, actions[0].Streaming, "restart should be streaming")
-	assert.False(t, actions[1].Streaming, "scale should not be streaming")
-	assert.False(t, actions[2].Streaming, "pause should not be streaming")
-	assert.False(t, actions[3].Streaming, "resume should not be streaming")
 }
 
 // ===================== Restart =====================
@@ -252,7 +251,7 @@ func TestDeploymentResourcer_UnknownAction(t *testing.T) {
 
 func TestDeploymentResourcer_StreamAction_UnsupportedAction(t *testing.T) {
 	r := newTestDeploymentResourcer()
-	stream := make(chan resource.ActionEvent, 10)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 
 	err := r.StreamAction(context.Background(), nil, workloadActionRequest("scale", "", "", nil), stream)
 
@@ -265,14 +264,14 @@ func TestDeploymentResourcer_StreamAction_UnsupportedAction(t *testing.T) {
 func TestDeploymentResourcer_StreamAction_Restart_NotFound(t *testing.T) {
 	cs := newAppsDeploymentClientSet()
 	r := newTestDeploymentResourcer()
-	stream := make(chan resource.ActionEvent, 10)
+	stream := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 
 	err := r.StreamAction(context.Background(), cs, workloadActionRequest("restart", "nonexistent", "default", nil), stream)
 
 	require.Error(t, err)
 
 	// Failed native establishment emits neither readiness nor public progress.
-	var events []resource.ActionEvent
+	var events []sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
 	close(stream)
 	for ev := range stream {
 		events = append(events, ev)

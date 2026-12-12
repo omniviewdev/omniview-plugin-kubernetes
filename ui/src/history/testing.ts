@@ -9,7 +9,7 @@ import type {
   GraphHistoryVersions,
   HistoryInfoV1,
   ResourceReference,
-} from '@omniviewdev/runtime/ui/v1';
+} from '@omniviewdev/runtime/ui/v2';
 
 // What the tests of the History and Topology tabs are built from: a Pod and a Deployment of one connection, the versions and neighbourhoods the host would answer for them, and what the host says it records. The history is the test
 // double's (`createHistoryDouble` of the runtime's entry): nothing here reads a host.

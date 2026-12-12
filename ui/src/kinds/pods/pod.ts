@@ -1,4 +1,4 @@
-import { valueToJSON, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v1';
+import { valueToJSON, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 
 import type { ObjectMeta } from '../object';
 

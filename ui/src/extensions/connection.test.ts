@@ -1,4 +1,4 @@
-import type * as runtime from '@omniviewdev/runtime/ui/v1';
+import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import type { ConnectionStateV1, ConnectionV1 } from '../contract/v1';

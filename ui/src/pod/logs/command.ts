@@ -1,5 +1,5 @@
 import type { MenuItem } from '@omniviewdev/kit';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import { logsCommand, NO_PANEL, type LogsCommand } from '../../logs/command';

@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
@@ -8,7 +8,7 @@ import { openLogs } from './session';
 // What the plugin asks the host's log session API for, whatever it reads: one origin, the record the host holds of it, following, with a budget of lines for the whole view, and what the host
 // reopens a target with. The runtime is replaced by a recorder: what is under test is the request it is given, and that its answer reaches the host as it is. `openLogStream` throws: the plugin
 // reads its logs through the session API only, so a path that reached the stream of the earlier contract would fail here.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
     ...actual,

@@ -1,5 +1,5 @@
 import type { PageHeaderMenuItem } from '@omniviewdev/kit';
-import type { HostRecord } from '@omniviewdev/runtime/ui/v1';
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { PanelHostV1 } from '../contract/v1';
 import type { KindActions, KindActionsInput, KindDefinition, KindPageActions, KindRow } from '../kinds/definition';

@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,7 +14,7 @@ import { forgetWideRefusals } from './wideRefusals';
 
 // A choice above the cap is read as every namespace, which a person who may list in some namespaces and not in the cluster is refused (`useKindRows`). A prefetch reads that same wide plan, so it would be refused it on every hover: a
 // 403 in the audit log of a cluster for each of them. Once the cluster has refused it for a choice in a connection, nothing reads ahead of that list. The runtime is the fake of the sidebar's tests.
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
   return { ...actual, ...fakes };

@@ -1,4 +1,4 @@
-import * as runtime from '@omniviewdev/runtime/ui/v1';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ import { fake } from './sidebar/testing';
 // The opens the landing shows as Recent are recorded by every page of a connection (`landing/organization/recent.ts`: a page's data hook through `recorded`, a custom page of a connection in its Body), so a page that is added to the plugin and is left out of it would never mark its connection as opened.
 // This runs every page of a connection the plugin contributes (its data hook, or a custom page's Body), on one fake runtime with a connection that is connected, and holds each to recording the open.
 const held = vi.hoisted(() => ({ store: undefined as runtime.PluginData | undefined }));
-vi.mock('@omniviewdev/runtime/ui/v1', async (importActual) => {
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('./sidebar/testing');
   return {
