@@ -64,7 +64,7 @@ func TestRolloutWaitsForPatchedGeneration(t *testing.T) {
 			}()
 			select {
 			case event := <-events:
-				require.Equal(t, "ready", event.Type)
+				require.Equal(t, resource.ActionEventReady, event.Type)
 			case <-ctx.Done():
 				t.Fatal("restart never became ready")
 			}
@@ -85,13 +85,13 @@ func TestRolloutWaitsForPatchedGeneration(t *testing.T) {
 			require.NoError(t, <-done)
 			require.Len(t, events, 2, "stale status must not produce progress or success")
 			progress := <-events
-			require.Equal(t, "progress", progress.Type)
+			require.Equal(t, resource.ActionEventProgress, progress.Type)
 			require.NotNil(t, progress.Activity)
 			require.Equal(t, "units", progress.Activity.Progress.Kind)
 			require.Equal(t, "3", progress.Activity.Progress.Current)
 			require.Equal(t, "3", progress.Activity.Progress.Total)
 			complete := <-events
-			require.Equal(t, "complete", complete.Type)
+			require.Equal(t, resource.ActionEventComplete, complete.Type)
 			require.NotNil(t, complete.Activity)
 		})
 	}
@@ -127,13 +127,14 @@ func TestRolloutWatchErrorDoesNotSucceed(t *testing.T) {
 	}()
 	select {
 	case event := <-events:
-		require.Equal(t, "ready", event.Type)
+		require.Equal(t, resource.ActionEventReady, event.Type)
 	case <-ctx.Done():
 		t.Fatal("restart never became ready")
 	}
 	watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired})
-	require.ErrorContains(t, <-done, "observation lost")
-	require.Empty(t, events, "watch failure must not emit completion")
+	require.NoError(t, <-done)
+	expectEvent(t, events, resource.ActionEventUnknown)
+	require.Empty(t, events, "loss of observation must not emit completion")
 }
 
 func rolloutPodFixtures(kind string) []runtime.Object {
@@ -229,7 +230,7 @@ func TestRolloutRejectsReplacementAndSupersedingGeneration(t *testing.T) {
 				}()
 				select {
 				case event := <-events:
-					require.Equal(t, "ready", event.Type)
+					require.Equal(t, resource.ActionEventReady, event.Type)
 				case <-ctx.Done():
 					t.Fatal("restart never became ready")
 				}
@@ -312,14 +313,14 @@ func TestRolloutSuppressesUnchangedProgressButStillCompletes(t *testing.T) {
 	}()
 	select {
 	case event := <-events:
-		require.Equal(t, "ready", event.Type)
+		require.Equal(t, resource.ActionEventReady, event.Type)
 	case <-ctx.Done():
 		t.Fatal("restart never became ready")
 	}
 	watcher.Modify(workload.DeepCopy())
 	select {
 	case event := <-events:
-		require.Equal(t, "progress", event.Type)
+		require.Equal(t, resource.ActionEventProgress, event.Type)
 	case <-ctx.Done():
 		t.Fatal("restart never emitted progress")
 	}
@@ -329,5 +330,5 @@ func TestRolloutSuppressesUnchangedProgressButStillCompletes(t *testing.T) {
 	watcher.Modify(complete)
 	require.NoError(t, <-done)
 	require.Len(t, events, 1, "unchanged counters must not emit duplicate progress")
-	require.Equal(t, "complete", (<-events).Type, "completion must run even with unchanged progress counters")
+	require.Equal(t, resource.ActionEventComplete, (<-events).Type, "completion must run even with unchanged progress counters")
 }

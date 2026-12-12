@@ -35,6 +35,11 @@ func podExecActionDescriptor() resource.ActionDescriptor {
 		Icon:      "LuTerminal",
 		Scope:     resource.ActionScopeInstance,
 		Dangerous: true,
+		Confirmation: &resource.ActionConfirmation{
+			Title:   "Run a command in pod {name}?",
+			Message: "The command can change workloads or access data available to the selected container. It may keep running after a timeout.",
+			Label:   "Run Command",
+		},
 		ParamsSchema: &resource.Schema{
 			Properties: map[string]resource.SchemaProperty{
 				"command":   {Type: resource.SchemaArray, Description: "Program and arguments; no shell is implied"},

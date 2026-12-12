@@ -29,7 +29,7 @@ import (
 func editorTestBinding(group, version, plural, kind string, namespaced bool) nativeType {
 	return nativeType{GVR: schema.GroupVersionResource{Group: group, Version: version, Resource: plural}, API: metav1.APIResource{Name: plural, Kind: kind, Namespaced: namespaced, Verbs: metav1.Verbs{"create", "list", "get", "update"}}, Descriptor: resourcev2.ResourceType{Type: "k8s:" + group + "/" + plural}, Subresources: map[string]metav1.APIResource{"approval": {Verbs: metav1.Verbs{"update"}}}}
 }
-func editorTestValue(t *testing.T, input any) resourcev2.Value {
+func editorTestValue(t testing.TB, input any) resourcev2.Value {
 	t.Helper()
 	value, err := resourcev2.ValueFromNative(input)
 	if err != nil {

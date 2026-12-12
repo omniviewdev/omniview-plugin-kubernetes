@@ -351,12 +351,19 @@ func TestNodeDrainTelemetryFailures(t *testing.T) {
 				cancel()
 			}
 			err := r.StreamAction(ctx, cs, request, make(chan resource.ActionEvent, 32))
-			require.Error(t, err)
+			if tc.stage == "observing" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 			require.Equal(t, 1, logs.Len())
 			entry := logs.All()[0]
 			fields := entry.ContextMap()
 			assert.Equal(t, tc.stage, fields["stage"])
 			assert.Equal(t, tc.operation, fields["operation"])
+			if tc.stage == "observing" {
+				assert.Equal(t, "unknown", fields["outcome"])
+			}
 			assert.Equal(t, "worker", fields["resource_id"])
 			assert.Equal(t, "cluster", fields["connection"])
 			if tc.verb != "" {
@@ -390,8 +397,8 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		// The real handler must establish readiness before it mutates Kubernetes.
 		require.Len(t, stream, 2)
 		events = append(events, <-stream, <-stream)
-		require.Equal(t, "ready", events[0].Type)
-		require.Equal(t, "progress", events[1].Type)
+		require.Equal(t, resource.ActionEventReady, events[0].Type)
+		require.Equal(t, resource.ActionEventProgress, events[1].Type)
 		require.Equal(t, "cordoning", events[1].Data.Map["stage"].String)
 		return false, nil, nil
 	})
@@ -401,14 +408,14 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		events = append(events, event)
 	}
 	require.NotEmpty(t, events)
-	require.Equal(t, "ready", events[0].Type)
+	require.Equal(t, resource.ActionEventReady, events[0].Type)
 	readyCount := 0
 	for i, event := range events {
 		switch event.Type {
-		case "ready":
+		case resource.ActionEventReady:
 			readyCount++
 			require.Zero(t, i, "ready must precede every action event")
-		case "progress", "complete":
+		case resource.ActionEventProgress, resource.ActionEventComplete:
 			require.Equal(t, 1, readyCount, "SDK requires exactly one ready before action events")
 			require.NotNil(t, event.Activity)
 			require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
@@ -417,7 +424,7 @@ func TestNodeResourcer_Drain_ReadyBeforeProgressAndMutation(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, readyCount)
-	require.Equal(t, "complete", events[len(events)-1].Type)
+	require.Equal(t, resource.ActionEventComplete, events[len(events)-1].Type)
 }
 
 func TestNodeResourcer_Drain_CanceledBeforeReadyNeverMutates(t *testing.T) {
@@ -439,7 +446,7 @@ func TestNodeResourcer_Drain_CanceledAfterReadyNeverMutates(t *testing.T) {
 	}()
 	select {
 	case event := <-stream:
-		require.Equal(t, "ready", event.Type)
+		require.Equal(t, resource.ActionEventReady, event.Type)
 	case <-time.After(5 * time.Second):
 		t.Fatal("drain did not become ready")
 	}
@@ -536,10 +543,10 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 	}()
 	for {
 		event := <-stream
-		if event.Type == "ready" {
+		if event.Type == resource.ActionEventReady {
 			continue
 		}
-		require.NotEqual(t, "complete", event.Type)
+		require.NotEqual(t, resource.ActionEventComplete, event.Type)
 		if event.Data.Map["stage"].String == "waiting" {
 			require.Equal(t, "0", event.Data.Map["drained"].Int)
 			require.Equal(t, "0", event.Activity.Progress.Current)
@@ -548,7 +555,7 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 	}
 	require.NoError(t, cs.KubeClient.(*fake.Clientset).Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), pod.Namespace, pod.Name))
 	for _, event := range streamUntilDone(t, stream, done) {
-		if event.Type == "complete" {
+		if event.Type == resource.ActionEventComplete {
 			require.Equal(t, "1", event.Data.Map["drained"].Int)
 			return
 		}
@@ -579,7 +586,7 @@ func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
 	close(stream)
 	waiting := 0
 	for event := range stream {
-		if event.Type == "ready" {
+		if event.Type == resource.ActionEventReady {
 			continue
 		}
 		require.NotNil(t, event.Activity)
@@ -621,12 +628,12 @@ func TestNodeResourcer_Drain_SkipsUnselectedPods(t *testing.T) {
 			require.NoError(t, newTestNodeResourcer().StreamAction(context.Background(), cs, workloadActionRequest("drain", "worker", "", nil), stream))
 			close(stream)
 			for event := range stream {
-				if event.Type == "ready" {
+				if event.Type == resource.ActionEventReady {
 					continue
 				}
 				require.NotNil(t, event.Activity)
 				require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
-				if event.Type == "complete" {
+				if event.Type == resource.ActionEventComplete {
 					assert.Equal(t, "0", event.Data.Map["drained"].Int)
 					assert.Equal(t, "1", event.Data.Map["skipped"].Int)
 				}
@@ -669,10 +676,23 @@ func TestNodeResourcer_Drain_ErrorsNeverComplete(t *testing.T) {
 				})
 			}
 			stream := make(chan resource.ActionEvent, 32)
-			require.Error(t, newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream))
+			err := newTestNodeResourcer().StreamAction(ctx, cs, workloadActionRequest("drain", "worker", "", nil), stream)
+			if stage == "observation" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
 			close(stream)
+			var terminal resource.ActionEvent
 			for event := range stream {
-				require.NotEqual(t, "complete", event.Type)
+				require.NotEqual(t, resource.ActionEventComplete, event.Type)
+				terminal = event
+			}
+			if stage == "observation" {
+				require.Equal(t, resource.ActionEventUnknown, terminal.Type)
+				require.Equal(t, "PARTIAL_RESULT", resource.ErrorCode(terminal.Error))
+			} else {
+				require.NotEqual(t, resource.ActionEventUnknown, terminal.Type)
 			}
 		})
 	}
@@ -731,7 +751,7 @@ func TestNodeResourcer_Drain_ObservesOriginalPodAndGuardsForceDelete(t *testing.
 			close(stream)
 			completed := false
 			for event := range stream {
-				if event.Type == "complete" {
+				if event.Type == resource.ActionEventComplete {
 					completed = true
 					require.Equal(t, "1", event.Data.Map["drained"].Int)
 				}

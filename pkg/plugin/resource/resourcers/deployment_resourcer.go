@@ -133,13 +133,14 @@ func (d *DeploymentResourcer) GetActions(
 ) ([]resource.ActionDescriptor, error) {
 	return []resource.ActionDescriptor{
 		{
-			ID:          "restart",
-			Label:       "Rollout Restart",
-			Description: "Restart all pods in this deployment via a rolling update",
-			Icon:        "LuRefreshCw",
-			Scope:       resource.ActionScopeInstance,
-			Dangerous:   true,
-			Streaming:   true,
+			ID:           "restart",
+			Label:        "Rollout Restart",
+			Description:  "Restart all pods in this deployment via a rolling update",
+			Icon:         "LuRefreshCw",
+			Scope:        resource.ActionScopeInstance,
+			Dangerous:    true,
+			Streaming:    true,
+			Confirmation: rolloutRestartConfirmation("Deployment"),
 		},
 		{
 			ID:           "rollout-restart",
@@ -148,6 +149,7 @@ func (d *DeploymentResourcer) GetActions(
 			Icon:         "LuRefreshCw",
 			Scope:        resource.ActionScopeInstance,
 			Dangerous:    true,
+			Confirmation: rolloutRestartConfirmation("Deployment"),
 			ParamsSchema: &resource.Schema{},
 		},
 		{
@@ -300,7 +302,7 @@ func (d *DeploymentResourcer) streamRestart(
 	}
 	diagnostic.operation = "emit_ready"
 	select {
-	case stream <- resource.ActionEvent{Type: "ready"}:
+	case stream <- resource.ActionEvent{Type: resource.ActionEventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -326,20 +328,13 @@ func (d *DeploymentResourcer) streamRestart(
 			return ctx.Err()
 
 		case observation, ok := <-observations:
-			if !ok {
-				// The channel also closes when the context ends (the goroutine that fills it stops with it): both cases are then ready and the select may take this one.
-				if err := ctx.Err(); err != nil {
-					return err
+			if err, lost := observation.failure(ok); err != nil {
+				if lost {
+					return diagnostic.observationLost(ctx, stream, err)
 				}
-				return fmt.Errorf("watch channel closed")
-			}
-			if observation.err != nil {
-				return observation.err
+				return err
 			}
 			event := observation.event
-			if event.Type == watch.Error || event.Type == watch.Deleted {
-				return fmt.Errorf("deployment rollout observation lost: %s", event.Type)
-			}
 			if object, ok := event.Object.(metav1.Object); ok {
 				if err := nativeActionObjectMatches(input, object); err != nil {
 					return err
@@ -366,7 +361,7 @@ func (d *DeploymentResourcer) streamRestart(
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "Deployment", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
-				return err
+				return diagnostic.observationLost(ctx, stream, err)
 			}
 			diagnostic.operation = "observe"
 
@@ -383,7 +378,7 @@ func (d *DeploymentResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: "progress", Data: progress, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", false)}:
+				case stream <- resource.ActionEvent{Type: resource.ActionEventProgress, Data: progress, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return ctx.Err()
@@ -403,7 +398,7 @@ func (d *DeploymentResourcer) streamRestart(
 					return err
 				}
 				select {
-				case stream <- resource.ActionEvent{Type: "complete", Data: complete, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", true)}:
+				case stream <- resource.ActionEvent{Type: resource.ActionEventComplete, Data: complete, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", true)}:
 				case <-ctx.Done():
 					return ctx.Err()
 				}

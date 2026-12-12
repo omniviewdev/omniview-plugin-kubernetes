@@ -67,22 +67,27 @@ func boundaryProvider(t *testing.T, client *dynamicfake.FakeDynamicClient) (*res
 	return controller, destroyed
 }
 
+func nativeBoundaryGRPCClient(t *testing.T, ctx context.Context, provider resourcev2.Provider) *resourceplugin.Client {
+	t.Helper()
+	server := grpc.NewServer(resourceplugin.ServerOptions()...)
+	resourceplugin.RegisterServer(server, provider)
+	listener := bufconn.Listen(1 << 20)
+	go server.Serve(listener)
+	t.Cleanup(func() { server.Stop(); listener.Close() })
+	connection, err := grpc.DialContext(ctx, "passthrough:///native", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	require.NoError(t, err)
+	t.Cleanup(func() { connection.Close() })
+	return resourceplugin.NewClient(connection)
+}
+
 func TestIntegrationNativeBoundaryThroughGRPC(t *testing.T) {
 	object := boundaryObject("native-name", "selected")
 	object.Object["spec"] = map[string]any{"exact": int64(9223372036854775807), "document": strings.Repeat("x", 2<<20), "unrelated": "preserved"}
 	backend := boundaryClient(object, boundaryObject("native-name", "other"))
 	controller, destroyed := boundaryProvider(t, backend)
-	server := grpc.NewServer(resourceplugin.ServerOptions()...)
-	resourceplugin.RegisterServer(server, controller)
-	listener := bufconn.Listen(1 << 20)
-	go server.Serve(listener)
-	t.Cleanup(func() { server.Stop(); listener.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	connection, err := grpc.DialContext(ctx, "passthrough:///native", grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
-	require.NoError(t, err)
-	t.Cleanup(func() { connection.Close() })
-	client := resourceplugin.NewClient(connection)
+	client := nativeBoundaryGRPCClient(t, ctx, controller)
 	request := boundaryGet()
 	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: request.Route})
 	require.NoError(t, err)

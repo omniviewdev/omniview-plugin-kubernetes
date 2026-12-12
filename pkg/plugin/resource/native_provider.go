@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -105,13 +106,14 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger, provider.nativeKinds)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
-		DynamicSources:      true,
-		Catalog:             provider.catalog,
-		Registrations:       append(provider.helmAncillary.Registrations(), auditRegistration()),
-		ResolveRegistration: provider.registration,
-		RelatedReads:        []resourcev2.RelatedReadRegistration[clients.ClientSet]{serviceNeighborsRegistration()},
-		ErrorClassifier:     &kubeErrorClassifier{},
-		ConnectionMetadata:  provider.connectionMetadataFacts,
+		DynamicSources:          true,
+		DynamicStreamingActions: true,
+		Catalog:                 provider.catalog,
+		Registrations:           append(provider.helmAncillary.Registrations(), auditRegistration()),
+		ResolveRegistration:     provider.registration,
+		RelatedReads:            []resourcev2.RelatedReadRegistration[clients.ClientSet]{serviceNeighborsRegistration()},
+		ErrorClassifier:         &kubeErrorClassifier{},
+		ConnectionMetadata:      provider.connectionMetadataFacts,
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 			LoadConnections: provider.connections.LoadConnections,
 			CreateClient: func(ctx context.Context, _ types.Connection) (*clients.ClientSet, error) {
@@ -374,6 +376,24 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 			return helper.ExecuteAction(ctx, client, request)
 		}
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unknown Kubernetes action")
+	}
+	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action resourcev2.ActionDescriptor) bool { return action.Streaming }) {
+		registration.StreamAction = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, stream chan<- resourcev2.ActionEvent) error {
+			operation, _ := ctx.Value(streamActionPreflightKey{}).(*string)
+			if operation != nil {
+				*operation = "get_resource"
+				if request.Action == "drain" {
+					*operation = "get_node"
+				}
+			}
+			if _, err := NativeGet(ctx, nil, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, representation); err != nil {
+				return err
+			}
+			if operation != nil {
+				*operation = "" // The helper owns subsequent diagnostics.
+			}
+			return helper.StreamAction(ctx, client, request, stream)
+		}
 	}
 	if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR, resourcers.WithFacts(binding.Facts))

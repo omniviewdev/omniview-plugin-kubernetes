@@ -43,6 +43,11 @@ func secretValueDescriptor() resourcev2.ActionDescriptor {
 		Description: "Reads the value of one key of this Secret. It hands out a credential: run it only for a person who asked to see that value.",
 		Scope:       resourcev2.ActionScopeInstance,
 		Dangerous:   true,
+		Confirmation: &resourcev2.ActionConfirmation{
+			Title:   "Reveal a value from Secret {name}?",
+			Message: "This displays the selected key's value. It may contain credentials; do not share it.",
+			Label:   "Reveal Value",
+		},
 		ParamsSchema: &resourcev2.Schema{
 			Properties: map[string]resourcev2.SchemaProperty{
 				"key":             {Type: resourcev2.SchemaString, Description: "The key of the entry of the Secret's data to read."},

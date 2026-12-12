@@ -62,7 +62,7 @@ func TestRestartReadyRequiresNativePatchAndWatchAcceptance(t *testing.T) {
 				}
 				select {
 				case event := <-events:
-					if event.Type != "ready" {
+					if event.Type != resource.ActionEventReady {
 						t.Fatalf("first event was not concrete ready: %+v", event)
 					}
 				case <-time.After(time.Second):
@@ -81,7 +81,7 @@ func TestRestartReadyRequiresNativePatchAndWatchAcceptance(t *testing.T) {
 					t.Fatal("native watch remained open after cancellation")
 				}
 				// The SDK caller owns channel closure after the provider returns.
-				events <- resource.ActionEvent{Type: "caller-owned"}
+				events <- resource.ActionEvent{Type: resource.ActionEventCancelled}
 				close(events)
 			})
 		}

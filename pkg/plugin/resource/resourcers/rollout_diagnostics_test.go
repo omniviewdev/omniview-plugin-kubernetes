@@ -100,7 +100,7 @@ func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
 					done <- run(ctx, &clients.ClientSet{KubeClient: kube}, workloadActionRequest("restart", "private-name", "private-namespace", nil), events)
 				}()
 				if cancelStream {
-					require.Equal(t, "ready", (<-events).Type)
+					require.Equal(t, resource.ActionEventReady, (<-events).Type)
 					cancel()
 				}
 				require.Error(t, <-done)

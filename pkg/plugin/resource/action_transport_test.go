@@ -1,0 +1,282 @@
+package resource
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/omniview/kubernetes/pkg/connid"
+	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Only the Kubernetes API is substituted. Use the plugin's provider, SDK
+// controller, and gRPC service, with the frozen discovery inputs and no local state.
+func startActionTransport(t *testing.T, ctx context.Context, hook func(http.ResponseWriter, *http.Request) bool) (*resourceplugin.Client, resourcev2.AccessRoute, resourcev2.Catalog) {
+	t.Helper()
+	t.Setenv("HELM_DRIVER", "secret")
+	api, _ := newRefreshHTTPFixture(t)
+	documents := map[string]string{
+		kubeSystemPath: `{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"fixture-cluster"}}`,
+	}
+	groups := metav1.APIGroupList{}
+	for _, list := range actionBaselineDiscovery().lists {
+		group, version, grouped := strings.Cut(list.GroupVersion, "/")
+		if !grouped {
+			documents["/api/"+list.GroupVersion] = mustJSON(t, list)
+			continue
+		}
+		entry := metav1.GroupVersionForDiscovery{GroupVersion: list.GroupVersion, Version: version}
+		groups.Groups = append(groups.Groups, metav1.APIGroup{Name: group, Versions: []metav1.GroupVersionForDiscovery{entry}, PreferredVersion: entry})
+		documents["/apis/"+list.GroupVersion] = mustJSON(t, list)
+	}
+	documents["/apis"] = mustJSON(t, groups)
+	api.setDocuments(documents)
+	api.mu.Lock()
+	api.hook = hook
+	api.mu.Unlock()
+
+	const profile = "action-transport"
+	configFile := filepath.Join(t.TempDir(), "config")
+	writeInventoryKubeconfig(t, configFile, api.url, profile)
+	provider, err := newKubernetesProvider(zap.NewNop().Sugar(), func(string) {})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, provider.Close()) })
+	connection := types.Connection{ID: profile, Name: "Isolated action API", Data: map[string]any{"kubeconfig": configFile, connid.DataKeyContext: profile}}
+	require.NoError(t, provider.ApplyConnections(ctx, []types.Connection{connection}))
+	status, err := provider.StartConnection(ctx, connection.ID)
+	require.NoError(t, err)
+	require.Equal(t, types.ConnectionStatusConnected, status.Status)
+
+	client := nativeBoundaryGRPCClient(t, ctx, provider)
+	route := resourcev2.AccessRoute{Connection: connection.ID}
+	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: route})
+	require.NoError(t, err)
+	return client, route, catalog
+}
+
+func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, route, catalog := startActionTransport(t, ctx, nil)
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	features, err := client.Features(ctx)
+	require.NoError(t, err)
+	require.True(t, features.Has(resourcev2.FeatureStreamingActions))
+
+	want := map[string][]string{
+		helm.ReleaseType:        {"upgrade", "rollback"},
+		"k8s:/nodes":            {"drain"},
+		"k8s:/pods":             {"debug-create", "exec"},
+		"k8s:/secrets":          {secretValueAction},
+		"k8s:apps/daemonsets":   {"restart", "rollout-restart"},
+		"k8s:apps/deployments":  {"restart", "rollout-restart"},
+		"k8s:apps/statefulsets": {"restart", "rollout-restart"},
+	}
+	got := make(map[string][]string, len(want))
+	for _, typ := range catalog.Types {
+		if !slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool { return capability.Operation == resourcev2.OperationAction }) {
+			continue
+		}
+		actions, err := client.GetActions(ctx, route, typ.Type)
+		require.NoError(t, err, "discover actions for %s", typ.Type)
+		for _, action := range actions {
+			if !action.Dangerous || action.Hidden {
+				continue
+			}
+			got[typ.Type] = append(got[typ.Type], action.ID)
+			require.NotNil(t, action.Confirmation, "%s %s", typ.Type, action.ID)
+			require.Contains(t, action.Confirmation.Title, "{name}")
+			require.NotEmpty(t, strings.TrimSpace(action.Confirmation.Message))
+		}
+	}
+	require.Len(t, got, len(want))
+	for typ, ids := range want {
+		require.ElementsMatch(t, ids, got[typ], "%s visible dangerous actions", typ)
+	}
+}
+
+func discoveredStreamRequest(t *testing.T, ctx context.Context, client *resourceplugin.Client, route resourcev2.AccessRoute, ref resourcev2.ResourceReference, id string) resourcev2.ActionRequest {
+	t.Helper()
+	actions, err := client.GetActions(ctx, route, ref.Address.Type)
+	require.NoError(t, err)
+	index := slices.IndexFunc(actions, func(action resourcev2.ActionDescriptor) bool { return action.ID == id })
+	require.NotEqual(t, -1, index, "action %s is not discoverable", id)
+	return resourcev2.ActionRequest{
+		Route: route, Reference: ref, Action: id, ExpectedDescriptor: &actions[index],
+		Input: resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{}},
+	}
+}
+
+func TestNativeDrainAdmissionThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var patches atomic.Int32
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/nodes/worker":
+			if r.Method == http.MethodPatch {
+				var patch corev1.Node
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&patch))
+				assert.Equal(t, "worker-uid", string(patch.UID))
+				assert.True(t, patch.Spec.Unschedulable)
+				patches.Add(1)
+			}
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid","resourceVersion":"1"},"spec":{"unschedulable":`+strconv.FormatBool(patches.Load() != 0)+`}}`)
+		case "/api/v1/pods":
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[]}`)
+		default:
+			return false
+		}
+		return true
+	})
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	uid := "worker-uid"
+	request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+		Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
+		Incarnation: &uid,
+	}, "drain")
+	events := make(chan resourcev2.ActionEvent, 8)
+	replaced := request
+	staleUID := "replaced-uid"
+	replaced.Reference.Incarnation = &staleUID
+	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(client.StreamAction(ctx, replaced, events)))
+	require.Empty(t, events)
+	require.Zero(t, patches.Load(), "a stale incarnation must not be cordoned")
+
+	require.NoError(t, client.StreamAction(ctx, request, events))
+	require.GreaterOrEqual(t, len(events), 3)
+	require.Equal(t, resourcev2.ActionEventReady, (<-events).Type)
+	progress := <-events
+	require.Equal(t, resourcev2.ActionEventProgress, progress.Type)
+	require.NotNil(t, progress.Data)
+	require.Equal(t, "cordoning", progress.Data.Map["stage"].String)
+	close(events)
+	var terminal resourcev2.ActionEvent
+	for event := range events {
+		terminal = event
+	}
+	require.Equal(t, resourcev2.ActionEventComplete, terminal.Type)
+	require.Equal(t, int32(1), patches.Load())
+}
+
+func TestNativeRestartAdmissionAndCancellationThroughGRPC(t *testing.T) {
+	testNativeRestartTerminationThroughGRPC(t, false)
+}
+
+func TestNativeRestartWatchClosureReportsUnknownThroughGRPC(t *testing.T) {
+	testNativeRestartTerminationThroughGRPC(t, true)
+}
+
+func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var patches atomic.Int32
+	releaseWatch := make(chan struct{})
+	watchDone := make(chan struct{})
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/default/deployments/web":
+			if r.Method == http.MethodPatch {
+				var patch appsv1.Deployment
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&patch))
+				assert.Equal(t, "web-uid", string(patch.UID))
+				assert.NotEmpty(t, patch.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
+				patches.Add(1)
+			}
+			// Status has not caught up with the generation; polling cannot complete this rollout.
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"default","uid":"web-uid","resourceVersion":"3","generation":3},"spec":{"replicas":1}}`)
+		case "/apis/apps/v1/namespaces/default/deployments":
+			assert.Equal(t, "true", r.URL.Query().Get("watch"))
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-releaseWatch:
+			}
+			close(watchDone)
+		default:
+			return false
+		}
+		return true
+	})
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	uid := "web-uid"
+	request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+		Address: resourcev2.ResourceAddress{
+			Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:apps/deployments", ID: "web",
+			Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "default"}},
+		},
+		Incarnation: &uid,
+	}, "restart")
+	wrongLane := request
+	wrongLane.Action, wrongLane.ExpectedDescriptor = "rollout-restart", nil
+	rejectedEvents := make(chan resourcev2.ActionEvent, 8)
+	require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(client.StreamAction(ctx, wrongLane, rejectedEvents)))
+	require.Empty(t, rejectedEvents)
+	require.Zero(t, patches.Load(), "finite actions must not dispatch on the streaming lane")
+
+	request.OperationID = "fixture-restart"
+	events := make(chan resourcev2.ActionEvent)
+	done := make(chan error, 1)
+	go func() { done <- client.StreamAction(ctx, request, events) }()
+	select {
+	case ready := <-events:
+		require.Equal(t, resourcev2.ActionEventReady, ready.Type)
+	case err := <-done:
+		t.Fatalf("restart ended before readiness: %v", err)
+	case <-ctx.Done():
+		t.Fatal("restart never became ready")
+	}
+	require.Equal(t, int32(1), patches.Load())
+	if closeWatch {
+		close(releaseWatch)
+	} else {
+		found, err := client.CancelAction(ctx, request.OperationID)
+		require.NoError(t, err)
+		require.True(t, found)
+	}
+	select {
+	case terminal := <-events:
+		if closeWatch {
+			require.Equal(t, resourcev2.ActionEventUnknown, terminal.Type)
+			require.Equal(t, "PARTIAL_RESULT", resourcev2.ErrorCode(terminal.Error))
+		} else {
+			require.Equal(t, resourcev2.ActionEventCancelled, terminal.Type)
+			require.Nil(t, terminal.Error)
+		}
+	case err := <-done:
+		t.Fatalf("restart ended without a terminal event: %v", err)
+	case <-ctx.Done():
+		t.Fatal("restart never reported a terminal event")
+	}
+	require.NoError(t, <-done)
+	select {
+	case <-watchDone:
+	case <-ctx.Done():
+		t.Fatal("native watch did not stop")
+	}
+	if !closeWatch {
+		found, err := client.CancelAction(ctx, request.OperationID)
+		require.NoError(t, err)
+		require.False(t, found, "terminal operation must no longer be cancellable")
+	}
+}

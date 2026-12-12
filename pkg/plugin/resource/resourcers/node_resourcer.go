@@ -119,6 +119,11 @@ func (n *NodeResourcer) GetActions(
 			Scope:       resource.ActionScopeInstance,
 			Dangerous:   true,
 			Streaming:   true,
+			Confirmation: &resource.ActionConfirmation{
+				Title:   "Drain node {name}?",
+				Message: "This cordons the node and evicts eligible pods. It can interrupt workloads and delete emptyDir data. Force can bypass disruption budgets.",
+				Label:   "Drain Node",
+			},
 			ParamsSchema: &resource.Schema{
 				Properties: map[string]resource.SchemaProperty{
 					"gracePeriodSeconds": {Type: resource.SchemaInteger, Description: "Seconds to wait for graceful termination (handler default 30); -1 uses each pod's native termination grace period"},
@@ -255,10 +260,18 @@ func (n *NodeResourcer) executeDrain(
 	failedPodName, failedPodNamespace := "", ""
 	total, drained, skipped := 0, 0, 0
 	selectionKnown, cordonKnown, cordoned := false, false, false
+	var observationErr error
 	defer func() {
-		result := diag.ClassifyError(resultErr, stage == "validation")
+		diagnosticErr := resultErr
+		if observationErr != nil {
+			diagnosticErr = observationErr
+		}
+		result := diag.ClassifyError(diagnosticErr, stage == "validation")
 		outcome, classification, reason, status := result.Outcome, result.Class, result.Reason, result.StatusCode
-		if resultErr != nil {
+		if observationErr != nil {
+			outcome = "unknown"
+		}
+		if diagnosticErr != nil {
 			span.SetStatus(codes.Error, classification)
 		}
 		attrs := []attribute.KeyValue{
@@ -278,7 +291,7 @@ func (n *NodeResourcer) executeDrain(
 			attrs = append(attrs, attribute.Bool("cordon.succeeded", cordoned))
 			fields = append(fields, "cordon_succeeded", cordoned)
 		}
-		if resultErr != nil {
+		if diagnosticErr != nil {
 			attrs = append(attrs, attribute.String("error.class", classification))
 			fields = append(fields, "error_class", classification)
 			if failedPodName != "" {
@@ -348,12 +361,12 @@ func (n *NodeResourcer) executeDrain(
 		return err
 	}
 	select {
-	case stream <- resource.ActionEvent{Type: "ready"}:
+	case stream <- resource.ActionEvent{Type: resource.ActionEventReady}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	stage, operation = "cordoning", "emit_progress"
-	emit := func(eventType, stage, message string) error {
+	emit := func(eventType resource.ActionEventType, stage, message string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -385,7 +398,7 @@ func (n *NodeResourcer) executeDrain(
 			return ctx.Err()
 		}
 	}
-	if err := emit("progress", "cordoning", "Cordoning node"); err != nil {
+	if err := emit(resource.ActionEventProgress, "cordoning", "Cordoning node"); err != nil {
 		return err
 	}
 	operation = "patch_node"
@@ -395,23 +408,23 @@ func (n *NodeResourcer) executeDrain(
 		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, err)
 	}
 	cordonKnown, cordoned = true, node.Spec.Unschedulable
-	checkNode := func() error {
+	checkNode := func() (lost bool, err error) {
 		operation = "get_node"
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		current, err := client.KubeClient.CoreV1().Nodes().Get(ctx, node.Name, metav1.GetOptions{})
 		if err != nil {
-			return fmt.Errorf("failed to check drained node: %w", err)
+			return !apierrors.IsNotFound(err), fmt.Errorf("failed to check drained node: %w", err)
 		}
 		if current.UID != node.UID {
 			operation = "check_node_incarnation"
-			return fmt.Errorf("node %s incarnation changed during drain", node.Name)
+			return false, fmt.Errorf("node %s incarnation changed during drain", node.Name)
 		}
-		return nil
+		return false, nil
 	}
 	stage, operation = "selecting", "emit_progress"
-	if err := emit("progress", "selecting", "Selecting pods on cordoned node"); err != nil {
+	if err := emit(resource.ActionEventProgress, "selecting", "Selecting pods on cordoned node"); err != nil {
 		return err
 	}
 	operation = "list_pods"
@@ -445,11 +458,11 @@ func (n *NodeResourcer) executeDrain(
 	selectionKnown = true
 	stage = "evicting"
 	for _, pod := range selected {
-		if err := checkNode(); err != nil {
+		if _, err := checkNode(); err != nil {
 			return err
 		}
 		operation = "emit_progress"
-		if err := emit("progress", "evicting", "Evicting selected pods"); err != nil {
+		if err := emit(resource.ActionEventProgress, "evicting", "Evicting selected pods"); err != nil {
 			return err
 		}
 		eviction := &policyv1.Eviction{
@@ -462,7 +475,7 @@ func (n *NodeResourcer) executeDrain(
 				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
 				return fmt.Errorf("failed to evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
 			}
-			if err := checkNode(); err != nil {
+			if _, err := checkNode(); err != nil {
 				return err
 			}
 			operation = "delete_pod"
@@ -476,12 +489,14 @@ func (n *NodeResourcer) executeDrain(
 		}
 	}
 	stage, operation = "observing", "emit_progress"
-	if err := emit("progress", "waiting", "Waiting for selected pods to terminate"); err != nil {
+	if err := emit(resource.ActionEventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 		return err
 	}
 	pending := selected
+	lostObservation := false
 	err = wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		if err := checkNode(); err != nil {
+		if lost, err := checkNode(); err != nil {
+			lostObservation = lost
 			return false, err
 		}
 		operation = "get_pod"
@@ -494,6 +509,7 @@ func (n *NodeResourcer) executeDrain(
 				continue
 			}
 			if err != nil {
+				lostObservation = true
 				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
 				return false, fmt.Errorf("failed to observe pod %s/%s termination: %w", pod.Namespace, pod.Name, err)
 			}
@@ -502,17 +518,24 @@ func (n *NodeResourcer) executeDrain(
 		pending = remaining
 		if drained != previousDrained {
 			operation = "emit_progress"
-			if err := emit("progress", "waiting", "Waiting for selected pods to terminate"); err != nil {
+			if err := emit(resource.ActionEventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 				return false, err
 			}
 		}
 		return len(pending) == 0, nil
 	})
 	if err != nil {
+		if lostObservation {
+			if sendErr := sendUnknownActionOutcome(ctx, stream, "The node was cordoned, but pod removal could not be confirmed."); sendErr != nil {
+				return sendErr
+			}
+			observationErr = err
+			return nil
+		}
 		return err
 	}
 	stage, operation = "complete", "emit_complete"
-	return emit("complete", "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
+	return emit(resource.ActionEventComplete, "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
 }
 
 // isDaemonSetPod checks if a pod is managed by a DaemonSet.
@@ -750,6 +773,24 @@ func nativeActionEventValue(payload any) (*resource.Value, error) {
 		return nil, err
 	}
 	return &value, nil
+}
+
+// sendUnknownActionOutcome ends observation of accepted native work, without implying it failed.
+func sendUnknownActionOutcome(ctx context.Context, stream chan<- resource.ActionEvent, message string) error {
+	// Observation can end at the same time as cancellation. Leave cancellation
+	// and deadlines to the SDK rather than treating them as a lost watch.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case stream <- resource.ActionEvent{
+		Type:  resource.ActionEventUnknown,
+		Error: &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: message},
+	}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // nativeActionPatch pins native mutations to the requested incarnation.

@@ -115,12 +115,17 @@ func (r *ReleaseResourcer) GetActions(
 
 	return []resource.ActionDescriptor{
 		{
-			ID:           "upgrade",
-			Label:        "Upgrade Release",
-			Description:  "Upgrade an installed release with new chart or values",
-			Icon:         "LuArrowUpCircle",
-			Scope:        resource.ActionScopeInstance,
-			Dangerous:    true,
+			ID:          "upgrade",
+			Label:       "Upgrade Release",
+			Description: "Upgrade an installed release with new chart or values",
+			Icon:        "LuArrowUpCircle",
+			Scope:       resource.ActionScopeInstance,
+			Dangerous:   true,
+			Confirmation: &resource.ActionConfirmation{
+				Title:   "Upgrade Helm release {name}?",
+				Message: "Helm will apply the selected chart and values. This may replace or remove resources and interrupt workloads.",
+				Label:   "Upgrade Release",
+			},
 			ParamsSchema: chartVersionParams,
 		},
 		{
@@ -130,6 +135,11 @@ func (r *ReleaseResourcer) GetActions(
 			Icon:        "LuUndo2",
 			Scope:       resource.ActionScopeInstance,
 			Dangerous:   true,
+			Confirmation: &resource.ActionConfirmation{
+				Title:   "Roll back Helm release {name}?",
+				Message: "Helm will apply a previous revision. This can interrupt workloads and does not restore application data.",
+				Label:   "Roll Back Release",
+			},
 			ParamsSchema: &resource.Schema{
 				Properties: map[string]resource.SchemaProperty{
 					"revision": {Type: resource.SchemaInteger, Minimum: resource.PtrFloat64(0), Description: "Revision number to rollback to (0 = previous)"},

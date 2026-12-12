@@ -193,8 +193,10 @@ func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.Ac
 	return actions, err
 }
 
+type streamActionPreflightKey struct{}
+
+// StreamAction observes controller admission and the target read before the native helper takes over.
 func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev2.ActionRequest, stream chan<- resourcev2.ActionEvent) (resultErr error) {
-	operation, delegated := "admit", false
 	name := ""
 	switch {
 	case request.Action == "drain" && request.Reference.Address.Type == "k8s:/nodes":
@@ -207,8 +209,10 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 		var span trace.Span
 		ctx, span = otel.Tracer("omniview.plugin.kubernetes").Start(ctx, name)
 		defer span.End()
+		operation := "admit"
+		ctx = context.WithValue(ctx, streamActionPreflightKey{}, &operation)
 		defer func() {
-			if delegated || resultErr == nil {
+			if operation == "" || resultErr == nil {
 				return
 			}
 			classification, reason, status := "other", "", 0
@@ -267,35 +271,7 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 			p.logger.Infow(message, fields...)
 		}()
 	}
-	if _, err := resourcev2.AdmitStreamingAction(ctx, p, request); err != nil {
-		return err
-	}
-	operation = "lookup_helper"
-	helper, ok := p.helpers[request.Reference.Address.Type].(nativeStreamingActionHelper)
-	if !ok {
-		return resourcev2.NewError("UNSUPPORTED", "Resource type does not provide streaming actions")
-	}
-	operation = "lookup_catalog"
-	snapshot, err := p.snapshot(request.Route)
-	if err != nil {
-		return err
-	}
-	binding, ok := snapshot.bindings[request.Reference.Address.Type]
-	if !ok {
-		return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
-	}
-	operation = "acquire_client"
-	return p.WithClient(ctx, request.Route, func(ctx context.Context, client *clients.ClientSet) error {
-		operation = "get_resource"
-		if request.Action == "drain" {
-			operation = "get_node"
-		}
-		if _, err := NativeGet(ctx, nil, client.DynamicClient, binding.GVR, binding.API.Namespaced, resourcev2.GetRequest{Route: request.Route, Reference: request.Reference, Representation: binding.Descriptor.DefaultRepresentation}, binding.Descriptor.Representations[0]); err != nil {
-			return err
-		}
-		delegated = true
-		return helper.StreamAction(ctx, client, request, stream)
-	})
+	return p.Controller.StreamAction(ctx, request, stream)
 }
 
 type nativeStreamingActionHelper interface {
@@ -317,7 +293,6 @@ func (p *kubernetesProvider) Features(ctx context.Context) (resourcev2.FeatureSe
 		resourcev2.FeatureRelationships,
 		resourcev2.FeatureHealth,
 		resourcev2.FeatureActionCatalog,
-		resourcev2.FeatureStreamingActions,
 	} {
 		if !features.Has(feature) {
 			features.Traits = append(features.Traits, feature)
