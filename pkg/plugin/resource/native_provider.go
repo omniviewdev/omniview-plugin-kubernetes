@@ -25,6 +25,7 @@ type nativeCatalogSnapshot struct {
 	catalog           resourcev2.Catalog
 	bindings          map[string]nativeType
 	registrations     map[string]resourcev2.Registration[clients.ClientSet]
+	helmActions       map[string][]sdkaction.Descriptor
 	identityHint      *resourcev2.NativeAuthorityHint
 	watchScope        resourcev2.QueryScope
 	generation        *nativeCatalogGeneration
@@ -306,11 +307,6 @@ func (p *kubernetesProvider) registration(_ context.Context, route resourcev2.Ac
 		if descriptor.Type == token {
 			return registration, nil
 		}
-	}
-	if token == editorQueryType {
-		registration = editorQueryRegistration()
-		registration.Connection = route.Connection
-		return registration, nil
 	}
 	if token == auditType {
 		return registration, nil

@@ -59,7 +59,7 @@ func newRBACConsumerWithDiscovery(t testing.TB, roleVerbs metav1.Verbs, extra []
 	require.NoError(t, err)
 	connection := types.Connection{ID: "rbac-fixture", Name: "RBAC fixture"}
 	provider := &kubernetesProvider{logger: zap.NewNop().Sugar()}
-	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, client, bindings, nil, nativeTestAny())
+	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, bindings, nil, nativeTestAny())
 	require.NoError(t, err)
 	snapshot.rbacTargets, err = buildRBACTargetCatalog(ctx, discovery, nil, nil)
 	require.NoError(t, err)

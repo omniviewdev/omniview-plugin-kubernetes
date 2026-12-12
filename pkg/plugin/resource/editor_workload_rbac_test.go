@@ -82,7 +82,7 @@ func TestWorkloadRBACServiceAccountTarget(t *testing.T) {
 	require.NoError(t, err)
 	connection := sdktypes.Connection{ID: "account-fixture", Name: "Account fixture"}
 	provider := &kubernetesProvider{catalogs: make(map[string]*nativeCatalogSnapshot)}
-	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, client, bindings, nil, nativeTestAny())
+	snapshot, err := provider.assembleNativeCatalog(ctx, connection.ID, bindings, nil, nativeTestAny())
 	require.NoError(t, err)
 	snapshot.rbacTargets, err = buildRBACTargetCatalog(ctx, discovery, nil, nil)
 	require.NoError(t, err)
