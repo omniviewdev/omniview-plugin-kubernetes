@@ -127,7 +127,7 @@ export function useKindDetailPage(
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
   const namespace = inNamespace ? (route.params.namespace ?? '') : undefined;
-  const connection = useChosenConnection(plugin, route.connection);
+  const connection = useChosenConnection(plugin, route.connection, 'none');
   const view = useKindObject(kind, { pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { record, state, connect } = view;
   useEffect(() => {
@@ -137,7 +137,8 @@ export function useKindDetailPage(
   }, [state.kind, connect]);
 
   // The identity a route names is its name, and its namespace for a kind that lives in one: without them there is no object to read, and none to find.
-  const named = name !== '' && namespace !== '';
+  const named = name !== '' && namespace !== '' &&
+    (route.connection === undefined || connection.pending || connection.chosen !== undefined);
   const { overview: overviewOf, commands: commandsOf, podTemplate: podTemplateOf } = kind.detail;
   const { overview, commands, template } = useMemo<{ readonly overview?: KindOverview; readonly commands?: KindCommands; readonly template?: TemplateSubject }>(
     () => (record === undefined ? {} : { overview: overviewOf(record), commands: commandsOf?.(record), template: podTemplateOf?.(record) }),

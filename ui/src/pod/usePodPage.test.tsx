@@ -107,13 +107,11 @@ describe('usePodPage: which Pod it reads, and where', () => {
     expect(usePod).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: idOf('kind-b'), namespace: 'monitoring', name: 'alertmanager' });
   });
 
-  it('reads the plugin\'s first connection when the route names none, or one the plugin does not know: the plugin owns what an absent connection means', () => {
+  it('does not read another connection if an explicitly named connection is gone', () => {
     know('kind-a', 'kind-b');
-    mount();
-    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: idOf('kind-a') }));
-    cleanup();
-    mount({ connection: 'kind-gone' });
-    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: idOf('kind-a') }));
+    const { result } = mount({ connection: 'kind-gone' });
+    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -170,7 +168,7 @@ describe('usePodPage: the scope lane is there from the first render', () => {
     know('kind-a', 'kind-b');
     expect(lane(mount({ connection: idOf('kind-b') }).result.current.scope)).toEqual(['Connection: kind-b', 'Namespaces: checkout']);
     cleanup();
-    expect(lane(mount({ connection: 'kind-b' }).result.current.scope)).toEqual(['Connection: kind-a', 'Namespaces: checkout']);
+    expect(lane(mount({ connection: 'kind-b' }).result.current.scope)).toEqual(['Connection: None', 'Namespaces: checkout']);
     cleanup();
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
     const { result } = mount({ connection: idOf('kind-b') });
@@ -554,7 +552,6 @@ describe('the Shell command of the actual Pod detail page', () => {
     });
     for (const props of [
       { panel },
-      { panel, connection: 'gone' },
       { ...active, plugin: 'kubernetes-channel' },
       { ...active, params: { namespace, name, connection: 'conflict' } },
     ]) {
@@ -562,6 +559,8 @@ describe('the Shell command of the actual Pod detail page', () => {
       expect(shell()?.disabledReason).toBeTruthy();
       act(() => shell()?.onSelect());
     }
+    rerender(context({ panel, connection: 'gone' }));
+    expect(shell()).toBeUndefined();
     for (const stale of [
       { currentRecord: undefined },
       { refreshing: true },
@@ -750,7 +749,8 @@ describe('usePodPage: the three Pod points', () => {
     }
 
     usePod.mockReturnValue(readOf(record));
-    for (const props of [{}, { connection: 'gone' }, { ...active, plugin: 'kubernetes-qa' }, { ...active, params: { namespace: 'checkout', name: 'cart-api', connection: 'conflict' } }]) {
+    expect(shownBy({ connection: 'gone' })).toBeUndefined();
+    for (const props of [{}, { ...active, plugin: 'kubernetes-qa' }, { ...active, params: { namespace: 'checkout', name: 'cart-api', connection: 'conflict' } }]) {
       none(props);
     }
   });

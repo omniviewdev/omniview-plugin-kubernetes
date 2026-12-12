@@ -409,7 +409,7 @@ describe('the page that records', () => {
     expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 + THROTTLE }]);
   });
 
-  it('records only a connection that is connected, and the one the page reads (the plugin\'s first when the route names none or one it does not know): a connection that is starting, failed or stopped is not recorded, and is once it connects', async () => {
+  it('records only a connected route and never substitutes a connection for a retired one', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(T0);
     const disk = diskOf();
@@ -429,7 +429,7 @@ describe('the page that records', () => {
     await flush();
     expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0 }]);
 
-    // A route that names none is read as the plugin's first connection, and so is one the plugin does not know.
+    // An unnamed route still reads the plugin's first connection.
     vi.setSystemTime(T0 + THROTTLE);
     renderHook(() => useRecordOpen(context('home', undefined)));
     await flush();
@@ -437,14 +437,14 @@ describe('the page that records', () => {
     vi.setSystemTime(T0 + 2 * THROTTLE);
     renderHook(() => useRecordOpen(context('home', 'gone')));
     await flush();
-    expect(entriesOf(disk.stored())[0]).toEqual({ key: 'north', at: T0 + 2 * THROTTLE });
+    expect(entriesOf(disk.stored())[0]).toEqual({ key: 'north', at: T0 + THROTTLE });
 
     // A plugin that has no connection has none to record.
     world.connections = [];
     vi.setSystemTime(T0 + 4 * THROTTLE);
     renderHook(() => useRecordOpen(context('home', 'north')));
     await flush();
-    expect(disk.writes()).toBe(3);
+    expect(disk.writes()).toBe(2);
   });
 
   it('records when the connection comes to be connected, though the page has not moved: a page that is on screen while its connection starts records the open when it is up', async () => {

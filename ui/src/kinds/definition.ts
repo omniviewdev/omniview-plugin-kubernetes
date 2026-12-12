@@ -148,12 +148,6 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly detail?: KindDetail;
 };
 
-/**
- * Which parameters of a route name one object of a kind: a kind that lives in a namespace says its namespace and its name, in that order (the order of the link's address), and a kind that lives in no
- * namespace says its name. The page reads the object by them (`detail/useKindObject.ts`), and the link to it carries them (`detailParams`).
- */
-export type ObjectIdentity = readonly ['namespace', 'name'] | readonly ['name'];
-
 /** One command of an object's header: the id it is known by, and its verb in sentence case. */
 export type KindCommand = { readonly id: string; readonly label: string };
 
@@ -220,7 +214,10 @@ export type DetailTabContribution = {
 export type KindDetail = {
   /** The id of the detail page of the kind: the key of `contributionV1.pages` and the `page` of the link to it. */
   readonly page: string;
-  readonly identity: ObjectIdentity;
+  /** The route names an object by name and, for namespaced kinds, by namespace. */
+  readonly identity: readonly ['namespace', 'name'] | readonly ['name'];
+  /** Fixed route parameters of a detail page shared by more than one kind. */
+  readonly params?: Readonly<Record<string, string>>;
   /** What the page says of the object the record holds: its header, summary, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord) => KindOverview;
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
@@ -251,33 +248,22 @@ export type KindDetail = {
   readonly tabPoints?: readonly string[];
 };
 
-/** The route parameters that name an object, or undefined when the object cannot be named: a kind that lives in a namespace, and an object with none to say. */
-export function detailParams(
-  identity: ObjectIdentity,
-  object: { readonly namespace?: string | undefined; readonly name: string },
-): Readonly<Record<string, string>> | undefined {
-  if (object.name === '') {
-    return undefined;
-  }
-
-  if (identity.length === 1) {
-    return { name: object.name };
-  }
-
-  return object.namespace === undefined || object.namespace === ''
-    ? undefined
-    : { namespace: object.namespace, name: object.name };
-}
-
 /**
- * Where a row's own page is, in the words of the link of its name and of the list's `rowDetail`: ONE function, so that the two cannot disagree. Undefined when the kind has no page or the row names no object.
+ * Where an object opens: the name cell, row menu, and palette use the same identity and destination.
  */
 export function rowTarget(
   detail: KindDetail | undefined,
-  row: KindRow,
+  { name, namespace }: { readonly name: string; readonly namespace?: string | undefined },
 ): { readonly page: string; readonly params: Readonly<Record<string, string>> } | undefined {
-  const params = detail === undefined ? undefined : detailParams(detail.identity, row);
-  return detail === undefined || params === undefined ? undefined : { page: detail.page, params };
+  if (detail === undefined || name === '') return undefined;
+
+  if (detail.identity.length === 1) {
+    return { page: detail.page, params: { ...detail.params, name } };
+  }
+
+  return namespace === undefined || namespace === ''
+    ? undefined
+    : { page: detail.page, params: { ...detail.params, namespace, name } };
 }
 
 /** The longest name the host takes of a row (`ListPageDefinition.rowLabel`). */

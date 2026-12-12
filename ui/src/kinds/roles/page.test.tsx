@@ -161,10 +161,11 @@ it('drops grants on a retained watch image and reads the replacement, even if it
   expect(call).toHaveBeenCalledTimes(3);
 });
 
-it('never asks for grants in a fallback connection unrelated to the route', () => {
+it('does not read a same-named Role in another connection after the named connection disappears', () => {
   publish(record(roleDefinition));
   render(<Page route={{ ...roleRoute, connection: 'removed' }} />);
-  expect(screen.getByRole('alert')).toHaveTextContent('Select a connection');
+  expect(runtime.useResources).toHaveBeenLastCalledWith(expect.objectContaining({ request: undefined }));
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
   expect(call).not.toHaveBeenCalled();
 });
 

@@ -97,7 +97,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const { plugin, route, panel, deleteResources } = context;
   const namespace = route.params.namespace ?? '';
   const name = route.params.name ?? '';
-  const connection = useChosenConnection(plugin, route.connection);
+  const connection = useChosenConnection(plugin, route.connection, 'none');
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ panel, record, pod, name });
@@ -108,7 +108,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   }, [state.kind, connect]);
 
   // The identity a route names is two parameters: without them there is no Pod to read, and none to find.
-  const named = namespace !== '' && name !== '';
+  const named = namespace !== '' && name !== '' &&
+    (route.connection === undefined || connection.pending || connection.chosen !== undefined);
   const age = useAge(pod?.metadata.creationTimestamp, compactAge);
   const status = named
     ? detailState(view, namespace, name)
