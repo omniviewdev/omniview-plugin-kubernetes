@@ -13,7 +13,7 @@ import { identityOf, rowModel } from '../kinds/rows';
 import { useKindPage } from '../kinds/useKindPage';
 import { useRecordOpen } from '../landing/organization/recent';
 
-import { DISCOVERED_PAGE, DISCOVERED_TITLE, discoveredDetail, discoveredListTarget, isDiscovered, useDiscoveredCatalog } from './catalog';
+import { DISCOVERED_PAGE, DISCOVERED_TITLE, discoveredApiGroup, discoveredDetail, discoveredListTarget, isDiscovered, useDiscoveredCatalog } from './catalog';
 
 type ValueMap = Extract<Value, { kind: 'map' }>['value'];
 
@@ -141,12 +141,20 @@ function DiscoveredBody({ context }: { readonly context: CustomPageContextV1 }) 
   }, [phase, connect]);
   const connected = phase === 'connected';
   const catalog = useDiscoveredCatalog(plugin, connected ? connectionID : undefined);
-  const descriptor = connected ? catalog.data?.find((type) => type.type === route.params.type && isDiscovered(type)) : undefined;
-  const kind = useMemo(() => descriptor === undefined ? undefined : kindOf(descriptor), [descriptor]);
+  const { type } = route.params;
+  const descriptor = connected ? catalog.data?.find((candidate) => candidate.type === type) : undefined;
+  const kind = useMemo(() => descriptor === undefined || !isDiscovered(descriptor) ? undefined : kindOf(descriptor), [descriptor]);
+  const { refetch } = catalog;
+  const missingType = connected && catalog.isSuccess && descriptor === undefined &&
+    type !== undefined && discoveredApiGroup(type) !== undefined;
+  useEffect(() => {
+    // A newly discovered type can be verified by the host before the shared UI catalog sees it.
+    if (missingType) void refetch({ cancelRefetch: false });
+  }, [connectionID, type, missingType, refetch]);
   if (kind === undefined) {
     const loading = pending || (connectionID !== undefined && (
       phase === 'checking' || phase === 'disconnected' || phase === 'connecting' ||
-      (connected && catalog.data === undefined && catalog.error == null)
+      (connected && (catalog.isFetching || (catalog.data === undefined && catalog.error == null)))
     ));
     return (
       <Stack gap={12}>
