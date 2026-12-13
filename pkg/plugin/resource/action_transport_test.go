@@ -78,27 +78,41 @@ func startActionTransport(t *testing.T, ctx context.Context, hook func(http.Resp
 func TestUnregisteredActionScopesThroughGRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	client, route, _ := startActionTransport(t, ctx, nil)
+	client, route, catalog := startActionTransport(t, ctx, nil)
 	pluginRoute := resourcev2.AccessRoute{Connection: ""}
+	pinnedRoute := resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	pinnedDefault := resourcev2.WithCatalogRevision(ctx, catalog.Revision)
+	staleDefault := resourcev2.WithCatalogRevision(ctx, "stale")
 
 	t.Run("plugin", func(t *testing.T) {
-		actions, err := client.GetActions(ctx, pluginRoute, "")
-		require.NoError(t, err)
-		require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
-		require.Empty(t, actions)
+		for _, observation := range []context.Context{ctx, staleDefault} {
+			actions, err := client.GetActions(observation, pluginRoute, "")
+			require.NoError(t, err)
+			require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
+			require.Empty(t, actions)
+		}
 	})
 	t.Run("connection", func(t *testing.T) {
-		actions, err := client.GetActions(ctx, route, "")
-		require.NoError(t, err)
-		require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
-		require.Empty(t, actions)
+		for _, observation := range []context.Context{pinnedRoute, pinnedDefault} {
+			actions, err := client.GetActions(observation, route, "")
+			require.NoError(t, err)
+			require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
+			require.Empty(t, actions)
+		}
+	})
+	t.Run("missing or stale pin on the connection", func(t *testing.T) {
+		staleRoute := resourcev2.WithCatalogRevisionForRoute(pinnedDefault, catalog.Provider, route, "stale")
+		for _, observation := range []context.Context{ctx, staleDefault, staleRoute} {
+			_, err := client.GetActions(observation, route, "")
+			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+		}
 	})
 	t.Run("unknown type on the connection", func(t *testing.T) {
-		_, err := client.GetActions(ctx, route, "k8s:fixture.example.invalid/widgets")
+		_, err := client.GetActions(pinnedRoute, route, "k8s:fixture.example.invalid/widgets")
 		require.Equal(t, "NOT_FOUND", resourcev2.ErrorCode(err))
 	})
 	t.Run("typed lookup without a connection", func(t *testing.T) {
-		_, err := client.GetActions(ctx, pluginRoute, "k8s:apps/deployments")
+		_, err := client.GetActions(pinnedDefault, pluginRoute, "k8s:apps/deployments")
 		require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 	})
 }
