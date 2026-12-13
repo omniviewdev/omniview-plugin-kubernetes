@@ -4,11 +4,11 @@ import {
   serviceActions,
   serviceTabs,
 } from '@omniviewdev/kubernetes-extension-points';
+import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1 } from '../contract/v1';
 import { kindPages } from '../kinds';
 import { configMapDefinition } from '../kinds/configmaps/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';

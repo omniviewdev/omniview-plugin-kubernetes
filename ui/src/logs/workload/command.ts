@@ -1,8 +1,8 @@
+import type { PageHeaderCommand } from '@omniviewdev/kit';
+import type { PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 
-import type { PanelHostV1, RouteV1 } from '../../contract/v1';
-import type { KindActionsInput, KindPageActions } from '../../kinds/definition';
-import { logsCommand, type LogsCommand } from '../command';
+import { logsCommand } from '../command';
 
 import { workloadLogTarget, type WorkloadKind } from './target';
 
@@ -50,18 +50,11 @@ export function hasPods({ record }: HostRecord, podCounts: readonly string[]): b
  * The Logs command of one workload. The host's reason comes first, then that the page has no current record of the workload to open the session from, then that the workload has no pods. Pressing it again for
  * the same workload asks the host again with the same descriptor id; what the host does with a workload that already has a session is the host's.
  */
-export function workloadLogsCommand({ panel, record, podCounts, ...target }: WorkloadLogsInputs): LogsCommand {
-  if (record === undefined) {
-    return logsCommand(panel, `Logs need the current ${target.kind.kind} in this connection.`);
-  }
-
-  return logsCommand(panel, hasPods(record, podCounts) ? () => workloadLogTarget({ ...target, record }) : `This ${target.kind.kind} has no pods, so it has no logs to read.`);
-}
-
-/**
- * The Logs command of a workload's page, from what the generic page tells its kind (`KindDetail.useActions`). A kind says it with its own definition and the counts of its status that are its pods: `workloadLogs(deploymentDefinition, ['replicas'], input)`.
- * A kind of workload wires it through `workloadActions` (`../../forward/workload.ts`), which adds Forward port to the page's actions.
- */
-export function workloadLogs(kind: WorkloadKind, podCounts: readonly string[], { plugin, panel, record, namespace, name, scope, route }: KindActionsInput): KindPageActions {
-  return { actions: { logs: workloadLogsCommand({ plugin, panel, kind, record, podCounts, namespace: namespace ?? '', name, scope, route }) } };
+export function workloadLogsCommand({ panel, record, podCounts, ...target }: WorkloadLogsInputs): PageHeaderCommand {
+  const open = record === undefined
+    ? `Logs need the current ${target.kind.kind} in this connection.`
+    : hasPods(record, podCounts)
+      ? () => workloadLogTarget({ ...target, record })
+      : `This ${target.kind.kind} has no pods, so it has no logs to read.`;
+  return { id: 'logs', label: 'Logs', ...logsCommand(panel, open) };
 }

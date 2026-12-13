@@ -1,3 +1,4 @@
+import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1, InspectRecordV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { inspect } from 'node:util';
 
 import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
@@ -6,8 +7,6 @@ import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1, InspectRecordV1 } from '../contract/v1';
 
 import { Home } from './home';
 import { ConnectionsList } from './list';

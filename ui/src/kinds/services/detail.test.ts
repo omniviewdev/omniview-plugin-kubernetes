@@ -8,7 +8,7 @@ import { describedFields, parseDetailFixture, rowsOf } from '../detail/testing';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { serviceDefinition } from './definition';
-import { serviceCommands, serviceOverview } from './detail';
+import { serviceOverview } from './detail';
 
 // The page of a Service, held to the objects of a real cluster: every Service of the fixture (`kubectl get services -A -o json` on kind v1.35.0; hack/kinds-capture/capture-detail.mjs), and what `kubectl
 // describe` prints of each. The oracle of the Details card is the object, field for field as the definition maps it (the values are the API's, decision A19; the words are the mock's), and `describe` where
@@ -220,14 +220,5 @@ describe('what the definition says of its page', () => {
     expect(serviceDefinition.detail?.page).toBe('service');
     expect(serviceDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(serviceDefinition.detail?.overview).toBe(serviceOverview);
-  });
-
-  it('lays out the commands the mock lays out for a Service (K59): Forward port is the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
-    expect(serviceDefinition.detail?.commands).toBe(serviceCommands);
-    expect(serviceCommands(record(found('detail/sticky').object))).toEqual({
-      primary: { id: 'forward-port', label: 'Forward port…' },
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
   });
 });

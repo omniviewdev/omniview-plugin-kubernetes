@@ -30,47 +30,65 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	result := []sdkaction.Descriptor{}
 	// Raw protocols need an editor-supplied request. Keep them in the catalog for
 	// exact direct lookup, not automatic action placement.
-	add := func(id, label string, scope sdkaction.Scope, effect sdkaction.Effect) *sdkaction.Descriptor {
-		result = append(result, sdkaction.Descriptor{ID: id, Label: label, Scope: scope, Effect: effect, Hidden: true})
-		return &result[len(result)-1]
+	addProtocol := func(descriptor sdkaction.Descriptor) {
+		descriptor.Hidden = true
+		result = append(result, descriptor)
 	}
 	if verbSliceContains(binding.API.Verbs, "list") {
-		add("kubernetes.references.v1", "Reference lookup", sdkaction.ScopeType, sdkaction.EffectRead)
+		addProtocol(sdkaction.Descriptor{
+			ID: "kubernetes.references.v1", Label: "Reference lookup", Icon: "search",
+			Group: "editor", Order: 10, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead,
+		})
 	}
 	token := binding.Descriptor.Type
 	switch token {
 	case editorTokenReview, "k8s:authentication.k8s.io/selfsubjectreviews", "k8s:authorization.k8s.io/subjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectaccessreviews", "k8s:authorization.k8s.io/localsubjectaccessreviews", "k8s:authorization.k8s.io/selfsubjectrulesreviews":
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "create") {
-			review := add(editorReview, "Execute review", sdkaction.ScopeType, sdkaction.EffectRead)
+			review := sdkaction.Descriptor{
+				ID: editorReview, Label: "Execute review", Icon: "shield-check",
+				Group: "access", Order: 30, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead,
+			}
 			if token == editorTokenReview {
 				review.Presentation = &sdkaction.Presentation{Agent: ptr.To(false)}
 			}
+			addProtocol(review)
 		}
 	case "k8s:/serviceaccounts":
 		if verbSliceContains(binding.Subresources["token"].Verbs, "create") {
-			token := add("kubernetes.service-account-token.v1", "Request token", sdkaction.ScopeInstance, sdkaction.EffectWrite)
-			token.Presentation = &sdkaction.Presentation{Agent: ptr.To(false)}
-			token.Confirmation = &sdkaction.Confirmation{
-				Title:   "Issue a token for ServiceAccount {name}?",
-				Message: "The token grants access as this service account until it expires. Do not share it.",
-				Label:   "Issue Token",
-			}
+			addProtocol(sdkaction.Descriptor{
+				ID: "kubernetes.service-account-token.v1", Label: "Request token", Icon: "key-round",
+				Group: "access", Order: 40, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+				Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
+				Confirmation: &sdkaction.Confirmation{
+					Title:   "Issue a token for ServiceAccount {name}?",
+					Message: "The token grants access as this service account until it expires. Do not share it.",
+					Label:   "Issue Token",
+				},
+			})
 		}
 	case "k8s:certificates.k8s.io/certificatesigningrequests":
 		if verbSliceContains(binding.Subresources["approval"].Verbs, "update") {
-			add("kubernetes.csr-approval.v1", "Update approval", sdkaction.ScopeInstance, sdkaction.EffectWrite).Confirmation = &sdkaction.Confirmation{
-				Title:   "Decide certificate request {name}?",
-				Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
-				Label:   "Update Approval",
-			}
+			addProtocol(sdkaction.Descriptor{
+				ID: "kubernetes.csr-approval.v1", Label: "Update approval", Icon: "clipboard-check",
+				Group: "access", Order: 50, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+				Confirmation: &sdkaction.Confirmation{
+					Title:   "Decide certificate request {name}?",
+					Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
+					Label:   "Update Approval",
+				},
+			})
 		}
 	case "k8s:/pods":
 		if verbSliceContains(binding.Subresources["eviction"].Verbs, "create") {
-			add("kubernetes.pod-eviction.v1", "Evict pod", sdkaction.ScopeInstance, sdkaction.EffectDestructive).Confirmation = &sdkaction.Confirmation{
-				Title:   "Evict Pod {name}?",
-				Message: "Evicting this pod terminates it. This may interrupt workloads that depend on it.",
-				Label:   "Evict Pod",
-			}
+			addProtocol(sdkaction.Descriptor{
+				ID: "kubernetes.pod-eviction.v1", Label: "Evict pod",
+				Group: "editor", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive,
+				Confirmation: &sdkaction.Confirmation{
+					Title:   "Evict Pod {name}?",
+					Message: "Evicting this pod terminates it. This may interrupt workloads that depend on it.",
+					Label:   "Evict Pod",
+				},
+			})
 		}
 	case "k8s:/secrets":
 		if verbSliceContains(binding.API.Verbs, "get") {
@@ -82,36 +100,55 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		}
 	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
-			add("kubernetes.cert-manager.v1", "cert-manager workflow", sdkaction.ScopeInstance, sdkaction.EffectWrite).Confirmation = &sdkaction.Confirmation{
-				Title:   "Run cert-manager workflow for {name}?",
-				Message: "This requests certificate renewal or records the selected approval or denial.",
-				Label:   "Run Workflow",
-			}
+			addProtocol(sdkaction.Descriptor{
+				ID: "kubernetes.cert-manager.v1", Label: "cert-manager workflow", Icon: "shield",
+				Group: "editor", Order: 30, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+				Confirmation: &sdkaction.Confirmation{
+					Title:   "Run cert-manager workflow for {name}?",
+					Message: "This requests certificate renewal or records the selected approval or denial.",
+					Label:   "Run Workflow",
+				},
+			})
 		}
 	case "k8s:pkg.crossplane.io/providerrevisions", "k8s:pkg.crossplane.io/configurationrevisions", "k8s:pkg.crossplane.io/functionrevisions":
 		if verbSliceContains(binding.API.Verbs, "get") && verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "patch") {
-			add(crossplaneActivationProtocol, "Review revision activation", sdkaction.ScopeInstance, sdkaction.EffectRead)
-			add(crossplaneApplyProtocol, "Apply revision activation", sdkaction.ScopeInstance, sdkaction.EffectDestructive).Confirmation = &sdkaction.Confirmation{
-				Title:   "Activate Crossplane revision {name}?",
-				Message: "This deactivates the reviewed competing revisions and then activates the selected revision. The changes are not atomic.",
-				Label:   "Apply Activation",
-			}
+			addProtocol(sdkaction.Descriptor{
+				ID: crossplaneActivationProtocol, Label: "Review revision activation", Icon: "clipboard-check",
+				Group: "editor", Order: 40, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead,
+			})
+			addProtocol(sdkaction.Descriptor{
+				ID: crossplaneApplyProtocol, Label: "Apply revision activation", Icon: "check",
+				Group: "editor", Order: 50, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive,
+				Confirmation: &sdkaction.Confirmation{
+					Title:   "Activate Crossplane revision {name}?",
+					Message: "This deactivates the reviewed competing revisions and then activates the selected revision. The changes are not atomic.",
+					Label:   "Apply Activation",
+				},
+			})
 		}
 	}
 	if supportsWorkloadRBAC(binding) {
 		result = append(result, workloadRBACDescriptor())
 	}
 	if binding.GVR.Group == "metrics.k8s.io" || binding.GVR.Group == "custom.metrics.k8s.io" || binding.GVR.Group == "external.metrics.k8s.io" {
-		add("kubernetes.metrics.v1", "Query metrics", sdkaction.ScopeType, sdkaction.EffectRead)
+		addProtocol(sdkaction.Descriptor{
+			ID: "kubernetes.metrics.v1", Label: "Query metrics", Icon: "activity",
+			Group: "inspection", Order: 10, Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead,
+		})
 	}
 	verbs := binding.Subresources["scale"].Verbs
 	if verbSliceContains(verbs, "get") {
 		// This schema-backed read takes no editor object and remains discoverable.
-		read := add(editorScaleRead, "Read scale", sdkaction.ScopeInstance, sdkaction.EffectRead)
-		read.Hidden = false
-		read.ParamsSchema = &sdkaction.Schema{AdditionalProperties: ptr.To(false)}
+		result = append(result, sdkaction.Descriptor{
+			ID: editorScaleRead, Label: "Read scale", Icon: "layers",
+			Group: "inspection", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: ptr.To(false)},
+		})
 		if verbSliceContains(verbs, "update") {
-			add(editorScaleUpdate, "Update scale", sdkaction.ScopeInstance, sdkaction.EffectWrite)
+			addProtocol(sdkaction.Descriptor{
+				ID: editorScaleUpdate, Label: "Update scale", Icon: "layers",
+				Group: "editor", Order: 60, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+			})
 		}
 	}
 	return result

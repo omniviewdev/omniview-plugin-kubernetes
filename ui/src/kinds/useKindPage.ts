@@ -1,8 +1,7 @@
+import type { ListSource, ContextV1, FrameV1, ListFilterPageViewV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection, type PageConnection } from '../connection';
-import type { ListSource } from '../contract/page';
-import type { ContextV1, FrameV1, ListFilterPageViewV1 } from '../contract/v1';
 import { sidebarCount } from '../sidebar/count';
 import { openKey, publishOpenCount, type OpenCountClaim } from '../sidebar/openCounts';
 import { ALL_NAMESPACES, type NamespaceScope } from '../sidebar/scope';

@@ -75,7 +75,7 @@ func startActionTransport(t *testing.T, ctx context.Context, hook func(http.Resp
 	return client, route, catalog
 }
 
-func TestUnregisteredActionScopesThroughGRPC(t *testing.T) {
+func TestActionCatalogScopesThroughGRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	client, route, catalog := startActionTransport(t, ctx, nil)
@@ -93,11 +93,20 @@ func TestUnregisteredActionScopesThroughGRPC(t *testing.T) {
 		}
 	})
 	t.Run("connection", func(t *testing.T) {
+		wantIDs := []string{"kubernetes.server-info.v1", "kubernetes.discovery.v1", "kubernetes.metrics.v1", "kubernetes.tigera-evidence.v1"}
 		for _, observation := range []context.Context{pinnedRoute, pinnedDefault} {
 			actions, err := client.GetActions(observation, route, "")
 			require.NoError(t, err)
-			require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
-			require.Empty(t, actions)
+			require.Len(t, actions, len(wantIDs))
+			for _, id := range wantIDs {
+				descriptor := discoveredAction(t, actions, id)
+				require.Equal(t, sdkaction.ScopeConnection, descriptor.Scope, id)
+				require.Equal(t, sdkaction.EffectRead, descriptor.Effect, id)
+				require.False(t, descriptor.Streaming, id)
+				require.Nil(t, descriptor.Confirmation, id)
+				require.True(t, descriptor.Hidden, "%s is a caller-only protocol", id)
+				require.False(t, descriptor.AgentEligible(), id)
+			}
 		}
 	})
 	t.Run("missing or stale pin on the connection", func(t *testing.T) {
@@ -108,8 +117,14 @@ func TestUnregisteredActionScopesThroughGRPC(t *testing.T) {
 		}
 	})
 	t.Run("unknown type on the connection", func(t *testing.T) {
-		_, err := client.GetActions(pinnedRoute, route, "k8s:fixture.example.invalid/widgets")
-		require.Equal(t, "NOT_FOUND", resourcev2.ErrorCode(err))
+		const formerQueryType = "kubernetes:editor-queries"
+		for _, typ := range catalog.Types {
+			require.NotEqual(t, formerQueryType, typ.Type)
+		}
+		for _, token := range []string{"k8s:fixture.example.invalid/widgets", formerQueryType} {
+			_, err := client.GetActions(pinnedRoute, route, token)
+			require.Equal(t, "NOT_FOUND", resourcev2.ErrorCode(err), token)
+		}
 	})
 	t.Run("typed lookup without a connection", func(t *testing.T) {
 		_, err := client.GetActions(pinnedDefault, pluginRoute, "k8s:apps/deployments")
@@ -136,7 +151,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		byType[typ.Type] = actions
 	}
 	for typ, actions := range map[string]map[string]sdkaction.Effect{
-		helm.ReleaseType:        {"upgrade": sdkaction.EffectWrite, "rollback": sdkaction.EffectDestructive},
+		helm.ReleaseType:        {"upgrade": sdkaction.EffectWrite, "rollback": sdkaction.EffectDestructive, "uninstall": sdkaction.EffectDestructive},
 		"k8s:/nodes":            {"drain": sdkaction.EffectDestructive, "add-taint": sdkaction.EffectDestructive, "remove-taint": sdkaction.EffectDestructive},
 		"k8s:/pods":             {"debug-create": sdkaction.EffectDestructive, "exec": sdkaction.EffectDestructive, "kubernetes.pod-eviction.v1": sdkaction.EffectDestructive},
 		"k8s:/secrets":          {secretValueAction: sdkaction.EffectRead},
@@ -230,12 +245,9 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		require.False(t, descriptor.AgentEligible(), descriptor.ID)
 	}
 
-	standIn := byType[editorQueryType]
-	for _, id := range []string{"kubernetes.server-info.v1", "kubernetes.discovery.v1", "kubernetes.metrics.v1", tigeraEvidenceProtocol} {
-		descriptor := discoveredAction(t, standIn, id)
-		require.Equal(t, sdkaction.EffectRead, descriptor.Effect, id)
-		require.Equal(t, sdkaction.ScopeType, descriptor.Scope, id)
-	}
+	typeMetrics := discoveredAction(t, byType["k8s:metrics.k8s.io/pods"], "kubernetes.metrics.v1")
+	require.Equal(t, sdkaction.EffectRead, typeMetrics.Effect)
+	require.Equal(t, sdkaction.ScopeType, typeMetrics.Scope)
 }
 
 func discoveredAction(t *testing.T, actions []sdkaction.Descriptor, id string) sdkaction.Descriptor {
@@ -254,6 +266,126 @@ func discoveredStreamRequest(t *testing.T, ctx context.Context, client *resource
 		Route: route, Reference: ref, Action: id, ExpectedDescriptor: &descriptor,
 		Input: resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{}},
 	}
+}
+
+func TestNativeConnectionQueriesThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var discoveryReads atomic.Int32
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		var body string
+		switch r.URL.Path {
+		case "/version":
+			assert.Empty(t, r.URL.RawQuery)
+			body = `{"major":"1","minor":"35+","gitVersion":"v1.35.0-vendor","buildDate":"discarded"}`
+		case "/apis":
+			// Startup discovery uses a different Accept header.
+			if r.Header.Get("Accept") != "application/json;g=apidiscovery.k8s.io;v=v2beta1;as=APIGroupDiscoveryList" {
+				return false
+			}
+			discoveryReads.Add(1)
+			body = `{"apiVersion":"apidiscovery.k8s.io/v2beta1","kind":"APIGroupDiscoveryList","items":[]}`
+		case "/apis/custom.metrics.k8s.io/v1beta2":
+			body = `{"apiVersion":"v1","kind":"APIResourceList","groupVersion":"custom.metrics.k8s.io/v1beta2","resources":[{"name":"pods/requests","namespaced":true,"kind":"MetricValueList","verbs":["get"]}]}`
+		case "/apis/custom.metrics.k8s.io/v1beta2/namespaces/checkout/pods/*/requests":
+			assert.Equal(t, "app=web", r.URL.Query().Get("labelSelector"))
+			assert.Equal(t, "method=GET", r.URL.Query().Get("metricLabelSelector"))
+			body = `{"apiVersion":"custom.metrics.k8s.io/v1beta2","kind":"MetricValueList","items":[{"windowSeconds":9007199254740993,"value":"1"}]}`
+		case "/apis/metrics.k8s.io/v1beta1/namespaces/checkout/pods":
+			assert.Equal(t, "app=web", r.URL.Query().Get("labelSelector"))
+			body = `{"apiVersion":"metrics.k8s.io/v1beta1","kind":"PodMetricsList","items":[]}`
+		case "/apis/apps/v1/namespaces/tigera-operator/deployments/tigera-operator":
+			body = `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"tigera-operator","namespace":"tigera-operator","uid":"tigera","resourceVersion":"10"}}`
+		case "/apis/operator.tigera.io/v1/installations/default":
+			body = `{"apiVersion":"operator.tigera.io/v1","kind":"Installation","metadata":{"name":"default","uid":"installation","resourceVersion":"11"},"spec":{"variant":"Calico","imagePullSecrets":[{"name":"private"}]},"status":{"conditions":[{"type":"Ready","status":"True","message":"private"}]}}`
+		default:
+			return false
+		}
+		assert.Equal(t, http.MethodGet, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, body)
+		return true
+	})
+
+	features, err := client.Features(ctx)
+	require.NoError(t, err)
+	require.True(t, features.Has(resourcev2.FeaturePreparedActions))
+	pinned := resourcev2.WithCatalogRevision(ctx, catalog.Revision)
+	actions, err := client.GetActions(pinned, route, "")
+	require.NoError(t, err)
+	request := func(id string, input map[string]any) resourcev2.ActionRequest {
+		descriptor := discoveredAction(t, actions, id)
+		return resourcev2.ActionRequest{Route: route, Action: id, ExpectedDescriptor: &descriptor, Input: editorTestValue(t, input)}
+	}
+	call := func(request resourcev2.ActionRequest) resourcev2.Value {
+		t.Helper()
+		value, err := client.ActionPrepared(pinned, request, resourcev2.ResourceType{})
+		require.NoError(t, err, request.Action)
+		return value
+	}
+
+	version := call(request("kubernetes.server-info.v1", nil))
+	require.Equal(t, editorTestValue(t, map[string]any{"major": "1", "minor": "35+", "gitVersion": "v1.35.0-vendor"}), version)
+	discoveryRequest := request("kubernetes.discovery.v1", map[string]any{"endpoint": "/apis", "version": "v2beta1"})
+	discovery := call(discoveryRequest)
+	require.Equal(t, "APIGroupDiscoveryList", discovery.Map["kind"].String)
+	require.Equal(t, "apidiscovery.k8s.io/v2beta1", discovery.Map["apiVersion"].String)
+
+	const metricsID = "kubernetes.metrics.v1"
+	metrics := call(request(metricsID, map[string]any{
+		"group": "custom.metrics.k8s.io", "version": "v1beta2", "operation": "query",
+		"resource": "pods", "metric": "requests", "name": "*", "namespace": "checkout",
+		"labelSelector": "app=web", "metricLabelSelector": "method=GET",
+	}))
+	require.Len(t, metrics.Map["items"].List, 1)
+	require.Equal(t, "9007199254740993", metrics.Map["items"].List[0].Map["windowSeconds"].Int)
+
+	const metricsType = "k8s:metrics.k8s.io/pods"
+	typeActions, err := client.GetActions(pinned, route, metricsType)
+	require.NoError(t, err)
+	typeMetrics := discoveredAction(t, typeActions, metricsID)
+	typedResult, err := client.Action(pinned, resourcev2.ActionRequest{
+		Route: route, Action: metricsID, ExpectedDescriptor: &typeMetrics,
+		TypeTarget: &resourcev2.TypeActionTarget{
+			Provider: catalog.Provider, Authority: "fixture-authority", Type: metricsType,
+			Scope: nativeServedScope(true, nativeTestOneOf("checkout")),
+		},
+		Input: editorTestValue(t, map[string]any{"selector": "app=web"}),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "PodMetricsList", typedResult.Map["kind"].String)
+
+	tigera := call(request("kubernetes.tigera-evidence.v1", nil))
+	require.Equal(t, "ready", tigera.Map["controller"].Map["status"].String)
+	installation := tigera.Map["installation"].Map
+	require.Equal(t, "installation", installation["uid"].String)
+	require.Equal(t, editorTestValue(t, map[string]any{"variant": "Calico"}), installation["spec"])
+	conditions := installation["observed"].Map["conditions"].List
+	require.Len(t, conditions, 1)
+	require.Equal(t, editorTestValue(t, map[string]any{"type": "Ready", "status": "True"}), conditions[0])
+
+	_, err = client.ActionPrepared(pinned, request("kubernetes.discovery.v1", map[string]any{"endpoint": "/api/v1/secrets", "version": "v2beta1"}), resourcev2.ResourceType{})
+	require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
+
+	t.Run("revision and descriptor fences", func(t *testing.T) {
+		for _, observation := range []context.Context{ctx, resourcev2.WithCatalogRevision(ctx, "stale")} {
+			_, err := client.ActionPrepared(observation, discoveryRequest, resourcev2.ResourceType{})
+			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+		}
+		stale := *discoveryRequest.ExpectedDescriptor
+		stale.Label = "Old query label"
+		mismatch := discoveryRequest
+		mismatch.ExpectedDescriptor = &stale
+		_, err := client.ActionPrepared(pinned, mismatch, resourcev2.ResourceType{})
+		require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
+	})
+	t.Run("retired connection", func(t *testing.T) {
+		_, err := client.StopConnection(ctx, route.Connection)
+		require.NoError(t, err)
+		_, err = client.ActionPrepared(pinned, discoveryRequest, resourcev2.ResourceType{})
+		require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
+	})
+	require.Equal(t, int32(1), discoveryReads.Load(), "rejected invocations must not reach Kubernetes")
 }
 
 func TestCallerOnlyEditorActionsThroughGRPC(t *testing.T) {

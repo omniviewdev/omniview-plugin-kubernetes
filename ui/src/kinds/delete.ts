@@ -1,9 +1,7 @@
-import type { PageOperation } from '@omniviewdev/kit';
+import type { PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
+import type { ContextV1, ResourceDeleteTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, ResolvedResourceTarget, ResourceCapability } from '@omniviewdev/runtime/ui/v2';
 
-import type { ContextV1, ResourceDeleteTargetV1 } from '../contract/v1';
-
-import type { KindActions } from './definition';
 import { matchesAcquisition, matchesNativeIdentity } from './evidence';
 
 export function deletionInProgress(host: HostRecord | undefined): boolean {
@@ -48,22 +46,21 @@ export function resourceDeleteTarget(
 
 const ignore = (): void => undefined;
 
-export type DeleteAction = KindActions[string];
-
-const TERMINATING: DeleteAction = { onSelect: ignore, disabledReason: 'This resource is already terminating.' };
-const HOST_UNAVAILABLE: DeleteAction = { onSelect: ignore, disabledReason: 'This version of Omniview cannot delete resources here.' };
-const TARGET_UNAVAILABLE: DeleteAction = { onSelect: ignore, disabledReason: 'Delete is unavailable for this resource.' };
+const DELETE = { id: 'delete', label: 'Delete' };
+const TERMINATING: PageHeaderCommand = { ...DELETE, onSelect: ignore, disabledReason: 'This resource is already terminating.' };
+const TARGET_UNAVAILABLE: PageHeaderCommand = { ...DELETE, onSelect: ignore, disabledReason: 'Delete is unavailable for this resource.' };
 
 /** The detail page only requests confirmation. The host owns the mutation and its outcome. */
-export function detailDeleteAction(
+export function detailDeleteCommand(
   open: ContextV1['deleteResources'],
   resolve: (() => ResourceDeleteTargetV1 | undefined) | undefined,
   terminating: boolean,
-): DeleteAction {
+): PageHeaderCommand | undefined {
+  if (open === undefined) return undefined;
   if (terminating) return TERMINATING;
-  if (open === undefined) return HOST_UNAVAILABLE;
   if (resolve === undefined || resolve() === undefined) return TARGET_UNAVAILABLE;
   return {
+    ...DELETE,
     onSelect: () => {
       // The displayed record may have lost its live witness since the last render.
       const target = resolve();

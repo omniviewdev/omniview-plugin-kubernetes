@@ -1,6 +1,5 @@
+import type { ScopeSelectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { describe, expect, it } from 'vitest';
-
-import type { ScopeSelectionV1 } from '../contract/v1';
 
 import {
   ALL_NAMESPACES,

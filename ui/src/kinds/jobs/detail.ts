@@ -3,7 +3,6 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, controllerOf, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
@@ -105,15 +104,6 @@ export const jobOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** The commands of a Job's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Job`; K59). Every one of them but Logs and Forward port is offered unavailable (`../detail/commands.ts`); they are the page's to do (`../../logs/workload`, `../../forward/workload`). */
-export function jobCommands(): KindCommands {
-  return {
-    primary: { id: 'logs', label: 'Logs' },
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }, { id: 'suspend', label: 'Suspend…' }],
-  };
-}
 
 /** The counts of a Job's status that are its pods: the ones that run (`active`), finished (`succeeded`), failed (`failed`) and are being deleted (`terminating`). The API leaves a count that is zero out, so a Job that never started (a suspended one) says none. */
 export const jobPodCounts = ['active', 'succeeded', 'failed', 'terminating'] as const;

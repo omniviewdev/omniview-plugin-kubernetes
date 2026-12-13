@@ -1,7 +1,6 @@
+import type { ScopeSelectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-
-import type { ScopeSelectionV1 } from '../contract/v1';
 
 import { useNamespaceScope } from './useNamespaceScope';
 

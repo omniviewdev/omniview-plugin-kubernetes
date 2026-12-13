@@ -90,33 +90,40 @@ func (r *RepoResourcerWithActions) GetActions(
 ) ([]sdkaction.Descriptor, error) {
 	return []sdkaction.Descriptor{
 		{
-			ID:           "refresh",
+			ID:           "refresh-repository",
 			Label:        "Refresh Repository",
 			Description:  "Re-download the repository index",
-			Icon:         "LuRefreshCw",
+			Icon:         "refresh",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
+			Group:        "helm",
+			Order:        10,
 			OpenWorld:    true,
+			Presentation: &sdkaction.Presentation{Primary: true},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "list-charts",
 			Label:        "List Charts",
 			Description:  "List all charts in this repository",
-			Icon:         "LuList",
+			Icon:         "layout-list",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectRead,
+			Group:        "inspection",
+			Order:        10,
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},
 		{
 			ID:           "add",
 			Label:        "Add Repository",
 			Description:  "Add a new Helm chart repository",
-			Icon:         "LuPlus",
+			Icon:         "plus",
 			Scope:        sdkaction.ScopeType,
 			Effect:       sdkaction.EffectWrite,
+			Group:        "helm",
+			Order:        20,
 			OpenWorld:    true,
-			Presentation: &sdkaction.Presentation{Agent: new(false)},
+			Presentation: &sdkaction.Presentation{Primary: true, Agent: new(false)},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
 					"name":            {Type: sdkaction.SchemaString, Description: "New repository name"},
@@ -141,7 +148,7 @@ func (r *RepoResourcerWithActions) Action(
 	input resource.ActionRequest,
 ) (resource.Value, error) {
 	switch input.Action {
-	case "refresh":
+	case "refresh-repository":
 		return r.executeRefresh(ctx, input)
 	case "list-charts":
 		return r.executeListCharts(input)

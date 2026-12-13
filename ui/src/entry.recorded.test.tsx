@@ -1,8 +1,8 @@
+import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1 } from './contract/v1';
 import { contributionV1 } from './entry';
 import { KINDS } from './kinds';
 import { diskOf } from './landing/organization/testing';

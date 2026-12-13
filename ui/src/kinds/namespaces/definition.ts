@@ -2,7 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
-import { namespaceCommands, namespaceOverview } from './detail';
+import { namespaceOverview } from './detail';
 import {
   namespaceRecord,
   namespaceRow,
@@ -92,6 +92,6 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
     page: 'namespace',
     identity: ['name'],
     overview: namespaceOverview,
-    commands: namespaceCommands,
+    hostDelete: true,
   },
 };

@@ -1,6 +1,5 @@
+import type { ConnectionStateV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { describe, expect, it } from 'vitest';
-
-import type { ConnectionStateV1 } from '../contract/v1';
 
 import { allowedOf, homeOrder, lineOf, narrowed as narrowedBy, primaryOf, rowsOf, SCOPES, scopeCounts, standingOf, summaryOf, type ConnectionRow, type Narrowing } from './model';
 import type { Folder } from './organization/folders';

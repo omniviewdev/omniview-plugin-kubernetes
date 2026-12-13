@@ -1,10 +1,10 @@
 import type { MenuItem } from '@omniviewdev/kit';
 import { podActions, terminalActions } from '@omniviewdev/kubernetes-extension-points';
+import type { PanelHostV1, TerminalMenuOriginV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PanelHostV1, TerminalMenuOriginV1 } from '../../contract/v1';
 import { locateObject } from '../../extensions/object';
 import { useKindObject } from '../../kinds/detail/useKindObject';
 import { hostRecord } from '../../kinds/testing';

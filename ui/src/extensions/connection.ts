@@ -1,7 +1,7 @@
 import { clusterOverview, connectionActions } from '@omniviewdev/kubernetes-extension-points';
 import { menuOutlet, outlet, type PointContext } from '@omniviewdev/runtime/ui/extensions/v1';
+import type { ConnectionStateV1, ConnectionV1, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { ConnectionStateV1, ConnectionV1, DetailView } from '../contract/v1';
 import type { Observation } from '../overview/assess';
 import { KEYS, readFact, type MetadataRead } from '../overview/facts';
 

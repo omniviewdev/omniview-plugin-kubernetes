@@ -21,7 +21,7 @@ import (
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
 	route := resourcev2.AccessRoute{Connection: connectionID}
-	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings)+1)
+	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
 	kinds := facts.NewKinds(len(bindings))
 	for token, binding := range bindings {
 		kinds.Add(binding.GVR.Group, binding.API.Kind, token, binding.API.Namespaced)
@@ -68,9 +68,6 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		bindings[token] = binding
 		registrations[token] = p.nativeRegistration(route, binding)
 	}
-	editorQueries := editorQueryRegistration()
-	editorQueries.Connection = route.Connection
-	registrations[editorQueryType] = editorQueries
 
 	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage()}
 	var helmActions map[string][]sdkaction.Descriptor
@@ -93,7 +90,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			catalog.Types = append(catalog.Types, typ)
 		}
 	}
-	catalog.Types = append(catalog.Types, auditResourceType(), editorQueryResourceType())
+	catalog.Types = append(catalog.Types, auditResourceType())
 	snapshot := &nativeCatalogSnapshot{bindings: bindings, registrations: registrations, helmActions: helmActions, identityHint: identityHint, kinds: kinds}
 
 	// Use catalog type order and each declaration's order. The revision itself
@@ -112,12 +109,17 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		}
 		actionDigests = append(actionDigests, nativeTypeActionDigests{Type: typ.Type, Descriptors: digests})
 	}
+	connectionDigests, err := nativeActionDigests(route, "", editorConnectionActions.Actions)
+	if err != nil {
+		return nil, fmt.Errorf("connection catalog actions: %w", err)
+	}
 	encoded, err := json.Marshal(struct {
-		Provider string                    `json:"provider"`
-		Types    []resourcev2.ResourceType `json:"types"`
-		Coverage resourcev2.Coverage       `json:"coverage"`
-		Actions  []nativeTypeActionDigests `json:"actions"`
-	}{catalog.Provider, catalog.Types, catalog.Coverage, actionDigests})
+		Provider          string                    `json:"provider"`
+		Types             []resourcev2.ResourceType `json:"types"`
+		Coverage          resourcev2.Coverage       `json:"coverage"`
+		Actions           []nativeTypeActionDigests `json:"actions"`
+		ConnectionActions []string                  `json:"connectionActions"`
+	}{catalog.Provider, catalog.Types, catalog.Coverage, actionDigests, connectionDigests})
 	if err != nil {
 		return nil, err
 	}

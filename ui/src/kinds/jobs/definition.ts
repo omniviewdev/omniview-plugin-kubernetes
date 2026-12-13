@@ -1,4 +1,4 @@
-import { workloadActions } from '../../forward/workload';
+import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
@@ -6,7 +6,7 @@ import { ageCell, mono, none, statusCell } from '../display';
 import { spanText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
-import { jobCommands, jobOverview, jobPodCounts, jobRunningCounts } from './detail';
+import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
 import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
 
 // The Job definition, as the mock's `PRINTER.Job` has it (MOCK k8s-resource-definitions.js:769-774; ch17 K60.3): after the name, Status, Completions, Duration and Age. The wide set (Images, Owner),
@@ -162,9 +162,9 @@ export const jobDefinition: KindDefinition<JobRow> = {
     overview: jobOverview,
     podTemplate: readTemplate,
     secondaryTab: workloadPermissionsTab,
-    commands: jobCommands,
+    hostDelete: true,
     // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of its pods that run
     // (`../../forward/workload`): the pods a finished Job made have logs to read and nothing to forward to.
-    useActions: workloadActions({ kind: () => jobDefinition, podCounts: jobPodCounts, running: jobRunningCounts, template: readTemplate }),
+    useSessions: workloadSessions({ kind: () => jobDefinition, primaryLogs: true, podCounts: jobPodCounts, running: jobRunningCounts, template: readTemplate }),
   },
 };

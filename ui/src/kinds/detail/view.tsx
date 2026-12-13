@@ -1,13 +1,12 @@
 import { ErrorBody, LoadingBody, type DataTableColumn, type KeyValueRow, type LinkTarget, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
+import type { DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
 import { podSpecSections } from '../../podspec/sections';
 import type { ContainersTabView } from '../../podspec/tab/view';
-import type { DetailTabContribution, KindCommands, KindPageActions } from '../definition';
+import type { DetailTabContribution, KindSessions } from '../definition';
 import type { KindStatus } from '../status';
 
 import { DetailValueView, Run, Since, StateCell } from './cells';
-import { unavailableCommands } from './commands';
 import type { ConditionRow } from './conditions';
 import { MASK, type TagModel } from './metadata';
 import type { KindOverview, ObjectRef } from './overview';
@@ -55,15 +54,14 @@ function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
   return models.map((model) => ({ key: model.key, value: model.protected ? MASK : model.value }));
 }
 
-export type DetailViewInputs = Partial<KindPageActions> & {
+export type DetailViewInputs = Pick<KindSessions, 'dialog' | 'operation'> & {
   /** The Kind as the API spells it (`Deployment`): the first fact of the identity line. */
   readonly kind: string;
   /** The object's namespace, from its route; undefined for a kind that lives in no namespace. */
   readonly namespace: string | undefined;
   /** The object's age, as the clock keeps it (`6d`): the page's hook reads it, so the header stays current. Empty when the object has no creation time. */
   readonly age: string;
-  /** The header's commands, as the kind lays them out; each one without an action (`actions`) is unavailable. */
-  readonly commands: KindCommands | undefined;
+  readonly commands?: DetailView['commands'];
   /** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
   readonly visual?: DetailView['visual'];
@@ -112,13 +110,13 @@ export function objectTabContent(
   return { [tab.id]: { kind: 'custom', content, ...(fill && { fill }) } };
 }
 
-/** The page's view of the object: what the host draws while the object is there. A function of the kind's overview, of the age the clock gives it, of the commands the kind lays out and of what its page does with them (its actions, and the entries it makes for items of the menu). */
-export function detailView(overview: KindOverview, { kind, namespace, age, commands, actions, menu, dialog, operation, resolve, visual, containers, ownerTabs, secondaryTabs }: DetailViewInputs): DetailView {
+/** Draw the overview with the page's own session and Delete controls. The host adds any catalog actions. */
+export function detailView(overview: KindOverview, { kind, namespace, age, commands, dialog, operation, resolve, visual, containers, ownerTabs, secondaryTabs }: DetailViewInputs): DetailView {
   return {
     state: stateOf(overview.state),
     ...(visual === undefined ? {} : { visual }),
     facts: factsOf(kind, namespace, age),
-    commands: unavailableCommands(commands, actions, menu),
+    commands,
     operation,
     ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),
     tabs: {

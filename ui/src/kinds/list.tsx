@@ -1,8 +1,6 @@
 import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import type { ListFilterDefinition, RowDetail, FilterListPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
-
-import type { ListFilterDefinition, RowDetail } from '../contract/page';
-import type { FilterListPageV1 } from '../contract/v1';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';

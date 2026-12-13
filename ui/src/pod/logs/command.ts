@@ -1,7 +1,7 @@
 import type { MenuItem } from '@omniviewdev/kit';
+import type { PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import type { PanelHostV1, RouteV1 } from '../../contract/v1';
 import { logsCommand, NO_PANEL, type LogsCommand } from '../../logs/command';
 import { CONTAINER_KIND_TITLES, type ContainerKind } from '../../podspec/containers';
 import type { PaneAction } from '../../podspec/tab/actions';

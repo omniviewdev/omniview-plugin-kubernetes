@@ -1,6 +1,6 @@
 import type { LinkTarget } from '@omniviewdev/kit';
+import type { DetailPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { DetailPageV1 } from '../../contract/v1';
 import { CONTAINERS_TAB } from '../../podspec/tab/view';
 import { typeKeyOf } from '../definition';
 

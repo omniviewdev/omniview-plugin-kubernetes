@@ -1,6 +1,6 @@
 import { Link, type DataTableColumn, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
+import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '../contract/v1';
 import type { ClusterPlacement } from '../extensions/connection';
 
 import { FigureCell, SeverityGlyph, StateCell, ValueCell, WordsCell } from './cells';

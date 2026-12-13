@@ -1,15 +1,15 @@
+import type { PortForwardSessionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { PortForwardSessionV1 } from '../contract/v1';
-import type { KindActionsInput } from '../kinds/definition';
+import type { KindSessionInput } from '../kinds/definition';
 import { serviceDefinition } from '../kinds/services/definition';
 import { hostRecord } from '../kinds/testing';
 
 import { inside, panelOf, refusal, session } from './forward.testing';
 
-// The Forward port of a Service's page: the header's primary command, which the layout has (`serviceCommands`). The Service's definition wires the hook (`detail.useActions`), so what is under test is what the page gives the header: for one port a
+// Forward port is the Service's primary header command. For one port the page gives the header a
 // command that forwards it, for several a command that is a menu button of the ports (the kit's `PageHeaderCommand.menu`), and for none a command that says why it cannot. What pressing it asks of the host is the Service's own key, the Service's port
 // and the part of its record the host's workload forwarder reads: the selector that finds the Pods, and the ports it maps to the Pods' (the forwarder takes the `targetPort` of the entry whose `port` is the one asked for, a number or the name of a
 // container's port). The entries and the operation are `useForward`'s (`./useForward.test.ts`).
@@ -29,37 +29,33 @@ const service = (ports: readonly object[] = [HTTP], spec: Record<string, unknown
 const NO_PORTS = 'This version of Omniview cannot forward ports here.';
 
 /** The hook of the Service's page on a record and on a panel handle whose `forward` is the recorder. */
-function mount(object: unknown = service(), over: Partial<KindActionsInput> = {}) {
-  const useActions = serviceDefinition.detail?.useActions;
-  if (useActions === undefined) {
-    throw new Error('the Service has no commands that do something');
+function mount(object: unknown = service(), over: Partial<KindSessionInput> = {}) {
+  const useSessions = serviceDefinition.detail?.useSessions;
+  if (useSessions === undefined) {
+    throw new Error('the Service has no session controls');
   }
 
   const { forward, panel } = panelOf();
   const record = hostRecord(object, undefined, 'k8s:/services');
-  const base: KindActionsInput = {
-    page: 'service',
+  const base: KindSessionInput = {
     name: 'cart-api',
     panel,
     settings: undefined,
-    connection: 'kind-a',
     record,
     plugin: 'kubernetes',
     route: { page: 'service', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } },
     namespace: 'checkout',
     scope: 'kind-a',
   };
-  const hook = renderHook((props: KindActionsInput) => useActions(props), { initialProps: { ...base, ...over } });
-  const command = () => hook.result.current.actions['forward-port'];
+  const hook = renderHook((props: KindSessionInput) => useSessions(props), { initialProps: { ...base, ...over } });
+  const command = () => hook.result.current.commands?.primary;
   return { forward, record, hook, command };
 }
 
 describe('the Forward port command of a Service\'s page, for one port', () => {
   it('is the one command that does something, and pressing it asks the host for the Service by its key, its port and the part of its record the forwarder reads', () => {
-    const { forward, record, hook, command } = mount();
-    expect(Object.keys(hook.result.current.actions)).toEqual(['forward-port']);
-    expect(hook.result.current.menu).toBeUndefined();
-    expect(command()).toEqual({ onSelect: expect.any(Function) });
+    const { forward, record, command } = mount();
+    expect(command()?.disabledReason).toBeUndefined();
     forward.mockReturnValue(new Promise(() => undefined));
     act(() => {
       command()?.onSelect();
@@ -117,8 +113,7 @@ describe('the Forward port command of a Service\'s page, for several ports', () 
 
   it('is a menu button of the TCP ports, by the number the Service serves and its name, and does nothing when pressed itself: the person chooses the port', () => {
     const { forward, hook, command } = mount(SEVERAL);
-    expect(command()).toEqual({
-      onSelect: expect.any(Function),
+    expect(command()).toMatchObject({
       menu: [
         { kind: 'action', id: 'forward-port:0', label: 'Forward port 80 (http)', disabled: false, onSelect: expect.any(Function) },
         { kind: 'action', id: 'forward-port:1', label: 'Forward port 443 (https)', disabled: false, onSelect: expect.any(Function) },
@@ -173,7 +168,8 @@ describe('the Forward port command of a Service\'s page, when it cannot be press
     ['only ports that are not TCP', service([{ name: 'dns', protocol: 'UDP', port: 53 }, { name: 'sig', protocol: 'SCTP', port: 9999 }]), {}, 'This Service declares no TCP port to forward.'],
   ])('says why, as the command\'s reason, for %s, with no menu to open, and asks the host for nothing', (_, object, over, reason) => {
     const { forward, hook, command } = mount(object, over);
-    expect(command()).toEqual({ onSelect: expect.any(Function), disabledReason: reason });
+    expect(command()?.disabledReason).toBe(reason);
+    expect(command()?.menu).toBeUndefined();
     act(() => {
       command()?.onSelect();
     });

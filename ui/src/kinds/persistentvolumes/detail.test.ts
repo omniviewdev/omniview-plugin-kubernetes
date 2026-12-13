@@ -5,7 +5,7 @@ import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { persistentVolumeDefinition } from './definition';
-import { persistentVolumeCommands, persistentVolumeOverview } from './detail';
+import { persistentVolumeOverview } from './detail';
 
 const record = (object: unknown) => hostRecord(object, undefined, persistentVolumeDefinition.type);
 const metadata = { name: 'pvc-1234', creationTimestamp: '2026-11-17T20:00:00Z', labels: { tier: 'data' }, annotations: { 'pv.kubernetes.io/provisioned-by': 'ebs.csi.aws.com' } };
@@ -76,6 +76,6 @@ describe('the page of a PersistentVolume', () => {
   });
 
   it('is the page `persistentvolume`, by name alone', () => {
-    expect(persistentVolumeDefinition.detail).toMatchObject({ page: 'persistentvolume', identity: ['name'], overview: persistentVolumeOverview, commands: persistentVolumeCommands });
+    expect(persistentVolumeDefinition.detail).toMatchObject({ page: 'persistentvolume', identity: ['name'], overview: persistentVolumeOverview });
   });
 });

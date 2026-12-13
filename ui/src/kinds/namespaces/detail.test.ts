@@ -8,7 +8,7 @@ import { describedFields, describedSection, parseDetailFixture, rowsOf } from '.
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { namespaceDefinition } from './definition';
-import { namespaceCommands, namespaceOverview } from './detail';
+import { namespaceOverview } from './detail';
 import { namespaceRow } from './row';
 
 // The page of a Namespace, held to the objects of a real cluster: every Namespace of the fixture (`kubectl get namespaces -o json` on kind v1.35.0; hack/kinds-capture/capture-detail.mjs), and what `kubectl
@@ -211,13 +211,5 @@ describe('what the definition says of its page', () => {
     expect(namespaceDefinition.detail?.page).toBe('namespace');
     expect(namespaceDefinition.detail?.identity).toEqual(['name']);
     expect(namespaceDefinition.detail?.overview).toBe(namespaceOverview);
-  });
-
-  it('lays out the commands the mock lays out for a Namespace (K59): Delete, and the menu', () => {
-    expect(namespaceDefinition.detail?.commands).toBe(namespaceCommands);
-    expect(namespaceCommands(record(found('detail').object))).toEqual({
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
   });
 });

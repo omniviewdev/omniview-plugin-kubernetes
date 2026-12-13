@@ -5,7 +5,7 @@ import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { persistentVolumeClaimDefinition } from './definition';
-import { persistentVolumeClaimCommands, persistentVolumeClaimOverview } from './detail';
+import { persistentVolumeClaimOverview } from './detail';
 
 const record = (object: unknown) => hostRecord(object, undefined, persistentVolumeClaimDefinition.type);
 const metadata = { name: 'data', namespace: 'shop', creationTimestamp: '2026-11-17T20:00:00Z', labels: { app: 'db' }, annotations: { 'volume.kubernetes.io/storage-provisioner': 'ebs.csi.aws.com' } };
@@ -59,6 +59,6 @@ describe('the page of a PersistentVolumeClaim', () => {
   });
 
   it('is the page `persistentvolumeclaim`, by namespace and name', () => {
-    expect(persistentVolumeClaimDefinition.detail).toMatchObject({ page: 'persistentvolumeclaim', identity: ['namespace', 'name'], overview: persistentVolumeClaimOverview, commands: persistentVolumeClaimCommands });
+    expect(persistentVolumeClaimDefinition.detail).toMatchObject({ page: 'persistentvolumeclaim', identity: ['namespace', 'name'], overview: persistentVolumeClaimOverview });
   });
 });

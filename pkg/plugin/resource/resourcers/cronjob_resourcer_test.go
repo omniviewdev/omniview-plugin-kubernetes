@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -48,11 +49,20 @@ func TestCronJobResourcer_GetActions(t *testing.T) {
 	actions, err := NewCronJobResourcer(zap.NewNop().Sugar()).GetActions(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, actions, 3)
+	require.NoError(t, sdkaction.ValidateCatalog(actions))
 	for i, id := range []string{"trigger", "suspend", "resume"} {
-		assert.Equal(t, id, actions[i].ID)
-		assert.NotNil(t, actions[i].ParamsSchema)
-		assert.False(t, actions[i].Streaming)
+		a := actions[i]
+		assert.Equal(t, id, a.ID)
+		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
+		assert.Equal(t, sdkaction.EffectWrite, a.Effect, id)
+		assert.Equal(t, "scheduling", a.Group, id)
+		assert.Equal(t, int32(10*(i+1)), a.Order, id)
+		assert.NotNil(t, a.ParamsSchema)
+		assert.False(t, a.Streaming)
 	}
+	require.NotNil(t, actions[0].Presentation)
+	assert.True(t, actions[0].Presentation.Primary)
+	assert.Nil(t, actions[0].Availability, "manual Jobs can run even while the schedule is suspended")
 }
 
 func TestCronJobResourcer_Trigger(t *testing.T) {

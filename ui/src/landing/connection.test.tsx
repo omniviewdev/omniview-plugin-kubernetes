@@ -1,10 +1,10 @@
 import { LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
+import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { accessorOf } from '../connectionSettings.testing';
-import type { ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '../contract/v1';
 
 import { ConnectionSettings } from './connection';
 import { rowsOf } from './model';

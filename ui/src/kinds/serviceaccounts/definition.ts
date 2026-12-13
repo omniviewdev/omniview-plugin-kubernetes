@@ -3,7 +3,7 @@ import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition
 import { ageCell, countCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
-import { serviceAccountCommands, serviceAccountOverview } from './detail';
+import { serviceAccountOverview } from './detail';
 import {
   serviceAccountRecord,
   serviceAccountRow,
@@ -85,6 +85,6 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     identity: ['namespace', 'name'],
     overview: serviceAccountOverview,
     secondaryTab: serviceAccountPermissionsTab,
-    commands: serviceAccountCommands,
+    hostDelete: true,
   },
 };

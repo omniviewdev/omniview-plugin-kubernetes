@@ -13,22 +13,21 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-const editorQueryType = "kubernetes:editor-queries"
+const (
+	editorServerInfoProtocol     = "kubernetes.server-info.v1"
+	editorDiscoveryProtocol      = "kubernetes.discovery.v1"
+	editorAdapterMetricsProtocol = "kubernetes.metrics.v1"
+	tigeraEvidenceProtocol       = "kubernetes.tigera-evidence.v1"
+)
 
-func editorQueryResourceType() resourcev2.ResourceType {
-	return resourcev2.ResourceType{Type: editorQueryType, DisplayName: "Kubernetes API queries", IdentityDimensions: []resourcev2.Dimension{}, QueryDimensions: []resourcev2.Dimension{}, DefaultRepresentation: "kubernetes.editor-query.v1", Representations: []resourcev2.Representation{{ID: "kubernetes.editor-query.v1", Revision: "kubernetes.editor-query.v1"}}, Capabilities: []resourcev2.Capability{{Operation: resourcev2.OperationAction, Scope: resourcev2.QueryScope{}}}}
-}
-func editorQueryRegistration() resourcev2.Registration[clients.ClientSet] {
-	return resourcev2.Registration[clients.ClientSet]{
-		Type: editorQueryType,
-		Actions: []sdkaction.Descriptor{
-			{ID: tigeraEvidenceProtocol, Label: "Read Tigera operator evidence", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
-			{ID: "kubernetes.server-info.v1", Label: "Read server version", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
-			{ID: "kubernetes.discovery.v1", Label: "Discover APIs", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
-			{ID: "kubernetes.metrics.v1", Label: "Query adapter metrics", Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead},
-		},
-		Action: editorQueryAction,
-	}
+var editorConnectionActions = resourcev2.ConnectionActionRegistration[clients.ClientSet]{
+	Actions: []sdkaction.Descriptor{
+		{ID: editorServerInfoProtocol, Label: "Read server version", Scope: sdkaction.ScopeConnection, Effect: sdkaction.EffectRead, Hidden: true, Group: "editor", Order: 10},
+		{ID: editorDiscoveryProtocol, Label: "Discover APIs", Scope: sdkaction.ScopeConnection, Effect: sdkaction.EffectRead, Hidden: true, Group: "editor", Order: 20},
+		{ID: editorAdapterMetricsProtocol, Label: "Query adapter metrics", Scope: sdkaction.ScopeConnection, Effect: sdkaction.EffectRead, Hidden: true, Group: "editor", Order: 30},
+		{ID: tigeraEvidenceProtocol, Label: "Read Tigera operator evidence", Scope: sdkaction.ScopeConnection, Effect: sdkaction.EffectRead, Hidden: true, Group: "editor", Order: 40},
+	},
+	Action: editorQueryAction,
 }
 func editorQueryAction(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest) (resourcev2.Value, error) {
 	if client == nil {
@@ -37,7 +36,7 @@ func editorQueryAction(ctx context.Context, client *clients.ClientSet, request r
 	if request.Action == tigeraEvidenceProtocol {
 		return editorTigeraEvidence(ctx, client)
 	}
-	if request.Action == "kubernetes.server-info.v1" {
+	if request.Action == editorServerInfoProtocol {
 		data, err := editorReadJSON(ctx, client, "/version", "application/json", "")
 		if err != nil {
 			return resourcev2.Value{}, editorSafeError(err)
@@ -62,13 +61,14 @@ func editorQueryAction(ctx context.Context, client *clients.ClientSet, request r
 	version := get("version")
 	var data []byte
 	var err error
-	if request.Action == "kubernetes.discovery.v1" {
+	switch request.Action {
+	case editorDiscoveryProtocol:
 		endpoint := get("endpoint")
 		if (endpoint != "/api" && endpoint != "/apis") || (version != "v2" && version != "v2beta1") {
 			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Invalid discovery query")
 		}
 		data, err = editorReadJSON(ctx, client, endpoint, "application/json;g=apidiscovery.k8s.io;v="+version+";as=APIGroupDiscoveryList", "")
-	} else if request.Action == "kubernetes.metrics.v1" {
+	case editorAdapterMetricsProtocol:
 		group := get("group")
 		if group != "custom.metrics.k8s.io" && group != "external.metrics.k8s.io" && group != "metrics.k8s.io" {
 			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Invalid metrics API group")
@@ -136,7 +136,7 @@ func editorQueryAction(ctx context.Context, client *clients.ClientSet, request r
 		} else {
 			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Choose metrics discover or query operation")
 		}
-	} else {
+	default:
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unsupported query protocol")
 	}
 	if err != nil {
@@ -146,7 +146,7 @@ func editorQueryAction(ctx context.Context, client *clients.ClientSet, request r
 	if err = object.UnmarshalJSON(data); err != nil {
 		return resourcev2.Value{}, resourcev2.NewError("UNAVAILABLE", "Invalid Kubernetes query response")
 	}
-	if request.Action == "kubernetes.discovery.v1" && object.GetKind() != "APIGroupDiscoveryList" {
+	if request.Action == editorDiscoveryProtocol && object.GetKind() != "APIGroupDiscoveryList" {
 		return resourcev2.Value{}, resourcev2.NewError("UNAVAILABLE", "Aggregated discovery negotiation unavailable")
 	}
 	return resourcev2.ValueFromNative(object.Object)

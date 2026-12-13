@@ -4,7 +4,7 @@ import { rowsOf, summaryText } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { replicaSetDefinition } from './definition';
-import { replicaSetCommands, replicaSetOverview } from './detail';
+import { replicaSetOverview } from './detail';
 
 // The page of a ReplicaSet, from the mock's `OVERVIEW.ReplicaSet` (MOCK k8s-resource-definitions.js): the facts are the API's and the words are the mock's. The inputs are the smallest objects that say each case.
 
@@ -75,18 +75,10 @@ describe('a ReplicaSet that states less', () => {
   });
 });
 
-describe('the conditions, and the commands', () => {
+describe('the conditions', () => {
   it('has the conditions the status states, as the object states them', () => {
     const conditions = [{ type: 'ReplicaFailure', status: 'True', reason: 'FailedCreate' }];
     const page = overview({ ...owned, status: { ...owned.status, conditions } });
     expect(page.conditions.map((row) => [row.type, row.status, row.reason])).toEqual([['ReplicaFailure', 'True', 'FailedCreate']]);
-  });
-
-  it('offers Delete as the danger action without changing the Logs slot or overflow', () => {
-    const { primary, secondary, danger, menu } = replicaSetCommands();
-    expect(primary?.id).toBe('logs');
-    expect(secondary).toBeUndefined();
-    expect(danger).toEqual({ id: 'delete', label: 'Delete' });
-    expect(menu?.map(({ id }) => id)).toEqual(['forward-port', 'events', 'copy-name']);
   });
 });

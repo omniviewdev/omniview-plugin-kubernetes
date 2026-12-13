@@ -1,4 +1,4 @@
-import type { CustomPageV1 } from '../contract/v1';
+import type { CustomPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { ConnectionSettings } from './connection';
 import { CONNECTION_PAGE, CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, LANDING_PAGE, LANDING_TILE, PLUGIN_TITLE } from './entry';

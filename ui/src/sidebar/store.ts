@@ -1,4 +1,4 @@
-import type { ShellCount } from '../contract/shell';
+import type { ShellCount } from '@omniviewdev/runtime/ui/pages/v1';
 
 // The scheduler of the sidebar's counts, with no React in it. The sidebar wants a count for each kind that is on screen, and the runtime has no hook that reads a number of them (a hook cannot run in a loop, and
 // the number of kinds changes with the groups that are open), so the reads go through a small pool of slots: each slot is one hook (`useSidebarCounts`'s `useCountSlot`) that reads one kind at a time. This

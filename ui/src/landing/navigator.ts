@@ -1,7 +1,6 @@
 import { avatarColorOf } from '@omniviewdev/kit';
+import type { ConnectionsViewV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { connectionVisualKey, folderVisualKey } from '@omniviewdev/runtime/ui/v2';
-
-import type { ConnectionsViewV1, SidebarNodeV1 } from '../contract/v1';
 
 import { CONNECTIONS_PAGE, LANDING_PAGE, PLUGIN_TITLE } from './entry';
 import { scopeCounts, type ConnectionRow, type Scope } from './model';

@@ -3,7 +3,6 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
@@ -107,20 +106,6 @@ export const deploymentOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** Page and session commands; the host draws the backend's rollout actions. */
-export function deploymentCommands(): KindCommands {
-  return {
-    secondary: [{ id: 'logs', label: 'Logs' }],
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [
-      { id: 'rollback', label: 'Roll back…' },
-      { id: 'forward-port', label: 'Forward port…' },
-      { id: 'events', label: 'Events' },
-      { id: 'copy-name', label: 'Copy name' },
-    ],
-  };
-}
 
 /** The counts of a Deployment's status that are its pods: `status.replicas`, the pods it targets that are not terminated. The API leaves a count that is zero out, so a Deployment scaled to zero says none. */
 export const deploymentPodCounts = ['replicas'] as const;

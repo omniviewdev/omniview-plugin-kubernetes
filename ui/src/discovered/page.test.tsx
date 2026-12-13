@@ -1,8 +1,8 @@
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type * as Runtime from '@omniviewdev/runtime/ui/v2';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import type { CustomPageContextV1 } from '../contract/v1';
 import * as read from '../kinds/detail/useKindObject';
 import { hostRecord } from '../kinds/testing';
 import { hostOf, viewOf } from '../landing/testing';

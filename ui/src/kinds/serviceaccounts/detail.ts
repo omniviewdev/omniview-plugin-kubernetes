@@ -1,6 +1,5 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 
-import type { KindCommands } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, textFact, type DetailFact, type KindOverview } from '../detail/overview';
@@ -38,11 +37,3 @@ export const serviceAccountOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(annotations),
   };
 });
-
-/** The commands of a ServiceAccount's header: Delete and the menu. Every one of them is offered unavailable (`../detail/commands.ts`). */
-export function serviceAccountCommands(): KindCommands {
-  return {
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}

@@ -9,7 +9,7 @@ import { spanText } from '../fields';
 import { hostRecord, idOf, kubectlSeconds, type CapturedObject } from '../testing';
 
 import { jobDefinition } from './definition';
-import { jobCommands, jobOverview } from './detail';
+import { jobOverview } from './detail';
 import { jobRow } from './row';
 
 // The page of a Job, held to the objects of a real cluster: every Job of the fixture (`kubectl get jobs -A -o json` on kind v1.35.0; hack/kinds-capture/capture-detail.mjs) and what `kubectl describe`
@@ -347,14 +347,5 @@ describe('what the definition says of its page', () => {
     expect(jobDefinition.detail?.page).toBe('job');
     expect(jobDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(jobDefinition.detail?.overview).toBe(jobOverview);
-  });
-
-  it('lays out the commands the mock lays out for a Job: Logs and Forward port are the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
-    expect(jobDefinition.detail?.commands).toBe(jobCommands);
-    expect(jobCommands(record(found('states/running').object))).toEqual({
-      primary: { id: 'logs', label: 'Logs' },
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }, { id: 'suspend', label: 'Suspend…' }],
-    });
   });
 });

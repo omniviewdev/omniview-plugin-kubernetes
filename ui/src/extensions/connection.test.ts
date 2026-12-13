@@ -1,7 +1,7 @@
+import type { ConnectionStateV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
-import type { ConnectionStateV1, ConnectionV1 } from '../contract/v1';
 import type { MetadataRead } from '../overview/facts';
 
 import { CAPABILITIES_KEY } from './capabilities';

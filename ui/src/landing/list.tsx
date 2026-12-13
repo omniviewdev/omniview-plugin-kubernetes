@@ -14,9 +14,8 @@ import {
   type SegmentedOption,
   type ValuePickerOption,
 } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-
-import type { CustomPageContextV1 } from '../contract/v1';
 
 import { allColumns, connectionCard, type ChoosableColumn } from './collection';
 import { FAILED_WORDS } from './entry';

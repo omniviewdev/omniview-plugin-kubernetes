@@ -29,9 +29,23 @@ func requireRestartActionContract(t *testing.T, actions []sdkaction.Descriptor) 
 			continue
 		}
 		require.Equal(t, sdkaction.EffectWrite, a.Effect, a.ID)
+		require.Equal(t, "rollout", a.Group, a.ID)
 		require.NotNil(t, a.Confirmation, a.ID)
+		require.NotEmpty(t, a.Confirmation.Message, a.ID)
+		require.NotNil(t, a.Presentation, a.ID)
 		if a.ID == "restart" {
+			require.Equal(t, int32(10), a.Order)
 			require.True(t, a.Bulk, a.ID)
+			require.True(t, a.Streaming, a.ID)
+			require.True(t, a.Presentation.Primary, a.ID)
+		} else {
+			require.Equal(t, int32(20), a.Order)
+			require.False(t, a.Bulk, a.ID)
+			require.False(t, a.Streaming, a.ID)
+			require.False(t, a.Presentation.Primary, a.ID)
+			require.NotNil(t, a.Presentation.Palette, a.ID)
+			require.False(t, *a.Presentation.Palette, a.ID)
+			require.True(t, a.AgentEligible(), a.ID)
 		}
 		require.NoError(t, resource.ValidateActionInput(a, resource.Value{Kind: "map"}), a.ID)
 		extra := resource.Value{Kind: "map", Map: map[string]resource.Value{"unexpected": {Kind: "bool", Bool: true}}}

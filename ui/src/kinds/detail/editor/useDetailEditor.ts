@@ -1,7 +1,7 @@
 import { ErrorBody, Icon } from '@omniviewdev/kit';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailTab, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
 import { createElement, lazy, Suspense, useMemo, useState, useSyncExternalStore } from 'react';
 
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailTab, DetailTabContent } from '../../../contract/v1';
 import type { KindObjectView } from '../useKindObject';
 
 import { useResourceDraft } from './draft';

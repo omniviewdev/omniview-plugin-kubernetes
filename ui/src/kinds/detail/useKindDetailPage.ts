@@ -1,16 +1,16 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../../contract/v1';
 import { useCapabilities } from '../../extensions/capabilities';
 import { locateObject } from '../../extensions/object';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
 import type { TemplateSubject } from '../../podspec/subject';
 import { containersTab } from '../../podspec/tab/view';
-import type { KindCommands, KindDetail, KindPageActions, KindRow, KindDefinition } from '../definition';
-import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../delete';
+import type { KindDetail, KindSessions, KindRow, KindDefinition } from '../definition';
+import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../delete';
 import type { KindFailureKind } from '../state';
 
 import type { useDetailEditor } from './editor/useDetailEditor';
@@ -29,12 +29,12 @@ export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> 
 /** Whether the kind has a page of one object that the generic page draws. */
 export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
 
-const NO_ACTIONS: KindPageActions = { actions: {} };
+const NO_SESSIONS: KindSessions = {};
 
-/** The hook of a kind with no command that does anything: the same function for every page that has none, so the hooks a page runs never change. */
-const noActions = (): KindPageActions => NO_ACTIONS;
+/** Keep the same session hook throughout the life of a page. */
+const noSessions = (): KindSessions => NO_SESSIONS;
 
-// The factory chooses one source hook for the life of the page, like it does for actions.
+// The factory chooses one source hook for the life of the page, like it does for sessions.
 const usePlainSource = (source: DetailSource): Pick<DetailPageViewV1, 'source'> => ({ source });
 
 /** What the page says an object is: its kind and its plural, its name, and where it lives (`namespace` is undefined for a kind that lives in no namespace). */
@@ -139,10 +139,10 @@ export function useKindDetailPage(
   // The identity a route names is its name, and its namespace for a kind that lives in one: without them there is no object to read, and none to find.
   const named = name !== '' && namespace !== '' &&
     (route.connection === undefined || connection.pending || connection.chosen !== undefined);
-  const { overview: overviewOf, commands: commandsOf, podTemplate: podTemplateOf } = kind.detail;
-  const { overview, commands, template } = useMemo<{ readonly overview?: KindOverview; readonly commands?: KindCommands; readonly template?: TemplateSubject }>(
-    () => (record === undefined ? {} : { overview: overviewOf(record), commands: commandsOf?.(record), template: podTemplateOf?.(record) }),
-    [overviewOf, commandsOf, podTemplateOf, record],
+  const { overview: overviewOf, podTemplate: podTemplateOf } = kind.detail;
+  const { overview, template } = useMemo<{ readonly overview?: KindOverview; readonly template?: TemplateSubject }>(
+    () => (record === undefined ? {} : { overview: overviewOf(record), template: podTemplateOf?.(record) }),
+    [overviewOf, podTemplateOf, record],
   );
   const age = useAge(overview?.createdAt, compactAge);
   const status: DetailState = named
@@ -162,16 +162,14 @@ export function useKindDetailPage(
   const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
   const readableRoute = status.kind === 'ready' && route.page === page && !Object.hasOwn(route.params, 'connection');
   const actionable = readableRoute && !view.refreshing;
-  // Kind-specific actions and outlets still require the explicit route.
+  // Sessions and outlets still require the explicit route.
   const current = actionable && route.connection === selected;
   const eligible = placeExtensions && plugin === 'kubernetes' && current;
-  const useActions = kind.detail.useActions ?? noActions;
-  const own = useActions({
-    page,
+  const useSessions = kind.detail.useSessions ?? noSessions;
+  const sessions = useSessions({
     name,
     panel,
     settings: settings?.connection,
-    connection: route.connection,
     record: current ? currentRecord : undefined,
     plugin,
     route,
@@ -182,10 +180,7 @@ export function useKindDetailPage(
   const exactResource = actionable && connection.unambiguous &&
     (inNamespace || !Object.hasOwn(route.params, 'namespace'));
   const deleteTarget = exactResource ? view.deleteTarget : undefined;
-  const actions = {
-    ...own.actions,
-    delete: detailDeleteAction(deleteResources, deleteTarget, terminating),
-  };
+  const danger = kind.detail.hostDelete ? detailDeleteCommand(deleteResources, deleteTarget, terminating) : undefined;
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
     : undefined;
@@ -194,8 +189,10 @@ export function useKindDetailPage(
   const ordinary =
     overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
       ? detailView(overview, {
-          kind: kind.kind, namespace, age, commands, ...own, actions,
-          operation: own.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined), resolve, visual, containers,
+          kind: kind.kind, namespace, age, resolve, visual, containers,
+          commands: danger === undefined ? sessions.commands : { ...sessions.commands, danger },
+          dialog: sessions.dialog,
+          operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : undefined),
           ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
           secondaryTabs: secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous),
         })

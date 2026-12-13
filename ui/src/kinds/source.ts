@@ -1,4 +1,4 @@
-import type { ListFilterSource, ListSource } from '../contract/page';
+import type { ListFilterSource, ListSource } from '@omniviewdev/runtime/ui/pages/v1';
 import { scopeText } from '../sidebar/scope';
 
 import type { KindRow } from './definition';

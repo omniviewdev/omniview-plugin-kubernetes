@@ -1,8 +1,7 @@
 import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, Pending, SectionCard, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { connectionVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
-
-import type { CustomPageContextV1 } from '../contract/v1';
 
 import { CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, FAILED_WORDS, LANDING_PAGE, PLUGIN_TITLE, READING_WORDS } from './entry';
 import { membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';

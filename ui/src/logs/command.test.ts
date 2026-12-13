@@ -1,6 +1,5 @@
+import type { LogSessionV1, LogTargetV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { describe, expect, it, vi } from 'vitest';
-
-import type { LogSessionV1, LogTargetV1, PanelHostV1 } from '../contract/v1';
 
 import { logsCommand, NO_PANEL } from './command';
 

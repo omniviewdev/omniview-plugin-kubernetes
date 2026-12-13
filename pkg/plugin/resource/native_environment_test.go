@@ -193,7 +193,7 @@ func TestNativeCatalogDeclaresFingerprintsOnClusterBackedTypes(t *testing.T) {
 	require.Equal(t, want, declared["k8s:/pods"])
 	require.Equal(t, want, declared["k8s:refresh.example/widgets"], "discovered custom resources belong to the cluster too")
 	require.Equal(t, want, declared[helm.ReleaseType], "releases are stored in the cluster")
-	for _, local := range []string{helm.RepositoryType, helm.ChartType, auditType, editorQueryType} {
+	for _, local := range []string{helm.RepositoryType, helm.ChartType, auditType} {
 		require.Nil(t, declared[local], "%s is not backed by the cluster and has no durable identity", local)
 	}
 	require.NoError(t, resourcev2.ValidateCatalog(f.catalog()))

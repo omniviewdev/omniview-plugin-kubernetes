@@ -1,6 +1,5 @@
+import type { ScopeSelectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
-
-import type { ScopeSelectionV1 } from '../contract/v1';
 
 import { namespaceScopeOf, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 

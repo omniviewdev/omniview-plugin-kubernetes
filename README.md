@@ -96,9 +96,20 @@ moved here with its tests: the branch's history has the move byte for byte, then
 `ui/src/palette/shortNames.ts`, held by `shortNames.test.ts` to a real server's API discovery (the catalog does not carry them). A host that predates the keywords loads the
 plugin and ignores them. Resource search will be a `search` provider of the plugin's, later.
 
+**Resource commands.** Menus and the action palette use action IDs from the backend catalog.
+CronJob Run now uses `trigger`, Node taint changes use `add-taint` and `remove-taint`,
+and Pod debug creation uses `debug-create`. The page IDs `run-now`, `taint-add`, `taint-remove`
+and `debug` are gone. `debug-create` adds an ephemeral container; it does not start a terminal.
+Streaming `restart` and unary `rollout-restart` remain distinct. Deployment Roll back, Job Suspend,
+CronJob Logs, Events and Copy name no longer appear as page commands. Typed Logs, Shell and
+Forward port controls remain where supported.
+
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
-(`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package. `ui/src/contract/` holds the host contract as types only.
-To build against another host commit that shares `@omniviewdev/runtime/ui/v2`, vendor from a clean checkout (never the owner's working tree):
+(`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package.
+Import list, detail and shell contribution types from `@omniviewdev/runtime/ui/pages/v1`.
+This entry is types only, not a shared runtime module. `ui/src/contract/prose.ts` is a separate test helper.
+To build against another host commit, use a clean checkout that shares `@omniviewdev/runtime/ui/v2`
+and exports the pages types (never the owner's working tree):
 
 ```sh
 git -C <omniview> fetch origin
@@ -430,7 +441,7 @@ Native types use `k8s:<actual-api-group>/<resource>`. The core API group stays e
 
 Only the host issues authority and row keys. A readable kube-system namespace UID supplies a nonauthoritative `kubernetes.namespace-uid.v1` hint with **connection-local** continuity on native resource Types and cluster-backed Helm releases. Local Helm repositories/charts have no cluster hint and remain isolated and unknown. Hints are Type-qualified, never catalog-wide; endpoints and credentials never establish backing identity.
 
-For history and correlation, never for authorization, every cluster-backed Type also declares `Environment`: a set of fingerprints of the cluster itself that stays equal across connection stops, profile edits, restarts and kubeconfigs. A connection declares only what its caller can read, because most users cannot read the `kube-system` Namespace, so no single fingerprint is required. `kubernetes.namespace-uid.v1` (the UID above) is strong and exclusive. `kubernetes.root-ca.v1` is the SHA-256 of the public key of each certificate (at most 8) in the `kube-root-ca.crt` ConfigMap that the controller manager publishes to every namespace, read from the first namespace the caller can read among its own, the watched ones, `default`, `kube-system` and `kube-public`; it is strong, so a caller with access to one namespace identifies the cluster. A caller that can read no ConfigMap gets the root of the verified TLS chain under the same scheme, strong only when the serving certificate names `kubernetes.default.svc` and the operating system does not trust the root, otherwise weak. `kubernetes.cluster-property.v1` is the About API cluster ID, strong only when it is a UUID. `aws.eks-cluster-arn.v1`, parsed from local configuration, is weak. A weak fingerprint never identifies and never joins two clusters; a connection with no strong fingerprint declares no durable identity, and so do local Helm repositories and charts, the audit and the editor query. No value comes from a kubeconfig path, a context or connection name, an endpoint or a credential. Everything but the namespace UID is read once, when the connection starts, and a refresh carries it forward and re-reads only the UID.
+For history and correlation, never for authorization, every cluster-backed Type also declares `Environment`: a set of fingerprints of the cluster itself that stays equal across connection stops, profile edits, restarts and kubeconfigs. A connection declares only what its caller can read, because most users cannot read the `kube-system` Namespace, so no single fingerprint is required. `kubernetes.namespace-uid.v1` (the UID above) is strong and exclusive. `kubernetes.root-ca.v1` is the SHA-256 of the public key of each certificate (at most 8) in the `kube-root-ca.crt` ConfigMap that the controller manager publishes to every namespace, read from the first namespace the caller can read among its own, the watched ones, `default`, `kube-system` and `kube-public`; it is strong, so a caller with access to one namespace identifies the cluster. A caller that can read no ConfigMap gets the root of the verified TLS chain under the same scheme, strong only when the serving certificate names `kubernetes.default.svc` and the operating system does not trust the root, otherwise weak. `kubernetes.cluster-property.v1` is the About API cluster ID, strong only when it is a UUID. `aws.eks-cluster-arn.v1`, parsed from local configuration, is weak. A weak fingerprint never identifies and never joins two clusters; a connection with no strong fingerprint declares no durable identity, and neither do local Helm repositories and charts or the audit. No value comes from a kubeconfig path, a context or connection name, an endpoint or a credential. Everything but the namespace UID is read once, when the connection starts, and a refresh carries it forward and re-reads only the UID.
 
 **Known limit.** Two different clusters that share a root certificate authority (a private fleet CA, or local profiles created by one tool) are told apart by the `kube-system` namespace UID, the only exclusive fingerprint. A user who cannot read `kube-system` on either is identified by the CA alone, so for that user the two can be taken for one environment. Reading the Namespace (`get` on `kube-system`) removes the ambiguity; a cluster property ID is strong but not exclusive, so it does not.
 
@@ -1118,9 +1129,12 @@ Full Helm workflow without leaving Omniview:
 
 - **Charts** — browse available charts from configured repositories
 - **Releases** — view installed releases with status, chart version, and revision history
-- **Repositories** — add, remove, and refresh chart repositories
+- **Repositories** — add, remove, and refresh chart repositories (`refresh-repository`)
 - **Install** — install new releases with a YAML values editor and dry-run preview
 - **Upgrade** — upgrade existing releases to new chart versions
+- **Uninstall** — the destructive `uninstall` action requires native host consent and the
+  reviewed release's `expectedSourceRevision`. A missing or stale revision blocks it;
+  Helm releases do not offer generic Delete.
 
 ### Cluster Dashboard
 
@@ -1387,7 +1401,7 @@ node --test ui/scripts/eslint/*.test.mjs
 
 For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
 The full CI config and this syntax-only config both use `@omniviewdev/vite-plugin/eslint`.
-Both check `src/**/*.{ts,tsx}` except vendored contracts and `*.test.ts` / `*.test.tsx` files.
+Both check `src/**/*.{ts,tsx}` except the vendored `src/contract/prose.ts` helper and `*.test.ts` / `*.test.tsx` files.
 The guards flag native `<select>` elements and background-fetch checks that hide readable content.
 The fast command does not load a TypeScript project, run tests, or start a browser.
 Use `node scripts/bench-view-guards.mjs` from `ui/` to compare the same files with the rules off and on.
@@ -1450,7 +1464,7 @@ to use a production cluster.
 │   │   ├── entry.ts        # the bundle's one export
 │   │   ├── pods/           # the Pods list page: definition, cells, usePodsPage
 │   │   │   └── data/       # the Pods data layer: row model, Pod definition, usePods
-│   │   └── contract/       # the host's contract types, vendored (types only)
+│   │   └── contract/       # the host's vendored prose guard (tests only)
 │   ├── vendor/             # the kit and the runtime as packed tarballs of one host commit
 │   └── scripts/            # check-bundle.mjs: the host loader's pre-flight on the build
 ├── visuals/                # Visual packs (kinds, observability, platform), glyphs/, brands/, LICENSE and NOTICE
@@ -1547,13 +1561,19 @@ StorageClass facts, or IngressClass facts. Denied, missing, unavailable, cancell
 and successful empty responses remain distinct. Lookup responses are bounded;
 an incomplete paginated response is not represented as a complete result.
 
-Custom and external metric queries validate the requested API version and exact
-resource/metric against live API discovery. Transport accepts no arbitrary URL.
-The server-info protocol reads only authenticated `/version` and returns the
-actual version strings. Version evidence does not prove optional runtime gates.
-Automatic submission preflight admits only pure read-only metrics, discovery,
-server-info, and Tigera evidence protocols. Mixed preview/execute and
-credential-bearing review protocols require an explicit request workflow.
+Four hidden reads target the connection directly; there is no `kubernetes:editor-queries` type:
+
+- `kubernetes.server-info.v1` reads authenticated `/version`. Version evidence does not prove optional runtime gates.
+- `kubernetes.discovery.v1` reads negotiated discovery from `/api` or `/apis`.
+- `kubernetes.metrics.v1` discovers and queries metrics adapters. Custom and external metric queries
+  validate the requested API version and exact resource and metric against live discovery. The transport accepts no arbitrary URL.
+- `kubernetes.tigera-evidence.v1` reads fixed, redacted operator evidence.
+
+Metrics resource types separately retain a hidden, type-bound `kubernetes.metrics.v1` read.
+It lists the bound API group, version and resource using a selector; it is not the adapter query.
+These reads are backend protocols, not automatic page requests. Where an editor runs automatic
+submission preflight, it admits only pure reads. Mixed preview/execute and credential-bearing
+review protocols require an explicit request workflow.
 Requests use caller cancellation, and errors never include API diagnostic bodies
 that could echo credentials. Review responses omit the submitted review spec.
 The cert-manager workflow uses fresh object identity/revision observations,

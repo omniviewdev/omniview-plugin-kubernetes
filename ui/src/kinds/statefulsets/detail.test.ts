@@ -8,7 +8,7 @@ import { describedFields, describedSection, parseDetailFixture, rowsOf, summaryT
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { statefulSetDefinition } from './definition';
-import { statefulSetCommands, statefulSetOverview } from './detail';
+import { statefulSetOverview } from './detail';
 import { statefulSetRow } from './row';
 
 // The page of a StatefulSet, held to the objects of a real cluster: every StatefulSet of the fixture (`kubectl get statefulsets -A -o json` on kind v1.35.0; hack/kinds-capture/capture-detail.mjs) and
@@ -308,12 +308,5 @@ describe('what the definition says of its page', () => {
     expect(statefulSetDefinition.detail?.page).toBe('statefulset');
     expect(statefulSetDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(statefulSetDefinition.detail?.overview).toBe(statefulSetOverview);
-  });
-
-  it('keeps session commands without duplicating the backend rollout actions', () => {
-    const commands = statefulSetCommands();
-    expect(commands.secondary).toContainEqual({ id: 'logs', label: 'Logs' });
-    expect(commands.menu).toContainEqual({ id: 'forward-port', label: 'Forward port…' });
-    expect(JSON.stringify(commands)).not.toMatch(/"(scale|restart)"/);
   });
 });

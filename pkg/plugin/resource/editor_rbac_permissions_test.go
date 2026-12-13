@@ -72,6 +72,7 @@ func connectNativeActionTestProvider(t testing.TB, ctx context.Context, provider
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		Catalog:             provider.catalog,
 		ResolveRegistration: provider.registration,
+		ConnectionActions:   &editorConnectionActions,
 		ErrorClassifier:     &kubeErrorClassifier{},
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) { return []types.Connection{connection}, nil },

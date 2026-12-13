@@ -1,9 +1,8 @@
 import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '../contract/v1';
 
 import type { AttentionRow, ClusterRow, OverviewModel, WorkloadRow } from './model';
 import { overviewView } from './view';

@@ -1,7 +1,7 @@
+import type { SidebarContextV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { useChosenConnection } from '../connection';
-import type { SidebarContextV1, SidebarNodeV1 } from '../contract/v1';
 import { discoveredGroup, useDiscoveredCatalog } from '../discovered/catalog';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';

@@ -1,7 +1,7 @@
+import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, useResourceTypes, type ResourceType } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
-import type { SidebarNodeV1 } from '../contract/v1';
 import { GENERIC_TILE, PROVIDER, type KindDetail } from '../kinds/definition';
 
 export const DISCOVERED_PAGE = 'custom-resource';

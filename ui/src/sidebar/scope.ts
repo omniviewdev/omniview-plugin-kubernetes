@@ -1,6 +1,5 @@
+import type { ScopeDimensionV1, ScopeSelectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { QueryScope, ResourceType } from '@omniviewdev/runtime/ui/v2';
-
-import type { ScopeDimensionV1, ScopeSelectionV1 } from '../contract/v1';
 
 // The namespaces a count (or a list) is read in: all of them, or one of a chosen few. The person chooses them in the scope lane (SC1): the host keeps the choice for a connection, the same in every tab of the window, and hands it to every
 // hook of the plugin as `ContextV1.scope`. The scope is a value of its own, an input of what reads, so that a change of choice changes what is asked, what is kept and what a refusal says, and nothing else.

@@ -1,7 +1,6 @@
+import type { ContextV1, DetailSource, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
-
-import type { ContextV1, DetailSource, DetailTabContent } from '../contract/v1';
 
 import { followsChanges } from './follow';
 import { HistoryTab } from './HistoryTab';

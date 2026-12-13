@@ -1,12 +1,11 @@
+import type { ContextV1, DetailPageViewV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { accessorOf } from '../../connectionSettings.testing';
-import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../../contract/v1';
 import { podSpecOf } from '../../podspec/object';
 import type { TemplateSubject } from '../../podspec/subject';
-import type { KindActionsInput, KindDetail, KindPageActions } from '../definition';
+import type { KindDetail, KindSessionInput, KindSessions } from '../definition';
 import { jobOverview } from '../jobs/detail';
 import { hostRecord } from '../testing';
 
@@ -37,7 +36,7 @@ const kindOf = (kind: string, identity: KindDetail['identity']): DetailedKind =>
   nouns: { one: kind, other: `${kind}s` },
   tile: { icon: 'rocket', tone: 'blue' },
   page: `${kind.toLowerCase()}s`,
-  detail: { page: kind.toLowerCase(), identity, overview: () => EMPTY, commands: () => ({ danger: { id: 'delete', label: 'Delete' } }) },
+  detail: { page: kind.toLowerCase(), identity, overview: () => EMPTY, hostDelete: true },
 }) as DetailedKind;
 
 const DEPLOYMENT = kindOf('Deployment', ['namespace', 'name']);
@@ -315,12 +314,12 @@ describe('detailState: the object\'s page, in the words of the object', () => {
 });
 
 describe('useKindDetailPage: what it hands the host', () => {
-  it('is the object, drawn, once it is there: the state, the facts of the identity line with the age the clock keeps, and the commands the kind lays out', () => {
+  it('shows the object and its facts, without offering Delete when the host has no delete control', () => {
     const { source } = mount().result.current;
     expect(source.state).toEqual({ kind: 'ready' });
     expect(source.view?.state).toEqual({ role: 'healthy', label: 'Available' });
     expect(source.view?.facts).toEqual([{ text: 'Deployment' }, { text: 'checkout' }, { text: '6d' }]);
-    expect(source.view?.commands?.danger).toMatchObject({ id: 'delete', disabledReason: 'This version of Omniview cannot delete resources here.' });
+    expect(source.view?.commands?.danger).toBeUndefined();
   });
 
   it('says no namespace in the identity line of an object that lives in none', () => {
@@ -462,65 +461,10 @@ describe('useKindDetailPage: what it hands the host', () => {
   });
 });
 
-describe('useKindDetailPage: the commands that do something', () => {
-  const run = vi.fn();
-  const operation = { title: 'Open shell', state: 'failed', text: 'Could not open shell' } as const;
-  const useActions = vi.fn<(input: KindActionsInput) => KindPageActions>(() => ({ actions: { shell: { onSelect: run } }, operation }));
-  const kind = { ...NODE, detail: { ...NODE.detail, useActions, commands: () => ({ secondary: [{ id: 'shell', label: 'Shell' }] }) } } as DetailedKind;
-  const panel = { logs: { open: vi.fn() } } as unknown as PanelHostV1;
-  const { accessor } = accessorOf();
+describe('useKindDetailPage: session record eligibility', () => {
+  const useSessions = vi.fn<(input: KindSessionInput) => KindSessions>(() => ({}));
+  const kind = { ...NODE, detail: { ...NODE.detail, useSessions } };
   const here = { connection: idOf('kind-a'), page: 'node', params: { name: 'kind-worker' } };
-  const page = (over: Partial<read.KindObjectView> = {}, route: Parameters<typeof context>[0] = here) => {
-    useKindObject.mockReturnValue(view(over));
-    return renderHook(() => useKindDetailPage(kind, { ...context(route), panel, settings: { connection: accessor } }, resolve)).result.current;
-  };
-
-  it('tells the kind\'s hook where it is, the host\'s per-connection settings, and which object is current, hands the host what it answers, and contributors nothing', () => {
-    const { source } = page();
-    expect(useActions).toHaveBeenLastCalledWith({
-      page: 'node',
-      name: 'kind-worker',
-      panel,
-      settings: accessor,
-      connection: idOf('kind-a'),
-      record: RECORD,
-      plugin: 'kubernetes',
-      route: { page: 'node', connection: idOf('kind-a'), params: { name: 'kind-worker' } },
-      namespace: undefined,
-      scope: 'kind-a',
-    });
-    renderHook(() => useKindDetailPage(kind, { ...context(here), panel }, resolve));
-    expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ settings: undefined, connection: idOf('kind-a') }));
-    expect(source.view?.commands?.secondary?.[0]).toMatchObject({ id: 'shell', onSelect: run });
-    expect(source.view?.operation).toBe(operation);
-    expect(Object.keys(source.view ?? {}).filter((key) => /^(extension|tabOutlet|headerMenuOutlet)/.test(key))).toEqual([]);
-  });
-
-  it('tells it what a command that opens something needs of the page: the plugin the page is installed under, its route, the namespace of the object and what the frame calls the connection', () => {
-    know('kind-a', 'kind-b');
-    useKindObject.mockReturnValue(view());
-    const deployment = { ...DEPLOYMENT, detail: { ...DEPLOYMENT.detail, useActions } } as DetailedKind;
-    const route = { page: 'deployment', connection: idOf('kind-b'), params: { namespace: 'checkout', name: 'cart-api' } };
-    renderHook(() => useKindDetailPage(deployment, { plugin: 'kubernetes-qa', route, panel }, resolve));
-    expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa', route, namespace: 'checkout', scope: 'kind-b', page: 'deployment', name: 'cart-api' }));
-  });
-
-  it('puts the entries the hook makes for the layout\'s menu items in the header\'s overflow menu in place of the unavailable items, and the targets of a button\'s action in the button', () => {
-    const entries = [{ id: 'port:0', label: 'Port 8080', disabled: false, onSelect: run }];
-    const targets = [{ kind: 'action', id: 'port:0', label: 'Port 80', onSelect: run }] as const;
-    const hooked = {
-      ...NODE,
-      detail: {
-        ...NODE.detail,
-        useActions: () => ({ actions: { open: { onSelect: run, menu: targets } }, menu: { port: entries } }),
-        commands: () => ({ primary: { id: 'open', label: 'Open' }, menu: [{ id: 'port', label: 'Port…' }, { id: 'events', label: 'Events' }] }),
-      },
-    } as DetailedKind;
-    useKindObject.mockReturnValue(view());
-    const { commands } = renderHook(() => useKindDetailPage(hooked, { ...context(here), panel }, resolve)).result.current.source.view ?? {};
-    expect(commands?.menu?.map((item) => [item.id, item.disabled])).toEqual([['port:0', false], ['events', true]]);
-    expect(commands?.primary).toMatchObject({ id: 'open', menu: targets });
-  });
 
   it.each([
     ['the object is read again', { refreshing: true }, here],
@@ -530,8 +474,9 @@ describe('useKindDetailPage: the commands that do something', () => {
     ['a parameter of the route is called connection', {}, { ...here, params: { name: 'kind-worker', connection: 'kind-a' } }],
     ['the route is another page\'s', {}, { ...here, page: 'nodes' }],
   ])('gives it no record while %s: the page acts on nothing that is not current', (_, over, route) => {
-    page(over, route);
-    expect(useActions).toHaveBeenLastCalledWith(expect.objectContaining({ record: undefined }));
+    useKindObject.mockReturnValue(view(over));
+    mount(route, kind);
+    expect(useSessions).toHaveBeenLastCalledWith(expect.objectContaining({ record: undefined }));
   });
 });
 

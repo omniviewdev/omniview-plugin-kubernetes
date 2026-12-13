@@ -1,4 +1,4 @@
-import type { ConnectionStateV1, ConnectionV1 } from '../contract/v1';
+import type { ConnectionStateV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { versionText } from '../kinds/fields';
 import { KEYS, platformWords, readFact, type Fact, type MetadataRead } from '../overview/facts';
 

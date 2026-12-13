@@ -13,8 +13,8 @@ import { viewGuards } from "@omniviewdev/vite-plugin/eslint";
 import { viewGuardScope } from "./scripts/eslint/view-guard-scope.mjs";
 
 export default tseslint.config(
-  // Global ignores. `src/contract/` is the host's, vendored by hack/vendor-host.sh and rewritten by it: not formatted or fixed here.
-  { ignores: ["dist/**", "node_modules/**", "src/**/*.js", "src/contract/**"] },
+  // The host's test-only prose guard is vendored unchanged by hack/vendor-host.sh.
+  { ignores: ["dist/**", "node_modules/**", "src/**/*.js", "src/contract/prose.ts"] },
 
   // Base configs
   eslint.configs.recommended,

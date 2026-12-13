@@ -3,7 +3,6 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, controllerOf, detailMeta, podTemplateOf, selectorOf, templateSpecOf, type DetailMeta } from '../detail/object';
@@ -74,15 +73,6 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** The commands of a ReplicaSet's header (K59). Logs and Forward port are the page's to do (`../../logs/workload`, `../../forward/workload`); the rest of the menu is offered unavailable (`../detail/commands.ts`). The detail page supplies the Delete action. */
-export function replicaSetCommands(): KindCommands {
-  return {
-    primary: { id: 'logs', label: 'Logs' },
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}
 
 /** The counts of a ReplicaSet's status that are its pods: `status.replicas`, the pods it targets that are not terminated. An old ReplicaSet of a Deployment, scaled to zero, says none. */
 export const replicaSetPodCounts = ['replicas'] as const;

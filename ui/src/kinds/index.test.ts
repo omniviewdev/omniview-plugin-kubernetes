@@ -1,10 +1,10 @@
+import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { isIconName } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import type { SidebarNodeV1 } from '../contract/v1';
 import { OVERVIEW_ENTRY, OVERVIEW_PAGE, OVERVIEW_TILE } from '../overview/entry';
 import { SHORT_NAMES } from '../palette/shortNames';
 

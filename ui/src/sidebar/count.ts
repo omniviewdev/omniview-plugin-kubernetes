@@ -1,6 +1,5 @@
+import type { ShellCount } from '@omniviewdev/runtime/ui/pages/v1';
 import type { Count } from '@omniviewdev/runtime/ui/v2';
-
-import type { ShellCount } from '../contract/shell';
 
 // What a source page says it holds (`sourcePage.count`, the plugin's Q1) and what the sidebar's entry draws for it. The entry draws a number only when it knows one: an exact count is the number, an estimate is
 // the number marked approximate (the host draws it with a tilde and names it "about"), and anything else is `null`, which holds the slot with nothing in it: no dash, and no zero, for a count it does not have.

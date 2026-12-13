@@ -1,4 +1,4 @@
-import type { DetailPageDefinition, DetailPageV1 } from '../contract/v1';
+import type { DetailPageDefinition, DetailPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeKeyOf } from '../kinds/definition';
 import { EDITOR_TAB } from '../kinds/detail/editor/useDetailEditor';
 import { podDefinition } from '../kinds/pods/definition';

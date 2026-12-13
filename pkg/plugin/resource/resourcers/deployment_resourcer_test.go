@@ -79,8 +79,14 @@ func TestDeploymentResourcer_GetActions(t *testing.T) {
 	assert.Equal(t, "rollout-restart", ids[1])
 	assert.False(t, actions[1].Streaming)
 	assert.Equal(t, "scale", ids[2])
+	assert.Equal(t, "scheduling", actions[2].Group)
+	assert.Equal(t, int32(10), actions[2].Order)
 	assert.Equal(t, "pause", ids[3])
+	assert.Equal(t, "rollout", actions[3].Group)
+	assert.Equal(t, int32(30), actions[3].Order)
 	assert.Equal(t, "resume", ids[4])
+	assert.Equal(t, "rollout", actions[4].Group)
+	assert.Equal(t, int32(40), actions[4].Order)
 
 	for _, a := range actions {
 		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)

@@ -1,7 +1,6 @@
 import type { MenuItem, PageHeaderMenuItem } from '@omniviewdev/kit';
+import type { PanelHostV1, PortForwardSessionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { vi } from 'vitest';
-
-import type { PanelHostV1, PortForwardSessionV1 } from '../contract/v1';
 
 // Test support only: nothing in the data layer imports this file. The host's panel handle as the tests of a forward hold it: its `forward` is a recorder that answers when the test says, and the refusal it answers with is what the host's `PortForwardError` looks
 // like to a page, which cannot import its class.

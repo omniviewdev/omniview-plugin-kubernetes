@@ -1,6 +1,6 @@
+import type { DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ConnectionReadinessPhase } from '@omniviewdev/runtime/ui/v2';
 
-import type { DetailState } from '../contract/v1';
 import { connectionSentence } from '../kinds/source';
 import { connectionState } from '../kinds/state';
 

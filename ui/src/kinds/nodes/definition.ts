@@ -3,7 +3,7 @@ import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
-import { nodeCommands, nodeOverview } from './detail';
+import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
 import { useNodeShell } from './shell';
 
@@ -129,6 +129,6 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Node has no creation time.'),
     },
   ],
-  // The page of one Node (`./detail.ts`), drawn by the generic detail page. It lives in no namespace: its route is its name. Its Node shell is the one command with an action (`./shell.tsx`).
-  detail: { page: 'node', identity: ['name'], overview: nodeOverview, commands: nodeCommands, useActions: useNodeShell },
+  // A Node lives in no namespace. The page owns its privileged shell session; the host adds catalog actions.
+  detail: { page: 'node', identity: ['name'], overview: nodeOverview, hostDelete: true, useSessions: useNodeShell },
 };

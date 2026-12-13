@@ -107,24 +107,42 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 	r := newTestNodeResourcer()
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
-	wantEffects := map[string]sdkaction.Effect{
-		"cordon":         sdkaction.EffectWrite,
-		"uncordon":       sdkaction.EffectWrite,
-		"drain":          sdkaction.EffectDestructive,
-		"add-taint":      sdkaction.EffectDestructive,
-		"remove-taint":   sdkaction.EffectDestructive,
-		"get-conditions": sdkaction.EffectRead,
+	want := map[string]struct {
+		group   string
+		order   int32
+		effect  sdkaction.Effect
+		warning string
+	}{
+		"cordon":         {"scheduling", 10, sdkaction.EffectWrite, ""},
+		"uncordon":       {"scheduling", 20, sdkaction.EffectWrite, ""},
+		"drain":          {"maintenance", 10, sdkaction.EffectDestructive, "Force can bypass disruption budgets"},
+		"add-taint":      {"scheduling", 30, sdkaction.EffectDestructive, "evict pods"},
+		"remove-taint":   {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
+		"get-conditions": {"inspection", 10, sdkaction.EffectRead, ""},
 	}
-	require.Len(t, actions, len(wantEffects))
+	require.Len(t, actions, len(want))
 	require.NoError(t, sdkaction.ValidateCatalog(actions))
 	for _, a := range actions {
-		assert.Equal(t, wantEffects[a.ID], a.Effect, a.ID)
+		m, ok := want[a.ID]
+		require.True(t, ok, a.ID)
+		assert.Equal(t, m.effect, a.Effect, a.ID)
+		assert.Equal(t, m.group, a.Group, a.ID)
+		assert.Equal(t, m.order, a.Order, a.ID)
 		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
 		assert.NotEmpty(t, a.Label)
 		assert.NotEmpty(t, a.Description)
 		assert.Equal(t, a.ID == "drain", a.Streaming)
 		if a.ID == "drain" {
 			assert.Equal(t, sdkaction.CancellationStop, a.Cancellation)
+		}
+		if a.ID == "cordon" || a.ID == "uncordon" {
+			require.NotNil(t, a.Presentation, a.ID)
+			assert.True(t, a.Presentation.Primary, a.ID)
+		}
+		if m.warning != "" {
+			require.NotNil(t, a.Confirmation, a.ID)
+			assert.Contains(t, a.Confirmation.Title, "{name}", a.ID)
+			assert.Contains(t, a.Confirmation.Message, m.warning, a.ID)
 		}
 	}
 }
@@ -941,21 +959,52 @@ func TestNodeResourcer_GetConditions(t *testing.T) {
 	}
 	cs := newNodeClientSet(node)
 	r := newTestNodeResourcer()
+	request := workloadActionRequest("get-conditions", "cond-node", "", nil)
 
-	result, err := r.ExecuteAction(context.Background(), cs, workloadActionRequest("get-conditions", "cond-node", "", nil))
-
+	actions, err := r.GetActions(t.Context(), cs)
 	require.NoError(t, err)
-	require.Equal(t, "map", result.Kind)
+	var descriptor *sdkaction.Descriptor
+	for i := range actions {
+		if actions[i].ID == request.Action {
+			descriptor = &actions[i]
+			break
+		}
+	}
+	require.NotNil(t, descriptor)
+	require.NotNil(t, descriptor.OutputSchema, "the host only displays schema-backed output")
+
+	result, err := r.ExecuteAction(t.Context(), cs, request)
+	require.NoError(t, err)
+	require.NoError(t, resource.ValidateActionOutput(*descriptor, result))
 	assert.True(t, result.Map["success"].Bool)
 
-	require.Equal(t, "list", result.Map["data"].Map["conditions"].Kind)
-	conditions := result.Map["data"].Map["conditions"].List
-	assert.Len(t, conditions, 3)
+	data := result.Map["data"].Map
+	conditions := data["conditions"].List
+	require.Len(t, conditions, 3)
 
 	first := conditions[0].Map
 	assert.Equal(t, "Ready", first["type"].String)
 	assert.Equal(t, "True", first["status"].String)
 	assert.Equal(t, "KubeletReady", first["reason"].String)
+	assert.Equal(t, "kubelet is posting ready status", first["message"].String)
+
+	for _, tc := range []struct {
+		name   string
+		fields map[string]resource.Value
+	}{
+		{"result", result.Map},
+		{"data", data},
+		{"condition", first},
+	} {
+		tc.fields["unexpected"] = resource.Value{Kind: "string", String: "unadvertised"}
+		assert.Error(t, resource.ValidateActionOutput(*descriptor, result), tc.name)
+		delete(tc.fields, "unexpected")
+	}
+
+	delete(first, "lastTransitionTime")
+	assert.Error(t, resource.ValidateActionOutput(*descriptor, result), "missing transition time")
+	first["lastTransitionTime"] = resource.Value{Kind: "bool"}
+	assert.Error(t, resource.ValidateActionOutput(*descriptor, result), "non-string transition time")
 }
 
 func TestNodeResourcer_GetConditions_NodeNotFound(t *testing.T) {

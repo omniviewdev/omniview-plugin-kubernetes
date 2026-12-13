@@ -4,7 +4,7 @@ import { rowsOf, summaryText } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { serviceAccountDefinition } from './definition';
-import { serviceAccountCommands, serviceAccountOverview } from './detail';
+import { serviceAccountOverview } from './detail';
 
 const record = (object: unknown) => hostRecord(object, undefined, serviceAccountDefinition.type);
 const metadata = { name: 'builder', namespace: 'ci', creationTimestamp: '2026-11-17T20:00:00Z', labels: { team: 'infra' } };
@@ -37,6 +37,6 @@ describe('the page of a ServiceAccount', () => {
   });
 
   it('is the page `serviceaccount`, by namespace and name', () => {
-    expect(serviceAccountDefinition.detail).toMatchObject({ page: 'serviceaccount', identity: ['namespace', 'name'], overview: serviceAccountOverview, commands: serviceAccountCommands });
+    expect(serviceAccountDefinition.detail).toMatchObject({ page: 'serviceaccount', identity: ['namespace', 'name'], overview: serviceAccountOverview });
   });
 });

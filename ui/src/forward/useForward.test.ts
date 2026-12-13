@@ -1,8 +1,8 @@
+import type { PortForwardSessionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { PortForwardSessionV1 } from '../contract/v1';
 import { hostRecord } from '../kinds/testing';
 
 import { actionsOf, panelOf, refusal, session } from './forward.testing';

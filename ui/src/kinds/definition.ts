@@ -1,9 +1,8 @@
-import type { IconName, KindTileTone, MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
+import type { IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
+import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
-import type { ListFilterCatalog, MenuOutlet } from '../contract/page';
-import type { ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '../contract/v1';
 import type { LocatedObject } from '../extensions/object';
 import type { TemplateSubject } from '../podspec/subject';
 
@@ -148,51 +147,19 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly detail?: KindDetail;
 };
 
-/** One command of an object's header: the id it is known by, and its verb in sentence case. */
-export type KindCommand = { readonly id: string; readonly label: string };
-
-/** An item of the overflow menu: a command, and, for one that cannot be used for the kind at all, the reason it says so with (the kit's menu item is disabled with a reason, shown as its tip). */
-export type KindMenuItem = KindCommand & { readonly disabledReason?: string | undefined };
-
-/**
- * The commands of an object's header in the one order the design allows and the mock's order for the kind (MOCK k8s-resource.js `LAYOUT`; K59): the primary one, at most two secondaries, the danger one,
- * then the items of the overflow menu. A kind's page offers them as the kit's pattern for a command that cannot be used yet (a reason, no action), except those the kind has `KindActions` for (the items of the menu: `KindPageActions.menu`).
- */
-export type KindCommands = {
-  readonly primary?: KindCommand;
-  readonly secondary?: readonly KindCommand[];
-  readonly danger?: KindCommand;
-  readonly menu?: readonly KindMenuItem[];
-};
-
-/**
- * What the commands that have a backend do, by command id: what runs, or why it cannot and, for a button that acts on one of several targets, the targets (the kit's `PageHeaderCommand.menu`: the button then opens them, and its own `onSelect` is
- * what it does without them).
- */
-export type KindActions = Readonly<Record<string, { readonly onSelect: () => void; readonly disabledReason?: string | undefined; readonly menu?: readonly MenuItem[] | undefined }>>;
-
-/**
- * What a kind's hook of real commands answers: the actions, the entries it makes for items of the layout's overflow menu, the dialog the actions ask in (drawn inside the Details card: the page has no place of its own for one) and the operation a
- * failed one leaves. `menu` is by the id of the layout's item and replaces the unavailable item the layout makes for it with what the hook gives: an entry that runs, or one that opens a submenu. An id the hook gives no entry for keeps its unavailable item.
- */
-export type KindPageActions = {
-  readonly actions: KindActions;
-  readonly menu?: Readonly<Record<string, readonly PageHeaderMenuItem[]>>;
+/** Slots for the page's typed panel sessions. The host projects provider actions separately from these controls. */
+export type KindSessions = {
+  readonly commands?: Pick<NonNullable<DetailView['commands']>, 'primary' | 'secondary' | 'menu'> | undefined;
+  /** A session confirmation, mounted inside the Details card. */
   readonly dialog?: ReactNode;
-  readonly operation?: PageOperation;
+  readonly operation?: PageOperation | undefined;
 };
 
-/**
- * What the page tells that hook: the page's id, the object's name, the window's panel, the plugin's per-connection settings where the host has them and the connection the page is read in, and the object's record only while it is the
- * verified, current one of this page; and what a command that opens something of the object needs of the page: the id the plugin is installed under, the page's route, the object's namespace (undefined for a kind that lives in none) and what
- * the frame calls the connection (the qualifier of a tab).
- */
-export type KindActionsInput = {
-  readonly page: string;
+/** Context for a user-initiated panel session, with a record only while the page can verify it is current. */
+export type KindSessionInput = {
   readonly name: string;
   readonly panel: PanelHostV1 | undefined;
   readonly settings: ConnectionSettingsV1 | undefined;
-  readonly connection: string | undefined;
   readonly record: HostRecord | undefined;
   readonly plugin: string;
   readonly route: RouteV1;
@@ -208,7 +175,7 @@ export type DetailTabContribution = {
 };
 
 /**
- * What a kind says of its page of one object, as data (the mock's `overview(record)` and `LAYOUT`): the page's id, the route parameters that name an object, and the overview of the record of one.
+ * What a kind says of its page of one object: the page's id, the route parameters that name an object, and the overview of its record.
  * ONE generic page (`detail/page.ts`) draws any kind that has an `overview`; a kind that has none has a page of its own (the Pod's, `ui/src/pod/`), which the plugin contributes itself.
  */
 export type KindDetail = {
@@ -229,10 +196,10 @@ export type KindDetail = {
    * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.
    */
   readonly podTemplate?: (record: HostRecord) => TemplateSubject;
-  /** The commands of the header, as the mock lays them out for the kind. A function of the record, because some labels follow the object's state: Pause rollout or Resume rollout, Cordon or Uncordon. */
-  readonly commands?: (record: HostRecord) => KindCommands;
-  /** The hook of the commands that do something, which the page calls on every render: the same hook for the life of the page. */
-  readonly useActions?: (input: KindActionsInput) => KindPageActions;
+  /** This page places the host's confirmed Delete control in the danger slot. */
+  readonly hostDelete?: true;
+  /** The owning kind's session controls, called with the same hook for the life of the page. */
+  readonly useSessions?: (input: KindSessionInput) => KindSessions;
   /**
    * Optional owner outlets on the detail page, built only after verifying the current namespaced object: its place on the object (the scope key), the strip of its tabs and the menu of its header. `capabilities` is what the object's cluster serves when that is
    * known (`extensions/capabilities.ts`: undefined is not known, and the facts leave it out).
