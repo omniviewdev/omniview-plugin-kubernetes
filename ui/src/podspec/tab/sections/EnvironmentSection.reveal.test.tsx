@@ -18,7 +18,7 @@ import { handler, layOutTables, renderSection, resolve } from './testing';
 
 // A value that a person asks to see, in the rows of the environment: a Secret's key, whose value the backend sends to nobody until a press, and an inline value whose name says it is a credential, which the Pod's own record holds. Both are covered
 // by the kit's `SensitiveValue`: the mask and, for a Secret, the size; a Reveal that asks for nothing until it is pressed; the value in one field and nowhere else, covered again on Hide and whenever anything the read was made for changes; a reason
-// instead of a failure for a person who may not read the Secret. What is under test is what the rows ask for and when, and that the value is in the page only between a press and what covers it.
+// instead of a failure when the cluster denies the read. A host refusal before dispatch leaves Reveal available. These tests check what each press asks for and when a value can appear on the page.
 
 layOutTables();
 
@@ -183,8 +183,26 @@ describe('a Secret\'s key', () => {
     expect(button.querySelector('[data-ov-glyph="lock"]')).not.toBeNull();
     await act(async () => { fireEvent.click(button); });
     expect(readSecret).toHaveBeenCalledTimes(1);
-    // the other Secret's key was not asked about: a refusal is of one Secret
+    // The other key of the same Secret is also locked without asking about it.
     expect(within(rowOf('DB_USER')).getByRole('button', { name: 'Reveal DB_USER' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('allows an explicit retry after the host refuses before dispatch, without locking other keys of the Secret', async () => {
+    readSecret.mockRejectedValueOnce(new Error(JSON.stringify({
+      type: 'omniview:resource/forbidden', title: 'Forbidden', status: 403, code: 'FORBIDDEN',
+      detail: 'Consent was declined.', notDispatched: true,
+    })));
+    draw(lab());
+
+    await reveal('DB_PASSWORD');
+    expect(readSecret).toHaveBeenCalledTimes(1);
+    expect(within(rowOf('DB_PASSWORD')).getByRole('img', { name: 'Couldn’t reveal' })).toBeInTheDocument();
+    expect(page()).not.toContain(SENTINEL);
+    expect(within(rowOf('DB_USER')).getByRole('button', { name: 'Reveal DB_USER' })).not.toHaveAttribute('aria-disabled', 'true');
+
+    await reveal('DB_PASSWORD');
+    expect(readSecret).toHaveBeenCalledTimes(2);
+    expect(within(rowOf('DB_PASSWORD')).getByRole('textbox', { name: 'DB_PASSWORD' })).toHaveTextContent(SENTINEL);
   });
 
   it('says that it failed and nothing of why for any other failure, and can be pressed again', async () => {

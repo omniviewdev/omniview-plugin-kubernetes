@@ -1,6 +1,6 @@
 import { SensitiveValue } from '@omniviewdev/kit';
+import { ErrorTypes, parseAppError } from '@omniviewdev/runtime/ui/v2';
 
-import { kindFailure } from '../../../kinds/state';
 import type { EnvValue, Reveal } from '../../env';
 import { revealKeyOf, type ReadSecret } from '../../reveal';
 import { useRevision } from '../useRevision';
@@ -9,8 +9,8 @@ import { useRevision } from '../useRevision';
 type Ask = (signal: AbortSignal) => Promise<string>;
 
 /**
- * What a press asks. An inline value is held by the page already (the Pod's record has it), so a press reads nothing from the host; a Secret's key is the host's action, through the reader the tab was given. A refusal of the cluster to read the Secret
- * (the host's FORBIDDEN) is told to `refuse` and is still the rejection the part sees, which says that it failed and never why.
+ * An inline value is already in the Pod record. Revealing a Secret key calls the host action. Only a dispatched read denied by the cluster locks the Secret's keys.
+ * If the host refuses before dispatch (for example, when consent is declined), the key stays covered and a new press can ask again.
  */
 function askFor(reveal: Reveal | undefined, readSecret: ReadSecret | undefined, refuse: (secret: string) => void): Ask | undefined {
   if (reveal === undefined) {
@@ -29,7 +29,8 @@ function askFor(reveal: Reveal | undefined, readSecret: ReadSecret | undefined, 
     try {
       return await readSecret(reveal, signal);
     } catch (error) {
-      if (kindFailure(error)?.kind === 'denied') {
+      const { type, code, status, notDispatched } = parseAppError(error);
+      if (notDispatched !== true && type !== ErrorTypes.CANCELLED && status !== 401 && (status === 403 || code === 'FORBIDDEN')) {
         refuse(reveal.reference.address.id);
       }
 
