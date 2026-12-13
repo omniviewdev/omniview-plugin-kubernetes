@@ -1,6 +1,6 @@
 import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import type { DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { DetailSection, DetailTableSection } from '../contract/v1';
 import type { ObjectRef } from '../kinds/detail/overview';
 
 import {

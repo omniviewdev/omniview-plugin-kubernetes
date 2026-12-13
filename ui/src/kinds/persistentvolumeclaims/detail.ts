@@ -1,6 +1,5 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 
-import type { KindCommands } from '../definition';
 import { conditionRows } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta } from '../detail/object';
@@ -44,11 +43,3 @@ export const persistentVolumeClaimOverview = overviewModel((host): KindOverview 
     annotations: annotationModels(annotations),
   };
 });
-
-/** The commands of a claim's header: Delete and the menu. Every one of them is offered unavailable (`../detail/commands.ts`). */
-export function persistentVolumeClaimCommands(): KindCommands {
-  return {
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}

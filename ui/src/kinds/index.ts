@@ -1,6 +1,6 @@
 import type { IconName, LinkTarget } from '@omniviewdev/kit';
+import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '../contract/v1';
 import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
 import { OVERVIEW_ENTRY } from '../overview/entry';
 import { SHORT_NAMES } from '../palette/shortNames';

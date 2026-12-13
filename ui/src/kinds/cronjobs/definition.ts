@@ -4,7 +4,7 @@ import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
-import { cronJobCommands, cronJobOverview } from './detail';
+import { cronJobOverview } from './detail';
 import { cronJobRecord, cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
 
 // The CronJob definition, as the mock's `PRINTER.CronJob` has it (MOCK k8s-resource-definitions.js:762-766; ch17 K60.3): after the name, Schedule, Status, Active, Last schedule and Age. The wide set
@@ -130,6 +130,6 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
     overview: cronJobOverview,
     podTemplate: templateReader('jobTemplate'),
     secondaryTab: workloadPermissionsTab,
-    commands: cronJobCommands,
+    hostDelete: true,
   },
 };

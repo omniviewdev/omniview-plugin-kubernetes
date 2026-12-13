@@ -1,17 +1,14 @@
+import type { ContextV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1, PanelHostV1 } from '../../contract/v1';
 import { WORKLOADS } from '../../kinds';
 import { hasOverview, useKindDetailPage } from '../../kinds/detail/useKindDetailPage';
 import * as read from '../../kinds/detail/useKindObject';
 import { hostRecord } from '../../kinds/testing';
 
-// The Logs command on the pages of the five kinds of workload, as the host draws it: the generic detail page (`useKindDetailPage`) asks each kind's own hook for its commands that do something, and Logs is
-// one of them for a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job. The read is its own seam (`useKindObject`): here it answers the workload the page shows. What is under test is what the page
-// gives the header: the command is the Logs command, enabled when the workload has pods and pressing it asks the host for a session that reads the workload itself; it is disabled with its reason when the host
-// gave no panel handle or the workload has no pods. Available Logs is not listed among unavailable commands. A CronJob keeps its Logs entry unavailable.
+// A workload with Pods offers Logs through the host panel. A CronJob has no Pods of its own and offers no Logs control.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return {
@@ -44,12 +41,11 @@ type Case = {
   readonly page: string;
   readonly key: string;
   readonly icon: string;
+  readonly logsSlot: 'primary' | 'secondary';
   /** What the workload's status says when it has pods, and when it has none, as the API words it. */
   readonly pods: ReadonlyArray<readonly [string, object]>;
   readonly none: ReadonlyArray<readonly [string, object]>;
 };
-
-const NO_DELETE = 'This version of Omniview cannot delete resources here.';
 
 const CASES: readonly Case[] = [
   {
@@ -57,6 +53,7 @@ const CASES: readonly Case[] = [
     page: 'deployment',
     key: 'k8s:apps/deployments',
     icon: 'rocket',
+    logsSlot: 'secondary',
     pods: [['three replicas', { spec: { replicas: 3 }, status: { replicas: 3, readyReplicas: 3 } }]],
     none: [
       ['scaled to zero (the status leaves a count that is zero out)', { spec: { replicas: 0 }, status: { observedGeneration: 4 } }],
@@ -68,6 +65,7 @@ const CASES: readonly Case[] = [
     page: 'statefulset',
     key: 'k8s:apps/statefulsets',
     icon: 'list-ordered',
+    logsSlot: 'secondary',
     pods: [['two replicas', { spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 1 } }]],
     none: [['scaled to zero', { spec: { replicas: 0 }, status: { replicas: 0 } }]],
   },
@@ -76,6 +74,7 @@ const CASES: readonly Case[] = [
     page: 'daemonset',
     key: 'k8s:apps/daemonsets',
     icon: 'server-cog',
+    logsSlot: 'secondary',
     pods: [
       ['pods on three nodes', { status: { desiredNumberScheduled: 3, currentNumberScheduled: 3, numberReady: 3 } }],
       ['a pod on a node it is not supposed to run on', { status: { desiredNumberScheduled: 0, currentNumberScheduled: 0, numberMisscheduled: 1 } }],
@@ -87,6 +86,7 @@ const CASES: readonly Case[] = [
     page: 'replicaset',
     key: 'k8s:apps/replicasets',
     icon: 'copy',
+    logsSlot: 'primary',
     pods: [['two replicas', { spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 2 } }]],
     none: [['an old ReplicaSet of a Deployment, scaled to zero', { spec: { replicas: 0 }, status: { replicas: 0 } }]],
   },
@@ -95,6 +95,7 @@ const CASES: readonly Case[] = [
     page: 'job',
     key: 'k8s:batch/jobs',
     icon: 'clipboard-check',
+    logsSlot: 'primary',
     pods: [
       ['a pod that runs', { spec: { completions: 1 }, status: { active: 1, startTime: '2026-12-01T11:00:00Z' } }],
       ['a pod that finished', { spec: { completions: 1 }, status: { succeeded: 1, startTime: '2026-12-01T11:00:00Z', completionTime: '2026-12-01T11:05:00Z' } }],
@@ -119,12 +120,12 @@ function view(record: read.KindObjectView['record'], over: Partial<read.KindObje
 }
 
 /** The page of the workload as the host mounts it: the panel handle records what it is asked, and the header's Logs command is the one of its commands that has the id `logs`. */
-function mount(kind: Pick<Case, 'kind' | 'page' | 'key'>, body: object, { panel = true, over = {} }: { readonly panel?: boolean; readonly over?: Partial<read.KindObjectView> } = {}) {
+function mount(kind: Pick<Case, 'kind' | 'page' | 'key'>, body: object, { panel = true, over = {}, plugin = 'kubernetes' }: { readonly panel?: boolean; readonly over?: Partial<read.KindObjectView>; readonly plugin?: string } = {}) {
   const record = { ...hostRecord({ metadata: META, ...body }, undefined, kind.key), route: { connection: idOf('kind-a') } };
   useKindObject.mockReturnValue(view(record, over));
   const open = vi.fn<PanelHostV1['logs']['open']>(() => ({ id: 'session-1', close: vi.fn() }));
   const context: ContextV1 = {
-    plugin: 'kubernetes',
+    plugin,
     route: { page: kind.page, connection: idOf('kind-a'), params: { namespace: 'checkout', name: 'cart-api' } },
     ...(panel ? { panel: { logs: { open } } } : {}),
   };
@@ -175,12 +176,12 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
   });
 
   it('reads the workload itself when the host asks for the session: its record as the page holds it, through the plugin the page is installed under, as its own resource', () => {
-    const { logs, open, record } = mount(kind, kind.pods[0]?.[1] ?? {});
+    const { logs, open, record } = mount(kind, kind.pods[0]?.[1] ?? {}, { plugin: 'kubernetes-qa' });
     logs?.onSelect();
     open.mock.calls[0]?.[0].open();
     expect(openLogSession).toHaveBeenCalledTimes(1);
     expect(openLogSession).toHaveBeenCalledWith({
-      plugin: 'kubernetes',
+      plugin: 'kubernetes-qa',
       connection: idOf('kind-a'),
       origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: record.record.body, reference: record.record.reference, route: record.route }],
       follow: true,
@@ -211,35 +212,15 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
     expect(mount(kind, body).logs?.disabledReason).toBeUndefined();
   });
 
-  it('lists only Delete as unavailable when Logs is ready', () => {
-    const { labelled, logs } = mount(kind, kind.pods[0]?.[1] ?? {});
-    expect(logs).toMatchObject({ id: 'logs', label: 'Logs' });
-    expect(logs?.disabledReason).toBeUndefined();
-    expect(labelled.filter((command) => command?.disabledReason !== undefined)).toMatchObject([
-      { id: 'delete', disabledReason: NO_DELETE },
-    ]);
+  it('places Logs without masking the catalog primary or adding placeholder buttons', () => {
+    const { labelled, commands } = mount(kind, kind.pods[0]?.[1] ?? {});
+    expect(labelled.flatMap((command) => command === undefined ? [] : [command.id])).toEqual(['logs']);
+    expect(commands?.primary?.id).toBe(kind.logsSlot === 'primary' ? 'logs' : undefined);
   });
 });
 
-describe('the CronJob page: Logs stays unavailable, and says why', () => {
+it.each([false, true])('leaves CronJob actions to the catalog when suspended is %s, without offering Logs', (suspend) => {
   const cronjob = { kind: 'CronJob', page: 'cronjob', key: 'k8s:batch/cronjobs' };
-  const body = { spec: { schedule: '*/5 * * * *', suspend: false }, status: { active: [{ name: 'cart-api-1' }] } };
-
-  it('has its Logs entry in the overflow menu, disabled with a reason that says CronJob logs are not available and where to go instead', () => {
-    const { commands } = mount(cronjob, body);
-    const logs = commands?.menu?.find((item) => item.id === 'logs');
-    expect(logs).toMatchObject({ id: 'logs', label: 'Logs', disabled: 'Logs are not available for a CronJob. Open one of its Jobs.' });
-  });
-
-  it('asks the host for nothing when the entry is chosen', () => {
-    const { commands, open } = mount(cronjob, body);
-    commands?.menu?.find((item) => item.id === 'logs')?.onSelect();
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it('does not touch the others: the entries of the menu have no reason, and the commands that have no action say the label of the identity line', () => {
-    const { commands } = mount(cronjob, body);
-    expect(commands?.menu?.filter((item) => item.id !== 'logs').map((item) => item.disabled)).toEqual([true, true]);
-    expect(commands?.primary?.disabledReason).toBe('Not in this version');
-  });
+  const body = { spec: { schedule: '*/5 * * * *', suspend }, status: { active: [{ name: 'cart-api-1' }] } };
+  expect(mount(cronjob, body).commands).toBeUndefined();
 });

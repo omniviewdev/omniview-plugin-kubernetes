@@ -8,7 +8,7 @@ import { describedFields, describedSection, parseDetailFixture, rowsOf, summaryT
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { daemonSetDefinition } from './definition';
-import { daemonSetCommands, daemonSetOverview } from './detail';
+import { daemonSetOverview } from './detail';
 import { daemonSetRow } from './row';
 
 // The page of a DaemonSet, held to the objects of a real cluster: every DaemonSet of the fixture (`kubectl get daemonsets -A -o json` on kind v1.35.0; hack/kinds-capture/capture-detail.mjs) and what
@@ -283,12 +283,5 @@ describe('what the definition says of its page', () => {
     expect(daemonSetDefinition.detail?.page).toBe('daemonset');
     expect(daemonSetDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(daemonSetDefinition.detail?.overview).toBe(daemonSetOverview);
-  });
-
-  it('keeps session commands without duplicating the backend restart action', () => {
-    const commands = daemonSetCommands();
-    expect(commands.secondary).toContainEqual({ id: 'logs', label: 'Logs' });
-    expect(commands.menu).toContainEqual({ id: 'forward-port', label: 'Forward port…' });
-    expect(JSON.stringify(commands)).not.toContain('"restart"');
   });
 });

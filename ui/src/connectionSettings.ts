@@ -1,6 +1,5 @@
+import type { ConnectionSettingsResultV1, ConnectionSettingsV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-import type { ConnectionSettingsResultV1, ConnectionSettingsV1 } from './contract/v1';
 
 /** What a person is told while a connection's values are not in effect (the host says a value is in effect only while the plugin runs and holds them): a word, never a sentence. */
 export const notInEffect = (answer: ConnectionSettingsResultV1): string | undefined =>

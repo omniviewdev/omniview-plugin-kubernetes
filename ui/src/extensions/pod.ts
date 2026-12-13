@@ -5,8 +5,8 @@ import {
   tabOutlet,
   type PointContext,
 } from '@omniviewdev/runtime/ui/extensions/v1';
+import type { DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { DetailView } from '../contract/v1';
 import { podIP, podNode } from '../kinds/pods/fields';
 import { podStatusWord } from '../kinds/pods/status';
 import { podDetail, type PodDetail } from '../pod/data/object';

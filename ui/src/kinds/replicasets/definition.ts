@@ -1,4 +1,4 @@
-import { workloadActions } from '../../forward/workload';
+import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
@@ -6,7 +6,7 @@ import { ageCell, countCell, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
 
-import { replicaSetCommands, replicaSetOverview, replicaSetPodCounts } from './detail';
+import { replicaSetOverview, replicaSetPodCounts } from './detail';
 import { replicaSetRecord, replicaSetRow, replicaSetRows, replicaSetSearchText, type ReplicaSetRow } from './row';
 
 // The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The wide
@@ -121,8 +121,8 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
     overview: replicaSetOverview,
     podTemplate: readTemplate,
     secondaryTab: workloadPermissionsTab,
-    commands: replicaSetCommands,
+    hostDelete: true,
     // Logs reads the pods the ReplicaSet controls, through the host's Logs tool: the page's own command, which a ReplicaSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
-    useActions: workloadActions({ kind: () => replicaSetDefinition, podCounts: replicaSetPodCounts, running: replicaSetPodCounts, template: readTemplate }),
+    useSessions: workloadSessions({ kind: () => replicaSetDefinition, primaryLogs: true, podCounts: replicaSetPodCounts, running: replicaSetPodCounts, template: readTemplate }),
   },
 };

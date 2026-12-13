@@ -8,7 +8,7 @@ import { describedFields, parseDetailFixture, rowsOf, summaryText } from '../det
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { cronJobDefinition } from './definition';
-import { cronJobCommands, cronJobOverview } from './detail';
+import { cronJobOverview } from './detail';
 import { cronJobRow } from './row';
 
 // The page of a CronJob, held to the objects of a real cluster: every CronJob of the fixture (`kubectl get cronjobs -A -o json` on kind v1.35.0; hack/kinds-capture/capture-detail.mjs), and what `kubectl
@@ -197,19 +197,5 @@ describe('what the definition says of its page', () => {
     expect(cronJobDefinition.detail?.page).toBe('cronjob');
     expect(cronJobDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(cronJobDefinition.detail?.overview).toBe(cronJobOverview);
-  });
-
-  it('lays out the commands the mock lays out for a CronJob (K59): Run now, Suspend, Delete and the menu, every one offered unavailable, Logs with the reason that a CronJob has none of its own', () => {
-    expect(cronJobDefinition.detail?.commands).toBe(cronJobCommands);
-    expect(cronJobCommands(record(found('more/forbid').object))).toEqual({
-      primary: { id: 'run-now', label: 'Run now' },
-      secondary: [{ id: 'suspend', label: 'Suspend' }],
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'logs', label: 'Logs', disabledReason: 'Logs are not available for a CronJob. Open one of its Jobs.' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
-  });
-
-  it('says Resume, and not Suspend, while the CronJob is suspended', () => {
-    expect(cronJobCommands(record(found('more/suspended').object)).secondary).toEqual([{ id: 'resume', label: 'Resume' }]);
   });
 });

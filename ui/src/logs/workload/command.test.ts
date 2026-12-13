@@ -1,14 +1,13 @@
+import type { LogSessionV1, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { LogSessionV1, PanelHostV1, RouteV1 } from '../../contract/v1';
-import type { KindActionsInput } from '../../kinds/definition';
 import { deploymentDefinition } from '../../kinds/deployments/definition';
 import { jobDefinition } from '../../kinds/jobs/definition';
 import { hostRecord } from '../../kinds/testing';
 import { NO_PANEL } from '../command';
 
-import { workloadLogs, workloadLogsCommand, type WorkloadLogsInputs } from './command';
+import { workloadLogsCommand, type WorkloadLogsInputs } from './command';
 
 // The Logs command of a workload's header, which a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job share: what pressing it does, and why it cannot be pressed. It asks the host, through the panel
 // handle the host gave the page (`ctx.panel`), to open a session in ITS Logs tool for this workload's target (`./target.ts`). The press is the shared command's (`../command.ts`); what is the workload's is when it
@@ -146,44 +145,5 @@ describe('workloadLogsCommand: when the workload has pods', () => {
   it('does not take a count that is not a number for pods: a status of an unknown shape says none', () => {
     const command = workloadLogsCommand(inputs({ record: recordOf({ ...DEPLOYMENT, status: { replicas: '3' } }) }));
     expect(command.disabledReason).toBe('This Deployment has no pods, so it has no logs to read.');
-  });
-});
-
-describe('workloadLogs: what the page of a kind asks for', () => {
-  const input = (over: Partial<KindActionsInput> = {}): KindActionsInput => ({
-    page: 'deployment',
-    name: 'cart-api',
-    panel: handle().panel,
-    record: recordOf(DEPLOYMENT),
-    plugin: 'kubernetes',
-    route: PAGE,
-    namespace: 'checkout',
-    scope: 'kind-a',
-    ...over,
-  });
-
-  it('is the one command that does something, Logs, from what the page tells its kind\'s hook, and nothing else: no dialog, no operation', () => {
-    const { panel, open } = handle();
-    const page = workloadLogs(deploymentDefinition, ['replicas'], input({ panel }));
-    expect(Object.keys(page.actions)).toEqual(['logs']);
-    expect(page.dialog).toBeUndefined();
-    expect(page.operation).toBeUndefined();
-    expect(page.actions.logs?.disabledReason).toBeUndefined();
-    page.actions.logs?.onSelect();
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: 'deployment/kind-a/checkout/cart-api', title: 'cart-api', scope: 'kind-a' }));
-  });
-
-  it('opens the session of the workload the page shows, through the plugin the page is installed under and in the connection of its record', () => {
-    const { panel, open } = handle();
-    workloadLogs(deploymentDefinition, ['replicas'], input({ panel, plugin: 'kubernetes-qa' })).actions.logs?.onSelect();
-    open.mock.calls[0]?.[0].open();
-    expect(openLogSession).toHaveBeenCalledTimes(1);
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa', connection: 'kind-a', origins: [expect.objectContaining({ resourceKey: 'k8s:apps/deployments', resourceId: 'cart-api' })] }));
-  });
-
-  it('says why it cannot, from the same rules: no current record of the workload, and no pods', () => {
-    expect(workloadLogs(deploymentDefinition, ['replicas'], input({ record: undefined })).actions.logs?.disabledReason).toBe('Logs need the current Deployment in this connection.');
-    expect(workloadLogs(deploymentDefinition, ['replicas'], input({ record: recordOf({ ...DEPLOYMENT, status: {} }) })).actions.logs?.disabledReason).toBe('This Deployment has no pods, so it has no logs to read.');
-    expect(workloadLogs(deploymentDefinition, ['replicas'], input({ panel: undefined })).actions.logs?.disabledReason).toBe(NO_PANEL);
   });
 });

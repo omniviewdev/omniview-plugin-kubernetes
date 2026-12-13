@@ -1,9 +1,8 @@
 import { isIconName } from '@omniviewdev/kit';
+import type { ShellTreeNode, PageV1, PanelSessionV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
-import type { ShellTreeNode } from './contract/shell';
-import type { PageV1, PanelSessionV1, SidebarNodeV1 } from './contract/v1';
 import * as entry from './entry';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
 import { useSidebarNodes } from './sidebar/useSidebarNodes';

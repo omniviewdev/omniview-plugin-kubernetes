@@ -1,10 +1,10 @@
 import { MenuHost, PageHeader } from '@omniviewdev/kit';
 import { podActions, podOverview, podTabs } from '@omniviewdev/kubernetes-extension-points';
+import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '../contract/v1';
 import { podFacts } from '../extensions/pod';
 import { detailTarget } from '../kinds';
 import { listDefinition } from '../kinds/list';
@@ -544,14 +544,12 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
     expect(result.current.source.view?.commands?.primary?.disabledReason).toBeUndefined();
   });
 
-  it('says no more about Logs in the line it prints for the commands that cannot be used: the other two are the ones left', () => {
+  it('offers Logs without a Delete control when the host supplies only Logs', () => {
     const { command, mounted } = pressed();
     expect(command?.disabledReason).toBeUndefined();
     const { commands } = mounted.result.current.source.view ?? {};
-    expect([commands?.secondary?.[0]?.disabledReason, commands?.danger?.disabledReason]).toEqual([
-      'This version of Omniview cannot open a Pod shell.',
-      'This version of Omniview cannot delete resources here.',
-    ]);
+    expect(commands?.secondary?.[0]?.disabledReason).toBe('This version of Omniview cannot open a Pod shell.');
+    expect(commands?.danger).toBeUndefined();
   });
 });
 
@@ -680,7 +678,7 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
         ],
       },
     ]);
-    expect(commands?.menu?.map((item) => item.label)).toEqual(['Forward port', 'Debug container…', 'Events', 'Copy name']);
+    expect(commands?.menu?.map((item) => item.label)).toEqual(['Forward port']);
   });
 
   it('opens the logs of the container chosen in a session of its own, and the shell of the container chosen in the Pod\'s own record', () => {
@@ -829,10 +827,10 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
     usePod.mockReturnValue(view({ pod: podDetail(servingRecord), record: servingRecord }));
   });
 
-  it('has one submenu for the ports the Pod declares in the place of Forward port…, and asks the host to forward the port of the Pod the page shows, with the reference the host holds of it', () => {
+  it('offers only declared ports in the local overflow and uses the displayed Pod reference', () => {
     const { forward, mounted } = offered();
     const menu = mounted.result.current.source.view?.commands?.menu;
-    expect(menu?.map((item) => item.label)).toEqual(['Forward port', 'Debug container…', 'Events', 'Copy name']);
+    expect(menu?.map((item) => item.label)).toEqual(['Forward port']);
     const ports = menu?.[0]?.items ?? [];
     expect(ports.map((item) => (item.kind === 'action' ? item.label : item.kind))).toEqual(['Forward port 8080 (http)', 'Forward port 9090 (metrics)']);
     const second = ports[1];
@@ -855,13 +853,13 @@ describe('usePodPage: the Forward port entries of the header (PF3)', () => {
     expect(mounted.result.current.source.view?.operation).toMatchObject({ state: 'running', text: 'Forwarding port 8080 of cart-api' });
   });
 
-  it('leaves Forward port… unavailable on a host that gave the page no ports member, and for a Pod that declares no TCP port', () => {
+  it('offers no port choices without the host forwarder or a declared TCP port', () => {
     const bare = mount({ panel: { logs: { open: vi.fn() } } });
-    expect(bare.result.current.source.view?.commands?.menu?.[0]).toMatchObject({ id: 'forward-port', label: 'Forward port…', disabled: true });
+    expect(bare.result.current.source.view?.commands?.menu).toBeUndefined();
     cleanup();
     usePod.mockReturnValue(view());
     const quiet = offered();
-    expect(quiet.mounted.result.current.source.view?.commands?.menu?.[0]).toMatchObject({ id: 'forward-port', label: 'Forward port…', disabled: true });
+    expect(quiet.mounted.result.current.source.view?.commands?.menu).toBeUndefined();
   });
 });
 

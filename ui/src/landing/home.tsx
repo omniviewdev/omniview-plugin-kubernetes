@@ -1,7 +1,6 @@
 import { Button, EmptyState, Notice, PageHeader, Pending, Stack, Text, ViewFrame } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-
-import type { CustomPageContextV1 } from '../contract/v1';
 
 import { connectionColumns } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS, FOLDER_LIMIT, HOME_LIMIT, LANDING_TILE, NONE_TITLE, PLUGIN_TITLE, READING_WORDS } from './entry';

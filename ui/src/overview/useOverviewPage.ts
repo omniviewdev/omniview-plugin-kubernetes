@@ -1,8 +1,8 @@
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../contract/v1';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';

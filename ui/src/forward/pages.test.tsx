@@ -1,8 +1,8 @@
+import type { ContextV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1, PanelHostV1 } from '../contract/v1';
 import { KINDS } from '../kinds';
 import { hasOverview, useKindDetailPage } from '../kinds/detail/useKindDetailPage';
 import * as read from '../kinds/detail/useKindObject';
@@ -10,9 +10,7 @@ import { hostRecord } from '../kinds/testing';
 
 import { panelOf } from './forward.testing';
 
-// The Forward port on the pages of the six kinds that have it, as the host draws them: the generic detail page (`useKindDetailPage`) asks each kind's own hook for what it does, and the layout of each kind (`detail.ts`) says where the command is: the
-// `forward-port` item of the overflow menu of a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job, and the primary command of a Service. The two are written apart, by the one id, and this holds them to it: what is under test is the header
-// the page gives the host. The read is its own seam (`useKindObject`): here it answers the object the page shows. What the entries and the request are is the hooks' (`./workload.test.ts`, `./service.test.ts`).
+// Workload pages place port choices in overflow. A Service uses one primary button. These tests exercise the header of each owning page.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   return { ...actual, useConnections: vi.fn() };
@@ -78,38 +76,35 @@ afterEach(() => {
 describe.each(WORKLOADS)('the Forward port item of a $kind\'s page', ({ kind, page, key, status }) => {
   const body = { spec: { selector: { matchLabels: { app: 'cart-api' } }, ...TEMPLATE }, status };
 
-  it('is the entry of the port the template declares, in the place the layout has the item, and asks the host for the workload when it is pressed', () => {
+  it('offers the template port in overflow and opens it for the exact workload', () => {
     const { forward, panel } = panelOf();
     forward.mockReturnValue(new Promise(() => undefined));
     const menu = mount(kind, page, key, body, panel)?.menu ?? [];
-    expect(menu.map((item) => item.id)).toContain('forward-port:0');
-    expect(menu.map((item) => item.id)).not.toContain('forward-port');
-    expect(menu.find((item) => item.id === 'forward-port:0')).toMatchObject({ label: 'Forward port 8080 (http)', disabled: false });
+    expect(menu).toMatchObject([{ id: 'forward-port:0', label: 'Forward port 8080 (http)', disabled: false }]);
     act(() => {
-      menu.find((item) => item.id === 'forward-port:0')?.onSelect?.();
+      menu[0]?.onSelect?.();
     });
     expect(forward).toHaveBeenCalledTimes(1);
     expect(forward).toHaveBeenCalledWith(expect.objectContaining({ resourceId: 'cart-api', resourceKey: key, remotePort: 8080 }));
   });
 
-  it('says why it cannot be pressed, in the item the layout has, on a host that gave the page no ports member: the other items are as they were', () => {
-    const menu = mount(kind, page, key, body, { logs: { open: vi.fn() } })?.menu ?? [];
-    expect(menu.find((item) => item.id === 'forward-port')).toMatchObject({ label: 'Forward port…', disabled: NO_PORTS });
-    expect(menu.filter((item) => item.id !== 'forward-port').every((item) => item.disabled === true)).toBe(true);
+  it('explains why forwarding is unavailable when the host has no port forwarder', () => {
+    const menu = mount(kind, page, key, body, { logs: { open: vi.fn() } })?.menu;
+    expect(menu).toMatchObject([{ id: 'forward-port', label: 'Forward port…', disabled: NO_PORTS }]);
   });
 });
 
 describe('the Forward port command of a Service\'s page', () => {
   const service = (ports: readonly object[]) => ({ spec: { type: 'ClusterIP', selector: { app: 'cart-api' }, ports } });
 
-  it('is the header\'s primary command, and asks the host for the Service when it is pressed: the commands that have an action no longer say the label of those that have none', () => {
+  it('opens the Service port from its primary button without adding overflow entries', () => {
     const { forward, panel } = panelOf();
     forward.mockReturnValue(new Promise(() => undefined));
     const commands = mount('Service', 'service', 'k8s:/services', service([{ name: 'http', port: 80, targetPort: 8080 }]), panel);
     expect(commands?.primary).toMatchObject({ id: 'forward-port', label: 'Forward port…' });
     expect(commands?.primary?.disabledReason).toBeUndefined();
     expect(commands?.primary).not.toHaveProperty('menu');
-    expect(commands?.menu?.every((item) => item.disabled === true)).toBe(true);
+    expect(commands?.menu).toBeUndefined();
     act(() => {
       commands?.primary?.onSelect();
     });

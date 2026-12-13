@@ -1,8 +1,8 @@
 import type { MenuItem, PageHeaderCommand, PageOperation } from '@omniviewdev/kit';
+import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { PanelHostV1 } from '../../contract/v1';
 import type { LocatedObject } from '../../extensions/object';
 import { podDefinition } from '../../kinds/pods/definition';
 import { CONTAINER_KIND_TITLES } from '../../podspec/containers';

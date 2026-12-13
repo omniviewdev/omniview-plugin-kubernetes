@@ -1,12 +1,12 @@
 import { Button } from '@omniviewdev/kit';
+import type { ConnectionSettingsResultV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { accessorOf, held } from '../../connectionSettings.testing';
-import type { ConnectionSettingsResultV1, PanelHostV1 } from '../../contract/v1';
 import { settle } from '../../landing/organization/testing';
-import type { KindActionsInput } from '../definition';
+import type { KindSessionInput } from '../definition';
 import { hostRecord } from '../testing';
 
 import { useNodeShell } from './shell';
@@ -23,32 +23,31 @@ const nodeOf = (os: string, status: object = { nodeInfo: { kubeletVersion: 'v1.3
 const NODE = nodeOf('linux');
 const [WINDOWS, BARE] = [nodeOf('windows'), nodeOf('linux', {})];
 const vouched = new Set([NODE, WINDOWS, BARE]);
-const input = (over: Partial<KindActionsInput> = {}): KindActionsInput => ({
-  page: 'node',
+const input = (over: Partial<KindSessionInput> = {}): KindSessionInput => ({
   name: 'kind-worker',
   panel,
   settings: undefined,
-  connection: undefined,
   record: NODE,
   plugin: 'kubernetes',
-  route: { page: 'node', connection: 'kind-test', params: { name: 'kind-worker' } },
+  route: { page: 'node', connection: undefined, params: { name: 'kind-worker' } },
   namespace: undefined,
   scope: 'kind-test',
   ...over,
 });
 
-function Page(props: KindActionsInput) {
-  const { actions, dialog, operation } = useNodeShell(props);
-  const { onSelect, disabledReason } = actions['node-shell'];
+function Page(props: KindSessionInput) {
+  const { commands, dialog, operation } = useNodeShell(props);
+  const button = commands?.secondary?.[0];
   return (
     <>
-      <Button disabledReason={disabledReason} onClick={onSelect}>Node shell</Button>
+      {button && <Button disabledReason={button.disabledReason} onClick={button.onSelect}>{button.label}</Button>}
       {dialog}
       {operation && <output aria-label={operation.title}>{operation.text}<Button onClick={operation.onDismiss}>Dismiss</Button></output>}
     </>
   );
 }
-const mount = (over: Partial<KindActionsInput> = {}) => render(<Page {...input(over)} />);
+const mount = (over: Partial<KindSessionInput> = {}) => render(<Page {...input(over)} />);
+const route = (connection: string | undefined): KindSessionInput['route'] => ({ page: 'node', connection, params: { name: 'kind-worker' } });
 const press = (name: string) => {
   fireEvent.click(screen.getByRole('button', { name }));
 };
@@ -117,6 +116,24 @@ describe('Node shell: the confirmation, every time', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('requires a new confirmation when a replacement Node has the same name', () => {
+    const old = structuredClone(NODE);
+    old.record.reference.incarnation = 'original';
+    const replacement = structuredClone(old);
+    replacement.record.reference.incarnation = 'replacement';
+    vi.mocked(runtime.extensionRootOf).mockReturnValue(root);
+    const { rerender } = mount({ record: old, route: route('kind-a') });
+    press('Node shell');
+    rerender(<Page {...input({ record: replacement, route: route('kind-a') })} />);
+    press('Open shell');
+    expect(open).not.toHaveBeenCalled();
+
+    press('Cancel');
+    press('Node shell');
+    press('Open shell');
+    expect(open).toHaveBeenCalledExactlyOnceWith({ record: replacement, route: { page: 'node', params: { name: 'kind-worker' } } });
+  });
+
   it('stays while the Node is read again, with Open unavailable and saying why, and opens only once the Node is current', () => {
     const { rerender } = mount();
     press('Node shell');
@@ -150,7 +167,7 @@ describe('Node shell: the confirmation, every time', () => {
 describe('Node shell: what the confirmation says the shell will run', () => {
   const rows = () => Object.fromEntries([...screen.getByRole('dialog').querySelectorAll('dt')].map((term) => [term.textContent, term.nextElementSibling?.textContent]));
   const dashes = () => within(screen.getByRole('dialog')).queryAllByRole('img', { name: 'Reading' });
-  const ask = (over: Partial<KindActionsInput>) => {
+  const ask = (over: Partial<KindSessionInput>) => {
     mount(over);
     press('Node shell');
   };
@@ -158,7 +175,7 @@ describe('Node shell: what the confirmation says the shell will run', () => {
   it('shows the Image and the Namespace this connection will use (its own value, else the inherited one), read for this connection each time it opens, with dashes while they are on their way and never what an earlier opening read; Open still sends the identity alone, and nothing is logged', async () => {
     const logged = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) => vi.spyOn(console, method));
     const { accessor, read } = accessorOf(held({ node_shell_image: 'busybox:1.35.0' }));
-    ask({ settings: accessor, connection: 'kind-a' });
+    ask({ settings: accessor, route: route('kind-a') });
     expect(dashes()).toHaveLength(2);
     expect(await screen.findByText('busybox:1.35.0')).toBeInTheDocument();
     expect(rows()).toEqual({ Image: 'busybox:1.35.0', Namespace: 'kube-system' });
@@ -180,10 +197,10 @@ describe('Node shell: what the confirmation says the shell will run', () => {
   });
 
   it.each([
-    ['the host has no accessor', () => ({ settings: undefined, connection: 'kind-a' }), held()],
-    ['the page is read in no connection', (settings: NonNullable<KindActionsInput['settings']>) => ({ settings, connection: undefined }), held()],
-    ['the read is refused', (settings: NonNullable<KindActionsInput['settings']>) => ({ settings, connection: 'kind-a' }), { ok: false, reason: 'failed' } as const],
-    ['the plugin has no such settings', (settings: NonNullable<KindActionsInput['settings']>) => ({ settings, connection: 'kind-a' }), held({}, { settings: [] })],
+    ['the host has no accessor', () => ({ settings: undefined, route: route('kind-a') }), held()],
+    ['the page is read in no connection', (settings: NonNullable<KindSessionInput['settings']>) => ({ settings, route: route(undefined) }), held()],
+    ['the read is refused', (settings: NonNullable<KindSessionInput['settings']>) => ({ settings, route: route('kind-a') }), { ok: false, reason: 'failed' } as const],
+    ['the plugin has no such settings', (settings: NonNullable<KindSessionInput['settings']>) => ({ settings, route: route('kind-a') }), held({}, { settings: [] })],
   ])('is the dialog as it was, with no rows and no word, when %s', async (_, over, answer) => {
     ask(over(accessorOf(answer).accessor));
     await settle();
@@ -193,7 +210,7 @@ describe('Node shell: what the confirmation says the shell will run', () => {
   });
 
   it('says by the rows that a value is not in effect yet', async () => {
-    ask({ settings: accessorOf(held({}, { inSync: false })).accessor, connection: 'kind-a' });
+    ask({ settings: accessorOf(held({}, { inSync: false })).accessor, route: route('kind-a') });
     expect(await screen.findByText('Not applied')).toBeInTheDocument();
     expect(rows()).toEqual({ Image: 'busybox:1.37.0', Namespace: 'kube-system' });
   });

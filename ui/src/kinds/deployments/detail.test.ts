@@ -8,7 +8,7 @@ import { describedFields, describedSection, parseDetailFixture, rowsOf, summaryT
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { deploymentDefinition } from './definition';
-import { deploymentCommands, deploymentOverview } from './detail';
+import { deploymentOverview } from './detail';
 import { deploymentRow } from './row';
 
 // The page of a Deployment, held to the objects of a real cluster: every Deployment of the fixture (`kubectl get deployments -A -o json` on kind v1.35.0 with the slice fixture, extra-states.yaml,
@@ -300,12 +300,5 @@ describe('what the definition says of its page', () => {
     expect(deploymentDefinition.detail?.page).toBe('deployment');
     expect(deploymentDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(deploymentDefinition.detail?.overview).toBe(deploymentOverview);
-  });
-
-  it('keeps session and page commands without duplicating the backend rollout actions', () => {
-    const commands = deploymentCommands();
-    expect(commands.secondary).toContainEqual({ id: 'logs', label: 'Logs' });
-    expect(commands.menu).toContainEqual({ id: 'forward-port', label: 'Forward port…' });
-    expect(JSON.stringify(commands)).not.toMatch(/"(scale|restart|pause|resume)"/);
   });
 });

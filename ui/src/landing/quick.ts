@@ -1,6 +1,6 @@
+import type { CustomPageContextV1, InspectRecordV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useEffect, useMemo } from 'react';
 
-import type { CustomPageContextV1, InspectRecordV1 } from '../contract/v1';
 import { usePublishRead } from '../extensions/reads';
 import { utcStamp } from '../kinds/detail/text';
 

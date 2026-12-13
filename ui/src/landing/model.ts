@@ -1,7 +1,7 @@
 import type { DataColor, StatusRole } from '@omniviewdev/kit';
+import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { connectionName } from '../connection';
-import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '../contract/v1';
 
 import { configFacts } from './facts';
 import { environmentWord } from './organization/environments';

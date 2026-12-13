@@ -1,4 +1,4 @@
-import type { LogTargetV1, PanelHostV1 } from '../contract/v1';
+import type { LogTargetV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 // The Logs command of a resource's header, for a Pod and for every workload alike: what pressing it does, and why it cannot be pressed. It asks the host, through the panel handle the host gave the page (`ctx.panel`), to
 // open a session in ITS Logs tool for the target the resource made (`openLogs`, `./session.ts`). A host that predates the handle leaves it absent, and the contract's rule is that a plugin that needs it tests for it: the

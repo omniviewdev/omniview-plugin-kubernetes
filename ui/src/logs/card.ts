@@ -1,4 +1,4 @@
-import type { PanelCardV1, PanelSessionV1 } from '../contract/v1';
+import type { PanelCardV1, PanelSessionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { KINDS } from '../kinds';
 import { podDefinition } from '../kinds/pods/definition';
 

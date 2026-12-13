@@ -1,9 +1,9 @@
 import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
+import type { CustomPageContextV1, CustomPageV1, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey, useConnectionReadiness, type HostRecord, type ResourceType, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
-import type { CustomPageContextV1, CustomPageV1, DetailState } from '../contract/v1';
 import { IdentityCell } from '../kinds/cells';
 import { GENERIC_TILE, typeKeyOf, type KindDefinition, type KindDetail, type KindRow } from '../kinds/definition';
 import { detailState } from '../kinds/detail/useKindDetailPage';

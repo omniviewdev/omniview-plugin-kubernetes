@@ -8,9 +8,8 @@ import { describedFields, describedSection, parseDetailFixture, rowsOf } from '.
 import { hostRecord, idOf, type Capture, type CapturedObject } from '../testing';
 
 import { nodeDefinition } from './definition';
-import { nodeCommands, nodeOverview } from './detail';
+import { nodeOverview } from './detail';
 import { nodeRow } from './row';
-import { useNodeShell } from './shell';
 
 // The page of a Node, held to the objects of a real cluster: the Node of the fixture (`kubectl get nodes -o json` on kind v1.35.0, made to state a zone and an instance type: k2c1-kinds.sh;
 // hack/kinds-capture/capture-detail.mjs), what `kubectl describe` prints of it, and, from the list's fixture, the same Node cordoned and with its kubelet stopped. The oracle of the Details card is the object,
@@ -158,12 +157,6 @@ describe('the Node against `kubectl describe`', () => {
     expect(rows(object).find(([label]) => label === 'Internal IP')?.[1]).toBe(internal);
   });
 
-  it('offers Cordon while describe says the Node is schedulable, and Uncordon when it does not', () => {
-    const unschedulable = describedFields(described).get('Unschedulable');
-    expect(unschedulable).toBe('false');
-    expect(nodeCommands(record(object)).primary).toEqual({ id: 'cordon', label: 'Cordon' });
-  });
-
   it('has the conditions of describe\'s table: type, status and reason, in its order', () => {
     const shown = nodeOverview(record(object)).conditions.map((row) => `${row.type} ${row.status} ${row.reason ?? ''}`.trim());
     // Type, Status, the heartbeat and the transition (each ends in its zone offset), the Reason: the heartbeat is not read by the table.
@@ -216,12 +209,6 @@ describe('the same Node cordoned, and with its kubelet stopped (the list\'s fixt
   it('says what the object states and no more: no zone or instance type on a Node that holds neither label', () => {
     expect(rows(objectOf(1)).map(([label]) => label)).toEqual(['Kubelet version', 'OS image', 'Container runtime', 'Internal IP', 'Roles', 'Kernel version']);
   });
-
-  it('offers Uncordon, and not Cordon, while the Node is cordoned', () => {
-    expect(nodeCommands(record(objectOf(1))).primary).toEqual({ id: 'uncordon', label: 'Uncordon' });
-    expect(nodeCommands(record(objectOf(0))).primary).toEqual({ id: 'cordon', label: 'Cordon' });
-    expect(nodeCommands(record(objectOf(2))).primary).toEqual({ id: 'cordon', label: 'Cordon' });
-  });
 });
 
 describe('the Roles of a Node', () => {
@@ -255,14 +242,12 @@ describe('an object that says little, or is not a Node at all', () => {
     expect(overview.details).toEqual([]);
     expect(overview.labels).toEqual([]);
     expect(overview.conditions).toEqual([]);
-    expect(nodeCommands(record({ spec: { unschedulable: 'yes' } })).primary).toEqual({ id: 'cordon', label: 'Cordon' });
   });
 
   it('reads an object of another shape as an empty Node, never an error', () => {
     for (const body of [null, 'not an object', 7, [], { status: 'x', spec: [] }]) {
       expect(() => nodeOverview(record(body))).not.toThrow();
       expect(nodeOverview(record(body)).details).toEqual([]);
-      expect(() => nodeCommands(record(body))).not.toThrow();
     }
   });
 });
@@ -272,16 +257,5 @@ describe('what the definition says of its page', () => {
     expect(nodeDefinition.detail?.page).toBe('node');
     expect(nodeDefinition.detail?.identity).toEqual(['name']);
     expect(nodeDefinition.detail?.overview).toBe(nodeOverview);
-  });
-
-  it('lays out the commands the mock lays out for a Node (K59), every one of them offered unavailable but Node shell, which has the hook that does it', () => {
-    expect(nodeDefinition.detail?.useActions).toBe(useNodeShell);
-    expect(nodeDefinition.detail?.commands).toBe(nodeCommands);
-    expect(nodeCommands(record(object))).toEqual({
-      primary: { id: 'cordon', label: 'Cordon' },
-      secondary: [{ id: 'drain', label: 'Drain…' }, { id: 'node-shell', label: 'Node shell' }],
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'taint-add', label: 'Add taint…' }, { id: 'taint-remove', label: 'Remove taint…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
   });
 });

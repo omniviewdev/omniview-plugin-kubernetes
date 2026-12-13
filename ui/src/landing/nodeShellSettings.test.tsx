@@ -1,8 +1,8 @@
+import type { ConnectionSettingsResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { accessorOf, held } from '../connectionSettings.testing';
-import type { ConnectionSettingsResultV1 } from '../contract/v1';
 
 import { NodeShellSettings } from './nodeShellSettings';
 import { settle } from './organization/testing';

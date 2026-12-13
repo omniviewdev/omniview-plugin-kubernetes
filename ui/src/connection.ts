@@ -1,6 +1,6 @@
+import type { ShellScopeFace } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnections, type Connection } from '@omniviewdev/runtime/ui/v2';
 
-import type { ShellScopeFace } from './contract/v1';
 import { namespacesOf, NAMESPACE_SCOPE, scopeFaceText, type NamespaceScope } from './sidebar/scope';
 
 // The connection a page of this plugin reads, and how its scope lane names it. Every page of the plugin shares this one answer, so the Pods list and the page of one Pod

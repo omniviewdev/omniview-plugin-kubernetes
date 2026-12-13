@@ -1,11 +1,11 @@
 import * as kit from '@omniviewdev/kit';
+import type { ContextV1, PageV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { kindPages, WORKLOADS } from '../..';
-import type { ContextV1, PageV1, PanelHostV1 } from '../../../contract/v1';
 import { podPage } from '../../../pod';
 import { podDetail } from '../../../pod/data/object';
 import * as data from '../../../pod/data/usePod';

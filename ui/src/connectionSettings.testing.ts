@@ -1,6 +1,5 @@
+import type { ConnectionSettingsResultV1, ConnectionSettingsV1, ConnectionSettingV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { vi } from 'vitest';
-
-import type { ConnectionSettingsResultV1, ConnectionSettingsV1, ConnectionSettingV1 } from './contract/v1';
 
 // Test support only: nothing in the data layer imports this file. The host's accessor of one plugin's per-connection settings as a test holds it: a read answers what `change` last set (and tells those that subscribed, as the host's event does), and a write does
 // what the host does (sets, clears, clearAll) unless a test gives it another answer.

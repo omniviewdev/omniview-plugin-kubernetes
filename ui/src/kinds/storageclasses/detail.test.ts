@@ -4,7 +4,7 @@ import { rowsOf, summaryText } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { storageClassDefinition } from './definition';
-import { storageClassCommands, storageClassOverview } from './detail';
+import { storageClassOverview } from './detail';
 
 const record = (object: unknown) => hostRecord(object, undefined, storageClassDefinition.type);
 const metadata = { name: 'fast', creationTimestamp: '2026-11-17T20:00:00Z', annotations: { 'storageclass.kubernetes.io/is-default-class': 'true' } };
@@ -34,6 +34,6 @@ describe('the page of a StorageClass', () => {
   });
 
   it('is the page `storageclass`, by name alone', () => {
-    expect(storageClassDefinition.detail).toMatchObject({ page: 'storageclass', identity: ['name'], overview: storageClassOverview, commands: storageClassCommands });
+    expect(storageClassDefinition.detail).toMatchObject({ page: 'storageclass', identity: ['name'], overview: storageClassOverview });
   });
 });

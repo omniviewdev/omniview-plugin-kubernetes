@@ -1,7 +1,6 @@
+import type { ListFilterSource } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ResourceView } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-
-import type { ListFilterSource } from '../contract/page';
 
 import type { KindRow } from './definition';
 

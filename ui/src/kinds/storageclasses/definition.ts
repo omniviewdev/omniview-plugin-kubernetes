@@ -2,7 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, flagCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
-import { storageClassCommands, storageClassOverview } from './detail';
+import { storageClassOverview } from './detail';
 import {
   storageClassRecord,
   storageClassRow,
@@ -138,6 +138,6 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
     page: 'storageclass',
     identity: ['name'],
     overview: storageClassOverview,
-    commands: storageClassCommands,
+    hostDelete: true,
   },
 };

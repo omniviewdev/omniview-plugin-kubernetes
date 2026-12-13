@@ -1,3 +1,4 @@
+import type { DetailKvSection, DetailSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -6,7 +7,6 @@ import { cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { DetailKvSection, DetailSection, DetailTagsSection, DetailView } from '../../contract/v1';
 import { detailTarget } from '../../kinds';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
@@ -26,8 +26,8 @@ const pods: { readonly captures: readonly Capture[] } = JSON.parse(readFileSync(
 
 const logs = { onSelect: vi.fn(), disabledReason: undefined };
 const shell = { button: { id: 'shell', label: 'Shell', onSelect: vi.fn() } };
-const remove = { onSelect: vi.fn(), disabledReason: 'This Pod is already terminating.' };
-const inputs = { age: '10m', invoke: vi.fn(), logs, shell, remove, forward: { entries: [] }, resolve: detailTarget };
+const remove = { id: 'delete', label: 'Delete', onSelect: vi.fn(), disabledReason: 'This Pod is already terminating.' };
+const inputs = { age: '10m', logs, shell, remove, forward: { entries: [] }, resolve: detailTarget };
 const viewOf = (object: unknown, age = '10m'): DetailView =>
   podView(podOverview(podDetail(hostRecord(object))), { ...inputs, age });
 const fixture = (name: string): unknown => {
@@ -146,28 +146,7 @@ describe('the header', () => {
     });
     expect(view.commands?.primary?.menu).toBe(logsMenu);
     expect(view.commands?.secondary?.[0]?.menu).toBe(shellMenu);
-    expect(view.commands?.menu?.map((item) => item.label)).toEqual(['Forward port…', 'Debug container…', 'Events', 'Copy name']);
-  });
-
-  it('carries the reason the page gives for Logs, and reports an invoked command that is not wired to the place it was given', () => {
-    const invoke = vi.fn();
-    const view = podView(podOverview(podDetail(hostRecord(rich))), {
-      age: '1m',
-      invoke,
-      resolve: detailTarget,
-      shell,
-      remove,
-      logs: {
-        onSelect: vi.fn(),
-        disabledReason: 'No container of this Pod has started, so it has no logs yet.',
-      },
-      forward: { entries: [] },
-    });
-    expect(view.commands?.primary?.disabledReason).toBe(
-      'No container of this Pod has started, so it has no logs yet.',
-    );
-    view.commands?.menu?.find((item) => item.id === 'debug')?.onSelect?.();
-    expect(invoke).toHaveBeenCalledWith('debug');
+    expect(view.commands?.menu).toBeUndefined();
   });
 
   it('gives the header the Forward port entries the page gave, and the operation the forward is at, and says nothing of an operation when there is none', () => {
@@ -178,7 +157,7 @@ describe('the header', () => {
     expect(forwarding.operation).toBe(operation);
     const resting = viewOf(rich);
     expect(resting).not.toHaveProperty('operation');
-    expect(resting.commands?.menu?.[0]).toMatchObject({ id: 'forward-port', disabled: true });
+    expect(resting.commands?.menu).toBeUndefined();
   });
 });
 

@@ -1,7 +1,7 @@
 import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Select, Sheet, Stack, SwatchPicker, TextInput, type SelectOption } from '@omniviewdev/kit';
+import type { ConnectionVerbResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useState, type KeyboardEvent } from 'react';
 
-import type { ConnectionVerbResultV1 } from '../../contract/v1';
 import styles from '../landing.module.css';
 
 import { ENVIRONMENTS, isEnvironment, UNAVAILABLE } from './environments';

@@ -1,6 +1,5 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, type DetailMeta } from '../detail/object';
@@ -57,11 +56,3 @@ export const namespaceOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** The commands of a Namespace's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Namespace`; K59): Delete, and the menu. Every one is offered unavailable (`../detail/commands.ts`). */
-export function namespaceCommands(): KindCommands {
-  return {
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}

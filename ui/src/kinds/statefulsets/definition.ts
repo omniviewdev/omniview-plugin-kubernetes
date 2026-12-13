@@ -1,4 +1,4 @@
-import { workloadActions } from '../../forward/workload';
+import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
@@ -6,7 +6,7 @@ import { ageCell, none, statusCell, watchedRatioCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
-import { statefulSetCommands, statefulSetOverview, statefulSetPodCounts } from './detail';
+import { statefulSetOverview, statefulSetPodCounts } from './detail';
 import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
 
 // The StatefulSet definition, as the mock's `PRINTER.StatefulSet` has it (MOCK k8s-resource-definitions.js:759-763; ch17 K60.3): after the name, Status, Ready, Service and Age. The wide set (Images)
@@ -110,8 +110,8 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     overview: statefulSetOverview,
     podTemplate: readTemplate,
     secondaryTab: workloadPermissionsTab,
-    commands: statefulSetCommands,
+    hostDelete: true,
     // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
-    useActions: workloadActions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
+    useSessions: workloadSessions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
   },
 };

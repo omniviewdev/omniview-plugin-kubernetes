@@ -2,7 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
-import { secretCommands, secretOverview } from './detail';
+import { secretOverview } from './detail';
 import { secretRecord, secretRow, secretRows, secretSearchText, type SecretRow } from './row';
 
 // The Secret definition, as the mock's `PRINTER.Secret` has it (MOCK k8s-resource-definitions.js:738; ch17 K60.3): kubectl prints a name, TYPE, DATA and an age, so the list shows Type, Keys (DATA, the
@@ -83,6 +83,6 @@ export const secretDefinition: KindDefinition<SecretRow> = {
     page: 'secret',
     identity: ['namespace', 'name'],
     overview: secretOverview,
-    commands: secretCommands,
+    hostDelete: true,
   },
 };

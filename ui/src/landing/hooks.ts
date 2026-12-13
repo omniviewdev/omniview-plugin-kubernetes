@@ -1,7 +1,7 @@
 import { useMenu, type EmptyStateProps, type MenuItem, type PageHeaderCommands } from '@omniviewdev/kit';
+import type { ConnectionOpenOptionsV1, ConnectionOpenResultV1, ConnectionVerbResultV1, ConnectionsHostV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useCallback, useState } from 'react';
 
-import type { ConnectionOpenOptionsV1, ConnectionOpenResultV1, ConnectionVerbResultV1, ConnectionsHostV1, CustomPageContextV1 } from '../contract/v1';
 import { connectionMenu } from '../extensions/connection';
 import { readOf } from '../extensions/reads';
 

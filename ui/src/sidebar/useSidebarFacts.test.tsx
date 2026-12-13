@@ -1,8 +1,7 @@
+import type { SidebarContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { SidebarContextV1 } from '../contract/v1';
 
 import { useSidebarFacts } from './useSidebarFacts';
 

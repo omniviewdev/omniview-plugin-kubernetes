@@ -1,8 +1,8 @@
+import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ContextV1 } from '../contract/v1';
 import { forgetSidebarCounts } from '../sidebar/countStores';
 import { getOpenCounts, openKey, publishOpenCount, resetOpenCounts } from '../sidebar/openCounts';
 import { ALL_NAMESPACES } from '../sidebar/scope';

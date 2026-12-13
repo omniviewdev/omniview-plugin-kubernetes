@@ -5,7 +5,7 @@ import { rowsOf, summaryText } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { secretDefinition } from './definition';
-import { secretCommands, secretOverview } from './detail';
+import { secretOverview } from './detail';
 
 // The page of a Secret never shows what the Secret holds: not a value, not the name of a key. The oracle is a record whose `data` throws when anything reads it, and values that name themselves.
 
@@ -77,8 +77,7 @@ describe('the page of a Secret', () => {
     expect(secretOverview(record(null)).summary).toEqual([]);
   });
 
-  it('is the page `secret`, by namespace and name, with Delete and the menu', () => {
-    expect(secretDefinition.detail).toMatchObject({ page: 'secret', identity: ['namespace', 'name'], overview: secretOverview, commands: secretCommands });
-    expect(secretCommands()).toEqual({ danger: { id: 'delete', label: 'Delete' }, menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }] });
+  it('is the page `secret`, by namespace and name', () => {
+    expect(secretDefinition.detail).toMatchObject({ page: 'secret', identity: ['namespace', 'name'], overview: secretOverview });
   });
 });

@@ -1,8 +1,8 @@
 import type { MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
+import type { PanelHostV1, PortForwardRequestV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
-import type { PanelHostV1, PortForwardRequestV1 } from '../contract/v1';
 import type { PaneAction } from '../podspec/tab/actions';
 
 import { labelOf, type ForwardPort } from './ports';

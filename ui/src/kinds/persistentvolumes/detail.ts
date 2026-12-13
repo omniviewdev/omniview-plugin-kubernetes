@@ -1,6 +1,5 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 
-import type { KindCommands } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
@@ -51,11 +50,3 @@ export const persistentVolumeOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(annotations),
   };
 });
-
-/** The commands of a volume's header: Delete and the menu. Every one of them is offered unavailable (`../detail/commands.ts`). */
-export function persistentVolumeCommands(): KindCommands {
-  return {
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}

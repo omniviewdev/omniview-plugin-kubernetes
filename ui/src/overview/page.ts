@@ -1,4 +1,4 @@
-import type { OverviewPageV1 } from '../contract/v1';
+import type { OverviewPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { OVERVIEW_TILE } from './entry';
 import { usePrefetchOverview } from './prefetch';

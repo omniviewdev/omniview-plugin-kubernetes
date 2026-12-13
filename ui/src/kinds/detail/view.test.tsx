@@ -1,9 +1,8 @@
 import { LinkProvider, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
+import type { DetailKvSection, DetailTableSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { DetailKvSection, DetailTableSection, DetailTagsSection, DetailView } from '../../contract/v1';
 
 import { conditionRows } from './conditions';
 import { annotationModels, labelModels, MASK } from './metadata';
@@ -37,7 +36,7 @@ const OVERVIEW: KindOverview = {
 /** The kinds the plugin has a page for: a CronJob has one, a ServiceAccount has not. */
 const resolve = ({ kind, name, namespace }: ObjectRef): LinkTarget | undefined => (kind === 'CronJob' ? { page: 'cronjob', params: { namespace: namespace ?? '', name } } : undefined);
 
-const inputs = (over: Partial<DetailViewInputs> = {}): DetailViewInputs => ({ kind: 'Deployment', namespace: 'checkout', age: '6d', commands: undefined, resolve, ...over });
+const inputs = (over: Partial<DetailViewInputs> = {}): DetailViewInputs => ({ kind: 'Deployment', namespace: 'checkout', age: '6d', resolve, ...over });
 
 const handler: LinkHandler = {
   hrefOf: ({ page, params }) => `#/kubernetes/${page}?${new URLSearchParams(params).toString()}`,
@@ -85,14 +84,6 @@ describe('the header', () => {
   it('says no namespace for an object that lives in none, and no age for one that has no creation time', () => {
     expect(detailView(OVERVIEW, inputs({ kind: 'Node', namespace: undefined })).facts).toEqual([{ text: 'Node' }, { text: '6d' }]);
     expect(detailView(OVERVIEW, inputs({ age: '' })).facts).toEqual([{ text: 'Deployment' }, { text: 'checkout' }]);
-  });
-
-  it('has the commands of the kind\'s layout, unavailable, and none when it has none', () => {
-    const view = detailView(OVERVIEW, inputs({ commands: { primary: { id: 'scale', label: 'Scale' }, danger: { id: 'delete', label: 'Delete' }, menu: [{ id: 'events', label: 'Events' }] } }));
-    expect(view.commands?.primary).toMatchObject({ id: 'scale', disabledReason: 'Not in this version' });
-    expect(view.commands?.danger).toMatchObject({ id: 'delete' });
-    expect(view.commands?.menu?.[0]).toMatchObject({ id: 'events', disabled: true });
-    expect(detailView(OVERVIEW, inputs()).commands).toBeUndefined();
   });
 
   it('has only the Overview tab, and no count, when the page gives no Containers tab', () => {

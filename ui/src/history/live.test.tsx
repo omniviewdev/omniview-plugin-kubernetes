@@ -1,9 +1,9 @@
+import type { ContextV1, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
 import { createHistoryDouble, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { expectNoProse } from '../contract/prose';
-import type { ContextV1, DetailSource } from '../contract/v1';
 
 import { COVERAGE, HISTORY_START, POD, POD_REFERENCE, at, coverageOf, infoOf, neighbourhoodOf, recordedOf, versionOf, versionsOf } from './testing';
 import { useHistoryTabs } from './useHistoryTabs';

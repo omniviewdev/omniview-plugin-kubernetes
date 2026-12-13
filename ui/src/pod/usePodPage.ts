@@ -1,15 +1,15 @@
 import { compactAge, useAge } from '@omniviewdev/kit';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '../contract/v1';
 import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
 import { podPlacement } from '../extensions/pod';
 import { useHistoryTabs } from '../history/useHistoryTabs';
 import { detailTarget } from '../kinds';
-import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteAction } from '../kinds/delete';
+import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../kinds/delete';
 import { useDetailEditor } from '../kinds/detail/editor/useDetailEditor';
 import { deletedTitle } from '../kinds/detail/text';
 import { objectTabContent } from '../kinds/detail/view';
@@ -22,7 +22,6 @@ import { podPermissionsTab } from '../rbac/workloadTab';
 import { usePod, type PodView } from './data/usePod';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
-import { notAvailableYet } from './overview/commands';
 import { podOverview } from './overview/model';
 import { podView } from './overview/view';
 import { usePodShell } from './terminal/command';
@@ -126,7 +125,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const terminating = deletionInProgress(record);
   const exactResource = actionable && connection.unambiguous;
   const deleteTarget = exactResource ? view.deleteTarget : undefined;
-  const remove = detailDeleteAction(deleteResources, deleteTarget, terminating);
+  const remove = detailDeleteCommand(deleteResources, deleteTarget, terminating);
   const shellObject = useMemo(
     () =>
       current && plugin === 'kubernetes'
@@ -182,7 +181,6 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     (status.kind === 'ready' || status.kind === 'failed')
       ? podView(overview, {
           age,
-          invoke: notAvailableYet,
           logs,
           forward,
           shell,

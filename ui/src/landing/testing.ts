@@ -1,6 +1,5 @@
+import type { ConnectionStateV1, ConnectionV1, ConnectionsHostV1, ConnectionsViewV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { vi } from 'vitest';
-
-import type { ConnectionStateV1, ConnectionV1, ConnectionsHostV1, ConnectionsViewV1 } from '../contract/v1';
 
 import type { Folder } from './organization/folders';
 

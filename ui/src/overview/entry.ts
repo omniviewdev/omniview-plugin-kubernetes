@@ -1,6 +1,5 @@
 import type { IconName, KindTileTone } from '@omniviewdev/kit';
-
-import type { SidebarNodeV1 } from '../contract/v1';
+import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 // What the plugin says of its overview page outside the page itself: its id, its glyph and its entry in the sidebar. They live apart from the page (`page.ts`, which holds its data hook and so the registry of
 // the kinds) because the registry builds the sidebar and needs the entry, and the page needs the registry: this file imports neither.

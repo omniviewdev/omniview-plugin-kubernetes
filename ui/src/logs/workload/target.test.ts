@@ -1,7 +1,7 @@
+import type { RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { RouteV1 } from '../../contract/v1';
 import { daemonSetDefinition } from '../../kinds/daemonsets/definition';
 import { deploymentDefinition } from '../../kinds/deployments/definition';
 import { jobDefinition } from '../../kinds/jobs/definition';

@@ -1,6 +1,6 @@
 import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
+import type { ContributionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { ContributionV1 } from './contract/v1';
 import { DISCOVERED_PAGE } from './discovered/catalog';
 import { discoveredPage } from './discovered/page';
 import { KIND_PALETTE, kindPages, sidebarNodes } from './kinds';

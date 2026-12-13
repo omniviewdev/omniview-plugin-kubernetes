@@ -1,6 +1,5 @@
+import type { ListFilterCatalog, ListFilterField } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
-
-import type { ListFilterCatalog, ListFilterField } from '../contract/page';
 
 type MapBody = Extract<Value, { kind: 'map' }>;
 type ValueMap = MapBody['value'];

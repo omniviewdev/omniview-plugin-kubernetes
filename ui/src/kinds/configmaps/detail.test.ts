@@ -10,7 +10,7 @@ import { bytesText } from '../fields';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { configMapDefinition } from './definition';
-import { configMapCommands, configMapOverview } from './detail';
+import { configMapOverview } from './detail';
 import { configMapRow } from './row';
 
 // The page of a ConfigMap, held to the objects of a real cluster: every ConfigMap of the fixture's namespaces `detail` and `more` (`kubectl get configmaps -A -o json` on kind v1.35.0;
@@ -150,13 +150,5 @@ describe('what the definition says of its page', () => {
     expect(configMapDefinition.detail?.page).toBe('configmap');
     expect(configMapDefinition.detail?.identity).toEqual(['namespace', 'name']);
     expect(configMapDefinition.detail?.overview).toBe(configMapOverview);
-  });
-
-  it('lays out the commands the mock lays out for a ConfigMap (K59): Delete and the menu, no primary and no secondary', () => {
-    expect(configMapDefinition.detail?.commands).toBe(configMapCommands);
-    expect(configMapCommands(record(found('detail/frozen').object))).toEqual({
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
   });
 });

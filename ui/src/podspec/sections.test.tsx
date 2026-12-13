@@ -1,9 +1,9 @@
 import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
+import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { DetailSection } from '../contract/v1';
 import { detailTarget } from '../kinds';
 import { cronJobOverview } from '../kinds/cronjobs/detail';
 import { deploymentOverview } from '../kinds/deployments/detail';

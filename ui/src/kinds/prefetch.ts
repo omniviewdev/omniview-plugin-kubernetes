@@ -1,5 +1,5 @@
 import { useChosenConnection } from '../connection';
-import type { ContextV1 } from '../contract/v1';
+import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { lastCount } from '../sidebar/countStores';
 import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';

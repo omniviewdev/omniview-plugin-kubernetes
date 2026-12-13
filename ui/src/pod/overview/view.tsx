@@ -1,8 +1,7 @@
-import type { DataTableColumn, KeyValueRow, LinkTarget, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
+import type { DataTableColumn, KeyValueRow, LinkTarget, PageHeaderCommand, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
+import type { DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { DetailSection, DetailTableSection, DetailView } from '../../contract/v1';
 import type { PodPlacement } from '../../extensions/pod';
-import type { DeleteAction } from '../../kinds/delete';
 import type { ObjectRef } from '../../kinds/detail/overview';
 import { Run, StateCell } from '../../podspec/cells';
 import { podSpecSections } from '../../podspec/sections';
@@ -12,7 +11,6 @@ import type { PodLogsCommand } from '../logs/command';
 import type { PodShellCommand } from '../terminal/command';
 
 import { Since } from './cells';
-import { podCommands, type PodAction } from './commands';
 import type { ConditionRow, PodOverview, TagModel } from './model';
 
 // A Pod's Overview as the host draws it: the header's state, facts and commands, the counts, and the Overview tab's summary and sections (the contribution contract's
@@ -84,16 +82,14 @@ function sectionsOf(overview: PodOverview, resolve: PodViewInputs['resolve']): r
 export type PodViewInputs = {
   /** The Pod's age, as the clock keeps it ("8m"): the page's hook reads it, so the header stays current. Empty when the Pod has no creation time. */
   readonly age: string;
-  /** Where a command that is not wired reports that it was invoked (`commands.ts`). */
-  readonly invoke: (action: PodAction) => void;
   /** The Logs command: the page's own (`../logs/command.ts`), which opens a session in the host's Logs tool, or says why it cannot. */
   readonly logs: PodLogsCommand;
   /** The entries that forward a port of the Pod and the operation the forward is at: the page's own (`../forward/command.ts`), which asks the host to start the forward, or gives no entry. */
   readonly forward: PodForwardCommand;
   /** The Pod's shell button, any explicit container choices and a possible native launch failure. */
   readonly shell: PodShellCommand;
-  /** The action that asks the host to confirm deletion of this Pod. */
-  readonly remove: DeleteAction;
+  /** The host's confirmed Delete control, if available. */
+  readonly remove?: PageHeaderCommand | undefined;
   readonly deleteOperation?: DetailView['operation'];
   readonly visual?: DetailView['visual'];
   /** Where a reference to another object goes (the Secret a volume reads, say), or undefined when the plugin has no page for its kind: the plugin's one answer, which the generic page of every kind asks too (`../../kinds`). */
@@ -108,14 +104,19 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, invoke, logs, forward, shell, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs }: PodViewInputs,
+  { age, logs, forward, shell, remove, deleteOperation, placement, visual, resolve, containers, secondaryTabs }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? shell.operation ?? deleteOperation;
   return {
     state: stateOf(overview.header.state),
     ...(visual === undefined ? {} : { visual }),
     facts: factsOf(overview.header, age),
-    commands: podCommands(invoke, logs, forward, shell, remove),
+    commands: {
+      primary: { id: 'logs', label: 'Logs', onSelect: logs.onSelect, disabledReason: logs.disabledReason, menu: logs.menu },
+      secondary: [shell.button],
+      danger: remove,
+      menu: forward.entries.length === 0 ? undefined : forward.entries,
+    },
     ...(operation === undefined ? {} : { operation }),
     ...placement?.view,
     ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),

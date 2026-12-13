@@ -1,4 +1,4 @@
-import type { ShellCount } from '../contract/shell';
+import type { ShellCount } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { ALL_NAMESPACES, scopeKey, type NamespaceScope } from './scope';
 

@@ -1,4 +1,4 @@
-import { workloadActions } from '../../forward/workload';
+import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
@@ -6,7 +6,7 @@ import { ageCell, countCell, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
-import { daemonSetCommands, daemonSetOverview, daemonSetPodCounts } from './detail';
+import { daemonSetOverview, daemonSetPodCounts } from './detail';
 import { daemonSetRecord, daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
 
 // The DaemonSet definition, as the mock's `PRINTER.DaemonSet` has it (MOCK k8s-resource-definitions.js:750-753; ch17 K60.3): after the name, Status, Desired, Ready, Up-to-date and Age. The wide set
@@ -105,10 +105,10 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     overview: daemonSetOverview,
     podTemplate: readTemplate,
     secondaryTab: workloadPermissionsTab,
-    commands: daemonSetCommands,
+    hostDelete: true,
     // Logs reads the pods the DaemonSet controls, through the host's Logs tool: the page's own command, which a DaemonSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods
     // (`../../forward/workload`). A DaemonSet's status counts nodes and not pods, and none of its counts is of the pods that run: `numberReady` is of the ones that are ready, and the forwarder takes a pod that runs and is not ready too. So the pods it can
     // reach are the ones on the nodes that hold a pod of it, as Logs has them: the nodes it is meant to run on and the ones that run a pod it is not meant to have.
-    useActions: workloadActions({ kind: () => daemonSetDefinition, podCounts: daemonSetPodCounts, running: daemonSetPodCounts, template: readTemplate }),
+    useSessions: workloadSessions({ kind: () => daemonSetDefinition, podCounts: daemonSetPodCounts, running: daemonSetPodCounts, template: readTemplate }),
   },
 };

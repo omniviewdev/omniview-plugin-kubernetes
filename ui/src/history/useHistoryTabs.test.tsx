@@ -1,9 +1,8 @@
+import type { ContextV1, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
 import { createHistoryDouble, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { isValidElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-import type { ContextV1, DetailSource } from '../contract/v1';
 
 import { CONFIG_MAP, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, at, infoOf, recordedOf, referenceOf } from './testing';
 import { useHistoryTabs } from './useHistoryTabs';

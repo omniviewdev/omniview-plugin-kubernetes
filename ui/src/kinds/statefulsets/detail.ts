@@ -3,7 +3,6 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
@@ -104,15 +103,6 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** Page and session commands; the host draws the backend's rollout actions. */
-export function statefulSetCommands(): KindCommands {
-  return {
-    secondary: [{ id: 'logs', label: 'Logs' }],
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}
 
 /** The counts of a StatefulSet's status that are its pods: `status.replicas`, the pods its controller made that are not terminated. */
 export const statefulSetPodCounts = ['replicas'] as const;

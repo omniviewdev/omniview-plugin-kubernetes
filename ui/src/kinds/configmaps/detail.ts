@@ -1,6 +1,5 @@
 import type { StatusSummaryItem } from '@omniviewdev/kit';
 
-import type { KindCommands } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
@@ -36,11 +35,3 @@ export const configMapOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(annotations),
   };
 });
-
-/** The commands of a ConfigMap's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.ConfigMap`; K59): Delete and the menu. Every one of them is offered unavailable (`../detail/commands.ts`). */
-export function configMapCommands(): KindCommands {
-  return {
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}

@@ -1,10 +1,10 @@
+import type { PortForwardSessionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { PortForwardSessionV1 } from '../contract/v1';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
-import type { KindActionsInput, KindDefinition, KindRow } from '../kinds/definition';
+import type { KindDefinition, KindRow, KindSessionInput } from '../kinds/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';
 import { jobDefinition } from '../kinds/jobs/definition';
 import { replicaSetDefinition } from '../kinds/replicasets/definition';
@@ -13,9 +13,7 @@ import { hostRecord } from '../kinds/testing';
 
 import { actionsOf, panelOf, refusal } from './forward.testing';
 
-// The Forward port of the page of a workload that makes Pods, for the five kinds that share it: a Deployment, a StatefulSet, a DaemonSet, a ReplicaSet and a Job. Each kind's own definition wires the hook (`detail.useActions`), so what is under test
-// is what the page of each gives the header: the entries of the overflow menu's `forward-port` item, which the layout of each kind has. What pressing one asks of the host (the workload's own key, and the part of its record the host's workload
-// forwarder reads: the selector that finds the Pods, which the reference does not carry), and why an item that cannot be pressed says it cannot. The entries and the operation are `useForward`'s (`./useForward.test.ts`).
+// A workload's overflow offers TCP ports from its Pod template. Its request carries the selector, which the host needs to find a Pod.
 
 afterEach(cleanup);
 
@@ -59,29 +57,27 @@ const template = (...containers: readonly object[]) => ({ template: { spec: { co
 const NO_PORTS = 'This version of Omniview cannot forward ports here.';
 
 /** The hook of the kind's page on a record of the kind and on a panel handle whose `forward` is the recorder; `press` presses the action at an index of the item's entries in a user action of its own, as the kit's menu does. */
-function mount({ definition }: Case, object: unknown, over: Partial<KindActionsInput> = {}) {
-  const useActions = definition.detail?.useActions;
-  if (useActions === undefined) {
-    throw new Error(`the ${definition.kind} has no commands that do something`);
+function mount({ definition }: Case, object: unknown, over: Partial<KindSessionInput> = {}) {
+  const useSessions = definition.detail?.useSessions;
+  if (useSessions === undefined) {
+    throw new Error(`the ${definition.kind} has no session controls`);
   }
 
   const { forward, panel } = panelOf();
   const record = hostRecord(object, undefined, definition.type);
   const page = definition.detail?.page ?? '';
-  const base: KindActionsInput = {
-    page,
+  const base: KindSessionInput = {
     name: 'cart-api',
     panel,
     settings: undefined,
-    connection: 'kind-a',
     record,
     plugin: 'kubernetes',
     route: { page, connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } },
     namespace: 'checkout',
     scope: 'kind-a',
   };
-  const hook = renderHook((props: KindActionsInput) => useActions(props), { initialProps: { ...base, ...over } });
-  const entries = () => hook.result.current.menu?.['forward-port'] ?? [];
+  const hook = renderHook((props: KindSessionInput) => useSessions(props), { initialProps: { ...base, ...over } });
+  const entries = () => hook.result.current.commands?.menu ?? [];
   const press = (index: number) => {
     act(() => {
       actionsOf(entries())[index]?.onSelect();
@@ -93,15 +89,6 @@ function mount({ definition }: Case, object: unknown, over: Partial<KindActionsI
 describe.each(CASES)('the Forward port of a $definition.kind\'s page', (kase) => {
   const { definition, key, ready, unready, idle } = kase;
   const { kind } = definition;
-
-  it('is the entries of the item the layout has for it, in no other member of the page\'s commands: Logs is the one action, and it is as it was', () => {
-    const { hook } = mount(kase, workload(ready));
-    expect(Object.keys(hook.result.current.menu ?? {})).toEqual(['forward-port']);
-    expect(Object.keys(hook.result.current.actions)).toEqual(['logs']);
-    expect(hook.result.current.actions.logs?.disabledReason).toBeUndefined();
-    expect(hook.result.current.dialog).toBeUndefined();
-    expect(hook.result.current.operation).toBeUndefined();
-  });
 
   it('offers the one TCP port the Pod template declares as one flat entry, and pressing it asks the host for the workload by its key, with the identity and the selector of its record and nothing else', () => {
     expect(definition.type).toBe(key);
@@ -216,7 +203,8 @@ describe('what counts as a pod a forward can reach', () => {
     for (const status of [{ succeeded: 1 }, { failed: 2 }, { succeeded: 1, failed: 1, terminating: 1 }]) {
       const { hook, entries } = mount(job, workload(status));
       expect(entries()).toEqual([expect.objectContaining({ id: 'forward-port', disabled: 'This Job has no running pods to forward to.' })]);
-      expect(hook.result.current.actions.logs?.disabledReason).toBeUndefined();
+      expect(hook.result.current.commands?.primary).toMatchObject({ id: 'logs' });
+      expect(hook.result.current.commands?.primary?.disabledReason).toBeUndefined();
       cleanup();
     }
   });

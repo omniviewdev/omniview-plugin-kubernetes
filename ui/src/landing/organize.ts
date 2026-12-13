@@ -1,7 +1,6 @@
 import { useMenu, type MenuItem } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useState } from 'react';
-
-import type { CustomPageContextV1 } from '../contract/v1';
 
 import { CONNECTIONS_PAGE } from './entry';
 import type { Answer } from './hooks';

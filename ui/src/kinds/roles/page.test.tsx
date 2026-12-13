@@ -1,10 +1,10 @@
 import { LinkProvider, TabPanel, Tabs, ViewFrame, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
+import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import type { ContextV1 } from '../../contract/v1';
 import { clusterRoleDefinition } from '../clusterroles/definition';
 import { kindPages } from '../index';
 import { hostRecord } from '../testing';

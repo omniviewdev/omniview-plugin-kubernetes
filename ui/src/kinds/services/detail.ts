@@ -1,6 +1,5 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, selectorOf, type DetailMeta } from '../detail/object';
@@ -78,12 +77,3 @@ export const serviceOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** The commands of a Service's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.Service`; K59): Forward port, Delete, and the menu. Forward port is the page's to do (`../../forward/service`) and Delete the detail page's own; the menu is offered unavailable (`../detail/commands.ts`). */
-export function serviceCommands(): KindCommands {
-  return {
-    primary: { id: 'forward-port', label: 'Forward port…' },
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}

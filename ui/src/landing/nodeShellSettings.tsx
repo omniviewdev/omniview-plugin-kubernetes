@@ -1,8 +1,8 @@
 import { Button, ConfirmDialog, Field, FormActions, Notice, SectionCard, Stack, TextInput } from '@omniviewdev/kit';
+import type { ConnectionSettingsV1, ConnectionSettingV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useState } from 'react';
 
 import { notInEffect, useConnectionSettings } from '../connectionSettings';
-import type { ConnectionSettingsV1, ConnectionSettingV1 } from '../contract/v1';
 
 // The Node shell card of a connection's settings (LH5): one field for each setting the plugin lets a connection hold its own value of, drawn from what the host answers, so a setting added later appears with no code here. A field holds the connection's own value; empty, the
 // connection uses the inherited one, which is the placeholder. A type other than text is drawn read-only. What a person types goes to the host's accessor and nowhere else.

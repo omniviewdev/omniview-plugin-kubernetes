@@ -1,6 +1,5 @@
+import type { MenuOutlet } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
-
-import type { MenuOutlet } from '../contract/page';
 
 import { capabilitiesOf } from './capabilities';
 import { locateObject, type LocatedObject } from './object';

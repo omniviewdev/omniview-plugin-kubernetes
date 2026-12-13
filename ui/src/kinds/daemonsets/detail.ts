@@ -3,7 +3,6 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
-import type { KindCommands } from '../definition';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
@@ -94,15 +93,6 @@ export const daemonSetOverview = overviewModel((host): KindOverview => {
     annotations: annotationModels(metadata.annotations),
   };
 });
-
-/** Page and session commands; the host draws the backend's restart action. */
-export function daemonSetCommands(): KindCommands {
-  return {
-    secondary: [{ id: 'logs', label: 'Logs' }],
-    danger: { id: 'delete', label: 'Delete' },
-    menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-  };
-}
 
 /** The counts of a DaemonSet's status that are its pods: the nodes that run one of them and are meant to (`currentNumberScheduled`), and the nodes that run one and are not (`numberMisscheduled`). Forward port reads the same counts for the pods it can reach (`./definition.ts`). */
 export const daemonSetPodCounts = ['currentNumberScheduled', 'numberMisscheduled'] as const;

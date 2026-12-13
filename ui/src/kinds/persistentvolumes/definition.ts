@@ -3,7 +3,7 @@ import { ageCell, statusCell, textCell } from '../display';
 import { bytesText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
-import { persistentVolumeCommands, persistentVolumeOverview } from './detail';
+import { persistentVolumeOverview } from './detail';
 import {
   persistentVolumeRecord,
   persistentVolumeRow,
@@ -139,6 +139,6 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     page: 'persistentvolume',
     identity: ['name'],
     overview: persistentVolumeOverview,
-    commands: persistentVolumeCommands,
+    hostDelete: true,
   },
 };

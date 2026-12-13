@@ -1,8 +1,7 @@
+import type { ListFilterSource, ResourceDeleteTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView, type TypeActionTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
-import type { ListFilterSource } from '../contract/page';
-import type { ResourceDeleteTargetV1 } from '../contract/v1';
 import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKey, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindRow, KindSort, KindDefinition } from './definition';

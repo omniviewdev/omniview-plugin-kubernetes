@@ -1,8 +1,8 @@
+import type { ContextV1, PageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnectionReadiness, type PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
 import { useChosenConnection } from '../../connection';
-import type { ContextV1, PageV1 } from '../../contract/v1';
 import { isObject } from '../../kinds/object';
 
 import { bytesOf, LIMITS, readDocument, writable } from './schema';

@@ -1,8 +1,8 @@
 import type { MenuItem } from '@omniviewdev/kit';
+import type { LogSessionV1, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { LogSessionV1, PanelHostV1, RouteV1 } from '../../contract/v1';
 import { hostRecord } from '../../kinds/testing';
 import { NO_PANEL } from '../../logs/command';
 import { podDetail } from '../data/object';

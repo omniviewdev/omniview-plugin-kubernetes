@@ -1,6 +1,6 @@
+import type { DetailTab } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ReactNode } from 'react';
 
-import type { DetailTab } from '../../contract/v1';
 import { containerCountOf, specOf } from '../subject';
 
 import { ContainersTab, type ContainersTabProps } from './ContainersTab';

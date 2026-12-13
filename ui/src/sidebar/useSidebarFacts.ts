@@ -1,6 +1,6 @@
+import type { SidebarContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
 
-import type { SidebarContextV1 } from '../contract/v1';
 import { documentedCapabilities, useCapabilities } from '../extensions/capabilities';
 import { isLandingPage } from '../landing/entry';
 
