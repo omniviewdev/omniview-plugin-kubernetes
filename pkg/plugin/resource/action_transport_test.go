@@ -75,6 +75,34 @@ func startActionTransport(t *testing.T, ctx context.Context, hook func(http.Resp
 	return client, route, catalog
 }
 
+func TestUnregisteredActionScopesThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, route, _ := startActionTransport(t, ctx, nil)
+	pluginRoute := resourcev2.AccessRoute{Connection: ""}
+
+	t.Run("plugin", func(t *testing.T) {
+		actions, err := client.GetActions(ctx, pluginRoute, "")
+		require.NoError(t, err)
+		require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
+		require.Empty(t, actions)
+	})
+	t.Run("connection", func(t *testing.T) {
+		actions, err := client.GetActions(ctx, route, "")
+		require.NoError(t, err)
+		require.NotNil(t, actions, "an unregistered scope has a known empty catalog")
+		require.Empty(t, actions)
+	})
+	t.Run("unknown type on the connection", func(t *testing.T) {
+		_, err := client.GetActions(ctx, route, "k8s:fixture.example.invalid/widgets")
+		require.Equal(t, "NOT_FOUND", resourcev2.ErrorCode(err))
+	})
+	t.Run("typed lookup without a connection", func(t *testing.T) {
+		_, err := client.GetActions(ctx, pluginRoute, "k8s:apps/deployments")
+		require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
+	})
+}
+
 func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
