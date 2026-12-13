@@ -385,6 +385,7 @@ describe('the original record that may establish a placement or resource operati
       types: [{ type: NODES.type, operations: ['enumerate', 'delete'] }],
       target: { type: NODES.type, scope: clusterScoped('kind-control-plane') },
       collection: [wanted],
+      source: { state: 'finished' },
       synced: true,
     };
     const props = { kind: NODES, namespace: undefined, name: 'kind-control-plane' };
@@ -392,22 +393,36 @@ describe('the original record that may establish a placement or resource operati
     const { result, rerender } = render(props);
     expect(result.current.readableRecord).toBe(wanted);
     expect(result.current.currentRecord).toBeUndefined();
-    expect(result.current.deleteTarget?.()).toEqual({
-      reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9',
-    });
+    expect(result.current.actionRecord?.()).toBeUndefined();
+    const target = { reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9' };
+    expect(result.current.deleteTarget?.()).toMatchObject(target);
 
     answer({ ...baseline, fetching: true });
     rerender(props);
     expect(result.current.readableRecord).toBe(wanted);
     expect(result.current.deleteTarget).toBeUndefined();
 
-    for (const change of [{ current: false }, { fetching: true, placeholder: true }, { syncing: true }, { synced: false }, { collectionError: FORBIDDEN }]) {
+    for (const change of [
+      { current: false },
+      { fetching: true, placeholder: true },
+      { publication: { viewGeneration: 'retained' } },
+      { publication: { viewGeneration: 'retained', readableGeneration: 'initial' } },
+      { publication: { viewGeneration: 'retained' }, acquiredPublication: { viewGeneration: 'initial', readableGeneration: 'initial' } },
+      { syncing: true },
+      { synced: false },
+      { collectionError: FORBIDDEN },
+    ] satisfies Answer[]) {
       answer({ ...baseline, ...change });
       rerender(props);
       expect(result.current.record).toBe(wanted);
       expect(result.current.readableRecord).toBeUndefined();
       expect(result.current.deleteTarget).toBeUndefined();
     }
+
+    answer({ ...baseline, publication: { viewGeneration: 'reread', readableGeneration: 'reread' } });
+    rerender(props);
+    expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.actionRecord?.()).toBeUndefined();
   });
 
   it('rechecks the live member while the source still displays its last following snapshot', () => {
@@ -421,6 +436,7 @@ describe('the original record that may establish a placement or resource operati
     const { result } = render();
     const resolve = result.current.deleteTarget;
     expect(resolve?.()?.reference).toBe(wanted.record.reference);
+    expect(result.current.actionRecord?.()).toBeUndefined();
 
     extensionRoot.mockReturnValue(undefined);
     expect(result.current.live).toBe(true);

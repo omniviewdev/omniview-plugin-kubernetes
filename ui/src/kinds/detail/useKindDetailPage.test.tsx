@@ -136,6 +136,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     useKindObject.mockReturnValue(view({ record, actionRecord: () => record }));
     const { result, rerender } = mount();
     expect(result.current.actionRecord?.()).toBe(record);
+    expect(result.current.deleteTarget?.()).toBeUndefined();
 
     know('kind-a', 'kind-b');
     rerender(context());
@@ -333,6 +334,45 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(source.state.kind).toBe('failed');
     expect(source.view).toBeDefined();
     expect(source.refreshing).toBe(true);
+  });
+
+  it('reports Delete evidence from a finished snapshot only on its exact cluster-scoped route', () => {
+    const record = hostRecord({ metadata: { name: 'kind-worker' } }, 'node:kind-worker', NODE.type);
+    record.route.connection = idOf('kind-a');
+    record.record.reference.address.scope = [];
+    record.record.reference.incarnation = 'node-original';
+    record.record.sourceRevision = 'native:9';
+    const target = { reference: record.record.reference, kind: 'Node', name: 'kind-worker', expectedRevision: 'native:9' };
+    const snapshot = view({ record, currentRecord: undefined, live: false, deleteTarget: () => target });
+    useKindObject.mockReturnValue(snapshot);
+
+    // No mutation callback or live action record is needed to read the displayed evidence.
+    const route = { page: 'node', params: { name: 'kind-worker' } };
+    const { result, rerender } = mount(route, NODE);
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.actionRecord?.()).toBeUndefined();
+
+    useKindObject.mockReturnValue({ ...snapshot, refreshing: true });
+    rerender(context(route));
+    expect(result.current.source.view).toBeDefined();
+    expect(result.current.deleteTarget?.()).toBeUndefined();
+
+    useKindObject.mockReturnValue(snapshot);
+    for (const wrongRoute of [
+      { ...route, page: 'deployment' },
+      { ...route, params: { ...route.params, namespace: 'checkout' } },
+      { ...route, params: { ...route.params, connection: idOf('kind-a') } },
+    ]) {
+      rerender(context(wrongRoute));
+      expect(result.current.source.view).toBeDefined();
+      expect(result.current.deleteTarget?.()).toBeUndefined();
+    }
+
+    know('kind-a', 'kind-b');
+    rerender(context(route));
+    expect(result.current.source.view).toBeDefined();
+    expect(result.current.deleteTarget?.()).toBeUndefined();
   });
 
   it('deletes from the one verified restored connection and shows native deletion progress until the resource disappears', () => {
