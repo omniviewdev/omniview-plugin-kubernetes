@@ -3,8 +3,10 @@ package resourcers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -21,6 +23,8 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 // NodeResourcer wraps KubernetesResourcerBase for CRUD and adds node-specific
@@ -313,7 +317,7 @@ func (n *NodeResourcer) executeCordon(
 	})
 }
 
-// executeDrain reports removal of the selected pod incarnations, not eviction admission.
+// executeDrain waits for selected pod incarnations to disappear; receipts report dispatch, not removal.
 func (n *NodeResourcer) executeDrain(
 	ctx context.Context,
 	client *clients.ClientSet,
@@ -431,10 +435,16 @@ func (n *NodeResourcer) executeDrain(
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	receipts := drainReceipts{stream: stream}
+	defer receipts.finish()
+	progressLost := false
 	stage, operation = "cordoning", "emit_progress"
 	emit := func(eventType sdkaction.EventType, stage, message string) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if eventType == sdkaction.EventProgress && (progressLost || receipts.incomplete) {
+			return nil
 		}
 		data, err := nativeActionEventValue(map[string]interface{}{
 			"stage": stage, "message": message, "drained": drained, "selected": total, "skipped": skipped,
@@ -454,9 +464,15 @@ func (n *NodeResourcer) executeDrain(
 				{ID: "skipped", Label: "Skipped", Value: fmt.Sprint(skipped), Unit: "pods"},
 			}
 		}
-		event := sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: eventType, Data: data, Activity: &resource.ActivityPresentation{
+		event := nodeDrainEvent{Type: eventType, Data: data, Activity: &resource.ActivityPresentation{
 			Title: "Drain Node " + input.Reference.Address.ID, Message: message, Progress: progress, Metrics: metrics,
 		}}
+		if eventType == sdkaction.EventProgress {
+			// Even an enqueued receipt can stall the next progress send. Drop
+			// progress on timeout without blocking mutations or losing coverage.
+			progressLost = !offerDrainEvent(ctx, stream, event)
+			return ctx.Err()
+		}
 		select {
 		case stream <- event:
 			return nil
@@ -517,11 +533,54 @@ func (n *NodeResourcer) executeDrain(
 				}
 			}
 		}
+		if pod.UID == "" {
+			failedPodName, failedPodNamespace = pod.Name, pod.Namespace
+			return fmt.Errorf("pod %s/%s has no UID", pod.Namespace, pod.Name)
+		}
 		selected = append(selected, pod)
 		total = len(selected)
 	}
 	total = len(selected)
 	selectionKnown = true
+	dispatch := func(pod *corev1.Pod) (string, error) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		preconditions := &metav1.Preconditions{UID: &pod.UID}
+		eviction := &policyv1.Eviction{
+			ObjectMeta:    metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
+			DeleteOptions: &metav1.DeleteOptions{GracePeriodSeconds: nativeGracePeriod, Preconditions: preconditions},
+		}
+		operation = "evict_pod"
+		evictErr := evictDrainPod(ctx, client.KubeClient, eviction)
+		disposition := drainMutationDisposition(evictErr)
+		if evictErr == nil || apierrors.IsNotFound(evictErr) {
+			return disposition, nil
+		}
+		if !force {
+			return disposition, fmt.Errorf("failed to evict pod %s/%s: %w", pod.Namespace, pod.Name, evictErr)
+		}
+		if _, err := checkNode(); err != nil {
+			return disposition, err
+		}
+		if err := ctx.Err(); err != nil {
+			return disposition, err
+		}
+		operation = "delete_pod"
+		zero := int64(0)
+		deleteErr := forceDeleteDrainPod(ctx, client.KubeClient, pod, metav1.DeleteOptions{
+			GracePeriodSeconds: &zero, Preconditions: preconditions,
+		})
+		// Report one receipt for the selected incarnation. Accepted force deletion
+		// supersedes ambiguous eviction; NotFound and rejection prove no new effect.
+		if forced := drainMutationDisposition(deleteErr); forced != "" {
+			disposition = forced
+		}
+		if deleteErr == nil || apierrors.IsNotFound(deleteErr) {
+			return disposition, nil
+		}
+		return disposition, fmt.Errorf("failed to force-delete pod %s/%s: %w", pod.Namespace, pod.Name, deleteErr)
+	}
 	stage = "evicting"
 	for _, pod := range selected {
 		if _, err := checkNode(); err != nil {
@@ -531,29 +590,14 @@ func (n *NodeResourcer) executeDrain(
 		if err := emit(sdkaction.EventProgress, "evicting", "Evicting selected pods"); err != nil {
 			return err
 		}
-		eviction := &policyv1.Eviction{
-			ObjectMeta:    metav1.ObjectMeta{Name: pod.Name, Namespace: pod.Namespace},
-			DeleteOptions: &metav1.DeleteOptions{GracePeriodSeconds: nativeGracePeriod, Preconditions: nativePodUIDPreconditions(pod)},
-		}
-		operation = "evict_pod"
-		if err := client.KubeClient.PolicyV1().Evictions(pod.Namespace).Evict(ctx, eviction); err != nil && !apierrors.IsNotFound(err) {
-			if !force {
-				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
-				return fmt.Errorf("failed to evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
-			}
-			if _, err := checkNode(); err != nil {
-				return err
-			}
-			operation = "delete_pod"
-			zero := int64(0)
-			if err := client.KubeClient.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{
-				GracePeriodSeconds: &zero, Preconditions: nativePodUIDPreconditions(pod),
-			}); err != nil && !apierrors.IsNotFound(err) {
-				failedPodName, failedPodNamespace = pod.Name, pod.Namespace
-				return fmt.Errorf("failed to force-delete pod %s/%s: %w", pod.Namespace, pod.Name, err)
-			}
+		disposition, err := dispatch(pod)
+		receipts.report(pod, disposition)
+		if err != nil {
+			failedPodName, failedPodNamespace = pod.Name, pod.Namespace
+			return err
 		}
 	}
+	receipts.finish()
 	stage, operation = "observing", "emit_progress"
 	if err := emit(sdkaction.EventProgress, "waiting", "Waiting for selected pods to terminate"); err != nil {
 		return err
@@ -602,6 +646,103 @@ func (n *NodeResourcer) executeDrain(
 	}
 	stage, operation = "complete", "emit_complete"
 	return emit(sdkaction.EventComplete, "complete", fmt.Sprintf("Node %s drained: %d pods removed", node.Name, drained))
+}
+
+// Use the typed client's REST transport without replaying Pod mutations. A
+// retry could hide an ambiguous first response behind a definitive rejection.
+func evictDrainPod(ctx context.Context, kube kubernetes.Interface, eviction *policyv1.Eviction) error {
+	policy := kube.PolicyV1()
+	if client, ok := policy.RESTClient().(*rest.RESTClient); ok && client != nil {
+		return client.Post().MaxRetries(0).
+			AbsPath("/api/v1").Namespace(eviction.Namespace).Resource("pods").Name(eviction.Name).SubResource("eviction").
+			Body(eviction).Do(ctx).Error()
+	}
+	return policy.Evictions(eviction.Namespace).Evict(ctx, eviction)
+}
+
+func forceDeleteDrainPod(ctx context.Context, kube kubernetes.Interface, pod *corev1.Pod, options metav1.DeleteOptions) error {
+	core := kube.CoreV1()
+	if client, ok := core.RESTClient().(*rest.RESTClient); ok && client != nil {
+		return client.Delete().MaxRetries(0).UseProtobufAsDefault().
+			Namespace(pod.Namespace).Resource("pods").Name(pod.Name).
+			Body(&options).Do(ctx).Error()
+	}
+	return core.Pods(pod.Namespace).Delete(ctx, pod.Name, options)
+}
+
+func drainMutationDisposition(err error) string {
+	if err == nil {
+		return sdkaction.DispositionAccepted
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) {
+		s := status.Status()
+		// A client error rejects the request, except when it times out.
+		if s.Reason == metav1.StatusReasonNotFound ||
+			(s.Code >= http.StatusBadRequest && s.Code < http.StatusInternalServerError && s.Code != http.StatusRequestTimeout) {
+			return ""
+		}
+	}
+	return sdkaction.DispositionUncertain
+}
+
+const drainRelayWait = time.Second
+
+type nodeDrainEvent = sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]
+
+type drainReceipts struct {
+	stream     chan<- nodeDrainEvent
+	sequence   uint32
+	incomplete bool
+	finished   bool
+}
+
+func (r *drainReceipts) report(pod *corev1.Pod, disposition string) {
+	if r.incomplete || disposition == "" {
+		return
+	}
+	r.send(sdkaction.AffectedFrame{Resources: []sdkaction.AffectedResource{{
+		Type: "k8s:/pods", Scope: []sdkaction.AffectedScope{{Dimension: "namespace", Value: pod.Namespace}},
+		ID: pod.Name, Incarnation: string(pod.UID), Disposition: disposition,
+	}}})
+}
+
+func (r *drainReceipts) finish() {
+	if r.incomplete || r.finished {
+		return
+	}
+	r.send(sdkaction.AffectedFrame{Final: true, Resources: []sdkaction.AffectedResource{}})
+}
+
+func (r *drainReceipts) send(frame sdkaction.AffectedFrame) {
+	frame.Sequence = r.sequence + 1
+	event := nodeDrainEvent{Type: sdkaction.EventAffected, Affected: &frame}
+	// The relay can still be alive after the mutation context is cancelled.
+	if !offerDrainEvent(context.Background(), r.stream, event) {
+		// Keep the delivered prefix; never claim completeness after loss.
+		r.incomplete = true
+		return
+	}
+	r.sequence = frame.Sequence
+	r.finished = frame.Final
+}
+
+func offerDrainEvent(ctx context.Context, stream chan<- nodeDrainEvent, event nodeDrainEvent) bool {
+	select {
+	case stream <- event:
+		return true
+	default:
+	}
+	timer := time.NewTimer(drainRelayWait)
+	defer timer.Stop()
+	select {
+	case stream <- event:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 // isDaemonSetPod checks if a pod is managed by a DaemonSet.
@@ -873,12 +1014,4 @@ func nativeActionObjectMatches(request resource.ActionRequest, object metav1.Obj
 		return resource.NewError("CONFLICT", "resource incarnation changed")
 	}
 	return nil
-}
-
-func nativePodUIDPreconditions(pod *corev1.Pod) *metav1.Preconditions {
-	if pod.UID == "" {
-		return nil
-	}
-	uid := pod.UID
-	return &metav1.Preconditions{UID: &uid}
 }

@@ -146,6 +146,33 @@ export const HISTORY = {
   },
 } as const;
 
+export const ACTIONS = {
+  title: 'Actions',
+  loading: 'Loading actions',
+  refreshing: 'Refreshing actions',
+  changed: 'History changed',
+  refresh: 'Refresh actions',
+  empty: 'No recorded actions',
+  failed: 'Couldn’t load actions',
+  refreshFailed: 'Couldn’t refresh actions',
+  retryRefresh: 'Retry refresh',
+  moreFailed: 'Couldn’t load more actions',
+  more: 'Load more actions',
+  person: 'Person',
+  agent: (label: string) => `Agent ${label}`,
+  affected: 'Affected',
+  uncertain: 'Uncertain effect',
+  incomplete: 'Incomplete record',
+  outcomes: {
+    succeeded: 'Succeeded',
+    failed: 'Failed',
+    cancelled: 'Cancelled',
+    denied: 'Denied',
+    unknown: 'Unknown',
+    skipped: 'Skipped',
+  },
+} as const;
+
 // ---- The Topology tab ----
 
 const LINES: Readonly<Record<string, string>> = { owns: 'owns', runs_on: 'runs on', uses: 'uses', exposes: 'exposes', manages: 'manages', member_of: 'member of', selects: 'selects' };
