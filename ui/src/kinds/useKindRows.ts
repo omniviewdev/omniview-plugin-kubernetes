@@ -1,4 +1,4 @@
-import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView } from '@omniviewdev/runtime/ui/v2';
+import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView, type TypeActionTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import type { ListFilterSource } from '../contract/page';
@@ -7,6 +7,7 @@ import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKe
 
 import type { KindRow, KindSort, KindDefinition } from './definition';
 import { resourceDeleteTarget } from './delete';
+import { liveActionRecord, matchesAcquisition } from './evidence';
 import { sortRows } from './sort';
 import { kindReadFailure, readKindState, type KindFailure, type KindState } from './state';
 import { useKindFilterEvidence, type FilterEvidence } from './useKindFilterEvidence';
@@ -71,6 +72,10 @@ export type KindView<TRow extends KindRow> = {
 
 export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering'> & {
   readonly identityFailure?: 'unavailable' | 'retry' | undefined;
+  /** The admitted type and the scope the list displays, which can be narrower than its acquisition. */
+  readonly actionTypeTarget?: TypeActionTarget | undefined;
+  /** Returns the original live evidence for this displayed row, not a replacement at the same key. */
+  readonly actionRecord?: ((row: TRow) => HostRecord | undefined) | undefined;
 };
 
 export type UseKindRowsOptions = {
@@ -88,6 +93,8 @@ export type UseKindRowsOptions = {
    */
   readonly scope?: NamespaceScope;
   readonly allowDelete?: boolean;
+  /** Only a host list with an unambiguous route publishes action evidence. */
+  readonly allowActions?: boolean;
 };
 
 const NO_ROWS: readonly never[] = [];
@@ -181,7 +188,8 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
 
   const collection = useResources({ pluginID, request, collection: true, live });
   const firstSet = useResources({ pluginID, request: collection.resources.data === undefined ? request : undefined, collection: false });
-  return { readiness, resourceTypes, served, live, namespaced, choice, attempt, widened, narrowed, plan, target, admission, collection, firstSet };
+  const selectedScope = namespaced ? plans.narrow.constraint : undefined;
+  return { readiness, resourceTypes, served, live, namespaced, choice, attempt, widened, narrowed, plan, selectedScope, target, admission, collection, firstSet };
 }
 
 /**
@@ -198,11 +206,11 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
  */
 export function useKindRows<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
-  { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES, filterList = false, allowDelete = false }: UseKindRowsOptions,
+  { pluginID = PLUGIN_ID, connectionID, sort = kind.list.defaultSort, scope = ALL_NAMESPACES, filterList = false, allowDelete = false, allowActions = false }: UseKindRowsOptions,
 ): KindReadView<TRow> {
   // The attempt whose wide read the cluster refused, which the page then reads on the namespaces chosen alone.
   const [narrowFor, setNarrowFor] = useState<string | undefined>(undefined);
-  const { readiness, resourceTypes, served, namespaced, choice, attempt, widened, narrowed, plan, target, admission, collection, firstSet } = useKindSource(kind, { pluginID, connectionID, scope, narrowedFor: narrowFor });
+  const { readiness, resourceTypes, served, namespaced, choice, attempt, widened, narrowed, plan, selectedScope, target, admission, collection, firstSet } = useKindSource(kind, { pluginID, connectionID, scope, narrowedFor: narrowFor });
   const everything = collection.resources.data;
 
   const connected = readiness.phase === 'connected';
@@ -376,13 +384,15 @@ export function useKindRows<TRow extends KindRow>(
   const refreshing = complete && ((collection.resources.isFetching && !collection.resources.isPlaceholderData) || collection.isSyncing);
   const acquired = target.data;
   const capabilities = served?.capabilities;
-  // Only a readable list may be acted on (deleted from): a stale one is on screen to be read.
+  // A stale list is on screen to be read, not acted on.
+  const settledSnapshot = complete && !refreshing && collection.resources.isSuccess && collection.isSynced && collection.isAcquiredRequestCurrent;
   const current = state.kind === 'loaded' && failure === undefined && (!filterList || filtering.access === 'readable') && (complete
-    ? !refreshing && collection.resources.isSuccess && collection.isSynced && collection.isAcquiredRequestCurrent
+    ? settledSnapshot
     : !firstSet.resources.isFetching && firstSet.resources.isSuccess && firstSet.isAcquiredRequestCurrent);
   const needsWitness = complete && collection.isLive;
+  const resolveRows = allowDelete || allowActions;
   const recordOf = useMemo(() => {
-    if (!allowDelete || records === undefined) {
+    if (!resolveRows || records === undefined) {
       return undefined;
     }
 
@@ -398,7 +408,34 @@ export function useKindRows<TRow extends KindRow>(
 
       return byRow.get(row);
     };
-  }, [allowDelete, records, unordered]);
+  }, [resolveRows, records, unordered]);
+
+  const currentActionScope = allowActions && filterList && acquired !== undefined &&
+    acquired.target.route.connection === connectionID && acquired.target.type === kind.type && namespaced === kind.namespaced &&
+    filtering.access === 'readable' && (state.kind === 'loaded' || state.kind === 'empty') && failure === undefined &&
+    settledSnapshot && !collection.resources.isPlaceholderData && !otherAuthority && healthySource &&
+    generation !== undefined && snapshot?.view?.readableGeneration === generation && collection.acquired?.page === snapshot &&
+    capabilities?.some((capability) => capability.operation === 'action');
+  const actionTypeTarget = useMemo<TypeActionTarget | undefined>(() => {
+    if (!currentActionScope || acquired === undefined) return undefined;
+    const { provider, authority, type, scope } = acquired.target;
+    // Action admission requires all declared dimensions. Narrow the widened namespace
+    // read without dropping the other dimensions of the admitted target.
+    const query = keep === undefined ? scope : scope.map((entry) => selectedScope?.find(({ dimension }) => dimension === entry.dimension) ?? entry);
+    return { provider, authority, type, scope: query };
+  }, [currentActionScope, acquired, selectedScope, keep]);
+  const actionRecord = useMemo(() => {
+    if (actionTypeTarget === undefined || !collection.isLive || recordOf === undefined || acquired === undefined) return undefined;
+    const selected = selectedScope?.[0];
+    return (row: TRow) => {
+      if (selected?.match === 'oneOf' && !(keep?.has(row.namespace) ?? selected.values.includes(row.namespace))) return undefined;
+      const host = recordOf(row);
+      return host !== undefined && host.key === row.key && host.record.reference === row.resourceReference && matchesAcquisition(host, acquired)
+        ? liveActionRecord(host, acquired.target.representation, row.name, namespaced ? row.namespace : undefined)
+        : undefined;
+    };
+  }, [actionTypeTarget, collection.isLive, recordOf, acquired, selectedScope, keep, namespaced]);
+
   const deleteTarget = useMemo(() => {
     if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
       return undefined;
@@ -438,5 +475,7 @@ export function useKindRows<TRow extends KindRow>(
     retry,
     refresh,
     deleteTarget,
+    actionTypeTarget,
+    actionRecord,
   };
 }

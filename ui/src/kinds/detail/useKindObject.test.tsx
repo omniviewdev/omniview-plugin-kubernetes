@@ -38,7 +38,10 @@ const namespaced = (namespace: string, name: string) => [
 ];
 const clusterScoped = (name: string) => [{ dimension: 'name', match: 'oneOf', values: [name] }];
 
-const target = (type: string, scope: unknown) => ({ route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type, scope, representation: 'kubernetes.object.v1/v1' });
+const target = (type: string, scope: unknown) => {
+  const group = type.slice('k8s:'.length, type.indexOf('/'));
+  return { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type, scope, representation: `kubernetes.object.v1/${group ? `${group}/v1` : 'v1'}` };
+};
 
 const deployment = (name: string, namespace = 'checkout') => hostRecord({ metadata: { name, namespace }, spec: { replicas: 3 } }, `row:${namespace}/${name}`, DEPLOYMENTS.type);
 const node = (name: string) => {
@@ -323,6 +326,55 @@ describe('the original record that may establish a placement or resource operati
     }
   });
 
+  it('offers action evidence only for the live, versioned object occupying this route', () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    wanted.record.reference.incarnation = 'deployment:current';
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockImplementation((host) => host === wanted ? root : undefined);
+    const baseline: Answer = {
+      types: [{ type: DEPLOYMENTS.type, operations: ['enumerate', 'sourceUpdates', 'action'] }],
+      collection: [wanted],
+      live: true,
+    };
+    answer(baseline);
+    const mounted = render();
+    const actionRecord = mounted.result.current.actionRecord;
+    expect(actionRecord?.()).toBe(wanted);
+    extensionRoot.mockReturnValue(undefined);
+    expect(actionRecord?.()).toBeUndefined();
+    expect(mounted.result.current.record).toBe(wanted);
+
+    extensionRoot.mockReturnValue(root);
+    for (const change of [
+      { fetching: true },
+      { live: false, synced: true, source: { state: 'finished' } },
+      { publication: { viewGeneration: 'retained' } },
+      { current: false },
+    ] satisfies Answer[]) {
+      answer({ ...baseline, ...change });
+      mounted.rerender({});
+      expect(mounted.result.current.record).toBe(wanted);
+      expect(mounted.result.current.actionRecord?.()).toBeUndefined();
+    }
+
+    const unversioned = structuredClone(wanted);
+    delete unversioned.record.reference.incarnation;
+    const wrongScope = structuredClone(wanted);
+    wrongScope.record.reference.address.scope = [
+      ...wrongScope.record.reference.address.scope,
+      { dimension: 'namespace', value: 'elsewhere' },
+    ];
+    const wrongRepresentation = structuredClone(wanted);
+    wrongRepresentation.record.representation.id = 'kubernetes.object.v1/v1';
+    for (const record of [unversioned, wrongScope, wrongRepresentation]) {
+      answer({ ...baseline, collection: [record] });
+      mounted.rerender({});
+      expect(mounted.result.current.actionRecord?.()).toBeUndefined();
+    }
+  });
+
   it('accepts a finished snapshot for Delete without treating it as a live launch witness', () => {
     const wanted = node('kind-control-plane');
     wanted.route.connection = 'kind-a';
@@ -333,6 +385,7 @@ describe('the original record that may establish a placement or resource operati
       types: [{ type: NODES.type, operations: ['enumerate', 'delete'] }],
       target: { type: NODES.type, scope: clusterScoped('kind-control-plane') },
       collection: [wanted],
+      source: { state: 'finished' },
       synced: true,
     };
     const props = { kind: NODES, namespace: undefined, name: 'kind-control-plane' };
@@ -340,40 +393,83 @@ describe('the original record that may establish a placement or resource operati
     const { result, rerender } = render(props);
     expect(result.current.readableRecord).toBe(wanted);
     expect(result.current.currentRecord).toBeUndefined();
-    expect(result.current.deleteTarget?.()).toEqual({
-      reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9',
-    });
+    expect(result.current.actionRecord?.()).toBeUndefined();
+    const target = { reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9' };
+    expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.deleteGeneration).toBe('initial');
+
+    rerender(props);
+    expect(result.current.deleteGeneration).toBe('initial');
 
     answer({ ...baseline, fetching: true });
     rerender(props);
     expect(result.current.readableRecord).toBe(wanted);
     expect(result.current.deleteTarget).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
 
-    for (const change of [{ current: false }, { fetching: true, placeholder: true }, { syncing: true }, { synced: false }, { collectionError: FORBIDDEN }]) {
+    for (const change of [
+      { current: false },
+      { fetching: true, placeholder: true },
+      { publication: { viewGeneration: 'retained' } },
+      { publication: { viewGeneration: 'retained', readableGeneration: 'initial' } },
+      { publication: { viewGeneration: 'retained' }, acquiredPublication: { viewGeneration: 'initial', readableGeneration: 'initial' } },
+      { syncing: true },
+      { synced: false },
+      { collectionError: FORBIDDEN },
+    ] satisfies Answer[]) {
       answer({ ...baseline, ...change });
       rerender(props);
       expect(result.current.record).toBe(wanted);
       expect(result.current.readableRecord).toBeUndefined();
       expect(result.current.deleteTarget).toBeUndefined();
+      expect(result.current.deleteGeneration).toBeUndefined();
     }
+
+    answer({ ...baseline, types: [{ type: NODES.type, operations: ['enumerate'] }] });
+    rerender(props);
+    expect(result.current.readableRecord).toBe(wanted);
+    expect(result.current.deleteGeneration).toBeUndefined();
+
+    answer({ ...baseline, publication: { viewGeneration: 'reread', readableGeneration: 'reread' } });
+    rerender(props);
+    expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.deleteGeneration).toBe('reread');
+    expect(result.current.actionRecord?.()).toBeUndefined();
   });
 
-  it('rechecks the live member while the source still displays its last following snapshot', () => {
+  it.each([
+    { description: 'an action-backed reader', operations: ['enumerate', 'sourceUpdates', 'delete', 'action'], canFollowNewRoot: true },
+    { description: 'a Delete-only reader', operations: ['enumerate', 'sourceUpdates', 'delete'], canFollowNewRoot: false },
+  ])('rechecks the live root for $description without a rerender', ({ operations, canFollowNewRoot }) => {
     const wanted = deployment('cart-api');
     wanted.route.connection = 'kind-a';
     wanted.record.reference.address.authority = 'local:a';
     wanted.record.reference.incarnation = 'deployment:original';
-    answer({ types: [{ type: DEPLOYMENTS.type, operations: ['enumerate', 'sourceUpdates', 'delete'] }], collection: [wanted], live: true });
+    wanted.record.sourceRevision = 'native:7';
+    answer({ types: [{ type: DEPLOYMENTS.type, operations }], collection: [wanted], live: true });
     const root = Object.freeze({}) as runtime.ExtensionRootV1;
     extensionRoot.mockImplementation((host) => host === wanted ? root : undefined);
-    const { result } = render();
+    const { result, rerender } = render();
     const resolve = result.current.deleteTarget;
     expect(resolve?.()?.reference).toBe(wanted.record.reference);
+    expect(result.current.deleteGeneration).toBe('initial');
+    expect(result.current.actionRecord?.()).toBe(canFollowNewRoot ? wanted : undefined);
 
     extensionRoot.mockReturnValue(undefined);
     expect(result.current.live).toBe(true);
     expect(result.current.record).toBe(wanted);
     expect(resolve?.()).toBeUndefined();
+
+    extensionRoot.mockReturnValue(Object.freeze({}) as runtime.ExtensionRootV1);
+    expect(resolve?.()?.expectedRevision).toBe(canFollowNewRoot ? 'native:7' : undefined);
+
+    // Retire the root without a new publication; the live fixture and record remain unchanged.
+    extensionRoot.mockReturnValue(undefined);
+    rerender({});
+    expect(result.current.live).toBe(true);
+    expect(result.current.record).toBe(wanted);
+    expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
   });
 });
 

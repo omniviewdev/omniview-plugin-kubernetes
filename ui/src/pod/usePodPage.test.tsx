@@ -135,6 +135,22 @@ describe('usePodPage: which Pod it reads, and where', () => {
     rerender(context({ params: { namespace: 'checkout', name: 'payment-gateway' } }));
     expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'payment-gateway' }));
   });
+
+  it('keeps displaying a refreshing Pod without offering its live record for actions', () => {
+    const record = structuredClone(RECORD);
+    record.record.reference.incarnation = 'pod:current';
+    const ready = view({ record, actionRecord: () => record });
+    usePod.mockReturnValue(ready);
+    const route = context({ connection: idOf('kind-a') });
+    const { result, rerender } = mount({ connection: idOf('kind-a') });
+    expect(result.current.actionRecord?.()).toBe(record);
+
+    usePod.mockReturnValue({ ...ready, refreshing: true });
+    rerender(route);
+    expect(result.current.source.view).toBeDefined();
+    expect(result.current.source.refreshing).toBe(true);
+    expect(result.current.actionRecord?.()).toBeUndefined();
+  });
 });
 
 describe('usePodPage: the scope lane is there from the first render', () => {
@@ -288,6 +304,31 @@ describe('usePodPage: the state of the page', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('reports the displayed Pod in a finished snapshot without a host delete command or live action record', () => {
+    const record = structuredClone(RECORD);
+    record.record.reference.incarnation = 'pod-original';
+    record.record.sourceRevision = 'revision:927';
+    const target = { reference: record.record.reference, kind: 'Pod', name: 'cart-api', scope: 'checkout', expectedRevision: 'revision:927' };
+    usePod.mockReturnValue(view({ record, pod: podDetail(record), currentRecord: undefined, live: false, deleteTarget: () => target, deleteGeneration: 'pod-publication' }));
+
+    const { result, rerender } = mount({ connection: idOf('kind-a') });
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.deleteGeneration).toBe('pod-publication');
+
+    rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api' } }));
+    expect(result.current.source.state.kind).toBe('not-found');
+    expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
+
+    const active = context({ connection: idOf('kind-a') });
+    rerender({ ...active, route: { ...active.route, page: 'deployment' } });
+    expect(result.current.source.view).toBeDefined();
+    expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
+  });
+
   it('requests deletion of this exact Pod and keeps the page until its source says it is gone', () => {
     const record = structuredClone(RECORD);
     record.record.reference.incarnation = 'pod-original';
@@ -302,6 +343,7 @@ describe('usePodPage: the state of the page', () => {
     know('kind-a', 'kind-b');
     rerender(active);
     expect(command()?.disabledReason).toBeDefined();
+    expect(result.current.deleteTarget?.()).toBeUndefined();
     act(() => command()?.onSelect());
     expect(deleteResources).not.toHaveBeenCalled();
 
@@ -313,13 +355,18 @@ describe('usePodPage: the state of the page', () => {
     expect(result.current.source.state).toEqual({ kind: 'ready' });
     expect(result.current.resourceReference).toBe(record.record.reference);
 
+    const readDisplayed = result.current.deleteTarget;
+    expect(readDisplayed?.()).toMatchObject(target);
     deleteTarget.mockReturnValue(undefined);
+    expect(readDisplayed?.()).toBeUndefined();
     act(() => command()?.onSelect());
     expect(deleteResources).toHaveBeenCalledTimes(1);
 
-    usePod.mockReturnValue(view({ record, pod: podDetail(record), refreshing: true }));
+    deleteTarget.mockReturnValue(target);
+    usePod.mockReturnValue(view({ record, pod: podDetail(record), refreshing: true, deleteTarget }));
     rerender(active);
     expect(result.current.resourceReference).toBe(record.record.reference);
+    expect(result.current.deleteTarget?.()).toBeUndefined();
     act(() => command()?.onSelect());
     expect(deleteResources).toHaveBeenCalledTimes(1);
 

@@ -95,10 +95,9 @@ export const daemonSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a DaemonSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.DaemonSet`; K59). Every one of them but Logs and Forward port is offered unavailable (`../detail/commands.ts`); they are the page's to do (`../../logs/workload`, `../../forward/workload`). */
+/** Page and session commands; the host draws the backend's restart action. */
 export function daemonSetCommands(): KindCommands {
   return {
-    primary: { id: 'restart', label: 'Restart' },
     secondary: [{ id: 'logs', label: 'Logs' }],
     danger: { id: 'delete', label: 'Delete' },
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],

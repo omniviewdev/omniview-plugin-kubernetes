@@ -302,21 +302,10 @@ describe('what the definition says of its page', () => {
     expect(deploymentDefinition.detail?.overview).toBe(deploymentOverview);
   });
 
-  it('lays out the commands the mock lays out for a Deployment (K59): Logs and Forward port are the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
-    expect(deploymentDefinition.detail?.commands).toBe(deploymentCommands);
-    expect(deploymentCommands(record(found('checkout/cart-api').object))).toEqual({
-      primary: { id: 'scale', label: 'Scale' },
-      secondary: [{ id: 'restart', label: 'Restart' }, { id: 'logs', label: 'Logs' }],
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'rollback', label: 'Roll back…' }, { id: 'pause', label: 'Pause rollout' }, { id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
-  });
-
-  it('says Resume rollout, and not Pause rollout, while the rollout is paused', () => {
-    const labels = (id: string) => deploymentCommands(record(found(id).object)).menu?.map((item) => item.label);
-    expect(labels('states/paused')).toContain('Resume rollout');
-    expect(labels('states/paused')).not.toContain('Pause rollout');
-    expect(labels('checkout/cart-api')).toContain('Pause rollout');
-    expect(labels('checkout/cart-api')).not.toContain('Resume rollout');
+  it('keeps session and page commands without duplicating the backend rollout actions', () => {
+    const commands = deploymentCommands();
+    expect(commands.secondary).toContainEqual({ id: 'logs', label: 'Logs' });
+    expect(commands.menu).toContainEqual({ id: 'forward-port', label: 'Forward port…' });
+    expect(JSON.stringify(commands)).not.toMatch(/"(scale|restart|pause|resume)"/);
   });
 });

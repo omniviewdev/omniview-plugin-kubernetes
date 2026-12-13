@@ -160,6 +160,10 @@ func (p *kubernetesProvider) WatchConnections(ctx context.Context, stream chan<-
 }
 
 func (p *kubernetesProvider) GetActions(ctx context.Context, route resourcev2.AccessRoute, token string) (actions []sdkaction.Descriptor, err error) {
+	if token == "" {
+		// Plugin- and connection-scope registrations are independent of the Kubernetes type catalog.
+		return p.Controller.GetActions(ctx, route, token)
+	}
 	err = p.WithClient(ctx, route, func(context.Context, *clients.ClientSet) error {
 		snapshot, err := p.snapshot(route)
 		if err != nil {

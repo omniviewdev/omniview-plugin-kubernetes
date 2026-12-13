@@ -125,11 +125,11 @@ describe('usePodsPage: which connection it reads', () => {
   it('reads the connection the route names, when the plugin knows it', () => {
     know('kind-a', 'kind-b');
     mount('kind-b');
-    expect(usePods).toHaveBeenCalledWith(podDefinition, {
+    expect(usePods).toHaveBeenCalledWith(podDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-b',
-    });
+    }));
   });
 
   it('reads the first connection when the route names none, or one the plugin does not know', () => {
@@ -153,11 +153,11 @@ describe('usePodsPage: which connection it reads', () => {
     know('kind-a');
     mount('kind-a', 'kubernetes-qa');
     expect(connections).toHaveBeenCalledWith({ plugin: 'kubernetes-qa' });
-    expect(usePods).toHaveBeenCalledWith(podDefinition, {
+    expect(usePods).toHaveBeenCalledWith(podDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes-qa',
       connectionID: 'kind-a',
-    });
+    }));
   });
 
   it('reads nothing while there is no connection to read, and says it is loading while the list of connections is on its way', () => {
@@ -187,17 +187,17 @@ describe('usePodsPage: which connection it reads', () => {
   it('reads another connection when the route changes to it', () => {
     know('kind-a', 'kind-b');
     const { rerender } = mount('kind-a');
-    expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-a',
-    });
+    }));
     rerender(context('kind-b'));
-    expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-b',
-    });
+    }));
   });
 });
 
@@ -254,11 +254,11 @@ describe('usePodsPage: the frame says the name of the connection, and the reads 
         role: 'connection',
       });
       expect(JSON.stringify(frame)).not.toContain('54c660ecd1');
-      expect(usePods).toHaveBeenLastCalledWith(podDefinition, {
+      expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({
         filterList: true,
         pluginID: 'kubernetes',
         connectionID: idOf(picked),
-      });
+      }));
       cleanup();
     }
   });
@@ -300,16 +300,16 @@ describe('usePodsPage: the frame says the name of the connection, and the reads 
     expect(first?.scope?.[0]?.text).toBe('prod \u00B7 config');
     expect(second?.scope?.[0]?.text).toBe('prod \u00B7 other');
     expect(first?.path).toEqual(['Kubernetes', 'prod \u00B7 config', 'Pods']);
-    expect(usePods).toHaveBeenCalledWith(podDefinition, {
+    expect(usePods).toHaveBeenCalledWith(podDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'prod-1111111111',
-    });
-    expect(usePods).toHaveBeenCalledWith(podDefinition, {
+    }));
+    expect(usePods).toHaveBeenCalledWith(podDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'prod-2222222222',
-    });
+    }));
   });
 });
 
@@ -460,11 +460,11 @@ describe('the same page for another kind: the definition is the only thing that 
   it('reads the kind it is given, through the connection the route names', () => {
     know('kind-a', 'kind-b');
     mountDeployments('kind-b');
-    expect(usePods).toHaveBeenCalledWith(deploymentDefinition, {
+    expect(usePods).toHaveBeenCalledWith(deploymentDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-b',
-    });
+    }));
   });
 
   it("puts itself in the frame as the kind's plural, with the kind's glyph, and the same two faces in the lane", () => {
@@ -537,11 +537,12 @@ describe('resource filters on a cluster kind and a formerly unfiltered workload'
   it('reads a Node through the connection the route names, as it reads every kind: the kind and the connection, and no namespace', () => {
     know('kind-a');
     mountNodes();
-    expect(usePods).toHaveBeenCalledWith(nodeDefinition, {
+    expect(usePods).toHaveBeenCalledWith(nodeDefinition, expect.objectContaining({
       filterList: true,
       pluginID: 'kubernetes',
       connectionID: 'kind-a',
-    });
+      scope: undefined,
+    }));
   });
 
   it("puts a Node page in the frame as the kind's plural with the kind's tile glyph", () => {
@@ -958,13 +959,13 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
   it('hands the data layer the namespaces chosen, sorted and each once, as the scope it reads', () => {
     mountIn(chosen('b', 'a', 'b'));
 
-    expect(usePods).toHaveBeenLastCalledWith(podDefinition, { filterList: true, pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['a', 'b'] } });
+    expect(usePods).toHaveBeenLastCalledWith(podDefinition, expect.objectContaining({ filterList: true, pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['a', 'b'] } }));
   });
 
   it('reads the namespaces chosen for any kind, and leaves it to the data layer to give one to a kind that lives in a namespace and none to one that does not', () => {
     mountIn(chosen('a'), nodeDefinition as KindDefinition<KindRow>);
 
-    expect(usePods).toHaveBeenLastCalledWith(nodeDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: oneOf('a'), filterList: true });
+    expect(usePods).toHaveBeenLastCalledWith(nodeDefinition, expect.objectContaining({ pluginID: 'kubernetes', connectionID: 'kind-a', scope: oneOf('a'), filterList: true }));
   });
 
   it('hands the data layer one scope for one choice: a host that hands a new array at every render does not make the page read another', () => {

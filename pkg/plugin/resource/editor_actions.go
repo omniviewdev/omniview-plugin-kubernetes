@@ -28,8 +28,10 @@ const (
 
 func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	result := []sdkaction.Descriptor{}
+	// Raw protocols need an editor-supplied request. Keep them in the catalog for
+	// exact direct lookup, not automatic action placement.
 	add := func(id, label string, scope sdkaction.Scope, effect sdkaction.Effect) *sdkaction.Descriptor {
-		result = append(result, sdkaction.Descriptor{ID: id, Label: label, Scope: scope, Effect: effect})
+		result = append(result, sdkaction.Descriptor{ID: id, Label: label, Scope: scope, Effect: effect, Hidden: true})
 		return &result[len(result)-1]
 	}
 	if verbSliceContains(binding.API.Verbs, "list") {
@@ -104,7 +106,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	}
 	verbs := binding.Subresources["scale"].Verbs
 	if verbSliceContains(verbs, "get") {
-		add(editorScaleRead, "Read scale", sdkaction.ScopeInstance, sdkaction.EffectRead).ParamsSchema = &sdkaction.Schema{AdditionalProperties: ptr.To(false)}
+		// This schema-backed read takes no editor object and remains discoverable.
+		read := add(editorScaleRead, "Read scale", sdkaction.ScopeInstance, sdkaction.EffectRead)
+		read.Hidden = false
+		read.ParamsSchema = &sdkaction.Schema{AdditionalProperties: ptr.To(false)}
 		if verbSliceContains(verbs, "update") {
 			add(editorScaleUpdate, "Update scale", sdkaction.ScopeInstance, sdkaction.EffectWrite)
 		}

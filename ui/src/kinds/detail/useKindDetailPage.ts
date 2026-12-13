@@ -179,9 +179,12 @@ export function useKindDetailPage(
     scope: connection.named ?? '',
   });
   const terminating = deletionInProgress(record);
+  const exactResource = actionable && connection.unambiguous &&
+    (inNamespace || !Object.hasOwn(route.params, 'namespace'));
+  const deleteTarget = exactResource ? view.deleteTarget : undefined;
   const actions = {
     ...own.actions,
-    delete: detailDeleteAction(deleteResources, actionable && connection.unambiguous ? view.deleteTarget : undefined, terminating),
+    delete: detailDeleteAction(deleteResources, deleteTarget, terminating),
   };
   const object = eligible
     ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
@@ -207,6 +210,7 @@ export function useKindDetailPage(
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
   const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: kind.kind });
+  const displayedDeleteTarget = source.view === undefined ? undefined : deleteTarget;
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {
@@ -214,5 +218,8 @@ export function useKindDetailPage(
     ...edited,
     source: withHistory,
     resourceReference: source.view === undefined ? undefined : record?.record.reference,
+    actionRecord: exactResource && source.view !== undefined ? view.actionRecord : undefined,
+    deleteTarget: displayedDeleteTarget,
+    deleteGeneration: displayedDeleteTarget === undefined ? undefined : view.deleteGeneration,
   };
 }

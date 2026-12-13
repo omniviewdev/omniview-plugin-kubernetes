@@ -105,11 +105,10 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
   };
 });
 
-/** The commands of a StatefulSet's header, as the mock lays them out for the kind (MOCK k8s-resource.js `LAYOUT.StatefulSet`; K59). Every one of them but Logs and Forward port is offered unavailable (`../detail/commands.ts`); they are the page's to do (`../../logs/workload`, `../../forward/workload`). */
+/** Page and session commands; the host draws the backend's rollout actions. */
 export function statefulSetCommands(): KindCommands {
   return {
-    primary: { id: 'scale', label: 'Scale' },
-    secondary: [{ id: 'restart', label: 'Restart' }, { id: 'logs', label: 'Logs' }],
+    secondary: [{ id: 'logs', label: 'Logs' }],
     danger: { id: 'delete', label: 'Delete' },
     menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
   };

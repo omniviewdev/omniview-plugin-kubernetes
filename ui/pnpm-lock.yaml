@@ -748,7 +748,7 @@ packages:
     libc: [glibc]
 
   '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-TTHHRNEAb5gdXQ/XifQVeY0ZwEy9lZ0n/jUu6u8xpPjR2Y3+K0atTJEgN9u7Sn/DjKqI0Vcc+23J/Lg++rc0Zw==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
+    resolution: {integrity: sha512-VvlwsccE2/77YqMUdJAQc8zZGxNYor0kKQddrSkt8uvSDHa2G03CDFhSxj0mlG8s/d9ebQPYnMGQM2nu4ork9g==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       react: ^19.3.1
@@ -761,7 +761,7 @@ packages:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-SOmiW9b+6jEsDORPEHgVvrlc5pYiSIqs15YK+OyWnKJ6EmUpJ3SL4Ikd195fqOQUXbbTs4noxeqPK8a/pOY1NA==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-vyO1Nwzydd4jA9OXe5dOIGd48i2iE0P+abmM+G0Mf01q/6sgc5rCVtgC+6IGx6996fmm2HBFdK7u1zWzEo3h5w==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
@@ -771,7 +771,7 @@ packages:
       react-router: ^8.5.0
 
   '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz':
-    resolution: {integrity: sha512-A1O5ljW3KIqK6eH+bpzfPqZm98nAGD4KFwBz+2pdmSbhlceo8LdzVcSYpoP7dksAFeUqQ9MymRLiHyPvG8NE0A==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
+    resolution: {integrity: sha512-JIHf/SsVSumWpegoGM/+hMtleExVF3oNBLu6XpCGxdUlt9q4nqj4CAzv7SaUzTkGkwkhu/kZV8a/LXAJRi7xCg==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       vite: ^7.3.7

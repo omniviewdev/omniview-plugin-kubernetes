@@ -310,13 +310,10 @@ describe('what the definition says of its page', () => {
     expect(statefulSetDefinition.detail?.overview).toBe(statefulSetOverview);
   });
 
-  it('lays out the commands the mock lays out for a StatefulSet: Logs and Forward port are the page\'s to do (`useActions`), every other one of them is offered unavailable', () => {
-    expect(statefulSetDefinition.detail?.commands).toBe(statefulSetCommands);
-    expect(statefulSetCommands(record(found('detail/ordered-db').object))).toEqual({
-      primary: { id: 'scale', label: 'Scale' },
-      secondary: [{ id: 'restart', label: 'Restart' }, { id: 'logs', label: 'Logs' }],
-      danger: { id: 'delete', label: 'Delete' },
-      menu: [{ id: 'forward-port', label: 'Forward port…' }, { id: 'events', label: 'Events' }, { id: 'copy-name', label: 'Copy name' }],
-    });
+  it('keeps session commands without duplicating the backend rollout actions', () => {
+    const commands = statefulSetCommands();
+    expect(commands.secondary).toContainEqual({ id: 'logs', label: 'Logs' });
+    expect(commands.menu).toContainEqual({ id: 'forward-port', label: 'Forward port…' });
+    expect(JSON.stringify(commands)).not.toMatch(/"(scale|restart)"/);
   });
 });
