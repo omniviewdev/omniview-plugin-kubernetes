@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -319,9 +321,42 @@ func readActionBaselineRBACPages(ctx context.Context, action func(context.Contex
 }
 
 func TestActionBaselineKubernetesRBACPages(t *testing.T) {
+	path := os.Getenv("OMNIVIEW_ACTION_RBAC_PAGES_OUT")
+	if path != "" {
+		require.True(t, filepath.IsAbs(path), "OMNIVIEW_ACTION_RBAC_PAGES_OUT must be an absolute path")
+	}
 	consumer, request := actionBaselineRBACFixture(t, actionBaselineRBACPageSize)
+	action := consumer.provider.Action
+
+	type timedPage struct {
+		Value         resourcev2.Value `json:"value"`
+		ProviderNanos int64            `json:"providerNanos"`
+	}
+	var fixture struct {
+		Descriptor *sdkaction.Descriptor `json:"descriptor"`
+		Input      resourcev2.Value     `json:"input"`
+		Pages      []timedPage          `json:"pages"`
+	}
+	var providerNanos int64
+	if path != "" {
+		fixture.Descriptor = request.ExpectedDescriptor
+		fixture.Input = request.Input
+		// Cursor traversal mutates the top-level map; preserve the original input for replay.
+		request.Input.Map = maps.Clone(request.Input.Map)
+		// Warm one complete traversal without recording or exporting any samples.
+		require.NoError(t, readActionBaselineRBACPages(consumer.ctx, action, request, actionBaselineRBACPageSize, nil))
+		consumer.kube.ClearActions()
+		fixture.Pages = make([]timedPage, 0, actionBaselineRBACPages)
+		action = func(ctx context.Context, request resourcev2.ActionRequest) (resourcev2.Value, error) {
+			start := time.Now()
+			value, err := consumer.provider.Action(ctx, request)
+			providerNanos = time.Since(start).Nanoseconds()
+			return value, err
+		}
+	}
+
 	var wireBytes, minPageBytes, maxPageBytes, apiCalls, pointReads int
-	require.NoError(t, readActionBaselineRBACPages(consumer.ctx, consumer.provider.Action, request, actionBaselineRBACPageSize, func(page int, value resourcev2.Value) {
+	require.NoError(t, readActionBaselineRBACPages(consumer.ctx, action, request, actionBaselineRBACPageSize, func(page int, value resourcev2.Value) {
 		for i, row := range value.Map["rows"].List {
 			index := page*actionBaselineRBACPageSize + i
 			require.Equal(t, actionBaselineRBACGroup, row.Map["group"].String)
@@ -356,7 +391,17 @@ func TestActionBaselineKubernetesRBACPages(t *testing.T) {
 		}
 		minPageBytes = min(minPageBytes, size)
 		maxPageBytes = max(maxPageBytes, size)
+		if path != "" {
+			require.Positive(t, providerNanos, "page %d provider latency", page+1)
+			fixture.Pages = append(fixture.Pages, timedPage{Value: value, ProviderNanos: providerNanos})
+		}
 	}))
+	if path != "" {
+		// Marshal the original SDK Values as tagged JSON after timing and validation.
+		data, err := json.Marshal(fixture)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, data, 0o644))
+	}
 	t.Logf("requests=%d rows_per_page=%d rows=%d fake_api_calls=%d fake_role_gets=%d response_value_proto_bytes=%d min_page_bytes=%d max_page_bytes=%d",
 		actionBaselineRBACPages, actionBaselineRBACPageSize, actionBaselineRBACRows,
 		apiCalls, pointReads, wireBytes, minPageBytes, maxPageBytes)

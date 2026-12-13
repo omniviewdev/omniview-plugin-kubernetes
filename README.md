@@ -96,13 +96,13 @@ moved here with its tests: the branch's history has the move byte for byte, then
 `ui/src/palette/shortNames.ts`, held by `shortNames.test.ts` to a real server's API discovery (the catalog does not carry them). A host that predates the keywords loads the
 plugin and ignores them. Resource search will be a `search` provider of the plugin's, later.
 
-**Resource commands.** Menus and the action palette use action IDs from the backend catalog.
-CronJob Run now uses `trigger`, Node taint changes use `add-taint` and `remove-taint`,
-and Pod debug creation uses `debug-create`. The page IDs `run-now`, `taint-add`, `taint-remove`
-and `debug` are gone. `debug-create` adds an ephemeral container; it does not start a terminal.
-Streaming `restart` and unary `rollout-restart` remain distinct. Deployment Roll back, Job Suspend,
-CronJob Logs, Events and Copy name no longer appear as page commands. Typed Logs, Shell and
-Forward port controls remain where supported.
+**Resource actions.** Omniview projects the backend action catalog into resource menus,
+detail headers, and the action palette. Declare actions in Go, not in a page command list.
+CronJob Run uses `trigger`, Node taint changes use `add-taint` and `remove-taint`,
+and Pod debug creation uses `debug-create`. `debug-create` adds an ephemeral container;
+it does not start a terminal. Streaming `restart` and unary `rollout-restart` remain distinct.
+Typed Logs, Shell, and Forward port controls stay with the owning page where supported.
+See [Invocation SDK contract](#invocation-sdk-contract) for authoring guidance.
 
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
 (`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package.
@@ -259,11 +259,8 @@ of `SinceSeconds`. Kubernetes accepts only one time filter per log request.
 
 Standalone release 0.15.1 used SDK 0.14.6 for completed-source handling with stock grpc-go. Historical live explorer evidence used SDK `6ce85c8b42cab1547396217510196b29e63ffe55`; it does not establish evidence for this candidate or the integrated activity release.
 
-Standalone release 0.16.0 packaging uses published SDK `v0.15.0` and the SDK-compatible grpc-go fork for activity streams and completed-source handling.
-
-This source candidate pins SDK `v0.15.0` (`427ef1da1f1d`),
-including completed-source handling and the C04 source-session wire contract.
-It replaces grpc-go with the scoped Omniview fork required by source sessions.
+Standalone release 0.16.0 used published SDK `v0.15.0` (`427ef1da1f1d`) and the
+SDK-compatible grpc-go fork for activity streams and completed-source handling.
 
 ## MCP resource actions
 
@@ -1257,7 +1254,20 @@ Resource tables set horizontal cell padding on the table root so header checkbox
 
 ### Invocation SDK contract
 
-The backend consumes the published SDK pinned in `go.mod`. Restart streams emit `ready` only after the native patch succeeds and the rollout watch is established. Native failures return through the SDK classifier; unsupported stream actions return typed `UNSUPPORTED` errors. An open failure does not roll back a Kubernetes mutation already committed before watch establishment.
+Declare resource actions with `pkg/action.Descriptor` from the SDK, including an explicit
+scope and effect. For a native kind, add the descriptor to its resourcer's `GetActions` and
+implement its handler there. Catalog assembly publishes the declaration for the served
+type and scope. Keep action requests, resource references, and tagged values in `pkg/resource/v2`.
+Keep destructive confirmation on the descriptor; the native host requests approval.
+Do not add page-local copies of action lists or a second action approval dialog.
+
+For a worked cordon example and migration steps, see the host's
+[action author docs](https://github.com/omniviewdev/omniview/tree/main/docs/actions).
+Keep typed Logs, Shell, and port-forward controls separate from resource actions.
+A dedicated view that needs a finite protocol read uses `callAction` from
+`@omniviewdev/runtime/ui/v2`, with the caller's abort signal. Quiet reads do not create Activity.
+
+Restart streams emit `ready` only after the native patch succeeds and the rollout watch is established. Native failures return through the SDK classifier; unsupported stream actions return typed `UNSUPPORTED` errors. An open failure does not roll back a Kubernetes mutation already committed before watch establishment.
 
 Restart activity progress counts nonterminating Ready pods carrying the requested restart annotation and owned by the patched workload (through owned ReplicaSets for Deployments). Old Ready pods never advance the percentage. Progress waits for the patched generation to be observed; replacement UIDs or superseding generations fail observation instead of reporting another rollout's success. This requires pod list access and, for Deployments, ReplicaSet list access. Updated, total Ready, and old workload counts remain separate diagnostic metrics; zero desired pods remains indeterminate.
 
@@ -1267,7 +1277,7 @@ Streams emit progress only when its counters change. Completion and failure chec
 
 The five-minute observation deadline also bounds readiness GET/LIST calls. Deadline expiry retains the rollout `TIMEOUT` error; caller cancellation remains caller cancellation.
 
-These action semantics require a compatible host/runtime cohort. Coordinate changes with [the host invocation contract](https://github.com/omniviewdev/omniview/issues/83); source integration does not publish a plugin release.
+These action semantics require a compatible host/runtime cohort. Source integration does not publish a plugin release.
 
 Resource watch streams acknowledge actual SDK listener registration before the host admits connections. Build the plugin and host with compatible declared SDK dependencies; the host rejects streams without that acknowledgement.
 
@@ -1326,8 +1336,7 @@ use that runtime's `useMetricObservation().isPartial` and `.stepMs` APIs with
 the matching host backend. Registry-only CI consumes the published packages
 through the checked-in frozen lockfile, without a source-workspace fallback.
 The published runtime and Vite plugin must match; host application builds use the host lockfile.
-The backend pins the reviewed SDK release `v0.22.1` and replaces
-grpc-go with `github.com/omniviewdev/grpc-go` at
+The backend replaces grpc-go with `github.com/omniviewdev/grpc-go` at
 `v1.85.1-0.20261107225428-6ba964c95af2` for source-session receive controls.
 The shared partial-status row has a tracked transient layout limitation:
 [`omniviewdev/ui#117`](https://github.com/omniviewdev/ui/issues/117).
@@ -1337,7 +1346,11 @@ connection, but preserve active drafts when saved defaults refresh.
 
 ### Building
 
-This checkout uses [Plugin SDK v0.38.0](https://github.com/omniviewdev/plugin-sdk/releases/tag/v0.38.0). Use an Omniview host that supports resource wire `4` and shares `@omniviewdev/runtime/ui/v2` for the UI bundle. Prepared dispatch is used only when negotiated with `FeaturePreparedActions`; same-wire peers without it use ordinary discovery and dispatch. The SDK release does not imply a compatible desktop release.
+This checkout uses [Plugin SDK v0.40.0](https://github.com/omniviewdev/plugin-sdk/releases/tag/v0.40.0).
+Use a matching Omniview host that supports resource wire `4` and shares
+`@omniviewdev/runtime/ui/v2` for the UI bundle. Prepared dispatch requires negotiated
+`FeaturePreparedActions`; same-wire peers without it select ordinary discovery and dispatch
+before starting the action. The SDK release does not imply a compatible desktop release.
 
 ```sh
 # Build the backend and UI (Make forces GOWORK=off)
