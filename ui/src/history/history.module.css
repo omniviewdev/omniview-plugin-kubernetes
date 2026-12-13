@@ -127,6 +127,39 @@
   line-height: var(--ov-lh-16);
 }
 
+.runList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  margin: 0;
+  padding: 0;
+  padding-inline-start: var(--ov-spacing-16);
+}
+
+.run {
+  min-inline-size: 0;
+  padding-block: var(--ov-spacing-4);
+  border-block-start: 1px solid var(--ov-border-subtle);
+}
+
+.runName {
+  color: var(--ov-fg);
+  font-family: var(--ov-font-ui);
+  font-size: var(--ov-fs-12);
+  line-height: var(--ov-lh-16);
+  overflow-wrap: anywhere;
+}
+
+.runFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ov-spacing-2) var(--ov-spacing-8);
+}
+
+.runFooter {
+  align-self: start;
+}
+
 /* A value and the mark that says it is a partial record. */
 .value {
   display: inline-flex;

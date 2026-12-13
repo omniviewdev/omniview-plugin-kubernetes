@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { MASK } from '../kinds/detail/metadata';
 
+import { HistoryActions } from './HistoryActions';
 import { HistoryGuide } from './guides';
 import styles from './history.module.css';
 import { historyBanner, historyMarks } from './marks';
@@ -138,6 +139,8 @@ function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
   const title = selectedId === undefined ? undefined : model?.rows.find((row) => row.id === selectedId && row.kind === 'change');
   const banner = historyBanner(read, loadMore);
   const listed = model !== undefined && model.rows.length > 0;
+  const actionRuns = reference.incarnation ? history.actionRuns : undefined;
+  const split = listed || actionRuns !== undefined;
 
   const open = (): void => {
     if (chosen === undefined) {
@@ -161,7 +164,7 @@ function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
         </div>
       </div>
       {banner === undefined ? null : <BannerView banner={banner} />}
-      <div className={listed ? styles.split : styles.list}>
+      <div className={split ? styles.split : styles.list}>
         <div className={styles.list}>
           <Versions
             read={read}
@@ -176,11 +179,14 @@ function HistoryBody({ history, reference, followed, name }: HistoryTabProps) {
             onMore={loadMore}
           />
         </div>
-        {!listed || chosen === undefined || title === undefined || title.kind !== 'change' ? null : (
+        {split ? (
           <div className={styles.detail}>
-            <VersionDetail chosen={chosen} title={title.title} sensitive={sensitive} complete={complete} name={name} />
+            {chosen === undefined || title?.kind !== 'change' ? null : (
+              <VersionDetail chosen={chosen} title={title.title} sensitive={sensitive} complete={complete} name={name} />
+            )}
+            {actionRuns === undefined ? null : <HistoryActions history={history} actionRuns={actionRuns} reference={reference} />}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

@@ -31,7 +31,7 @@ export type HistoryTabsInput = {
  */
 function useNamed(reference: ResourceReference | undefined): ResourceReference | undefined {
   const [held, setHeld] = useState(reference);
-  if (held === reference || (held !== undefined && reference !== undefined && JSON.stringify(held.address) === JSON.stringify(reference.address))) {
+  if (held === reference || (held !== undefined && reference !== undefined && held.incarnation === reference.incarnation && JSON.stringify(held.address) === JSON.stringify(reference.address))) {
     return held;
   }
 
@@ -58,8 +58,8 @@ export function useHistoryTabs(source: DetailSource, { context, reference: renew
     return source;
   }
 
-  // A tab is keyed by the object and by the instant the history was cleared at, so that a history that was cleared is a new tab: what it drew of what was deleted is dropped at once, whatever it was reading.
-  const key = JSON.stringify([reference.address, clearedOf(recording.info)]);
+  // Drop what the tabs held when the object was replaced or its history was cleared.
+  const key = JSON.stringify([reference.address, reference.incarnation, clearedOf(recording.info)]);
   const withTopology = Object.hasOwn(TOPOLOGY_KINDS, kind);
   const tabs: Record<string, DetailTabContent> = {
     ...source.view.tabs,
