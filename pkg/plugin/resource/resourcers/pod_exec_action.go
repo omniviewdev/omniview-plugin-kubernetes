@@ -179,10 +179,10 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	ctx, telemetry := startNativeActionTelemetry(ctx, p.log, "pod", input)
 	var streamFailure error
 	defer func() {
-		if streamFailure != nil {
-			telemetry.finish(streamFailure)
-		} else {
+		if resultErr != nil {
 			telemetry.finish(resultErr)
+		} else {
+			telemetry.finish(streamFailure)
 		}
 	}()
 	if input.TypeTarget != nil || input.Reference.Address.Provider != "kubernetes" || input.Reference.Address.Type != "k8s:/pods" {
@@ -222,24 +222,41 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	}, scheme.ParameterCodec)
 	scoped, endScope := client.StreamContext(ctx) // it ends with the credential that this generation signs in with, if it has one
 	defer endScope()
-	executor, err := utils.NewTerminalExecutor(scoped, client.RESTConfig, req.URL())
+	executor, err := utils.NewFiniteExecExecutor(scoped, client.RESTConfig, req.URL())
 	if err != nil {
-		return resource.Value{}, err
+		var refused *resource.ResourceOperationError
+		if errors.As(err, &refused) {
+			return resource.Value{}, refused
+		}
+		return resource.Value{}, &resource.ResourceOperationError{Err: err, Code: "UNAVAILABLE", Message: "The Pod exec stream could not be configured."}
 	}
 	timeoutCtx, cancel := context.WithTimeout(scoped, params.timeout)
 	defer cancel()
 	stdout := &cappedWriter{limit: podExecOutputLimit}
 	stderr := &cappedWriter{limit: podExecOutputLimit}
 	telemetry.stage, telemetry.operation = "execution", "stream"
-	streamErr := executor.StreamWithContext(timeoutCtx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	mayHaveRun, streamErr := executor.StreamWithContext(timeoutCtx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	ctxErr := timeoutCtx.Err()
 	streamFailure = streamErr
-	if timeoutCtx.Err() != nil {
-		streamFailure = timeoutCtx.Err()
+	if ctxErr != nil {
+		streamFailure = ctxErr
 	}
-	return podExecResult(streamErr, timeoutCtx.Err(), stdout, stderr)
+	return podExecResult(streamErr, ctxErr, mayHaveRun, stdout, stderr)
 }
 
-func podExecResult(streamErr, timeoutErr error, stdout, stderr *cappedWriter) (resource.Value, error) {
+func podExecResult(streamErr, ctxErr error, mayHaveRun bool, stdout, stderr *cappedWriter) (resource.Value, error) {
+	timedOut := errors.Is(ctxErr, context.DeadlineExceeded)
+	var codeErr exec.CodeExitError
+	if !timedOut && !errors.As(streamErr, &codeErr) {
+		switch {
+		case errors.Is(ctxErr, context.Canceled):
+			return resource.Value{}, ctxErr
+		case streamErr != nil && mayHaveRun:
+			return resource.Value{}, unknownNativeWriteOutcome(streamErr, "The Pod command may have started, but its outcome could not be confirmed.")
+		case streamErr != nil:
+			return resource.Value{}, streamErr
+		}
+	}
 	out, outTruncated := stdout.result()
 	errOut, errTruncated := stderr.result()
 	result := map[string]any{
@@ -247,18 +264,10 @@ func podExecResult(streamErr, timeoutErr error, stdout, stderr *cappedWriter) (r
 		"stderr":          errOut,
 		"stdoutTruncated": outTruncated,
 		"stderrTruncated": errTruncated,
-		"timedOut":        false,
+		"timedOut":        timedOut,
 	}
-	var codeErr exec.CodeExitError
-	switch {
-	case errors.Is(timeoutErr, context.DeadlineExceeded):
-		result["timedOut"] = true
-	case streamErr == nil:
-		result["exitCode"] = int64(0)
-	case errors.As(streamErr, &codeErr):
+	if !timedOut {
 		result["exitCode"] = int64(codeErr.Code)
-	default:
-		return resource.Value{}, streamErr
 	}
 	return resource.ValueFromNative(result)
 }

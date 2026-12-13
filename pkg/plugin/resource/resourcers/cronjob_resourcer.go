@@ -13,6 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/rand"
+	batchv1client "k8s.io/client-go/kubernetes/typed/batch/v1"
+	"k8s.io/client-go/rest"
 )
 
 // cronJobManualJobPrefixLimit keeps generated Job names within 63 characters:
@@ -125,11 +127,23 @@ func (c *CronJobResourcer) executeTrigger(
 	if err := nativeActionObjectMatches(input, cj); err != nil {
 		return resource.Value{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return resource.Value{}, err
+	}
 	telemetry.stage, telemetry.operation = "creating", "create_job"
 	job := cronJobManualJob(cj)
-	created, err := client.KubeClient.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+	batch := client.KubeClient.BatchV1()
+	var restClient rest.Interface
+	if typed, ok := batch.(*batchv1client.BatchV1Client); ok {
+		restClient = typed.RESTClient()
+	}
+	writeCtx, attempt := trackKubeWrite(ctx, restClient)
+	created, err := batch.Jobs(namespace).Create(writeCtx, job, metav1.CreateOptions{})
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to create job from cronjob %s: %w", cj.Name, err)
+		return resource.Value{}, classifyKubeWriteError(attempt,
+			fmt.Errorf("failed to create job from cronjob %s: %w", cj.Name, err),
+			"The cluster may have created the Job, but did not confirm it.",
+		)
 	}
 	return resource.ValueFromNative(map[string]interface{}{
 		"success":   true,

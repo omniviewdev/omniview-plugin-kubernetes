@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -29,6 +30,10 @@ func (t *nativeActionTelemetry) finish(err error) {
 	classification := diag.ClassifyError(err, t.stage == "validation")
 	outcome, class, reason, status := classification.Outcome, classification.Class, classification.Reason, classification.StatusCode
 	if err != nil {
+		var unknown interface{ ActionOutcomeUnknown() bool }
+		if errors.As(err, &unknown) && unknown.ActionOutcomeUnknown() {
+			outcome = "unknown"
+		}
 		t.span.SetStatus(codes.Error, class)
 	}
 	resourceType := "k8s:/nodes"

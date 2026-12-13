@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 	"github.com/omniviewdev/plugin-sdk/pkg/credential"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -226,9 +227,11 @@ func (a *heldAPI) RoundTrip(req *http.Request) (*http.Response, error) {
 func TestAnAnswerThatArrivesAfterTheDropIsNotServed(t *testing.T) {
 	b, stream := begin(t, serving("token-one"), active(1))
 	api := &heldAPI{arrived: make(chan struct{}), release: make(chan struct{})}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, "https://cluster.invalid/apis/apps/v1/namespaces/ns/deployments/work", nil)
+	require.NoError(t, err)
 	result := make(chan error, 1)
 	go func() {
-		_, err := (&http.Client{Transport: b.Wrap(api)}).Get("https://cluster.invalid/version")
+		_, err := (&http.Client{Transport: b.Wrap(api)}).Do(req)
 		result <- err
 	}()
 	<-api.arrived // The request was sent with the token, and is with the server.
@@ -237,7 +240,9 @@ func TestAnAnswerThatArrivesAfterTheDropIsNotServed(t *testing.T) {
 	stream.settled()
 	close(api.release)
 
-	requireUnauthorized(t, <-result)
+	err = <-result
+	requireUnauthorized(t, err)
+	assert.False(t, tie.RequestRefused(err), "a discarded response does not prove the write was never sent")
 }
 
 func TestAScopeEndsWithTheCredentialAndNotWithARotation(t *testing.T) {

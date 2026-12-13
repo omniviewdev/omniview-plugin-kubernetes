@@ -475,6 +475,7 @@ func TestARequestTheHolderCannotAuthenticateIsRefusedBeforeAnythingIsSent(t *tes
 
 	require.Nil(t, response)
 	requireUnauthorized(t, err)
+	assert.True(t, tie.RequestRefused(err), "local credential refusal proves the write was not sent")
 	assert.Empty(t, api.authorizations())
 	assert.True(t, body.closed)
 }

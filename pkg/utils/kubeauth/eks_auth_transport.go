@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
 // authLogger returns the SDK logger for authentication diagnostics.
@@ -121,7 +122,7 @@ func (e *eksAuthTransport) roundTripOver(base http.RoundTripper, req *http.Reque
 	if time.Now().After(e.expiresAt) {
 		if err := e.refreshTokenLocked(ctx); err != nil {
 			e.mu.Unlock()
-			return nil, err
+			return nil, tie.RefuseRequest(req, err)
 		}
 	}
 	token := e.token

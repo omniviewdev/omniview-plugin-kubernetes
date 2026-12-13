@@ -2,7 +2,7 @@ package resourcers
 
 import (
 	"context"
-	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +12,17 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.uber.org/zap"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
+	"go.uber.org/zap/zaptest/observer"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	kubecommand "k8s.io/apimachinery/pkg/util/remotecommand"
+	"k8s.io/streaming/pkg/httpstream"
+	"k8s.io/streaming/pkg/httpstream/spdy"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils"
@@ -44,35 +52,198 @@ func (h *scopeOf) Scope(parent context.Context) (context.Context, context.Cancel
 // connection: the scope that the generation's hold gives it. A hold that gives another context gets the action refused before anything is sent.
 func TestAnExecActionOpensItsStreamOnlyInTheScopeThatTheGenerationGives(t *testing.T) {
 	var execs atomic.Int32
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/namespaces/default/pods/web", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web","namespace":"default"},"spec":{"containers":[{"name":"app","image":"app"}]}}`)
-	})
-	mux.HandleFunc("/api/v1/namespaces/default/pods/web/exec", func(w http.ResponseWriter, _ *http.Request) {
+	client := newPodExecHTTPClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		execs.Add(1)
 		http.Error(w, "no upgrade here", http.StatusBadRequest)
-	})
-	server := httptest.NewTLSServer(mux)
-	t.Cleanup(server.Close)
+	}, nil)
 	utils.SetFileIdentityGate(anyGate{})
 	t.Cleanup(func() { utils.SetFileIdentityGate(nil) })
-	config := &rest.Config{Host: server.URL, TLSClientConfig: rest.TLSClientConfig{CAData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}}
-	kube, err := kubernetes.NewForConfig(config)
-	require.NoError(t, err)
 	run := func(hold clients.CredentialHold) error {
-		client := &clients.ClientSet{Clientset: kube, KubeClient: kube, RESTConfig: config, Credential: hold}
-		request := workloadActionRequest("exec", "web", "default", map[string]interface{}{"command": []any{"true"}, "timeoutSeconds": int64(5)})
+		client.Credential = hold
+		request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"true"}, "timeoutSeconds": int64(5)})
 		request.Reference.Address.Type = "k8s:/pods"
 		_, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), client, request)
 		return err
 	}
 
-	err = run(&scopeOf{marked: false})
+	err := run(&scopeOf{marked: false})
 	require.Error(t, err)
 	assert.Equal(t, "UNAVAILABLE", resource.ErrorCode(err))
 	assert.Zero(t, execs.Load(), "nothing was sent")
 
-	_ = run(&scopeOf{marked: true}) // the server does not upgrade: what matters is that the request was made
-	assert.NotZero(t, execs.Load(), "in the scope that the generation gives, the stream is opened")
+	err = run(&scopeOf{marked: true})
+	assert.True(t, apierrors.IsBadRequest(err), "a definitive rejection remains a rejection")
+	assert.EqualValues(t, 1, execs.Load(), "in the scope that the generation gives, exactly one upgrade is requested")
+}
+
+func TestPodExecSendsOnePOSTWithoutRedirectOrFallback(t *testing.T) {
+	const command = "private-command-argument"
+	const response = "private-server-response"
+	var redirected atomic.Int32
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirected.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(destination.Close)
+	for _, failure := range []string{"redirect", "invalid upgrade", "lost response"} {
+		t.Run(failure, func(t *testing.T) {
+			var execs atomic.Int32
+			client := newPodExecHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+				execs.Add(1)
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, []string{"printf", command}, r.URL.Query()["command"])
+				assert.Equal(t, "Bearer "+podExecTestToken, r.Header.Get("Authorization"))
+				switch failure {
+				case "redirect":
+					w.Header().Set("Location", destination.URL+"/"+response)
+					w.WriteHeader(http.StatusTemporaryRedirect)
+					_, _ = io.WriteString(w, response)
+				case "invalid upgrade":
+					w.Header().Set("Connection", "Upgrade")
+					w.Header().Set("Upgrade", response)
+					w.WriteHeader(http.StatusSwitchingProtocols)
+				case "lost response":
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if assert.NoError(t, err) {
+						_ = conn.Close()
+					}
+				}
+			}, nil)
+			request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"printf", command}, "timeoutSeconds": int64(5)})
+			request.Reference.Address.Type = "k8s:/pods"
+			core, observed := observer.New(zap.InfoLevel)
+			_, err := NewPodResourcer(zap.New(core).Sugar()).ExecuteAction(t.Context(), client, request)
+			var unknown interface{ ActionOutcomeUnknown() bool }
+			require.ErrorAs(t, err, &unknown)
+			assert.True(t, unknown.ActionOutcomeUnknown())
+			assert.Equal(t, "PARTIAL_RESULT", resource.ErrorCode(err))
+			assert.EqualValues(t, 1, execs.Load())
+			assert.Zero(t, redirected.Load(), "a redirect must not open a second connection")
+			logs := observed.All()
+			require.Len(t, logs, 1)
+			public := err.Error() + logs[0].Message + fmt.Sprint(logs[0].ContextMap())
+			for _, secret := range []string{command, response, podExecTestToken, destination.URL} {
+				assert.NotContains(t, public, secret)
+			}
+		})
+	}
+}
+
+func TestPodExecReturnsKnownExitFromSPDY(t *testing.T) {
+	client := newPodExecHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := httpstream.Handshake(r, w, []string{kubecommand.StreamProtocolV4Name}); !assert.NoError(t, err) {
+			return
+		}
+		streams := make(chan httpstream.Stream, 3)
+		conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(s httpstream.Stream, _ <-chan struct{}) error {
+			streams <- s
+			return nil
+		})
+		if !assert.NotNil(t, conn) {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for range 3 {
+			var stream httpstream.Stream
+			select {
+			case stream = <-streams:
+			case <-conn.CloseChan():
+				return
+			case <-t.Context().Done():
+				return
+			}
+			switch stream.Headers().Get(corev1.StreamType) {
+			case corev1.StreamTypeStdout:
+				_, _ = io.WriteString(stream, "output\n")
+			case corev1.StreamTypeStderr:
+				_, _ = io.WriteString(stream, "diagnostic\n")
+			case corev1.StreamTypeError:
+				_, _ = io.WriteString(stream, `{"status":"Failure","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"7"}]}}`)
+			}
+			_ = stream.Close()
+		}
+		select {
+		case <-conn.CloseChan():
+		case <-t.Context().Done():
+		}
+	}, nil)
+	request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"false"}, "timeoutSeconds": int64(5)})
+	request.Reference.Address.Type = "k8s:/pods"
+	value, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), client, request)
+	require.NoError(t, err)
+	native, err := resource.NativeFromValue(value)
+	require.NoError(t, err)
+	result := native.(map[string]any)
+	assert.EqualValues(t, 7, result["exitCode"])
+	assert.Equal(t, "output\n", result["stdout"])
+	assert.Equal(t, "diagnostic\n", result["stderr"])
+	assert.Equal(t, false, result["timedOut"])
+}
+
+func TestPodExecLostSPDYStatusReportsUnknown(t *testing.T) {
+	previous := otel.GetTracerProvider()
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		_ = provider.Shutdown(context.Background())
+	})
+	var execs atomic.Int32
+	acknowledged := make(chan struct{})
+	client := newPodExecHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+		execs.Add(1)
+		if _, err := httpstream.Handshake(r, w, []string{kubecommand.StreamProtocolV5Name}); !assert.NoError(t, err) {
+			return
+		}
+		replies := make(chan (<-chan struct{}), 3)
+		conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(_ httpstream.Stream, replySent <-chan struct{}) error {
+			replies <- replySent
+			return nil
+		})
+		if !assert.NotNil(t, conn) {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for range 3 {
+			var replySent <-chan struct{}
+			select {
+			case replySent = <-replies:
+			case <-conn.CloseChan():
+				return
+			case <-t.Context().Done():
+				return
+			}
+			select {
+			case <-replySent:
+			case <-conn.CloseChan():
+				return
+			case <-t.Context().Done():
+				return
+			}
+		}
+		// Reset the established streams without sending a terminal status.
+		close(acknowledged)
+	}, nil)
+	request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"true"}, "timeoutSeconds": int64(5)})
+	request.Reference.Address.Type = "k8s:/pods"
+	core, logs := observer.New(zap.InfoLevel)
+	_, err := NewPodResourcer(zap.New(core).Sugar()).ExecuteAction(t.Context(), client, request)
+	select {
+	case <-acknowledged:
+	default:
+		t.Fatal("the connection must be lost after the server acknowledges all exec streams")
+	}
+	var unknown interface{ ActionOutcomeUnknown() bool }
+	require.ErrorAs(t, err, &unknown)
+	assert.True(t, unknown.ActionOutcomeUnknown())
+	assert.Equal(t, "PARTIAL_RESULT", resource.ErrorCode(err))
+	assert.EqualValues(t, 1, execs.Load())
+
+	entries := logs.All()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "unknown", entries[0].ContextMap()["outcome"])
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	assert.Contains(t, spans[0].Attributes(), attribute.String("outcome", "unknown"))
 }

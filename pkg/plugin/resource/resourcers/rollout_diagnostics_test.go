@@ -113,7 +113,7 @@ func TestRolloutStreamDiagnosticsWatchAndCancellation(t *testing.T) {
 					require.Equal(t, "canceled", fields["error_class"])
 				} else {
 					require.Equal(t, "watch", fields["operation"])
-					require.Equal(t, "failure", fields["outcome"])
+					require.Equal(t, "unknown", fields["outcome"])
 				}
 				require.NotContains(t, fmt.Sprint(fields), "private-watch-error")
 			})

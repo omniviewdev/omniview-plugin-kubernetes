@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -88,6 +89,17 @@ func expectEvent(t *testing.T, events <-chan sdkaction.Event[resource.Value, res
 	}
 }
 
+func requireSingleRestartPatch(t *testing.T, client *fake.Clientset, workload string) {
+	t.Helper()
+	patches := 0
+	for _, action := range client.Actions() {
+		if action.Matches("patch", workload) {
+			patches++
+		}
+	}
+	require.Equal(t, 1, patches, "restart must not replay its PATCH")
+}
+
 // The restart streams answer a cancelled context with its error. Their observations channel is closed when the context ends too (the goroutine that fills it stops with the
 // context), so a stream that reaches its select after that has two ready cases, the context's and the closed channel, and Go takes either: about half the time it reported "watch
 // channel closed" for a restart that had been cancelled. That was the rare failure of TestRestartReadyRequiresNativePatchAndWatchAcceptance (13 in 4000 runs with -race on four
@@ -126,6 +138,25 @@ func TestRestartStreamsReportTheContextErrorWhenTheContextEndsWithTheirObservati
 	}
 }
 
+func TestRestartObservationDeadlineLeavesOutcomeUnknown(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, _ := tc.cluster()
+				_, events, done := tc.startRestart(t, t.Context(), client)
+				var unknown interface{ ActionOutcomeUnknown() bool }
+				require.ErrorAs(t, <-done, &unknown)
+				require.True(t, unknown.ActionOutcomeUnknown(), "an observation deadline does not prove failure")
+				close(events)
+				for event := range events {
+					require.Equal(t, sdkaction.EventProgress, event.Type)
+				}
+				requireSingleRestartPatch(t, client, tc.name)
+			})
+		})
+	}
+}
+
 // The other side of the same select: a watch that really ends, with the context alive, is still reported as a watch that closed, not hidden behind the context.
 func TestRestartStreamsStillReportAWatchThatEndsWhileTheContextLives(t *testing.T) {
 	for _, tc := range restartStreamCases() {
@@ -141,6 +172,7 @@ func TestRestartStreamsStillReportAWatchThatEndsWhileTheContextLives(t *testing.
 				expectEvent(t, events, sdkaction.EventUnknown)
 				require.Empty(t, events)
 				require.NoError(t, ctx.Err(), "the context is alive: the watch is what ended")
+				requireSingleRestartPatch(t, client, tc.name)
 			case <-time.After(5 * time.Second):
 				t.Fatal("the stream did not end when its watch did")
 			}

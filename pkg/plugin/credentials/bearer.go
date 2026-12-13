@@ -36,7 +36,7 @@ const (
 )
 
 var (
-	// errUnavailable is what a request gets while the holder has no token: nothing was sent.
+	// errUnavailable is returned when the credential cannot serve this request or its response.
 	errUnavailable = resourcev2.NewError("UNAUTHORIZED", "The credential of this connection is not available.")
 	// errInsecure is what a request gets that is not made over TLS: client-go does not read a kubeconfig's
 	// authentication for a server that is not secure either, and nothing was sent.
@@ -421,14 +421,14 @@ func (t *roundTripper) WrappedRoundTripper() http.RoundTripper {
 // the token, and a 403 is not a rejection of it: neither is reported.
 func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "https" {
-		return nil, refuse(req, errInsecure)
+		return nil, tie.RefuseRequest(req, errInsecure)
 	}
 	if tie.IsUpgrade(req) && !t.bearer.scoped(req.Context()) {
-		return nil, refuse(req, errUntied)
+		return nil, tie.RefuseRequest(req, errUntied)
 	}
 	authorization, held, life := t.bearer.credential()
 	if held == nil {
-		return nil, refuse(req, errUnavailable)
+		return nil, tie.RefuseRequest(req, errUnavailable)
 	}
 	out := utilnet.CloneRequest(req)
 	out.Header.Set("Authorization", authorization)
@@ -459,12 +459,4 @@ func (t *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 func (b *Bearer) scoped(ctx context.Context) bool {
 	s, ok := tie.From(ctx)
 	return ok && s.Holder == any(b)
-}
-
-// refuse closes the body of a request that is not sent, as a round tripper must, and returns err.
-func refuse(req *http.Request, err error) error {
-	if req.Body != nil {
-		_ = req.Body.Close()
-	}
-	return err
 }

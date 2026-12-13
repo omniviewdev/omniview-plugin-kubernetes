@@ -3,6 +3,7 @@ package resourcers
 import (
 	"context"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
@@ -13,8 +14,10 @@ import (
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
@@ -143,31 +146,39 @@ func TestRolloutPresentationZeroAndSurge(t *testing.T) {
 	require.Equal(t, "pods", surge.Progress.Unit)
 }
 
-func TestRolloutWatchErrorDoesNotSucceed(t *testing.T) {
-	dep := testDeployment("work", "default", 3)
-	dep.Generation = 2
-	client := fake.NewSimpleClientset(dep)
-	watcher := watch.NewRaceFreeFake()
-	client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) {
-		return true, watcher, nil
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
-	done := make(chan error, 1)
-	go func() {
-		done <- newTestDeploymentResourcer().streamRestart(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
-	}()
-	select {
-	case event := <-events:
-		require.Equal(t, sdkaction.EventReady, event.Type)
-	case <-ctx.Done():
-		t.Fatal("restart never became ready")
+func TestRolloutReportsUnknownAfterObservationFailure(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		for _, failure := range []string{"watch expired", "pods inaccessible", "refresh not found"} {
+			t.Run(tc.name+"/"+failure, func(t *testing.T) {
+				t.Parallel()
+				client, _ := tc.cluster()
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				switch failure {
+				case "pods inaccessible":
+					client.PrependReactor("list", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+						return true, nil, io.ErrUnexpectedEOF
+					})
+				case "refresh not found":
+					client.PrependReactor("get", tc.name, func(ktesting.Action) (bool, runtime.Object, error) {
+						return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: tc.name}, "work")
+					})
+				}
+
+				watcher, events, done := tc.startRestart(t, ctx, client)
+				switch failure {
+				case "watch expired":
+					watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired})
+				case "pods inaccessible":
+					watcher.Modify(tc.object.DeepCopyObject())
+				}
+				require.NoError(t, <-done)
+				expectEvent(t, events, sdkaction.EventUnknown)
+				require.Empty(t, events, "loss of observation must not emit completion")
+				requireSingleRestartPatch(t, client, tc.name)
+			})
+		}
 	}
-	watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired})
-	require.NoError(t, <-done)
-	expectEvent(t, events, sdkaction.EventUnknown)
-	require.Empty(t, events, "loss of observation must not emit completion")
 }
 
 func rolloutPodFixtures(kind string) []runtime.Object {
@@ -227,55 +238,27 @@ func TestRolloutReadyPodsCountsOnlyRequestedReadyPods(t *testing.T) {
 	}
 }
 
-func TestRolloutRejectsReplacementAndSupersedingGeneration(t *testing.T) {
-	type streamFunc func(context.Context, *clients.ClientSet, resource.ActionRequest, chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error
-	for _, tc := range []struct {
-		name   string
-		object runtime.Object
-		run    streamFunc
-	}{
-		{"deployment", &appsv1.Deployment{}, newTestDeploymentResourcer().streamRestart},
-		{"statefulset", &appsv1.StatefulSet{}, NewStatefulSetResourcer(zap.NewNop().Sugar()).streamRestart},
-		{"daemonset", &appsv1.DaemonSet{}, NewDaemonSetResourcer(zap.NewNop().Sugar()).streamRestart},
-	} {
+func TestRolloutReportsUnknownWhenTargetChanges(t *testing.T) {
+	for _, tc := range restartStreamCases() {
 		for _, replacement := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/replacement=%t", tc.name, replacement), func(t *testing.T) {
-				patched := tc.object.DeepCopyObject()
-				meta := patched.(metav1.Object)
-				meta.SetName("work")
-				meta.SetNamespace("default")
-				meta.SetUID("requested")
-				meta.SetGeneration(2)
-				client := fake.NewSimpleClientset()
-				client.PrependReactor("patch", "*", func(ktesting.Action) (bool, runtime.Object, error) {
-					return true, patched, nil
-				})
-				watcher := watch.NewRaceFreeFake()
-				client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) {
-					return true, watcher, nil
-				})
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				client, _ := tc.cluster()
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 				defer cancel()
-				events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
-				done := make(chan error, 1)
-				go func() {
-					done <- tc.run(ctx, &clients.ClientSet{KubeClient: client}, workloadActionRequest("restart", "work", "default", nil), events)
-				}()
-				select {
-				case event := <-events:
-					require.Equal(t, sdkaction.EventReady, event.Type)
-				case <-ctx.Done():
-					t.Fatal("restart never became ready")
-				}
-				changed := patched.DeepCopyObject()
+				watcher, events, done := tc.startRestart(t, ctx, client)
+
+				changed := tc.object.DeepCopyObject()
+				meta := changed.(metav1.Object)
 				if replacement {
-					changed.(metav1.Object).SetUID("replacement")
+					meta.SetUID("replacement")
 				} else {
-					changed.(metav1.Object).SetGeneration(3)
+					meta.SetGeneration(meta.GetGeneration() + 1)
 				}
 				watcher.Modify(changed)
-				require.ErrorContains(t, <-done, "replaced or superseded")
+				require.NoError(t, <-done)
+				expectEvent(t, events, sdkaction.EventUnknown)
 				require.Empty(t, events)
+				requireSingleRestartPatch(t, client, tc.name)
 			})
 		}
 	}
