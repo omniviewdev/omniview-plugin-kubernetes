@@ -680,12 +680,15 @@ func TestHelmCatalogDeclaresEveryCapabilityQueryDimension(t *testing.T) {
 	require.NoError(t, resource.ValidateCatalog(catalog))
 	for _, descriptor := range catalog.Types {
 		require.Equal(t, helmRepresentation, descriptor.DefaultRepresentation)
+		hasDelete := false
 		for _, capability := range descriptor.Capabilities {
+			hasDelete = hasDelete || capability.Operation == resource.OperationDelete
 			require.Len(t, capability.Scope, len(descriptor.QueryDimensions), descriptor.Type)
 			for index, dimension := range descriptor.QueryDimensions {
 				assert.Equal(t, dimension.Name, capability.Scope[index].Dimension)
 				assert.Equal(t, resource.ScopeAny, capability.Scope[index].Match)
 			}
 		}
+		assert.Equal(t, descriptor.Type == RepositoryType, hasDelete)
 	}
 }

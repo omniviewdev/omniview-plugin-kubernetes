@@ -23,6 +23,9 @@ func rbacPermissionsDescriptor() sdkaction.Descriptor {
 		ID:          rbacPermissionsAction,
 		Label:       "Declared permissions",
 		Description: "Reads this Role or ClusterRole's declared grants without checking a subject's effective access.",
+		Icon:        "shield",
+		Group:       "access",
+		Order:       10,
 		Scope:       sdkaction.ScopeInstance,
 		Effect:      sdkaction.EffectRead,
 		ParamsSchema: &sdkaction.Schema{

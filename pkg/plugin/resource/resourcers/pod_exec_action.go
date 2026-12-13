@@ -34,9 +34,11 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 		Label: "Run Command",
 		Description: "Run one command in a pod container without a TTY and return stdout, stderr and exit code. " +
 			"Each stream is capped at 256 KiB. On timeout (default 30s, max 100s) the stream closes; the remote process may keep running.",
-		Icon:   "LuTerminal",
+		Icon:   "square-terminal",
 		Scope:  sdkaction.ScopeInstance,
 		Effect: sdkaction.EffectDestructive,
+		Group:  "access",
+		Order:  10,
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Run a command in pod {name}?",
 			Message: "The command can change workloads or access data available to the selected container. It may keep running after a timeout.",
@@ -53,7 +55,8 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 					Description: "Seconds before the stream is closed (default 30)",
 				},
 			},
-			Required: []string{"command"},
+			Required:             []string{"command"},
+			AdditionalProperties: new(false),
 		},
 	}
 }

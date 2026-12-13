@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
@@ -37,6 +38,51 @@ func editorTestValue(t testing.TB, input any) resourcev2.Value {
 		t.Fatal(err)
 	}
 	return value
+}
+
+func TestEditorCatalogSeparatesDiscoverableReadsFromRawProtocols(t *testing.T) {
+	deployment := editorTestBinding("apps", "v1", "deployments", "Deployment", true)
+	deployment.Subresources["scale"] = metav1.APIResource{Verbs: metav1.Verbs{"get", "update"}}
+	role := editorTestBinding("rbac.authorization.k8s.io", "v1", "roles", "Role", true)
+	revision := editorTestBinding("pkg.crossplane.io", "v1", "providerrevisions", "ProviderRevision", false)
+	revision.API.Verbs = append(revision.API.Verbs, "patch")
+	metrics := editorTestBinding("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", true)
+
+	for _, tc := range []struct {
+		binding  nativeType
+		id       string
+		group    string
+		order    int32
+		scope    sdkaction.Scope
+		effect   sdkaction.Effect
+		hidden   bool
+		confirms bool
+	}{
+		{deployment, "kubernetes.scale.v1", "inspection", 20, sdkaction.ScopeInstance, sdkaction.EffectRead, false, false},
+		{deployment, "kubernetes.scale-update.v1", "editor", 60, sdkaction.ScopeInstance, sdkaction.EffectWrite, true, false},
+		{role, "kubernetes.rbac-permissions.v1", "access", 10, sdkaction.ScopeInstance, sdkaction.EffectRead, false, false},
+		{deployment, "kubernetes.workload-rbac-permissions.v1", "access", 20, sdkaction.ScopeInstance, sdkaction.EffectRead, false, false},
+		{revision, "kubernetes.crossplane-revision-activation.v1", "editor", 40, sdkaction.ScopeInstance, sdkaction.EffectRead, true, false},
+		{revision, "kubernetes.crossplane-apply.v1", "editor", 50, sdkaction.ScopeInstance, sdkaction.EffectDestructive, true, true},
+		{metrics, "kubernetes.metrics.v1", "inspection", 10, sdkaction.ScopeType, sdkaction.EffectRead, true, false},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			for _, descriptor := range editorActionDescriptors(tc.binding) {
+				if descriptor.ID != tc.id {
+					continue
+				}
+				require.Equal(t, tc.group, descriptor.Group)
+				require.Equal(t, tc.order, descriptor.Order)
+				require.Equal(t, tc.scope, descriptor.Scope)
+				require.Equal(t, tc.effect, descriptor.Effect)
+				require.Equal(t, tc.hidden, descriptor.Hidden)
+				require.Equal(t, !tc.hidden, descriptor.AgentEligible())
+				require.Equal(t, tc.confirms, descriptor.Confirmation != nil)
+				return
+			}
+			t.Fatalf("%s has no action %s", tc.binding.Descriptor.Type, tc.id)
+		})
+	}
 }
 
 func TestEditorNamelessTokenReviewReturnsStatusWithoutBearer(t *testing.T) {

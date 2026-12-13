@@ -485,7 +485,7 @@ func TestNativeStaticSchemaFormatsNeedNoNativeSchemaOrHelmInventory(t *testing.T
 	_, err := p.StartConnection(context.Background(), route.Connection)
 	require.NoError(t, err)
 	before := f.count("")
-	for _, token := range []string{auditType, editorQueryType, "helm:releases", "helm:repositories", "helm:charts"} {
+	for _, token := range []string{auditType, "helm:releases", "helm:repositories", "helm:charts"} {
 		binding, err := p.ResolveSchema(context.Background(), schemaDemandRequest(t, p, route, token))
 		require.NoError(t, err)
 		require.Equal(t, "absent", binding.State)

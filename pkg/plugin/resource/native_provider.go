@@ -113,6 +113,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		Catalog:                 provider.catalog,
 		Registrations:           append(provider.helmAncillary.Registrations(), auditRegistration()),
 		ResolveRegistration:     provider.registration,
+		ConnectionActions:       &editorConnectionActions,
 		RelatedReads:            []resourcev2.RelatedReadRegistration[clients.ClientSet]{serviceNeighborsRegistration()},
 		ErrorClassifier:         &kubeErrorClassifier{},
 		ConnectionMetadata:      provider.connectionMetadataFacts,

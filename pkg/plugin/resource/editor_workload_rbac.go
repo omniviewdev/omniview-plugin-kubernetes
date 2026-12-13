@@ -89,6 +89,7 @@ func workloadRBACDescriptor() sdkaction.Descriptor {
 	d.ID = workloadRBACAction
 	d.Label = "Service account RBAC permissions"
 	d.Description = "Resolves readable Kubernetes RBAC grants for a ServiceAccount or the service account selected by a workload, with role and binding evidence. Does not impersonate the service account or check other authorizers."
+	d.Order = 20
 	params := d.ParamsSchema.Properties
 	params["resourceVersion"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: "The resourceVersion of the target record."}
 	params["scope"] = sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Enum: []string{string(workloadRBACNamespace), string(workloadRBACNamespaces), string(workloadRBACCluster), string(workloadRBACAllNamespaces)}}

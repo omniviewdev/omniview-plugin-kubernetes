@@ -145,6 +145,8 @@ func TestSecretValueIsDeclaredOnTheCoreSecretsAndOnNothingElse(t *testing.T) {
 		require.NotNil(t, declared, "the Secrets offer the action")
 		assert.Equal(t, sdkaction.ScopeInstance, declared.Scope, "one Secret, never the type")
 		assert.Equal(t, sdkaction.EffectRead, declared.Effect)
+		assert.Equal(t, "access", declared.Group)
+		assert.Equal(t, int32(60), declared.Order)
 		require.NotNil(t, declared.Presentation)
 		require.NotNil(t, declared.Presentation.Agent)
 		assert.False(t, *declared.Presentation.Agent, "revealed credentials must not be offered to agents")

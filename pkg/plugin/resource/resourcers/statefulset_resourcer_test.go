@@ -60,6 +60,8 @@ func TestStatefulSetResourcer_GetActions(t *testing.T) {
 	assert.Equal(t, "rollout-restart", actions[1].ID)
 	assert.False(t, actions[1].Streaming)
 	assert.Equal(t, "scale", actions[2].ID)
+	assert.Equal(t, "scheduling", actions[2].Group)
+	assert.Equal(t, int32(10), actions[2].Order)
 
 	for _, a := range actions {
 		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)

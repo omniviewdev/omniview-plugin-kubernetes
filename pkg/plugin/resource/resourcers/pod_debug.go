@@ -43,8 +43,14 @@ type debugMount struct {
 
 func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error) {
 	return []sdkaction.Descriptor{{
-		ID: "debug-create", Label: "Debug", Description: "Add a targeted ephemeral inspection container",
-		Icon: "LuBug", Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectDestructive,
+		ID:          "debug-create",
+		Label:       "Add Debug Container",
+		Description: "Add a targeted ephemeral inspection container",
+		Icon:        "wrench",
+		Scope:       sdkaction.ScopeInstance,
+		Effect:      sdkaction.EffectDestructive,
+		Group:       "inspection",
+		Order:       10,
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Add a debug container to pod {name}?",
 			Message: "This container cannot be removed from the pod. An elevated profile can grant additional access.",
@@ -52,17 +58,18 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 		},
 		ParamsSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
-				"podUID":               {Type: sdkaction.SchemaString},
-				"name":                 {Type: sdkaction.SchemaString},
-				"targetContainerName":  {Type: sdkaction.SchemaString},
-				"image":                {Type: sdkaction.SchemaString},
-				"command":              {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}},
-				"profile":              {Type: sdkaction.SchemaString, Enum: []string{"restricted", "netadmin", "sysadmin"}},
-				"elevatedAcknowledged": {Type: sdkaction.SchemaBoolean},
-				"imagePullPolicy":      {Type: sdkaction.SchemaString, Enum: []string{"IfNotPresent", "Always"}},
-				"env":                  {Type: sdkaction.SchemaObject},
+				"podUID":               {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "The target Pod's metadata.uid, not its name"},
+				"name":                 {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Unique name for the debug container (DNS label)"},
+				"targetContainerName":  {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Name of the existing container to inspect"},
+				"image":                {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Debug container image reference"},
+				"command":              {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments (default: sh)"},
+				"profile":              {Type: sdkaction.SchemaString, Enum: []string{"restricted", "netadmin", "sysadmin"}, Description: "Security profile (default: restricted)"},
+				"elevatedAcknowledged": {Type: sdkaction.SchemaBoolean, Description: "Set true to acknowledge additional access for netadmin or sysadmin"},
+				"imagePullPolicy":      {Type: sdkaction.SchemaString, Enum: []string{"IfNotPresent", "Always"}, Description: "Image pull policy (default: IfNotPresent)"},
+				"env":                  {Type: sdkaction.SchemaObject, Description: "Environment variable names and string values"},
 				"volumeMounts": {
-					Type: sdkaction.SchemaArray,
+					Type:        sdkaction.SchemaArray,
+					Description: "Existing Pod volumes to mount",
 					Items: &sdkaction.SchemaProperty{
 						Type: sdkaction.SchemaObject,
 						Properties: map[string]sdkaction.SchemaProperty{
@@ -75,7 +82,8 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 					},
 				},
 			},
-			Required: []string{"podUID", "name", "targetContainerName", "image"},
+			Required:             []string{"podUID", "name", "targetContainerName", "image"},
+			AdditionalProperties: new(false),
 		},
 	}, podExecActionDescriptor()}, nil
 }

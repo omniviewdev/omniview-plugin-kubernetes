@@ -157,17 +157,27 @@ func TestPodResourcerAdvertisesExec(t *testing.T) {
 		}
 	}
 	require.NotNil(t, found)
+	assert.Equal(t, "access", found.Group)
+	assert.Equal(t, int32(10), found.Order)
 	assert.Equal(t, sdkaction.EffectDestructive, found.Effect)
 	require.NotNil(t, found.Confirmation)
+	assert.Contains(t, found.Confirmation.Title, "{name}")
+	assert.Contains(t, found.Confirmation.Message, "may keep running after a timeout")
+	assert.False(t, found.Hidden)
 	assert.False(t, found.Streaming)
 	require.NotNil(t, found.ParamsSchema)
 	assert.Equal(t, []string{"command"}, found.ParamsSchema.Required)
 	valid, err := resource.ValueFromNative(map[string]any{"command": []any{"printf", ""}, "timeoutSeconds": podExecMaxTimeoutSeconds})
 	require.NoError(t, err)
 	require.NoError(t, resource.ValidateActionInput(*found, valid))
-	invalid, err := resource.ValueFromNative(map[string]any{"command": []any{"printf", 1}})
-	require.NoError(t, err)
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(*found, invalid)))
+	for _, invalid := range []map[string]any{
+		{"command": []any{"printf", 1}},
+		{"command": []any{"printf"}, "tty": true},
+	} {
+		value, err := resource.ValueFromNative(invalid)
+		require.NoError(t, err)
+		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(resource.ValidateActionInput(*found, value)))
+	}
 }
 
 func TestPodExecRejectsInvalidParamsBeforeClientUse(t *testing.T) {
