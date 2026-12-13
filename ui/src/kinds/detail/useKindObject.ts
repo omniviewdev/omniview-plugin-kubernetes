@@ -35,6 +35,8 @@ export type KindObjectView = {
   readonly actionRecord?: (() => HostRecord | undefined) | undefined;
   /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
   readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
+  /** The readable publication that admitted the evidence; not the resource's revision. */
+  readonly deleteGeneration?: string | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
   readonly deleted: boolean;
   /** The source follows the cluster. */
@@ -107,6 +109,7 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
  * advertises it. The collection is the object's own complete snapshot, so an object that is not in it is not there (`empty`), and one that leaves it later is gone.
  */
 export function useKindObject(kind: { readonly kind: string; readonly type: string; readonly detail: Pick<KindDetail, 'identity'> }, { pluginID = PLUGIN_ID, connectionID, namespace, name }: UseKindObjectOptions): KindObjectView {
+  'use no memo'; // The runtime can retire a live root without changing the record or the query result.
   const { inNamespace, reading, readiness, resourceTypes, served, target, collection } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
   const everything = collection.resources.data;
   const connected = readiness.phase === 'connected';
@@ -177,14 +180,6 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   // Background fetching leaves the current readable generation intact. Mutations
   // and live outlets still require the fetch to settle.
   const observed = refreshing ? undefined : admitted;
-  let deleteTarget: KindObjectView['deleteTarget'];
-  if (observed !== undefined && acquired !== undefined && served !== undefined && collection.isSynced && collection.resources.isSuccess) {
-    const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);
-    if (target !== undefined) {
-      const following = collection.isLive;
-      deleteTarget = () => !following || extensionRootOf(observed) !== undefined ? target : undefined;
-    }
-  }
   const readable = admitted !== undefined && admitted.record.representation.id === acquired?.target.representation ? admitted : undefined;
   const currentRecord = collection.isLive ? observed : undefined;
   const actionRecord = useMemo(() => {
@@ -192,6 +187,24 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
       !served?.capabilities.some((capability) => capability.operation === 'action')) return undefined;
     return () => liveActionRecord(currentRecord, acquired.target.representation, name, inNamespace ? namespace : undefined);
   }, [currentRecord, acquired, collection.resources.isSuccess, served, name, inNamespace, namespace]);
+  let deleteTarget: KindObjectView['deleteTarget'];
+  if (observed !== undefined && acquired !== undefined && served !== undefined && collection.isSynced && collection.resources.isSuccess) {
+    const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);
+    if (target !== undefined) {
+      if (!collection.isLive) {
+        deleteTarget = () => target;
+      } else {
+        const root = extensionRootOf(observed);
+        if (root !== undefined) {
+          // The host observes root turnover through actionRecord, but a Delete-only reader must stay bound to its original root.
+          deleteTarget = () => {
+            const currentRoot = extensionRootOf(observed);
+            return currentRoot !== undefined && (actionRecord !== undefined || currentRoot === root) ? target : undefined;
+          };
+        }
+      }
+    }
+  }
 
   return {
     state,
@@ -203,6 +216,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     currentTarget: currentRecord === undefined ? undefined : acquired,
     actionRecord,
     deleteTarget,
+    deleteGeneration: deleteTarget === undefined ? undefined : publication?.readableGeneration,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,
     refreshing,

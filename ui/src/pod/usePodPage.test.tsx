@@ -309,21 +309,24 @@ describe('usePodPage: the state of the page', () => {
     record.record.reference.incarnation = 'pod-original';
     record.record.sourceRevision = 'revision:927';
     const target = { reference: record.record.reference, kind: 'Pod', name: 'cart-api', scope: 'checkout', expectedRevision: 'revision:927' };
-    usePod.mockReturnValue(view({ record, pod: podDetail(record), currentRecord: undefined, live: false, deleteTarget: () => target }));
+    usePod.mockReturnValue(view({ record, pod: podDetail(record), currentRecord: undefined, live: false, deleteTarget: () => target, deleteGeneration: 'pod-publication' }));
 
     const { result, rerender } = mount({ connection: idOf('kind-a') });
     expect(result.current.source.state.kind).toBe('ready');
     expect(result.current.actionRecord?.()).toBeUndefined();
     expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.deleteGeneration).toBe('pod-publication');
 
     rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api' } }));
     expect(result.current.source.state.kind).toBe('not-found');
     expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
 
     const active = context({ connection: idOf('kind-a') });
     rerender({ ...active, route: { ...active.route, page: 'deployment' } });
     expect(result.current.source.view).toBeDefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
   });
 
   it('requests deletion of this exact Pod and keeps the page until its source says it is gone', () => {

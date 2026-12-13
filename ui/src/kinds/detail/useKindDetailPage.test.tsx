@@ -343,7 +343,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     record.record.reference.incarnation = 'node-original';
     record.record.sourceRevision = 'native:9';
     const target = { reference: record.record.reference, kind: 'Node', name: 'kind-worker', expectedRevision: 'native:9' };
-    const snapshot = view({ record, currentRecord: undefined, live: false, deleteTarget: () => target });
+    const snapshot = view({ record, currentRecord: undefined, live: false, deleteTarget: () => target, deleteGeneration: 'node-publication' });
     useKindObject.mockReturnValue(snapshot);
 
     // No mutation callback or live action record is needed to read the displayed evidence.
@@ -351,12 +351,14 @@ describe('useKindDetailPage: what it hands the host', () => {
     const { result, rerender } = mount(route, NODE);
     expect(result.current.source.state.kind).toBe('ready');
     expect(result.current.deleteTarget?.()).toMatchObject(target);
+    expect(result.current.deleteGeneration).toBe('node-publication');
     expect(result.current.actionRecord?.()).toBeUndefined();
 
     useKindObject.mockReturnValue({ ...snapshot, refreshing: true });
     rerender(context(route));
     expect(result.current.source.view).toBeDefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
 
     useKindObject.mockReturnValue(snapshot);
     for (const wrongRoute of [
@@ -367,12 +369,14 @@ describe('useKindDetailPage: what it hands the host', () => {
       rerender(context(wrongRoute));
       expect(result.current.source.view).toBeDefined();
       expect(result.current.deleteTarget?.()).toBeUndefined();
+      expect(result.current.deleteGeneration).toBeUndefined();
     }
 
     know('kind-a', 'kind-b');
     rerender(context(route));
     expect(result.current.source.view).toBeDefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
+    expect(result.current.deleteGeneration).toBeUndefined();
   });
 
   it('deletes from the one verified restored connection and shows native deletion progress until the resource disappears', () => {
