@@ -1,10 +1,10 @@
-// Package tie is how a stream says that it is tied to the identity its connection signs in with: the context of the stream is marked, and
-// whatever opens or carries the stream asks for the mark. It is a leaf package, so that the registry of credentials and the clients of
-// the plugin can both use it.
+// Package tie shares identity evidence between credential holders and transports.
+// It marks streams tied to an identity and requests refused before dispatch.
 package tie
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync/atomic"
 
@@ -62,6 +62,25 @@ func (e Era) None() bool { return e.live == nil }
 
 // Current reports whether the era still holds: one atomic read, and nothing allocated.
 func (e Era) Current() bool { return e.live != nil && e.live.Load() == e.n }
+
+type refusedRequestError struct{ error }
+
+func (e refusedRequestError) Unwrap() error { return e.error }
+
+// RefuseRequest closes a request body and marks its error. Call it only when
+// the request was refused without passing it on to the next transport.
+func RefuseRequest(req *http.Request, err error) error {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	return refusedRequestError{err}
+}
+
+// RequestRefused reports explicit refusal evidence, not an HTTP status code.
+func RequestRefused(err error) bool {
+	var refused refusedRequestError
+	return errors.As(err, &refused)
+}
 
 // IsUpgrade reports whether req asks for an upgraded connection (an exec, attach or port-forward stream). client-go adds the Upgrade header of
 // SPDY below the wrappers of a configuration, so what is seen here is the header that names the streaming protocols (both SPDY and WebSocket

@@ -25,9 +25,9 @@ import (
 // the credential or the transport of a configuration (BearerToken, Transport, ...). A reference to a type (portforward.ForwardedPort) is
 // not a use. A use that is not in the lists below fails the test, and so does an entry that is not used any more.
 //
-//   - Upgraded streams (a terminal, a port forward) belong to their executor and end only with the context they are given. They exist
-//     only through NewTerminalExecutor and NewPortForwarder (tied_streams.go), which ask for a context that is tied to the identity of the
-//     connection. Nothing else may use the packages that open them.
+//   - Upgraded streams belong to their executor and end with its context. They exist only through NewTerminalExecutor,
+//     NewFiniteExecExecutor and NewPortForwarder (tied_streams.go), which require a context tied to the connection's identity.
+//     Nothing else may use the packages that open them.
 //   - Clients are built in the places listed under "clients", each with the reason that what it builds is tied: from the kubeconfig file
 //     through KubeClientsFromContext (every request of it asks whether the identity of the connection is still the one it was built
 //     under), or by the connection's generation, whose lifetime and whose credential end its clients.
@@ -97,8 +97,9 @@ var streamConstructors = map[string]bool{
 
 // allowed is, for each use, the files that may make it and why. A key that ends in a slash is a directory.
 var allowed = map[string]map[string]string{
-	"streams": {streamsFile: "NewTerminalExecutor, NewPortForwarder"},
+	"streams": {streamsFile: "NewTerminalExecutor, NewFiniteExecExecutor, NewPortForwarder"},
 	"clients": {
+		streamsFile:                            "the finite Pod exec upgrade applies the TLS configuration and auth wrappers of the connection",
 		buildersDir:                            buildersWhy,
 		"utils/client.go":                      "KubeClientsFromContext: the one place that builds clients from the file for a side path, tied by tieToIdentity",
 		"plugin/resource/client_transport.go":  "the clients of a connection's generation: tied by its lifetime and by its credential",
@@ -223,7 +224,7 @@ func TestNoClientIsBuiltAndNoStreamOpenedAndNoCredentialReadOutsideThePlacesThat
 	for class, files := range found {
 		for file, names := range files {
 			sort.Strings(names)
-			assert.True(t, isAllowed(class, file), "%s uses %v (%s), which builds a client, opens a stream or reads the credential of one: take what it needs from KubeClientsFromContext, and open a stream through NewTerminalExecutor or NewPortForwarder with a context from FileIdentitySession or ClientSet.StreamContext; if this is a place whose clients something else ties, list it in allowed with why", file, names, class)
+			assert.True(t, isAllowed(class, file), "%s uses %v (%s), which builds a client, opens a stream or reads the credential of one: take what it needs from KubeClientsFromContext, and open a stream through a constructor in tied_streams.go with a context from FileIdentitySession or ClientSet.StreamContext; if this is a place whose clients something else ties, list it in allowed with why", file, names, class)
 		}
 		for entry := range allowed[class] {
 			used := false

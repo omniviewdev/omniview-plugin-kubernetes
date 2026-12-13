@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -20,16 +22,17 @@ import (
 )
 
 const (
-	editorReview      = "kubernetes.review.v1"
-	editorTokenReview = "k8s:authentication.k8s.io/tokenreviews"
-	editorScaleRead   = "kubernetes.scale.v1"
-	editorScaleUpdate = "kubernetes.scale-update.v1"
+	editorReview        = "kubernetes.review.v1"
+	editorTokenReview   = "k8s:authentication.k8s.io/tokenreviews"
+	editorScaleRead     = "kubernetes.scale.v1"
+	editorScaleUpdate   = "kubernetes.scale-update.v1"
+	scaleReplicasAction = "kubernetes.scale-replicas.v1"
 )
 
 func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	result := []sdkaction.Descriptor{}
-	// Raw protocols need an editor-supplied request. Keep them in the catalog for
-	// exact direct lookup, not automatic action placement.
+	// Keep raw editor protocols in the catalog for exact direct lookup,
+	// not automatic action placement.
 	addProtocol := func(descriptor sdkaction.Descriptor) {
 		descriptor.Hidden = true
 		result = append(result, descriptor)
@@ -138,10 +141,22 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	}
 	verbs := binding.Subresources["scale"].Verbs
 	if verbSliceContains(verbs, "get") {
-		// This schema-backed read takes no editor object and remains discoverable.
 		result = append(result, sdkaction.Descriptor{
-			ID: editorScaleRead, Label: "Read scale", Icon: "layers",
+			ID: scaleReplicasAction, Label: "Read scale", Icon: "layers",
 			Group: "inspection", Order: 20, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead,
+			ParamsSchema: &sdkaction.Schema{AdditionalProperties: ptr.To(false)},
+			OutputSchema: &sdkaction.Schema{
+				Properties: map[string]sdkaction.SchemaProperty{
+					"currentReplicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647"), Description: "The number of replicas Kubernetes currently observes."},
+					"desiredReplicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647"), Description: "The number of replicas Kubernetes is configured to run."},
+				},
+				Required:             []string{"currentReplicas", "desiredReplicas"},
+				AdditionalProperties: ptr.To(false),
+			},
+		})
+		addProtocol(sdkaction.Descriptor{
+			ID: editorScaleRead, Label: "Read Scale resource", Icon: "layers",
+			Group: "editor", Order: 50, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead,
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: ptr.To(false)},
 		})
 		if verbSliceContains(verbs, "update") {
@@ -213,7 +228,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
-	case editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", crossplaneActivationProtocol, crossplaneApplyProtocol:
+	case scaleReplicasAction, editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", crossplaneActivationProtocol, crossplaneApplyProtocol:
 		if client.DynamicClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes dynamic client is unavailable")
 		}
@@ -254,7 +269,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return editorCrossplaneReview(ctx, client, binding, request)
 	case crossplaneApplyProtocol:
 		return editorCrossplaneApply(ctx, client, binding, request)
-	case editorScaleRead, editorScaleUpdate:
+	case scaleReplicasAction, editorScaleRead, editorScaleUpdate:
 		return editorScale(ctx, client, binding, request, namespace)
 	}
 	object, err := editorRequestObject(request.Input)
@@ -465,5 +480,29 @@ func editorScale(ctx context.Context, client *clients.ClientSet, binding nativeT
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
+	if request.Action == scaleReplicasAction {
+		// A replacement can appear between the parent and Scale reads.
+		if ref.Incarnation != nil && string(scale.GetUID()) != *ref.Incarnation {
+			return resourcev2.Value{}, resourcev2.NewError("CONFLICT", "Scale target changed")
+		}
+		return scaleReplicaCounts(scale.Object)
+	}
 	return resourcev2.ValueFromNative(scale.Object)
+}
+
+func scaleReplicaCounts(scale map[string]any) (resourcev2.Value, error) {
+	spec, hasSpec := scale["spec"].(map[string]any)
+	status, _ := scale["status"].(map[string]any)
+	current, hasCurrent := status["replicas"].(int64)
+	// Kubernetes omits spec.replicas when it is zero, but always emits status.replicas.
+	desiredValue, hasDesired := spec["replicas"]
+	desired, desiredIsInteger := desiredValue.(int64)
+	if !hasSpec || !hasCurrent || (hasDesired && !desiredIsInteger) ||
+		current < 0 || current > math.MaxInt32 || desired < 0 || desired > math.MaxInt32 {
+		return resourcev2.Value{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes did not return valid replica counts")
+	}
+	return resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
+		"currentReplicas": {Kind: "int64", Int: strconv.FormatInt(current, 10)},
+		"desiredReplicas": {Kind: "int64", Int: strconv.FormatInt(desired, 10)},
+	}}, nil
 }

@@ -103,7 +103,7 @@ func TestDecodePodExecParams(t *testing.T) {
 func TestPodExecResult(t *testing.T) {
 	stdout := &cappedWriter{limit: 16}
 	_, _ = stdout.Write([]byte("hello\n"))
-	value, err := podExecResult(exec.CodeExitError{Err: errors.New("exit 3"), Code: 3}, nil, stdout, &cappedWriter{limit: 16})
+	value, err := podExecResult(exec.CodeExitError{Err: errors.New("exit 3"), Code: 3}, nil, true, stdout, &cappedWriter{limit: 16})
 	require.NoError(t, err)
 	native, err := resource.NativeFromValue(value)
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestPodExecResult(t *testing.T) {
 	assert.EqualValues(t, 3, result["exitCode"])
 	assert.Equal(t, false, result["timedOut"])
 
-	value, err = podExecResult(errors.New("stream closed"), context.DeadlineExceeded, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
+	value, err = podExecResult(errors.New("stream closed"), context.DeadlineExceeded, true, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
 	require.NoError(t, err)
 	native, err = resource.NativeFromValue(value)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestPodExecResult(t *testing.T) {
 	assert.Equal(t, true, result["timedOut"])
 	assert.NotContains(t, result, "exitCode")
 
-	_, err = podExecResult(errors.New("upgrade failed"), nil, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
+	_, err = podExecResult(errors.New("upgrade failed"), nil, false, &cappedWriter{limit: 1}, &cappedWriter{limit: 1})
 	require.Error(t, err)
 }
 
@@ -130,7 +130,7 @@ func TestPodExecResultEncodesNonUTF8Output(t *testing.T) {
 	// "é" is two bytes; a cap of 2 cuts it after its first byte.
 	cut := &cappedWriter{limit: 2}
 	_, _ = cut.Write([]byte("xé"))
-	value, err := podExecResult(nil, nil, binary, cut)
+	value, err := podExecResult(nil, nil, false, binary, cut)
 	require.NoError(t, err)
 	native, err := resource.NativeFromValue(value)
 	require.NoError(t, err)

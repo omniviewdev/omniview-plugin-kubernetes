@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -37,7 +38,11 @@ func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, a
 }
 
 func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], cause error) error {
-	if err := sendUnknownActionOutcome(ctx, stream, "The restart was requested, but its outcome could not be observed."); err != nil {
+	if err := sendUnknownActionOutcome(ctx, stream, rolloutObservationLostMessage); err != nil {
+		if context.Cause(ctx) == errRolloutObservationDeadline {
+			// The SDK can send the terminal event after our observation context expires.
+			return unknownNativeWriteOutcome(cause, rolloutObservationLostMessage)
+		}
 		return err
 	}
 	d.observationErr = cause
@@ -51,7 +56,8 @@ func (d *rolloutDiagnostic) finish(err error) {
 	}
 	classification := diag.ClassifyError(err, d.stage == "validation")
 	outcome, class, reason, status := classification.Outcome, classification.Class, classification.Reason, classification.StatusCode
-	if d.observationErr != nil {
+	var unknown unknownNativeWriteError
+	if d.observationErr != nil || (err != nil && errors.As(err, &unknown)) {
 		outcome = "unknown"
 	}
 	if err != nil {

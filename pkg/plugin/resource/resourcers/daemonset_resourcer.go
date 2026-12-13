@@ -11,7 +11,6 @@ import (
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 )
 
@@ -189,15 +188,8 @@ func (d *DaemonSetResourcer) executeRestart(
 		return resource.Value{}, scopeErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
-	patch := fmt.Sprintf(
-		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"%s"}}}}}`,
-		time.Now().Format(time.RFC3339),
-	)
-	_, err := client.KubeClient.AppsV1().DaemonSets(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
-	)
-	if err != nil {
+	apps := client.KubeClient.AppsV1()
+	if _, err := patchRolloutRestart(ctx, apps.DaemonSets(namespace), rolloutRESTClient(apps), input); err != nil {
 		return resource.Value{}, fmt.Errorf("failed to restart daemonset %s: %w", input.Reference.Address.ID, err)
 	}
 
@@ -220,58 +212,24 @@ func (d *DaemonSetResourcer) streamRestart(
 		return scopeErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
-
-	patch := fmt.Sprintf(
-		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"%s"}}}}}`,
-		time.Now().Format(time.RFC3339Nano),
-	)
-	patched, err := client.KubeClient.AppsV1().DaemonSets(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
-	)
+	apps := client.KubeClient.AppsV1()
+	workloads := apps.DaemonSets(namespace)
+	patched, err := patchRolloutRestart(ctx, workloads, rolloutRESTClient(apps), input)
 	if err != nil {
 		return err
 	}
 
-	diagnostic.stage, diagnostic.operation = "observation", "watch"
-	watcher, err := client.KubeClient.AppsV1().DaemonSets(namespace).Watch(
-		ctx, metav1.ListOptions{
-			FieldSelector:   fmt.Sprintf("metadata.name=%s", input.Reference.Address.ID),
-			ResourceVersion: patched.ResourceVersion,
-		},
-	)
+	watcher, err := openRolloutWatch(ctx, workloads, input, patched, diagnostic, stream)
 	if err != nil {
 		return err
 	}
 	defer watcher.Stop()
-	if input.Reference.Incarnation != nil {
-		diagnostic.operation = "get"
-		current, err := client.KubeClient.AppsV1().DaemonSets(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if err := nativeActionObjectMatches(input, current); err != nil {
-			return err
-		}
-	}
-	diagnostic.operation = "emit_ready"
-	select {
-	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 
-	parentCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeoutCause(ctx, rolloutObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
-	defer func() {
-		if resultErr != nil && ctx.Err() == context.DeadlineExceeded && parentCtx.Err() == nil {
-			resultErr = &resource.ResourceOperationError{Code: "TIMEOUT", Title: "Timed out", Message: "The rollout restart exceeded its deadline."}
-		}
-	}()
 	diagnostic.operation = "observe"
 	observations, stopObserving := rolloutObservations(ctx, watcher, time.Second, func(ctx context.Context) (*appsv1.DaemonSet, error) {
-		return client.KubeClient.AppsV1().DaemonSets(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
+		return workloads.Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
 	})
 	defer stopObserving()
 	var lastProgress [5]int32
@@ -279,30 +237,18 @@ func (d *DaemonSetResourcer) streamRestart(
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return diagnostic.observationLost(ctx, stream, ctx.Err())
 
 		case observation, ok := <-observations:
-			if err, lost := observation.failure(ok); err != nil {
+			ds, err, lost := observedRolloutWorkload(observation, ok, patched)
+			if err != nil {
 				if lost {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				return err
 			}
-			event := observation.event
-			if object, ok := event.Object.(metav1.Object); ok {
-				if err := nativeActionObjectMatches(input, object); err != nil {
-					return err
-				}
-			}
-			if event.Type != watch.Modified {
+			if observation.event.Type != watch.Modified {
 				continue
-			}
-			ds, ok := event.Object.(*appsv1.DaemonSet)
-			if !ok {
-				continue
-			}
-			if ds.UID != patched.UID || ds.Generation > patched.Generation {
-				return fmt.Errorf("requested rollout was replaced or superseded")
 			}
 			if ds.Generation < patched.Generation || ds.Status.ObservedGeneration < patched.Generation || ds.Status.ObservedGeneration < ds.Generation {
 				continue
@@ -326,13 +272,13 @@ func (d *DaemonSetResourcer) streamRestart(
 					"message": fmt.Sprintf("%d/%d nodes ready", ds.Status.NumberReady, desired),
 				})
 				if err != nil {
-					return err
+					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
 				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
-					return ctx.Err()
+					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}
 			}
 			diagnostic.operation = "observe"
@@ -347,12 +293,12 @@ func (d *DaemonSetResourcer) streamRestart(
 					"message": fmt.Sprintf("DaemonSet %s successfully restarted", input.Reference.Address.ID),
 				})
 				if err != nil {
-					return err
+					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
 				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
 				case <-ctx.Done():
-					return ctx.Err()
+					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}
 				return nil
 			}

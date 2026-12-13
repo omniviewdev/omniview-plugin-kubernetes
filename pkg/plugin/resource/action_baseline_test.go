@@ -157,7 +157,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.NoError(t, err)
 	wantCounts := map[string]int{
 		"k8s:/configmaps": 0, "k8s:/nodes": 7, "k8s:/pods": 5, "k8s:/secrets": 2, "k8s:/serviceaccounts": 3,
-		"k8s:apps/daemonsets": 4, "k8s:apps/deployments": 9, "k8s:apps/statefulsets": 7, "k8s:batch/cronjobs": 5,
+		"k8s:apps/daemonsets": 4, "k8s:apps/deployments": 10, "k8s:apps/statefulsets": 8, "k8s:batch/cronjobs": 5,
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
@@ -201,9 +201,9 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.Len(t, fixture.Actions, 18)
 	require.Len(t, fixture.ConnectionActions, 4)
 	require.Empty(t, fixture.PluginActions)
-	require.Len(t, ids, 51)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 57, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 46, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 9}, effects)
+	require.Len(t, ids, 52)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 59, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 48, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 9}, effects)
 	require.Equal(t, 4, streaming)
 
 	for id, types := range map[string][]string{
@@ -334,8 +334,8 @@ func TestActionBaselineKubernetesRBACPages(t *testing.T) {
 	}
 	var fixture struct {
 		Descriptor *sdkaction.Descriptor `json:"descriptor"`
-		Input      resourcev2.Value     `json:"input"`
-		Pages      []timedPage          `json:"pages"`
+		Input      resourcev2.Value      `json:"input"`
+		Pages      []timedPage           `json:"pages"`
 	}
 	var providerNanos int64
 	if path != "" {

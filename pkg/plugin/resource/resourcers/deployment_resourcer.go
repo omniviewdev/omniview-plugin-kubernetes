@@ -254,15 +254,8 @@ func (d *DeploymentResourcer) executeRestart(
 		return resource.Value{}, scopeErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
-	patch := fmt.Sprintf(
-		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"%s"}}}}}`,
-		time.Now().Format(time.RFC3339),
-	)
-	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
-	)
-	if err != nil {
+	apps := client.KubeClient.AppsV1()
+	if _, err := patchRolloutRestart(ctx, apps.Deployments(namespace), rolloutRESTClient(apps), input); err != nil {
 		return resource.Value{}, fmt.Errorf("failed to restart deployment %s: %w", input.Reference.Address.ID, err)
 	}
 
@@ -286,60 +279,24 @@ func (d *DeploymentResourcer) streamRestart(
 		return scopeErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
-
-	// Patch to trigger restart.
-	patch := fmt.Sprintf(
-		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"%s"}}}}}`,
-		time.Now().Format(time.RFC3339Nano),
-	)
-	patched, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
-	)
+	apps := client.KubeClient.AppsV1()
+	workloads := apps.Deployments(namespace)
+	patched, err := patchRolloutRestart(ctx, workloads, rolloutRESTClient(apps), input)
 	if err != nil {
 		return err
 	}
 
-	diagnostic.stage, diagnostic.operation = "observation", "watch"
-	// Watch the deployment for rollout completion.
-	watcher, err := client.KubeClient.AppsV1().Deployments(namespace).Watch(
-		ctx, metav1.ListOptions{
-			FieldSelector:   fmt.Sprintf("metadata.name=%s", input.Reference.Address.ID),
-			ResourceVersion: patched.ResourceVersion,
-		},
-	)
+	watcher, err := openRolloutWatch(ctx, workloads, input, patched, diagnostic, stream)
 	if err != nil {
 		return err
 	}
 	defer watcher.Stop()
-	if input.Reference.Incarnation != nil {
-		diagnostic.operation = "get"
-		current, err := client.KubeClient.AppsV1().Deployments(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if err := nativeActionObjectMatches(input, current); err != nil {
-			return err
-		}
-	}
-	diagnostic.operation = "emit_ready"
-	select {
-	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventReady}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 
-	parentCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeoutCause(ctx, rolloutObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
-	defer func() {
-		if resultErr != nil && ctx.Err() == context.DeadlineExceeded && parentCtx.Err() == nil {
-			resultErr = &resource.ResourceOperationError{Code: "TIMEOUT", Title: "Timed out", Message: "The rollout restart exceeded its deadline."}
-		}
-	}()
 	diagnostic.operation = "observe"
 	observations, stopObserving := rolloutObservations(ctx, watcher, time.Second, func(ctx context.Context) (*appsv1.Deployment, error) {
-		return client.KubeClient.AppsV1().Deployments(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
+		return workloads.Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
 	})
 	defer stopObserving()
 	var lastProgress [6]int32
@@ -347,30 +304,18 @@ func (d *DeploymentResourcer) streamRestart(
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return diagnostic.observationLost(ctx, stream, ctx.Err())
 
 		case observation, ok := <-observations:
-			if err, lost := observation.failure(ok); err != nil {
+			dep, err, lost := observedRolloutWorkload(observation, ok, patched)
+			if err != nil {
 				if lost {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				return err
 			}
-			event := observation.event
-			if object, ok := event.Object.(metav1.Object); ok {
-				if err := nativeActionObjectMatches(input, object); err != nil {
-					return err
-				}
-			}
-			if event.Type != watch.Modified {
+			if observation.event.Type != watch.Modified {
 				continue
-			}
-			dep, ok := event.Object.(*appsv1.Deployment)
-			if !ok {
-				continue
-			}
-			if dep.UID != patched.UID || dep.Generation > patched.Generation {
-				return fmt.Errorf("requested rollout was replaced or superseded")
 			}
 			if dep.Generation < patched.Generation || dep.Status.ObservedGeneration < patched.Generation || dep.Status.ObservedGeneration < dep.Generation {
 				continue
@@ -397,13 +342,13 @@ func (d *DeploymentResourcer) streamRestart(
 					"message": fmt.Sprintf("%d/%d replicas ready", dep.Status.AvailableReplicas, desired),
 				})
 				if err != nil {
-					return err
+					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
 				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", false)}:
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
-					return ctx.Err()
+					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}
 			}
 			diagnostic.operation = "observe"
@@ -417,12 +362,12 @@ func (d *DeploymentResourcer) streamRestart(
 					"message": fmt.Sprintf("Deployment %s successfully restarted", input.Reference.Address.ID),
 				})
 				if err != nil {
-					return err
+					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
 				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: complete, Activity: rolloutActivity("Deployment", input.Reference.Address.ID, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, desired, readyPods, "replicas", true)}:
 				case <-ctx.Done():
-					return ctx.Err()
+					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}
 				return nil
 			}

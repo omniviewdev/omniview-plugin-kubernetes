@@ -13,9 +13,11 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	kubecommand "k8s.io/apimachinery/pkg/util/remotecommand"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/streaming/pkg/httpstream/wsstream"
+	"k8s.io/streaming/pkg/httpstream"
+	"k8s.io/streaming/pkg/httpstream/spdy"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 )
@@ -56,57 +58,84 @@ func awaitEvent(t *testing.T, event <-chan struct{}, what string) {
 	}
 }
 
-// The command of an exec action runs over an upgraded connection that belongs to its executor, and that ends only with the context of the
-// stream: so it ends with the credential that the generation signs in with, and not at the end of the time it was allowed.
-func TestAnExecActionEndsWithTheCredentialTheGenerationSignsInWith(t *testing.T) {
-	opened, ended := make(chan struct{}), make(chan struct{})
-	var openOnce, endOnce sync.Once
+const podExecTestToken = "private-exec-credential"
+
+func newPodExecHTTPClient(t *testing.T, exec http.HandlerFunc, hold clients.CredentialHold) *clients.ClientSet {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/namespaces/default/pods/web", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"kind":"Pod","apiVersion":"v1","metadata":{"name":"web","namespace":"default"},"spec":{"containers":[{"name":"app","image":"app"}]}}`)
 	})
-	mux.HandleFunc("/api/v1/namespaces/default/pods/web/exec", func(w http.ResponseWriter, r *http.Request) {
-		conn := wsstream.NewConn(map[string]wsstream.ChannelProtocolConfig{"v5.channel.k8s.io": {Binary: true, Channels: []wsstream.ChannelType{
-			wsstream.ReadChannel, wsstream.WriteChannel, wsstream.IgnoreChannel, wsstream.WriteChannel, wsstream.ReadChannel,
-		}}})
-		_, streams, err := conn.Open(w, r)
-		if err != nil {
-			t.Errorf("open the exec streams: %v", err)
-			return
-		}
-		defer func() {
-			_ = conn.Close()
-			endOnce.Do(func() { close(ended) })
-		}()
-		openOnce.Do(func() { close(opened) })
-		_, _ = io.ReadAll(streams[0]) // Until the client goes.
-	})
+	mux.HandleFunc("/api/v1/namespaces/default/pods/web/exec", exec)
 	server := httptest.NewTLSServer(mux)
 	t.Cleanup(server.Close)
-	config := &rest.Config{Host: server.URL, TLSClientConfig: rest.TLSClientConfig{CAData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}}
+	config := &rest.Config{
+		Host:            server.URL,
+		BearerToken:     podExecTestToken,
+		TLSClientConfig: rest.TLSClientConfig{CAData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})},
+	}
 	kube, err := kubernetes.NewForConfig(config)
 	require.NoError(t, err)
-	hold := &leasedHold{}
-	client := &clients.ClientSet{Clientset: kube, KubeClient: kube, RESTConfig: config, Credential: hold}
-	request := workloadActionRequest("exec", "web", "default", map[string]interface{}{"command": []any{"sleep", "60"}, "timeoutSeconds": int64(podExecMaxTimeoutSeconds)})
-	request.Reference.Address.Type = "k8s:/pods"
-	done := make(chan error, 1)
-	go func() {
-		_, execErr := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), client, request)
-		done <- execErr
-	}()
-	awaitEvent(t, opened, "the exec session did not open")
+	return &clients.ClientSet{Clientset: kube, KubeClient: kube, RESTConfig: config, Credential: hold}
+}
 
-	hold.drop()
+// Neither a pending upgrade nor an established exec stream outlives the credential.
+func TestAnExecActionEndsWithTheCredentialTheGenerationSignsInWith(t *testing.T) {
+	for _, stage := range []string{"before upgrade", "after upgrade"} {
+		t.Run(stage, func(t *testing.T) {
+			opened, ended := make(chan struct{}), make(chan struct{})
+			var openOnce, endOnce sync.Once
+			hold := &leasedHold{}
+			t.Cleanup(hold.drop)
+			client := newPodExecHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+				defer endOnce.Do(func() { close(ended) })
+				if stage == "before upgrade" {
+					openOnce.Do(func() { close(opened) })
+					select {
+					case <-r.Context().Done():
+					case <-t.Context().Done():
+					}
+					return
+				}
+				if _, err := httpstream.Handshake(r, w, []string{kubecommand.StreamProtocolV4Name}); err != nil {
+					t.Errorf("negotiate the exec stream: %v", err)
+					return
+				}
+				conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(httpstream.Stream, <-chan struct{}) error {
+					openOnce.Do(func() { close(opened) })
+					return nil
+				})
+				if conn == nil {
+					t.Error("open the exec stream")
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				select {
+				case <-conn.CloseChan():
+				case <-t.Context().Done():
+				}
+			}, hold)
+			request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"sleep", "60"}, "timeoutSeconds": int64(podExecMaxTimeoutSeconds)})
+			request.Reference.Address.Type = "k8s:/pods"
+			done := make(chan error, 1)
+			go func() {
+				_, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), client, request)
+				done <- err
+			}()
+			awaitEvent(t, opened, "the exec session did not open")
 
-	select {
-	case execErr := <-done:
-		require.Error(t, execErr, "the action ended with the credential, and not with a result")
-		var opErr *resource.ResourceOperationError
-		require.NotErrorAs(t, execErr, &opErr, "and it was not refused")
-	case <-time.After(30 * time.Second):
-		t.Fatal("the command is still running after the credential was dropped")
+			hold.drop()
+
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
+				var opErr *resource.ResourceOperationError
+				require.NotErrorAs(t, err, &opErr, "the exec was not refused")
+			case <-time.After(30 * time.Second):
+				t.Fatal("the command is still running after the credential was dropped")
+			}
+			awaitEvent(t, ended, "the server did not see the exec connection go")
+		})
 	}
-	awaitEvent(t, ended, "the server did not see the exec connection go")
 }

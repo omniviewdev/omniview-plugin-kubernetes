@@ -184,7 +184,7 @@ func TestRBACPermissionsIncludesAggregatedSubresourceWithoutResponseKind(t *test
 	actions, err := consumer.provider.GetActions(consumer.ctx, consumer.route, "k8s:/pods")
 	require.NoError(t, err)
 	for _, action := range actions {
-		require.NotContains(t, []string{"kubernetes.scale.v1", "kubernetes.scale-update.v1"}, action.ID, "the permission inventory must not enable native editors")
+		require.NotContains(t, []string{scaleReplicasAction, editorScaleRead, editorScaleUpdate}, action.ID, "the permission inventory must not enable scale actions")
 	}
 }
 

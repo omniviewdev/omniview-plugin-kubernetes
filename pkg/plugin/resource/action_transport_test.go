@@ -28,6 +28,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 )
 
 // Only the Kubernetes API is substituted. Use the plugin's provider, SDK
@@ -198,7 +199,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 	}
 
 	deploymentActions := byType["k8s:apps/deployments"]
-	scaleRead := discoveredAction(t, deploymentActions, "kubernetes.scale.v1")
+	scaleRead := discoveredAction(t, deploymentActions, scaleReplicasAction)
 	require.Equal(t, sdkaction.EffectRead, scaleRead.Effect)
 	require.Equal(t, sdkaction.ScopeInstance, scaleRead.Scope)
 	require.Nil(t, scaleRead.Confirmation)
@@ -220,6 +221,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 	require.Equal(t, sdkaction.ScopeInstance, discoveredAction(t, crossplaneActions, "kubernetes.crossplane-apply.v1").Scope)
 
 	for _, descriptor := range []sdkaction.Descriptor{
+		discoveredAction(t, deploymentActions, "kubernetes.scale.v1"),
 		scaleUpdate,
 		discoveredAction(t, byType["k8s:/pods"], "kubernetes.pod-eviction.v1"),
 		discoveredAction(t, byType["k8s:/serviceaccounts"], "kubernetes.service-account-token.v1"),
@@ -230,7 +232,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		activationReview,
 		discoveredAction(t, crossplaneActions, "kubernetes.crossplane-apply.v1"),
 	} {
-		require.True(t, descriptor.Hidden, "%s requires input supplied by its direct caller", descriptor.ID)
+		require.True(t, descriptor.Hidden, "%s is only for direct callers", descriptor.ID)
 		require.False(t, descriptor.AgentEligible(), descriptor.ID)
 	}
 
@@ -386,6 +388,96 @@ func TestNativeConnectionQueriesThroughGRPC(t *testing.T) {
 		require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 	})
 	require.Equal(t, int32(1), discoveryReads.Load(), "rejected invocations must not reach Kubernetes")
+}
+
+func TestReadScaleThroughGRPCSeparatesMenuAndEditorResults(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var scaleReads atomic.Int32
+	var scaleUID atomic.Pointer[k8stypes.UID]
+	scaleUID.Store(new(k8stypes.UID("web-uid")))
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/checkout/deployments/web":
+			assert.Equal(t, http.MethodGet, r.Method)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"checkout","uid":"web-uid","resourceVersion":"3"}}`)
+		case "/apis/apps/v1/namespaces/checkout/deployments/web/scale":
+			assert.Equal(t, http.MethodGet, r.Method)
+			w.Header().Set("Content-Type", "application/json")
+			scaleReads.Add(1)
+			assert.NoError(t, json.NewEncoder(w).Encode(&autoscalingv1.Scale{
+				TypeMeta: metav1.TypeMeta{APIVersion: "autoscaling/v1", Kind: "Scale"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "web", Namespace: "checkout", UID: *scaleUID.Load(), ResourceVersion: "3",
+					Annotations: map[string]string{"example.com/private": "metadata-value"},
+				},
+				Spec:   autoscalingv1.ScaleSpec{Replicas: 0}, // The wire omits this zero.
+				Status: autoscalingv1.ScaleStatus{Replicas: 2, Selector: "app=web"},
+			}))
+		default:
+			return false
+		}
+		return true
+	})
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	const typ = "k8s:apps/deployments"
+	actions, err := client.GetActions(ctx, route, typ)
+	require.NoError(t, err)
+	request := func(descriptor sdkaction.Descriptor) resourcev2.ActionRequest {
+		return resourcev2.ActionRequest{
+			Route: route, Action: descriptor.ID, ExpectedDescriptor: &descriptor,
+			Input: resourcev2.Value{Kind: "map"},
+			Reference: resourcev2.ResourceReference{
+				Address: resourcev2.ResourceAddress{
+					Provider: catalog.Provider, Authority: "fixture-authority", Type: typ, ID: "web",
+					Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "checkout"}},
+				},
+				Incarnation: new("web-uid"),
+			},
+		}
+	}
+
+	menu := discoveredAction(t, actions, scaleReplicasAction)
+	require.Equal(t, "Read scale", menu.Label)
+	require.False(t, menu.Hidden)
+	require.NotNil(t, menu.OutputSchema)
+	require.ElementsMatch(t, []string{"currentReplicas", "desiredReplicas"}, menu.OutputSchema.Required)
+	summary, err := client.Action(ctx, request(menu))
+	require.NoError(t, err)
+	require.Equal(t, editorTestValue(t, map[string]any{"currentReplicas": int64(2), "desiredReplicas": int64(0)}), summary)
+	require.NoError(t, resourcev2.ValidateSchemaValue(*menu.OutputSchema, summary))
+	require.Error(t, resourcev2.ValidateSchemaValue(*menu.OutputSchema, editorTestValue(t, map[string]any{
+		"currentReplicas": int64(2), "desiredReplicas": int64(0), "selector": "app=web",
+	})), "the schema must reject extra fields")
+
+	for _, tc := range []struct {
+		name string
+		uid  k8stypes.UID
+	}{
+		{"replacement after parent GET", "replacement-uid"},
+		{"missing Scale UID", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The parent GET still reports the requested UID.
+			scaleUID.Store(new(tc.uid))
+			summary, err := client.Action(ctx, request(menu))
+			require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+			require.Zero(t, summary, "unidentified Scale counts must not reach the menu")
+		})
+	}
+
+	// The hidden editor protocol still returns the full Scale without requiring its UID.
+	scaleUID.Store(new(k8stypes.UID("")))
+	editor := discoveredAction(t, actions, "kubernetes.scale.v1")
+	require.True(t, editor.Hidden)
+	require.False(t, editor.AgentEligible())
+	raw, err := client.Action(ctx, request(editor))
+	require.NoError(t, err)
+	require.Equal(t, "Scale", raw.Map["kind"].String)
+	require.Equal(t, "3", raw.Map["metadata"].Map["resourceVersion"].String, "the editor needs the observed revision for its update")
+	require.Equal(t, "app=web", raw.Map["status"].Map["selector"].String)
+	require.Equal(t, int32(4), scaleReads.Load())
 }
 
 func TestCallerOnlyEditorActionsThroughGRPC(t *testing.T) {
