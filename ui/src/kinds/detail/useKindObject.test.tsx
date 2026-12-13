@@ -323,6 +323,56 @@ describe('the original record that may establish a placement or resource operati
     }
   });
 
+  it('offers action evidence only for the live, versioned object occupying this route', () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    wanted.record.reference.incarnation = 'deployment:current';
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockImplementation((host) => host === wanted ? root : undefined);
+    const baseline: Answer = {
+      types: [{ type: DEPLOYMENTS.type, operations: ['enumerate', 'sourceUpdates', 'action'] }],
+      collection: [wanted],
+      live: true,
+    };
+    answer(baseline);
+    const mounted = render();
+    const actionRecord = mounted.result.current.actionRecord;
+    expect(actionRecord?.()).toBe(wanted);
+    extensionRoot.mockReturnValue(undefined);
+    expect(actionRecord?.()).toBeUndefined();
+    expect(mounted.result.current.record).toBe(wanted);
+
+    extensionRoot.mockReturnValue(root);
+    for (const change of [
+      { fetching: true },
+      { live: false, synced: true, source: { state: 'finished' } },
+      { publication: { viewGeneration: 'retained' } },
+      { current: false },
+    ] satisfies Answer[]) {
+      answer({ ...baseline, ...change });
+      mounted.rerender({});
+      expect(mounted.result.current.record).toBe(wanted);
+      expect(mounted.result.current.actionRecord?.()).toBeUndefined();
+    }
+
+    for (const altered of [structuredClone(wanted), structuredClone(wanted)]) {
+      if (altered === wanted) throw new Error('Expected a separate fixture');
+    }
+    const unversioned = structuredClone(wanted);
+    delete unversioned.record.reference.incarnation;
+    const wrongScope = structuredClone(wanted);
+    wrongScope.record.reference.address.scope = [
+      ...wrongScope.record.reference.address.scope,
+      { dimension: 'namespace', value: 'elsewhere' },
+    ];
+    for (const record of [unversioned, wrongScope]) {
+      answer({ ...baseline, collection: [record] });
+      mounted.rerender({});
+      expect(mounted.result.current.actionRecord?.()).toBeUndefined();
+    }
+  });
+
   it('accepts a finished snapshot for Delete without treating it as a live launch witness', () => {
     const wanted = node('kind-control-plane');
     wanted.route.connection = 'kind-a';

@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -110,6 +111,30 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 			require.Contains(t, descriptor.Confirmation.Title, "{name}")
 			require.NotEmpty(t, strings.TrimSpace(descriptor.Confirmation.Message))
 			require.NotEmpty(t, strings.TrimSpace(descriptor.Confirmation.Label))
+		}
+	}
+
+	for _, typ := range []string{"k8s:apps/deployments", "k8s:apps/statefulsets", "k8s:apps/daemonsets"} {
+		tracked := discoveredAction(t, byType[typ], "restart")
+		require.True(t, tracked.Streaming)
+		require.True(t, tracked.Bulk)
+		require.NotNil(t, tracked.Presentation)
+		require.True(t, tracked.Presentation.Primary)
+		require.Equal(t, "Rollout Restart", tracked.Label)
+
+		immediate := discoveredAction(t, byType[typ], "rollout-restart")
+		require.False(t, immediate.Streaming)
+		require.False(t, immediate.Bulk)
+		require.Equal(t, "Restart without waiting", immediate.Label)
+		require.NotNil(t, immediate.Presentation)
+		require.NotNil(t, immediate.Presentation.Palette)
+		require.False(t, *immediate.Presentation.Palette)
+		require.True(t, immediate.AgentEligible(), "the finite variant still serves MCP")
+
+		if typ == "k8s:apps/deployments" {
+			require.NotNil(t, tracked.Presentation.Palette)
+			require.True(t, *tracked.Presentation.Palette)
+			require.Equal(t, "Mod+Alt+R", tracked.Keybinding)
 		}
 	}
 
@@ -221,6 +246,76 @@ func TestNativeDrainAdmissionThroughGRPC(t *testing.T) {
 	}
 	require.Equal(t, sdkaction.EventComplete, terminal.Type)
 	require.Equal(t, int32(1), patches.Load())
+}
+
+func TestNativeDeploymentRestartCompletesThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	deploymentJSON := func(restartedAt string, generation, observed int, revision string) string {
+		return fmt.Sprintf(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"checkout","uid":"web-uid","resourceVersion":%q,"generation":%d},"spec":{"replicas":1,"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}},"status":{"observedGeneration":%d,"replicas":1,"updatedReplicas":1,"availableReplicas":1}}`, revision, generation, restartedAt, observed)
+	}
+	var restartedAt atomic.Pointer[string]
+	var patches atomic.Int32
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/checkout/deployments/web":
+			if r.Method == http.MethodPatch {
+				var patch appsv1.Deployment
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&patch))
+				assert.Equal(t, "web-uid", string(patch.UID))
+				timestamp := patch.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"]
+				_, err := time.Parse(time.RFC3339Nano, timestamp)
+				assert.NoError(t, err)
+				restartedAt.Store(&timestamp)
+				patches.Add(1)
+				_, _ = io.WriteString(w, deploymentJSON(timestamp, 2, 1, "2"))
+			} else if timestamp := restartedAt.Load(); timestamp != nil {
+				_, _ = io.WriteString(w, deploymentJSON(*timestamp, 2, 2, "3"))
+			} else {
+				_, _ = io.WriteString(w, deploymentJSON("", 1, 1, "1"))
+			}
+		case "/apis/apps/v1/namespaces/checkout/deployments":
+			assert.Equal(t, "true", r.URL.Query().Get("watch"))
+			assert.Equal(t, "metadata.name=web", r.URL.Query().Get("fieldSelector"))
+			assert.Equal(t, "2", r.URL.Query().Get("resourceVersion"))
+			if timestamp := restartedAt.Load(); timestamp != nil {
+				_, _ = fmt.Fprintf(w, "{\"type\":\"MODIFIED\",\"object\":%s}\n", deploymentJSON(*timestamp, 2, 2, "3"))
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}
+		case "/apis/apps/v1/namespaces/checkout/replicasets":
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"ReplicaSetList","items":[{"metadata":{"name":"web-new","uid":"rs-uid","ownerReferences":[{"kind":"Deployment","name":"web","uid":"web-uid","controller":true}]}}]}`)
+		case "/api/v1/namespaces/checkout/pods":
+			if timestamp := restartedAt.Load(); timestamp != nil {
+				_, _ = fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"web-new-pod","annotations":{"kubectl.kubernetes.io/restartedAt":%q},"ownerReferences":[{"kind":"ReplicaSet","name":"web-new","uid":"rs-uid","controller":true}]},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`, *timestamp)
+			}
+		default:
+			return false
+		}
+		return true
+	})
+
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+		Address: resourcev2.ResourceAddress{
+			Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:apps/deployments", ID: "web",
+			Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "checkout"}},
+		},
+		Incarnation: new("web-uid"),
+	}, "restart")
+	request.OperationID = "fixture-restart-complete"
+	events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 8)
+	require.NoError(t, client.StreamAction(ctx, request, events))
+	close(events)
+	var terminal sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
+	for event := range events {
+		terminal = event
+	}
+	require.Equal(t, int32(1), patches.Load())
+	require.Equal(t, sdkaction.EventComplete, terminal.Type)
+	require.NotNil(t, terminal.Data)
+	require.Equal(t, "Deployment web successfully restarted", terminal.Data.Map["message"].String)
 }
 
 func TestNativeRestartAdmissionAndCancellationThroughGRPC(t *testing.T) {

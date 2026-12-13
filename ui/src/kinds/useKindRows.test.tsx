@@ -124,24 +124,26 @@ function answer({
   } as never);
   const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority };
   resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: targetAdmission, target: admittedTarget, catalogRevision } : undefined, error: targetError, refetch: refetchTarget } as never);
+  const data = collection === undefined ? undefined : {
+    records: collection,
+    sourcePage: { count: { kind: 'exact', value: String(collection.length) } },
+    view: viewGeneration === undefined ? undefined : {
+      viewGeneration,
+      readableGeneration: readableSnapshot ? viewGeneration : undefined,
+      coverage: enumeration === undefined ? undefined : { enumeration },
+    },
+  };
   resources.mockImplementation(((options: { collection?: boolean }) => options.collection
     ? {
       resources: {
-        data: collection ? {
-          records: collection,
-          sourcePage: { count: { kind: 'exact', value: String(collection.length) } },
-          view: viewGeneration === undefined ? undefined : {
-            viewGeneration,
-            readableGeneration: readableSnapshot ? viewGeneration : undefined,
-            coverage: enumeration === undefined ? undefined : { enumeration },
-          },
-        } : undefined,
+        data,
         error: collectionError,
         isFetching: fetching,
         isPlaceholderData: placeholder,
         isSuccess: collection !== undefined && collectionError === null,
         refetch: refetchCollection,
       },
+      acquired: data === undefined ? undefined : { page: data },
       view: collection && count ? { count } : undefined,
       source: source === null ? undefined : source ?? (viewGeneration === undefined ? undefined : { state: 'following' }),
       isLive: live,
@@ -304,6 +306,97 @@ describe('a remount that finds its rows retained', () => {
 
     expect(again.frames[0]).toBe('snapshot:2');
     expect(again.result.current).toMatchObject({ complete: true, refreshing: false });
+  });
+});
+
+describe('live actions on a filtered Kubernetes list', () => {
+  it('offers only the displayed namespace scope even when the acquisition reads every namespace', async () => {
+    const namespaces = Array.from({ length: MAX_NAMESPACE_READS + 1 }, (_, index) => `namespace-${index}`);
+    const inside = pod('cart-api', namespaces[0]);
+    const outside = pod('cart-api', 'elsewhere');
+    inside.record.reference.incarnation = 'inside-uid';
+    outside.record.reference.incarnation = 'outside-uid';
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockReturnValue(root);
+    const baseline: Answer = {
+      types: [{ ...podType, operations: [...podType.operations, 'action'] }],
+      collection: [inside, outside],
+      viewGeneration: 'actions-wide',
+      enumeration: 'exhausted',
+      live: true,
+    };
+    answer(baseline);
+    vi.mocked(runtime.useConnections).mockReturnValue({
+      connections: { data: [{ id: 'kind-a', name: 'Cluster A' }], isPending: false },
+    } as never);
+    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
+      supported: false, transportAvailable: false, isLoading: false, refresh: vi.fn(async () => undefined),
+    });
+    const context: ContextV1 = {
+      plugin: 'kubernetes-actions-wide',
+      route: { page: 'pods', connection: 'kind-a', params: {} },
+      scope: [{ dimension: 'namespace', match: 'oneOf', values: namespaces }],
+    };
+    const { result, rerender } = renderHook((ctx: ContextV1) => useKindPage(podDefinition, ctx), { initialProps: context });
+    await waitFor(() => expect(result.current.source.rows.map((row) => row.namespace)).toEqual([namespaces[0]]));
+    const [shown] = result.current.source.rows;
+    expect(result.current.actionRecord?.(shown)).toBe(inside);
+    expect(result.current.actionRecord?.(podDefinition.model.row(outside))).toBeUndefined();
+    expect(result.current.actionTypeTarget).toEqual({
+      provider: 'kubernetes', authority: target.authority, type: podDefinition.type,
+      scope: [{ dimension: 'namespace', match: 'oneOf', values: namespaces }],
+    });
+
+    const newScope = [...namespaces.slice(1), 'elsewhere'].sort();
+    rerender({ ...context, scope: [{ dimension: 'namespace', match: 'oneOf', values: newScope }] });
+    await waitFor(() => expect(result.current.source.rows.map((row) => row.namespace)).toEqual(['elsewhere']));
+    expect(result.current.actionRecord?.(shown)).toBeUndefined();
+    expect(result.current.actionRecord?.(result.current.source.rows[0])).toBe(outside);
+    expect(result.current.actionTypeTarget?.scope).toEqual([{ dimension: 'namespace', match: 'oneOf', values: newScope }]);
+
+    rerender({ ...context, route: { ...context.route, connection: 'removed' } });
+    expect(result.current.actionTypeTarget).toBeUndefined();
+    expect(result.current.actionRecord?.(shown)).toBeUndefined();
+  });
+
+  it('does not offer actions on visible rows while refreshing or after their live witness is revoked', async () => {
+    const original = pod('cart-api');
+    original.record.reference.incarnation = 'first-uid';
+    const replacement = pod('cart-api');
+    replacement.record.reference.incarnation = 'second-uid';
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockReturnValue(root);
+    const baseline: Answer = {
+      types: [{ ...podType, operations: [...podType.operations, 'action'] }],
+      collection: [original],
+      viewGeneration: 'actions-live',
+      enumeration: 'exhausted',
+      live: true,
+    };
+    answer(baseline);
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, {
+      pluginID: 'kubernetes-actions-live', connectionID: 'kind-a', filterList: true, allowActions: true,
+    }));
+    await waitFor(() => expect(result.current.rows[0]?.name).toBe('cart-api'));
+    const [shown] = result.current.rows;
+    expect(result.current.actionRecord?.(shown)).toBe(original);
+
+    answer({ ...baseline, fetching: true });
+    rerender();
+    expect(result.current.rows[0]).toBe(shown);
+    expect(result.current.actionRecord?.(shown)).toBeUndefined();
+    expect(result.current.actionTypeTarget).toBeUndefined();
+
+    answer({ ...baseline, collection: [replacement] });
+    rerender();
+    await waitFor(() => expect(result.current.rows[0]?.resourceReference?.incarnation).toBe('second-uid'));
+    const [latest] = result.current.rows;
+    expect(result.current.actionRecord?.(shown)).toBeUndefined();
+    expect(result.current.actionRecord?.(latest)).toBe(replacement);
+
+    extensionRoot.mockReturnValue(undefined);
+    expect(result.current.rows[0]).toBe(latest);
+    expect(result.current.actionRecord?.(latest)).toBeUndefined();
   });
 });
 

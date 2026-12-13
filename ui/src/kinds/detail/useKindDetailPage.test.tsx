@@ -128,6 +128,24 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     rerender(context({ params: { namespace: 'checkout', name: 'payment-gateway' } }));
     expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ name: 'payment-gateway' }));
   });
+
+  it('offers the displayed resource for actions only on the exact, unambiguous route', () => {
+    const record = hostRecord({ metadata: { name: 'cart-api', namespace: 'checkout' } }, 'deployment:cart-api', DEPLOYMENT.type);
+    record.route.connection = idOf('kind-a');
+    record.record.reference.incarnation = 'deployment:current';
+    useKindObject.mockReturnValue(view({ record, actionRecord: () => record }));
+    const { result, rerender } = mount();
+    expect(result.current.actionRecord?.()).toBe(record);
+
+    know('kind-a', 'kind-b');
+    rerender(context());
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.actionRecord?.()).toBeUndefined();
+
+    rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api', namespace: 'checkout', connection: idOf('kind-b') } }));
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.actionRecord?.()).toBeUndefined();
+  });
 });
 
 describe('useKindDetailPage: the scope lane is there from the first render', () => {
