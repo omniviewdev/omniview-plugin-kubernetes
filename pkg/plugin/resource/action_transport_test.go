@@ -24,7 +24,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -146,6 +148,9 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 	require.NotNil(t, scaleRead.ParamsSchema)
 	require.NotNil(t, scaleRead.ParamsSchema.AdditionalProperties)
 	require.False(t, *scaleRead.ParamsSchema.AdditionalProperties)
+	require.True(t, scaleRead.AgentEligible(), "a schema-backed scale read remains available to MCP")
+	require.False(t, discoveredAction(t, deploymentActions, "scale").Hidden)
+	require.True(t, discoveredAction(t, deploymentActions, workloadRBACAction).AgentEligible())
 	scaleUpdate := discoveredAction(t, deploymentActions, "kubernetes.scale-update.v1")
 	require.Equal(t, sdkaction.EffectWrite, scaleUpdate.Effect)
 	require.Equal(t, sdkaction.ScopeInstance, scaleUpdate.Scope)
@@ -156,6 +161,21 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 	require.Equal(t, sdkaction.ScopeInstance, activationReview.Scope)
 	require.Nil(t, activationReview.Confirmation)
 	require.Equal(t, sdkaction.ScopeInstance, discoveredAction(t, crossplaneActions, "kubernetes.crossplane-apply.v1").Scope)
+
+	for _, descriptor := range []sdkaction.Descriptor{
+		scaleUpdate,
+		discoveredAction(t, byType["k8s:/pods"], "kubernetes.pod-eviction.v1"),
+		discoveredAction(t, byType["k8s:/serviceaccounts"], "kubernetes.service-account-token.v1"),
+		discoveredAction(t, byType["k8s:certificates.k8s.io/certificatesigningrequests"], "kubernetes.csr-approval.v1"),
+		discoveredAction(t, byType["k8s:cert-manager.io/certificates"], "kubernetes.cert-manager.v1"),
+		discoveredAction(t, byType["k8s:metrics.k8s.io/pods"], "kubernetes.metrics.v1"),
+		discoveredAction(t, deploymentActions, "kubernetes.references.v1"),
+		activationReview,
+		discoveredAction(t, crossplaneActions, "kubernetes.crossplane-apply.v1"),
+	} {
+		require.True(t, descriptor.Hidden, "%s requires input supplied by its direct caller", descriptor.ID)
+		require.False(t, descriptor.AgentEligible(), descriptor.ID)
+	}
 
 	for _, descriptor := range []sdkaction.Descriptor{
 		discoveredAction(t, byType["k8s:/secrets"], secretValueAction),
@@ -192,6 +212,88 @@ func discoveredStreamRequest(t *testing.T, ctx context.Context, client *resource
 		Route: route, Reference: ref, Action: id, ExpectedDescriptor: &descriptor,
 		Input: resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{}},
 	}
+}
+
+func TestCallerOnlyEditorActionsThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var scaleWrites, evictions atomic.Int32
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/apps/v1/namespaces/checkout/deployments/web":
+			assert.Equal(t, http.MethodGet, r.Method)
+			_, _ = io.WriteString(w, `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"checkout","uid":"web-uid","resourceVersion":"3"}}`)
+		case "/apis/apps/v1/namespaces/checkout/deployments/web/scale":
+			assert.Equal(t, http.MethodPut, r.Method)
+			var scale autoscalingv1.Scale
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&scale))
+			assert.Equal(t, "web", scale.Name)
+			assert.Equal(t, "checkout", scale.Namespace)
+			assert.Equal(t, "3", scale.ResourceVersion)
+			assert.Equal(t, int32(4), scale.Spec.Replicas)
+			scaleWrites.Add(1)
+			_, _ = io.WriteString(w, `{"apiVersion":"autoscaling/v1","kind":"Scale","metadata":{"name":"web","namespace":"checkout","resourceVersion":"4"},"spec":{"replicas":4}}`)
+		case "/api/v1/namespaces/checkout/pods/web-1":
+			assert.Equal(t, http.MethodGet, r.Method)
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-1","namespace":"checkout","uid":"pod-uid","resourceVersion":"9"}}`)
+		case "/api/v1/namespaces/checkout/pods/web-1/eviction":
+			assert.Equal(t, http.MethodPost, r.Method)
+			var body policyv1.Eviction
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			assert.Equal(t, "web-1", body.Name)
+			assert.Equal(t, "checkout", body.Namespace)
+			if assert.NotNil(t, body.DeleteOptions) && assert.NotNil(t, body.DeleteOptions.Preconditions) {
+				if uid := body.DeleteOptions.Preconditions.UID; assert.NotNil(t, uid) {
+					assert.Equal(t, "pod-uid", string(*uid))
+				}
+				assert.Equal(t, new("9"), body.DeleteOptions.Preconditions.ResourceVersion)
+			}
+			evictions.Add(1)
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Status","status":"Success","code":201}`)
+		default:
+			return false
+		}
+		return true
+	})
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+
+	for _, editor := range []struct {
+		name, uid, typ, action string
+		body                   map[string]any
+	}{
+		{
+			name: "web", uid: "web-uid", typ: "k8s:apps/deployments", action: editorScaleUpdate,
+			body: map[string]any{"apiVersion": "autoscaling/v1", "kind": "Scale", "metadata": map[string]any{"name": "web", "resourceVersion": "3"}, "spec": map[string]any{"replicas": int64(4)}},
+		},
+		{
+			name: "web-1", uid: "pod-uid", typ: "k8s:/pods", action: "kubernetes.pod-eviction.v1",
+			body: map[string]any{"apiVersion": "policy/v1", "kind": "Eviction", "metadata": map[string]any{"name": "web-1"}},
+		},
+	} {
+		actions, err := client.GetActions(ctx, route, editor.typ)
+		require.NoError(t, err)
+		descriptor := discoveredAction(t, actions, editor.action)
+		require.True(t, descriptor.Hidden, "hidden actions remain available by exact catalog lookup")
+		result, err := client.Action(ctx, resourcev2.ActionRequest{
+			Route: route, Action: descriptor.ID, ExpectedDescriptor: &descriptor, Input: editorTestValue(t, editor.body),
+			Reference: resourcev2.ResourceReference{
+				Address: resourcev2.ResourceAddress{
+					Provider: catalog.Provider, Authority: "fixture-authority", Type: editor.typ, ID: editor.name,
+					Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "checkout"}},
+				},
+				Incarnation: &editor.uid,
+			},
+		})
+		require.NoError(t, err)
+		if editor.action == editorScaleUpdate {
+			require.Equal(t, "4", result.Map["spec"].Map["replicas"].Int)
+		} else {
+			require.True(t, result.Map["accepted"].Bool)
+		}
+	}
+	require.Equal(t, int32(1), scaleWrites.Load())
+	require.Equal(t, int32(1), evictions.Load())
 }
 
 func TestNativeDrainAdmissionThroughGRPC(t *testing.T) {

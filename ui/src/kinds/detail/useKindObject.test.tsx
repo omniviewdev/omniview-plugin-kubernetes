@@ -38,7 +38,10 @@ const namespaced = (namespace: string, name: string) => [
 ];
 const clusterScoped = (name: string) => [{ dimension: 'name', match: 'oneOf', values: [name] }];
 
-const target = (type: string, scope: unknown) => ({ route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type, scope, representation: 'kubernetes.object.v1/v1' });
+const target = (type: string, scope: unknown) => {
+  const group = type.slice('k8s:'.length, type.indexOf('/'));
+  return { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type, scope, representation: `kubernetes.object.v1/${group ? `${group}/v1` : 'v1'}` };
+};
 
 const deployment = (name: string, namespace = 'checkout') => hostRecord({ metadata: { name, namespace }, spec: { replicas: 3 } }, `row:${namespace}/${name}`, DEPLOYMENTS.type);
 const node = (name: string) => {
@@ -363,7 +366,9 @@ describe('the original record that may establish a placement or resource operati
       ...wrongScope.record.reference.address.scope,
       { dimension: 'namespace', value: 'elsewhere' },
     ];
-    for (const record of [unversioned, wrongScope]) {
+    const wrongRepresentation = structuredClone(wanted);
+    wrongRepresentation.record.representation.id = 'kubernetes.object.v1/v1';
+    for (const record of [unversioned, wrongScope, wrongRepresentation]) {
       answer({ ...baseline, collection: [record] });
       mounted.rerender({});
       expect(mounted.result.current.actionRecord?.()).toBeUndefined();
