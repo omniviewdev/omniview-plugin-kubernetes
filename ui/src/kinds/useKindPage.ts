@@ -57,17 +57,21 @@ export function kindFrame(kind: Pick<KindDefinition<KindRow>, 'namespaced' | 'no
 export function useKindPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   { plugin, route, scope: selection, deleteResources }: ContextV1,
+  hostActions = true,
 ): ListFilterPageViewV1<TRow> {
   const connection = useChosenConnection(plugin, route.connection);
   const { chosen, pending } = connection;
   const narrowed = useNamespaceScope(selection);
   const scope = narrowed ?? ALL_NAMESPACES;
-  const allowDelete = deleteResources !== undefined && route.page === kind.page && connection.unambiguous;
+  const ownRoute = route.page === kind.page && connection.unambiguous;
+  const allowDelete = deleteResources !== undefined && ownRoute;
+  const allowActions = hostActions && ownRoute && !Object.hasOwn(route.params, 'connection');
   const view = useKindRows(kind, {
     pluginID: plugin,
     connectionID: chosen?.id,
     scope: narrowed,
     ...(allowDelete ? { allowDelete } : {}),
+    ...(allowActions ? { allowActions } : {}),
     filterList: true,
   });
   const { state, connect } = view;
@@ -130,6 +134,8 @@ export function useKindPage<TRow extends KindRow>(
     frame,
     source: kindFilterListSource(view, kind.nouns.other),
     deleteTarget: view.deleteTarget,
-    selectionIdentity: view.deleteTarget === undefined ? undefined : selectionIdentity,
+    selectionIdentity: allowActions || view.deleteTarget !== undefined ? selectionIdentity : undefined,
+    actionTypeTarget: view.actionTypeTarget,
+    actionRecord: view.actionRecord,
   };
 }

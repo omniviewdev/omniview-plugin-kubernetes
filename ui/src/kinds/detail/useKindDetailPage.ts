@@ -214,5 +214,7 @@ export function useKindDetailPage(
     ...edited,
     source: withHistory,
     resourceReference: source.view === undefined ? undefined : record?.record.reference,
+    actionRecord: actionable && connection.unambiguous && source.view !== undefined &&
+      (inNamespace || !Object.hasOwn(route.params, 'namespace')) ? view.actionRecord : undefined,
   };
 }

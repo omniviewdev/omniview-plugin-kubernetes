@@ -71,6 +71,7 @@ type Answer = {
   readonly targetError?: unknown;
   readonly targetAdmission?: string;
   readonly targetAuthority?: string;
+  readonly targetScope?: runtime.QueryScope;
   readonly catalogRevision?: string;
   /** The collection: records once its snapshot is complete. */
   readonly collection?: readonly HostRecord[];
@@ -103,7 +104,7 @@ const dimension = (name: string) => ({ name, allowEmpty: false });
 
 function answer({
   phase = 'connected', message, types = [podType], catalogError = null,
-  target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, catalogRevision = 'epoch-a/catalog',
+  target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, targetScope = target.scope, catalogRevision = 'epoch-a/catalog',
   collection, viewGeneration, readableSnapshot = true, enumeration, collectionError = null, count,
   source, fetching = false, placeholder = false, live = false, syncing = false, synced = live, current = true, deleteScope = [],
   page, nextCursor, pageError = null, pageCount = { kind: 'unknown' },
@@ -122,7 +123,7 @@ function answer({
       refetch: refetchCatalog,
     },
   } as never);
-  const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority };
+  const admittedTarget = { ...target, type: types[0]?.type ?? target.type, authority: targetAuthority, scope: targetScope };
   resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: targetAdmission, target: admittedTarget, catalogRevision } : undefined, error: targetError, refetch: refetchTarget } as never);
   const data = collection === undefined ? undefined : {
     records: collection,
@@ -321,6 +322,7 @@ describe('live actions on a filtered Kubernetes list', () => {
     const baseline: Answer = {
       types: [{ ...podType, operations: [...podType.operations, 'action'] }],
       collection: [inside, outside],
+      targetScope: [{ dimension: 'namespace', match: 'any' }, { dimension: 'name', match: 'any' }],
       viewGeneration: 'actions-wide',
       enumeration: 'exhausted',
       live: true,
@@ -344,7 +346,7 @@ describe('live actions on a filtered Kubernetes list', () => {
     expect(result.current.actionRecord?.(podDefinition.model.row(outside))).toBeUndefined();
     expect(result.current.actionTypeTarget).toEqual({
       provider: 'kubernetes', authority: target.authority, type: podDefinition.type,
-      scope: [{ dimension: 'namespace', match: 'oneOf', values: namespaces }],
+      scope: [{ dimension: 'namespace', match: 'oneOf', values: namespaces }, { dimension: 'name', match: 'any' }],
     });
 
     const newScope = [...namespaces.slice(1), 'elsewhere'].sort();
@@ -352,7 +354,9 @@ describe('live actions on a filtered Kubernetes list', () => {
     await waitFor(() => expect(result.current.source.rows.map((row) => row.namespace)).toEqual(['elsewhere']));
     expect(result.current.actionRecord?.(shown)).toBeUndefined();
     expect(result.current.actionRecord?.(result.current.source.rows[0])).toBe(outside);
-    expect(result.current.actionTypeTarget?.scope).toEqual([{ dimension: 'namespace', match: 'oneOf', values: newScope }]);
+    expect(result.current.actionTypeTarget?.scope).toEqual([
+      { dimension: 'namespace', match: 'oneOf', values: newScope }, { dimension: 'name', match: 'any' },
+    ]);
 
     rerender({ ...context, route: { ...context.route, connection: 'removed' } });
     expect(result.current.actionTypeTarget).toBeUndefined();

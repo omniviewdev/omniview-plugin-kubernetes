@@ -3,7 +3,8 @@ import { useCallback, useMemo, useState } from 'react';
 
 import type { ResourceDeleteTargetV1 } from '../../contract/v1';
 import type { KindDetail } from '../definition';
-import { matchesAcquisition, resourceDeleteTarget } from '../delete';
+import { resourceDeleteTarget } from '../delete';
+import { liveActionRecord, matchesAcquisition } from '../evidence';
 import { readKindState, type KindFailure, type KindState } from '../state';
 import { FIRST_SET, PLUGIN_ID, settled } from '../useKindRows';
 
@@ -30,6 +31,8 @@ export type KindObjectView = {
   readonly currentRecord: HostRecord | undefined;
   /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
   readonly currentTarget?: ResolvedResourceTarget | undefined;
+  /** Returns the original displayed record while its live witness still holds. */
+  readonly actionRecord?: (() => HostRecord | undefined) | undefined;
   /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
   readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
@@ -183,6 +186,12 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     }
   }
   const readable = admitted !== undefined && admitted.record.representation.id === acquired?.target.representation ? admitted : undefined;
+  const currentRecord = collection.isLive ? observed : undefined;
+  const actionRecord = useMemo(() => {
+    if (currentRecord === undefined || acquired === undefined || !collection.resources.isSuccess ||
+      !served?.capabilities.some((capability) => capability.operation === 'action')) return undefined;
+    return () => liveActionRecord(currentRecord, acquired.target.representation, name, inNamespace ? namespace : undefined);
+  }, [currentRecord, acquired, collection.resources.isSuccess, served, name, inNamespace, namespace]);
 
   return {
     state,
@@ -190,8 +199,9 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     record,
     readableRecord: readable,
     readableTarget: readable === undefined ? undefined : acquired,
-    currentRecord: collection.isLive ? observed : undefined,
-    currentTarget: collection.isLive && observed !== undefined ? acquired : undefined,
+    currentRecord,
+    currentTarget: currentRecord === undefined ? undefined : acquired,
+    actionRecord,
     deleteTarget,
     deleted: state.kind === 'empty' && shown === identity,
     live: collection.isLive,

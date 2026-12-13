@@ -132,11 +132,12 @@ func (d *DaemonSetResourcer) GetActions(
 		},
 		{
 			ID:           "rollout-restart",
-			Label:        "Rollout Restart",
+			Label:        "Restart without waiting",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "LuRefreshCw",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
+			Presentation: &sdkaction.Presentation{Primary: false, Palette: new(false), Agent: nil},
 			Confirmation: rolloutRestartConfirmation("DaemonSet"),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 		},

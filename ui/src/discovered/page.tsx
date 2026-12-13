@@ -82,7 +82,8 @@ function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableCol
 }
 
 function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindRow>; readonly context: CustomPageContextV1 }) {
-  const { source } = useKindPage(kind, context);
+  // Custom pages draw their own table and do not have host list action surfaces.
+  const { source } = useKindPage(kind, context, false);
   const columns = useMemo(() => discoveredColumns(kind), [kind]);
   const state = source.state.kind === 'failed' ? { kind: 'error' as const, message: source.state.message, onRetry: source.state.retry }
     : source.state.kind === 'loading' ? { kind: 'loading' as const }

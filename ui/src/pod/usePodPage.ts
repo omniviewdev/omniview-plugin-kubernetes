@@ -209,5 +209,6 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     ...edited,
     source: withHistory,
     resourceReference: presented === undefined ? undefined : record?.record.reference,
+    actionRecord: actionable && connection.unambiguous && presented !== undefined ? view.actionRecord : undefined,
   };
 }

@@ -356,9 +356,6 @@ describe('the original record that may establish a placement or resource operati
       expect(mounted.result.current.actionRecord?.()).toBeUndefined();
     }
 
-    for (const altered of [structuredClone(wanted), structuredClone(wanted)]) {
-      if (altered === wanted) throw new Error('Expected a separate fixture');
-    }
     const unversioned = structuredClone(wanted);
     delete unversioned.record.reference.incarnation;
     const wrongScope = structuredClone(wanted);

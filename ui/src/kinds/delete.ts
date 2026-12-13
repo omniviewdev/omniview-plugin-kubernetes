@@ -4,13 +4,7 @@ import type { HostRecord, ResolvedResourceTarget, ResourceCapability } from '@om
 import type { ContextV1, ResourceDeleteTargetV1 } from '../contract/v1';
 
 import type { KindActions } from './definition';
-
-/** A retained record can still be displayed, but only its own acquisition may supply an action. */
-export function matchesAcquisition(host: HostRecord, { targetId, target }: ResolvedResourceTarget): boolean {
-  const { address } = host.record.reference;
-  return host.targetId === targetId && host.route.connection === target.route.connection &&
-    address.provider === target.provider && address.authority === target.authority && address.type === target.type;
-}
+import { matchesAcquisition, matchesNativeIdentity } from './evidence';
 
 export function deletionInProgress(host: HostRecord | undefined): boolean {
   const body = host?.record.body;
@@ -36,15 +30,7 @@ export function resourceDeleteTarget(
   namespace: string | undefined,
 ): ResourceDeleteTargetV1 | undefined {
   const { reference, sourceRevision } = host.record;
-  const { address, incarnation } = reference;
-  if (!matchesAcquisition(host, acquired) || address.provider !== 'kubernetes' || !address.authority ||
-    !incarnation || !name || address.id !== name || deletionInProgress(host)) {
-    return undefined;
-  }
-
-  const [scope] = address.scope;
-  if (namespace === undefined ? address.scope.length !== 0 :
-    !namespace || address.scope.length !== 1 || scope?.dimension !== 'namespace' || scope.value !== namespace) {
+  if (!matchesAcquisition(host, acquired) || !matchesNativeIdentity(reference, name, namespace) || deletionInProgress(host)) {
     return undefined;
   }
 
