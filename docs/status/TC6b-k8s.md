@@ -1,6 +1,6 @@
 # TC6b-k8s: the columns of the plugin's custom pages (the discovered kinds, the Connections table), on the host's store
 
-Branch `discovered-columns`, cut from `feature/ui-next` at 0960e789 (#395). UI only; Go untouched. Host: `discovered-columns` of omniviewdev/omniview (`CustomPageContextV1.columns`, TC6b), vendored at 6d1a5f6d1 (`ui/vendor/HOST_COMMIT`); it needs a re-vendor at the merge commit of the host PR.
+Branch `discovered-columns`, cut from `feature/ui-next` at 0960e789 (#395). UI only; Go untouched. Host: omniview#1127 (`CustomPageContextV1.columns`, TC6b), vendored at its head d568c7d3a (`ui/vendor/HOST_COMMIT`); it needs a re-vendor at the merge commit of the host PR. The kit pack of that commit holds the glyphs of the resource pages (omniview#1124), so ClusterRole leaves the generic tile for `badge-check` (the guard of `kinds/index.test.ts` went red, then the kind's tile).
 
 ## Why these pages are custom, and why that decides the route
 
@@ -16,7 +16,7 @@ Branch `discovered-columns`, cut from `feature/ui-next` at 0960e789 (#395). UI o
 
 ## Checks
 
-In `ui/`: `pnpm run typecheck`, `pnpm test` (the numbers are in the pull request), `pnpm run lint` (0 errors; the warnings are the ones of `discovered/page.tsx` and the import order at the head of `landing/pages.test.tsx`, which were there before). Red tests first for each page (`6684533a`, `628469c2`). Negative controls run by hand and restored: a table that is not given the layout, one scope for every kind, the sort not falling back, a held list written over, no mark (the Reset test fails), and the layout not drawn before the host holds it (fails the first-frame assertion).
+In `ui/`: `pnpm run typecheck`, `pnpm test` (the numbers are in the pull request), `pnpm run lint` (0 errors; the warnings are the ones of `discovered/page.tsx` and the import order at the head of `landing/pages.test.tsx`, which were there before). Red tests first for each page and for the glyph. Negative controls run by hand and restored: a table that is not given the layout, one scope for every kind, the sort not falling back, a held list written over, no mark (the Reset test fails), and the layout not drawn before the host holds it (fails the first-frame assertion).
 
 ## Not verified
 
