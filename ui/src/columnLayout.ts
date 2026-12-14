@@ -3,8 +3,8 @@ import type { ColumnLayoutSnapshotV1, ColumnLayoutsHostV1 } from '@omniviewdev/r
 import { useSyncExternalStore } from 'react';
 
 // The columns a person chose for a table this plugin draws itself on a custom page: the host keeps them, in the store it keeps for the plugin's own list pages (`context.columns`, the host's `ui-next/page/columnLayout`), and the page
-// reads its table's choice from it as a list page's is read: one snapshot for each scope, the same object until THAT scope's choice changes, so the page is drawn again for its own table's change and for nothing else. The scope of a table is the key of the type it shows
-// (`typeKeyOf`), else `page:<page id>`.
+// reads its table's choice from it as a list page's is read: one snapshot for each scope, the same object until THAT scope's choice changes, so the page is drawn again for its own table's change and for nothing else. The scope of a table is the key of the
+// type it shows (`typeKeyOf`), else `page:<page id>`.
 
 /** The host has no store of choices for this window (a host that predates it, or a window that keeps none): the table draws the columns it declares, and the page offers no chooser. */
 const NONE: ColumnLayoutSnapshotV1 = { layout: undefined, writable: false };
@@ -12,12 +12,9 @@ const NONE: ColumnLayoutSnapshotV1 = { layout: undefined, writable: false };
 const NEVER = (): (() => void) => () => undefined;
 const NOT = (): boolean => false;
 
-/** What the Columns chooser is given while a choice cannot be kept: it says nothing to a change, and prints the reason (`disabledReason`). */
-export const IGNORED = (): void => undefined;
-
 /** Why the person cannot change the columns now, in the host's own words for it: the host has not answered yet, or what it holds cannot be read. */
-export const LOADING = 'Column choices are loading';
-export const UNREADABLE = 'Column choices could not be read';
+const LOADING = 'Column choices are loading';
+const UNREADABLE = 'Column choices could not be read';
 
 export type ColumnLayoutState = {
   /** The host keeps the choices of this window's tables. Absent: the page draws no chooser and the table no handle. */

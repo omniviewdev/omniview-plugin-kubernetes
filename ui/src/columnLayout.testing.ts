@@ -68,7 +68,13 @@ export function fakeColumns(start: Readonly<Record<string, DataTableLayout>> = {
           }
 
           written.push({ scope, layout: next });
-          layouts.set(scope, next);
+          // A layout that says nothing is no list: the host takes the scope out of its document.
+          if ((next.order?.length ?? 0) === 0 && (next.hidden?.length ?? 0) === 0 && Object.keys(next.widths ?? {}).length === 0) {
+            layouts.delete(scope);
+          } else {
+            layouts.set(scope, next);
+          }
+
           notify();
         };
 

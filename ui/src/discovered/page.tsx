@@ -1,9 +1,10 @@
-import { ColumnChooser, DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, WorkspaceToolbar, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
+import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, WorkspaceToolbar, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
 import type { CustomPageContextV1, CustomPageV1, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey, useConnectionReadiness, type HostRecord, type ResourceType, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
-import { IGNORED, useColumnLayout } from '../columnLayout';
+import { useColumnLayout } from '../columnLayout';
+import { ColumnsCommand } from '../ColumnsCommand';
 import { NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { FieldCell, IdentityCell } from '../kinds/cells';
 import { GENERIC_TILE, typeKeyOf, type KindDefinition, type KindDetail, type KindField, type KindRow } from '../kinds/definition';
@@ -114,7 +115,7 @@ function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindR
       state={state}
       header={<PageHeader title={kind.kind} tile={{ ...kind.tile, type: typeKeyOf(kind) }} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: source.refreshing, onSelect: () => { void source.refresh(); } } }} />}
       toolbar={choice.kept ? (
-        <WorkspaceToolbar label="Table options" end={<ColumnChooser label="Columns" columns={columns} layout={choice.layout} onLayoutChange={choice.onLayoutChange ?? IGNORED} disabledReason={choice.reason} />}>
+        <WorkspaceToolbar label="Table options" end={<ColumnsCommand columns={columns} choice={choice} />}>
           {null}
         </WorkspaceToolbar>
       ) : undefined}
