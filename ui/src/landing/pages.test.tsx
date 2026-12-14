@@ -2707,18 +2707,20 @@ describe('the choice of columns that table.v1 held before the host kept it', () 
   const three = () => ready(connection('alpha', 'connected'), connection('bravo', 'disconnected'), connection('charlie', 'disconnected'));
   const DEFAULT = ['Connection', 'Status', 'Kubernetes', 'Region', 'Actions'];
   const MOVED = ['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions'];
+  const CARRIED = { order: ['region', 'tags'], hidden: ['region'] };
   // What the picker kept: the first choice of each column in an entry, what a later build wrote (an entry, a member) and what is no entry at all.
   const stored = { version: 1, columns: [{ id: 'tags', hidden: false }, { id: 'region', hidden: true }, { id: 'later', hidden: false, width: 90 }, 'junk'], kept: true };
   const headers = () => screen.getAllByRole('columnheader').map((head) => head.textContent);
   const trigger = () => screen.getByRole('button', { name: 'Columns' });
   const panel = () => screen.getByRole('dialog', { name: 'Columns' });
   const box = (name: string) => within(panel()).getByRole('checkbox', { name });
+  const reset = () => within(panel()).getByRole('button', { name: 'Reset columns' });
   const overflow = () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
     return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')]);
   };
 
-  it('moves the choices into the host\'s store, once, and draws them from the first frame the page has them; table.v1 is written once more, to say so, and no more', async () => {
+  it('carries the choices into the host\'s store and draws them from the first frame the page has them; table.v1 is never written, and what the person changes from then on is the host\'s alone', async () => {
     const disk = diskOf(stored);
     world.table = disk.window();
     const store = fakeColumns();
@@ -2729,41 +2731,77 @@ describe('the choice of columns that table.v1 held before the host kept it', () 
     expect(headers()).toEqual(MOVED);
     // No commit drew the columns the table declares first: the choices were the table's from the first frame that had columns.
     expect(commits.headers.filter((cells) => cells.length > 0).every((cells) => cells.join() === MOVED.join())).toBe(true);
-    expect(store.written).toEqual([{ scope: SCOPE, layout: { order: ['region', 'tags'], hidden: ['region'] } }]);
-    expect(disk.stored()).toEqual({ ...stored, migrated: true });
-    expect(disk.writes()).toBe(1);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    expect(disk.stored()).toEqual(stored);
+    expect(disk.writes()).toBe(0);
 
-    // From then on the person's changes are the host's alone.
     fireEvent.click(trigger());
     fireEvent.click(box('Platform'));
     await settle();
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Platform', 'Tags', 'Actions']);
     expect(store.written).toHaveLength(2);
-    expect(disk.writes()).toBe(1);
+    expect(disk.writes()).toBe(0);
   });
 
-  it('does not bring the old choices back when the person resets the columns: the list the host held is gone, and table.v1 says it was moved', async () => {
+  it('carries the choices over again after the app was killed inside the host\'s write delay, which kept nothing: the old choices are never lost to a write that did not land', async () => {
     const disk = diskOf(stored);
     world.table = disk.window();
     const store = fakeColumns();
     mount(ConnectionsList, three(), {}, { columns: store.host });
     await settle();
     expect(headers()).toEqual(MOVED);
-    act(() => {
-      store.remote(SCOPE, undefined);
-    });
-    expect(headers()).toEqual(DEFAULT);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    // The choice is shown, and the host has not kept it: nothing the page is handed says it has.
+    expect(store.saved(SCOPE)).toBeUndefined();
     cleanup();
 
+    const restarted = store.restart();
     world.table = disk.window();
-    mount(ConnectionsList, three(), {}, { columns: store.host });
+    mount(ConnectionsList, three(), {}, { columns: restarted.host });
     await settle();
-    expect(headers()).toEqual(DEFAULT);
-    expect(store.written).toHaveLength(1);
-    expect(disk.writes()).toBe(1);
+    expect(headers()).toEqual(MOVED);
+    expect(restarted.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    expect(disk.writes()).toBe(0);
+
+    // Once the host has kept the list, another start asks nothing of table.v1 any more.
+    restarted.flush();
+    cleanup();
+    const settled = restarted.restart();
+    world.table = disk.window();
+    mount(ConnectionsList, three(), {}, { columns: settled.host });
+    await settle();
+    expect(headers()).toEqual(MOVED);
+    expect(settled.written).toEqual([]);
   });
 
-  it('writes nothing over a list the host holds already: it draws that one, and table.v1 says it was moved', async () => {
+  it('does not bring the old choices back when the person resets the columns, now or in a later window', async () => {
+    const disk = diskOf(stored);
+    world.table = disk.window();
+    const store = fakeColumns();
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    await settle();
+    store.flush();
+    expect(headers()).toEqual(MOVED);
+
+    fireEvent.click(trigger());
+    expect(reset()).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(reset());
+    expect(headers()).toEqual(DEFAULT);
+    expect(reset()).toHaveAttribute('aria-disabled', 'true');
+    store.flush();
+    cleanup();
+
+    // The window starts again over what the host kept: the reset stays reset, and nothing is carried over.
+    const restarted = store.restart();
+    world.table = disk.window();
+    mount(ConnectionsList, three(), {}, { columns: restarted.host });
+    await settle();
+    expect(headers()).toEqual(DEFAULT);
+    expect(restarted.written).toEqual([]);
+    expect(disk.writes()).toBe(0);
+  });
+
+  it('writes nothing over a list the host holds already: it draws that one, and table.v1 is left as it was', async () => {
     const disk = diskOf(stored);
     world.table = disk.window();
     const store = fakeColumns({ [SCOPE]: { order: ['status', 'opened'], hidden: ['status'] } });
@@ -2771,10 +2809,11 @@ describe('the choice of columns that table.v1 held before the host kept it', () 
     await settle();
     expect(headers()).toEqual(['Connection', 'Kubernetes', 'Region', 'Last opened', 'Actions']);
     expect(store.written).toEqual([]);
-    expect(disk.stored()).toEqual({ ...stored, migrated: true });
+    expect(disk.stored()).toEqual(stored);
+    expect(disk.writes()).toBe(0);
   });
 
-  it('waits for the host to be able to keep a choice before it moves one, and draws the person\'s choices meanwhile', async () => {
+  it('waits for the host to be able to keep a choice before it carries one over, and draws the person\'s choices meanwhile', async () => {
     const disk = diskOf(stored);
     world.table = disk.window();
     const store = fakeColumns({}, 'waiting');
@@ -2782,17 +2821,16 @@ describe('the choice of columns that table.v1 held before the host kept it', () 
     await settle();
     expect(screen.getByRole('status', { name: 'Loading Connections' })).toBeInTheDocument();
     expect(store.written).toEqual([]);
-    expect(disk.writes()).toBe(0);
     act(() => {
       store.answer();
     });
     await settle();
     expect(headers()).toEqual(MOVED);
-    expect(store.written).toEqual([{ scope: SCOPE, layout: { order: ['region', 'tags'], hidden: ['region'] } }]);
-    expect(disk.writes()).toBe(1);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    expect(disk.writes()).toBe(0);
   });
 
-  it('moves nothing where the host keeps no choices, and does not wait for table.v1 there: the choices stay where they are for a host that keeps them', async () => {
+  it('carries nothing over where the host keeps no choices, and does not wait for table.v1 there: the choices stay where they are for a host that keeps them', async () => {
     const disk = diskOf(stored);
     world.table = disk.window();
     mount(ConnectionsList, three());
@@ -2802,21 +2840,26 @@ describe('the choice of columns that table.v1 held before the host kept it', () 
     expect(disk.writes()).toBe(0);
   });
 
-  it('has nothing to move for a table.v1 that holds no choice of a column the picker offered, and says nothing of it', async () => {
+  it('has nothing to carry over for a table.v1 that holds no choice of a column the picker offered, and a reset of such a table leaves no list behind', async () => {
     for (const held of [undefined, { version: 1, columns: [{ id: 'later', hidden: true }, 'junk'] }, { version: 1, columns: [{ id: 'name', hidden: true }, { id: 'actions', hidden: true }] }]) {
       const disk = diskOf(held);
       world.table = disk.window();
-      const store = fakeColumns();
+      const store = fakeColumns({ [SCOPE]: { order: ['name', 'tags'] } });
       mount(ConnectionsList, three(), {}, { columns: store.host });
       await settle();
-      expect(headers()).toEqual(DEFAULT);
+      expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
       expect(store.written).toEqual([]);
+      fireEvent.click(trigger());
+      fireEvent.click(reset());
+      store.flush();
+      expect(headers()).toEqual(DEFAULT);
+      expect(store.saved(SCOPE)).toBeUndefined();
       expect(disk.writes()).toBe(0);
       cleanup();
     }
   });
 
-  it('neither moves nor marks a table.v1 that cannot be read, and offers no Reset for it: nothing of the table is stored there any more', async () => {
+  it('neither carries over nor writes a table.v1 that cannot be read, and offers no Reset for it: nothing of the table is stored there any more', async () => {
     world.folders = diskOf().window();
     for (const held of [{ version: 2, columns: [{ id: 'tags', hidden: false }] }, 'garbage', { version: 1, columns: {} }]) {
       const disk = diskOf(held);

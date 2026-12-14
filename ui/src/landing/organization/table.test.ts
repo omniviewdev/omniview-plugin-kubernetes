@@ -1,46 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, documentOf, EMPTY, layoutFrom, markMigrated, type TableV1 } from './table';
+import { choicesIn, layoutFrom, saysNothing } from './table';
 
-// What the table of all the connections kept before the host kept the columns of every table (`table.v1`), which is read once to be moved: what a stored value may be before anything reads it or writes over it, what the one operation on it makes
-// of it, and what the choices it holds make of a layout of the kit's table.
-
-const ready = (value: unknown): TableV1 => {
-  const admitted = admit(value);
-  if (admitted.kind !== 'ready') {
-    throw new Error(`the document was not read: ${admitted.why}`);
-  }
-
-  return admitted.document;
-};
+// What the table of all the connections kept before the host kept the columns of every table (`table.v1`), which is only READ, to be carried over: what a stored value says of the columns the person chose, and what those choices make of a layout of the
+// kit's table. Nothing writes the document any more.
 
 describe('what the store holds', () => {
-  it('reads the first choice of each column and keeps all that it cannot read where it was: an entry with no choice, no id, a repeated one, one that is not an object, and the members it does not know; a later version, and what is not the shape of this one, are not read', () => {
+  it('reads the first choice of each column and leaves out all that it cannot read: an entry with no choice, no id, a repeated one and one that is not an object, and the members it does not know', () => {
     const stored = [{ id: 'tags', hidden: false, width: 120 }, { id: 'tags', hidden: true }, { id: 'later', hidden: true }, { id: 'region' }, { hidden: true }, 'broken', null];
-    const read = ready({ version: 1, columns: stored, kept: { deep: 1 } });
-    expect([...read.hidden]).toEqual([['tags', false], ['later', true]]);
-    expect(read.migrated).toBe(false);
-    expect(documentOf(read)).toEqual({ version: 1, columns: stored, kept: { deep: 1 } });
-    expect(admit(undefined)).toEqual({ kind: 'ready', document: EMPTY });
-    expect(admit({ version: 2, columns: 'garbage' })).toEqual({ kind: 'unreadable', why: 'newer' });
-    for (const value of [null, [], 'text', {}, { version: 0, columns: [] }, { version: 1, columns: null }, { version: 1, columns: {} }]) {
-      expect(admit(value)).toEqual({ kind: 'unreadable', why: 'malformed' });
-    }
+    expect([...choicesIn({ version: 1, columns: stored, kept: { deep: 1 } })]).toEqual([['tags', false], ['later', true]]);
   });
 
-  it('says it was moved in a member of its own and changes nothing else: every entry and every member it does not know stay as they were, and it is said once', () => {
-    const start = ready({ version: 1, columns: [{ id: 'later', hidden: true, width: 90 }, { id: 'tags', hidden: false }, 'broken'], kept: true });
-    const done = markMigrated(start);
-    if (typeof done === 'string') {
-      throw new Error(done);
+  it('reads no choice from a document it does not read: nothing stored, a later version (which is never interpreted), and what is not the shape of this one', () => {
+    expect([...choicesIn(undefined)]).toEqual([]);
+    expect([...choicesIn({ version: 2, columns: [{ id: 'tags', hidden: false }] })]).toEqual([]);
+    for (const value of [null, [], 'text', {}, { version: 0, columns: [] }, { version: 1, columns: null }, { version: 1, columns: {} }]) {
+      expect([...choicesIn(value)]).toEqual([]);
     }
-
-    expect(done.migrated).toBe(true);
-    expect(documentOf(done)).toEqual({ version: 1, columns: [{ id: 'later', hidden: true, width: 90 }, { id: 'tags', hidden: false }, 'broken'], kept: true, migrated: true });
-    expect(ready(documentOf(done)).migrated).toBe(true);
-    expect(markMigrated(done)).toBe(done);
-    // Anything but `true` is not a mark.
-    expect(ready({ version: 1, columns: [], migrated: 'yes' }).migrated).toBe(false);
   });
 });
 
@@ -55,5 +31,17 @@ describe('what the choices make of a layout of the table', () => {
     expect(layoutFrom(new Map([['name', true], ['actions', true], ['later', false], ['platform', true]]))).toEqual({ order: ['platform'], hidden: ['platform'] });
     expect(layoutFrom(new Map([['name', true], ['actions', true], ['later', false]]))).toBeUndefined();
     expect(layoutFrom(new Map())).toBeUndefined();
+  });
+});
+
+describe('a layout that says nothing', () => {
+  it('is one with no column in its order, none hidden and no width: the host takes such a list out of its document', () => {
+    for (const layout of [{}, { order: [] }, { hidden: [], widths: {} }, { order: undefined, hidden: undefined, widths: undefined }]) {
+      expect(saysNothing(layout)).toBe(true);
+    }
+
+    for (const layout of [{ order: ['name'] }, { hidden: ['tags'] }, { widths: { tags: 120 } }, { order: ['name'], hidden: [], widths: {} }]) {
+      expect(saysNothing(layout)).toBe(false);
+    }
   });
 });
