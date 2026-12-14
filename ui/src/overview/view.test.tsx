@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionRow, ClusterRow, OverviewModel, WorkloadRow } from './model';
 import { overviewView } from './view';
 
-// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data: the header's chip and facts, the Overview tab's summary and its three sections. The model says what
+// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data: the header's chip and facts, the Overview tab's three sections. The model says what
 // each section holds; this says how each is drawn, from the kit's atoms, and nothing else.
 
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
@@ -51,7 +51,6 @@ function model(over: Partial<OverviewModel> = {}): OverviewModel {
   return {
     state: { role: 'healthy', label: 'Connected' },
     facts: [{ text: 'EKS' }, { text: 'v1.31.4' }],
-    summary: [{ text: 'Needs attention', tone: 'error' }, { value: '4', label: 'failing' }],
     attention: { rows: ATTENTION, count: 4, retry: undefined },
     workloads: { rows: WORKLOADS, retry: undefined },
     cluster: CLUSTER,
@@ -79,7 +78,7 @@ const listOf = (view: DetailView) => section(view, 'attention') as DetailListSec
 const tableOf = (view: DetailView) => section(view, 'workloads') as DetailTableSection<WorkloadRow>;
 const kvOf = (view: DetailView) => section(view, 'cluster') as DetailKvSection;
 
-describe('the page: the header, the summary and the sections', () => {
+describe('the page: the header and the sections', () => {
   it('says the chip and the facts the model says, has no command of its own (the page owns Refresh) and no operation or tab count', () => {
     const view = overviewView(model());
 
@@ -90,11 +89,11 @@ describe('the page: the header, the summary and the sections', () => {
     expect(view.counts).toBeUndefined();
   });
 
-  it('has the one tab the definition names, an overview that leads with the summary the model says', () => {
+  it('has the one tab the definition names, an overview of sections and no summary line', () => {
     const view = overviewView(model());
 
     expect(Object.keys(view.tabs)).toEqual(['overview']);
-    expect(overview(view).summary).toEqual([{ text: 'Needs attention', tone: 'error' }, { value: '4', label: 'failing' }]);
+    expect(overview(view)).not.toHaveProperty('summary');
   });
 
   it('has Needs attention, Workloads and Cluster, in the main column, in that order (the mock\'s main column, k8s-cluster.js:447-461)', () => {

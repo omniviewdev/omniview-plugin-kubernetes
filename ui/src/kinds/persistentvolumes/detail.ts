@@ -1,5 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
-
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
@@ -31,11 +29,9 @@ export const persistentVolumeOverview = overviewModel((host): KindOverview => {
   const claimNamespace = text(claimRef.namespace);
   const claimName = text(claimRef.name);
   const claim = claimNamespace !== undefined && claimNamespace !== '' && claimName !== undefined && claimName !== '' ? { kind: 'PersistentVolumeClaim', name: claimName, namespace: claimNamespace } : undefined;
-  const summary: readonly StatusSummaryItem[] = row.capacity === undefined ? [] : [{ text: bytesText(row.capacity) }];
   return {
     state: row.status,
     createdAt: row.createdAt,
-    summary,
     details: facts(
       textFact('capacity', 'Capacity', row.capacity === undefined ? undefined : bytesText(row.capacity)),
       tagsFact('accessModes', 'Access modes', modes.map((mode) => ({ key: mode }))),

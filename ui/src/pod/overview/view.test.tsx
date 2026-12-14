@@ -14,7 +14,7 @@ import { podDetail } from '../data/object';
 import { podOverview } from './model';
 import { MASK, podView } from './view';
 
-// What the host is handed for a Pod: the header's state, facts and commands, and the Overview's summary and sections, each with the placement, priority and count the design gives it
+// What the host is handed for a Pod: the header's state, facts and commands, and the Overview's sections, each with the placement, priority and count the design gives it
 // (design 17 K59: the Details card, then the containers, the volumes and the conditions in the main column; the labels and the annotations in the aside).
 
 afterEach(cleanup);
@@ -164,8 +164,9 @@ describe('the header', () => {
 describe('the Overview', () => {
   const view = viewOf(rich);
 
-  it('opens with the summary line, which does not say the state twice: the chip in the header says it', () => {
-    expect(overviewOf(view).summary).toEqual([{ value: '1/2', label: 'ready' }, { text: '0 restarts' }]);
+  it('opens with sections only: the summary line is gone, and the restarts it said are the Details card\'s Restarts row', () => {
+    expect(overviewOf(view)).not.toHaveProperty('summary');
+    expect(detailsOf(view).rows.find((row) => row.id === 'restarts')).toMatchObject({ label: 'Restarts', value: '0' });
   });
 
   it('is one tab, the Overview, with no count, when the page gives no Containers tab, and has the sections that have something to say, in the order of the design', () => {
@@ -192,7 +193,7 @@ describe('the Overview', () => {
   it('draws the Details card in two columns, with a stable key for each row', () => {
     const details = detailsOf(view);
     expect(details).toMatchObject({ kind: 'kv', title: 'Details', columns: 2 });
-    expect(details.rows.map((row) => row.id)).toEqual(['node', 'podIP', 'hostIP', 'qos', 'serviceAccount', 'created']);
+    expect(details.rows.map((row) => row.id)).toEqual(['node', 'podIP', 'hostIP', 'qos', 'serviceAccount', 'created', 'restarts']);
     expect(details.rows.find((row) => row.id === 'podIP')).toMatchObject({ label: 'Pod IP', value: '10.244.0.20', mono: true });
   });
 
@@ -213,10 +214,9 @@ describe('the Overview', () => {
     expect(sectionsOf(viewOf(fixture('crashloop'))).map((candidate) => candidate.id)).toEqual(['details', 'containers', 'conditions', 'annotations']);
   });
 
-  it('draws a Pod with nothing to say as no section at all, and no summary', () => {
+  it('draws a Pod with nothing to say as no section at all', () => {
     const bare = viewOf({ metadata: { name: 'bare', namespace: 'n' } });
     expect(sectionsOf(bare)).toEqual([]);
-    expect(overviewOf(bare).summary).toEqual([]);
   });
 });
 

@@ -6,7 +6,7 @@ import { facts, momentFact, overviewModel, refFact, runningFact, tagsFact, textF
 
 // The data a kind's page is made of, and the small builders a kind writes it with: a fact that has nothing to say is not a fact, so the Details card never draws an empty row.
 
-const EMPTY: KindOverview = { state: undefined, createdAt: undefined, summary: [], details: [], conditions: [], labels: [], annotations: [] };
+const EMPTY: KindOverview = { state: undefined, createdAt: undefined, details: [], conditions: [], labels: [], annotations: [] };
 
 describe('textFact', () => {
   it('is a row with its text, in the code face or with its whole in the tip when asked', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { rowsOf, summaryText } from '../detail/testing';
+import { rowsOf } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { serviceAccountDefinition } from './definition';
@@ -12,10 +12,9 @@ const metadata = { name: 'builder', namespace: 'ci', creationTimestamp: '2026-11
 describe('the page of a ServiceAccount', () => {
   const account = { metadata, automountServiceAccountToken: false, secrets: [{ name: 'builder-token' }], imagePullSecrets: [{ name: 'registry' }] };
 
-  it('says the Secrets it lists on the summary line, and whether the token is mounted', () => {
+  it('says the Secrets it lists as rows, and whether the token is mounted', () => {
     const overview = serviceAccountOverview(record(account));
     expect(overview.state).toBeUndefined();
-    expect(summaryText(overview.summary)).toEqual(['1 secret']);
     expect(rowsOf(overview)).toEqual([['Automount token', 'No'], ['Secret', 'builder-token'], ['Image pull secret', 'registry']]);
     expect(overview.labels.map((tag) => tag.key)).toEqual(['team']);
   });
@@ -28,7 +27,6 @@ describe('the page of a ServiceAccount', () => {
   it('says no row for what the account does not state', () => {
     const overview = serviceAccountOverview(record({ metadata }));
     expect(overview.details).toEqual([]);
-    expect(summaryText(overview.summary)).toEqual(['0 secrets']);
   });
 
   it('reads an object of another shape as an empty account, never an error', () => {

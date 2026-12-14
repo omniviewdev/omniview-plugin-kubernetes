@@ -66,7 +66,6 @@ export const nodeOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
-    summary: [],
     details: facts(
       textFact('kubelet', 'Kubelet version', info.kubeletVersion),
       textFact('os', 'OS image', info.osImage),

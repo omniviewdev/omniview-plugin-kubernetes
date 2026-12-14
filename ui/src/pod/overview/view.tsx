@@ -13,7 +13,7 @@ import type { PodShellCommand } from '../terminal/command';
 import { Since } from './cells';
 import type { ConditionRow, PodOverview, TagModel } from './model';
 
-// A Pod's Overview as the host draws it: the header's state, facts and commands, the counts, and the Overview tab's summary and sections (the contribution contract's
+// A Pod's Overview as the host draws it: the header's state, facts and commands, the counts, and the Overview tab's sections (the contribution contract's
 // `DetailView`). What the page says is `model.ts`'s; this file decides how it is drawn, from the kit's atoms. It imports the kit, the model and the tables of a template, which a workload's page draws too (`../../podspec/`).
 
 /** What a protected annotation shows in place of its value: the mock's mask. The value itself is never in the data. */
@@ -123,7 +123,6 @@ export function podView(
     tabs: {
       overview: {
         kind: 'overview',
-        summary: overview.summary,
         sections: sectionsOf(overview, resolve),
         ...(placement === undefined || placement.overview.length === 0
           ? {}

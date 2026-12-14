@@ -72,7 +72,6 @@ export const cronJobOverview = overviewModel((host): KindOverview => {
     state: row.status,
     createdAt: row.createdAt,
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
-    summary: [],
     details: facts(
       scheduleFact(schedule),
       // The expression is its own row only when the first one shows words: otherwise it already is the row.

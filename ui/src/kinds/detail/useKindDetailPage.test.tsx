@@ -28,7 +28,7 @@ const retry = vi.fn(async () => undefined);
 const refresh = vi.fn(async () => undefined);
 
 const NOW = Date.UTC(2026, 10, 21, 12, 0, 0);
-const EMPTY: KindOverview = { state: { word: 'Available', role: 'healthy' }, createdAt: NOW - 6 * 86_400_000, summary: [{ text: 'up to date' }], details: [], conditions: [], labels: [], annotations: [] };
+const EMPTY: KindOverview = { state: { word: 'Available', role: 'healthy' }, createdAt: NOW - 6 * 86_400_000, details: [], conditions: [], labels: [], annotations: [] };
 
 const kindOf = (kind: string, identity: KindDetail['identity']): DetailedKind => ({
   kind,

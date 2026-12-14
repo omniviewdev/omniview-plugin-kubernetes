@@ -1,4 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -51,27 +50,12 @@ export function jobDetail(host: HostRecord): JobDetail {
   };
 }
 
-/** The mock's words for the two reasons a Job fails for; any other reason is said as the API spells it. */
-const FAILURE_WORDS: Readonly<Record<string, string>> = { BackoffLimitExceeded: 'backoff limit reached', DeadlineExceeded: 'deadline exceeded' };
-
 /**
- * The one note that follows the state (the chip says it): how long a finished Job took, why a failed one failed, how far a running one is. Any other state (Suspended, Terminating, and the two a Job
- * passes through as it finishes) has nothing to add, and a Job that does not state what the note needs says none: no figure or reason is made up.
+ * How long a finished Job took, in the Duration row that a running Job has as the time since it started (`took 12 s` was the note that followed the state). A Job that does not state its start or its end has no row: no figure is made
+ * up. Why a Job failed is the Failed condition's reason, in the Conditions table, and how far a running one is is the Completions row: the note said both again.
  */
-function summaryOf({ status, completions, startedAt, finishedAt }: JobRow, { conditions }: JobDetail): readonly StatusSummaryItem[] {
-  switch (status?.word) {
-    case 'Complete':
-      return startedAt === undefined || finishedAt === undefined ? [] : [{ text: `took ${spanText((finishedAt - startedAt) / 1000)}` }];
-    case 'Failed': {
-      // A Job that fails holds a FailureTarget condition first and the Failed one after: it is the Failed condition that holds which this word comes from.
-      const reason = conditions?.find((condition) => condition.type === 'Failed' && condition.status === 'True')?.reason;
-      return reason === undefined || reason === '' ? [] : [{ text: FAILURE_WORDS[reason] ?? reason }];
-    }
-    case 'Running':
-      return completions === undefined ? [] : [{ text: `${completionsText(completions)} completions` }];
-    default:
-      return [];
-  }
+function tookOf({ status, startedAt, finishedAt }: JobRow): string | undefined {
+  return status?.word === 'Complete' && startedAt !== undefined && finishedAt !== undefined ? spanText((finishedAt - startedAt) / 1000) : undefined;
 }
 
 /** The Pod page's time-free rule (`../pod/overview/model.ts` STARTED_AFTER_MS): a Job starts a moment after it is made, and the header's age already says so. */
@@ -88,7 +72,6 @@ export const jobOverview = overviewModel((host): KindOverview => {
     state: row.status,
     createdAt,
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
-    summary: summaryOf(row, detail),
     details: facts(
       textFact('completions', 'Completions', row.completions === undefined ? undefined : completionsText(row.completions)),
       textFact('parallelism', 'Parallelism', spec.parallelism === undefined ? undefined : String(spec.parallelism)),
@@ -96,6 +79,7 @@ export const jobOverview = overviewModel((host): KindOverview => {
       refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
       momentFact('started', 'Started', late ? startedAt : undefined),
       runningFact('duration', 'Duration', row.status?.word === 'Running' ? startedAt : undefined),
+      textFact('duration', 'Duration', tookOf(row)),
       textFact('deadline', 'Time limit', spec.activeDeadlineSeconds === undefined || spec.activeDeadlineSeconds <= 0 ? undefined : spanText(spec.activeDeadlineSeconds)),
       textFact('cleanup', 'Cleaned up', spec.ttlSecondsAfterFinished === undefined ? undefined : `${spanText(spec.ttlSecondsAfterFinished)} after it finishes`),
     ),

@@ -1,4 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -64,18 +63,18 @@ export function statefulSetDetail(host: HostRecord): StatefulSetDetail {
 }
 
 /**
- * The one line that leads the first screen (design 12 FS1): `2/2 ready · up to date`, without the state (the chip says it). The ready count is the list's own (ready over what is wanted). The API omits
+ * The Replicas row of the Details card, which was the line that led the first screen (design 12 FS1): `2/2 ready · up to date`, without the state (the chip says it). The ready count is the list's own (ready over what is wanted). The API omits
  * `updatedReplicas` for none, so an absent one is zero once the object has a status. A status that describes an older spec than the object holds (`statusBehind`) says no count of Pods up to date: it would be
- * against the older template (the API defines `updatedReplicas` relative to `status.updateRevision`). A StatefulSet that says no replica count, or has no status, says nothing here: no figure is made up.
+ * against the older template (the API defines `updatedReplicas` relative to `status.updateRevision`). A StatefulSet that says no replica count, or has no status, has no row: no figure is made up.
  */
-function summaryOf({ ready }: StatefulSetRow, { metadata, status }: StatefulSetDetail): readonly StatusSummaryItem[] {
+function replicasOf({ ready }: StatefulSetRow, { metadata, status }: StatefulSetDetail): string | undefined {
   if (ready === undefined) {
-    return [];
+    return undefined;
   }
 
   const updated = status?.updatedReplicas ?? 0;
   const behind = statusBehind(metadata.generation, status?.observedGeneration) ? UPDATE_NOT_OBSERVED : updated < ready.total ? `${updated} up to date` : 'up to date';
-  return [{ value: `${ready.ready}/${ready.total}`, label: 'ready' }, { text: behind }];
+  return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 
 export const statefulSetOverview = overviewModel((host): KindOverview => {
@@ -88,8 +87,8 @@ export const statefulSetOverview = overviewModel((host): KindOverview => {
     state: row.status,
     createdAt: row.createdAt,
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
-    summary: summaryOf(row, detail),
     details: facts(
+      textFact('replicas', 'Replicas', replicasOf(row, detail)),
       refFact('service', 'Service', service === undefined ? undefined : { kind: 'Service', name: service, namespace: metadata.namespace }, { text: service }),
       textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
       textFact('management', 'Pod management', spec.podManagementPolicy),

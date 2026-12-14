@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { rowsOf, summaryText } from '../detail/testing';
+import { rowOf, rowsOf } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { replicaSetDefinition } from './definition';
@@ -31,22 +31,23 @@ const owned = {
 };
 
 describe('a ReplicaSet its Deployment owns', () => {
-  it("says the list's word, the ready count of the desired, and the age the object counts from", () => {
+  it("says the list's word, the ready count of the desired (the Replicas row), and the age the object counts from", () => {
     const page = overview(owned);
     expect(page.state).toEqual({ word: 'Partially ready', role: 'attention' });
-    expect(summaryText(page.summary)).toEqual(['2/3 ready']);
+    expect(rowOf(page, 'Replicas')).toBe('2/3 ready');
     expect(page.createdAt).toBe(Date.parse('2026-11-16T19:54:00Z'));
   });
 
   it("has each row in the mock's order, naming the controlling owner as an object of the ReplicaSet's namespace", () => {
     const page = overview(owned);
     expect(rowsOf(page)).toEqual([
+      ['Replicas', '2/3 ready'],
       ['Owner', 'Deployment cart-api'],
       ['Revision', '3'],
       ['Service account', 'cart'],
       ['Selector', 'app=cart-api'],
     ]);
-    expect(page.details[0]?.value).toEqual({
+    expect(page.details[1]?.value).toEqual({
       kind: 'ref',
       ref: { kind: 'Deployment', name: 'cart-api', namespace: 'checkout' },
       text: 'Deployment cart-api',
@@ -58,15 +59,15 @@ describe('a ReplicaSet its Deployment owns', () => {
 describe('a ReplicaSet that states less', () => {
   it('has no Owner row without a controlling owner, and no Revision row without the annotation', () => {
     const { ownerReferences: _, annotations: __, ...metadata } = owned.metadata;
-    expect(rowsOf(overview({ ...owned, metadata })).map(([label]) => label)).toEqual(['Service account', 'Selector']);
+    expect(rowsOf(overview({ ...owned, metadata })).map(([label]) => label)).toEqual(['Replicas', 'Service account', 'Selector']);
     const unowned = { ...owned.metadata, ownerReferences: [{ kind: 'ConfigMap', name: 'other' }] };
     expect(rowsOf(overview({ ...owned, metadata: unowned })).map(([label]) => label)).not.toContain('Owner');
   });
 
-  it('has no summary and no state where the object states no counts', () => {
+  it('has no Replicas row and no state where the object states no counts', () => {
     const { status: _, ...unreported } = owned;
     const page = overview(unreported);
-    expect(page.summary).toEqual([]);
+    expect(rowOf(page, 'Replicas')).toBeUndefined();
     expect(page.state).toBeUndefined();
   });
 

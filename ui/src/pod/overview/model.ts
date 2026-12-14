@@ -1,7 +1,7 @@
-import type { StatusRole, StatusSummaryItem } from '@omniviewdev/kit';
+import type { StatusRole } from '@omniviewdev/kit';
 
 import { createdAt } from '../../kinds/fields';
-import { podIP, podNode, podReady, podRestarts } from '../../kinds/pods/fields';
+import { podIP, podNode, podRestarts } from '../../kinds/pods/fields';
 import { podStatusWord } from '../../kinds/pods/status';
 import { stateRole, type KindStatus } from '../../kinds/status';
 import { containerRowOf, type ContainerKind, type ContainerRow, type ContainerState } from '../../podspec/containers';
@@ -10,7 +10,7 @@ import { volumesModel, type VolumesModel } from '../../podspec/volumes';
 import type { ContainerStateDetail, ContainerStatusDetail, PodCondition, PodDetail } from '../data/object';
 
 // What the Overview of a Pod says, as plain data (K59 of the design, as the mock's `OVERVIEW.Pod` builds it: MOCK k8s-resource-definitions.js:1380-1500, 1596-1850): the
-// header's words, the one-line summary, the Details rows, and the rows of each table and set of tags. Pure and time-free (an age is the view's: it keeps itself current),
+// header's words, the Details rows, and the rows of each table and set of tags. Pure and time-free (an age is the view's: it keeps itself current),
 // so a Pod maps to the same value in a test, in a browser and in a different year. Every section is absent when it has nothing to say: an empty list, never a placeholder.
 // `view.tsx` turns this into the host's `DetailView`; the golden tests hold this module to the objects a real cluster served.
 
@@ -19,8 +19,6 @@ export function utcStamp(iso: string | undefined): string | undefined {
   const time = Date.parse(iso ?? '');
   return Number.isFinite(time) ? `${new Date(time).toISOString().slice(0, 16).replace('T', ' ')} UTC` : undefined;
 }
-
-const counted = (value: number, word: string): string => `${value.toLocaleString('en-US')} ${word}${value === 1 ? '' : 's'}`;
 
 /** One name and value of the Details card. */
 export type DetailRow = {
@@ -59,7 +57,6 @@ export type PodOverview = {
     /** Epoch milliseconds. */
     readonly createdAt: number | undefined;
   };
-  readonly summary: readonly StatusSummaryItem[];
   readonly details: readonly DetailRow[];
   readonly containers: readonly ContainerRow[];
   readonly initContainers: readonly ContainerRow[];
@@ -69,21 +66,6 @@ export type PodOverview = {
   readonly labels: readonly TagModel[];
   readonly annotations: readonly TagModel[];
 };
-
-// --- the summary ------------------------------------------------------------------------------------------------------------------------------------------------------
-
-/**
- * The one line that leads the first screen (design 12 FS1): "2/2 ready · 0 restarts". The state is the header's chip, so the line does not say it twice (the mock drops the
- * status item that equals the chip). The restarts are left out when no container has reported a status yet: a Pod that was never scheduled has none, which is not zero.
- */
-function summaryOf(pod: PodDetail): readonly StatusSummaryItem[] {
-  const ready = podReady(pod);
-  const restarts = podRestarts(pod);
-  return [
-    ...(ready === undefined ? [] : [{ value: `${ready.ready}/${ready.total}`, label: 'ready' }]),
-    ...(restarts === undefined ? [] : [{ text: counted(restarts, 'restart') }]),
-  ];
-}
 
 // --- the Details card -------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -100,6 +82,8 @@ function detailsOf(pod: PodDetail): readonly DetailRow[] {
   const addresses = (pod.status.podIPs ?? []).flatMap((address) => (address.ip === undefined || address.ip === '' ? [] : [address.ip]));
   const created = createdAt(pod);
   const started = Date.parse(pod.status.startTime ?? '');
+  // The Restarts row was half of the line that led the first screen (`2/2 ready · 3 restarts`; the ready half is the Containers table's Ready column). It is left out when no container has reported a status yet: a Pod that was never scheduled has none, which is not zero.
+  const restarts = podRestarts(pod);
   const rows: ReadonlyArray<DetailRow | undefined> = [
     detail('node', 'Node', podNode(pod)),
     addresses.length > 1 ? detail('podIP', 'Pod IPs', addresses.join(', '), true) : detail('podIP', 'Pod IP', podIP(pod), true),
@@ -109,6 +93,7 @@ function detailsOf(pod: PodDetail): readonly DetailRow[] {
     detail('controller', 'Controller', controllerText(pod)),
     detail('created', 'Created', utcStamp(pod.metadata.creationTimestamp)),
     Number.isFinite(started) && (created === undefined || started - created >= STARTED_AFTER_MS) ? detail('started', 'Started', utcStamp(pod.status.startTime)) : undefined,
+    detail('restarts', 'Restarts', restarts === undefined ? undefined : restarts.toLocaleString('en-US')),
   ];
   return rows.filter((row): row is DetailRow => row !== undefined);
 }
@@ -273,7 +258,6 @@ export function podOverview(pod: PodDetail, addressKey?: string): PodOverview {
       node: podNode(pod),
       createdAt: createdAt(pod),
     },
-    summary: summaryOf(pod),
     details: detailsOf(pod),
     containers: containerRows('regular', pod, addressKey),
     initContainers: containerRows('init', pod, addressKey),

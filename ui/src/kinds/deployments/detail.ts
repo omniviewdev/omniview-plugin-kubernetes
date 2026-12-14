@@ -1,4 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -60,21 +59,21 @@ export function deploymentDetail(host: HostRecord): DeploymentDetail {
 }
 
 /**
- * The one line that leads the first screen (design 12 FS1): `3/3 ready · up to date`, without the state (the chip says it). The ready count is the list's own (ready over what is wanted). The second
- * item is the mock's, with the API's number where the mock computes one: `1 unavailable` is `status.unavailableReplicas`, as `kubectl describe` prints it. A status that describes an older spec than the
+ * The Replicas row of the Details card, which was the line that led the first screen (design 12 FS1): `3/3 ready · up to date`, without the state (the chip says it). The ready count is the list's own (ready over what is wanted). The
+ * second part is the mock's, with the API's number where the mock computes one: `1 unavailable` is `status.unavailableReplicas`, as `kubectl describe` prints it. A status that describes an older spec than the
  * object holds (`statusBehind`) says no count of Pods up to date, which would be against the older template; a pause and the Pods that are unavailable are facts of now and are said as before. A Deployment
- * that says no replica count, or has no status, says nothing here: no figure is made up.
+ * that says no replica count, or has no status, has no row: no figure is made up.
  */
-function summaryOf({ ready, updated }: DeploymentRow, { metadata, spec, status }: DeploymentDetail): readonly StatusSummaryItem[] {
+function replicasOf({ ready, updated }: DeploymentRow, { metadata, spec, status }: DeploymentDetail): string | undefined {
   if (ready === undefined) {
-    return [];
+    return undefined;
   }
 
   const unavailable = status?.unavailableReplicas ?? 0;
   const older = statusBehind(metadata.generation, status?.observedGeneration);
   const behind =
     spec.paused === true ? 'rollout paused' : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATE_NOT_OBSERVED : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
-  return [{ value: `${ready.ready}/${ready.total}`, label: 'ready' }, { text: behind }];
+  return `${ready.ready}/${ready.total} ready · ${behind}`;
 }
 
 const REVISION = 'deployment.kubernetes.io/revision';
@@ -90,8 +89,8 @@ export const deploymentOverview = overviewModel((host): KindOverview => {
     state: row.status,
     createdAt: row.createdAt,
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
-    summary: summaryOf(row, detail),
     details: facts(
+      textFact('replicas', 'Replicas', replicasOf(row, detail)),
       textFact('strategy', 'Strategy', strategyText(spec.strategy)),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
       textFact('cause', 'Change cause', cause, { tip: cause, wide: true }),

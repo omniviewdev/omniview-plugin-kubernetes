@@ -27,7 +27,6 @@ export const roleDetail = {
     return {
       state: undefined,
       createdAt: timeOf(created?.kind === 'string' || created?.kind === 'timestamp' ? created.value : undefined),
-      summary: [],
       details: facts(
         textFact('uid', 'UID', reference.incarnation, { mono: true }),
         textFact('resourceVersion', 'Resource version', sourceRevision, { mono: true }),

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { annotationModels } from '../detail/metadata';
-import { describedFields, describedSection, parseDetailFixture, rowsOf, summaryText } from '../detail/testing';
+import { describedFields, describedSection, parseDetailFixture, rowOf, rowsOf } from '../detail/testing';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { statefulSetDefinition } from './definition';
@@ -64,15 +64,16 @@ describe('the StatefulSets the fixture holds', () => {
 describe('a StatefulSet that states every optional row of the Details card (detail/ordered-db)', () => {
   const { object } = found('detail/ordered-db');
 
-  it('says the header\'s word, the one-line summary without it, and the age the object counts from', () => {
+  it('says the header\'s word, the state, and the age the object counts from', () => {
     const overview = statefulSetOverview(record(object));
     expect(overview.state).toEqual({ word: 'Available', role: 'healthy' });
-    expect(summaryText(overview.summary)).toEqual(['2/2 ready', 'up to date']);
+    expect(rowOf(overview, 'Replicas')).toBe('2/2 ready · up to date');
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 
-  it('has each row, in the mock\'s order: service, update strategy, pod management, claim retention, revision, service account, selector', () => {
+  it('has each row, in the mock\'s order: replicas, service, update strategy, pod management, claim retention, revision, service account, selector', () => {
     expect(rows(object)).toEqual([
+      ['Replicas', '2/2 ready · up to date'],
       ['Service', 'ordered-db'],
       ['Update strategy', 'Rolling update · max unavailable 1, partition 1'],
       ['Pod management', 'Parallel'],
@@ -101,6 +102,7 @@ describe('a StatefulSet that replaces its Pods only when told to (detail/on-dele
 
   it('has the rows its object states: a Service that does not exist is still the Service it names, and no service account is made up', () => {
     expect(rows(object)).toEqual([
+      ['Replicas', '1/1 ready · up to date'],
       ['Service', 'not-there'],
       ['Update strategy', 'On delete'],
       ['Pod management', 'OrderedReady'],
@@ -111,26 +113,26 @@ describe('a StatefulSet that replaces its Pods only when told to (detail/on-dele
   });
 });
 
-describe('each state of the rule, as the summary says it', () => {
-  const summary = (id: string) => summaryText(statefulSetOverview(record(found(id).object)).summary);
+describe('each state of the rule, as the Replicas row says it', () => {
+  const replicas = (id: string) => rowOf(statefulSetOverview(record(found(id).object)), 'Replicas');
   const state = (id: string) => statefulSetOverview(record(found(id).object)).state?.word;
 
   it.each([
-    ['checkout/cart-cache', 'Available', ['2/2 ready', 'up to date']],
+    ['checkout/cart-cache', 'Available', '2/2 ready · up to date'],
     // The API omits `updatedReplicas` for none, which is the API's zero once the object has a status: nothing wanted, nothing behind.
-    ['states/scaled-zero', 'Scaled to zero', ['0/0 ready', 'up to date']],
-    ['states/bad-image', 'Unavailable', ['0/1 ready', 'up to date']],
-    ['states/half-ready', 'Partially ready', ['1/2 ready', 'up to date']],
+    ['states/scaled-zero', 'Scaled to zero', '0/0 ready · up to date'],
+    ['states/bad-image', 'Unavailable', '0/1 ready · up to date'],
+    ['states/half-ready', 'Partially ready', '1/2 ready · up to date'],
   ] as const)('%s is %s: %j', (id, word, expected) => {
     expect(state(id)).toBe(word);
-    expect(summary(id)).toEqual(expected);
+    expect(replicas(id)).toBe(expected);
   });
 
   it('says a rollout that is behind as the Pods that are up to date, and an absent count as none', () => {
     const { object } = found('checkout/cart-cache');
     const { updatedReplicas: _, ...status } = object.status;
-    expect(summaryText(statefulSetOverview(record({ ...object, status: { ...status, updatedReplicas: 1 } })).summary)).toEqual(['2/2 ready', '1 up to date']);
-    expect(summaryText(statefulSetOverview(record({ ...object, status })).summary)).toEqual(['2/2 ready', '0 up to date']);
+    expect(rowOf(statefulSetOverview(record({ ...object, status: { ...status, updatedReplicas: 1 } })), 'Replicas')).toBe('2/2 ready · 1 up to date');
+    expect(rowOf(statefulSetOverview(record({ ...object, status })), 'Replicas')).toBe('2/2 ready · 0 up to date');
   });
 });
 
@@ -139,33 +141,33 @@ describe('a status that describes an older spec: the StatefulSet was changed and
   // API defines it relative to `status.updateRevision`, not to the spec the object holds now), so a StatefulSet whose spec moved on does not say `up to date`.
   const { object } = found('checkout/cart-cache');
   const generation = object.metadata.generation ?? 0;
-  const summary = (body: unknown) => summaryText(statefulSetOverview(record(body)).summary);
+  const replicas = (body: unknown) => rowOf(statefulSetOverview(record(body)), 'Replicas');
 
   it('is the real object\'s own case first: it was seen, so it is up to date', () => {
     expect(object.status.observedGeneration).toBe(generation);
-    expect(summary(object)).toEqual(['2/2 ready', 'up to date']);
+    expect(replicas(object)).toBe('2/2 ready · up to date');
   });
 
   it('says the update is not observed yet, and not up to date, while the spec is ahead of what the controller has seen', () => {
     // Both Pods are of the older template (updatedReplicas 2 of 2 wanted): the count alone would say `up to date`.
-    expect(summary({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toEqual(['2/2 ready', 'update not observed yet']);
-    expect(summary({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toEqual(['2/2 ready', 'update not observed yet']);
+    expect(replicas({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toBe('2/2 ready · update not observed yet');
+    expect(replicas({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toBe('2/2 ready · update not observed yet');
   });
 
   it('says it of a status that has no observed generation at all: the controller has seen nothing yet', () => {
     const { observedGeneration: _, ...unobserved } = object.status;
-    expect(summary({ ...object, status: unobserved })).toEqual(['2/2 ready', 'update not observed yet']);
+    expect(replicas({ ...object, status: unobserved })).toBe('2/2 ready · update not observed yet');
   });
 
   it('is up to date again when the controller has seen the change, and says the Pods behind once it has', () => {
     const seen = { ...object, metadata: { ...object.metadata, generation: generation + 1 } };
-    expect(summary({ ...seen, status: { ...object.status, observedGeneration: generation + 1 } })).toEqual(['2/2 ready', 'up to date']);
-    expect(summary({ ...seen, status: { ...object.status, observedGeneration: generation + 1, updatedReplicas: 1 } })).toEqual(['2/2 ready', '1 up to date']);
+    expect(replicas({ ...seen, status: { ...object.status, observedGeneration: generation + 1 } })).toBe('2/2 ready · up to date');
+    expect(replicas({ ...seen, status: { ...object.status, observedGeneration: generation + 1, updatedReplicas: 1 } })).toBe('2/2 ready · 1 up to date');
   });
 
   it('cannot tell that an object is behind when it states no generation, and says what its counts say', () => {
     const { generation: _, ...metadata } = object.metadata;
-    expect(summary({ ...object, metadata })).toEqual(['2/2 ready', 'up to date']);
+    expect(replicas({ ...object, metadata })).toBe('2/2 ready · up to date');
   });
 });
 
@@ -235,13 +237,13 @@ describe('the strategy, the selector and the counts, against `kubectl describe`'
       expect(shown.sort()).toEqual((fields.get('Selector') ?? '').split(',').sort());
     });
 
-    it(`${id}: the counts of the summary are describe's Replicas line and the object's own`, () => {
+    it(`${id}: the counts of the Replicas row are describe's Replicas line and the object's own`, () => {
       const [, desired] = /^(\d+) desired \| (\d+) total$/.exec(fields.get('Replicas') ?? '') ?? [];
-      const items = summaryText(statefulSetOverview(record(object)).summary);
+      const [ready, note] = (rowOf(statefulSetOverview(record(object)), 'Replicas') ?? '').split(' · ');
       expect(Number(desired)).toBe(object.spec.replicas);
-      expect(items[0]).toBe(`${object.status.readyReplicas ?? 0}/${desired ?? '?'} ready`);
+      expect(ready).toBe(`${object.status.readyReplicas ?? 0}/${desired ?? '?'} ready`);
       const updated = object.status.updatedReplicas ?? 0;
-      expect(items[1]).toBe(updated < Number(desired) ? `${updated} up to date` : 'up to date');
+      expect(note).toBe(updated < Number(desired) ? `${updated} up to date` : 'up to date');
     });
 
     it(`${id}: the Service account is the template's, and Service, Pod management, Claim retention and Revision are the object's`, () => {
@@ -280,7 +282,6 @@ describe('an object that says little, or is not a StatefulSet at all', () => {
   it('says nothing of a state or a count it does not hold, and no word is made up', () => {
     const overview = statefulSetOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.details).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });
@@ -292,7 +293,6 @@ describe('an object that says little, or is not a StatefulSet at all', () => {
       status: { updateRevision: 7, conditions: 'bad' },
     }));
     expect(overview.details).toEqual([]);
-    expect(overview.summary).toEqual([]);
     expect(overview.labels).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });

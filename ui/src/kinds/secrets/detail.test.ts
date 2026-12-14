@@ -1,7 +1,7 @@
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
-import { rowsOf, summaryText } from '../detail/testing';
+import { rowsOf } from '../detail/testing';
 import { hostRecord } from '../testing';
 
 import { secretDefinition } from './definition';
@@ -42,8 +42,7 @@ describe('the page of a Secret', () => {
   it('says the type, that it is immutable, and how many keys it holds, and nothing a key holds or is called', () => {
     const overview = secretOverview(record(object));
     expect(overview.state).toBeUndefined();
-    expect(summaryText(overview.summary)).toEqual(['2 keys']);
-    expect(rowsOf(overview)).toEqual([['Type', 'kubernetes.io/tls'], ['Immutable', 'Yes']]);
+    expect(rowsOf(overview)).toEqual([['Type', 'kubernetes.io/tls'], ['Keys', '2'], ['Immutable', 'Yes']]);
     const json = JSON.stringify(overview);
     expect(json).not.toContain(SENTINEL);
     expect(json).not.toContain('tls.crt');
@@ -62,19 +61,16 @@ describe('the page of a Secret', () => {
 
   it('never reads a value of `data`', () => {
     const overview = secretOverview(guarded(object, ['tls.crt', 'tls.key']));
-    expect(summaryText(overview.summary)).toEqual(['2 keys']);
-    expect(rowsOf(overview)).toEqual([['Type', 'kubernetes.io/tls'], ['Immutable', 'Yes']]);
+    expect(rowsOf(overview)).toEqual([['Type', 'kubernetes.io/tls'], ['Keys', '2'], ['Immutable', 'Yes']]);
   });
 
   it('says no Immutable row for a Secret that can change, and no keys for one that holds none', () => {
     const overview = secretOverview(record({ metadata, type: 'Opaque' }));
-    expect(rowsOf(overview)).toEqual([['Type', 'Opaque']]);
-    expect(summaryText(overview.summary)).toEqual(['0 keys']);
+    expect(rowsOf(overview)).toEqual([['Type', 'Opaque'], ['Keys', '0']]);
   });
 
   it('reads an object of another shape as an empty Secret, never an error', () => {
     expect(() => secretOverview(record('not an object'))).not.toThrow();
-    expect(secretOverview(record(null)).summary).toEqual([]);
   });
 
   it('is the page `secret`, by namespace and name', () => {

@@ -11,7 +11,7 @@ import type { DetailedKind } from './useKindDetailPage';
 // The page of one object as the plugin contributes it (`contributionV1.pages`): what the host draws of it before it has read anything (the kind and its tile, how a route names the object, the list it is
 // read from, the tabs) and its one data hook, from a kind's definition.
 
-const EMPTY: KindOverview = { state: undefined, createdAt: undefined, summary: [], details: [], conditions: [], labels: [], annotations: [] };
+const EMPTY: KindOverview = { state: undefined, createdAt: undefined, details: [], conditions: [], labels: [], annotations: [] };
 const TEMPLATE: TemplateSubject = { mode: 'template', spec: podSpecOf({}), labels: {}, annotations: {}, namespace: undefined, addressKey: undefined, selector: undefined };
 
 const kindOf = (kind: string, page: string, identity: KindDetail['identity']): DetailedKind => ({

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { annotationModels } from '../detail/metadata';
-import { describedFields, parseDetailFixture, rowsOf, summaryText } from '../detail/testing';
+import { describedFields, parseDetailFixture, rowOf, rowsOf } from '../detail/testing';
 import { spanText } from '../fields';
 import { hostRecord, idOf, kubectlSeconds, type CapturedObject } from '../testing';
 
@@ -52,7 +52,7 @@ const found = (id: string) => {
 
   return entry;
 };
-const summary = (object: unknown) => summaryText(jobOverview(record(object)).summary);
+const duration = (object: unknown) => rowOf(jobOverview(record(object)), 'Duration');
 const at = (stamp: string) => Date.parse(stamp);
 
 describe('the Jobs the fixture holds', () => {
@@ -66,18 +66,19 @@ describe('the Jobs the fixture holds', () => {
 describe('a Job that states every optional row of the Details card (detail/limited)', () => {
   const { object } = found('detail/limited');
 
-  it('says the header\'s word, how long it took, and the age the object counts from', () => {
+  it('says the header\'s word, how long it took (the Duration row), and the age the object counts from', () => {
     const overview = jobOverview(record(object));
     expect(overview.state).toEqual({ word: 'Complete', role: 'healthy' });
-    expect(summaryText(overview.summary)).toEqual(['took 4 s']);
+    expect(rowOf(overview, 'Duration')).toBe('4 s');
     expect(overview.createdAt).toBe(at(object.metadata.creationTimestamp));
   });
 
-  it('has each row it states, in the mock\'s order: completions, parallelism, backoff limit, time limit, cleaned up', () => {
+  it('has each row it states, in the mock\'s order: completions, parallelism, backoff limit, duration, time limit, cleaned up', () => {
     expect(rows(object)).toEqual([
       ['Completions', '1/1'],
       ['Parallelism', '1'],
       ['Backoff limit', '2'],
+      ['Duration', '4 s'],
       ['Time limit', '1 h'],
       ['Cleaned up', '1 d after it finishes'],
     ]);
@@ -91,11 +92,10 @@ describe('a Job that states every optional row of the Details card (detail/limit
   });
 });
 
-describe('each state of the rule, as the summary and the rows say it', () => {
+describe('each state of the rule, as the rows say it', () => {
   it('says a Job that runs by what it has done of what it wants, and for how long it has run', () => {
     const { object } = found('states/running');
     expect(jobOverview(record(object)).state).toEqual({ word: 'Running', role: 'running' });
-    expect(summary(object)).toEqual(['0/1 completions']);
     expect(jobOverview(record(object)).details.map((fact) => [fact.label, fact.value])).toEqual([
       ['Completions', { kind: 'text', text: '0/1' }],
       ['Parallelism', { kind: 'text', text: '1' }],
@@ -104,60 +104,51 @@ describe('each state of the rule, as the summary and the rows say it', () => {
     ]);
   });
 
-  it('says the failure of a Job by the reason of its Failed condition: the backoff limit, the deadline', () => {
+  it('says the failure of a Job in the reason of its Failed condition, and no Duration: the backoff limit, the deadline', () => {
     expect(jobOverview(record(found('batch/broken-migration').object)).state?.word).toBe('Failed');
-    expect(summary(found('batch/broken-migration').object)).toEqual(['backoff limit reached']);
+    expect(jobOverview(record(found('batch/broken-migration').object)).conditions.find((condition) => condition.type === 'Failed')?.reason).toBe('BackoffLimitExceeded');
     expect(rows(found('batch/broken-migration').object)).toEqual([['Completions', '0/1'], ['Parallelism', '1'], ['Backoff limit', '0']]);
     expect(jobOverview(record(found('states/deadline').object)).state?.word).toBe('Failed');
-    expect(summary(found('states/deadline').object)).toEqual(['deadline exceeded']);
+    expect(jobOverview(record(found('states/deadline').object)).conditions.find((condition) => condition.type === 'Failed')?.reason).toBe('DeadlineExceeded');
     expect(rows(found('states/deadline').object)).toEqual([['Completions', '0/1'], ['Parallelism', '1'], ['Backoff limit', '0'], ['Time limit', '5 s']]);
-  });
-
-  it('says a reason the mock has no words for as the API spells it, and nothing for a failure that states none', () => {
-    const { object } = found('batch/broken-migration');
-    const failed = (conditions: unknown) => summary({ ...object, status: { ...object.status, conditions } });
-    expect(failed([{ type: 'Failed', status: 'True', reason: 'PodFailurePolicy' }])).toEqual(['PodFailurePolicy']);
-    expect(failed([{ type: 'Failed', status: 'True' }])).toEqual([]);
-    // Only the Failed condition that holds says the reason: the FailureTarget one that comes before it does not.
-    expect(failed([{ type: 'FailureTarget', status: 'True', reason: 'BackoffLimitExceeded' }, { type: 'Failed', status: 'True', reason: 'DeadlineExceeded' }])).toEqual(['deadline exceeded']);
   });
 
   it('says nothing of a Job that is suspended, nor of one that is finishing: the chip says the word', () => {
     const suspended = found('states/suspended').object;
     expect(jobOverview(record(suspended)).state?.word).toBe('Suspended');
-    expect(summary(suspended)).toEqual([]);
+    expect(duration(suspended)).toBeUndefined();
     expect(rows(suspended)).toEqual([['Completions', '0/1'], ['Parallelism', '1'], ['Backoff limit', '6']]);
     const { object } = found('batch/nightly-report');
     for (const type of ['FailureTarget', 'SuccessCriteriaMet']) {
       const finishing = { ...object, status: { ...object.status, conditions: [{ type, status: 'True' }] } };
       expect(jobOverview(record(finishing)).state?.word).toBe(type);
-      expect(summary(finishing)).toEqual([]);
+      expect(duration(finishing)).toBeUndefined();
     }
   });
 
-  it('says a Job that is deleted while it runs as Terminating, with no summary', () => {
+  it('says a Job that is deleted while it runs as Terminating, with no Duration', () => {
     const { object } = found('states/running');
     const deleted = { ...object, metadata: { ...object.metadata, deletionTimestamp: '2026-11-21T08:30:00Z' } };
     expect(jobOverview(record(deleted)).state?.word).toBe('Terminating');
-    expect(summary(deleted)).toEqual([]);
+    expect(duration(deleted)).toBeUndefined();
     expect(rows(deleted).map(([label]) => label)).not.toContain('Duration');
   });
 
   it('says a Job that wants no count as the list does: what it has done over one, and how many it runs at a time', () => {
     expect(rows(found('states/work-queue').object)[0]).toEqual(['Completions', '2/1 of 2']);
-    expect(summary(found('states/work-queue').object)).toEqual(['took 5 s']);
+    expect(duration(found('states/work-queue').object)).toBe('5 s');
     const { object } = found('states/running');
     const parallel = { ...object, spec: { parallelism: 2 } };
-    expect(summary(parallel)).toEqual(['0/1 of 2 completions']);
+    expect(rows(parallel)[0]).toEqual(['Completions', '0/1 of 2']);
   });
 
   it('says how long a Job took only when it states both its start and its completion', () => {
     const { object } = found('batch/nightly-report');
-    expect(summary(object)).toEqual(['took 9 s']);
+    expect(duration(object)).toBe('9 s');
     const { completionTime: _, ...status } = object.status;
-    expect(summary({ ...object, status })).toEqual([]);
+    expect(duration({ ...object, status })).toBeUndefined();
     const { startTime: __, ...unstarted } = object.status;
-    expect(summary({ ...object, status: unstarted })).toEqual([]);
+    expect(duration({ ...object, status: unstarted })).toBeUndefined();
   });
 });
 
@@ -190,17 +181,17 @@ describe('the time a Job started, and how long it has run', () => {
     expect(rows(startedAfter(90_000)).map(([label]) => label)).toEqual(['Completions', 'Parallelism', 'Backoff limit', 'Started', 'Duration']);
   });
 
-  it('says the time since the start while it runs, in epoch milliseconds, and not once it is over', () => {
+  it('says the time since the start while it runs, in epoch milliseconds, and the time it took, as words, once it is over', () => {
     expect(jobOverview(record(startedAfter(90_000))).details.find((fact) => fact.label === 'Duration')?.value).toEqual({ kind: 'running', since: created + 90_000 });
     const { object: done } = found('batch/nightly-report');
-    expect(rows(done).map(([label]) => label)).not.toContain('Duration');
+    expect(jobOverview(record(done)).details.find((fact) => fact.label === 'Duration')?.value).toEqual({ kind: 'text', text: '9 s' });
   });
 
   it('says when a finished Job started, with the instant in milliseconds, when it started late', () => {
     const { object: done } = found('batch/nightly-report');
     const late = { ...done, status: { ...done.status, startTime: '2026-11-21T08:25:00Z', completionTime: '2026-11-21T08:26:00Z' } };
     expect(jobOverview(record(late)).details.find((fact) => fact.label === 'Started')?.value).toEqual({ kind: 'moment', at: at('2026-11-21T08:25:00Z') });
-    expect(summary(late)).toEqual(['took 1 min']);
+    expect(duration(late)).toBe('1 min');
   });
 });
 
@@ -264,15 +255,14 @@ describe('the rows of each Job, against `kubectl describe`', () => {
       expect(row('Cleaned up')).toBe(ttl === undefined ? undefined : `${spanText(Number(ttl))} after it finishes`);
     });
 
-    it(`${id}: the took note of a finished Job is describe's Duration, and a Job that has not finished has none`, () => {
+    it(`${id}: the Duration row of a finished Job is describe's Duration, and a Job that has not finished has none`, () => {
       const word = jobOverview(record(object)).state?.word;
-      const duration = fields.get('Duration');
-      const [note] = summary(object);
+      const described = fields.get('Duration');
       if (word === 'Complete') {
-        expect(duration, id).toBeDefined();
-        expect(note).toBe(`took ${spanText(kubectlSeconds(duration ?? ''))}`);
+        expect(described, id).toBeDefined();
+        expect(duration(object)).toBe(spanText(kubectlSeconds(described ?? '')));
       } else {
-        expect(duration, id).toBeUndefined();
+        expect(described, id).toBeUndefined();
       }
     });
 
@@ -314,7 +304,6 @@ describe('an object that says little, or is not a Job at all', () => {
   it('says nothing of a state, a count or a time it does not hold, and no word is made up', () => {
     const overview = jobOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.details).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });
@@ -331,7 +320,6 @@ describe('an object that says little, or is not a Job at all', () => {
     }));
     // With a spec and a status, the counts the object does not state as numbers are the API's zero and one, as the list says them.
     expect(rowsOf(overview)).toEqual([['Completions', '0/1']]);
-    expect(summaryText(overview.summary)).toEqual(['0/1 completions']);
     expect(overview.labels).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });

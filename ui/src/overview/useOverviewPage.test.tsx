@@ -415,7 +415,6 @@ describe('what the page says of a cluster', () => {
       '1 PersistentVolumeClaim pending',
     ]);
     expect(attention(result.current)?.count).toBe(6);
-    expect(overview(result.current).summary).toEqual([{ text: 'Needs attention', tone: 'error' }, { value: '6', label: 'failing' }]);
   });
 
   it('says what runs in it: a row for each kind with its status, its total and what fails', () => {
@@ -454,7 +453,6 @@ describe('what the page says of a cluster', () => {
     });
 
     expect(attention(result.current)).toBeUndefined();
-    expect(overview(result.current).summary).toEqual([{ text: 'Everything is running', tone: 'success' }]);
   });
 
   it('says Checking, and does not say everything runs, while only the first page of a kind is here: the first 256 Pods say nothing of the rest', () => {
@@ -472,7 +470,6 @@ describe('what the page says of a cluster', () => {
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
     expect(row('pods')).toMatchObject({ status: { role: 'error', label: 'Needs attention' }, total: { text: '5,025' }, failing: { kind: 'link', text: '2+' } });
     expect(row('statefulsets')).toMatchObject({ status: { role: 'progress', label: 'Loading' }, total: { text: '5,025' }, failing: { kind: 'text', text: 'Not checked' } });
-    expect(overview(result.current).summary).toContainEqual({ status: { role: 'progress', label: 'Checking' } });
   });
 
   it('does not mention a kind the cluster does not serve', () => {
@@ -544,7 +541,6 @@ describe('what the page says of a cluster', () => {
       fake.set({ metadata: { supported: false, transportAvailable: false, snapshot: undefined, isLoading: false, error: undefined } });
     });
     expect(clusterRow(result.current, 'version')).toBe('Could not be read');
-    expect(overview(result.current).summary).toContainEqual({ text: 'Not checked: API groups', tone: 'warning' });
   });
 });
 
@@ -617,11 +613,6 @@ describe('a cluster that stops answering under the open page', () => {
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
     expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { text: '0' }, failing: { kind: 'text', text: 'Not checked' } });
     expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4' }, failing: { kind: 'link', text: '2+' } });
-    expect(overview(result.current).summary).toEqual([
-      { text: 'Needs attention', tone: 'error' },
-      { value: '6', label: 'failing' },
-      { text: 'Not checked: Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, PersistentVolumeClaims, Nodes', tone: 'warning' },
-    ]);
   });
 
   it('draws them as the facts of the cluster they are while every read is whole: no note, and None failing', () => {

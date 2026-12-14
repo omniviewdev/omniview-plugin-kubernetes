@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import type { StatusSummaryItem } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
 import { podObject } from '../../kinds/pods/pod';
@@ -42,8 +41,6 @@ function objectOf(capture: number, id: string): unknown {
 /** The Overview of a Pod object, through the record the host hands over (an exact `Value` tree) and the decoder the page uses. */
 const overviewOf = (object: unknown): PodOverview => podOverview(podDetail(hostRecord(object)));
 
-// What each part says, as the line a person reads.
-const summaryText = (item: StatusSummaryItem): string => ('status' in item ? item.status.label : 'value' in item ? `${item.value} ${item.label ?? ''}`.trim() : item.text);
 const dash = (text: string | undefined): string => text ?? '—';
 const containerLine = (row: ContainerRow): string =>
   [
@@ -69,7 +66,6 @@ function digest(overview: PodOverview) {
   const { header } = overview;
   return {
     header: `${header.state?.word ?? '—'} (${header.state?.role ?? 'plain'}) · ${header.namespace}/${header.name} · ${dash(header.node)}`,
-    summary: overview.summary.map(summaryText),
     details: overview.details.map((row) => `${row.label}: ${row.text}`),
     containers: overview.containers.map(containerLine),
     initContainers: overview.initContainers.map(containerLine),
@@ -104,7 +100,6 @@ describe('a Running Pod of a Deployment: two ready containers, an owner, labels 
   it('says what it is, how it is, and what it runs on', () => {
     expect(digest(overview)).toEqual({
       header: `Running (running) · checkout/cart-api-86bf766589-78whc · ${NODE}`,
-      summary: ['2/2 ready', '0 restarts'],
       details: [
         `Node: ${NODE}`,
         'Pod IP: 10.244.0.6',
@@ -113,6 +108,7 @@ describe('a Running Pod of a Deployment: two ready containers, an owner, labels 
         'Service account: default',
         'Controller: ReplicaSet cart-api-86bf766589',
         'Created: 2026-11-17 02:01 UTC',
+        'Restarts: 0',
       ],
       containers: ['app | busybox:1.37.0 | — | — | Running (running) | Yes | 0', 'proxy | busybox:1.37.0 | — | — | Running (running) | Yes | 0'],
       initContainers: [],
@@ -137,8 +133,7 @@ describe('a crash-looping Pod', () => {
   it('says CrashLoopBackOff, the restarts with the reason of the last termination, and that the Pod is not ready', () => {
     expect(digest(overview)).toEqual({
       header: `CrashLoopBackOff (error) · checkout/crashloop · ${NODE}`,
-      summary: ['0/1 ready', '6 restarts'],
-      details: [`Node: ${NODE}`, 'Pod IP: 10.244.0.12', 'Host IP: 172.18.0.3', 'QoS class: BestEffort', 'Service account: default', 'Created: 2026-11-17 02:01 UTC'],
+      details: [`Node: ${NODE}`, 'Pod IP: 10.244.0.12', 'Host IP: 172.18.0.3', 'QoS class: BestEffort', 'Service account: default', 'Created: 2026-11-17 02:01 UTC', 'Restarts: 6'],
       containers: ['app | busybox:1.37.0 | — | — | CrashLoopBackOff (error) | No | 6 · Error'],
       initContainers: [],
       debugContainers: [],
@@ -177,7 +172,6 @@ describe('a Pod whose image cannot be pulled', () => {
     expect(digest(first).containers).toEqual(['app | registry.invalid/does-not-exist:1 | — | — | ErrImagePull (error) | No | 0']);
     expect(digest(later)).toMatchObject({
       header: `ImagePullBackOff (error) · checkout/bad-image · ${NODE}`,
-      summary: ['0/1 ready', '0 restarts'],
       containers: ['app | registry.invalid/does-not-exist:1 | — | — | ImagePullBackOff (error) | No | 0'],
     });
     expect(later.containers[0]?.state?.tip).toMatch(/^Back-off pulling image "registry\.invalid\/does-not-exist:1"/);
@@ -191,8 +185,7 @@ describe('a Pod that was never scheduled', () => {
   it('is Pending with no node and no address; its container has no state of its own and no restarts to count', () => {
     expect(digest(overview)).toEqual({
       header: 'Pending (progress) · checkout/unschedulable · —',
-      // A Pod with no container status has no restart count: the line leaves it out, it does not say 0.
-      summary: ['0/1 ready'],
+      // A Pod with no container status has no restart count: there is no Restarts row, it does not say 0.
       details: ['QoS class: Burstable', 'Service account: default', 'Created: 2026-11-17 02:01 UTC'],
       containers: ['app | busybox:1.37.0 | — | 512 cores | Pending (progress) | — | —'],
       initContainers: [],
@@ -214,8 +207,8 @@ describe('Pods in the other states of the list', () => {
     const overview = overviewOf(objectOf(EIGHT_MINUTES_LATER, 'states/init-fail'));
     expect(digest(overview)).toMatchObject({
       header: `Init:Error (error) · states/init-fail · ${NODE}`,
-      // kubectl counts the init container's 3 restarts too; the page counts the regular containers (the list's documented difference).
-      summary: ['0/1 ready', '0 restarts'],
+      // kubectl counts the init container's 3 restarts too; the page counts the regular containers (the list's documented difference): the Restarts row says 0.
+      details: expect.arrayContaining(['Restarts: 0']),
       initContainers: ['boom | busybox:1.37.0 | — | — | Error (error) | — | 3 · Error'],
       containers: ['app | busybox:1.37.0 | — | — | PodInitializing (progress) | No | 0'],
     });
@@ -226,7 +219,7 @@ describe('Pods in the other states of the list', () => {
     const overview = overviewOf(objectOf(EIGHT_MINUTES_LATER, 'states/oom'));
     expect(digest(overview)).toMatchObject({
       header: `OOMKilled (error) · states/oom · ${NODE}`,
-      summary: ['0/1 ready', '3 restarts'],
+      details: expect.arrayContaining(['Restarts: 3']),
       containers: ['hog | busybox:1.37.0 | — | 12 MiB | OOMKilled (error) | No | 3 · OOMKilled'],
     });
     expect(overview.containers[0]?.state?.tip).toBe('Exit code 137');
@@ -237,7 +230,6 @@ describe('Pods in the other states of the list', () => {
   it('one container finished and one running: NotReady, 1 of 2 ready, the finished one Completed', () => {
     expect(digest(overviewOf(objectOf(EIGHT_MINUTES_LATER, 'states/mixed')))).toMatchObject({
       header: `NotReady (error) · states/mixed · ${NODE}`,
-      summary: ['1/2 ready', '0 restarts'],
       containers: ['quick | busybox:1.37.0 | — | — | Completed (healthy) | No | 0', 'long | busybox:1.37.0 | — | — | Running (running) | Yes | 0'],
     });
   });
@@ -245,7 +237,6 @@ describe('Pods in the other states of the list', () => {
   it('a native sidecar: an init container that keeps running; the Pod counts its regular containers', () => {
     expect(digest(overviewOf(objectOf(EIGHT_MINUTES_LATER, 'states/sidecar')))).toMatchObject({
       header: `Running (running) · states/sidecar · ${NODE}`,
-      summary: ['1/1 ready', '0 restarts'],
       initContainers: ['side | busybox:1.37.0 | — | — | Running (running) | — | 0'],
       containers: ['app | busybox:1.37.0 | — | — | Running (running) | Yes | 0'],
     });
@@ -262,7 +253,6 @@ describe('a Pod that has every section (kind v1.35.0, `kubectl get pod rich -o j
   it('lists the details, the containers with their ports and quantities, the init container, the four kinds of volume, the labels and the annotations', () => {
     expect(digest(overview)).toEqual({
       header: 'Running (running) · checkout/rich · d1b-pod-detail-control-plane',
-      summary: ['1/2 ready', '0 restarts'],
       details: [
         'Node: d1b-pod-detail-control-plane',
         'Pod IP: 10.244.0.20',
@@ -270,6 +260,7 @@ describe('a Pod that has every section (kind v1.35.0, `kubectl get pod rich -o j
         'QoS class: Burstable',
         'Service account: default',
         'Created: 2026-11-18 05:09 UTC',
+        'Restarts: 0',
       ],
       containers: [
         'app | busybox:1.37.0 | http 8080/TCP, 9090/UDP | 100–500 mCPU · 64–128 MiB | Running (running) | Yes | 0',
@@ -351,12 +342,12 @@ describe('every Pod of the list fixtures', () => {
     const id = `${object.metadata.namespace}/${object.metadata.name}`;
     const cell = (name: string): string | undefined => cells[columns.indexOf(name)];
 
-    it(`${id}: the chip is the word kubectl prints, the ready count is its READY, and the decoder reads the Pod as the list does`, () => {
+    it(`${id}: the chip is the word kubectl prints, the Containers table's ready cells add up to its READY, and the decoder reads the Pod as the list does`, () => {
       const pod = podDetail(hostRecord(object));
       const overview = podOverview(pod);
       expect(overview.header.state?.word).toBe(cell('Status'));
       expect(overview.header.state?.word).toBe(podStatusWord(podObject(hostRecord(object))));
-      expect(overview.summary.map(summaryText)[0]).toBe(`${READY_DIFFERS[id] ?? cell('Ready')} ready`);
+      expect(`${overview.containers.filter((row) => row.ready === true).length}/${overview.containers.length}`).toBe(READY_DIFFERS[id] ?? cell('Ready'));
       expect(overview.header.node).toBe(cell('Node') === '<none>' ? undefined : cell('Node'));
       expect(overview.details.find((row) => row.id === 'podIP')?.text).toBe(cell('IP') === '<none>' ? undefined : cell('IP'));
     });
@@ -378,7 +369,7 @@ describe('what an object that is not a Pod, or a Pod that says very little, is r
     for (const odd of [null, 42, 'pod', [], {}, { metadata: 'x', spec: [], status: 7 }]) {
       const overview = podOverview(toPodDetail(odd));
       expect(overview.header).toEqual({ name: '', namespace: '', state: undefined, node: undefined, createdAt: undefined });
-      expect(digest(overview)).toMatchObject({ summary: [], details: [], containers: [], volumes: [], conditions: [], labels: [], annotations: [] });
+      expect(digest(overview)).toMatchObject({ details: [], containers: [], volumes: [], conditions: [], labels: [], annotations: [] });
     }
   });
 

@@ -1,4 +1,4 @@
-import type { StatusSummaryItem, TagItem } from '@omniviewdev/kit';
+import type { TagItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -63,12 +63,12 @@ function nodeSelectorFact(labels: Readonly<Record<string, string>> | undefined):
 }
 
 /**
- * The one line that leads the first screen (design 12 FS1): `3/3 ready · 3 up to date`, without the state (the chip says it). The API never omits the two counts of the ratio, so a DaemonSet that
- * lacks either says nothing here; `updatedNumberScheduled` it omits for none, so an absent one is zero (the list says the same, `./row.ts`). A status that describes an older spec than the object holds
+ * The Nodes row of the Details card, which was the line that led the first screen (design 12 FS1): `3/3 ready · 3 up to date`, without the state (the chip says it). The API never omits the two counts of the ratio, so a DaemonSet that
+ * lacks either has no row; `updatedNumberScheduled` it omits for none, so an absent one is zero (the list says the same, `./row.ts`). A status that describes an older spec than the object holds
  * (`behind`: `statusBehind`) says no count of Pods up to date, which would be against the older template.
  */
-function summaryOf({ desired, ready, updated }: DaemonSetRow, behind: boolean): readonly StatusSummaryItem[] {
-  return desired === undefined || ready === undefined || updated === undefined ? [] : [{ value: `${ready}/${desired}`, label: 'ready' }, { text: behind ? UPDATE_NOT_OBSERVED : `${updated} up to date` }];
+function nodesOf({ desired, ready, updated }: DaemonSetRow, behind: boolean): string | undefined {
+  return desired === undefined || ready === undefined || updated === undefined ? undefined : `${ready}/${desired} ready · ${behind ? UPDATE_NOT_OBSERVED : `${updated} up to date`}`;
 }
 
 export const daemonSetOverview = overviewModel((host): KindOverview => {
@@ -80,8 +80,8 @@ export const daemonSetOverview = overviewModel((host): KindOverview => {
     state: row.status,
     createdAt: row.createdAt,
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
-    summary: summaryOf(row, statusBehind(metadata.generation, status?.observedGeneration)),
     details: facts(
+      textFact('nodes', 'Nodes', nodesOf(row, statusBehind(metadata.generation, status?.observedGeneration))),
       nodeSelectorFact(spec.nodeSelector),
       textFact('strategy', 'Update strategy', strategyText(spec.strategy)),
       textFact('misscheduled', 'Misscheduled', misscheduled === undefined || misscheduled <= 0 ? undefined : String(misscheduled)),

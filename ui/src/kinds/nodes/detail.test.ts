@@ -89,10 +89,9 @@ describe('the Node the fixture holds', () => {
 });
 
 describe('a Node that states every row of the Details card (the control plane)', () => {
-  it('says the header\'s word, no summary (the Pods on it and what they request need the other kinds), and the age the object counts from', () => {
+  it('says the header\'s word, no Pod counts (the Pods on it and what they request need the other kinds), and the age the object counts from', () => {
     const overview = nodeOverview(record(object));
     expect(overview.state).toEqual({ word: 'Ready', role: 'healthy' });
-    expect(overview.summary).toEqual([]);
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 
@@ -228,7 +227,6 @@ describe('an object that says little, or is not a Node at all', () => {
   it('says nothing of a state or a row it does not hold, and no word is made up', () => {
     const overview = nodeOverview(record({ metadata: { name: 'x' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.details).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });
