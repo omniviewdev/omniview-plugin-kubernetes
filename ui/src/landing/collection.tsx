@@ -23,6 +23,9 @@ export type CollectionInput = {
   readonly folders?: readonly Folder[] | undefined;
 };
 
+/** The id of the connection's column: the identity column of the table, which the person cannot hide and which leads. */
+export const IDENTITY_COLUMN = 'name';
+
 /** What the count of a cell of several items takes after the first (`+12` and its gap), so that the column keeps room for it whatever it clips. */
 const COUNT = 28;
 
@@ -37,7 +40,7 @@ export function allColumns({ plugin, menu, open, folders = [] }: CollectionInput
   const foldersOf = (row: ConnectionRow): readonly string[] => row.folders.flatMap((id) => named.get(id) ?? []);
   return [
     {
-      id: 'name',
+      id: IDENTITY_COLUMN,
       header: 'Connection',
       fit: 'id',
       lead: 24,

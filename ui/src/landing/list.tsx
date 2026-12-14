@@ -21,7 +21,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { ColumnsCommand } from '../ColumnsCommand';
 
-import { allColumns, connectionCard } from './collection';
+import { allColumns, connectionCard, IDENTITY_COLUMN } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
@@ -50,7 +50,7 @@ import { queryOf, without } from './query';
 //
 // What the mock has and this has not: the grouping of the cards by environment (they stay grouped by platform) and the Debug presentation. The environment the person chose (`organization/environments.ts`) is a facet of its own beside the platform and the region, and is said in the second line of a row and of a card. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the
 // connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name. The table's columns are the mock's (`collection.tsx`): four start shown, and the kit's Columns chooser at the end of the toolbar shows, hides and orders every one, and the
-// widths are dragged; the host keeps what the person chose with the choices of every other table (`context.columns`, filed under this page's scope), and moves what the previous picker kept in `table.v1` into it once (`organization/table.ts`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
+// widths are dragged; the host keeps what the person chose with the choices of every other table (`context.columns`, filed under this page's scope), and what the previous picker kept in `table.v1` is carried over into it while the host holds no list for the page (`organization/table.ts`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
@@ -107,7 +107,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
 
   const place = useMemo(() => ({ ...routed, query: draft }), [routed, draft]);
   const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
-  const choice = useConnectionsColumns(context.columns, plugin, SCOPE);
+  const choice = useConnectionsColumns(context.columns, plugin, SCOPE, IDENTITY_COLUMN);
   const { refreshing, refresh } = useRefresh(connections);
   // The commands of the folder the route names, once it is read: its sheet and the question before it is deleted. What is asked keeps the folder as it was, so that a change made elsewhere does not close it.
   const [asked, setAsked] = useState<{ readonly kind: 'edit' | 'delete'; readonly folder: Folder }>();
