@@ -1,4 +1,4 @@
-import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole, StatusSummaryItem } from '@omniviewdev/kit';
+import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole } from '@omniviewdev/kit';
 
 import { detailTarget } from '../kinds';
 import { versionText } from '../kinds/fields';
@@ -78,8 +78,6 @@ export type OverviewModel = {
   readonly state: PageHeaderState;
   /** The header's facts: which cluster this is. */
   readonly facts: readonly PageHeaderFact[];
-  /** The one line that leads the first screen. */
-  readonly summary: readonly StatusSummaryItem[];
   readonly attention: Attention | undefined;
   readonly workloads: Workloads | undefined;
   readonly cluster: readonly ClusterRow[];
@@ -386,38 +384,6 @@ function factsOf(facts: Facts): readonly PageHeaderFact[] {
   return [platform, distribution === platform ? undefined : distribution, version].filter((text): text is string => text !== undefined).map((text) => ({ text }));
 }
 
-// --- the summary --------------------------------------------------------------------------------------------------------------------------------------------------------
-
-const names = (observations: readonly Observation[], more: readonly string[] = []): string => [...observations.map((observation) => observation.kind.nouns.other), ...more].join(', ');
-
-/**
- * The one line that leads the first screen. It says what is known and never more: Everything is running only when every read of the kinds that can fail is whole and nothing fails, Checking while the whole set of
- * one is on its way (the first 256 Pods say nothing of the rest), and what was not checked when a read failed or the connection's facts cannot be read. A kind the cluster does not serve is not mentioned, and one
- * that has no rule (the CronJobs) and the Namespaces, which are a count, do not hold the line back.
- */
-function summaryOf({ pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, facts }: Inputs, attention: Attention | undefined, ranked: readonly Observation[]): readonly StatusSummaryItem[] {
-  const judged = [pods, deployments, statefulSets, daemonSets, jobs, claims, nodes].filter((observation) => observation.served);
-  if (judged.length === 0) {
-    return [];
-  }
-
-  const waiting = judged.filter((observation) => observation.problem === undefined && !observation.complete);
-  if (waiting.length > 0 || facts.groups.state === 'loading') {
-    return [{ status: { role: 'progress', label: 'Checking' } }, ...(waiting.length === 0 ? [] : [{ text: `Not checked in full yet: ${names(waiting)}`, tone: 'warning' as const }])];
-  }
-
-  // Everything above is whole or failed: what is not checked is what failed, and the groups when their fact cannot be read.
-  const missed = [...ranked.filter((observation) => observation.served && observation.problem !== undefined)];
-  const unchecked = facts.groups.state === 'unreadable' ? [...missed.map((observation) => observation.kind.nouns.other), 'API groups'] : missed.map((observation) => observation.kind.nouns.other);
-  const notChecked: readonly StatusSummaryItem[] = unchecked.length === 0 ? [] : [{ text: `Not checked: ${unchecked.join(', ')}`, tone: 'warning' }];
-  if (attention === undefined) {
-    return unchecked.length === 0 ? [{ text: 'Everything is running', tone: 'success' }] : [{ text: 'Nothing failing in what was checked' }, ...notChecked];
-  }
-
-  const worst = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes].some((observation) => observation.served && observation.failing.some((item) => item.role === 'error'));
-  return [{ text: 'Needs attention', tone: worst ? 'error' : 'warning' }, ...(attention.count === undefined ? [] : [{ value: grouped(attention.count), label: 'failing' }]), ...notChecked];
-}
-
 /**
  * The overview, from what each kind's read says and what the connection's facts say. The page is only drawn for a connection that is connected, so the chip says so; the connection's other states are the page's own
  * state (`state.ts`), which replaces the body.
@@ -431,7 +397,6 @@ export function overviewModel(inputs: Inputs): OverviewModel {
   return {
     state: { role: 'healthy', label: 'Connected' },
     facts: factsOf(facts),
-    summary: summaryOf(inputs, attention, ranked),
     attention,
     workloads: workloadsOf(table),
     cluster: clusterOf(inputs),

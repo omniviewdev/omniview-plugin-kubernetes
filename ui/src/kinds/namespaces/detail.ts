@@ -44,7 +44,6 @@ export const namespaceOverview = overviewModel((host): KindOverview => {
   return {
     state: row.status,
     createdAt: row.createdAt,
-    summary: [],
     details: terminating
       ? facts(
         tagsFact('finalizers', 'Finalizers', finalizers.map((finalizer) => ({ key: finalizer }))),

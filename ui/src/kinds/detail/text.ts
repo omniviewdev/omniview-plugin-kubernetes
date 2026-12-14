@@ -165,5 +165,5 @@ export function describeCron(expression: string): string | undefined {
   return undefined;
 }
 
-/** What a workload's summary says instead of how many of its Pods are up to date while its status describes an older spec (`statusBehind` in `./object.ts`): the counts of that status are against the older template. */
+/** What a workload's Replicas row says instead of how many of its Pods are up to date while its status describes an older spec (`statusBehind` in `./object.ts`): the counts of that status are against the older template. */
 export const UPDATE_NOT_OBSERVED = 'update not observed yet';

@@ -6,7 +6,7 @@ import type { ClusterPlacement } from '../extensions/connection';
 import { FigureCell, SeverityGlyph, StateCell, ValueCell, WordsCell } from './cells';
 import type { Attention, AttentionRow, ClusterRow, OverviewModel, WorkloadRow, Workloads } from './model';
 
-// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's summary line and its three sections, all in the
+// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's three sections, all in the
 // main column in the mock's order (Needs attention, Workloads, Cluster: k8s-cluster.js:447-461; its aside, Usage and Recent warnings, is not built). What the page says is the model's; this file decides how it is drawn,
 // from the kit's atoms. The header has no command of its own (the page owns Refresh), and no operation.
 
@@ -69,7 +69,7 @@ function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
  * The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. `placement` is what the page gives the cards of other plugins (`kubernetes/cluster-overview`: the scope key, which is the
  * connection, and the card point with the cluster's facts), which the host draws after these sections; absent, the page places nothing.
  */
-export function overviewView({ state, facts, summary, attention, workloads, cluster }: OverviewModel, placement?: ClusterPlacement): DetailView {
+export function overviewView({ state, facts, attention, workloads, cluster }: OverviewModel, placement?: ClusterPlacement): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
     attention === undefined ? undefined : attentionSection(attention),
     workloads === undefined ? undefined : workloadsSection(workloads),
@@ -82,7 +82,6 @@ export function overviewView({ state, facts, summary, attention, workloads, clus
     tabs: {
       overview: {
         kind: 'overview',
-        summary,
         sections: sections.filter((section): section is DetailSection => section !== undefined),
         ...(placement === undefined ? {} : { outlets: placement.outlets }),
       },

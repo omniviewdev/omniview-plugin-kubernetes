@@ -1,4 +1,4 @@
-import type { StatusSummaryItem, TagItem } from '@omniviewdev/kit';
+import type { TagItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { PodSpecModel } from '../../podspec/model';
@@ -7,7 +7,7 @@ import type { KindStatus } from '../status';
 import type { ConditionRow } from './conditions';
 import type { TagModel } from './metadata';
 
-// What the page of ONE object says of it, as plain data: the shape of the mock's `overview(record)` (MOCK k8s-resource-definitions.js: `{ state, summary, facts, sections }`; K59). A kind's
+// What the page of ONE object says of it, as plain data: the shape of the mock's `overview(record)` (MOCK k8s-resource-definitions.js: `{ state, facts, sections }`, without the mock's summary line; K59). A kind's
 // definition answers it for the record of an object (`KindDetail.overview`), and the ONE generic page draws it (`view.tsx`), knowing no kind. It is a pure function of the record and carries no clock: a
 // moment is an instant, which the view keeps current. A section that has nothing to say is empty, and the page does not draw it.
 
@@ -41,8 +41,6 @@ export type KindOverview = {
   readonly state: KindStatus | undefined;
   /** Epoch milliseconds: what the header's age counts from. */
   readonly createdAt: number | undefined;
-  /** The one line that leads the first screen, WITHOUT the state: the chip says it. */
-  readonly summary: readonly StatusSummaryItem[];
   readonly details: readonly DetailFact[];
   readonly conditions: readonly ConditionRow[];
   readonly labels: readonly TagModel[];

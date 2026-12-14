@@ -1,5 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
-
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
@@ -20,11 +18,9 @@ export const storageClassOverview = overviewModel((host): KindOverview => {
   const { metadata } = isObject(body) ? body : NOTHING;
   const { labels, annotations } = detailMeta(metadata);
   const isDefault = DEFAULT_CLASS.some((key) => annotations[key] === 'true');
-  const summary: readonly StatusSummaryItem[] = row.provisioner === undefined ? [] : [{ text: row.provisioner }];
   return {
     state: undefined,
     createdAt: row.createdAt,
-    summary,
     details: facts(
       textFact('provisioner', 'Provisioner', row.provisioner, { mono: true }),
       textFact('reclaimPolicy', 'Reclaim policy', row.reclaimPolicy),

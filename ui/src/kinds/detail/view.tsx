@@ -12,7 +12,7 @@ import { MASK, type TagModel } from './metadata';
 import type { KindOverview, ObjectRef } from './overview';
 import type { KindObjectView } from './useKindObject';
 
-// The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's summary and sections.
+// The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections.
 // What the page says is the kind's (`overview.ts`); this file decides how it is drawn, from the kit's atoms, for every kind alike. It imports the kit and the kinds' own types only.
 
 // --- the header -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -121,7 +121,7 @@ export function detailView(overview: KindOverview, { kind, namespace, age, comma
     ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),
     tabs: {
       ...ownerTabs,
-      overview: { kind: 'overview', summary: overview.summary, sections: sectionsOf(overview, resolve, dialog) },
+      overview: { kind: 'overview', sections: sectionsOf(overview, resolve, dialog) },
       ...(containers === undefined ? {} : { containers: { kind: 'custom', content: containers.content } }),
       ...secondaryTabs,
     },

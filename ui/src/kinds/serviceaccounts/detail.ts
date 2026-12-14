@@ -1,9 +1,6 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
-
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, textFact, type DetailFact, type KindOverview } from '../detail/overview';
-import { counted } from '../detail/text';
 import { bodyOf, flag, isObject, objects, text, type Json } from '../object';
 
 import { serviceAccountRow } from './row';
@@ -22,11 +19,9 @@ export const serviceAccountOverview = overviewModel((host): KindOverview => {
   const secretRefs = (id: string, label: string, list: unknown): readonly DetailFact[] =>
     names(list).flatMap((name, at) => refFact(`${id}-${at}`, label, { kind: 'Secret', name, namespace }, { text: name }) ?? []);
   const automount = flag(automountServiceAccountToken);
-  const summary: readonly StatusSummaryItem[] = row.secrets === undefined ? [] : [{ text: counted(row.secrets, 'secret') }];
   return {
     state: undefined,
     createdAt: row.createdAt,
-    summary,
     details: [
       ...facts(textFact('automount', 'Automount token', automount === undefined ? undefined : automount ? 'Yes' : 'No')),
       ...secretRefs('secret', 'Secret', secrets),

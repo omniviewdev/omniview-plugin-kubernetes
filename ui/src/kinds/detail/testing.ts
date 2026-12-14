@@ -1,5 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
-
 import type { CapturedObject } from '../testing';
 
 import type { DetailValue, KindOverview } from './overview';
@@ -34,11 +32,6 @@ export function valueText(value: DetailValue): string {
 /** The Details card as label and text, in the order the page draws it. */
 export function rowsOf(overview: KindOverview): ReadonlyArray<readonly [label: string, text: string]> {
   return overview.details.map((fact) => [fact.label, valueText(fact.value)] as const);
-}
-
-/** The summary line as a person reads it: `3/3 ready`, `up to date`. */
-export function summaryText(items: readonly StatusSummaryItem[]): readonly string[] {
-  return items.map((item) => ('status' in item ? item.status.label : 'value' in item ? `${item.value}${item.label === undefined ? '' : ` ${item.label}`}` : 'badge' in item ? item.badge.label : item.text));
 }
 
 /**

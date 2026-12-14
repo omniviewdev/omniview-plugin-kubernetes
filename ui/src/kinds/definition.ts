@@ -184,7 +184,7 @@ export type KindDetail = {
   readonly identity: readonly ['namespace', 'name'] | readonly ['name'];
   /** Fixed route parameters of a detail page shared by more than one kind. */
   readonly params?: Readonly<Record<string, string>>;
-  /** What the page says of the object the record holds: its header, summary, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
+  /** What the page says of the object the record holds: its header, Details rows, Conditions, Labels and Annotations. A pure function of the record. */
   readonly overview?: (record: HostRecord) => KindOverview;
   /** An object-specific first tab. Only its selected, current version may feed the component; the Overview remains available beside it. */
   readonly primaryTab?: DetailTabContribution;

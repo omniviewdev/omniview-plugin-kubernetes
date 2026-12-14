@@ -62,7 +62,6 @@ export const serviceOverview = overviewModel((host): KindOverview => {
   return {
     state: undefined,
     createdAt: row.createdAt,
-    summary: [],
     details: facts(
       textFact('type', 'Type', spec.type),
       // A headless Service has the word `None` for an address: said in words, since it is not an address to copy.

@@ -1,4 +1,3 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -10,7 +9,7 @@ import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } 
 import { selectorItems, type SelectorDetail } from '../detail/text';
 import { bodyOf, isObject, type Json } from '../object';
 
-import { replicaSetRow, type ReplicaSetRow } from './row';
+import { replicaSetRow } from './row';
 
 // The page of one ReplicaSet: what it says of the object a record holds, from the mock's `OVERVIEW.ReplicaSet` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the
 // words are the mock's. The header's word is the list's (`replicaSetRow`), so the page and the row never disagree about what state the ReplicaSet is in. The template's containers and volumes are drawn as a Pod's are (`../../podspec/`); the related
@@ -47,11 +46,6 @@ export function replicaSetDetail(host: HostRecord): ReplicaSetDetail {
 /** The Deployment's revision the ReplicaSet is, which the Deployment writes on it. */
 const REVISION = 'deployment.kubernetes.io/revision';
 
-/** The one line that leads the first screen, without the state (the chip says it): `2/3 ready`. A ReplicaSet that does not state its counts says nothing here, as the list does (`./row.ts`). */
-function summaryOf({ desired, ready }: ReplicaSetRow): readonly StatusSummaryItem[] {
-  return desired === undefined || ready === undefined ? [] : [{ value: `${ready}/${desired}`, label: 'ready' }];
-}
-
 export const replicaSetOverview = overviewModel((host): KindOverview => {
   const row = replicaSetRow(host);
   const { metadata, spec, status } = replicaSetDetail(host);
@@ -61,8 +55,9 @@ export const replicaSetOverview = overviewModel((host): KindOverview => {
     state: row.status,
     createdAt: row.createdAt,
     template: podSpecModel(spec.template, metadata.namespace, host.addressKey),
-    summary: summaryOf(row),
     details: facts(
+      // The Replicas row was the line that led the first screen, without the state (the chip says it): `2/3 ready`. A ReplicaSet that does not state its counts has no row, as the list says none (`./row.ts`).
+      textFact('replicas', 'Replicas', row.desired === undefined || row.ready === undefined ? undefined : `${row.ready}/${row.desired} ready`),
       refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
