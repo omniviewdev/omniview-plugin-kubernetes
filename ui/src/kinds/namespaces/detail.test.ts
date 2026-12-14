@@ -74,11 +74,10 @@ describe('the Namespaces the fixture holds', () => {
 describe('a Namespace that is being deleted (terminating)', () => {
   const { object } = found('terminating');
 
-  it('says the header\'s word, the age, and no summary: the counts of what is in it need the other kinds', () => {
+  it('says the header\'s word, the age; the counts of what is in it need the other kinds', () => {
     const overview = namespaceOverview(record(object));
     expect(overview.state).toEqual({ word: 'Terminating', role: 'progress' });
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
-    expect(overview.summary).toEqual([]);
   });
 
   it('has its finalizers as chips and when the deletion began, in the mock\'s order', () => {
@@ -180,7 +179,6 @@ describe('an object that says little, or is not a Namespace at all', () => {
   it('says nothing of a state or a row it does not hold, and no word is made up', () => {
     const overview = namespaceOverview(record({ metadata: { name: 'x' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.details).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });

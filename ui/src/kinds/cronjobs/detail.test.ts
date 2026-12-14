@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { MASK, annotationModels } from '../detail/metadata';
-import { describedFields, parseDetailFixture, rowsOf, summaryText } from '../detail/testing';
+import { describedFields, parseDetailFixture, rowsOf } from '../detail/testing';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { cronJobDefinition } from './definition';
@@ -60,7 +60,6 @@ describe('a CronJob that states every optional row of the Details card (more/for
     const { object } = found('more/forbid');
     const overview = cronJobOverview(record(object));
     expect(overview.state).toEqual({ word: 'Active', role: 'healthy' });
-    expect(overview.summary).toEqual([]);
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 
@@ -174,7 +173,6 @@ describe('an object that says little, or is not a CronJob at all', () => {
   it('says nothing of a state, a schedule or a count it does not hold, and no word is made up', () => {
     const overview = cronJobOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.details).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });
@@ -188,7 +186,6 @@ describe('an object that says little, or is not a CronJob at all', () => {
   it('reads an object of another shape as an empty CronJob, never an error', () => {
     expect(() => cronJobOverview(record('not an object'))).not.toThrow();
     expect(cronJobOverview(record(null)).details).toEqual([]);
-    expect(summaryText(cronJobOverview(record([])).summary)).toEqual([]);
   });
 });
 

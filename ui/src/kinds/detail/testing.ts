@@ -34,6 +34,11 @@ export function rowsOf(overview: KindOverview): ReadonlyArray<readonly [label: s
   return overview.details.map((fact) => [fact.label, valueText(fact.value)] as const);
 }
 
+/** One row of the Details card by its label, as a person reads it; undefined when the page has no such row. */
+export function rowOf(overview: KindOverview, label: string): string | undefined {
+  return rowsOf(overview).find(([row]) => row === label)?.[1];
+}
+
 /**
  * What `kubectl describe` prints at the top level of an object: `Name:   value`, with the value continued on the lines that follow it, indented under it (`Labels:` and `Annotations:` do this). The
  * first line of each field is the field; a field that is nested in a section (`Pod Template:`) is not at the top level, so it is not here.

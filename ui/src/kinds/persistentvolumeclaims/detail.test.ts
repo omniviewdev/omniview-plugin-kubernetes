@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { rowsOf, summaryText } from '../detail/testing';
+import { rowsOf } from '../detail/testing';
 import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
@@ -17,10 +17,9 @@ describe('the page of a PersistentVolumeClaim', () => {
     status: { phase: 'Bound', capacity: { storage: '10Gi' } },
   };
 
-  it('has the phase as its state, the capacity on the summary line and the facts of the claim', () => {
+  it('has the phase as its state, the facts of the claim', () => {
     const overview = persistentVolumeClaimOverview(record(bound));
     expect(overview.state?.word).toBe('Bound');
-    expect(summaryText(overview.summary)).toEqual(['10 GiB']);
     expect(rowsOf(overview)).toEqual([
       ['Volume', 'pvc-1234'],
       ['Storage class', 'fast'],
@@ -46,10 +45,9 @@ describe('the page of a PersistentVolumeClaim', () => {
     ]);
   });
 
-  it('says only what a pending claim states: no volume, no capacity, no summary', () => {
+  it('says only what a pending claim states: no volume, no capacity', () => {
     const overview = persistentVolumeClaimOverview(record({ metadata, spec: { resources: { requests: { storage: '1Gi' } } }, status: { phase: 'Pending' } }));
     expect(overview.state?.word).toBe('Pending');
-    expect(overview.summary).toEqual([]);
     expect(rowsOf(overview)).toEqual([['Requested', '1 GiB']]);
   });
 

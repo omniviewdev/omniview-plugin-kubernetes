@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { MASK, annotationModels } from '../detail/metadata';
-import { describedFields, describedSection, parseDetailFixture, rowsOf, summaryText } from '../detail/testing';
+import { describedFields, describedSection, parseDetailFixture, rowOf, rowsOf } from '../detail/testing';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { deploymentDefinition } from './definition';
@@ -60,15 +60,16 @@ describe('the Deployments the fixture holds', () => {
 describe('a Deployment that states every optional row of the Details card (detail/annotated)', () => {
   const { object } = found('detail/annotated');
 
-  it('says the header\'s word, the one-line summary without it, and the age the object counts from', () => {
+  it('says the header\'s word, the state, and the age the object counts from', () => {
     const overview = deploymentOverview(record(object));
     expect(overview.state).toEqual({ word: 'Available', role: 'healthy' });
-    expect(summaryText(overview.summary)).toEqual(['2/2 ready', 'up to date']);
+    expect(rowOf(overview, 'Replicas')).toBe('2/2 ready · up to date');
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 
-  it('has each row, in the mock\'s order (K59): strategy, revision, change cause, selector, service account, revision history, progress deadline, minimum ready time', () => {
+  it('has each row, in the mock\'s order (K59): replicas, strategy, revision, change cause, selector, service account, revision history, progress deadline, minimum ready time', () => {
     expect(rows(object)).toEqual([
+      ['Replicas', '2/2 ready · up to date'],
       ['Strategy', 'Rolling update · max surge 1, max unavailable 0'],
       ['Revision', '1'],
       ['Change cause', 'set image web=busybox:1.37.0 to make the page say a cause'],
@@ -125,28 +126,28 @@ describe('a Deployment made with `kubectl apply` (checkout/cart-api)', () => {
   });
 });
 
-describe('each state of the rule, as the summary says it', () => {
-  const summary = (id: string) => summaryText(deploymentOverview(record(found(id).object)).summary);
+describe('each state of the rule, as the Replicas row says it', () => {
+  const replicas = (id: string) => rowOf(deploymentOverview(record(found(id).object)), 'Replicas');
   const state = (id: string) => deploymentOverview(record(found(id).object)).state?.word;
 
   it.each([
-    ['checkout/cart-api', 'Available', ['3/3 ready', 'up to date']],
-    ['states/scaled-zero', 'Scaled to zero', ['0/0 ready', 'up to date']],
-    ['states/bad-image', 'Unavailable', ['0/2 ready', '2 unavailable']],
-    ['states/half-ready', 'Partially ready', ['1/2 ready', '1 unavailable']],
-    ['states/paused', 'Paused', ['1/1 ready', 'rollout paused']],
+    ['checkout/cart-api', 'Available', '3/3 ready · up to date'],
+    ['states/scaled-zero', 'Scaled to zero', '0/0 ready · up to date'],
+    ['states/bad-image', 'Unavailable', '0/2 ready · 2 unavailable'],
+    ['states/half-ready', 'Partially ready', '1/2 ready · 1 unavailable'],
+    ['states/paused', 'Paused', '1/1 ready · rollout paused'],
     // Three Pods while two are wanted: the surge of a rollout whose new Pod cannot start. kubectl says `1 unavailable`, as the API does (status.unavailableReplicas); the mock computes it from the counts.
-    ['states/stuck-rollout', 'Progressing', ['2/2 ready', '1 unavailable']],
+    ['states/stuck-rollout', 'Progressing', '2/2 ready · 1 unavailable'],
   ] as const)('%s is %s: %j', (id, word, expected) => {
     expect(state(id)).toBe(word);
-    expect(summary(id)).toEqual(expected);
+    expect(replicas(id)).toBe(expected);
   });
 
   it('says a rollout that is behind as the Pods that are up to date, when none is unavailable', () => {
     const { object } = found('checkout/cart-api');
     const { unavailableReplicas: _, ...status } = object.status;
     const behind = { ...object, status: { ...status, updatedReplicas: 1 } };
-    expect(summaryText(deploymentOverview(record(behind)).summary)).toEqual(['3/3 ready', '1 up to date']);
+    expect(rowOf(deploymentOverview(record(behind)), 'Replicas')).toBe('3/3 ready · 1 up to date');
   });
 });
 
@@ -156,37 +157,37 @@ describe('a status that describes an older spec: the Deployment was changed and 
   const { object } = found('checkout/cart-api');
   const generation = object.metadata.generation ?? 0;
   const changed = (body: DeploymentJson, over: { readonly generation?: number }) => ({ ...body, metadata: { ...body.metadata, ...over } });
-  const summary = (body: unknown) => summaryText(deploymentOverview(record(body)).summary);
+  const replicas = (body: unknown) => rowOf(deploymentOverview(record(body)), 'Replicas');
 
   it('is the real object\'s own case first: it was seen, so it is up to date', () => {
     expect(object.status.observedGeneration).toBe(generation);
-    expect(summary(object)).toEqual(['3/3 ready', 'up to date']);
+    expect(replicas(object)).toBe('3/3 ready · up to date');
   });
 
   it('says the update is not observed yet, and not up to date, while the spec is ahead of what the controller has seen', () => {
-    expect(summary(changed(object, { generation: generation + 1 }))).toEqual(['3/3 ready', 'update not observed yet']);
-    expect(summary(changed(object, { generation: generation + 7 }))).toEqual(['3/3 ready', 'update not observed yet']);
+    expect(replicas(changed(object, { generation: generation + 1 }))).toBe('3/3 ready · update not observed yet');
+    expect(replicas(changed(object, { generation: generation + 7 }))).toBe('3/3 ready · update not observed yet');
   });
 
   it('says it of a status that has no observed generation at all: the controller has seen nothing yet', () => {
     const { observedGeneration: _, ...unobserved } = object.status;
-    expect(summary({ ...object, status: unobserved })).toEqual(['3/3 ready', 'update not observed yet']);
+    expect(replicas({ ...object, status: unobserved })).toBe('3/3 ready · update not observed yet');
   });
 
   it('is up to date again when the controller has seen the change', () => {
-    expect(summary({ ...changed(object, { generation: generation + 1 }), status: { ...object.status, observedGeneration: generation + 1 } })).toEqual(['3/3 ready', 'up to date']);
+    expect(replicas({ ...changed(object, { generation: generation + 1 }), status: { ...object.status, observedGeneration: generation + 1 } })).toBe('3/3 ready · up to date');
   });
 
   it('cannot tell that an object is behind when it states no generation, and says what its counts say', () => {
     const { generation: _, ...metadata } = object.metadata;
-    expect(summary({ ...object, metadata })).toEqual(['3/3 ready', 'up to date']);
+    expect(replicas({ ...object, metadata })).toBe('3/3 ready · up to date');
   });
 
   it('keeps the facts of now: a pause and the Pods that are unavailable are said as before', () => {
     const paused = found('states/paused').object;
-    expect(summary(changed(paused, { generation: (paused.metadata.generation ?? 0) + 1 }))).toEqual(['1/1 ready', 'rollout paused']);
+    expect(replicas(changed(paused, { generation: (paused.metadata.generation ?? 0) + 1 }))).toBe('1/1 ready · rollout paused');
     const stuck = found('states/stuck-rollout').object;
-    expect(summary(changed(stuck, { generation: (stuck.metadata.generation ?? 0) + 1 }))).toEqual(['2/2 ready', '1 unavailable']);
+    expect(replicas(changed(stuck, { generation: (stuck.metadata.generation ?? 0) + 1 }))).toBe('2/2 ready · 1 unavailable');
   });
 });
 
@@ -224,16 +225,17 @@ describe('the strategy, the selector and the counts, against `kubectl describe`'
       expect(normalShown.sort()).toEqual(requirements.map(normal).sort());
     });
 
-    it(`${id}: the counts of the summary are describe's Replicas line`, () => {
+    it(`${id}: the counts of the Replicas row are describe's Replicas line`, () => {
       const [, desired, , total, available, unavailable] = /^(\d+) desired \| (\d+) updated \| (\d+) total \| (\d+) available \| (\d+) unavailable$/.exec(fields.get('Replicas') ?? '') ?? [];
-      const items = summaryText(deploymentOverview(record(object)).summary);
+      const row = rowOf(deploymentOverview(record(object)), 'Replicas') ?? '';
+      const [ready, note] = row.split(' · ');
       expect(Number(desired)).toBe(object.spec.replicas);
       expect(Number(total)).toBe(object.status.replicas ?? 0);
       expect(Number(available)).toBe(object.status.availableReplicas ?? 0);
       // The ready count is over what is wanted, and an unavailable Pod is said when the API says one.
-      expect(items[0]).toBe(`${object.status.readyReplicas ?? 0}/${desired ?? '?'} ready`);
+      expect(ready).toBe(`${object.status.readyReplicas ?? 0}/${desired ?? '?'} ready`);
       if (Number(unavailable) > 0 && object.spec.paused !== true) {
-        expect(items[1]).toBe(`${unavailable ?? '?'} unavailable`);
+        expect(note).toBe(`${unavailable ?? '?'} unavailable`);
       }
     });
 
@@ -277,7 +279,6 @@ describe('an object that says little, or is not a Deployment at all', () => {
   it('says nothing of a state or a count it does not hold, and no word is made up', () => {
     const overview = deploymentOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.details).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });

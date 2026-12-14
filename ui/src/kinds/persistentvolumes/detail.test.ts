@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { rowsOf, summaryText } from '../detail/testing';
+import { rowsOf } from '../detail/testing';
 import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
@@ -27,10 +27,9 @@ describe('the page of a PersistentVolume', () => {
     status: { phase: 'Bound' },
   };
 
-  it('has the phase as its state, the capacity on the summary line and the facts of the volume', () => {
+  it('has the phase as its state, the facts of the volume', () => {
     const overview = persistentVolumeOverview(record(bound));
     expect(overview.state?.word).toBe('Bound');
-    expect(summaryText(overview.summary)).toEqual(['10 GiB']);
     expect(rowsOf(overview)).toEqual([
       ['Capacity', '10 GiB'],
       ['Access modes', 'ReadWriteOnce'],

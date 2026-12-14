@@ -9,7 +9,7 @@ import { annotationModels, labelModels, MASK } from './metadata';
 import { facts, momentFact, refFact, runningFact, tagsFact, textFact, type KindOverview, type ObjectRef } from './overview';
 import { detailView, type DetailViewInputs } from './view';
 
-// The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's summary and sections. The
+// The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections. The
 // page decides how each is drawn, for every kind alike and from the kit's atoms.
 
 const NOW = Date.UTC(2026, 10, 21, 12, 0, 0);
@@ -17,7 +17,6 @@ const NOW = Date.UTC(2026, 10, 21, 12, 0, 0);
 const OVERVIEW: KindOverview = {
   state: { word: 'Available', role: 'healthy' },
   createdAt: NOW - 6 * 86_400_000,
-  summary: [{ value: '3/3', label: 'ready' }, { text: 'up to date' }],
   details: facts(
     textFact('strategy', 'Strategy', 'Rolling update · max surge 25%, max unavailable 25%'),
     textFact('revision', 'Revision', '1'),
@@ -108,8 +107,8 @@ describe('the header', () => {
 });
 
 describe('the Overview', () => {
-  it('leads with the summary the kind gave, which does not say the state again', () => {
-    expect(overviewTab(detailView(OVERVIEW, inputs())).summary).toEqual([{ value: '3/3', label: 'ready' }, { text: 'up to date' }]);
+  it('has sections only: the page draws no summary line', () => {
+    expect(overviewTab(detailView(OVERVIEW, inputs()))).not.toHaveProperty('summary');
   });
 
   it('has the Details, the Conditions, the Labels and the Annotations: the Details first in the main column, the Conditions after the kind\'s own sections, the labels and annotations in the aside', () => {

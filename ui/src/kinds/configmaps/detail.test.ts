@@ -4,8 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { annotationModels } from '../detail/metadata';
-import { parseDetailFixture, rowsOf, summaryText } from '../detail/testing';
-import { counted } from '../detail/text';
+import { parseDetailFixture, rowOf, rowsOf } from '../detail/testing';
 import { bytesText } from '../fields';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
@@ -54,15 +53,16 @@ describe('the ConfigMaps the fixture holds', () => {
 describe('a ConfigMap that states every optional row of the Details card (detail/frozen)', () => {
   const { object } = found('detail/frozen');
 
-  it('says no header word, the keys and the size on the summary line, and the age the object counts from', () => {
+  it('says no header word, the Keys and Size rows, and the age the object counts from', () => {
     const overview = configMapOverview(record(object));
     expect(overview.state).toBeUndefined();
-    expect(summaryText(overview.summary)).toEqual(['3 keys', bytesText(configMapRow(record(object)).size ?? NaN)]);
+    expect(rowOf(overview, 'Keys')).toBe('3');
+    expect(rowOf(overview, 'Size')).toBe(bytesText(configMapRow(record(object)).size ?? NaN));
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 
   it('has the Immutable row, as the object states it', () => {
-    expect(rows(object)).toEqual([['Immutable', 'Yes']]);
+    expect(rows(object)).toEqual([['Keys', '3'], ['Size', '46 B'], ['Immutable', 'Yes']]);
   });
 
   it('has the labels and annotations of the object, as the shared rule shows them', () => {
@@ -77,11 +77,13 @@ describe('every ConfigMap of the fixture, against its own fields', () => {
   for (const { object } of golden.objects) {
     const id = idOf(object);
 
-    it(`${id}: the Immutable row is there only when the object says true, and the summary is the list's keys and size`, () => {
-      expect(rows(object).map(([label]) => label)).toEqual(object.immutable === true ? ['Immutable'] : []);
+    it(`${id}: the Immutable row is there only when the object says true, and the Keys and Size rows are the list's keys and size`, () => {
+      expect(rows(object).map(([label]) => label)).toEqual(object.immutable === true ? ['Keys', 'Size', 'Immutable'] : ['Keys', 'Size']);
       const names = new Set([...Object.keys(object.data ?? {}), ...Object.keys(object.binaryData ?? {})]);
       const row = configMapRow(record(object));
-      expect(summaryText(configMapOverview(record(object)).summary)).toEqual([counted(names.size, 'key'), bytesText(row.size ?? NaN)]);
+      const overview = configMapOverview(record(object));
+      expect(rowOf(overview, 'Keys')).toBe(names.size.toLocaleString('en-US'));
+      expect(rowOf(overview, 'Size')).toBe(bytesText(row.size ?? NaN));
       expect(row.names).toEqual([...names].sort());
     });
 
@@ -113,14 +115,15 @@ describe('the values of a ConfigMap are not read by the page', () => {
     expect(json).not.toContain('sentinel-configmap-token');
     expect(json).not.toContain('sentinel-applied');
     // The names count (greeting, multi, sentinel-key and blob), the values never appear.
-    expect(summaryText(overview.summary)[0]).toBe('4 keys');
+    expect(rowOf(overview, 'Keys')).toBe('4');
   });
 
   it('says Immutable only for a boolean true at the top level of the object, and not for `data` that holds such a key', () => {
-    expect(rows({ metadata: { name: 'x' }, immutable: false })).toEqual([]);
-    expect(rows({ metadata: { name: 'x' }, immutable: 'true' })).toEqual([]);
-    expect(rows({ metadata: { name: 'x' }, data: { immutable: 'true' } })).toEqual([]);
-    expect(rows({ metadata: { name: 'x' }, immutable: true })).toEqual([['Immutable', 'Yes']]);
+    const immutable = (object: unknown) => rowOf(configMapOverview(record(object)), 'Immutable');
+    expect(immutable({ metadata: { name: 'x' }, immutable: false })).toBeUndefined();
+    expect(immutable({ metadata: { name: 'x' }, immutable: 'true' })).toBeUndefined();
+    expect(immutable({ metadata: { name: 'x' }, data: { immutable: 'true' } })).toBeUndefined();
+    expect(immutable({ metadata: { name: 'x' }, immutable: true })).toBe('Yes');
   });
 });
 
@@ -128,19 +131,17 @@ describe('an object that says little, or is not a ConfigMap at all', () => {
   it('says the keys and the size of an object with no data as the list does: no key, no bytes', () => {
     const overview = configMapOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
     expect(overview.state).toBeUndefined();
-    expect(summaryText(overview.summary)).toEqual(['0 keys', '0 B']);
-    expect(overview.details).toEqual([]);
+    expect(rowsOf(overview)).toEqual([['Keys', '0'], ['Size', '0 B']]);
   });
 
   it('keeps each field only when it has the type the API gives it', () => {
     const overview = configMapOverview(record({ metadata: { name: 'x', namespace: 'n', labels: 'bad' }, immutable: 1, data: 'bad' }));
-    expect(overview.details).toEqual([]);
+    expect(rowOf(overview, 'Immutable')).toBeUndefined();
     expect(overview.labels).toEqual([]);
   });
 
-  it('reads an object of another shape as an empty ConfigMap, never an error, and with no summary: the list has no keys to say', () => {
+  it('reads an object of another shape as an empty ConfigMap, never an error, and with no Keys and Size rows: the list has no keys to say', () => {
     expect(() => configMapOverview(record('not an object'))).not.toThrow();
-    expect(configMapOverview(record(null)).summary).toEqual([]);
     expect(configMapOverview(record(null)).details).toEqual([]);
   });
 });

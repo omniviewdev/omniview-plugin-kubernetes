@@ -57,10 +57,9 @@ describe('the Services the fixture holds', () => {
 describe('a Service that states every optional row of the Details card (detail/sticky)', () => {
   const { object } = found('detail/sticky');
 
-  it('says no header word and no summary: the word needs the Service\'s EndpointSlices, a read the plugin does not have yet; the age is the object\'s', () => {
+  it('says no header word: the word needs the Service\'s EndpointSlices, a read the plugin does not have yet; the age is the object\'s', () => {
     const overview = serviceOverview(record(object));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 

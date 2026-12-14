@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { annotationModels } from '../detail/metadata';
-import { describedFields, describedSection, parseDetailFixture, rowsOf, summaryText } from '../detail/testing';
+import { describedFields, describedSection, parseDetailFixture, rowOf, rowsOf } from '../detail/testing';
 import { hostRecord, idOf, type CapturedObject } from '../testing';
 
 import { daemonSetDefinition } from './definition';
@@ -61,15 +61,16 @@ describe('the DaemonSets the fixture holds', () => {
 describe('a DaemonSet that says every optional row of the Details card (detail/selective)', () => {
   const { object } = found('detail/selective');
 
-  it('says the header\'s word, the one-line summary without it, and the age the object counts from', () => {
+  it('says the header\'s word, the state, and the age the object counts from', () => {
     const overview = daemonSetOverview(record(object));
     expect(overview.state).toEqual({ word: 'Available', role: 'healthy' });
-    expect(summaryText(overview.summary)).toEqual(['1/1 ready', '1 up to date']);
+    expect(rowOf(overview, 'Nodes')).toBe('1/1 ready · 1 up to date');
     expect(overview.createdAt).toBe(Date.parse(object.metadata.creationTimestamp));
   });
 
-  it('has each row, in the mock\'s order: node selector, update strategy, service account, selector', () => {
+  it('has each row, in the mock\'s order: nodes, node selector, update strategy, service account, selector', () => {
     expect(rows(object)).toEqual([
+      ['Nodes', '1/1 ready · 1 up to date'],
       ['Node selector', 'kubernetes.io/os=linux'],
       ['Update strategy', 'On delete'],
       ['Service account', 'builder'],
@@ -89,18 +90,19 @@ describe('a DaemonSet that runs on every node (detail/surging)', () => {
   it('says All nodes as text, the rolling update with its two limits, and no service account it does not state', () => {
     const { details } = daemonSetOverview(record(found('detail/surging').object));
     expect(rows(found('detail/surging').object)).toEqual([
+      ['Nodes', '1/1 ready · 1 up to date'],
       ['Node selector', 'All nodes'],
       ['Update strategy', 'Rolling update · max surge 1, max unavailable 0'],
       ['Selector', 'app=surging'],
     ]);
-    expect(details[0]?.value).toEqual({ kind: 'text', text: 'All nodes' });
+    expect(details[1]?.value).toEqual({ kind: 'text', text: 'All nodes' });
   });
 
   it('says All nodes too for a template that holds an empty Node selector, and for one that holds no template at all', () => {
     const { object } = found('detail/surging');
-    expect(rows({ ...object, spec: { ...object.spec, template: { spec: { nodeSelector: {} } } } })[0]).toEqual(['Node selector', 'All nodes']);
+    expect(rows({ ...object, spec: { ...object.spec, template: { spec: { nodeSelector: {} } } } }).find(([label]) => label === 'Node selector')).toEqual(['Node selector', 'All nodes']);
     const { template: _, ...bare } = object.spec;
-    expect(rows({ ...object, spec: bare })[0]).toEqual(['Node selector', 'All nodes']);
+    expect(rows({ ...object, spec: bare }).find(([label]) => label === 'Node selector')).toEqual(['Node selector', 'All nodes']);
   });
 });
 
@@ -110,35 +112,35 @@ describe('the nodes a DaemonSet is on the wrong side of', () => {
 
   it('says Misscheduled, between the strategy and the service account, only when the count is more than zero', () => {
     expect(misscheduled(2)).toEqual(['Misscheduled', '2']);
-    expect(rows({ ...object, status: { ...object.status, numberMisscheduled: 2 } }).map(([label]) => label)).toEqual(['Node selector', 'Update strategy', 'Misscheduled', 'Service account', 'Selector']);
+    expect(rows({ ...object, status: { ...object.status, numberMisscheduled: 2 } }).map(([label]) => label)).toEqual(['Nodes', 'Node selector', 'Update strategy', 'Misscheduled', 'Service account', 'Selector']);
     expect(misscheduled(0)).toBeUndefined();
     expect(misscheduled('2')).toBeUndefined();
   });
 });
 
-describe('each state of the rule, as the summary says it', () => {
-  const summary = (id: string) => summaryText(daemonSetOverview(record(found(id).object)).summary);
+describe('each state of the rule, as the Nodes row says it', () => {
+  const nodes = (id: string) => rowOf(daemonSetOverview(record(found(id).object)), 'Nodes');
   const state = (id: string) => daemonSetOverview(record(found(id).object)).state?.word;
 
   it.each([
-    ['kube-system/kindnet', 'Available', ['1/1 ready', '1 up to date']],
-    ['states/bad-image', 'Unavailable', ['0/1 ready', '1 up to date']],
-    ['states/no-nodes', 'Scaled to zero', ['0/0 ready', '0 up to date']],
+    ['kube-system/kindnet', 'Available', '1/1 ready · 1 up to date'],
+    ['states/bad-image', 'Unavailable', '0/1 ready · 1 up to date'],
+    ['states/no-nodes', 'Scaled to zero', '0/0 ready · 0 up to date'],
   ] as const)('%s is %s: %j', (id, word, expected) => {
     expect(state(id)).toBe(word);
-    expect(summary(id)).toEqual(expected);
+    expect(nodes(id)).toBe(expected);
   });
 
-  it('says an update count the API omits as zero, and says no ratio when either count of it is absent', () => {
+  it('says an update count the API omits as zero, and has no Nodes row when either count of the ratio is absent', () => {
     const { object } = found('kube-system/kindnet');
     const { updatedNumberScheduled: _, ...status } = object.status;
-    expect(summaryText(daemonSetOverview(record({ ...object, status })).summary)).toEqual(['1/1 ready', '0 up to date']);
+    expect(rowOf(daemonSetOverview(record({ ...object, status })), 'Nodes')).toBe('1/1 ready · 0 up to date');
     const { numberReady: __, ...unready } = object.status;
-    expect(daemonSetOverview(record({ ...object, status: unready })).summary).toEqual([]);
+    expect(rowOf(daemonSetOverview(record({ ...object, status: unready })), 'Nodes')).toBeUndefined();
     const { desiredNumberScheduled: ___, ...undesired } = object.status;
-    expect(daemonSetOverview(record({ ...object, status: undesired })).summary).toEqual([]);
+    expect(rowOf(daemonSetOverview(record({ ...object, status: undesired })), 'Nodes')).toBeUndefined();
     const { status: ____, ...unreported } = object;
-    expect(daemonSetOverview(record(unreported)).summary).toEqual([]);
+    expect(rowOf(daemonSetOverview(record(unreported)), 'Nodes')).toBeUndefined();
   });
 });
 
@@ -147,30 +149,30 @@ describe('a status that describes an older spec: the DaemonSet was changed and i
   // `updatedNumberScheduled` counts against the older template: the page does not say how many Pods are up to date. The ratio of ready Pods is a fact of now and stays.
   const { object } = found('kube-system/kindnet');
   const generation = object.metadata.generation ?? 0;
-  const summary = (body: unknown) => summaryText(daemonSetOverview(record(body)).summary);
+  const nodes = (body: unknown) => rowOf(daemonSetOverview(record(body)), 'Nodes');
 
   it('is the real object\'s own case first: it was seen, so it is up to date', () => {
     expect(object.status.observedGeneration).toBe(generation);
-    expect(summary(object)).toEqual(['1/1 ready', '1 up to date']);
+    expect(nodes(object)).toBe('1/1 ready · 1 up to date');
   });
 
   it('says the update is not observed yet, and not how many are up to date, while the spec is ahead of what the controller has seen', () => {
-    expect(summary({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toEqual(['1/1 ready', 'update not observed yet']);
-    expect(summary({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toEqual(['1/1 ready', 'update not observed yet']);
+    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toBe('1/1 ready · update not observed yet');
+    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toBe('1/1 ready · update not observed yet');
   });
 
   it('says it of a status that has no observed generation at all: the controller has seen nothing yet', () => {
     const { observedGeneration: _, ...unobserved } = object.status;
-    expect(summary({ ...object, status: unobserved })).toEqual(['1/1 ready', 'update not observed yet']);
+    expect(nodes({ ...object, status: unobserved })).toBe('1/1 ready · update not observed yet');
   });
 
   it('says the Pods that are up to date again when the controller has seen the change', () => {
-    expect(summary({ ...object, metadata: { ...object.metadata, generation: generation + 1 }, status: { ...object.status, observedGeneration: generation + 1 } })).toEqual(['1/1 ready', '1 up to date']);
+    expect(nodes({ ...object, metadata: { ...object.metadata, generation: generation + 1 }, status: { ...object.status, observedGeneration: generation + 1 } })).toBe('1/1 ready · 1 up to date');
   });
 
   it('cannot tell that an object is behind when it states no generation, and says what its counts say', () => {
     const { generation: _, ...metadata } = object.metadata;
-    expect(summary({ ...object, metadata })).toEqual(['1/1 ready', '1 up to date']);
+    expect(nodes({ ...object, metadata })).toBe('1/1 ready · 1 up to date');
   });
 });
 
@@ -214,11 +216,11 @@ describe('the Node selector, the counts and the selector, against `kubectl descr
       expect(shown.sort()).toEqual((fields.get('Selector') ?? '').split(',').sort());
     });
 
-    it(`${id}: the counts of the summary and the Misscheduled row are describe's`, () => {
-      const items = summaryText(daemonSetOverview(record(object)).summary);
+    it(`${id}: the counts of the Nodes row and the Misscheduled row are describe's`, () => {
+      const counts = rowOf(daemonSetOverview(record(object)), 'Nodes');
       const desired = Number(fields.get('Desired Number of Nodes Scheduled'));
       expect(desired).toBe(object.status.desiredNumberScheduled);
-      expect(items).toEqual([`${object.status.numberReady ?? 0}/${desired} ready`, `${fields.get('Number of Nodes Scheduled with Up-to-date Pods')} up to date`]);
+      expect(counts).toBe(`${object.status.numberReady ?? 0}/${desired} ready · ${fields.get('Number of Nodes Scheduled with Up-to-date Pods')} up to date`);
       const misscheduled = Number(fields.get('Number of Nodes Misscheduled'));
       expect(row('Misscheduled')).toBe(misscheduled > 0 ? String(misscheduled) : undefined);
     });
@@ -254,7 +256,6 @@ describe('an object that says little, or is not a DaemonSet at all', () => {
   it('says nothing of a state or a count it does not hold, and no word is made up', () => {
     const overview = daemonSetOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
     expect(overview.state).toBeUndefined();
-    expect(overview.summary).toEqual([]);
     expect(overview.conditions).toEqual([]);
     // A DaemonSet whose template states no Node selector runs on every node, which is what it says even with no spec to read.
     expect(rowsOf(overview)).toEqual([['Node selector', 'All nodes']]);
@@ -267,7 +268,6 @@ describe('an object that says little, or is not a DaemonSet at all', () => {
       status: { desiredNumberScheduled: 'one', numberReady: 'one', numberMisscheduled: 'two', conditions: 'bad' },
     }));
     expect(rowsOf(overview)).toEqual([['Node selector', 'All nodes']]);
-    expect(overview.summary).toEqual([]);
     expect(overview.labels).toEqual([]);
     expect(overview.conditions).toEqual([]);
   });
