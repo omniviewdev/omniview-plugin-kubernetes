@@ -12,11 +12,6 @@ go.work.sum
 *.pid
 *.pid.*
 
-generators/_tmp
-generators/build
-generators/tmp
-generators/dist
-
 ui/_tmp
 ui/node_modules
 /.tools/
