@@ -1,9 +1,8 @@
 import type { ContextV1, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
+import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
 import { createHistoryDouble, ErrorTypes, type GraphActionRun, type GraphActionRunsResult, type HistoryDouble, type HistoryHostV1, type HistoryInfoV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { expectNoProse } from '../contract/prose';
 
 import { momentText } from './format';
 import { CONFIG_MAP, COVERAGE, HISTORY_START, POD, POD_REFERENCE, at, coverageOf, infoOf, neighbourhoodOf, recordedOf, referenceOf, versionOf, versionsOf } from './testing';

@@ -10,7 +10,7 @@ import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 
-import type { Failing, KindWords, Observation, Problem } from './assess';
+import type { Failing, KindWords, Observation, Problem, Severity } from './assess';
 import type { Fact, Facts } from './facts';
 import { overviewModel, type Inputs, type OverviewModel } from './model';
 
@@ -21,7 +21,7 @@ import { overviewModel, type Inputs, type OverviewModel } from './model';
 /** A kind's read that is whole and holds three objects, none failing. Each case says what differs. */
 const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, said: undefined, problem: undefined, failing: [], ...over });
 
-const failingOf = (name: string, word: string, role: 'error' | 'attention', over: Partial<Failing> = {}): Failing => ({ name, namespace: 'shop', word, role, extra: undefined, ...over });
+const failingOf = (name: string, word: string, role: Severity, over: Partial<Failing> = {}): Failing => ({ name, namespace: 'shop', word, role, extra: undefined, ...over });
 
 const problem = (cause: string, over: Partial<Problem> = {}): Problem => ({ denied: false, cause, retry: vi.fn(async () => undefined), ...over });
 const denied = (kind: KindWords): Problem => ({ denied: true, cause: `You don't have permission to list ${kind.nouns.other}.`, retry: undefined });
@@ -594,7 +594,7 @@ describe('Cluster: what the cluster is', () => {
 
 describe('the summary: the one line that leads the first screen', () => {
   const summary = (over: Partial<Inputs> = {}) => model(over).summary;
-  const failing = (word: string, role: 'error' | 'attention') => [failingOf('a', word, role)];
+  const failing = (word: string, role: Severity) => [failingOf('a', word, role)];
 
   it('says Everything is running, in the healthy tone, when nothing fails and every read is whole', () => {
     expect(summary()).toEqual([{ text: 'Everything is running', tone: 'success' }]);

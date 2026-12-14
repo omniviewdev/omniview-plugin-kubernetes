@@ -132,19 +132,19 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     const record = hostRecord({ metadata: { name: 'cart-api', namespace: 'checkout' } }, 'deployment:cart-api', DEPLOYMENT.type);
     record.route.connection = idOf('kind-a');
     record.record.reference.incarnation = 'deployment:current';
-    useKindObject.mockReturnValue(view({ record, actionRecord: () => record }));
+    useKindObject.mockReturnValue(view({ record, displayedRecord: () => record }));
     const { result, rerender } = mount();
-    expect(result.current.actionRecord?.()).toBe(record);
+    expect(result.current.record?.()).toBe(record);
     expect(result.current.deleteTarget?.()).toBeUndefined();
 
     know('kind-a', 'kind-b');
     rerender(context());
     expect(result.current.source.state.kind).toBe('ready');
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.record?.()).toBeUndefined();
 
     rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api', namespace: 'checkout', connection: idOf('kind-b') } }));
     expect(result.current.source.state.kind).toBe('ready');
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.record?.()).toBeUndefined();
   });
 });
 
@@ -351,7 +351,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(result.current.source.state.kind).toBe('ready');
     expect(result.current.deleteTarget?.()).toMatchObject(target);
     expect(result.current.deleteGeneration).toBe('node-publication');
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.record?.()).toBeUndefined();
 
     useKindObject.mockReturnValue({ ...snapshot, refreshing: true });
     rerender(context(route));

@@ -1,4 +1,4 @@
-import type { StateRole } from '../status';
+import type { StatusRole } from '@omniviewdev/kit';
 
 // The Conditions of any object, as the mock draws them (MOCK `conditionRole`, `conditionsSection`; K59 and K61.3): one table of roles for every kind, because a condition has one role wherever
 // it is said. The Pod page's table (`pod/overview/model.ts`) is the same rule, and `conditions.test.ts` holds the two to the same answers.
@@ -15,7 +15,7 @@ export type ConditionInput = {
 export type ConditionRow = {
   readonly key: string;
   readonly type: string;
-  readonly role: StateRole;
+  readonly role: StatusRole;
   readonly status: string;
   readonly reason: string | undefined;
   /** What the condition says in words: the tip of its type and its reason. */
@@ -38,7 +38,7 @@ const MEANS_TROUBLE = /^(?:Ready|Available|ContainersReady|Established|Healthy|C
  * is the work in progress while it is `True`, and healthy while it is `False`. The deletion conditions of a Namespace follow what they say, not the mock's table (which has no pattern for them and reads a
  * `False` failure as attention and a `True` remainder as healthy: the inverse): the lead's ruling for K2c-1, recorded in the status file's Spec errata.
  */
-export function conditionRole(type: string, status: string | undefined): StateRole {
+export function conditionRole(type: string, status: string | undefined): StatusRole {
   if (REMAINING.test(type) && (status === 'True' || status === 'False')) {
     return status === 'True' ? 'progress' : 'healthy';
   }

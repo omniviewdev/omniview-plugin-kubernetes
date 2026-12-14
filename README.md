@@ -107,7 +107,7 @@ See [Invocation SDK contract](#invocation-sdk-contract) for authoring guidance.
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
 (`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package.
 Import list, detail and shell contribution types from `@omniviewdev/runtime/ui/pages/v1`.
-This entry is types only, not a shared runtime module. `ui/src/contract/prose.ts` is a separate test helper.
+This entry is types only, not a shared runtime module. The tests take the prose guard (`expectNoProse`) from `@omniviewdev/runtime/ui/testing`, which no bundle imports.
 To build against another host commit, use a clean checkout that shares `@omniviewdev/runtime/ui/v2`
 and exports the pages types (never the owner's working tree):
 
@@ -1414,7 +1414,7 @@ node --test ui/scripts/eslint/*.test.mjs
 
 For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
 The full CI config and this syntax-only config both use `@omniviewdev/vite-plugin/eslint`.
-Both check `src/**/*.{ts,tsx}` except the vendored `src/contract/prose.ts` helper and `*.test.ts` / `*.test.tsx` files.
+Both check `src/**/*.{ts,tsx}` except `*.test.ts` / `*.test.tsx` files.
 The guards flag native `<select>` elements and background-fetch checks that hide readable content.
 The fast command does not load a TypeScript project, run tests, or start a browser.
 Use `node scripts/bench-view-guards.mjs` from `ui/` to compare the same files with the rules off and on.
@@ -1475,9 +1475,8 @@ to use a production cluster.
 ├── ui/                     # The new UI (this branch): assets/entry.js, which exports contributionV1
 │   ├── src/
 │   │   ├── entry.ts        # the bundle's one export
-│   │   ├── pods/           # the Pods list page: definition, cells, usePodsPage
-│   │   │   └── data/       # the Pods data layer: row model, Pod definition, usePods
-│   │   └── contract/       # the host's vendored prose guard (tests only)
+│   │   └── pods/           # the Pods list page: definition, cells, usePodsPage
+│   │       └── data/       # the Pods data layer: row model, Pod definition, usePods
 │   ├── vendor/             # the kit and the runtime as packed tarballs of one host commit
 │   └── scripts/            # check-bundle.mjs: the host loader's pre-flight on the build
 ├── visuals/                # Visual packs (kinds, observability, platform), glyphs/, brands/, LICENSE and NOTICE

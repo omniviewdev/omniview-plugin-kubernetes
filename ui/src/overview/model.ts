@@ -1,8 +1,7 @@
-import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusSummaryItem } from '@omniviewdev/kit';
+import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole, StatusSummaryItem } from '@omniviewdev/kit';
 
 import { detailTarget } from '../kinds';
 import { versionText } from '../kinds/fields';
-import type { StateRole } from '../kinds/status';
 import { sidebarCount } from '../sidebar/count';
 
 import type { Failing, Observation, Severity } from './assess';
@@ -47,7 +46,7 @@ export type WorkloadRow = {
   readonly id: string;
   readonly label: string;
   readonly to: LinkTarget;
-  readonly status: { readonly role: StateRole; readonly label: string };
+  readonly status: { readonly role: StatusRole; readonly label: string };
   readonly total: Figure;
   readonly failing: Figure;
 };

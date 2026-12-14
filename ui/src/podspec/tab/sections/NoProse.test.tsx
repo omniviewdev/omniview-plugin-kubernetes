@@ -1,7 +1,7 @@
+import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
 import { cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { expectNoProse } from '../../../contract/prose';
 import { toPodDetail } from '../../../pod/data/object';
 import { configurationOf } from '../../configuration';
 import { entryIdOf } from '../../containers';

@@ -139,17 +139,17 @@ describe('usePodPage: which Pod it reads, and where', () => {
   it('keeps displaying a refreshing Pod without offering its live record for actions', () => {
     const record = structuredClone(RECORD);
     record.record.reference.incarnation = 'pod:current';
-    const ready = view({ record, actionRecord: () => record });
+    const ready = view({ record, displayedRecord: () => record });
     usePod.mockReturnValue(ready);
     const route = context({ connection: idOf('kind-a') });
     const { result, rerender } = mount({ connection: idOf('kind-a') });
-    expect(result.current.actionRecord?.()).toBe(record);
+    expect(result.current.record?.()).toBe(record);
 
     usePod.mockReturnValue({ ...ready, refreshing: true });
     rerender(route);
     expect(result.current.source.view).toBeDefined();
     expect(result.current.source.refreshing).toBe(true);
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.record?.()).toBeUndefined();
   });
 });
 
@@ -313,7 +313,7 @@ describe('usePodPage: the state of the page', () => {
 
     const { result, rerender } = mount({ connection: idOf('kind-a') });
     expect(result.current.source.state.kind).toBe('ready');
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.record?.()).toBeUndefined();
     expect(result.current.deleteTarget?.()).toMatchObject(target);
     expect(result.current.deleteGeneration).toBe('pod-publication');
 

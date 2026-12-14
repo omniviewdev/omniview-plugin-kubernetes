@@ -1,8 +1,8 @@
 import { LinkProvider, MenuHost, VisualSourceProvider, type VisualSource } from '@omniviewdev/kit';
+import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { vi, type Mock } from 'vitest';
 
-import { expectNoProse } from '../../contract/prose';
 import { detailTarget } from '../../kinds';
 import { templateReader } from '../../kinds/detail/template';
 import { toPodDetail } from '../../pod/data/object';

@@ -748,7 +748,7 @@ packages:
     libc: [glibc]
 
   '@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz':
-    resolution: {integrity: sha512-4PVe6IP5Bcpw7n6zsZsYZ70c/+8m8xqU4fja7Sq/hm9NlYMokJgjeItM2BAEnT5UiBE98oEg81NmezMVufdblg==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
+    resolution: {integrity: sha512-lCHTeqCHN3HvkexZaUMerMuaQxPmo/e8PIX/Y+WWGFODLNeVqD9HZ77DYJMHns7Bbu/zwa68FUAHrymzVu7CgA==, tarball: file:vendor/omniviewdev-kit-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       react: ^19.3.1
@@ -761,7 +761,7 @@ packages:
       '@omniviewdev/runtime': 0.7.4
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz':
-    resolution: {integrity: sha512-O80D5iQM5vzd3D20cueeeaEBp8xDlncT02pxwpTcOf5qnd9UlvLMwenoPdkPXdNs7jGbQX4bncBZ4cvrRwpIPg==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
+    resolution: {integrity: sha512-XpjM/dtV39vnbagx8y0+9qcu1QMhHE7d/cTvY6k3coUptmdSD1V9fS61X8JdorFZUwEPSHwqiJmXxv2ec2O/6Q==, tarball: file:vendor/omniviewdev-runtime-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       '@omniviewdev/base-ui': ~0.17.0
@@ -770,12 +770,9 @@ packages:
       react: ^19.3.1
       react-dom: ^19.3.1
       react-router: ^8.5.0
-    peerDependenciesMeta:
-      '@omniviewdev/kit':
-        optional: true
 
   '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz':
-    resolution: {integrity: sha512-JIHf/SsVSumWpegoGM/+hMtleExVF3oNBLu6XpCGxdUlt9q4nqj4CAzv7SaUzTkGkwkhu/kZV8a/LXAJRi7xCg==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
+    resolution: {integrity: sha512-71gppW/xRnrxDeSSi5j8inOdcGMdfzQjf3OukVTxZHBerOmUxJeg4Z8kQWQlEOVZdWtmQNcNYy0+gQU7D+s1XA==, tarball: file:vendor/omniviewdev-vite-plugin-0.7.4.tgz}
     version: 0.7.4
     peerDependencies:
       vite: ^7.3.7
@@ -2821,14 +2818,13 @@ snapshots:
 
   '@omniviewdev/runtime@file:vendor/omniviewdev-runtime-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
+      '@omniviewdev/kit': file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-query': 5.105.0(@types/react@19.3.0)(react@19.3.1)
       '@wailsio/runtime': 3.1.0
       lodash.get: 4.4.2
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       ts-invariant: 0.10.3
-    optionalDependencies:
-      '@omniviewdev/kit': file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
   '@omniviewdev/vite-plugin@file:vendor/omniviewdev-vite-plugin-0.7.4.tgz(@omniviewdev/kit@file:vendor/omniviewdev-kit-0.7.4.tgz(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))':
     dependencies:

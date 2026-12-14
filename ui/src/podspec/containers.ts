@@ -1,4 +1,4 @@
-import type { StateRole } from '../kinds/status';
+import type { StatusRole } from '@omniviewdev/kit';
 
 import type { ContainerSpec, PodSpecDetail } from './object';
 import { resourcesText } from './quantity';
@@ -27,7 +27,7 @@ export const CONTAINER_KIND_TITLES: Readonly<Record<ContainerKind, string>> = { 
  */
 export type ContainerState = {
   readonly word: string;
-  readonly role: StateRole;
+  readonly role: StatusRole;
   readonly tip: string | undefined;
 };
 

@@ -1,11 +1,11 @@
-import type { ListFilterSource, ResourceDeleteTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ListFilterSource } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf, parseAppError, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type Count, type HostRecord, type ResolvedResourceTarget, type ResourceView, type TypeActionTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 
 import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKey, type NamespaceScope } from '../sidebar/scope';
 
 import type { KindRow, KindSort, KindDefinition } from './definition';
-import { resourceDeleteTarget } from './delete';
+import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
 import { sortRows } from './sort';
 import { kindReadFailure, readKindState, type KindFailure, type KindState } from './state';
@@ -65,16 +65,19 @@ export type KindView<TRow extends KindRow> = {
   readonly retry: () => Promise<void>;
   /** The user's Refresh: the rows stay while the collection is refreshed. */
   readonly refresh: () => Promise<void>;
-  /** Resolves a rendered row in the current acquisition, only on a list that offers Delete. */
-  readonly deleteTarget?: (row: TRow) => ResourceDeleteTargetV1 | undefined;
 };
 
 export type KindReadView<TRow extends KindRow> = KindView<TRow> & Pick<ListFilterSource<TRow>, 'filtering'> & {
   readonly identityFailure?: 'unavailable' | 'retry' | undefined;
   /** The admitted type and the scope the list displays, which can be narrower than its acquisition. */
-  readonly actionTypeTarget?: TypeActionTarget | undefined;
-  /** Returns the original live evidence for this displayed row, not a replacement at the same key. */
-  readonly actionRecord?: ((row: TRow) => HostRecord | undefined) | undefined;
+  readonly typeTarget?: TypeActionTarget | undefined;
+  /**
+   * The record this displayed row was made from, which the host derives the rest from (`ListPageViewV1.record`). Where the list has a `typeTarget` the host acts on the record, so there it is the original live evidence for the row, not a replacement
+   * at the same key; elsewhere it is the displayed record, which gives the row its selection identity and which `delete` accepts or refuses.
+   */
+  readonly record?: ((row: TRow) => HostRecord | undefined) | undefined;
+  /** Whether the host may offer Delete for a rendered row of the current acquisition now, only on a list that offers Delete. The Delete target is the host's, built from the row's `record`. */
+  readonly delete?: ((row: TRow) => boolean) | undefined;
 };
 
 export type UseKindRowsOptions = {
@@ -415,16 +418,20 @@ export function useKindRows<TRow extends KindRow>(
     settledSnapshot && !collection.resources.isPlaceholderData && !otherAuthority && healthySource &&
     generation !== undefined && snapshot?.view?.readableGeneration === generation && collection.acquired?.page === snapshot &&
     capabilities?.some((capability) => capability.operation === 'action');
-  const actionTypeTarget = useMemo<TypeActionTarget | undefined>(() => {
-    if (!currentActionScope || acquired === undefined) return undefined;
+  // A finished source (synced, not following) has no live witness: the page names no type to act on there, so the host offers it no row or bulk action. Its rows keep their displayed record, which Delete is built from.
+  const typeTarget = useMemo<TypeActionTarget | undefined>(() => {
+    if (!currentActionScope || !collection.isLive || acquired === undefined) return undefined;
     const { provider, authority, type, scope } = acquired.target;
     // Action admission requires all declared dimensions. Narrow the widened namespace
     // read without dropping the other dimensions of the admitted target.
     const query = keep === undefined ? scope : scope.map((entry) => selectedScope?.find(({ dimension }) => dimension === entry.dimension) ?? entry);
     return { provider, authority, type, scope: query };
-  }, [currentActionScope, acquired, selectedScope, keep]);
-  const actionRecord = useMemo(() => {
-    if (actionTypeTarget === undefined || !collection.isLive || recordOf === undefined || acquired === undefined) return undefined;
+  }, [currentActionScope, collection.isLive, acquired, selectedScope, keep]);
+  // What the page vouches for a row with. The host reads the row's selection identity off this record whatever the page is doing, so a row keeps its identity while the list is read again; the host offers no action while the page has no type to act on (`typeTarget`).
+  // With a type the host acts on the record, so it is then the original live evidence for the row: of a namespace shown and of this acquisition, and only while its live witness holds (read when asked, not at render).
+  const record = useMemo(() => {
+    if (recordOf === undefined || typeTarget === undefined) return recordOf;
+    if (acquired === undefined) return undefined;
     const selected = selectedScope?.[0];
     return (row: TRow) => {
       if (selected?.match === 'oneOf' && !(keep?.has(row.namespace) ?? selected.values.includes(row.namespace))) return undefined;
@@ -433,24 +440,24 @@ export function useKindRows<TRow extends KindRow>(
         ? liveActionRecord(host, acquired.target.representation, row.name, namespaced ? row.namespace : undefined)
         : undefined;
     };
-  }, [actionTypeTarget, collection.isLive, recordOf, acquired, selectedScope, keep, namespaced]);
+  }, [recordOf, typeTarget, acquired, selectedScope, keep, namespaced]);
 
-  const deleteTarget = useMemo(() => {
+  // The rows the host offers Delete for. The host builds the target from the row's `record`; this says what the record cannot: that the page is current and that this row can be deleted now.
+  const deletable = useMemo(() => {
     if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
       return undefined;
     }
 
-    return (row: TRow) => {
+    return (row: TRow): boolean => {
       if (!current || recordOf === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
         acquired.target.type !== kind.type || (keep !== undefined && !keep.has(row.namespace))) {
-        return undefined;
+        return false;
       }
 
       const host = recordOf(row);
       // A live source can revoke membership before it publishes new rows or status.
-      return host !== undefined && (!needsWitness || extensionRootOf(host) !== undefined)
-        ? resourceDeleteTarget(host, acquired, capabilities, kind.kind, row.name, kind.namespaced ? row.namespace : undefined)
-        : undefined;
+      return host !== undefined && (!needsWitness || extensionRootOf(host) !== undefined) &&
+        canDelete(host, acquired, capabilities, row.name, kind.namespaced ? row.namespace : undefined);
     };
   }, [allowDelete, capabilities, current, recordOf, acquired, connectionID, kind, keep, needsWitness]);
 
@@ -473,8 +480,8 @@ export function useKindRows<TRow extends KindRow>(
     connect,
     retry,
     refresh,
-    deleteTarget,
-    actionTypeTarget,
-    actionRecord,
+    delete: deletable,
+    typeTarget,
+    record,
   };
 }
