@@ -1,7 +1,7 @@
-import type { NavListGroup, NavListItem } from '@omniviewdev/kit';
+import type { NavListGroup, NavListItem, StatusRole } from '@omniviewdev/kit';
 
 import { podStatusWord } from '../kinds/pods/status';
-import { stateRole, type StateRole } from '../kinds/status';
+import { stateRole } from '../kinds/status';
 import type { ContainerStatusDetail } from '../pod/data/object';
 import { containersOf, containerStateOf } from '../pod/overview/model';
 
@@ -55,7 +55,7 @@ function visualOf(visual: string | undefined): NavListItem['visual'] {
 }
 
 /** A state as an entry draws it: the glyph of its role and the platform's word. Work that waits to start (a Pending Pod or container) is drawn with the clock, work under way with the loader (design 13 SR1). */
-function statusOf(role: StateRole, word: string): NonNullable<NavListItem['status']> {
+function statusOf(role: StatusRole, word: string): NonNullable<NavListItem['status']> {
   return role === 'progress' ? { role, label: word, queued: word === 'Pending' } : { role, label: word };
 }
 

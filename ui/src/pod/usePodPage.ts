@@ -210,7 +210,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     ...edited,
     source: withHistory,
     resourceReference: presented === undefined ? undefined : record?.record.reference,
-    actionRecord: exactResource && presented !== undefined ? view.actionRecord : undefined,
+    record: exactResource && presented !== undefined ? view.displayedRecord : undefined,
     deleteTarget: displayedDeleteTarget,
     deleteGeneration: displayedDeleteTarget === undefined ? undefined : view.deleteGeneration,
   };

@@ -1,7 +1,6 @@
-import { Icon, Link, MissingValue, Pending, Status, useAge, type AgeFormatter } from '@omniviewdev/kit';
+import { Icon, Link, MissingValue, Pending, Status, useAge, type AgeFormatter, type StatusRole } from '@omniviewdev/kit';
 
 import { spanSince } from '../kinds/fields';
-import type { StateRole } from '../kinds/status';
 
 import type { Severity } from './assess';
 import type { Figure, Value, Words } from './model';
@@ -21,7 +20,7 @@ function LastRead({ at }: { readonly at: number | undefined }) {
 }
 
 /** A state with the glyph of its role and the platform's word. Work that is on its way (a read that has not answered) is drawn with the loader. */
-export function StateCell({ role, label }: { readonly role: StateRole; readonly label: string }) {
+export function StateCell({ role, label }: { readonly role: StatusRole; readonly label: string }) {
   return role === 'progress' ? <Status role="progress">{label}</Status> : <Status role={role}>{label}</Status>;
 }
 

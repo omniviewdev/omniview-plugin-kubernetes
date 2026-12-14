@@ -1,8 +1,7 @@
+import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
 import { createHistoryDouble, type GraphHistoryNeighbourhood, type HistoryDouble } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { expectNoProse } from '../contract/prose';
 
 import type { Followed } from './recording';
 import { COVERAGE, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, REPLICA_SET, coverageOf, neighbourhoodOf, referenceOf } from './testing';

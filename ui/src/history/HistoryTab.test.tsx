@@ -1,8 +1,7 @@
+import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
 import { createHistoryDouble, type GraphHistoryCoverageResult, type GraphHistoryVersions, type HistoryDouble, type HistoryShowRequestV1, type HistoryShowResultV1 } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { expectNoProse } from '../contract/prose';
 
 import { HistoryTab } from './HistoryTab';
 import type { Followed } from './recording';

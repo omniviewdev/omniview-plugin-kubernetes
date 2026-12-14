@@ -1,4 +1,4 @@
-import type { IconName, KindTileTone, PageOperation } from '@omniviewdev/kit';
+import type { IconName, KindTileTone, PageOperation, StatusRole } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
@@ -7,7 +7,6 @@ import type { LocatedObject } from '../extensions/object';
 import type { TemplateSubject } from '../podspec/subject';
 
 import type { KindOverview, ObjectRef } from './detail/overview';
-import type { StateRole } from './status';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
 // ch17 K60 and K61). ONE generic list page (`list.tsx`) draws any kind from its definition and reads it through ONE data hook (`useKindRows.ts`); the page and the hook know no kind, and a
@@ -28,7 +27,7 @@ export type Cell =
       readonly kind: 'status';
       readonly raw: string;
       readonly label: string;
-      readonly role: StateRole;
+      readonly role: StatusRole;
       readonly tip?: string;
     }
   /** The time since an instant: `text` is the one unit at the moment of reading and the page's age clock keeps it current; `long` is the tip. The instant is the creation of an object, or when a CronJob last ran. */

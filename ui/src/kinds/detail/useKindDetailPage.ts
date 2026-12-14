@@ -215,7 +215,7 @@ export function useKindDetailPage(
     ...edited,
     source: withHistory,
     resourceReference: source.view === undefined ? undefined : record?.record.reference,
-    actionRecord: exactResource && source.view !== undefined ? view.actionRecord : undefined,
+    record: exactResource && source.view !== undefined ? view.displayedRecord : undefined,
     deleteTarget: displayedDeleteTarget,
     deleteGeneration: displayedDeleteTarget === undefined ? undefined : view.deleteGeneration,
   };

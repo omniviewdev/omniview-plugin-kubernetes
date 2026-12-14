@@ -31,8 +31,8 @@ export type KindObjectView = {
   readonly currentRecord: HostRecord | undefined;
   /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
   readonly currentTarget?: ResolvedResourceTarget | undefined;
-  /** Returns the original displayed record while its live witness still holds. */
-  readonly actionRecord?: (() => HostRecord | undefined) | undefined;
+  /** Returns the original displayed record while its live witness still holds: the page's `record`. */
+  readonly displayedRecord?: (() => HostRecord | undefined) | undefined;
   /** Resolves only while the resource still has its live witness or came from a finished snapshot. */
   readonly deleteTarget?: () => ResourceDeleteTargetV1 | undefined;
   /** The readable publication that admitted the evidence; not the resource's revision. */
@@ -182,7 +182,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const observed = refreshing ? undefined : admitted;
   const readable = admitted !== undefined && admitted.record.representation.id === acquired?.target.representation ? admitted : undefined;
   const currentRecord = collection.isLive ? observed : undefined;
-  const actionRecord = useMemo(() => {
+  const displayedRecord = useMemo(() => {
     if (currentRecord === undefined || acquired === undefined || !collection.resources.isSuccess ||
       !served?.capabilities.some((capability) => capability.operation === 'action')) return undefined;
     return () => liveActionRecord(currentRecord, acquired.target.representation, name, inNamespace ? namespace : undefined);
@@ -196,10 +196,10 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
       } else {
         const root = extensionRootOf(observed);
         if (root !== undefined) {
-          // The host observes root turnover through actionRecord, but a Delete-only reader must stay bound to its original root.
+          // The host observes root turnover through the page's `record` (`displayedRecord`), but a Delete-only reader must stay bound to its original root.
           deleteTarget = () => {
             const currentRoot = extensionRootOf(observed);
-            return currentRoot !== undefined && (actionRecord !== undefined || currentRoot === root) ? target : undefined;
+            return currentRoot !== undefined && (displayedRecord !== undefined || currentRoot === root) ? target : undefined;
           };
         }
       }
@@ -214,7 +214,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     readableTarget: readable === undefined ? undefined : acquired,
     currentRecord,
     currentTarget: currentRecord === undefined ? undefined : acquired,
-    actionRecord,
+    displayedRecord,
     deleteTarget,
     deleteGeneration: deleteTarget === undefined ? undefined : publication?.readableGeneration,
     deleted: state.kind === 'empty' && shown === identity,

@@ -340,10 +340,10 @@ describe('the original record that may establish a placement or resource operati
     };
     answer(baseline);
     const mounted = render();
-    const actionRecord = mounted.result.current.actionRecord;
-    expect(actionRecord?.()).toBe(wanted);
+    const displayedRecord = mounted.result.current.displayedRecord;
+    expect(displayedRecord?.()).toBe(wanted);
     extensionRoot.mockReturnValue(undefined);
-    expect(actionRecord?.()).toBeUndefined();
+    expect(displayedRecord?.()).toBeUndefined();
     expect(mounted.result.current.record).toBe(wanted);
 
     extensionRoot.mockReturnValue(root);
@@ -356,7 +356,7 @@ describe('the original record that may establish a placement or resource operati
       answer({ ...baseline, ...change });
       mounted.rerender({});
       expect(mounted.result.current.record).toBe(wanted);
-      expect(mounted.result.current.actionRecord?.()).toBeUndefined();
+      expect(mounted.result.current.displayedRecord?.()).toBeUndefined();
     }
 
     const unversioned = structuredClone(wanted);
@@ -371,7 +371,7 @@ describe('the original record that may establish a placement or resource operati
     for (const record of [unversioned, wrongScope, wrongRepresentation]) {
       answer({ ...baseline, collection: [record] });
       mounted.rerender({});
-      expect(mounted.result.current.actionRecord?.()).toBeUndefined();
+      expect(mounted.result.current.displayedRecord?.()).toBeUndefined();
     }
   });
 
@@ -393,7 +393,7 @@ describe('the original record that may establish a placement or resource operati
     const { result, rerender } = render(props);
     expect(result.current.readableRecord).toBe(wanted);
     expect(result.current.currentRecord).toBeUndefined();
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.displayedRecord?.()).toBeUndefined();
     const target = { reference: wanted.record.reference, name: 'kind-control-plane', kind: 'Node', expectedRevision: 'native:9' };
     expect(result.current.deleteTarget?.()).toMatchObject(target);
     expect(result.current.deleteGeneration).toBe('initial');
@@ -434,7 +434,7 @@ describe('the original record that may establish a placement or resource operati
     rerender(props);
     expect(result.current.deleteTarget?.()).toMatchObject(target);
     expect(result.current.deleteGeneration).toBe('reread');
-    expect(result.current.actionRecord?.()).toBeUndefined();
+    expect(result.current.displayedRecord?.()).toBeUndefined();
   });
 
   it.each([
@@ -453,7 +453,7 @@ describe('the original record that may establish a placement or resource operati
     const resolve = result.current.deleteTarget;
     expect(resolve?.()?.reference).toBe(wanted.record.reference);
     expect(result.current.deleteGeneration).toBe('initial');
-    expect(result.current.actionRecord?.()).toBe(canFollowNewRoot ? wanted : undefined);
+    expect(result.current.displayedRecord?.()).toBe(canFollowNewRoot ? wanted : undefined);
 
     extensionRoot.mockReturnValue(undefined);
     expect(result.current.live).toBe(true);

@@ -342,9 +342,9 @@ describe('live actions on a filtered Kubernetes list', () => {
     const { result, rerender } = renderHook((ctx: ContextV1) => useKindPage(podDefinition, ctx), { initialProps: context });
     await waitFor(() => expect(result.current.source.rows.map((row) => row.namespace)).toEqual([namespaces[0]]));
     const [shown] = result.current.source.rows;
-    expect(result.current.actionRecord?.(shown)).toBe(inside);
-    expect(result.current.actionRecord?.(podDefinition.model.row(outside))).toBeUndefined();
-    expect(result.current.actionTypeTarget).toEqual({
+    expect(result.current.record?.(shown)).toBe(inside);
+    expect(result.current.record?.(podDefinition.model.row(outside))).toBeUndefined();
+    expect(result.current.typeTarget).toEqual({
       provider: 'kubernetes', authority: target.authority, type: podDefinition.type,
       scope: [{ dimension: 'namespace', match: 'oneOf', values: namespaces }, { dimension: 'name', match: 'any' }],
     });
@@ -352,18 +352,18 @@ describe('live actions on a filtered Kubernetes list', () => {
     const newScope = [...namespaces.slice(1), 'elsewhere'].sort();
     rerender({ ...context, scope: [{ dimension: 'namespace', match: 'oneOf', values: newScope }] });
     await waitFor(() => expect(result.current.source.rows.map((row) => row.namespace)).toEqual(['elsewhere']));
-    expect(result.current.actionRecord?.(shown)).toBeUndefined();
-    expect(result.current.actionRecord?.(result.current.source.rows[0])).toBe(outside);
-    expect(result.current.actionTypeTarget?.scope).toEqual([
+    expect(result.current.record?.(shown)).toBeUndefined();
+    expect(result.current.record?.(result.current.source.rows[0])).toBe(outside);
+    expect(result.current.typeTarget?.scope).toEqual([
       { dimension: 'namespace', match: 'oneOf', values: newScope }, { dimension: 'name', match: 'any' },
     ]);
 
     rerender({ ...context, route: { ...context.route, connection: 'removed' } });
-    expect(result.current.actionTypeTarget).toBeUndefined();
-    expect(result.current.actionRecord?.(shown)).toBeUndefined();
+    expect(result.current.typeTarget).toBeUndefined();
+    expect(result.current.record?.(shown)).toBeUndefined();
   });
 
-  it('does not offer actions on visible rows while refreshing or after their live witness is revoked', async () => {
+  it('has no type to act on while refreshing, and no record to act on once its live witness is revoked', async () => {
     const original = pod('cart-api');
     original.record.reference.incarnation = 'first-uid';
     const replacement = pod('cart-api');
@@ -383,29 +383,70 @@ describe('live actions on a filtered Kubernetes list', () => {
     }));
     await waitFor(() => expect(result.current.rows[0]?.name).toBe('cart-api'));
     const [shown] = result.current.rows;
-    expect(result.current.actionRecord?.(shown)).toBe(original);
+    expect(result.current.record?.(shown)).toBe(original);
 
     answer({ ...baseline, fetching: true });
     rerender();
     expect(result.current.rows[0]).toBe(shown);
-    expect(result.current.actionRecord?.(shown)).toBeUndefined();
-    expect(result.current.actionTypeTarget).toBeUndefined();
+    expect(result.current.typeTarget).toBeUndefined();
+    // The host acts on no row of a page that has no type to act on, and the row keeps the record its selection identity is read from.
+    expect(result.current.record?.(shown)).toBe(original);
 
     answer({ ...baseline, collection: [replacement] });
     rerender();
     await waitFor(() => expect(result.current.rows[0]?.resourceReference?.incarnation).toBe('second-uid'));
     const [latest] = result.current.rows;
-    expect(result.current.actionRecord?.(shown)).toBeUndefined();
-    expect(result.current.actionRecord?.(latest)).toBe(replacement);
+    expect(result.current.record?.(shown)).toBeUndefined();
+    expect(result.current.record?.(latest)).toBe(replacement);
 
     extensionRoot.mockReturnValue(undefined);
     expect(result.current.rows[0]).toBe(latest);
-    expect(result.current.actionRecord?.(latest)).toBeUndefined();
+    expect(result.current.record?.(latest)).toBeUndefined();
+  });
+
+  it('offers Delete but no action on a finished source, and both on a following one', async () => {
+    const checkout = pod('cart-api');
+    checkout.record.reference.incarnation = 'first-uid';
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockReturnValue(root);
+    const baseline: Answer = {
+      types: [{ ...podType, operations: [...podType.operations, 'action', 'delete'] }],
+      collection: [checkout],
+      viewGeneration: 'actions-finished',
+      enumeration: 'exhausted',
+      source: { state: 'finished' },
+      synced: true,
+    };
+    answer(baseline);
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, {
+      pluginID: 'kubernetes-actions-finished', connectionID: 'kind-a', filterList: true, allowActions: true, allowDelete: true,
+    }));
+    await waitFor(() => expect(result.current.rows[0]?.name).toBe('cart-api'));
+    const [shown] = result.current.rows;
+    // Without the live witness the host has no type to act on, so row and bulk actions are refused; Delete is built from the displayed record.
+    expect(result.current.typeTarget).toBeUndefined();
+    expect(result.current.record?.(shown)).toBe(checkout);
+    expect(result.current.delete).toBeDefined();
+    expect(result.current.delete === true || result.current.delete?.(shown)).toBe(true);
+
+    answer({ ...baseline, source: { state: 'following' }, live: true });
+    rerender();
+    expect(result.current.typeTarget).toBeDefined();
+    expect(result.current.record?.(shown)).toBe(checkout);
+    expect(result.current.delete === true || result.current.delete?.(shown)).toBe(true);
   });
 });
 
-describe('delete targets from the list', () => {
+describe('Delete on the list', () => {
   const deletable = { ...podType, operations: [...podType.operations, 'delete'] };
+  /** The record the host builds a row's Delete target from (`ListPageViewV1.record`), for a row the page accepts (`ListPageViewV1.delete`) and for no other. */
+  function deleting<TRow>(
+    view: { readonly record?: ((row: TRow) => HostRecord | undefined) | undefined; readonly delete?: true | ((row: TRow) => boolean) | undefined },
+    row: TRow,
+  ): HostRecord | undefined {
+    const accepted = view.delete === true || (typeof view.delete === 'function' && view.delete(row));
+    return accepted ? view.record?.(row) : undefined;
+  }
   const observed = (namespace: string, uid: string, revision: string) => {
     const record = pod('cart-api', namespace);
     record.record.reference.incarnation = uid;
@@ -420,27 +461,26 @@ describe('delete targets from the list', () => {
 
     answer({ types, page: [checkout, monitoring] });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
-    const actions = () => Object.fromEntries(result.current.rows.map((row) => [row.namespace, result.current.deleteTarget?.(row)]));
+    const records = () => Object.fromEntries(result.current.rows.map((row) => [row.namespace, deleting(result.current, row)]));
     const original = result.current.rows.find((row) => row.namespace === 'checkout');
     if (original === undefined) throw new Error('Missing checkout Pod');
-    expect(actions()).toEqual({
-      checkout: { reference: checkout.record.reference, kind: 'Pod', name: 'cart-api', scope: 'checkout', expectedRevision: 'native:91' },
-      monitoring: { reference: monitoring.record.reference, kind: 'Pod', name: 'cart-api', scope: 'monitoring', expectedRevision: 'native:102' },
-    });
+    const sampled = records();
+    expect(sampled.checkout).toBe(checkout);
+    expect(sampled.monitoring).toBe(monitoring);
 
     const replacement = observed('checkout', 'pod:replacement', 'native:103');
     const root = Object.freeze({}) as runtime.ExtensionRootV1;
     extensionRoot.mockImplementation((host) => host === replacement || host === monitoring ? root : undefined);
     answer({ types, collection: [replacement, monitoring], live: true });
     rerender();
-    expect(result.current.deleteTarget?.(original)).toBeUndefined();
-    const latest = actions();
-    expect(latest.checkout?.reference).toBe(replacement.record.reference);
-    expect(latest.monitoring?.reference).toBe(monitoring.record.reference);
+    expect(deleting(result.current, original)).toBeUndefined();
+    const latest = records();
+    expect(latest.checkout).toBe(replacement);
+    expect(latest.monitoring).toBe(monitoring);
 
     // A sequence gap can revoke the witnesses before the React source publishes again.
     extensionRoot.mockReturnValue(undefined);
-    expect(actions()).toStrictEqual({ checkout: undefined, monitoring: undefined });
+    expect(records()).toStrictEqual({ checkout: undefined, monitoring: undefined });
   });
 
   it('does not resolve a row from an older snapshot even when its UID and key still match', () => {
@@ -453,8 +493,8 @@ describe('delete targets from the list', () => {
 
     answer({ types, page: [next] });
     rerender();
-    expect(result.current.deleteTarget?.(previous)).toBeUndefined();
-    expect(result.current.deleteTarget?.(result.current.rows[0])?.expectedRevision).toBe('native:92');
+    expect(deleting(result.current, previous)).toBeUndefined();
+    expect(deleting(result.current, result.current.rows[0])?.record.sourceRevision).toBe('native:92');
   });
 
   it('looks up 50 tail rows with at most one pass over the acquisition, never during render', () => {
@@ -479,7 +519,7 @@ describe('delete targets from the list', () => {
     );
     const tail = result.current.rows.slice(-50);
     const expected = records.slice(-50).map(record => record.record.sourceRevision);
-    const revisions = () => tail.map(row => result.current.deleteTarget?.(row)?.expectedRevision);
+    const revisions = () => tail.map(row => deleting(result.current, row)?.record.sourceRevision);
 
     rowReads = 0;
     rerender(true);
@@ -502,12 +542,12 @@ describe('delete targets from the list', () => {
     answer(initial);
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
     const [row] = result.current.rows;
-    expect(result.current.deleteTarget?.(row)?.reference).toBe(checkout.record.reference);
+    expect(deleting(result.current, row)?.record.reference).toBe(checkout.record.reference);
 
     answer({ ...initial, pageError: { type: 'omniview:resource/forbidden', title: 'Forbidden', status: 403, detail: 'No access' } });
     rerender();
     expect(result.current.rows[0]).toBe(row);
-    expect(result.current.deleteTarget?.(row)).toBeUndefined();
+    expect(deleting(result.current, row)).toBeUndefined();
   });
 
   it('allows Delete on a connectionless restored filter tab only for its one verified connection', async () => {
@@ -533,8 +573,8 @@ describe('delete targets from the list', () => {
     const { result, rerender } = renderHook((ctx: ContextV1) => useKindPage(podDefinition, ctx), { initialProps: restored });
     await waitFor(() => expect(result.current.source.rows[0]?.name).toBe('cart-api'));
     const [row] = result.current.source.rows;
-    expect(result.current.deleteTarget?.(row)?.reference).toBe(checkout.record.reference);
-    expect(result.current.selectionIdentity?.(row)).toBe(checkout.record.reference);
+    expect(deleting(result.current, row)?.record.reference).toBe(checkout.record.reference);
+    expect(result.current.record?.(row)).toBe(checkout);
 
     await act(async () => result.current.source.refresh());
     expect(refetchCollection).toHaveBeenCalledTimes(1);
@@ -542,19 +582,19 @@ describe('delete targets from the list', () => {
     rerender(restored);
     expect(result.current.source.rows[0]).toBe(row);
     expect(result.current.source.refreshing).toBe(true);
-    expect(result.current.deleteTarget?.(row)).toBeUndefined();
-    expect(result.current.selectionIdentity?.(row)).toBe(checkout.record.reference);
+    expect(deleting(result.current, row)).toBeUndefined();
+    expect(result.current.record?.(row)).toBe(checkout);
 
     answer(readable);
     know('kind-a', 'kind-b');
     rerender(restored);
     expect(result.current.source.rows[0]).toBe(row);
-    expect(result.current.deleteTarget).toBeUndefined();
+    expect(result.current.delete).toBeUndefined();
 
     know('kind-a');
     rerender({ ...restored, route: { ...restored.route, connection: 'removed' } });
     expect(result.current.source.rows[0]).toBe(row);
-    expect(result.current.deleteTarget).toBeUndefined();
+    expect(result.current.delete).toBeUndefined();
   });
 
   it('refuses rows retained from a failed read or outside the delete capability', () => {
@@ -568,7 +608,7 @@ describe('delete targets from the list', () => {
     };
     answer(baseline);
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
-    const hasTarget = (namespace: string) => result.current.rows.some((row) => row.namespace === namespace && result.current.deleteTarget?.(row) !== undefined);
+    const hasTarget = (namespace: string) => result.current.rows.some((row) => row.namespace === namespace && deleting(result.current, row) !== undefined);
     expect(hasTarget('checkout')).toBe(true);
     expect(hasTarget('monitoring')).toBe(false);
 
@@ -580,7 +620,7 @@ describe('delete targets from the list', () => {
       answer({ ...baseline, ...state });
       rerender();
       expect(result.current.rows.map((row) => row.namespace).sort()).toEqual(['checkout', 'monitoring']);
-      expect(result.current.deleteTarget).toBeTypeOf('function');
+      expect(result.current.delete).toBeTypeOf('function');
       expect(hasTarget('checkout')).toBe(false);
     }
   });
@@ -596,7 +636,7 @@ describe('delete targets from the list', () => {
     });
     answer({ types: [deletable], collection: [unknown, foreign, terminating], synced: true });
     const { result } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
-    expect(Object.fromEntries(result.current.rows.map((row) => [row.namespace, result.current.deleteTarget?.(row)]))).toStrictEqual({
+    expect(Object.fromEntries(result.current.rows.map((row) => [row.namespace, deleting(result.current, row)]))).toStrictEqual({
       checkout: undefined, monitoring: undefined, production: undefined,
     });
   });

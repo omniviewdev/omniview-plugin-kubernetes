@@ -1,3 +1,4 @@
+import type { StatusRole } from '@omniviewdev/kit';
 import type { Count } from '@omniviewdev/runtime/ui/v2';
 
 import type { DaemonSetRow } from '../kinds/daemonsets/row';
@@ -18,7 +19,7 @@ import type { KindView } from '../kinds/useKindRows';
 export type KindWords = Pick<KindDefinition<KindRow>, 'kind' | 'nouns' | 'page' | 'type'>;
 
 /** How badly an object fails: an error, or it needs a look. The roles of the table that make an object appear on the page; the others (running, progress, stopped, healthy, info) do not. */
-export type Severity = 'error' | 'attention';
+export type Severity = Extract<StatusRole, 'error' | 'attention'>;
 
 /** What a rule says of a row that fails: the word, its role, and what more is known of the object when it is shown alone. */
 export type Verdict = { readonly word: string; readonly role: Severity; readonly extra?: string };

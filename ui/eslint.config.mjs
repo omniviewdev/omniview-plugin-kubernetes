@@ -13,8 +13,7 @@ import { viewGuards } from "@omniviewdev/vite-plugin/eslint";
 import { viewGuardScope } from "./scripts/eslint/view-guard-scope.mjs";
 
 export default tseslint.config(
-  // The host's test-only prose guard is vendored unchanged by hack/vendor-host.sh.
-  { ignores: ["dist/**", "node_modules/**", "src/**/*.js", "src/contract/prose.ts"] },
+  { ignores: ["dist/**", "node_modules/**", "src/**/*.js"] },
 
   // Base configs
   eslint.configs.recommended,

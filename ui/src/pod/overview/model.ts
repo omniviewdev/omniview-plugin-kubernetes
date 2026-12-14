@@ -1,9 +1,9 @@
-import type { StatusSummaryItem } from '@omniviewdev/kit';
+import type { StatusRole, StatusSummaryItem } from '@omniviewdev/kit';
 
 import { createdAt } from '../../kinds/fields';
 import { podIP, podNode, podReady, podRestarts } from '../../kinds/pods/fields';
 import { podStatusWord } from '../../kinds/pods/status';
-import { stateRole, type KindStatus, type StateRole } from '../../kinds/status';
+import { stateRole, type KindStatus } from '../../kinds/status';
 import { containerRowOf, type ContainerKind, type ContainerRow, type ContainerState } from '../../podspec/containers';
 import type { ContainerSpec } from '../../podspec/object';
 import { volumesModel, type VolumesModel } from '../../podspec/volumes';
@@ -34,7 +34,7 @@ export type DetailRow = {
 export type ConditionRow = {
   readonly key: string;
   readonly type: string;
-  readonly role: StateRole;
+  readonly role: StatusRole;
   readonly status: string;
   readonly reason: string | undefined;
   /** What the condition says in words: the tip of its type and its reason. */
@@ -188,7 +188,7 @@ function containerRows(kind: ContainerKind, pod: PodDetail, addressKey: string |
 const ADVERSE = /^(?:.*Pressure|NetworkUnavailable|ReplicaFailure|Failed|Failure|Degraded|Dangling|Stalled|Throttled)$/;
 
 /** The role a condition is drawn with (the mock's `conditionRole`): `True` is healthy unless the type is an adverse one; a bad one of a type that names readiness is an error, any other bad one needs attention. */
-function conditionRole(type: string, status: string | undefined): StateRole {
+function conditionRole(type: string, status: string | undefined): StatusRole {
   const good = status === 'True' ? !ADVERSE.test(type) : status === 'False' ? ADVERSE.test(type) : undefined;
   if (good === undefined) {
     return 'attention';

@@ -1,7 +1,6 @@
-import { Link, MissingValue, Status, TagList, compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
+import { Link, MissingValue, Status, TagList, compactAge, useAge, type LinkTarget, type StatusRole } from '@omniviewdev/kit';
 
 import { spanSince } from '../fields';
-import type { StateRole } from '../status';
 
 import styles from './cells.module.css';
 import type { DetailValue, ObjectRef } from './overview';
@@ -11,7 +10,7 @@ import { utcStamp } from './text';
 // own types only. (The Pod page draws the same cells from its own file, `pod/overview/cells.tsx`.)
 
 /** A state with the glyph of its role and the platform's word. The tip is what the platform said about it (a message). */
-export function StateCell({ state, name }: { readonly state: { readonly word: string; readonly role: StateRole; readonly tip?: string | undefined } | undefined; readonly name: string }) {
+export function StateCell({ state, name }: { readonly state: { readonly word: string; readonly role: StatusRole; readonly tip?: string | undefined } | undefined; readonly name: string }) {
   if (state === undefined) {
     return <MissingValue name={name} />;
   }
