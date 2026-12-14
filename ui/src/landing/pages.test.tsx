@@ -125,8 +125,8 @@ function Region() {
   return record === null ? null : <InspectorPanel title={record.title} menu={record.menu} onClose={() => { put(null); record.onClose?.(); }} />;
 }
 
-/** How many times the page was drawn since the count was last cleared (the commits of its own tree). */
-const commits = { count: 0 };
+/** How many times the page was drawn since the count was last cleared (the commits of its own tree), and the headers of its table as each commit left them. */
+const commits = { count: 0, headers: [] as string[][] };
 
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it, and, as the window does, gives the SAME page the new route at once. `moveTo` is what the window does when the
@@ -143,7 +143,7 @@ function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsView
     return (
       <LinkProvider handler={links}>
         <MenuHost>
-          <Profiler id="page" onRender={() => { commits.count += 1; }}>
+          <Profiler id="page" onRender={() => { commits.count += 1; commits.headers.push([...document.querySelectorAll('th')].map((head) => head.textContent ?? '')); }}>
             <Body context={context} />
           </Profiler>
           <Region />
@@ -194,6 +194,7 @@ function mountCards(view: ConnectionsViewV1, params: Params = {}) {
 
 beforeEach(() => {
   commits.count = 0;
+  commits.headers = [];
   vi.mocked(FactValue).mockClear();
   world.facts = {};
   held.record = null;
@@ -2726,6 +2727,8 @@ describe('the choice of columns that table.v1 held before the host kept it', () 
     expect(screen.queryAllByRole('columnheader')).toEqual([]);
     await settle();
     expect(headers()).toEqual(MOVED);
+    // No commit drew the columns the table declares first: the choices were the table's from the first frame that had columns.
+    expect(commits.headers.filter((cells) => cells.length > 0).every((cells) => cells.join() === MOVED.join())).toBe(true);
     expect(store.written).toEqual([{ scope: SCOPE, layout: { order: ['region', 'tags'], hidden: ['region'] } }]);
     expect(disk.stored()).toEqual({ ...stored, migrated: true });
     expect(disk.writes()).toBe(1);
