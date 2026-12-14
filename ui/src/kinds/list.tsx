@@ -40,6 +40,9 @@ function tableColumn<TRow extends KindRow>(
     // The identity column takes what is left and has no width of its own; `width` is the floor the definition gives a flex column and the width of a fixed one.
     width: spec.fit === 'fixed' ? spec.width : undefined,
     align: spec.align === 'right' ? 'end' : 'start',
+    // The table keeps a hidden column out of its rows until the person chooses it; a required one is not theirs to hide.
+    ...(spec.defaultHidden ? { defaultHidden: true as const } : {}),
+    ...(spec.required === true ? { required: true } : {}),
     ...tableSort(spec.sort, field.sortValue),
   } as const;
   if (spec.fit === 'id') {
@@ -88,16 +91,14 @@ function rowDetail<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow):
 }
 
 /**
- * The columns the list shows by default (`defaultHidden` ones wait for the Columns chooser, plan 1a.9), each with its sort key, and the sort the list opens in (the kind's `list.defaultSort`: the host's list page
- * says it in that header and sorts by it; the data hook hands over the same order). Each kind contributes its own filter catalog. Each row has one line, with Namespace beside Name on namespaced kinds.
+ * Every column of the kind, each with its sort key; the ones the definition says are `defaultHidden` are marked so, and the table draws them only once the Columns chooser shows them. The sort the list opens in is the kind's `list.defaultSort`
+ * (the host's list page says it in that header and sorts by it; the data hook hands over the same order). Each kind contributes its own filter catalog. Each row has one line, with Namespace beside Name on namespaced kinds.
  */
 export function listDefinition<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   resolve: (ref: ObjectRef) => LinkTarget | undefined,
 ): ListFilterDefinition<TRow> {
-  const columns = kind.columns
-    .filter((column) => !column.defaultHidden)
-    .map((column) => tableColumn(kind, column, resolve));
+  const columns = kind.columns.map((column) => tableColumn(kind, column, resolve));
   if (kind.namespaced) {
     columns.splice(1, 0, namespaceColumn(kind));
   }

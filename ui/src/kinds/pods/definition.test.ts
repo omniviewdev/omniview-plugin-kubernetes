@@ -39,7 +39,7 @@ describe('the definition', () => {
     });
   });
 
-  it('lists operational status and inventory by default', () => {
+  it('lists operational status by default and keeps inventory in the Columns chooser', () => {
     expect(
       podDefinition.columns.map((column) => [column.id, column.label, column.defaultHidden]),
     ).toEqual([
@@ -48,11 +48,11 @@ describe('the definition', () => {
       ['status', 'Status', false],
       ['restarts', 'Restarts', false],
       ['age', 'Age', false],
-      ['node', 'Node', false],
-      ['ip', 'IP', false],
-      ['containers', 'Containers', false],
-      ['controlledBy', 'Controlled By', false],
-      ['qos', 'QoS', false],
+      ['node', 'Node', true],
+      ['ip', 'IP', true],
+      ['containers', 'Containers', true],
+      ['controlledBy', 'Controlled By', true],
+      ['qos', 'QoS', true],
     ]);
   });
 
