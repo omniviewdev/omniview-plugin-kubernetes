@@ -1,123 +1,90 @@
-import { useMemo, useState } from 'react';
+import type { DataTableLayout } from '@omniviewdev/kit';
+import type { ColumnLayoutsHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { useEffect, useMemo } from 'react';
 
+import { useColumnLayout, type ColumnLayoutState } from '../../columnLayout';
 import { isObject } from '../../kinds/object';
 
 import { readDocument } from './schema';
-import { changeIn, useStored, type Admission, type Kind } from './store';
+import { useStored } from './store';
 
-// The columns of the table of all the connections, `table.v1`: `{ version: 1, columns: [{ id, hidden? }] }`, by the rule of `schema.ts`. An entry is the person's choice for one column (`hidden: true` leaves it out, `false` shows it); a column with no choice
-// has its default and its place in the table's own order, so a column a later build adds appears as that build says, and an entry for one this build does not have is carried as it was. The writer adds at most one entry for each column of this build.
+// What the table of all the connections kept of its columns before the host kept the columns of every table, `table.v1`: `{ version: 1, columns: [{ id, hidden? }] }`, by the rule of `schema.ts`. An entry is the person's choice for one column
+// (`hidden: true` leaves it out, `false` shows it); a column with no choice has its default. The picker that wrote it could only hide and show, so the document has no order and no width.
+//
+// It is only READ, to be CARRIED OVER into the host's store of the columns a person chose (`context.columns`), and nothing writes it: what is in it stays as it is, for a build that reads it still. A document of a later version, or one that is not the shape of
+// this version, is not interpreted.
+//
+// NOTHING SAYS IT WAS CARRIED OVER. The carrying is idempotent instead: the page hands the host the layout the choices make for as long as the host holds no list for the page, and asks nothing of this document once it holds one. The host shows a choice
+// at once and keeps it a moment later (it writes once for each burst of choices, 300 ms after the last, and when the page is hidden), and a page is told nothing of when: the snapshot is the same object before and after, and the listeners are told alike of
+// the write that landed and of any other change. A mark made as soon as the list was handed over was therefore made before the host had kept it, and an app killed in between found the mark and no list: the choices were lost to a write that never landed.
+// With no mark, a start that finds no list carries them over again, and one that finds the list reads nothing of this document.
+//
+// What is left to guard is the Reset of the chooser. It says a layout that says nothing, which the host takes out of its document, and with no list the choices would be carried over again. So, for as long as this document holds choices to carry over, a layout
+// that says nothing is written as the one that says the person has seen the connection and nothing else: the columns are as they are declared (the chooser says so, and offers no Reset), and the host keeps a list for the page.
 
 export const TABLE_KEY = 'table.v1';
 const VERSION = 1;
 
-export type TableV1 = {
-  /** The `columns` member as stored: what this build cannot read (no object, no id, no choice) stays where it was. */
-  readonly stored: readonly unknown[];
-  /** The choices it reads, by column: whether the person hides it. The first entry of an id counts. */
-  readonly hidden: ReadonlyMap<string, boolean>;
-  readonly carried: Readonly<Record<string, unknown>>;
-};
+/** The columns this document could hold a choice for, in the table's own order: the ones the picker offered, which no build adds to. The connection and its buttons were never the person's to choose, and nothing else is read. */
+const LEGACY = ['status', 'version', 'region', 'platform', 'environment', 'pinned', 'tags', 'folders', 'opened'] as const;
 
 const isChoice = (item: unknown): item is { readonly id: string; readonly hidden: boolean } => isObject(item) && typeof item.id === 'string' && typeof item.hidden === 'boolean';
 
-function make(carried: Readonly<Record<string, unknown>>, stored: readonly unknown[]): TableV1 {
+/** The choices a stored value holds, by column: whether the person hides it. The first entry of an id counts; what cannot be read (no object, no id, no choice) is left out, and so is a document that is not read at all. */
+export function choicesIn(value: unknown): ReadonlyMap<string, boolean> {
   const hidden = new Map<string, boolean>();
-  for (const item of stored) {
-    if (isChoice(item) && !hidden.has(item.id)) {
-      hidden.set(item.id, item.hidden);
+  const read = readDocument(value, 'columns', VERSION);
+  if (read.kind === 'document') {
+    for (const item of read.held) {
+      if (isChoice(item) && !hidden.has(item.id)) {
+        hidden.set(item.id, item.hidden);
+      }
     }
   }
 
-  return { stored, hidden, carried };
+  return hidden;
 }
-
-export const EMPTY: TableV1 = make({}, []);
-
-export function admit(value: unknown): Admission<TableV1> {
-  const read = readDocument(value, 'columns', VERSION);
-  return read.kind === 'unreadable' ? read : { kind: 'ready', document: read.kind === 'empty' ? EMPTY : make(read.carried, read.held) };
-}
-
-export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
-  newer: 'Table layout is from a newer version.',
-  malformed: 'Table layout cannot be read. Reset to continue.',
-};
-
-export const documentOf = ({ stored, carried }: TableV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, columns: stored });
-
-export type Operation = (current: TableV1) => TableV1 | string;
-
-/** Writes the choice for one column into its entry as it is now, keeping every member that entry has besides, or into a new entry after the others. Already so: nothing to change. */
-export const setHidden =
-  (id: string, hidden: boolean): Operation =>
-  (current) => {
-    if (current.hidden.get(id) === hidden) {
-      return current;
-    }
-
-    const at = current.stored.findIndex((item) => isChoice(item) && item.id === id);
-    const was = current.stored[at];
-    return make(current.carried, isChoice(was) ? current.stored.map((item, index) => (index === at ? { ...was, hidden } : item)) : [...current.stored, { id, hidden }]);
-  };
-
-/** Forgets the choices for these columns (the ones this build has), so that each goes back to its default; an entry of another column stays. Nothing chosen: nothing to change. */
-export const forget =
-  (ids: readonly string[]): Operation =>
-  (current) =>
-    ids.some((id) => current.hidden.has(id)) ? make(current.carried, current.stored.filter((item) => !(isChoice(item) && ids.includes(item.id)))) : current;
-
-const kind: Kind<TableV1> = { admit, written: documentOf, refusal: () => undefined, unreadable: UNREADABLE, tooLarge: 'Table layout is too large to save. Reset to continue.' };
 
 /**
- * What the person's choices make of a catalog of columns, in its own order. A column that has a `choice` is the person's to show or hide (`choice` is whether it starts shown) and one that has none is always there, and so is the one the table is `sorted` by
- * (the kit's table sorts by a column it draws: one that is hidden would leave the order stale, then drop it): the ones offered, which of those are shown, the columns to draw, and whether the layout is not the default.
+ * The layout of the kit's table that the choices of the picker make: the columns it was given a choice for, in the table's own order, and the ones it hid. A column with no choice is not named, so it has the default its declaration gives and takes
+ * its place by the rule of every column the person has not seen. No choice of a column it offered (nothing stored, or only what a later build wrote) is no layout.
  */
-export function layoutOf<Column extends { readonly id: string; readonly choice?: boolean }>(catalog: readonly Column[], hidden: ReadonlyMap<string, boolean>, sorted: string) {
-  const offered = catalog.filter((column) => column.choice !== undefined);
-  const shown = offered.filter((column) => column.id === sorted || !(hidden.get(column.id) ?? !column.choice));
-  return { offered, shown: shown.map((column) => column.id), columns: catalog.filter((column) => column.choice === undefined || shown.includes(column)), custom: offered.some((column) => shown.includes(column) !== column.choice) };
+export function layoutFrom(hidden: ReadonlyMap<string, boolean>): DataTableLayout | undefined {
+  const chosen = LEGACY.filter((id) => hidden.has(id));
+  if (chosen.length === 0) {
+    return undefined;
+  }
+
+  const hiding = chosen.filter((id) => hidden.get(id) === true);
+  return { order: chosen, ...(hiding.length === 0 ? {} : { hidden: hiding }) };
 }
 
-/** What a page has of the layout. Where the host keeps no saved data it is the page's own for as long as the page lives, and the chooser still works. */
-export type Layout = {
-  readonly hidden: ReadonlyMap<string, boolean>;
-  /** The first read of the saved layout has not answered. */
-  readonly loading: boolean;
-  /** Why the saved layout is not shown and cannot be changed: it is of a later version, or not the shape of this one. */
-  readonly sentence: string | undefined;
-  /** Saves the choice for one column, or forgets the choices for these: the sentence of why it did not come to be, else nothing. */
-  readonly choose: (id: string, hidden: boolean) => Promise<string | undefined>;
-  readonly reset: (ids: readonly string[]) => Promise<string | undefined>;
-};
+/** Whether a layout names no column: not in its order, not hidden and not sized. The host takes the list of such a layout out of its document, and the kit's Reset says one when no column has a width. */
+export const saysNothing = ({ order, hidden, widths }: DataTableLayout): boolean => (order?.length ?? 0) === 0 && (hidden?.length ?? 0) === 0 && Object.keys(widths ?? {}).length === 0;
 
-export function useLayout(plugin: string): Layout {
-  const { store, snapshot } = useStored(plugin, TABLE_KEY);
-  const [session, setSession] = useState<ReadonlyMap<string, boolean>>(EMPTY.hidden);
-  const admitted = useMemo(() => admit(snapshot.value), [snapshot.value]);
-  return useMemo<Layout>(() => {
-    if (store === undefined) {
-      return {
-        hidden: session,
-        loading: false,
-        sentence: undefined,
-        choose: (id, hidden) => {
-          setSession((now) => new Map(now).set(id, hidden));
-          return Promise.resolve(undefined);
-        },
-        reset: () => {
-          setSession(EMPTY.hidden);
-          return Promise.resolve(undefined);
-        },
-      };
+/**
+ * The choice of the columns of the table of all the connections: the host's (`useColumnLayout`), with what `table.v1` holds carried over into it. A person who chose columns before the host kept them sees them from the first frame the page has: the layout
+ * the page draws is the host's, else the one their choices make, and the first draw waits for both to be read. While the host holds no list for the page and can keep a choice, the page hands it the layout the choices make; once it holds one, that is the
+ * person's, and `table.v1` is not read again. Where the host keeps no choices there is nowhere to carry them, and nothing is waited for.
+ *
+ * `identity` is the connection's column, which a layout that says nothing is written as naming (see the head of this file): only while there are choices to carry over, so a table with none keeps no list after a Reset.
+ */
+export function useConnectionsColumns(host: ColumnLayoutsHostV1 | undefined, plugin: string, scope: string, identity: string): ColumnLayoutState {
+  const choice = useColumnLayout(host, scope);
+  const { store, snapshot } = useStored(plugin, TABLE_KEY, host !== undefined);
+  const reading = store !== undefined && snapshot.phase === 'loading';
+  const plan = useMemo(() => (store !== undefined && snapshot.phase === 'ready' ? layoutFrom(choicesIn(snapshot.value)) : undefined), [store, snapshot.phase, snapshot.value]);
+  const { layout, onLayoutChange } = choice;
+  useEffect(() => {
+    if (plan !== undefined && layout === undefined) {
+      onLayoutChange?.(plan);
     }
-
-    return {
-      hidden: admitted.kind === 'ready' ? admitted.document.hidden : EMPTY.hidden,
-      loading: snapshot.phase === 'loading',
-      sentence: admitted.kind === 'unreadable' ? UNREADABLE[admitted.why] : undefined,
-      choose: (id, hidden) => changeIn(store, kind, setHidden(id, hidden)),
-      reset: (ids) => changeIn(store, kind, forget(ids)),
-    };
-  }, [store, session, admitted, snapshot.phase]);
+  }, [plan, layout, onLayoutChange]);
+  const change = useMemo(
+    () => (plan === undefined || onLayoutChange === undefined ? onLayoutChange : (next: DataTableLayout) => {
+      onLayoutChange(saysNothing(next) ? { order: [identity] } : next);
+    }),
+    [plan, onLayoutChange, identity],
+  );
+  return { ...choice, layout: layout ?? plan, onLayoutChange: change, waiting: choice.waiting || reading };
 }

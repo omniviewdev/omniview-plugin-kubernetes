@@ -1,13 +1,16 @@
-import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
+import { DataView, EmptyState, ErrorBody, KeyValue, LoadingBody, PageHeader, SectionCard, Stack, Status, WorkspaceToolbar, compactAge, useAge, type DataTableColumn } from '@omniviewdev/kit';
 import type { CustomPageContextV1, CustomPageV1, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey, useConnectionReadiness, type HostRecord, type ResourceType, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo } from 'react';
 
+import { useColumnLayout } from '../columnLayout';
+import { ColumnsCommand } from '../ColumnsCommand';
 import { NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
-import { IdentityCell } from '../kinds/cells';
-import { GENERIC_TILE, typeKeyOf, type KindDefinition, type KindDetail, type KindRow } from '../kinds/definition';
+import { FieldCell, IdentityCell } from '../kinds/cells';
+import { GENERIC_TILE, typeKeyOf, type KindDefinition, type KindDetail, type KindField, type KindRow } from '../kinds/definition';
 import { detailState } from '../kinds/detail/useKindDetailPage';
 import { useKindObject } from '../kinds/detail/useKindObject';
+import { ageCell } from '../kinds/display';
 import { resourceFilters } from '../kinds/resourceFilters';
 import { identityOf, rowModel } from '../kinds/rows';
 import { useKindPage } from '../kinds/useKindPage';
@@ -68,9 +71,20 @@ function stateOf(record: HostRecord | undefined) {
   return phase ? { label: phase, role: 'info' } as const : undefined;
 }
 
+/** The age of an object, as a kind list says it: one unit in the cell, the exact time in the tip. */
+const AGE: KindField<KindRow> = {
+  id: 'age',
+  sortValue: (row) => row.createdAt,
+  display: ({ createdAt }, now) => ageCell(createdAt, now, 'The object has no creation time.'),
+};
+
+/** An age says no reference to another object. */
+const unlinked = (): undefined => undefined;
+
+/** The columns of a discovered kind's table, all declared: the name leads and is not the person's to hide, and the rest are the ones they choose, in the order they give (`context.columns`). */
 function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableColumn<KindRow>[] {
   return [
-    { id: 'name', header: 'Name', fit: 'flex', lead: 28, text: (row) => row.name, cell: (row) => (
+    { id: 'name', header: 'Name', fit: 'id', required: true, lead: 28, text: (row) => row.name, cell: (row) => (
       <IdentityCell kind={kind} row={row} />
     ) },
     ...(kind.namespaced ? [{ id: 'namespace', header: 'Namespace', fit: 'fixed' as const, width: 124, cell: (row: KindRow) => row.namespace }] : []),
@@ -78,22 +92,34 @@ function discoveredColumns(kind: KindDefinition<KindRow>): readonly DataTableCol
       const state = stateOf(model.record(row));
       return state === undefined ? null : <Status role={state.role}>{state.label}</Status>;
     } },
+    { id: 'age', header: 'Age', fit: 'fixed', width: 59, cell: (row) => <FieldCell field={AGE} row={row} resolve={unlinked} /> },
   ];
 }
+
+/** The columns of a table whose choices the host has not read yet: none. The data view draws a table's header while its rows load, and the choice decides which columns that is, so the header is drawn once it is read and is never the defaults that the person's choice then changes. */
+const UNREAD: readonly DataTableColumn<KindRow>[] = [];
 
 function DiscoveredList({ kind, context }: { readonly kind: KindDefinition<KindRow>; readonly context: CustomPageContextV1 }) {
   // Custom pages draw their own table and do not have host list action surfaces.
   const { source } = useKindPage(kind, context, false);
   const columns = useMemo(() => discoveredColumns(kind), [kind]);
-  const state = source.state.kind === 'failed' ? { kind: 'error' as const, message: source.state.message, onRetry: source.state.retry }
-    : source.state.kind === 'loading' ? { kind: 'loading' as const }
-      : source.complete && source.rows.length === 0 ? { kind: 'empty' as const } : { kind: 'ready' as const };
+  // The columns the person chose for this kind of custom resource, filed under the key of its type as a kind list's are, so that every tab of it draws the same columns, in any connection.
+  const choice = useColumnLayout(context.columns, typeKeyOf(kind));
+  const state = choice.waiting ? { kind: 'loading' as const }
+    : source.state.kind === 'failed' ? { kind: 'error' as const, message: source.state.message, onRetry: source.state.retry }
+      : source.state.kind === 'loading' ? { kind: 'loading' as const }
+        : source.complete && source.rows.length === 0 ? { kind: 'empty' as const } : { kind: 'ready' as const };
   return (
     <DataView
       label={kind.kind}
       state={state}
       header={<PageHeader title={kind.kind} tile={{ ...kind.tile, type: typeKeyOf(kind) }} commands={{ utility: { id: 'refresh', label: 'Refresh', busy: source.refreshing, onSelect: () => { void source.refresh(); } } }} />}
-      table={{ rows: source.rows, columns, getRowKey: (row) => row.key, rowsAreImmutable: true, rowGlyph: 20 }}
+      toolbar={choice.kept ? (
+        <WorkspaceToolbar label="Table options" end={<ColumnsCommand columns={columns} choice={choice} />}>
+          {null}
+        </WorkspaceToolbar>
+      ) : undefined}
+      table={{ rows: source.rows, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, getRowKey: (row) => row.key, rowsAreImmutable: true, rowGlyph: 20 }}
       footer={{ shown: source.rows.length, total: source.complete ? { kind: 'exact', value: source.rows.length } : { kind: 'unknown' }, noun: 'resource', plural: 'resources' }}
     />
   );

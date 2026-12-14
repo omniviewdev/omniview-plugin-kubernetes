@@ -5,8 +5,10 @@ import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniv
 import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
 import type * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useSyncExternalStore } from 'react';
+import { Profiler, useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { fakeColumns } from '../columnLayout.testing';
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
@@ -16,9 +18,9 @@ import { UNREADABLE as RECORD_UNREADABLE } from './organization/migration';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
 import { CHANGED, SENTENCES } from './organization/store';
-import { UNREADABLE as TABLE_UNREADABLE } from './organization/table';
 import { diskOf, settle, type Disk } from './organization/testing';
 import { REFUSED as REFUSED_VIEW, UNREADABLE as VIEWS_UNREADABLE } from './organization/views';
+import { FactValue } from './parts';
 import { paramsOf, placeOf } from './place';
 import { connectionOf, hostOf, viewOf } from './testing';
 
@@ -81,6 +83,12 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   };
 });
 
+// A cell of the facts columns (Kubernetes, Region, Platform) is drawn by `FactValue`: counting its calls for a fact counts the cells of that column that were drawn.
+vi.mock('./parts', async (importActual) => {
+  const actual = await importActual<typeof import('./parts')>();
+  return { ...actual, FactValue: vi.fn(actual.FactValue) };
+});
+
 // jsdom lays nothing out: a table's scroll region is given the size a window would give it, so that the rows the table draws are the rows in view.
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
   configurable: true,
@@ -117,12 +125,15 @@ function Region() {
   return record === null ? null : <InspectorPanel title={record.title} menu={record.menu} onClose={() => { put(null); record.onClose?.(); }} />;
 }
 
+/** How many times the page was drawn since the count was last cleared (the commits of its own tree), and the headers of its table as each commit left them. */
+const commits = { count: 0, headers: [] as string[][] };
+
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it, and, as the window does, gives the SAME page the new route at once. `moveTo` is what the window does when the
  * tab moves by another way (an entry of the sidebar, Back or a link). `members` are what a host that has them gives a page besides: `extensions`
- * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection) and `settings` (the window's Settings on the plugin's page); a host that predates one gives none of it. `renames` gives the handle `rename`, as a host that has it does.
+ * (other plugins' items in its menus), `openPage` (a host that has it takes a window of its own for a connection), `settings` (the window's Settings on the plugin's page) and `columns` (the host's store of the columns a person chose); a host that predates one gives none of it. `renames` gives the handle `rename`, as a host that has it does.
  */
-function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'extensions' | 'inspector' | 'openPage' | 'settings'> = {}, renames = false) {
+function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsViewV1, params: Params = {}, members: Pick<CustomPageContextV1, 'columns' | 'extensions' | 'inspector' | 'openPage' | 'settings'> = {}, renames = false) {
   const host = hostOf(view, renames);
   const setParams = vi.fn<CustomPageContextV1['setParams']>((next) => {
     moveTo(next);
@@ -132,7 +143,9 @@ function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsView
     return (
       <LinkProvider handler={links}>
         <MenuHost>
-          <Body context={context} />
+          <Profiler id="page" onRender={() => { commits.count += 1; commits.headers.push([...document.querySelectorAll('th')].map((head) => head.textContent ?? '')); }}>
+            <Body context={context} />
+          </Profiler>
           <Region />
         </MenuHost>
       </LinkProvider>
@@ -180,6 +193,9 @@ function mountCards(view: ConnectionsViewV1, params: Params = {}) {
 }
 
 beforeEach(() => {
+  commits.count = 0;
+  commits.headers = [];
+  vi.mocked(FactValue).mockClear();
   world.facts = {};
   held.record = null;
   world.idle = new Set<string>();
@@ -2525,57 +2541,74 @@ describe('the quick view of a connection', () => {
 });
 
 describe('the columns of the table of all the connections', () => {
+  const SCOPE = 'page:connections';
   const three = () =>
     ready(connection('alpha', 'connected', {}, { 'kubernetes.platform': 'eks', 'cloud.region': 'us-east-1' }), connection('bravo', 'disconnected', {}, { 'kubernetes.platform': 'gke', 'cloud.region': 'us-east1' }), connection('charlie', 'disconnected'));
   const DEFAULT = ['Connection', 'Status', 'Kubernetes', 'Region', 'Actions'];
+  const CHOOSABLE = ['status', 'version', 'region', 'platform', 'environment', 'pinned', 'tags', 'folders', 'opened'];
   const headers = () => screen.getAllByRole('columnheader').map((head) => head.textContent);
   /** The cells of one column, a row each. */
   const column = (label: string) => rowsOf().map((row) => within(row).getAllByRole('cell')[headers().indexOf(label)] as HTMLElement);
-  const picker = () => screen.getByRole('combobox', { name: 'Columns' });
-  const options = () => screen.getAllByRole('option').map((option) => [option.textContent, option.getAttribute('aria-selected')]);
-  /** Opens the picker, presses each option and lets the host answer, and closes it again. */
-  const toggle = async (...labels: readonly string[]) => {
-    fireEvent.click(picker());
-    for (const label of labels) {
-      fireEvent.click(screen.getByRole('option', { name: label }));
-      await settle();
-    }
-
-    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
-  };
+  const trigger = () => screen.getByRole('button', { name: 'Columns' });
+  const panel = () => screen.getByRole('dialog', { name: 'Columns' });
+  const box = (name: string) => within(panel()).getByRole('checkbox', { name });
+  const listed = () => [...panel().querySelectorAll('li[data-ov-column]')].map((item) => item.getAttribute('data-ov-column'));
+  const factCells = (fact: string) => vi.mocked(FactValue).mock.calls.filter(([props]) => props.fact === fact).length;
   const overflow = () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
     return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')]);
   };
 
-  it('starts with the mock\'s columns and offers the others in a picker at the end of the toolbar, never the connection or its buttons: what is chosen is drawn in the table\'s own order, and without saved data the choice lasts as long as the page', async () => {
-    mount(ConnectionsList, three());
+  it('offers the kit\'s Columns chooser at the end of the toolbar, with every column but the buttons: the connection is in it as the one that cannot be hidden; it is there for the table only, and not where the host keeps no choices', () => {
+    mount(ConnectionsList, three(), {}, { columns: fakeColumns().host });
     expect(headers()).toEqual(DEFAULT);
-    expect(picker()).toHaveTextContent('3 selected');
-    fireEvent.click(picker());
-    expect(options()).toEqual([['Status', 'true'], ['Kubernetes', 'true'], ['Region', 'true'], ['Platform', 'false'], ['Environment', 'false'], ['Pinned', 'false'], ['Tags', 'false'], ['Folders', 'false'], ['Last opened', 'false']]);
+    expect(within(screen.getByRole('group', { name: 'Search, filter and view connections' })).getByRole('button', { name: 'Columns' })).toBeInTheDocument();
+    fireEvent.click(trigger());
+    expect(listed()).toEqual(['name', ...CHOOSABLE]);
+    expect(within(panel()).queryByRole('checkbox', { name: 'Connection' })).toBeNull();
+    expect(['Status', 'Kubernetes', 'Region'].map((name) => box(name).checked)).toEqual([true, true, true]);
+    expect(['Platform', 'Environment', 'Pinned', 'Tags', 'Folders', 'Last opened'].map((name) => box(name).checked)).toEqual([false, false, false, false, false, false]);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
-
-    await toggle('Last opened', 'Platform', 'Region');
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Platform', 'Last opened', 'Actions']);
-    await toggle('Status', 'Kubernetes', 'Platform', 'Last opened');
-    expect(headers()).toEqual(['Connection', 'Actions']);
-    expect(picker()).toHaveTextContent('None selected');
 
     // The cards have no columns; the choice is there when the table comes back.
     fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
-    expect(screen.queryByRole('combobox', { name: 'Columns' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Table' }));
-    expect(headers()).toEqual(['Connection', 'Actions']);
+    expect(trigger()).toBeInTheDocument();
+    cleanup();
+
+    mount(ConnectionsList, three());
+    expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+    expect(headers()).toEqual(DEFAULT);
   });
 
-  it('draws each column from what the row knows: the platform as the facts say it, the environment the person chose (one that a later build wrote is unavailable), the pin, the first tag and the count of the others (all of them in the tip and read by a screen reader), the folders the same way (by hand and by a rule) and when it was opened; what is none is the kit\'s dash, named for it', async () => {
+  it('draws a column that starts hidden in no cell, and draws its cells once the person shows it', () => {
+    const store = fakeColumns();
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    expect([factCells('version'), factCells('region'), factCells('platform')]).toEqual([3, 3, 0]);
+    expect(column('Kubernetes')).toHaveLength(3);
+    expect(screen.queryByRole('columnheader', { name: 'Platform' })).toBeNull();
+
+    fireEvent.click(trigger());
+    fireEvent.click(box('Platform'));
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Actions']);
+    expect(factCells('platform')).toBeGreaterThanOrEqual(3);
+    expect(column('Platform').map((cell) => cell.textContent)).toEqual(['EKS', 'GKE', '—']);
+  });
+
+  it('draws the columns the host holds for the table, in the person\'s order, from its first draw', () => {
+    mount(ConnectionsList, three(), {}, { columns: fakeColumns({ [SCOPE]: { order: ['name', 'tags', 'status', 'version'], hidden: ['version'] } }).host });
+    expect(headers()).toEqual(['Connection', 'Tags', 'Status', 'Region', 'Actions']);
+    expect(factCells('version')).toBe(0);
+  });
+
+  it('draws the cells of each column from what the row knows: the platform as the facts say it, the environment the person chose (one that a later build wrote is unavailable), the pin, the first tag and the count of the others (all of them in the tip and read by a screen reader), the folders the same way (by hand and by a rule) and when it was opened; what is none is the kit\'s dash, named for it', async () => {
     world.data = diskOf({ version: 1, pins: ['alpha'] }).window();
     world.identities = diskOf({ version: 1, entries: { alpha: { tags: ['prod', 'payments', 'eu'], environment: 'production' }, bravo: { environment: 'preproduction' } } }).window();
     world.folders = diskOf({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['alpha'] }, { id: 'f2', name: 'EKS', members: [], rules: { mode: 'all', items: [{ field: 'platform', op: 'equals', value: 'EKS' }] } }] }).window();
     world.recent = diskOf({ version: 1, entries: [{ key: 'alpha', at: Date.now() - 3 * 86_400_000 - 1_000 }] }).window();
-    world.table = diskOf({ version: 1, columns: ['platform', 'environment', 'pinned', 'tags', 'folders', 'opened'].map((id) => ({ id, hidden: false })) }).window();
-    mount(ConnectionsList, three());
+    const everything = ['name', 'status', 'version', 'region', 'platform', 'environment', 'pinned', 'tags', 'folders', 'opened'];
+    mount(ConnectionsList, three(), {}, { columns: fakeColumns({ [SCOPE]: { order: everything } }).host });
     await settle();
 
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Environment', 'Pinned', 'Tags', 'Folders', 'Last opened', 'Actions']);
@@ -2592,95 +2625,254 @@ describe('the columns of the table of all the connections', () => {
     }
   });
 
-  it('keeps the choice in table.v1 as the entries of the columns that were chosen, shows it again after a restart and in a second window with no reload, carries what a later build wrote (entries of columns this build lacks, and members it does not know) and leaves the columns the document does not list at their defaults', async () => {
-    const disk = diskOf({ version: 1, columns: [{ id: 'later', hidden: false, width: 90 }, { id: 'tags', hidden: false }, 'junk'], kept: true });
+  it('is drawn once for a change of the table\'s own columns, keeps the choice in the host under the page\'s scope, and is not drawn at all for the change of another list\'s', () => {
+    const store = fakeColumns();
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    fireEvent.click(trigger());
+    commits.count = 0;
+    fireEvent.click(box('Tags'));
+    expect(commits.count).toBe(1);
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: expect.objectContaining({ hidden: expect.not.arrayContaining(['tags']) }) }]);
+    expect(store.written[0]?.layout.order).toEqual(expect.arrayContaining(CHOOSABLE));
+
+    commits.count = 0;
+    act(() => {
+      store.remote('type:kubernetes/k8s:/pods', { order: ['name', 'age'], hidden: ['age'] });
+    });
+    expect(commits.count).toBe(0);
+    act(() => {
+      store.remote(SCOPE, { order: ['name', 'status', 'version', 'region', 'tags'], hidden: ['status', 'version', 'region'] });
+    });
+    expect(commits.count).toBe(1);
+    expect(headers()).toEqual(['Connection', 'Tags', 'Actions']);
+  });
+
+  it('holds the header until the host has read the choices, so that the columns drawn are the person\'s from the first frame, and draws the columns it declares, with the reason in the chooser, where the host cannot read them', () => {
+    const store = fakeColumns({ [SCOPE]: { order: ['name', 'region', 'tags'], hidden: ['region'] } }, 'waiting');
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    expect(screen.getByRole('status', { name: 'Loading Connections' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('columnheader')).toEqual([]);
+    fireEvent.click(trigger());
+    expect(panel()).toHaveTextContent('Column choices are loading');
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    act(() => {
+      store.answer();
+    });
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions']);
+    cleanup();
+
+    const failing = fakeColumns({ [SCOPE]: { order: ['name', 'region'], hidden: ['region'] } }, 'failed');
+    mount(ConnectionsList, three(), {}, { columns: failing.host });
+    expect(headers()).toEqual(DEFAULT);
+    fireEvent.click(trigger());
+    expect(panel()).toHaveTextContent('Column choices could not be read');
+    fireEvent.click(box('Status'));
+    expect(failing.written).toEqual([]);
+    expect(headers()).toEqual(DEFAULT);
+  });
+
+  it('sorts by the column the route names only while that column is drawn, and by the name while it is hidden: the route keeps the choice for when it is shown again', () => {
+    const store = fakeColumns({ [SCOPE]: { order: ['name', 'status', 'version', 'region'], hidden: ['status'] } });
+    mount(ConnectionsList, ready(connection('alpha', 'disconnected'), connection('bravo', 'connected')), { sort: 'status:ascending' }, { columns: store.host });
+    expect(headers()).toEqual(['Connection', 'Kubernetes', 'Region', 'Actions']);
+    expect(names()).toEqual(['alpha', 'bravo']);
+    expect(screen.getByRole('columnheader', { name: /^Connection/ })).toHaveAttribute('aria-sort', 'ascending');
+
+    act(() => {
+      store.remote(SCOPE, { order: ['name', 'status', 'version', 'region'], hidden: [] });
+    });
+    expect(headers()).toEqual(DEFAULT);
+    expect(names()).toEqual(['bravo', 'alpha']);
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it('has no Reset table layout in the overflow, whatever is chosen: the chooser resets, and the table\'s layout is not a document of the plugin\'s to reset', async () => {
+    world.folders = diskOf().window();
+    world.table = diskOf({ version: 1, columns: [{ id: 'region', hidden: true }] }).window();
+    mount(ConnectionsList, three(), {}, { columns: fakeColumns({ [SCOPE]: { order: ['name', 'region', 'tags'], hidden: ['region'] } }).host });
+    await settle();
+    expect(overflow()).toEqual([['Create folder…', null]]);
+  });
+
+  it('leaves the home page\'s tables as the mock draws them, whatever is chosen: they have no choice of columns', () => {
+    mount(Home, three(), {}, { columns: fakeColumns({ [SCOPE]: { order: ['name', 'tags', 'region'], hidden: ['region'] } }).host });
+    expect(headers()).toEqual(DEFAULT);
+    expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+  });
+});
+
+describe('the choice of columns that table.v1 held before the host kept it', () => {
+  const SCOPE = 'page:connections';
+  const three = () => ready(connection('alpha', 'connected'), connection('bravo', 'disconnected'), connection('charlie', 'disconnected'));
+  const DEFAULT = ['Connection', 'Status', 'Kubernetes', 'Region', 'Actions'];
+  const MOVED = ['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions'];
+  const CARRIED = { order: ['region', 'tags'], hidden: ['region'] };
+  // What the picker kept: the first choice of each column in an entry, what a later build wrote (an entry, a member) and what is no entry at all.
+  const stored = { version: 1, columns: [{ id: 'tags', hidden: false }, { id: 'region', hidden: true }, { id: 'later', hidden: false, width: 90 }, 'junk'], kept: true };
+  const headers = () => screen.getAllByRole('columnheader').map((head) => head.textContent);
+  const trigger = () => screen.getByRole('button', { name: 'Columns' });
+  const panel = () => screen.getByRole('dialog', { name: 'Columns' });
+  const box = (name: string) => within(panel()).getByRole('checkbox', { name });
+  const reset = () => within(panel()).getByRole('button', { name: 'Reset columns' });
+  const overflow = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Connections' }), { detail: 1 });
+    return within(screen.getByRole('menu')).getAllByRole('menuitem').map((entry) => [entry.textContent, entry.getAttribute('aria-disabled')]);
+  };
+
+  it('carries the choices into the host\'s store and draws them from the first frame the page has them; table.v1 is never written, and what the person changes from then on is the host\'s alone', async () => {
+    const disk = diskOf(stored);
     world.table = disk.window();
-    mount(ConnectionsList, three());
-    // The data view draws a loading table's header at once, so the page gives it no columns until the saved layout is read: the header is never the defaults that this choice then changes.
+    const store = fakeColumns();
+    mount(ConnectionsList, three(), {}, { columns: store.host });
     expect(screen.getByRole('status', { name: 'Loading Connections' })).toBeInTheDocument();
     expect(screen.queryAllByRole('columnheader')).toEqual([]);
     await settle();
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
-
-    await toggle('Region');
-    const stored = { version: 1, columns: [{ id: 'later', hidden: false, width: 90 }, { id: 'tags', hidden: false }, 'junk', { id: 'region', hidden: true }], kept: true };
+    expect(headers()).toEqual(MOVED);
+    // No commit drew the columns the table declares first: the choices were the table's from the first frame that had columns.
+    expect(commits.headers.filter((cells) => cells.length > 0).every((cells) => cells.join() === MOVED.join())).toBe(true);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
     expect(disk.stored()).toEqual(stored);
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions']);
+    expect(disk.writes()).toBe(0);
 
-    // Another window saves a layout: this one shows it, and what it wrote stays.
-    disk.plant({ ...stored, columns: [...stored.columns, { id: 'folders', hidden: false }] });
+    fireEvent.click(trigger());
+    fireEvent.click(box('Platform'));
     await settle();
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Folders', 'Actions']);
-
-    cleanup();
-    world.table = disk.window();
-    mount(ConnectionsList, three());
-    await settle();
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Folders', 'Actions']);
+    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Platform', 'Tags', 'Actions']);
+    expect(store.written).toHaveLength(2);
+    expect(disk.writes()).toBe(0);
   });
 
-  it('draws the header of the chosen columns once the saved layout is read, while the connections are still on their way: it is the layout that is waited for, and not the rows', async () => {
-    world.table = diskOf({ version: 1, columns: [{ id: 'region', hidden: true }, { id: 'tags', hidden: false }] }).window();
-    mount(ConnectionsList, { loaded: false, failed: false, connections: [] });
+  it('carries the choices over again after the app was killed inside the host\'s write delay, which kept nothing: the old choices are never lost to a write that did not land', async () => {
+    const disk = diskOf(stored);
+    world.table = disk.window();
+    const store = fakeColumns();
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    await settle();
+    expect(headers()).toEqual(MOVED);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    // The choice is shown, and the host has not kept it: nothing the page is handed says it has.
+    expect(store.saved(SCOPE)).toBeUndefined();
+    cleanup();
+
+    const restarted = store.restart();
+    world.table = disk.window();
+    mount(ConnectionsList, three(), {}, { columns: restarted.host });
+    await settle();
+    expect(headers()).toEqual(MOVED);
+    expect(restarted.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    expect(disk.writes()).toBe(0);
+
+    // Once the host has kept the list, another start asks nothing of table.v1 any more.
+    restarted.flush();
+    cleanup();
+    const settled = restarted.restart();
+    world.table = disk.window();
+    mount(ConnectionsList, three(), {}, { columns: settled.host });
+    await settle();
+    expect(headers()).toEqual(MOVED);
+    expect(settled.written).toEqual([]);
+  });
+
+  it('does not bring the old choices back when the person resets the columns, now or in a later window', async () => {
+    const disk = diskOf(stored);
+    world.table = disk.window();
+    const store = fakeColumns();
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    await settle();
+    store.flush();
+    expect(headers()).toEqual(MOVED);
+
+    fireEvent.click(trigger());
+    expect(reset()).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(reset());
+    expect(headers()).toEqual(DEFAULT);
+    expect(reset()).toHaveAttribute('aria-disabled', 'true');
+    store.flush();
+    cleanup();
+
+    // The window starts again over what the host kept: the reset stays reset, and nothing is carried over.
+    const restarted = store.restart();
+    world.table = disk.window();
+    mount(ConnectionsList, three(), {}, { columns: restarted.host });
+    await settle();
+    expect(headers()).toEqual(DEFAULT);
+    expect(restarted.written).toEqual([]);
+    expect(disk.writes()).toBe(0);
+  });
+
+  it('writes nothing over a list the host holds already: it draws that one, and table.v1 is left as it was', async () => {
+    const disk = diskOf(stored);
+    world.table = disk.window();
+    const store = fakeColumns({ [SCOPE]: { order: ['status', 'opened'], hidden: ['status'] } });
+    mount(ConnectionsList, three(), {}, { columns: store.host });
+    await settle();
+    expect(headers()).toEqual(['Connection', 'Kubernetes', 'Region', 'Last opened', 'Actions']);
+    expect(store.written).toEqual([]);
+    expect(disk.stored()).toEqual(stored);
+    expect(disk.writes()).toBe(0);
+  });
+
+  it('waits for the host to be able to keep a choice before it carries one over, and draws the person\'s choices meanwhile', async () => {
+    const disk = diskOf(stored);
+    world.table = disk.window();
+    const store = fakeColumns({}, 'waiting');
+    mount(ConnectionsList, three(), {}, { columns: store.host });
     await settle();
     expect(screen.getByRole('status', { name: 'Loading Connections' })).toBeInTheDocument();
-    expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Tags', 'Actions']);
-  });
-
-  it('says when a change of the columns could not be saved and changes nothing', async () => {
-    const mine = diskOf().window();
-    vi.spyOn(mine, 'swap').mockResolvedValue({ kind: 'failed' });
-    world.table = mine;
-    mount(ConnectionsList, three());
+    expect(store.written).toEqual([]);
+    act(() => {
+      store.answer();
+    });
     await settle();
-    await toggle('Tags');
-    expect(screen.getByRole('alert')).toHaveTextContent(`Couldn't change the columns. ${SENTENCES.unsaved}`);
-    expect(headers()).toEqual(DEFAULT);
+    expect(headers()).toEqual(MOVED);
+    expect(store.written).toEqual([{ scope: SCOPE, layout: CARRIED }]);
+    expect(disk.writes()).toBe(0);
   });
 
-  it('draws the column the table is sorted by whatever was chosen of it, and says why its option cannot be changed: the order never has a column that is not drawn', async () => {
-    world.table = diskOf({ version: 1, columns: [{ id: 'status', hidden: true }] }).window();
-    const { moveTo } = mount(ConnectionsList, three(), { sort: 'status:ascending' });
-    await settle();
-    expect(headers()).toEqual(DEFAULT);
-    fireEvent.click(picker());
-    expect(screen.getByRole('option', { name: /^Status/ })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByRole('option', { name: /^Status/ })).toHaveTextContent('Sorted');
-    moveTo({});
-    expect(headers()).toEqual(['Connection', 'Kubernetes', 'Region', 'Actions']);
-  });
-
-  it('offers "Reset table layout" in the overflow only while the layout is not the default, which goes back to the defaults and keeps what a later build wrote; of a document that cannot be read it says one sentence, makes the picker unavailable and offers "Reset table layout…", which swaps an empty document', async () => {
-    const disk = diskOf({ version: 1, columns: [{ id: 'region', hidden: true }, { id: 'tags', hidden: false }, { id: 'later', hidden: true }] });
+  it('carries nothing over where the host keeps no choices, and does not wait for table.v1 there: the choices stay where they are for a host that keeps them', async () => {
+    const disk = diskOf(stored);
     world.table = disk.window();
-    world.folders = diskOf().window();
     mount(ConnectionsList, three());
-    await settle();
-    expect(overflow()).toEqual([['Create folder…', null], ['Reset table layout', null]]);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset table layout' }));
+    expect(headers()).toEqual(DEFAULT);
     await settle();
     expect(headers()).toEqual(DEFAULT);
-    expect(disk.stored()).toEqual({ version: 1, columns: [{ id: 'later', hidden: true }] });
-    expect(overflow()).toEqual([['Create folder…', null]]);
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-
-    disk.plant({ version: 2, columns: [] });
-    await settle();
-    expect(document.querySelector('[data-ov-part="notice"]')).toHaveTextContent(TABLE_UNREADABLE.newer);
-    expect(picker()).toHaveAttribute('aria-disabled', 'true');
-    expect(overflow()).toEqual([['Create folder…', null], ['Reset table layout…', null]]);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reset table layout…' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset table layout' })).getByRole('button', { name: 'Reset table layout' }));
-    await settle();
-    expect(disk.stored()).toEqual({ version: 1, columns: [] });
-    expect(headers()).toEqual(DEFAULT);
+    expect(disk.writes()).toBe(0);
   });
 
-  it('leaves the home page\'s tables as the mock draws them, whatever is chosen: they have no choice of columns', async () => {
-    world.table = diskOf({ version: 1, columns: [{ id: 'tags', hidden: false }, { id: 'region', hidden: true }] }).window();
-    mount(Home, three());
-    await settle();
-    expect(headers()).toEqual(DEFAULT);
+  it('has nothing to carry over for a table.v1 that holds no choice of a column the picker offered, and a reset of such a table leaves no list behind', async () => {
+    for (const held of [undefined, { version: 1, columns: [{ id: 'later', hidden: true }, 'junk'] }, { version: 1, columns: [{ id: 'name', hidden: true }, { id: 'actions', hidden: true }] }]) {
+      const disk = diskOf(held);
+      world.table = disk.window();
+      const store = fakeColumns({ [SCOPE]: { order: ['name', 'tags'] } });
+      mount(ConnectionsList, three(), {}, { columns: store.host });
+      await settle();
+      expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Tags', 'Actions']);
+      expect(store.written).toEqual([]);
+      fireEvent.click(trigger());
+      fireEvent.click(reset());
+      store.flush();
+      expect(headers()).toEqual(DEFAULT);
+      expect(store.saved(SCOPE)).toBeUndefined();
+      expect(disk.writes()).toBe(0);
+      cleanup();
+    }
+  });
+
+  it('neither carries over nor writes a table.v1 that cannot be read, and offers no Reset for it: nothing of the table is stored there any more', async () => {
+    world.folders = diskOf().window();
+    for (const held of [{ version: 2, columns: [{ id: 'tags', hidden: false }] }, 'garbage', { version: 1, columns: {} }]) {
+      const disk = diskOf(held);
+      world.table = disk.window();
+      const store = fakeColumns();
+      mount(ConnectionsList, three(), {}, { columns: store.host });
+      await settle();
+      expect(headers()).toEqual(DEFAULT);
+      expect(store.written).toEqual([]);
+      expect(disk.writes()).toBe(0);
+      expect(overflow()).toEqual([['Create folder…', null]]);
+      cleanup();
+    }
   });
 });
 

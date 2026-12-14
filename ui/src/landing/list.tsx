@@ -5,8 +5,10 @@ import {
   SegmentedControl,
   ValuePicker,
   WorkspaceToolbar,
+  resolveColumns,
   type CardGridContent,
   type CollectionFooterProps,
+  type DataTableColumn,
   type DataViewApplied,
   type DataViewState,
   type PageHeaderMenuItem,
@@ -17,8 +19,10 @@ import {
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
-import { allColumns, connectionCard, type ChoosableColumn } from './collection';
-import { FAILED_WORDS } from './entry';
+import { ColumnsCommand } from '../ColumnsCommand';
+
+import { allColumns, connectionCard, IDENTITY_COLUMN } from './collection';
+import { CONNECTIONS_PAGE, FAILED_WORDS } from './entry';
 import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
@@ -31,7 +35,7 @@ import { IdentitySheet } from './organization/IdentitySheet';
 import { useRecent } from './organization/recent';
 import { FIELDS } from './organization/rules';
 import { useOrganization } from './organization/store';
-import { layoutOf, useLayout } from './organization/table';
+import { useConnectionsColumns } from './organization/table';
 import { ViewDialog, type ViewAsk } from './organization/ViewDialogs';
 import { useViews } from './organization/views';
 import { AnswerNotice, OrganizationNotice } from './parts';
@@ -45,13 +49,16 @@ import { queryOf, without } from './query';
 // values of a facet is not a step back. A saved view is a name for a place: the page tied to one (`view`) says so, and says it is modified once the place is not the view's, which changes nothing that is stored (`organization/views.ts`). A picker that is open stays across a change of the place.
 //
 // What the mock has and this has not: the grouping of the cards by environment (they stay grouped by platform) and the Debug presentation. The environment the person chose (`organization/environments.ts`) is a facet of its own beside the platform and the region, and is said in the second line of a row and of a card. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the
-// connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name. The table's columns are the mock's (`collection.tsx`): four start shown, and the Columns picker at the end of the toolbar (the kit's multi-select picker, for the mock's chooser: it has no
-// order, no widths and no pin) shows or hides the others, in `table.v1` (`organization/table.ts`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
+// connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name. The table's columns are the mock's (`collection.tsx`): four start shown, and the kit's Columns chooser at the end of the toolbar shows, hides and orders every one, and the
+// widths are dragged; the host keeps what the person chose with the choices of every other table (`context.columns`, filed under this page's scope), and what the previous picker kept in `table.v1` is carried over into it while the host holds no list for the page (`organization/table.ts`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
 
 const rowKey = (row: ConnectionRow): string => row.key;
 
 /** The columns of a table whose saved layout is not read yet: none. The data view draws a table's header while its rows load, and the layout decides which columns that is, so the header is drawn once it is read and is never the defaults that the person's choice then changes. */
-const UNREAD: readonly ChoosableColumn[] = [];
+const UNREAD: readonly DataTableColumn<ConnectionRow>[] = [];
+
+/** The scope the host files the choices of this page's one table under: a table of no type of resource is filed under its page. */
+const SCOPE = `page:${CONNECTIONS_PAGE}`;
 
 const PRESENTATIONS: ReadonlyArray<SegmentedOption<Presentation>> = [
   { value: 'table', label: 'Table', icon: 'table' },
@@ -99,8 +106,8 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   }
 
   const place = useMemo(() => ({ ...routed, query: draft }), [routed, draft]);
-  const { menu, open, answer, dismiss, tell, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
-  const layout = useLayout(plugin);
+  const { menu, open, answer, dismiss, editing, stopEditing, overflow, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
+  const choice = useConnectionsColumns(context.columns, plugin, SCOPE, IDENTITY_COLUMN);
   const { refreshing, refresh } = useRefresh(connections);
   // The commands of the folder the route names, once it is read: its sheet and the question before it is deleted. What is asked keeps the folder as it was, so that a change made elsewhere does not close it.
   const [asked, setAsked] = useState<{ readonly kind: 'edit' | 'delete'; readonly folder: Folder }>();
@@ -125,21 +132,15 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     ...tiedItems,
     ...(saved.unreadable === 0 ? [] : [{ id: 'views-unavailable', label: `${String(saved.unreadable)} unavailable ${saved.unreadable === 1 ? 'view' : 'views'}`, disabled: 'Could not be read', onSelect: () => undefined }]),
   ];
-  const { query = '', presentation = 'table', sort = BY_NAME } = place;
+  const { query = '', presentation = 'table', sort: chosen = BY_NAME } = place;
   // A folder that is not among the folders that were read narrows nothing (its chip stays, so that it can be taken off): the rest of the place applies, as the mock falls back to All. Until they are read the page is loading.
   const missing = place.folder !== undefined && folder === undefined && filing?.loading !== true;
   const terms = useMemo(() => queryOf(query), [query]);
   const { rows: shown, unknown } = useMemo(() => narrowed(rows, missing ? { ...place, folder: undefined } : place, terms), [rows, place, missing, terms]);
-  // What the person chose of the columns: the table draws what they show, and the picker offers every one they may choose. A change they could not save is told as a verb that did not work is.
-  const catalog = useMemo(() => allColumns({ plugin, menu, open, folders: filing?.folders }), [plugin, menu, open, filing?.folders]);
-  const { offered, shown: chosen, columns, custom } = useMemo(() => layoutOf(catalog, layout.hidden, sort.column), [catalog, layout.hidden, sort.column]);
-  const columnOptions = useMemo(() => offered.map(({ id, header }) => ({ value: id, label: header, disabledReason: id === sort.column ? 'Sorted' : undefined })), [offered, sort.column]);
-  const told = (sentence: string | undefined): void => {
-    if (sentence !== undefined) {
-      tell({ tone: 'error', title: "Couldn't change the columns.", text: sentence });
-    }
-  };
-  const columnItems: readonly PageHeaderMenuItem[] = custom ? [{ id: 'columns-reset', label: 'Reset table layout', icon: 'rotate-ccw', onSelect: () => { void layout.reset(offered.map(({ id }) => id)).then(told); } }] : [];
+  // Every column is declared and the person's choice, which the host keeps, says which are drawn and in what order. The sort in force is the route's while its column is drawn: a hidden column cannot be what the rows are in the order of, and the route keeps the person's choice for when it is shown again, as the host's lists do.
+  const columns = useMemo(() => allColumns({ plugin, menu, open, folders: filing?.folders }), [plugin, menu, open, filing?.folders]);
+  const drawn = useMemo(() => resolveColumns(columns, choice.layout), [columns, choice.layout]);
+  const sort = drawn.some((column) => column.id === chosen.column) ? chosen : BY_NAME;
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);
   const counts = scopeCounts(rows);
   const platforms = useMemo(() => optionsOf(rows, 'platform'), [rows]);
@@ -150,7 +151,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const regional = place.region.length > 0 || statedForMost(rows, 'region');
   const groups = useMemo(() => (presentation === 'cards' ? groupsOf(shown) : undefined), [presentation, shown]);
 
-  const state: DataViewState = !view.loaded || layout.loading || (place.folder !== undefined && filing?.loading === true)
+  const state: DataViewState = !view.loaded || choice.waiting || (place.folder !== undefined && filing?.loading === true)
     ? { kind: 'loading' }
     : view.failed && rows.length === 0
       ? { kind: 'error', message: FAILED_WORDS, onRetry: refresh }
@@ -215,13 +216,12 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     label: 'Connections',
     header: (
       <>
-        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: [...(overflow ?? []), ...own, ...savedItems, ...columnItems] }} />
+        <PageHeader title="Connections" commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: [...(overflow ?? []), ...own, ...savedItems] }} />
         {answer === undefined ? null : <AnswerNotice answer={answer} onDismiss={dismiss} />}
         {organization?.sentence === undefined ? null : <OrganizationNotice sentence={organization.sentence} />}
         {filing?.sentence === undefined ? null : <OrganizationNotice sentence={filing.sentence} />}
         {identities?.sentence === undefined ? null : <OrganizationNotice sentence={identities.sentence} />}
         {saved?.sentence === undefined ? null : <OrganizationNotice sentence={saved.sentence} />}
-        {layout.sentence === undefined ? null : <OrganizationNotice sentence={layout.sentence} />}
       </>
     ),
     quickFilters,
@@ -231,21 +231,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         end={
           <>
             <SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />
-            {presentation === 'table' ? (
-              <ValuePicker
-                label="Columns"
-                data-ov-tip="Columns"
-                options={columnOptions}
-                value={chosen}
-                disabledReason={layout.sentence}
-                onValueChange={(next) => {
-                  const id = next.find((entry) => !chosen.includes(entry)) ?? chosen.find((entry) => !next.includes(entry));
-                  if (id !== undefined) {
-                    void layout.choose(id, !next.includes(id)).then(told);
-                  }
-                }}
-              />
-            ) : null}
+            {presentation === 'table' && choice.kept ? <ColumnsCommand columns={columns} choice={choice} /> : null}
           </>
         }
       >
@@ -297,7 +283,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   return (
     <>
       {presentation === 'table' ? (
-        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns: layout.loading ? UNREAD : columns, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
+        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
       ) : (
         <DataView<ConnectionRow> {...frame} cards={cards} />
       )}

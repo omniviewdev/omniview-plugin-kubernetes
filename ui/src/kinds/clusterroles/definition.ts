@@ -1,4 +1,4 @@
-import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
+import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { roleDetail } from '../roles/detail';
@@ -24,8 +24,7 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
   namespaced: false,
   nouns: { one: 'ClusterRole', other: 'ClusterRoles' },
   page: 'clusterroles',
-  // The mock's glyph is a badge with a check (Lucide `badge-check`), which the kit's registry does not have yet: the generic tile stands for it.
-  tile: GENERIC_TILE,
+  tile: { icon: 'badge-check', tone: 'blue' },
   model: {
     row: clusterRoleRow,
     rows: clusterRoleRows,
