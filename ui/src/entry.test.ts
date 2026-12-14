@@ -78,7 +78,7 @@ describe('the contribution', () => {
     ]);
   });
 
-  it('has, in each group, its entries in the mock\'s order, each with the glyph of its kind (the mock\'s, or the generic tile for the six the kit has none for) and its count slot held (`count: null`: the counts arrive from the sidebar\'s hook)', () => {
+  it('has, in each group, its entries in the mock\'s order, each with the glyph of its kind (the mock\'s, or the generic tile for the five the kit has none for) and its count slot held (`count: null`: the counts arrive from the sidebar\'s hook)', () => {
     const [overview, nodes, namespaces, workloads, config, network, storage, access] = contributionV1.sidebar.nodes;
     expect([overview, nodes, namespaces].map((node) => [node?.id, node?.icon])).toEqual([['overview', 'layout-template'], ['nodes', 'server'], ['namespaces', 'folder-tree']]);
     expect(workloads?.icon).toBe('layers');
@@ -117,7 +117,7 @@ describe('the contribution', () => {
     expect(access?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])).toEqual([
       ['serviceaccounts', 'ServiceAccounts', 'box'],
       ['roles', 'Roles', 'box'],
-      ['clusterroles', 'ClusterRoles', 'box'],
+      ['clusterroles', 'ClusterRoles', 'badge-check'],
       ['rolebindings', 'RoleBindings', 'box'],
       ['clusterrolebindings', 'ClusterRoleBindings', 'box'],
     ]);

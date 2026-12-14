@@ -547,7 +547,7 @@ const MOCK_KIND_GLYPHS: ReadonlyArray<readonly [kind: string, mock: string, kit:
   ['StorageClass', 'LuArchive', 'archive'],
   ['ServiceAccount', 'LuUserCog', null],
   ['Role', 'LuIdCard', null],
-  ['ClusterRole', 'LuBadgeCheck', null],
+  ['ClusterRole', 'LuBadgeCheck', 'badge-check'],
   ['RoleBinding', 'LuLink2', null],
   ['ClusterRoleBinding', 'LuMerge', null],
 ];
@@ -641,7 +641,6 @@ describe('the registry as a whole', () => {
       'IngressClass',
       'ServiceAccount',
       'Role',
-      'ClusterRole',
       'RoleBinding',
       'ClusterRoleBinding',
     ]);
