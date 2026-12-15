@@ -16,6 +16,7 @@ import {
   serviceSearchText,
   type ServiceRow,
 } from './row';
+import { useServiceSections } from './sections';
 
 // The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, Ports and Age. The wide set (External IP) and the
 // Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them. A Service has no lifecycle state, so it shows none.
@@ -117,6 +118,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     page: 'service',
     identity: ['namespace', 'name'],
     overview: serviceOverview,
+    useSections: useServiceSections,
     hostDelete: true,
     // Forward port forwards a port the Service serves to one of the pods its selector finds, through the host's port forwarding: the page's own command (`../../forward/service`).
     useSessions: serviceSessions(() => serviceDefinition),

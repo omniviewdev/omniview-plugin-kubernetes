@@ -2,6 +2,7 @@ import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition
 import { ageCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { ingressClassOverview } from './detail';
 import {
   ingressClassRecord,
   ingressClassRow,
@@ -9,6 +10,7 @@ import {
   ingressClassSearchText,
   type IngressClassRow,
 } from './row';
+import { useIngressClassSections } from './sections';
 
 // The IngressClass definition, as the mock's `PRINTER.IngressClass` has it (MOCK k8s-resource-definitions.js:796; ch17 K60.3): after the name, Controller, Parameters and Age. The Columns chooser's Default (the
 // annotation `ingressclass.kubernetes.io/is-default-class`) is not a column here. IngressClass reads are cluster-scoped, with no state word.
@@ -69,4 +71,6 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The class has no creation time.'),
     },
   ],
+  // The page of one IngressClass (`./detail.ts`), drawn by the generic detail page.
+  detail: { page: 'ingressclass', identity: ['name'], overview: ingressClassOverview, useSections: useIngressClassSections, hostDelete: true },
 };

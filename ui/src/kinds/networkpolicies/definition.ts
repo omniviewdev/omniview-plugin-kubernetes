@@ -4,6 +4,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { networkPolicyOverview } from './detail';
 import {
   networkPolicyRecord,
   networkPolicyRow,
@@ -11,6 +12,7 @@ import {
   networkPolicySearchText,
   type NetworkPolicyRow,
 } from './row';
+import { usePolicySections } from './sections';
 
 // The NetworkPolicy definition, as the mock's `PRINTER.NetworkPolicy` has it (MOCK k8s-resource-definitions.js:797; ch17 K60.3): after the name, the Pod selector and Age. The Columns chooser's set
 // (Namespace, Policy types, Ingress rules, Egress rules) waits for the list page to have it. A NetworkPolicy has no state of its own, so it shows none.
@@ -102,4 +104,6 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The policy has no creation time.'),
     },
   ],
+  // The page of one NetworkPolicy (`./detail.ts`), drawn by the generic detail page.
+  detail: { page: 'networkpolicy', identity: ['namespace', 'name'], overview: networkPolicyOverview, useSections: usePolicySections, hostDelete: true },
 };

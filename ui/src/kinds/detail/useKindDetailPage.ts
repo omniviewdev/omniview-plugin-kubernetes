@@ -192,6 +192,7 @@ export function useKindDetailPage(
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
   const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
   const added = (kind.detail.useSections ?? noSections)({
+    history: context.history,
     pluginID: plugin,
     record: readable ? view.readableRecord : undefined,
     target: readable ? view.readableTarget : undefined,

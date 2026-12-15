@@ -89,7 +89,8 @@ function addedSection(section: OverviewSection, resolve: DetailViewInputs['resol
     id: section.id,
     kind: 'list',
     title: section.title,
-    count: section.rows.length,
+    ...(section.count === null ? {} : { count: section.count ?? section.rows.length }),
+    ...(section.action === undefined ? {} : { action: section.action }),
     priority: section.priority ?? 50,
     placement,
     rows: section.rows.map((row) => ({
