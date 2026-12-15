@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { conditionRows } from './conditions';
 import { annotationModels, labelModels, MASK } from './metadata';
-import { facts, momentFact, refFact, runningFact, tagsFact, textFact, type KindOverview, type ObjectRef, type OverviewSection, type OverviewTable, type OverviewTableRow } from './overview';
+import { card, facts, momentFact, presentSections, refFact, runningFact, tagsFact, textFact, type KindOverview, type ObjectRef, type OverviewSection, type OverviewTable, type OverviewTableRow } from './overview';
 import { detailView, type DetailViewInputs } from './view';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections. The
@@ -319,5 +319,36 @@ describe('the sections a kind adds', () => {
   it('has a card in as many columns as it says, and the label track it says', () => {
     const [card] = withSections([{ kind: 'card', id: 'contents', title: 'Contents', columns: 3, labelWidth: 160, rows: [{ id: 'pods', label: 'Pods', value: { kind: 'text', text: '5' } }] }]).filter((section): section is DetailKvSection => section.id === 'contents');
     expect(card).toMatchObject({ kind: 'kv', columns: 3, labelWidth: 160 });
+  });
+});
+
+describe('a card the kind adds, with a state, a control and a surface of its own', () => {
+  const opened = vi.fn();
+  const added = card('certificate', 'Certificate', [textFact('to', 'Issued to', 'web.example.com'), { id: 'status', label: 'Status', value: { kind: 'status', word: 'Expires soon', role: 'attention', tip: 'Expires in 12 days' } }], {
+    action: { label: 'View certificate', onSelect: opened },
+    layer: <aside data-testid="viewer">Viewer</aside>,
+  });
+  const section = () => overviewTab(detailView({ ...OVERVIEW, sections: presentSections(added) }, inputs())).sections.find((candidate): candidate is DetailKvSection => candidate.id === 'certificate');
+
+  it('has the control in its heading, as the page draws a list\'s', () => {
+    expect(section()?.action).toEqual({ label: 'View certificate', onSelect: opened });
+  });
+
+  it('draws a state as the glyph of its role beside the platform\'s word, and says what the word alone does not in its tip', () => {
+    const { container } = render(linked(<>{section()?.rows.map((row) => <div key={row.id}>{row.value}</div>)}</>));
+    expect(screen.getByText('Expires soon')).toBeInTheDocument();
+    expect(container.querySelector('[data-ov-tip="Expires in 12 days"]')).not.toBeNull();
+  });
+
+  it('holds the surface it opens in its first row, once, and in no other', () => {
+    const { container } = render(linked(<>{section()?.rows.map((row) => <div key={row.id}>{row.value}</div>)}</>));
+    expect(screen.getAllByTestId('viewer')).toHaveLength(1);
+    expect(container.children[0]).toContainElement(screen.getByTestId('viewer'));
+  });
+
+  it('has no control and no surface when the kind states none: nothing is made up', () => {
+    const plain = card('certificate', 'Certificate', [textFact('to', 'Issued to', 'web.example.com')]);
+    const drawn = overviewTab(detailView({ ...OVERVIEW, sections: presentSections(plain) }, inputs())).sections.find((candidate): candidate is DetailKvSection => candidate.id === 'certificate');
+    expect(drawn?.action).toBeUndefined();
   });
 });

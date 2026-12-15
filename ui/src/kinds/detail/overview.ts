@@ -1,5 +1,6 @@
 import type { StatusRole, TagItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
+import type { ReactNode } from 'react';
 
 import type { PodSpecModel } from '../../podspec/model';
 import type { KindStatus } from '../status';
@@ -53,6 +54,8 @@ export type OverviewCard = {
   readonly placement?: 'main' | 'aside';
   readonly priority?: number;
   readonly action?: SectionAction;
+  /** A surface the card opens (a sheet, a dialog), mounted with the card's first row: in the top layer it takes no room, as the Details card's dialog does. */
+  readonly layer?: ReactNode;
 };
 
 /** One command at the end of a section's heading ("View all 12", "Retry"). A section a hook draws keeps the state it acts on; the pure overview of a record has none. */
@@ -199,9 +202,11 @@ export function facts(...rows: ReadonlyArray<DetailFact | undefined>): readonly 
 }
 
 /** A card of the rows that exist. Nothing for none. */
-export function card(id: string, title: string, rows: ReadonlyArray<DetailFact | undefined>, { columns, placement, priority, action }: Pick<OverviewCard, 'columns' | 'placement' | 'priority' | 'action'> = {}): OverviewCard | undefined {
+export function card(id: string, title: string, rows: ReadonlyArray<DetailFact | undefined>, { columns, placement, priority, action, layer }: Pick<OverviewCard, 'columns' | 'placement' | 'priority' | 'action' | 'layer'> = {}): OverviewCard | undefined {
   const present = facts(...rows);
-  return present.length === 0 ? undefined : { kind: 'card', id, title, rows: present, ...(columns === undefined ? {} : { columns }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }), ...(action === undefined ? {} : { action }) };
+  return present.length === 0
+    ? undefined
+    : { kind: 'card', id, title, rows: present, ...(columns === undefined ? {} : { columns }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }), ...(action === undefined ? {} : { action }), ...(layer === undefined ? {} : { layer }) };
 }
 
 /** A list of the rows given. Nothing for none. */

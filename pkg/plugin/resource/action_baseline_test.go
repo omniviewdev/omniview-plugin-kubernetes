@@ -30,7 +30,9 @@ const actionBaselineConnection = "action-baseline"
 
 // Freeze the discovery inputs, not a copy of the action declarations. The fake
 // APIs expose every action template from the reviewed inventory, including
-// verb- and subresource-gated editors. ConfigMap is an actionless control.
+// verb- and subresource-gated editors. ConfigMap is offered only the read-only
+// protocol action that describes its keys: its editors need the update verbs
+// this discovery does not grant.
 func actionBaselineDiscovery() nativeDiscovery {
 	api := func(name, kind string, namespaced bool, verbs ...string) metav1.APIResource {
 		return metav1.APIResource{Name: name, Kind: kind, Namespaced: namespaced, Verbs: verbs}
@@ -156,7 +158,7 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
 	require.NoError(t, err)
 	wantCounts := map[string]int{
-		"k8s:/configmaps": 0, "k8s:/nodes": 7, "k8s:/pods": 5, "k8s:/secrets": 2, "k8s:/serviceaccounts": 3,
+		"k8s:/configmaps": 1, "k8s:/nodes": 7, "k8s:/pods": 5, "k8s:/secrets": 3, "k8s:/serviceaccounts": 3,
 		"k8s:apps/daemonsets": 4, "k8s:apps/deployments": 10, "k8s:apps/statefulsets": 8, "k8s:batch/cronjobs": 5,
 		"k8s:rbac.authorization.k8s.io/roles": 3, "k8s:rbac.authorization.k8s.io/clusterroles": 3,
 		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
@@ -198,12 +200,12 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	walk(resourcev2.AccessRoute{}, "", fixture.PluginActions)
 	require.Len(t, fixture.Catalog.Types, len(wantCounts))
 	require.Equal(t, wantCounts, gotCounts)
-	require.Len(t, fixture.Actions, 18)
+	require.Len(t, fixture.Actions, 19)
 	require.Len(t, fixture.ConnectionActions, 4)
 	require.Empty(t, fixture.PluginActions)
-	require.Len(t, ids, 53)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 61, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 50, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 9}, effects)
+	require.Len(t, ids, 54)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 63, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 52, sdkaction.EffectWrite: 25, sdkaction.EffectDestructive: 9}, effects)
 	require.Equal(t, 4, streaming)
 
 	for id, types := range map[string][]string{

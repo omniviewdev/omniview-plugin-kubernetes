@@ -5,6 +5,7 @@ import { resourceFilters } from '../resourceFilters';
 import { secretDataSpec } from './data';
 import { secretOverview } from './detail';
 import { secretRecord, secretRow, secretRows, secretSearchText, type SecretRow } from './row';
+import { useSecretSections } from './sections';
 
 // The Secret definition, as the mock's `PRINTER.Secret` has it (MOCK k8s-resource-definitions.js:738; ch17 K60.3): kubectl prints a name, TYPE, DATA and an age, so the list shows Type, Keys (DATA, the
 // mock's word) and Age after the name. What a Secret holds is never read and never shown here: the list knows its name, its type and how many keys it has (`./object.ts`).
@@ -87,5 +88,6 @@ export const secretDefinition: KindDefinition<SecretRow> = {
     hostDelete: true,
     usedBy: true,
     data: secretDataSpec,
+    useSections: useSecretSections,
   },
 };

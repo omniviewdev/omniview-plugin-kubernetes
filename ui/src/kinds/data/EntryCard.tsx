@@ -56,6 +56,13 @@ export type Ops = {
   readonly upload: (id: string, files: readonly File[]) => void;
 };
 
+/** What a key that holds certificates, a request or a key can be opened in: the sheet that says what it holds. The page says whether the key has one and what it is called. */
+export type Inspect = {
+  /** What the control says it opens (`View certificate`): the card is the key's, so it names no key. */
+  readonly label: string;
+  readonly open: () => void;
+};
+
 export type EntryCardProps = {
   readonly row: Row;
   readonly standing: Standing;
@@ -72,6 +79,7 @@ export type EntryCardProps = {
   readonly ops: Ops;
   /** Why a file cannot be saved from here, when it cannot. */
   readonly download: string | undefined;
+  readonly inspect: Inspect | undefined;
 };
 
 /** What no Secret has been refused, and what to do about a refusal that has nowhere to go. */
@@ -141,7 +149,7 @@ function Marks({ row, standing, detection }: { readonly row: Row; readonly stand
   );
 }
 
-export function EntryCard({ row, standing, problems, editing, busy, locked, covered, secret, target, ops, download }: EntryCardProps) {
+export function EntryCard({ row, standing, problems, editing, busy, locked, covered, secret, target, ops, download, inspect }: EntryCardProps) {
   const { entry, item, id } = row;
   const content = useContent(row);
   const key = item?.key ?? entry?.key ?? '';
@@ -217,6 +225,7 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
             <IconButton icon="rotate-ccw" size="row" variant="ghost" label={`Undo removing ${key}`} disabledReason={locked} onClick={() => { ops.restore(id); }} />
           ) : (
             <>
+              {inspect === undefined ? null : <Button icon="shield-check" size="row" variant="ghost" onClick={inspect.open}>{inspect.label}</Button>}
               {content === undefined ? null : <IconButton icon={copied ? 'check' : 'copy'} size="row" variant="ghost" label={`Copy ${key}`} onClick={copy} />}
               {entry === undefined && item?.value === undefined ? null : (
                 <IconButton icon="download" size="row" variant="ghost" label={`Download ${key}`} busy={busy} disabledReason={download} onClick={() => { ops.download(row); }} />
