@@ -51,16 +51,19 @@ func keysIdentity(uid string) *nativeIdentity {
 
 // The values below are synthetic, and each is a value of its kind as the SDK writes it.
 const (
-	keysGroupWeb    = "sg-0a1b2c3d4e5f60001"
-	keysGroupShared = "sg-0a1b2c3d4e5f60002"
-	keysGroupEdge   = "sg-0a1b2c3d4e5f60003"
-	keysCertRSA     = "arn:aws:acm:eu-west-1:111122223333:certificate/11111111-2222-3333-4444-555555555555"
-	keysCertECDSA   = "arn:aws:acm:eu-west-1:111122223333:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	keysSharedARN   = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/k8s-shared-0a1b2c3d4e/50dc6c495c0c9188"
-	keysSharedHost  = "k8s-shared-0a1b2c3d4e-1234567890.eu-west-1.elb.amazonaws.com"
-	keysEdgeARN     = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/net/edge-nlb/3b2a1c0d9e8f7a6b"
-	keysEdgeHost    = "edge-nlb-5a4b3c2d1e.elb.eu-west-1.amazonaws.com"
-	keysOrphanHost  = "orphan-nlb-0123456789.elb.eu-west-1.amazonaws.com"
+	keysGroupWeb      = "sg-0a1b2c3d4e5f60001"
+	keysGroupShared   = "sg-0a1b2c3d4e5f60002"
+	keysGroupEdge     = "sg-0a1b2c3d4e5f60003"
+	keysGroupIntranet = "sg-0a1b2c3d4e5f60004"
+	keysCertRSA       = "arn:aws:acm:eu-west-1:111122223333:certificate/11111111-2222-3333-4444-555555555555"
+	keysCertECDSA     = "arn:aws:acm:eu-west-1:111122223333:certificate/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	keysSharedARN     = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/k8s-shared-0a1b2c3d4e/50dc6c495c0c9188"
+	keysSharedHost    = "k8s-shared-0a1b2c3d4e-1234567890.eu-west-1.elb.amazonaws.com"
+	keysIntranetARN   = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/app/k8s-intranet-0a1b2c3d4e/6d1e4a2b7c9f3a85"
+	keysIntranetHost  = "internal-k8s-intranet-0a1b2c3d4e-1234567890.eu-west-1.elb.amazonaws.com"
+	keysEdgeARN       = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/net/edge-nlb/3b2a1c0d9e8f7a6b"
+	keysEdgeHost      = "edge-nlb-5a4b3c2d1e.elb.eu-west-1.amazonaws.com"
+	keysOrphanHost    = "orphan-nlb-0123456789.elb.eu-west-1.amazonaws.com"
 )
 
 func keysIngressBody(t *testing.T, annotations map[string]string, hostnames ...string) []byte {
@@ -92,92 +95,201 @@ func keysServiceBody(t *testing.T, annotations map[string]string, hostnames ...s
 	return body
 }
 
+// keysCloudCatalog is what the plugin of the cloud declares of the keys of the types that the objects of a cluster name: a security group holds its identifier, a certificate its ARN, and a load balancer its ARN and
+// its DNS name. This repository does not import that plugin, so its declarations are written out here. Its records are the JSON of what the API of the cloud returns, which names each member as the structures
+// of the API do (GroupId, CertificateArn, LoadBalancerArn, DNSName), and the records below are made so.
+func keysCloudCatalog() resourcev2.Catalog {
+	return resourcev2.Catalog{Provider: "aws", Types: []resourcev2.ResourceType{
+		{Type: "securitygroups", Keys: []link.KeyField{{Kind: link.KindAWSVPCID, Path: "GroupId"}}},
+		{Type: "certificates", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "CertificateArn"}}},
+		{Type: "loadbalancers", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "LoadBalancerArn"}, {Kind: link.KindAWSELBDNS, Path: "DNSName"}}},
+	}}
+}
+
+// keysRecord is a record of the cloud: the members its API returns for the resource, and the region the record is read in.
+func keysRecord(t *testing.T, members map[string]any) []byte {
+	t.Helper()
+	members["Region"] = "eu-west-1"
+	body, err := json.Marshal(members)
+	require.NoError(t, err)
+	return body
+}
+
+func keysGroupRecord(t *testing.T, id string) []byte {
+	t.Helper()
+	return keysRecord(t, map[string]any{"GroupId": id, "GroupName": "k8s-shop", "OwnerId": "111122223333", "VpcId": "vpc-0123456789abcdef0"})
+}
+
+func keysCertificateRecord(t *testing.T, arn, algorithm string) []byte {
+	t.Helper()
+	return keysRecord(t, map[string]any{"CertificateArn": arn, "DomainName": "web.example.test", "KeyAlgorithm": algorithm, "Status": "ISSUED"})
+}
+
+// keysBalancerRecord is a load balancer as DescribeLoadBalancers returns it: its DNS name is the one its clients resolve, whatever its type and the addresses it serves (the API says the addresses in IpAddressType).
+func keysBalancerRecord(t *testing.T, arn, dnsName, scheme, balancerType, addressType string) []byte {
+	t.Helper()
+	return keysRecord(t, map[string]any{
+		"LoadBalancerArn": arn, "DNSName": dnsName, "Scheme": scheme, "Type": balancerType, "IpAddressType": addressType,
+		"VpcId": "vpc-0123456789abcdef0", "State": map[string]any{"Code": "active"},
+	})
+}
+
+// keysResource is a resource of a plugin, whose keys are the ones that the declarations of the catalog of its plugin read from its record.
+func keysResource(t *testing.T, plugin string, catalog resourcev2.Catalog, id, token string, record []byte) linktest.Resource {
+	t.Helper()
+	keys := linktest.Keys(t, catalog, token, record)
+	held := make([]linktest.Key, len(keys))
+	for i, key := range keys {
+		held[i] = linktest.Key{Key: key}
+	}
+	return linktest.Resource{ID: id, Plugin: plugin, Environment: plugin + "-env", Type: token, Name: id, Keys: held}
+}
+
+// keysRules are the rules a host derives from what the types declare: for each kind that a type refers to under `uses`, a rule that joins the reference to the resources that hold the value, strong, and read from
+// the resource that refers.
+func keysRules() []linktest.Rule {
+	var rules []linktest.Rule
+	for _, kind := range []string{link.KindAWSARN, link.KindAWSELBDNS, link.KindAWSVPCID} {
+		rules = append(rules, linktest.Rule{
+			Name: "uses " + kind, Join: linktest.RuleReference, Kind: kind, Relationship: "uses", Sense: linktest.SenseForward, Strength: link.Strong,
+		})
+	}
+	return rules
+}
+
+// keysLink is the link that a reference of a resource of the cluster makes to a resource of the cloud that holds the value.
+func keysLink(kind, from, to, value string) linktest.Link {
+	return linktest.Link{
+		From: from, To: to, Relationship: "uses", Sense: linktest.SenseForward,
+		Via: linktest.Via{Kind: kind, Value: value, Rule: "uses " + kind, Strength: link.Strong},
+	}
+}
+
+// keysJoin joins the resources by the rules at one instant, as the history of a host does when it reads, and fails t for any link or count that is not wanted.
+func keysJoin(t *testing.T, want linktest.Expectation, resources ...linktest.Resource) {
+	t.Helper()
+	joined := linktest.Case{Name: "the keys of a cluster and of its cloud", Joins: []linktest.Join{linktest.JoinStore}, Rules: keysRules()}
+	got := linktest.Evaluate(t, joined, linktest.Scenario{Name: "a cluster and its cloud", Resources: resources}, want)
+	require.Empty(t, linktest.Differences(want, got))
+}
+
 func TestNativeCatalogDeclaresKeysThatTheHostAdmits(t *testing.T) {
 	linktest.Validate(t, keysCatalog(t, keysIdentity("6f1c9a52-3b7e-4d08-9c4e-0a1b2c3d4e5f")))
 }
 
-// An Ingress and the resources of the cloud that its keys name are joined by the rules a host derives from the declarations: a reference under `uses` links to the resources that hold the value. The keys of
-// each Kubernetes object are read from its body through the catalog the plugin serves, and what the cloud holds is what its plugin declares for the types of groups, certificates and load balancers.
+// The objects of a cluster and the resources of the cloud that their keys name are joined by the rules a host derives from the declarations: a reference under `uses` links to the resources that hold the value. The
+// keys of an object are read from its body through the catalog the plugin serves, and the keys of a resource of the cloud from its record through the declarations of its own plugin, each as the host reads them.
 func TestTheKeysTheCatalogDeclaresJoinIngressesAndServicesToTheResourcesOfTheCloudThatHoldThem(t *testing.T) {
-	catalog := keysCatalog(t, nil)
-	read := func(token string, body []byte) []linktest.Key {
-		keys := linktest.Keys(t, catalog, token, body)
-		held := make([]linktest.Key, len(keys))
-		for i, key := range keys {
-			held[i] = linktest.Key{Key: key}
-		}
-		return held
+	kube, cloud := keysCatalog(t, nil), keysCloudCatalog()
+	ingress := func(id string, annotations map[string]string, hostnames ...string) linktest.Resource {
+		return keysResource(t, "kubernetes", kube, id, "k8s:networking.k8s.io/ingresses", keysIngressBody(t, annotations, hostnames...))
 	}
-	kubernetes := func(id, typ string, keys []linktest.Key) linktest.Resource {
-		return linktest.Resource{ID: id, Plugin: "kubernetes", Environment: "cluster", Type: typ, Scope: "shop", Name: id, Keys: keys}
+	service := func(id string, annotations map[string]string, hostnames ...string) linktest.Resource {
+		return keysResource(t, "kubernetes", kube, id, "k8s:/services", keysServiceBody(t, annotations, hostnames...))
 	}
-	cloud := func(id, typ string, held ...link.Key) linktest.Resource {
-		keys := make([]linktest.Key, len(held))
-		for i, key := range held {
-			keys[i] = linktest.Key{Key: key}
-		}
-		return linktest.Resource{ID: id, Plugin: "aws", Environment: "account", Type: typ, Name: id, Keys: keys}
+	held := func(id, token string, record []byte) linktest.Resource {
+		return keysResource(t, "aws", cloud, id, token, record)
 	}
-	holds := func(kind, value string) link.Key { return link.Key{Kind: kind, Value: value} }
+
+	// The controller cannot reconcile an IngressGroup whose members list different security groups, so both members carry one list. It merges the certificates they add, and the members differ in those.
+	groups := keysGroupWeb + ", " + keysGroupShared
 	resources := []linktest.Resource{
-		// Two Ingresses of one IngressGroup, which share the load balancer their status names.
-		kubernetes("web", "ingresses", read("k8s:networking.k8s.io/ingresses", keysIngressBody(t, map[string]string{
+		ingress("web", map[string]string{
 			"alb.ingress.kubernetes.io/group.name":      "shared",
-			"alb.ingress.kubernetes.io/security-groups": keysGroupWeb + ", " + keysGroupShared,
+			"alb.ingress.kubernetes.io/security-groups": groups,
 			"alb.ingress.kubernetes.io/certificate-arn": keysCertRSA + "," + keysCertECDSA,
-		}, keysSharedHost))),
-		kubernetes("api", "ingresses", read("k8s:networking.k8s.io/ingresses", keysIngressBody(t, map[string]string{
+		}, keysSharedHost),
+		ingress("api", map[string]string{
 			"alb.ingress.kubernetes.io/group.name":      "shared",
-			"alb.ingress.kubernetes.io/security-groups": keysGroupShared + ",my-named-group",
-		}, keysSharedHost))),
-		kubernetes("edge", "services", read("k8s:/services", keysServiceBody(t, map[string]string{
+			"alb.ingress.kubernetes.io/security-groups": groups,
+		}, keysSharedHost),
+		// An Ingress of an internal load balancer whose values are written in capitals where the SDK folds case: the digits of an identifier, the service and the region of an ARN, and a host name.
+		ingress("intranet", map[string]string{
+			"alb.ingress.kubernetes.io/security-groups": "sg-0A1B2C3D4E5F60004",
+			"alb.ingress.kubernetes.io/certificate-arn": "arn:aws:ACM:EU-WEST-1:111122223333:certificate/11111111-2222-3333-4444-555555555555",
+		}, strings.ToUpper(keysIntranetHost)+"."),
+		// An Ingress that lists a security group by its name beside one by its identifier.
+		ingress("named", map[string]string{"alb.ingress.kubernetes.io/security-groups": keysGroupWeb + ",my-named-group"}),
+		service("edge", map[string]string{
 			"service.beta.kubernetes.io/aws-load-balancer-security-groups": keysGroupEdge,
 			"service.beta.kubernetes.io/aws-load-balancer-ssl-cert":        keysCertRSA,
-		}, keysEdgeHost))),
+		}, keysEdgeHost),
 		// A Service whose load balancer no resource that is recorded holds.
-		kubernetes("orphan", "services", read("k8s:/services", keysServiceBody(t, nil, keysOrphanHost))),
+		service("orphan", nil, keysOrphanHost),
 
-		cloud("sg-web", "securitygroups", holds(link.KindAWSVPCID, keysGroupWeb)),
-		cloud("sg-shared", "securitygroups", holds(link.KindAWSVPCID, keysGroupShared)),
-		cloud("sg-edge", "securitygroups", holds(link.KindAWSVPCID, keysGroupEdge)),
-		cloud("cert-rsa", "certificates", holds(link.KindAWSARN, keysCertRSA)),
-		cloud("cert-ecdsa", "certificates", holds(link.KindAWSARN, keysCertECDSA)),
-		cloud("alb-shared", "loadbalancers", holds(link.KindAWSARN, keysSharedARN), holds(link.KindAWSELBDNS, keysSharedHost)),
-		cloud("nlb-edge", "loadbalancers", holds(link.KindAWSARN, keysEdgeARN), holds(link.KindAWSELBDNS, keysEdgeHost)),
+		held("sg-web", "securitygroups", keysGroupRecord(t, keysGroupWeb)),
+		held("sg-shared", "securitygroups", keysGroupRecord(t, keysGroupShared)),
+		held("sg-edge", "securitygroups", keysGroupRecord(t, keysGroupEdge)),
+		held("sg-intranet", "securitygroups", keysGroupRecord(t, keysGroupIntranet)),
+		held("cert-rsa", "certificates", keysCertificateRecord(t, keysCertRSA, "RSA_2048")),
+		held("cert-ecdsa", "certificates", keysCertificateRecord(t, keysCertECDSA, "EC_prime256v1")),
+		held("alb-shared", "loadbalancers", keysBalancerRecord(t, keysSharedARN, keysSharedHost, "internet-facing", "application", "dualstack")),
+		held("alb-intranet", "loadbalancers", keysBalancerRecord(t, keysIntranetARN, keysIntranetHost, "internal", "application", "ipv4")),
+		held("nlb-edge", "loadbalancers", keysBalancerRecord(t, keysEdgeARN, keysEdgeHost, "internet-facing", "network", "ipv4")),
 	}
-	usesRule := func(kind string) linktest.Rule {
-		return linktest.Rule{
-			Name: "uses " + kind, Join: linktest.RuleReference, Kind: kind, Relationship: "uses", Sense: linktest.SenseForward, Strength: link.Strong,
-		}
-	}
-	groups, arns, balancers := usesRule(link.KindAWSVPCID), usesRule(link.KindAWSARN), usesRule(link.KindAWSELBDNS)
-	made := func(rule linktest.Rule, from, to, value string) linktest.Link {
-		return linktest.Link{
-			From: from, To: to, Relationship: "uses", Sense: linktest.SenseForward,
-			Via: linktest.Via{Kind: rule.Kind, Value: value, Rule: rule.Name, Strength: link.Strong},
-		}
-	}
-	want := linktest.Expectation{
+
+	keysJoin(t, linktest.Expectation{
 		At: 1,
 		Links: []linktest.Link{
-			made(groups, "web", "sg-web", keysGroupWeb), made(groups, "web", "sg-shared", keysGroupShared),
-			made(arns, "web", "cert-rsa", keysCertRSA), made(arns, "web", "cert-ecdsa", keysCertECDSA),
-			made(balancers, "web", "alb-shared", keysSharedHost),
-			made(groups, "api", "sg-shared", keysGroupShared), made(balancers, "api", "alb-shared", keysSharedHost),
-			made(groups, "edge", "sg-edge", keysGroupEdge), made(arns, "edge", "cert-rsa", keysCertRSA),
-			made(balancers, "edge", "nlb-edge", keysEdgeHost),
+			keysLink(link.KindAWSVPCID, "web", "sg-web", keysGroupWeb), keysLink(link.KindAWSVPCID, "web", "sg-shared", keysGroupShared),
+			keysLink(link.KindAWSARN, "web", "cert-rsa", keysCertRSA), keysLink(link.KindAWSARN, "web", "cert-ecdsa", keysCertECDSA),
+			keysLink(link.KindAWSELBDNS, "web", "alb-shared", keysSharedHost),
+			keysLink(link.KindAWSVPCID, "api", "sg-web", keysGroupWeb), keysLink(link.KindAWSVPCID, "api", "sg-shared", keysGroupShared),
+			keysLink(link.KindAWSELBDNS, "api", "alb-shared", keysSharedHost),
+			keysLink(link.KindAWSVPCID, "intranet", "sg-intranet", keysGroupIntranet), keysLink(link.KindAWSARN, "intranet", "cert-rsa", keysCertRSA),
+			keysLink(link.KindAWSELBDNS, "intranet", "alb-intranet", keysIntranetHost),
+			keysLink(link.KindAWSVPCID, "named", "sg-web", keysGroupWeb),
+			keysLink(link.KindAWSVPCID, "edge", "sg-edge", keysGroupEdge), keysLink(link.KindAWSARN, "edge", "cert-rsa", keysCertRSA),
+			keysLink(link.KindAWSELBDNS, "edge", "nlb-edge", keysEdgeHost),
 		},
-		Dangling: []linktest.Dangling{{Rule: balancers.Name, Count: 1}},
-	}
-	joined := linktest.Case{
-		Name: "ingresses and services of the cluster, and the cloud", Joins: []linktest.Join{linktest.JoinStore},
-		Rules: []linktest.Rule{groups, arns, balancers},
-	}
-	world := linktest.Scenario{Name: "a cluster with load balancers", Resources: resources}
+		Dangling: []linktest.Dangling{{Rule: "uses " + link.KindAWSELBDNS, Count: 1}},
+	}, resources...)
+}
 
-	got := linktest.Evaluate(t, joined, world, want)
+// An Ingress and a Service name their load balancer by the host name the controller wrote into their status, which is the DNS name that the API of the cloud reports for it: one value, read from the status of the
+// object and from the record of the load balancer. It is one value in the forms the API reports one: of an Application and of a Network Load Balancer, of an internal one (whose name begins with internal-), of the
+// partitions of China and of GovCloud, and of one that serves IPv6 as well (the API says so in IpAddressType, and does not add a prefix to the name). A name in capitals, with the dot of the DNS root, is the same name.
+func TestAHostNameJoinsTheLoadBalancerWhoseDNSNameItIsInTheFormsTheCloudReportsIt(t *testing.T) {
+	kube, cloud := keysCatalog(t, nil), keysCloudCatalog()
+	for name, form := range map[string]struct {
+		dnsName, status, scheme, balancerType, addressType string
+	}{
+		"an Application Load Balancer that serves IPv6 as well": {
+			dnsName: keysSharedHost, scheme: "internet-facing", balancerType: "application", addressType: "dualstack",
+		},
+		"an internal Application Load Balancer, whose name begins internal-": {
+			dnsName: keysIntranetHost, scheme: "internal", balancerType: "application", addressType: "ipv4",
+		},
+		"a Network Load Balancer, whose name has the other form": {
+			dnsName: keysEdgeHost, scheme: "internet-facing", balancerType: "network", addressType: "ipv4",
+		},
+		"an Application Load Balancer of the partition of China": {
+			dnsName: "k8s-web-0123456789-1234567890.cn-north-1.elb.amazonaws.com.cn", scheme: "internet-facing", balancerType: "application", addressType: "ipv4",
+		},
+		"a Network Load Balancer of the partition of China": {
+			dnsName: "edge-nlb-5a4b3c2d1e.elb.cn-north-1.amazonaws.com.cn", scheme: "internet-facing", balancerType: "network", addressType: "ipv4",
+		},
+		"an Application Load Balancer of GovCloud": {
+			dnsName: "k8s-web-0123456789-1234567890.us-gov-west-1.elb.amazonaws.com", scheme: "internet-facing", balancerType: "application", addressType: "ipv4",
+		},
+		"a name written in capitals with the dot of the DNS root": {
+			dnsName: keysSharedHost, status: strings.ToUpper(keysSharedHost) + ".", scheme: "internet-facing", balancerType: "application", addressType: "ipv4",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status := form.status
+			if status == "" {
+				status = form.dnsName
+			}
+			ingress := keysResource(t, "kubernetes", kube, "ingress", "k8s:networking.k8s.io/ingresses", keysIngressBody(t, nil, status))
+			balancer := keysResource(t, "aws", cloud, "balancer", "loadbalancers", keysBalancerRecord(t, keysSharedARN, form.dnsName, form.scheme, form.balancerType, form.addressType))
 
-	require.Empty(t, linktest.Differences(want, got), "a reference that names a name, and a load balancer that nobody holds, make no link")
+			keysJoin(t, linktest.Expectation{
+				At:    1,
+				Links: []linktest.Link{keysLink(link.KindAWSELBDNS, "ingress", "balancer", form.dnsName)},
+			}, ingress, balancer)
+		})
+	}
 }
 
 func TestTheCatalogOfAConnectionDeclaresItsClusterAsAKeyWhenTheUIDOfItsKubeSystemNamespaceIsOne(t *testing.T) {

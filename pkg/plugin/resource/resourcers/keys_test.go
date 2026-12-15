@@ -104,22 +104,30 @@ func TestAnIngressThatNamesNoGroupNoCertificateAndNoLoadBalancerHoldsNoKey(t *te
 	}
 }
 
-// The Ingresses of one IngressGroup are served by one load balancer, which the controller writes into the status of each of them: each refers to it, and each to the groups of its own annotation.
-func TestTheIngressesOfOneGroupEachReferenceTheLoadBalancerTheyShare(t *testing.T) {
-	grouped := func(groups string) []byte {
-		return keyIngressBody(t, map[string]string{
+// The Ingresses of one IngressGroup are served by one load balancer, which the controller writes into the status of each of them: each refers to it. The controller cannot reconcile a group whose members list different
+// security groups, so the members of a group carry one list; what it lets them differ in is the certificates they add (it merges them), and that is all that differs here.
+func TestTheIngressesOfOneGroupEachReferenceTheLoadBalancerAndTheGroupsTheyShare(t *testing.T) {
+	member := func(certificates string) []byte {
+		annotations := map[string]string{
 			"alb.ingress.kubernetes.io/group.name":      "shared",
-			"alb.ingress.kubernetes.io/security-groups": groups,
-		}, networkingv1.IngressLoadBalancerIngress{Hostname: keySharedHost})
+			"alb.ingress.kubernetes.io/security-groups": keyGroupWeb + "," + keyGroupShared,
+		}
+		if certificates != "" {
+			annotations["alb.ingress.kubernetes.io/certificate-arn"] = certificates
+		}
+		return keyIngressBody(t, annotations, networkingv1.IngressLoadBalancerIngress{Hostname: keySharedHost})
 	}
 
-	web, _ := readKeys(t, keyIngressType, grouped(keyGroupWeb+","+keyGroupShared))
-	api, _ := readKeys(t, keyIngressType, grouped(keyGroupShared))
+	web, _ := readKeys(t, keyIngressType, member(keyCertRSA))
+	api, _ := readKeys(t, keyIngressType, member(""))
 
 	assert.Equal(t, []link.Key{
-		usesKey(link.KindAWSVPCID, keyGroupWeb), usesKey(link.KindAWSVPCID, keyGroupShared), usesKey(link.KindAWSELBDNS, keySharedHost),
+		usesKey(link.KindAWSVPCID, keyGroupWeb), usesKey(link.KindAWSVPCID, keyGroupShared),
+		usesKey(link.KindAWSARN, keyCertRSA), usesKey(link.KindAWSELBDNS, keySharedHost),
 	}, web)
-	assert.Equal(t, []link.Key{usesKey(link.KindAWSVPCID, keyGroupShared), usesKey(link.KindAWSELBDNS, keySharedHost)}, api)
+	assert.Equal(t, []link.Key{
+		usesKey(link.KindAWSVPCID, keyGroupWeb), usesKey(link.KindAWSVPCID, keyGroupShared), usesKey(link.KindAWSELBDNS, keySharedHost),
+	}, api)
 }
 
 // The annotation allows a name where it allows an identifier. A name is no value of the kind of the identifiers of groups: it makes no key, and the host counts it, by kind, as unresolved.
