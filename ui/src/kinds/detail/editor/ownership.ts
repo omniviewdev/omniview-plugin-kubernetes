@@ -170,9 +170,35 @@ function foldRange({ root, lines, text, yaml: { pair } }: SourceDocument): Manag
     ? { startLineNumber, endLineNumber } : undefined;
 }
 
-export function findManagedFieldsFold(text: string): ManagedFieldsFold | undefined {
+function parsedFold(text: string): ManagedFieldsFold | undefined {
   const doc = parseYaml(text, false);
   return doc === undefined ? undefined : foldRange(doc);
+}
+
+/** Only printSource guarantees unique keys, LF endings and two-space block indentation. */
+export function findManagedFieldsFold(text: string, source: 'printed' | 'draft' = 'draft'): ManagedFieldsFold | undefined {
+  if (source !== 'printed') return parsedFold(text);
+
+  // Count actual printed lines, not nodes: scalars can span several lines.
+  let inMetadata = false;
+  let startLineNumber: number | undefined;
+  let line = 1;
+  for (let offset = 0; offset < text.length; line++) {
+    if (startLineNumber !== undefined) {
+      // A blank line can continue a block scalar. Let the parser decide where it ends.
+      if (text[offset] === '\n') return parsedFold(text);
+      if (!text.startsWith('    ', offset)) break;
+    } else if (text[offset] !== ' ' && text[offset] !== '\n') {
+      inMetadata = text.startsWith('metadata:\n', offset);
+    } else if (inMetadata) {
+      if (text.startsWith('  managedFields: []\n', offset)) return undefined;
+      if (text.startsWith('  managedFields:\n    - ', offset)) startLineNumber = line;
+    }
+    const end = text.indexOf('\n', offset);
+    if (end === -1) return parsedFold(text);
+    offset = end + 1;
+  }
+  return startLineNumber === undefined ? parsedFold(text) : { startLineNumber, endLineNumber: line - 1 };
 }
 
 const IDENTITY_FIELDS = ['name', 'namespace', 'uid'] as const;

@@ -1,9 +1,10 @@
 import * as kit from '@omniviewdev/kit';
 import type { ContextV1, PageV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { Parser } from 'yaml';
 
 import { kindPages, WORKLOADS } from '../..';
 import { podPage } from '../../../pod';
@@ -37,7 +38,8 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
     else if (old.value !== value) model.current = { uri, value, undo: readOnly ? undefined : old.value };
   }, [uri, value, readOnly]);
   const marks = presentation?.value === value ? presentation.marks : undefined;
-  const lines = marks?.length ? value.split('\n') : undefined;
+  const fold = presentation?.value === value ? presentation.initialFolds?.[0] : undefined;
+  const lines = marks?.length || fold ? value.split('\n') : undefined;
   return (
     <>
       <textarea
@@ -46,6 +48,7 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
         value={value}
         readOnly={readOnly}
         data-schema={schema?.$id}
+        data-folded={fold && lines?.slice(fold.startLineNumber, fold.endLineNumber).join('\n')}
         onChange={(event) => {
           const next = event.currentTarget.value;
           model.current = { uri, value: next, undo: model.current.value };
@@ -181,7 +184,7 @@ function Page({ selected = 'editor', label = 'Pod visit', location = context }: 
 }
 
 function settleEditorMount() {
-  // Let the actual lazy import and React's Suspense retry finish before querying the editor.
+  // Let the actual editor import finish before querying the editor.
   return act(() => vi.dynamicImportSettled());
 }
 
@@ -203,6 +206,61 @@ beforeEach(() => {
   vi.mocked(runtime.extensionRootOf).mockReset().mockReturnValue(liveWitness);
   vi.mocked(runtime.resolveResourceSchema).mockReset().mockResolvedValue(admittedSchema());
   present(initial);
+});
+
+it('cancels speculative loading on departure and warms a readable visit without opening a document or asking for schema', async () => {
+  const idle = vi.fn<(callback: IdleRequestCallback) => number>().mockReturnValue(7);
+  const cancel = vi.fn();
+  const preload = vi.fn(async () => undefined);
+  vi.stubGlobal('requestIdleCallback', idle);
+  vi.stubGlobal('cancelIdleCallback', cancel);
+  Object.assign(PresentingSourceSurface, { preload });
+  try {
+    const first = render(<Page selected="overview" />);
+    expect(preload).not.toHaveBeenCalled();
+    first.unmount();
+    expect(cancel).toHaveBeenCalledWith(7);
+    const visit = render(<Page selected="overview" />);
+    idle.mock.calls.at(-1)?.[0]({ didTimeout: false, timeRemaining: () => 20 });
+    await vi.dynamicImportSettled();
+    expect(preload).toHaveBeenCalledOnce();
+    expect(runtime.resolveResourceSchema).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    visit.rerender(<Page />);
+    expect(source()).toBeVisible();
+    expect(screen.queryByText('Loading editor')).not.toBeInTheDocument();
+    await settleEditorMount();
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(PresentingSourceSurface, 'preload');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('folds printed fields without a parse but validates the entire restored draft before hiding any lines', async () => {
+  present(record('busybox:1', '17', 'pod-1', [{ manager: 'apply' }]));
+  const parse = vi.spyOn(Parser.prototype, 'parse');
+  try {
+    const visit = await mountEditor(<Page />);
+    expect(source()).toHaveAttribute('data-folded', '    - manager: apply');
+    expect(parse).not.toHaveBeenCalled();
+
+    const duplicate = source().value.replace('spec:', '  managedFields:\n    - manager: duplicate\nspec:');
+    fireEvent.change(source(), { target: { value: duplicate } });
+    expect(source()).not.toHaveAttribute('data-folded');
+    visit.rerender(<Page selected="overview" />);
+    visit.rerender(<Page />);
+    expect(source()).not.toHaveAttribute('data-folded');
+    expect(parse).toHaveBeenCalledWith(duplicate);
+
+    const edited = 'metadata:\n  "managedFields":\n  - manager: local\n  name: cart-api\n';
+    fireEvent.change(source(), { target: { value: edited } });
+    visit.rerender(<Page selected="overview" />);
+    visit.rerender(<Page />);
+    expect(source()).toHaveAttribute('data-folded', '  - manager: local');
+  } finally {
+    parse.mockRestore();
+  }
 });
 
 it('uses recorded managers for local edits and only shows their marks in YAML', async () => {

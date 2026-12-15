@@ -435,6 +435,37 @@ it('does not show a keyed membership claim on an unclaimed inline field', () => 
 });
 
 describe('initial managed fields fold', () => {
+  it('counts the printed lines, ignoring scalar and nested lookalikes before the metadata list', () => {
+    const text = printSource(jsonToValue({
+      example: 'managedFields:\n  - manager: example',
+      spec: { metadata: { managedFields: [{ manager: 'nested' }] } },
+      metadata: {
+        annotations: { note: 'some text\nmanagedFields:\n  - manager: note' },
+        managedFields: [{ manager: 'apply', fieldsV1: { 'f:metadata': {} } }, { manager: 'controller' }],
+        name: 'cart',
+      },
+      status: { ready: true },
+    }));
+    const fold = findManagedFieldsFold(text, 'printed');
+    expect(fold).toEqual(findManagedFieldsFold(text));
+    expect(text.split('\n').slice(fold?.startLineNumber, fold?.endLineNumber)).toEqual([
+      '    - manager: apply', '      fieldsV1:', '        f:metadata: {}', '    - manager: controller',
+    ]);
+  });
+
+  it.each([
+    { metadata: { managedFields: [{}] } },
+    { metadata: { managedFields: [{ manager: 'apply' }] }, spec: { replicas: 3 } },
+    { metadata: { managedFields: [{ manager: 'first\n\nlast\n\n' }], name: 'cart' } },
+    { metadata: { managedFields: { manager: 'not a list' } } },
+    { metadata: { managedFields: [] } },
+    { metadata: { managedFields: null } },
+    { spec: { metadata: { managedFields: [{ manager: 'nested' }] } } },
+  ])('matches the parsed extent for printed %j', (body) => {
+    const text = printSource(jsonToValue(body));
+    expect(findManagedFieldsFold(text, 'printed')).toEqual(findManagedFieldsFold(text));
+  });
+
   it('folds exactly the complete metadata value, not nested lookalikes or trailing siblings', () => {
     const text = `# header
 metadata:
