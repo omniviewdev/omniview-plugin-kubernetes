@@ -158,13 +158,17 @@ function addedSection(section: OverviewSection, resolve: DetailViewInputs['resol
 
   const placement = section.placement ?? 'main';
   if (section.kind === 'card') {
-    const rows: readonly KeyValueRow[] = section.rows.map((fact) => ({
-      id: fact.id,
-      label: fact.label,
-      value: <DetailValueView value={fact.value} label={fact.label} resolve={resolve} />,
-      mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined,
-      wide: fact.wide,
-    }));
+    const rows: readonly KeyValueRow[] = section.rows.map((fact, index) => {
+      const value = <DetailValueView value={fact.value} label={fact.label} resolve={resolve} />;
+      return {
+        id: fact.id,
+        label: fact.label,
+        // The card has no place of its own for the surface it opens: its first row holds it, and in the top layer it takes no room.
+        value: index === 0 && section.layer !== undefined ? <>{value}{section.layer}</> : value,
+        mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined,
+        wide: fact.wide,
+      };
+    });
     return { id: section.id, kind: 'kv', title: section.title, priority: section.priority ?? 20, placement, columns: section.columns ?? 1, ...(section.labelWidth === undefined ? {} : { labelWidth: section.labelWidth }), rows, ...(section.action === undefined ? {} : { action: section.action }) };
   }
 

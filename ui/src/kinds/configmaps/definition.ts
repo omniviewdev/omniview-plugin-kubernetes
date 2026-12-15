@@ -6,6 +6,7 @@ import { resourceFilters } from '../resourceFilters';
 import { configMapDataSpec } from './data';
 import { configMapOverview } from './detail';
 import { configMapRecord, configMapRow, configMapRows, configMapSearchText, type ConfigMapRow } from './row';
+import { useConfigMapSections } from './sections';
 
 // The ConfigMap definition, as the mock's `PRINTER.ConfigMap` has it (MOCK k8s-resource-definitions.js:735-737; ch17 K60.1 and K60.3): kubectl prints a name, DATA and an age, so the list gets Keys
 // (DATA, the mock's word), the first Key names and Size after the name, and Age.
@@ -89,5 +90,6 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
     hostDelete: true,
     usedBy: true,
     data: configMapDataSpec,
+    useSections: useConfigMapSections,
   },
 };

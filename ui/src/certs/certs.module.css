@@ -1,0 +1,203 @@
+/* The certificate viewer: a chain to choose from and, beside it, the General and Details of the one chosen. Made of kit parts and a few plain boxes; this is how they sit. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`
+   (vite/omniview.ts), below the kit's components, so a part's own rule always wins over this file. Tokens only. */
+
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+  gap: var(--ov-spacing-16);
+  min-inline-size: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+}
+
+/* --- the chain ---------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.chain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.entries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ov-spacing-2);
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: var(--ov-spacing-6) var(--ov-spacing-8);
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-control);
+  background: transparent;
+  color: var(--ov-fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.entry:hover {
+  background: var(--ov-hover-row);
+}
+
+.entry[aria-current="true"] {
+  border-color: var(--ov-accent);
+  background: var(--ov-selection-active);
+}
+
+.entry[data-depth="1"] {
+  margin-inline-start: var(--ov-spacing-8);
+  inline-size: calc(100% - var(--ov-spacing-8));
+}
+
+.entry[data-depth="2"] {
+  margin-inline-start: var(--ov-spacing-16);
+  inline-size: calc(100% - var(--ov-spacing-16));
+}
+
+.entry[data-depth="3"],
+.entry[data-depth="4"] {
+  margin-inline-start: var(--ov-spacing-24);
+  inline-size: calc(100% - var(--ov-spacing-24));
+}
+
+.entryTitle {
+  max-inline-size: 100%;
+  overflow: hidden;
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-16);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entryMeta {
+  color: var(--ov-fg-muted);
+  font-size: var(--ov-fs-12);
+  line-height: var(--ov-lh-16);
+}
+
+/* --- General ------------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.general {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-16);
+  min-inline-size: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ov-spacing-6);
+  min-inline-size: 0;
+}
+
+.section > * {
+  max-inline-size: 100%;
+}
+
+.status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+}
+
+.names {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+}
+
+.nameType {
+  flex: none;
+  inline-size: 160px;
+  color: var(--ov-fg-muted);
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-24);
+}
+
+/* --- a value and its copy button ------------------------------------------------------------------------------------------------------------------------------------ */
+
+.copyable {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ov-spacing-4);
+  min-inline-size: 0;
+}
+
+.value {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.value[data-mono] {
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+}
+
+/* --- Details ------------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fields[data-depth] {
+  padding-inline-start: var(--ov-spacing-16);
+  border-inline-start: 1px solid var(--ov-border-subtle);
+  margin-inline-start: var(--ov-spacing-8);
+}
+
+.field {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+  padding-block: var(--ov-spacing-2);
+}
+
+.fieldLabel {
+  flex: none;
+  inline-size: 160px;
+  color: var(--ov-fg-muted);
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-24);
+}
