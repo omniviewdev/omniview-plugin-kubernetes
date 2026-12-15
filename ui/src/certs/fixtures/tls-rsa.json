@@ -1,0 +1,238 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": false,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "F6CEB362CC4BA2A64688E0FB94EDDF197E4D9A0A",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "kind": "subjectAltName",
+                  "name": "Subject Alternative Name",
+                  "names": [
+                    {
+                      "type": "dns",
+                      "value": "shop.example.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "*.shop.example.com"
+                    },
+                    {
+                      "type": "ip",
+                      "value": "10.0.0.7"
+                    },
+                    {
+                      "type": "ip",
+                      "value": "2001:db8::7"
+                    },
+                    {
+                      "type": "email",
+                      "value": "ops@example.com"
+                    },
+                    {
+                      "type": "uri",
+                      "value": "https://shop.example.com/"
+                    },
+                    {
+                      "label": "User Principal Name",
+                      "oid": "1.3.6.1.4.1.311.20.2.3",
+                      "type": "other",
+                      "value": "alice@example.com"
+                    },
+                    {
+                      "type": "registeredId",
+                      "value": "1.2.3.4.5"
+                    }
+                  ],
+                  "oid": "2.5.29.17"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature",
+                    "Key Encipherment"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    },
+                    {
+                      "name": "TLS Web Client Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.2"
+                    },
+                    {
+                      "oid": "1.2.3.4.5.6"
+                    }
+                  ]
+                },
+                {
+                  "ca": false,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": true,
+                  "kind": "unknown",
+                  "oid": "1.2.3.4.5.6.7",
+                  "raw": "0C1E616E20657874656E73696F6E206E6F626F64792068657265206B6E6F7773",
+                  "rawSize": 32
+                }
+              ],
+              "fingerprints": {
+                "sha1": "C5B8001DF70A4E5A13A404ACF422B663119E2B5A",
+                "sha256": "80E7BB626090E60649F2F368A6A09AB068F57FA779759B366F89BF503364C4EF"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "State or Province",
+                    "oid": "2.5.4.8",
+                    "type": "ST",
+                    "value": "California"
+                  },
+                  {
+                    "label": "Locality",
+                    "oid": "2.5.4.7",
+                    "type": "L",
+                    "value": "San Francisco"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Organizational Unit",
+                    "oid": "2.5.4.11",
+                    "type": "OU",
+                    "value": "Platform"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "shop.example.com"
+                  }
+                ],
+                "text": "CN=shop.example.com,OU=Platform,O=Example Corp,L=San Francisco,ST=California,C=US"
+              },
+              "notAfter": 4950900636000,
+              "notBefore": 1797300636000,
+              "publicKey": {
+                "algorithm": "RSA",
+                "bits": 2048,
+                "exponent": 65537,
+                "modulus": "A8CA6B900AA65249B610883EA76CEB804D4A883EA55C0D00C342DBAC65259E7A648CAADD0DEEC447E71E395CEACC8F975C93953F618E28AF908065E53FF430F962F38C12741906833EA3B473DB6627045B1FDC9B69921202E104214F80DD086E1F9FBDBA2A82AAF43813B90F7E8B6FFF94831EF2090FF4ECB101B52EAB0F70067FCE51AF7171ECDB8B5BF9CDAA4A1000F146D6B38A7C08C9C2B88BFAEC8BF80F4547C2A91B44F72467128ACDF5046896E0E7B80D6E161667FF80DA1A48C17CC6624ABF669DB78A6C2D2025A94C85709020C0EE8C7782147A46217E61FB90A373D3B8EFF2D6507ECE3E5E5021F4BADE5C1F380BC5C91454CFE44891F437CF6F0B",
+                "oid": "1.2.840.113549.1.1.1",
+                "sha256": "21B37A49665DE3D60C437085D0F481682F298316EA1EB750A83DF9C3D7CF5CF9"
+              },
+              "selfSigned": true,
+              "serial": "61C8C564B581C35F93B69E385E1D8AD758749CC9",
+              "signature": "2CB904BEBB2FD520317C9D9FE73057A25F403E88B55E25FF44B7974B84F7C237EE3C7A7EDB1406DDD894CCE2473537E78F254986C6ACBF4DA7F3AF5BFE2DE04FA4D8B1351B9BD8AC0C1349ED95980F0F29C4165C144B965C01550A5568D1F66963FB5F15B5ACCD3B20575779110CF21CE3F298733BB4BA8FE147B44DA77E3A63CEF9E0C51A8236FD6FF3A22529057BF0355FC7BE800867913A2E9B8D038EA0BB1BE5CBDBBB3AAD64C5801A55433B647D292DB26E1D8C76F863CA3098D809EEBC40AA7D954E94CB7821ECD1597A0F2C75D98E7971B5A33CCA4883ACBF890B2B772C476483113E3DECD62DBDFB2EA0A3AF261530F1FD793BA4B4A113CBBF0207C5",
+              "signatureAlgorithm": {
+                "name": "SHA-256 with RSA",
+                "oid": "1.2.840.113549.1.1.11"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "State or Province",
+                    "oid": "2.5.4.8",
+                    "type": "ST",
+                    "value": "California"
+                  },
+                  {
+                    "label": "Locality",
+                    "oid": "2.5.4.7",
+                    "type": "L",
+                    "value": "San Francisco"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Organizational Unit",
+                    "oid": "2.5.4.11",
+                    "type": "OU",
+                    "value": "Platform"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "shop.example.com"
+                  }
+                ],
+                "text": "CN=shop.example.com,OU=Platform,O=Example Corp,L=San Francisco,ST=California,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIExzCCA6+gAwIBAgIUYcjFZLWBw1+Ttp44Xh2K11h0nMkwDQYJKoZIhvcNAQEL\nBQAwfzELMAkGA1UEBhMCVVMxEzARBgNVBAgMCkNhbGlmb3JuaWExFjAUBgNVBAcM\nDVNhbiBGcmFuY2lzY28xFTATBgNVBAoMDEV4YW1wbGUgQ29ycDERMA8GA1UECwwI\nUGxhdGZvcm0xGTAXBgNVBAMMEHNob3AuZXhhbXBsZS5jb20wIBcNMjYxMjE1MDIx\nMDM2WhgPMjEyNjExMjEwMjEwMzZaMH8xCzAJBgNVBAYTAlVTMRMwEQYDVQQIDApD\nYWxpZm9ybmlhMRYwFAYDVQQHDA1TYW4gRnJhbmNpc2NvMRUwEwYDVQQKDAxFeGFt\ncGxlIENvcnAxETAPBgNVBAsMCFBsYXRmb3JtMRkwFwYDVQQDDBBzaG9wLmV4YW1w\nbGUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqMprkAqmUkm2\nEIg+p2zrgE1KiD6lXA0Aw0LbrGUlnnpkjKrdDe7ER+ceOVzqzI+XXJOVP2GOKK+Q\ngGXlP/Qw+WLzjBJ0GQaDPqO0c9tmJwRbH9ybaZISAuEEIU+A3QhuH5+9uiqCqvQ4\nE7kPfotv/5SDHvIJD/TssQG1LqsPcAZ/zlGvcXHs24tb+c2qShAA8UbWs4p8CMnC\nuIv67Iv4D0VHwqkbRPckZxKKzfUEaJbg57gNbhYWZ/+A2hpIwXzGYkq/Zp23imwt\nICWpTIVwkCDA7ox3ghR6RiF+YfuQo3PTuO/y1lB+zj5eUCH0ut5cHzgLxckUVM/k\nSJH0N89vCwIDAQABo4IBNzCCATMwHQYDVR0OBBYEFPbOs2LMS6KmRojg+5Tt3xl+\nTZoKMIGeBgNVHREEgZYwgZOCEHNob3AuZXhhbXBsZS5jb22CEiouc2hvcC5leGFt\ncGxlLmNvbYcECgAAB4cQIAENuAAAAAAAAAAAAAAAB4EPb3BzQGV4YW1wbGUuY29t\nhhlodHRwczovL3Nob3AuZXhhbXBsZS5jb20voCEGCisGAQQBgjcUAgOgEwwRYWxp\nY2VAZXhhbXBsZS5jb22IBCoDBAUwDgYDVR0PAQH/BAQDAgWgMCQGA1UdJQQdMBsG\nCCsGAQUFBwMBBggrBgEFBQcDAgYFKgMEBQYwDAYDVR0TAQH/BAIwADAtBgYqAwQF\nBgcBAf8EIAweYW4gZXh0ZW5zaW9uIG5vYm9keSBoZXJlIGtub3dzMA0GCSqGSIb3\nDQEBCwUAA4IBAQAsuQS+uy/VIDF8nZ/nMFeiX0A+iLVeJf9Et5dLhPfCN+48en7b\nFAbd2JTM4kc1N+ePJUmGxqy/Tafzr1v+LeBPpNixNRub2KwME0ntlZgPDynEFlwU\nS5ZcAVUKVWjR9mlj+18VtazNOyBXV3kRDPIc4/KYczu0uo/hR7RNp346Y8754MUa\ngjb9b/OiJSkFe/A1X8e+gAhnkToum40DjqC7G+XL27s6rWTFgBpVQztkfSktsm4d\njHb4Y8owmNgJ7rxAqn2VTpTLeCHs0Vl6Dyx12Y55cbWjPMpIg6y/iQsrdyxHZIMR\nPj3s1i29+y6go68mFTDx/Xk7pLShE8u/AgfF\n-----END CERTIFICATE-----\n",
+            "size": 1227
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "status": "selfSigned"
+            }
+          ],
+          "order": "single",
+          "path": [
+            0
+          ]
+        }
+      },
+      "key": "tls.crt",
+      "size": 1716
+    }
+  ],
+  "type": "kubernetes.io/tls"
+}

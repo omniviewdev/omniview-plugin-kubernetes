@@ -1,0 +1,487 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "46E72D79D251119418C002830FAE2DBC06A96F6F",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "697ED7064409747210354F79FE2E7A29174CBD20",
+                "sha256": "F4216FFB9D39EF0B2170E05ED68B058734F52705376F394B11951A0B5D33A172"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Example Root CA"
+                  }
+                ],
+                "text": "CN=Example Root CA,O=Example Trust,C=US"
+              },
+              "notAfter": 4950900635000,
+              "notBefore": 1797300635000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 384,
+                "curve": "P-384",
+                "key": "0401C50FCFF76F6966D019F4069231B170D67724C4623DEC42A2E8E758D3B476A0C36D3F2C3CB38854F12CE33556528984FD32C22DC0FF53DD76EE0008BEAFDBF3735E1C7E0DD4FEA0815E303B3A03EEAD8A5A1DFDA076C286F829368EE8A62020",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "0D4CDFA3C1F4A9541A8F7BE5A4976E5FB865EBF76DFE6E16878D66051527816C"
+              },
+              "selfSigned": true,
+              "serial": "4ECC594F8E4B1A7CD7D27F960F67A33D31C9568A",
+              "signature": "3066023100CED21606466EF9D6CB3AF30FAA741FBCD91E3491E3043762173303140F182510F1D4A147EE467BF9BFA254EA4D204B51023100DBE5A9B09C125257D5EB77D1E9928562B3D1D51417F25330BBFB59FE275D78869FCFB116039DDBB24E8061C4B99DFC45",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Example Root CA"
+                  }
+                ],
+                "text": "CN=Example Root CA,O=Example Trust,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIICAjCCAYegAwIBAgIUTsxZT45LGnzX0n+WD2ejPTHJVoowCgYIKoZIzj0EAwMw\nPzELMAkGA1UEBhMCVVMxFjAUBgNVBAoMDUV4YW1wbGUgVHJ1c3QxGDAWBgNVBAMM\nD0V4YW1wbGUgUm9vdCBDQTAgFw0yNjEyMTUwMjEwMzVaGA8yMTI2MTEyMTAyMTAz\nNVowPzELMAkGA1UEBhMCVVMxFjAUBgNVBAoMDUV4YW1wbGUgVHJ1c3QxGDAWBgNV\nBAMMD0V4YW1wbGUgUm9vdCBDQTB2MBAGByqGSM49AgEGBSuBBAAiA2IABAHFD8/3\nb2lm0Bn0BpIxsXDWdyTEYj3sQqLo51jTtHagw20/LDyziFTxLOM1VlKJhP0ywi3A\n/1Pddu4ACL6v2/NzXhx+DdT+oIFeMDs6A+6tilod/aB2wob4KTaO6KYgIKNCMEAw\nHQYDVR0OBBYEFEbnLXnSURGUGMACgw+uLbwGqW9vMA8GA1UdEwEB/wQFMAMBAf8w\nDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2kAMGYCMQDO0hYGRm751ss68w+q\ndB+82R40keMEN2IXMwMUDxglEPHUoUfuRnv5v6JU6k0gS1ECMQDb5amwnBJSV9Xr\nd9HpkoVis9HVFBfyUzC7+1n+J114hp/PsRYDnduyToBhxLmd/EU=\n-----END CERTIFICATE-----\n",
+            "size": 518
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "53EB03072B704AAC08AA4ED3D84A6F56D7F24FF0",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "39E221711F8C8360DA553A7D9EE236530700E11E",
+                "sha256": "FC13115E15C5B7A21D9BAAFA2621CBE224495F6E4DC5B45253592A5D06DC866A"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "DE"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Other Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Other Root CA"
+                  }
+                ],
+                "text": "CN=Other Root CA,O=Other Trust,C=DE"
+              },
+              "notAfter": 4950900636000,
+              "notBefore": 1797300636000,
+              "publicKey": {
+                "algorithm": "RSA",
+                "bits": 2048,
+                "exponent": 65537,
+                "modulus": "9F886F1FE7DD7BAEDF5106733C5B21E520DE2E5BD30225F1347B6D7F82C190E84E265487C19F47FD47C37746E2F2ACDD4462816E327F1A7CF863168705A7C84BC67BEC98D347AB23049ECD1F78E61DE7B0ADAE01FDBD15B0446ED0350D1B91FACB5A8B39AC1BBEB0DD79629894DC5D3A9E5A73EAE59D035E5C125BFEE523D88D0496F6B8266EEE1D70E88EC0A21E3259B634CD46FF72EC2533000A08EA377E242D0F5E95569F0E950B033D217C8D83A09EE47674A007EF2FB74E3140A6346DA7703AF1C105F8C79175AB3DA8785306839E5B7894A84BBD29B3ED26CF78CB8FE5BD8B96845EB392BC1B56F5122180890BA592D23F9FD97E5212D49C51062C6A75",
+                "oid": "1.2.840.113549.1.1.1",
+                "sha256": "B9BF3800F0A819081966A72AA6F8D8177F49298323F292F81F9842D780C1B20A"
+              },
+              "selfSigned": true,
+              "serial": "3A42EDF930AFC8220BB73B4803FFBEBC74547700",
+              "signature": "3374D4D855A214E3C3BE3574D91A97F68539EE8A4058A01E6C6B31547CF27DE101DC2DB687A7B3709CE84798E21761FD02D06615ECBB6DEB850A54E4AC07D3FF3F8D8009F64179262C8F50449826BCD1075C54BC3F2B554E8954570B43B8435E7CA2475D00803114F595EEEBAB49C41A15A79A9F6EB5E53E17F05F8B7FA1EDF23C9F674939BE5FD1B4987128F44DAF0D6CBD12E8182E4008BF98217C0F4FCFF4D551C92EA202F01C57A1B9A07ED5F4BCB01034A8A2CCB0D4E888A389D0053B1830E78150C29F905909EEFAB4D39B6D4144BD4FA73179BC3A2A30A12047F54C4E8797DA9FD1E203E71FE30F54B699B380BAAEA17F361D429883C28FDF30A8B3CE",
+              "signatureAlgorithm": {
+                "name": "SHA-256 with RSA",
+                "oid": "1.2.840.113549.1.1.11"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "DE"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Other Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Other Root CA"
+                  }
+                ],
+                "text": "CN=Other Root CA,O=Other Trust,C=DE"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 1,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIDSDCCAjCgAwIBAgIUOkLt+TCvyCILtztIA/++vHRUdwAwDQYJKoZIhvcNAQEL\nBQAwOzELMAkGA1UEBhMCREUxFDASBgNVBAoMC090aGVyIFRydXN0MRYwFAYDVQQD\nDA1PdGhlciBSb290IENBMCAXDTI2MTIxNTAyMTAzNloYDzIxMjYxMTIxMDIxMDM2\nWjA7MQswCQYDVQQGEwJERTEUMBIGA1UECgwLT3RoZXIgVHJ1c3QxFjAUBgNVBAMM\nDU90aGVyIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCf\niG8f5917rt9RBnM8WyHlIN4uW9MCJfE0e21/gsGQ6E4mVIfBn0f9R8N3RuLyrN1E\nYoFuMn8afPhjFocFp8hLxnvsmNNHqyMEns0feOYd57CtrgH9vRWwRG7QNQ0bkfrL\nWos5rBu+sN15YpiU3F06nlpz6uWdA15cElv+5SPYjQSW9rgmbu4dcOiOwKIeMlm2\nNM1G/3LsJTMACgjqN34kLQ9elVafDpULAz0hfI2DoJ7kdnSgB+8vt04xQKY0badw\nOvHBBfjHkXWrPah4UwaDnlt4lKhLvSmz7SbPeMuP5b2LloRes5K8G1b1EiGAiQul\nktI/n9l+UhLUnFEGLGp1AgMBAAGjQjBAMB0GA1UdDgQWBBRT6wMHK3BKrAiqTtPY\nSm9W1/JP8DAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjANBgkqhkiG\n9w0BAQsFAAOCAQEAM3TU2FWiFOPDvjV02RqX9oU57opAWKAebGsxVHzyfeEB3C22\nh6ezcJzoR5jiF2H9AtBmFey7beuFClTkrAfT/z+NgAn2QXkmLI9QRJgmvNEHXFS8\nPytVTolUVwtDuENefKJHXQCAMRT1le7rq0nEGhWnmp9uteU+F/Bfi3+h7fI8n2dJ\nOb5f0bSYcSj0Ta8NbL0S6BguQAi/mCF8D0/P9NVRyS6iAvAcV6G5oH7V9LywEDSo\nosyw1OiIo4nQBTsYMOeBUMKfkFkJ7vq005ttQUS9T6cxebw6KjChIEf1TE6Hl9qf\n0eID5x/jD1S2mbOAuq6hfzYdQpiDwo/fMKizzg==\n-----END CERTIFICATE-----\n",
+            "size": 844
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0,
+            1
+          ],
+          "links": [
+            {
+              "block": 0,
+              "status": "selfSigned"
+            },
+            {
+              "block": 1,
+              "status": "selfSigned"
+            }
+          ],
+          "order": "set"
+        }
+      },
+      "key": "ca-bundle.crt",
+      "size": 1957
+    },
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": false,
+              "extensions": [
+                {
+                  "ca": false,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    },
+                    {
+                      "name": "TLS Web Client Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.2"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "keyId": "5F32417D02283AC50BDCDB28D3B17CACE9380675",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "keyId": "488C9FA10FDA999C0667A22F1A09ADE80B6F14D3",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "critical": false,
+                  "kind": "subjectAltName",
+                  "name": "Subject Alternative Name",
+                  "names": [
+                    {
+                      "type": "dns",
+                      "value": "api.example.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "*.api.example.com"
+                    },
+                    {
+                      "type": "ip",
+                      "value": "10.1.2.3"
+                    }
+                  ],
+                  "oid": "2.5.29.17"
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://crl.example.test/int.crl"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://ocsp.example.test"
+                      },
+                      "method": {
+                        "name": "OCSP",
+                        "oid": "1.3.6.1.5.5.7.48.1"
+                      }
+                    },
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://pki.example.test/int.crt"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    },
+                    {
+                      "oid": "1.3.6.1.4.1.99999.1",
+                      "qualifiers": [
+                        {
+                          "kind": "cps",
+                          "value": "http://cps.example.test/"
+                        },
+                        {
+                          "kind": "notice",
+                          "value": "Example practice statement"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "features": [
+                    "status_request (OCSP Must-Staple)"
+                  ],
+                  "kind": "tlsFeature",
+                  "name": "TLS Feature",
+                  "oid": "1.3.6.1.5.5.7.1.24"
+                }
+              ],
+              "fingerprints": {
+                "sha1": "B82E772E3B16B999DC4549966F4BDD0C96B8F5D9",
+                "sha256": "5401B6E29C21E9D41D4156F319EF1A2B526AC214FBFDA7A337EE4CC14631456C"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Example Issuing CA 1"
+                  }
+                ],
+                "text": "CN=Example Issuing CA 1,O=Example Trust,C=US"
+              },
+              "notAfter": 4950900635000,
+              "notBefore": 1797300635000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 256,
+                "curve": "P-256",
+                "key": "047717B54659779F77DDB7DCBD498EE197D38116B0D8584DE3440EA688A56A7EEA45D7F5F729170D1300A002AE96B0EC50BC21AF0BABFA5CD333E39B342432AD5F",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "2C192E3E1D724EA79B8A2BB9D57CA904CA28A933E5975DCCEE5BA2C7CFAA72D1"
+              },
+              "selfSigned": false,
+              "serial": "7CF0B64BD097DBADCC15BBA1E044CF18DB7FB16F",
+              "signature": "30460221008AA1D74E5765CA7A106A819FCD08241FC585361B83B14D011D25329BBC39CBD4022100FE88F1A7D0B945AE599B695090175243BDF7C439F632B9FD5AFE5CBCC87CA7F0",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-256",
+                "oid": "1.2.840.10045.4.3.2"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "api.example.com"
+                  }
+                ],
+                "text": "CN=api.example.com,O=Example Corp,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "der",
+            "index": 0,
+            "kind": "certificate",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIDWzCCAwCgAwIBAgIUfPC2S9CX263MFbuh4ETPGNt/sW8wCgYIKoZIzj0EAwIw\nRDELMAkGA1UEBhMCVVMxFjAUBgNVBAoMDUV4YW1wbGUgVHJ1c3QxHTAbBgNVBAMM\nFEV4YW1wbGUgSXNzdWluZyBDQSAxMCAXDTI2MTIxNTAyMTAzNVoYDzIxMjYxMTIx\nMDIxMDM1WjA+MQswCQYDVQQGEwJVUzEVMBMGA1UECgwMRXhhbXBsZSBDb3JwMRgw\nFgYDVQQDDA9hcGkuZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\nAAR3F7VGWXefd9233L1JjuGX04EWsNhYTeNEDqaIpWp+6kXX9fcpFw0TAKACrpaw\n7FC8Ia8Lq/pc0zPjmzQkMq1fo4IB0jCCAc4wDAYDVR0TAQH/BAIwADAOBgNVHQ8B\nAf8EBAMCB4AwHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMB0GA1UdDgQW\nBBRfMkF9Aig6xQvc2yjTsXys6TgGdTAfBgNVHSMEGDAWgBRIjJ+hD9qZnAZnoi8a\nCa3oC28U0zAzBgNVHREELDAqgg9hcGkuZXhhbXBsZS5jb22CESouYXBpLmV4YW1w\nbGUuY29thwQKAQIDMDAGA1UdHwQpMCcwJaAjoCGGH2h0dHA6Ly9jcmwuZXhhbXBs\nZS50ZXN0L2ludC5jcmwwYQYIKwYBBQUHAQEEVTBTMCQGCCsGAQUFBzABhhhodHRw\nOi8vb2NzcC5leGFtcGxlLnRlc3QwKwYIKwYBBQUHMAKGH2h0dHA6Ly9wa2kuZXhh\nbXBsZS50ZXN0L2ludC5jcnQwcgYDVR0gBGswaTAIBgZngQwBAgEwXQYJKwYBBAGG\njR8BMFAwJAYIKwYBBQUHAgEWGGh0dHA6Ly9jcHMuZXhhbXBsZS50ZXN0LzAoBggr\nBgEFBQcCAjAcGhpFeGFtcGxlIHByYWN0aWNlIHN0YXRlbWVudDARBggrBgEFBQcB\nGAQFMAMCAQUwCgYIKoZIzj0EAwIDSQAwRgIhAIqh105XZcp6EGqBn80IJB/FhTYb\ng7FNAR0lMpu8OcvUAiEA/ojxp9C5Ra5Zm2lQkBdSQ733xDn2Mrn9Wv5cvMh8p/A=\n-----END CERTIFICATE-----\n",
+            "size": 863
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "status": "issuerAbsent"
+            }
+          ],
+          "order": "single",
+          "path": [
+            0
+          ]
+        }
+      },
+      "key": "leaf.der",
+      "size": 863
+    }
+  ]
+}

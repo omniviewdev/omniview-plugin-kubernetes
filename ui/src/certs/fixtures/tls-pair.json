@@ -1,0 +1,290 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": false,
+              "extensions": [
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    },
+                    {
+                      "name": "TLS Web Client Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.2"
+                    }
+                  ]
+                },
+                {
+                  "ca": false,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "keyId": "A146266B0CF8344B320C6E3F82BAA717FB4D1398",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "critical": false,
+                  "kind": "subjectAltName",
+                  "name": "Subject Alternative Name",
+                  "names": [
+                    {
+                      "type": "dns",
+                      "value": "pair.example.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "*.pair.example.com"
+                    }
+                  ],
+                  "oid": "2.5.29.17"
+                }
+              ],
+              "fingerprints": {
+                "sha1": "C9BFFCCC6156F3B51D5E0EF59E08E28B2C1AE381",
+                "sha256": "1CD8D1AA9862CDBBFA277381084F2201BDC85D5103E99D1A3D9DF1301D9FC0E4"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "TLS Pair Issuing CA"
+                  }
+                ],
+                "text": "CN=TLS Pair Issuing CA,O=Example Trust"
+              },
+              "notAfter": 4891363200000,
+              "notBefore": 1735689600000,
+              "publicKey": {
+                "algorithm": "Ed25519",
+                "bits": 256,
+                "key": "5D8E724FF5A81F909FBE93F521D9F61EE8898C0BC7A037F92A01828AF9A21DFB",
+                "oid": "1.3.101.112",
+                "sha256": "1577F360524C455C0FB5E7652F3BDF69DEBC41105CE80E52741B992DB4EE32B7"
+              },
+              "selfSigned": false,
+              "serial": "02",
+              "signature": "58426956A8C1650D44509531C7F61ABAE95E0D6BB055612E9F2B9CFE8F99B9DBE920C0D109969BBD2EBDA64CEAD4888B516D83E995064177D87320A400C19608",
+              "signatureAlgorithm": {
+                "name": "Ed25519",
+                "oid": "1.3.101.112"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "pair.example.com"
+                  }
+                ],
+                "text": "CN=pair.example.com,O=Example Corp"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIBrDCCAV6gAwIBAgIBAjAFBgMrZXAwNjEWMBQGA1UEChMNRXhhbXBsZSBUcnVz\ndDEcMBoGA1UEAxMTVExTIFBhaXIgSXNzdWluZyBDQTAgFw0yNTAxMDEwMDAwMDBa\nGA8yMTI1MDEwMTAwMDAwMFowMjEVMBMGA1UEChMMRXhhbXBsZSBDb3JwMRkwFwYD\nVQQDExBwYWlyLmV4YW1wbGUuY29tMCowBQYDK2VwAyEAXY5yT/WoH5CfvpP1Idn2\nHuiJjAvHoDf5KgGCivmiHfujgZIwgY8wDgYDVR0PAQH/BAQDAgeAMB0GA1UdJQQW\nMBQGCCsGAQUFBwMBBggrBgEFBQcDAjAMBgNVHRMBAf8EAjAAMB8GA1UdIwQYMBaA\nFKFGJmsM+DRLMgxuP4K6pxf7TROYMC8GA1UdEQQoMCaCEHBhaXIuZXhhbXBsZS5j\nb22CEioucGFpci5leGFtcGxlLmNvbTAFBgMrZXADQQBYQmlWqMFlDURQlTHH9hq6\n6V4Na7BVYS6fK5z+j5m52+kgwNEJlpu9Lr2mTOrUiItRbYPplQZBd9hzIKQAwZYI\n-----END CERTIFICATE-----\n",
+            "size": 432
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Certificate Signing"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    }
+                  ]
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "keyId": "A146266B0CF8344B320C6E3F82BAA717FB4D1398",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "keyId": "D356CABE7574E62E65EF8220B1EB987D9C0E9508",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                }
+              ],
+              "fingerprints": {
+                "sha1": "649B10EEE721409F2B5FA61FDBBB656F0AFB2E7C",
+                "sha256": "909A4560443667A6DCA770C5A5FA2BC7C64EF9CCE93EDFD81F5798D0D982B402"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "TLS Pair Root"
+                  }
+                ],
+                "text": "CN=TLS Pair Root"
+              },
+              "notAfter": 4891363200000,
+              "notBefore": 1735689600000,
+              "publicKey": {
+                "algorithm": "Ed25519",
+                "bits": 256,
+                "key": "885368DCEEAC5367CFEB3D6E560D09E6C3C3DF57465CDAE6C94355F0F9CD2683",
+                "oid": "1.3.101.112",
+                "sha256": "61FBA823B57C25D147C835FB642EC9879169690D50219B66CDCBB5561F13FAB2"
+              },
+              "selfSigned": false,
+              "serial": "02",
+              "signature": "8D8FF7E9D6C5C5CC0A9A78DFC864701105067EAAE95632CFEA6A562B853061A7DFFD96D73E48D0C3F515161767CC10F210458E648CE41A62903FA676A52BE10F",
+              "signatureAlgorithm": {
+                "name": "Ed25519",
+                "oid": "1.3.101.112"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Trust"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "TLS Pair Issuing CA"
+                  }
+                ],
+                "text": "CN=TLS Pair Issuing CA,O=Example Trust"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 1,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIBdzCCASmgAwIBAgIBAjAFBgMrZXAwGDEWMBQGA1UEAxMNVExTIFBhaXIgUm9v\ndDAgFw0yNTAxMDEwMDAwMDBaGA8yMTI1MDEwMTAwMDAwMFowNjEWMBQGA1UEChMN\nRXhhbXBsZSBUcnVzdDEcMBoGA1UEAxMTVExTIFBhaXIgSXNzdWluZyBDQTAqMAUG\nAytlcAMhAIhTaNzurFNnz+s9blYNCebDw99XRlza5slDVfD5zSaDo3gwdjAOBgNV\nHQ8BAf8EBAMCAgQwEwYDVR0lBAwwCgYIKwYBBQUHAwEwDwYDVR0TAQH/BAUwAwEB\n/zAdBgNVHQ4EFgQUoUYmawz4NEsyDG4/grqnF/tNE5gwHwYDVR0jBBgwFoAU01bK\nvnV05i5l74IgseuYfZwOlQgwBQYDK2VwA0EAjY/36dbFxcwKmnjfyGRwEQUGfqrp\nVjLP6mpWK4UwYaff/ZbXPkjQw/UVFhdnzBDyEEWOZIzkGmKQP6Z2pSvhDw==\n-----END CERTIFICATE-----\n",
+            "size": 379
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "issuer": 1,
+              "status": "signed"
+            },
+            {
+              "block": 1,
+              "status": "issuerAbsent"
+            }
+          ],
+          "order": "leaf-first",
+          "path": [
+            0,
+            1
+          ]
+        }
+      },
+      "key": "tls.crt",
+      "size": 1209
+    },
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "encoding": "pem",
+            "index": 0,
+            "kind": "privateKey",
+            "label": "PRIVATE KEY",
+            "privateKey": {
+              "algorithm": "Ed25519",
+              "bits": 256,
+              "encrypted": false,
+              "format": "PKCS#8",
+              "matches": [
+                {
+                  "block": 0,
+                  "key": "tls.crt"
+                }
+              ],
+              "sha256": "1577F360524C455C0FB5E7652F3BDF69DEBC41105CE80E52741B992DB4EE32B7"
+            },
+            "size": 48
+          }
+        ]
+      },
+      "key": "tls.key",
+      "size": 119
+    }
+  ],
+  "type": "kubernetes.io/tls"
+}

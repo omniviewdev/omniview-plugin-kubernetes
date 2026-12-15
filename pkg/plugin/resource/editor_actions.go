@@ -98,8 +98,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			result = append(result, secretValueDescriptor())
 		}
 		result = append(result, dataDescriptors(binding)...)
+		result = append(result, dataInspectDescriptors(binding)...)
 	case configMapsType:
 		result = append(result, dataDescriptors(binding)...)
+		result = append(result, dataInspectDescriptors(binding)...)
 	case rbacRoleType, rbacClusterRoleType:
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, rbacPermissionsDescriptor(), roleBindingsDescriptor())
@@ -234,7 +236,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction, serviceNetworkAction, networkPolicyPodsAction:
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceNetworkAction, networkPolicyPodsAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -277,6 +279,8 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return dataUpdate(ctx, client, binding, request, namespace)
 	case dataAccessAction:
 		return dataAccess(ctx, client, binding, request, namespace)
+	case dataInspectAction:
+		return dataInspect(ctx, client, binding, request, namespace)
 	case serviceNetworkAction, networkPolicyPodsAction:
 		return networkAction(ctx, client, request, namespace)
 	case "kubernetes.cert-manager.v1":

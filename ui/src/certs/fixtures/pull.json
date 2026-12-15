@@ -1,0 +1,37 @@
+{
+  "pullSecret": {
+    "registries": [
+      {
+        "credential": "none",
+        "host": "broken.example.com",
+        "problem": "bad-auth",
+        "server": "broken.example.com"
+      },
+      {
+        "credential": "none",
+        "host": "empty.example.com",
+        "server": "empty.example.com"
+      },
+      {
+        "credential": "password",
+        "host": "ghcr.io",
+        "server": "ghcr.io",
+        "username": "bob"
+      },
+      {
+        "credential": "password",
+        "host": "index.docker.io",
+        "server": "https://index.docker.io/v1/",
+        "username": "alice"
+      },
+      {
+        "credential": "token",
+        "host": "registry.example.com:5000",
+        "server": "registry.example.com:5000"
+      }
+    ]
+  },
+  "resourceVersion": "41",
+  "sources": [],
+  "type": "kubernetes.io/dockerconfigjson"
+}
