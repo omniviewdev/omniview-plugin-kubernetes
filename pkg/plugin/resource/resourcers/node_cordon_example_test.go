@@ -54,7 +54,7 @@ func TestNodeCordonExample(t *testing.T) {
 			}, nil
 		},
 		Registrations: []resource.Registration[clients.ClientSet]{{
-			Type: nodeType, Actions: declarations, Action: node.ExecuteAction, StreamAction: node.StreamAction,
+			Type: nodeType, Actions: declarations, Action: node.ExecuteAction, PreviewAction: node.PreviewAction, StreamAction: node.StreamAction,
 		}},
 		Lifecycle: &resource.Lifecycle[clients.ClientSet]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) { return []types.Connection{profile}, nil },

@@ -67,6 +67,7 @@ func (n *NodeResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			Availability: specFlagAvailability("kubernetes.object.v1/v1", "unschedulable", sdkaction.ConditionNotEquals, "The node is already cordoned."),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
 			ID:           "uncordon",
@@ -80,6 +81,7 @@ func (n *NodeResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			Availability: specFlagAvailability("kubernetes.object.v1/v1", "unschedulable", sdkaction.ConditionEquals, "The node is already schedulable."),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
 			ID:           "drain",
@@ -230,6 +232,34 @@ func (n *NodeResourcer) ExecuteAction(
 	}
 }
 
+// PreviewAction answers a dry run of cordon and uncordon: the patch the write sends,
+// sent with a server-side dry run. It is served for exactly the actions whose
+// descriptor declares a preview, and never calls ExecuteAction. Drain and the taint
+// actions are not one patch, and declare none.
+func (n *NodeResourcer) PreviewAction(
+	ctx context.Context,
+	client *clients.ClientSet,
+	input resource.ActionRequest,
+) (preview sdkaction.Preview, resultErr error) {
+	ctx, telemetry := startPreviewTelemetry(ctx, n.log, "node", input)
+	defer func() { telemetry.finish(resultErr) }()
+	if _, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope); scopeErr != nil {
+		return sdkaction.Preview{}, scopeErr
+	}
+	var patch []byte
+	switch input.Action {
+	case "cordon":
+		patch = cordonPatch(input, true)
+	case "uncordon":
+		patch = cordonPatch(input, false)
+	default:
+		return sdkaction.Preview{}, resource.NewError("UNSUPPORTED", "This action does not answer a dry run")
+	}
+	telemetry.stage, telemetry.operation = "patching", "dry_run_node"
+	return previewPatch(ctx, client.KubeClient.CoreV1().Nodes(), n.GroupVersionResource(),
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
+}
+
 func (n *NodeResourcer) StreamAction(
 	ctx context.Context,
 	client *clients.ClientSet,
@@ -252,11 +282,10 @@ func (n *NodeResourcer) executeCordon(
 	unschedulable bool,
 	telemetry *nativeActionTelemetry,
 ) (resource.Value, error) {
-	patch := fmt.Sprintf(`{"spec":{"unschedulable":%t}}`, unschedulable)
 	telemetry.stage, telemetry.operation = "patching", "patch_node"
 	_, err := client.KubeClient.CoreV1().Nodes().Patch(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		cordonPatch(input, unschedulable), metav1.PatchOptions{},
 	)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err)

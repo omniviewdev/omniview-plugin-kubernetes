@@ -69,6 +69,7 @@ func (c *CronJobResourcer) GetActions(
 			Order:        20,
 			Availability: specFlagAvailability("kubernetes.object.v1/batch/v1", "suspend", sdkaction.ConditionNotEquals, "The CronJob is already suspended."),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
 			ID:           "resume",
@@ -81,6 +82,7 @@ func (c *CronJobResourcer) GetActions(
 			Order:        30,
 			Availability: specFlagAvailability("kubernetes.object.v1/batch/v1", "suspend", sdkaction.ConditionEquals, "The CronJob is not suspended."),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 	}, nil
 }
@@ -107,6 +109,35 @@ func (c *CronJobResourcer) ExecuteAction(
 	default:
 		return resource.Value{}, fmt.Errorf("unknown action: %s", input.Action)
 	}
+}
+
+// PreviewAction answers a dry run of suspend and resume: the patch the write sends,
+// sent with a server-side dry run. It is served for exactly the actions whose
+// descriptor declares a preview, and never calls ExecuteAction. Run Now (trigger)
+// creates a Job, which is not a patch, and declares none.
+func (c *CronJobResourcer) PreviewAction(
+	ctx context.Context,
+	client *clients.ClientSet,
+	input resource.ActionRequest,
+) (preview sdkaction.Preview, resultErr error) {
+	ctx, telemetry := startPreviewTelemetry(ctx, c.log, "cronjob", input)
+	defer func() { telemetry.finish(resultErr) }()
+	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
+	if scopeErr != nil {
+		return sdkaction.Preview{}, scopeErr
+	}
+	var patch []byte
+	switch input.Action {
+	case "suspend":
+		patch = suspendPatch(input, true)
+	case "resume":
+		patch = suspendPatch(input, false)
+	default:
+		return sdkaction.Preview{}, resource.NewError("UNSUPPORTED", "This action does not answer a dry run")
+	}
+	telemetry.stage, telemetry.operation = "patching", "dry_run_cronjob"
+	return previewPatch(ctx, client.KubeClient.BatchV1().CronJobs(namespace), c.GroupVersionResource(),
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
 }
 
 func (c *CronJobResourcer) executeTrigger(
@@ -194,7 +225,6 @@ func (c *CronJobResourcer) executeSuspend(
 	if scopeErr != nil {
 		return resource.Value{}, scopeErr
 	}
-	patch := fmt.Sprintf(`{"spec":{"suspend":%t}}`, suspend)
 	verb, done := "suspend", "suspended"
 	if !suspend {
 		verb, done = "resume", "resumed"
@@ -202,7 +232,7 @@ func (c *CronJobResourcer) executeSuspend(
 	telemetry.stage, telemetry.operation = "patching", "patch_cronjob"
 	_, err := client.KubeClient.BatchV1().CronJobs(namespace).Patch(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		suspendPatch(input, suspend), metav1.PatchOptions{},
 	)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to %s cronjob %s: %w", verb, input.Reference.Address.ID, err)

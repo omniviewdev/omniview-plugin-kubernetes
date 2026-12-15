@@ -104,6 +104,24 @@ it does not start a terminal. Streaming `restart` and unary `rollout-restart` re
 Typed Logs, Shell, and Forward port controls stay with the owning page where supported.
 See [Invocation SDK contract](#invocation-sdk-contract) for authoring guidance.
 
+**Dry run.** Eleven of those actions say what they would change before anyone runs them: Deployment
+`scale`, `rollout-restart`, `pause` and `resume`; StatefulSet `scale` and `rollout-restart`; DaemonSet
+`rollout-restart`; CronJob `suspend` and `resume`; Node `cordon` and `uncordon`. They declare
+`preview: dryRun`. A preview sends the patch the write sends, built by the same function, with the API
+server's own dry run (`dryRun=All`), and lists what differs between the object as it was and the object
+the server answered, as changes at JSON Pointer paths with their values. Nothing is stored, and the SDK
+never gives a dry run to a write handler. The fields a server writes into every object it updates
+(`managedFields`, `resourceVersion`, `generation`) and the status are left out of the changes. What the
+cluster refuses (a permission, an admission policy, a field that is not valid, an object that was
+replaced) comes back as a blocker, in the cluster's own words as one line, and not as an error. A preview
+reads the object as well as patching it, so it needs `get` as well as `patch`; the write needs only
+`patch`. A kind whose history declaration is sensitive (Secrets and ConfigMaps) shows paths and no
+values, in its changes and in what the cluster said; none of the eleven is one. Streaming `restart`,
+`drain`, the taint actions, Run Now and the Helm actions declare no preview, and a request for one of
+them is refused before it reaches the cluster. The cluster must serve dry run (Kubernetes 1.19 and
+later). A host built on plugin-sdk v0.45.0 or older refuses the action lists of the five kinds that carry
+the member, so it lists none of their actions (see [MIGRATING.md](MIGRATING.md)).
+
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
 (`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package.
 Import list, detail and shell contribution types from `@omniviewdev/runtime/ui/pages/v1`.
@@ -1260,6 +1278,14 @@ implement its handler there. Catalog assembly publishes the declaration for the 
 type and scope. Keep action requests, resource references, and tagged values in `pkg/resource/v2`.
 Keep destructive confirmation on the descriptor; the native host requests approval.
 Do not add page-local copies of action lists or a second action approval dialog.
+
+An action that is one patch of its object (scale, pause, cordon, restart) can declare
+`Preview: sdkaction.PreviewDryRun`. Build its patch once, in `resourcers/native_patch.go`; the write
+sends it, and the resourcer's `PreviewAction` sends the same bytes through `previewPatch`, which asks the
+API server for a dry run and describes the difference. Declare a preview only when the backend honours a
+dry run: an action that is not one patch (a stream, a create, a delete, a Helm release) cannot be
+answered this way, and a backend that ignores a dry run would perform the change. The declarations are
+listed in `TestActionPreviewDeclarationsAcrossThePlugin`, so a new one is a change to that list.
 
 For a worked cordon example and migration steps, see the host's
 [action author docs](https://github.com/omniviewdev/omniview/tree/main/docs/actions).

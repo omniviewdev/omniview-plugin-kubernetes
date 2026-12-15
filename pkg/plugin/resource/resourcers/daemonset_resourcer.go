@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 )
 
@@ -68,6 +69,7 @@ func (d *DaemonSetResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: false, Palette: new(false), Agent: nil},
 			Confirmation: rolloutRestartConfirmation("DaemonSet"),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 	}, nil
 }
@@ -83,6 +85,28 @@ func (d *DaemonSetResourcer) ExecuteAction(
 	default:
 		return resource.Value{}, fmt.Errorf("unknown action: %s", input.Action)
 	}
+}
+
+// PreviewAction answers a dry run of the rollout restart: the patch the write sends,
+// sent with a server-side dry run. It is served for exactly the actions whose
+// descriptor declares a preview, and never calls ExecuteAction.
+func (d *DaemonSetResourcer) PreviewAction(
+	ctx context.Context,
+	client *clients.ClientSet,
+	input resource.ActionRequest,
+) (preview sdkaction.Preview, resultErr error) {
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", input.Action+".preview", input)
+	defer func() { diagnostic.finish(resultErr) }()
+	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
+	if scopeErr != nil {
+		return sdkaction.Preview{}, scopeErr
+	}
+	if input.Action != "rollout-restart" {
+		return sdkaction.Preview{}, resource.NewError("UNSUPPORTED", "This action does not answer a dry run")
+	}
+	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
+	return previewPatch(ctx, client.KubeClient.AppsV1().DaemonSets(namespace), d.GroupVersionResource(),
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, rolloutRestartPatch(input, time.Now()))
 }
 
 func (d *DaemonSetResourcer) StreamAction(
