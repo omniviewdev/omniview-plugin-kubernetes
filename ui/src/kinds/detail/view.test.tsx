@@ -325,13 +325,13 @@ describe('the sections a kind adds', () => {
 describe('a card the kind adds, with a state, a control and a surface of its own', () => {
   const opened = vi.fn();
   const added = card('certificate', 'Certificate', [textFact('to', 'Issued to', 'web.example.com'), { id: 'status', label: 'Status', value: { kind: 'status', word: 'Expires soon', role: 'attention', tip: 'Expires in 12 days' } }], {
-    action: { label: 'View certificate', icon: 'shield-check', onSelect: opened },
+    action: { label: 'View certificate', onSelect: opened },
     layer: <aside data-testid="viewer">Viewer</aside>,
   });
   const section = () => overviewTab(detailView({ ...OVERVIEW, sections: presentSections(added) }, inputs())).sections.find((candidate): candidate is DetailKvSection => candidate.id === 'certificate');
 
   it('has the control in its heading, as the page draws a list\'s', () => {
-    expect(section()?.action).toEqual({ label: 'View certificate', icon: 'shield-check', onSelect: opened });
+    expect(section()?.action).toEqual({ label: 'View certificate', onSelect: opened });
   });
 
   it('draws a state as the glyph of its role beside the platform\'s word, and says what the word alone does not in its tip', () => {

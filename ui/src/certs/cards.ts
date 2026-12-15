@@ -92,7 +92,7 @@ export function certificateSection(inspection: Inspection, now: number, viewer: 
       : card('certificate', 'Certificate', [textFact('unread', 'Certificate', named.bundle.skipped > 0 || named.bundle.blocks.length > 0 ? `${named.key} could not be read as a certificate` : `${named.key} holds no certificate`)], {
           placement: 'main',
           priority: 15,
-          ...(named.bundle.blocks.length > 0 || named.bundle.skipped > 0 ? { action: { label: 'View details', icon: 'shield-check' as const, onSelect: viewer.open }, layer: viewer.layer } : {}),
+          ...(named.bundle.blocks.length > 0 || named.bundle.skipped > 0 ? { action: { label: 'View details', onSelect: viewer.open }, layer: viewer.layer } : {}),
         });
   }
 
@@ -112,7 +112,7 @@ export function certificateSection(inspection: Inspection, now: number, viewer: 
       chain.length > 1 ? textFact('chain', 'Chain', `${plural(chain.length, 'certificate')} in ${source.key}`) : undefined,
       keyFact(inspection, source, leaf.block),
     ],
-    { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', icon: 'shield-check', onSelect: viewer.open }, layer: viewer.layer },
+    { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open }, layer: viewer.layer },
   );
 }
 
@@ -130,7 +130,7 @@ export function bundlesSection(inspection: Inspection, now: number, viewer: View
     const tip = first === undefined ? plural(certificates.length, 'certificate') : `${plural(certificates.length, 'certificate')}. ${nameTitle(first.certificate.subject)}: ${validityLine(first, first.certificate.notBefore, now)}`;
     return [stateFact(`bundle-${source.key}`, source.key, worst, tip)];
   });
-  return card('certificates', 'Certificates', rows, { columns: 1, placement: 'main', priority: 15, action: { label: 'View certificates', icon: 'shield-check', onSelect: viewer.open }, layer: viewer.layer });
+  return card('certificates', 'Certificates', rows, { columns: 1, placement: 'main', priority: 15, action: { label: 'View certificates', onSelect: viewer.open }, layer: viewer.layer });
 }
 
 const CREDENTIAL_WORDS: Readonly<Record<Registry['credential'], string>> = { password: 'Password', token: 'Token', none: 'No credential' };
