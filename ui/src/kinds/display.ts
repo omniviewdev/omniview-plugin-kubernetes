@@ -58,6 +58,8 @@ export function watchedRatioCell(ratio: Ratio | undefined, reason: string): Cell
   return ratio.ready < ratio.total ? { kind: 'status', label: text, role: 'attention', tip: `${ratio.ready} of ${ratio.total} ready` } : mono(text);
 }
 
+const BOOLEAN_WORD = /^(?:yes|no|true|false)$/i;
+
 /** A state with its role: work that waits to start (`Pending`) is drawn with the clock, work under way with the loader (design 13 SR1; plan E8). No state is a dash that says why. */
 export function stateCell(state: { readonly word: string; readonly role: StatusRole; readonly tip?: string | undefined } | undefined, reason: string): Cell {
   if (state === undefined) {
@@ -65,6 +67,11 @@ export function stateCell(state: { readonly word: string; readonly role: StatusR
   }
 
   const { word, role, tip } = state;
+  // The kit's status draws a bare boolean as plain words and drops its tip (a condition named `Yes` or `False`), so the words keep their message as a text cell.
+  if (tip !== undefined && BOOLEAN_WORD.test(word)) {
+    return { kind: 'text', text: word, tip };
+  }
+
   return { kind: 'status', label: word, role, ...(role === 'progress' && word === 'Pending' ? { queued: true as const } : {}), ...(tip === undefined ? {} : { tip }) };
 }
 
