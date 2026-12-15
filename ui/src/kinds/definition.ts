@@ -7,7 +7,7 @@ import type { LocatedObject } from '../extensions/object';
 import type { TemplateSubject } from '../podspec/subject';
 
 import type { DataSpec } from './data/spec';
-import type { KindOverview, ObjectRef } from './detail/overview';
+import type { KindOverview, ObjectRef, OverviewSection } from './detail/overview';
 
 // What a kind of Kubernetes object is, to the plugin's list pages: the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4; MOCK k8s-resource-definitions.js:1053-1086;
 // ch17 K60 and K61). ONE generic list page (`list.tsx`) draws any kind from its definition and reads it through ONE data hook (`useKindRows.ts`); the page and the hook know no kind, and a
@@ -167,6 +167,13 @@ export type KindSessionInput = {
   readonly scope: string;
 };
 
+/** What a kind's `useSections` is given. `record` and `target` are both present or both absent. */
+export type KindSectionsInput = {
+  readonly pluginID: string;
+  readonly record: HostRecord | undefined;
+  readonly target: ResolvedResourceTarget | undefined;
+};
+
 export type DetailTabContribution = {
   readonly tab: DetailTab;
   /** The body owns its scrolling and fills the space under the detail tab strip. Documents leave this off. */
@@ -201,6 +208,12 @@ export type KindDetail = {
    * (`detail/template.ts`). A kind that has it has the Containers tab on its page, which the definition of the page says before any data is read; no other kind has the tab, and the generic page never asks which kind it is drawing.
    */
   readonly podTemplate?: (record: HostRecord) => TemplateSubject;
+  /**
+   * Sections the page adds to its Overview that no record holds: what the BACKEND says of the object (an action or a getter of the plugin's Go side) and keeps current. The same hook runs on every render of the page, whether it has anything to add or not;
+   * `record` and `target` are undefined until the page has read the object and can name its current version (the same fence as a tab's). A kind never reads a list of other objects here: a fact about other objects is the backend's or the host history's to
+   * state. What the hook returns is drawn after the kind's own sections, by the one generic view.
+   */
+  readonly useSections?: (input: KindSectionsInput) => readonly OverviewSection[];
   /** This page places the host's confirmed Delete control in the danger slot. */
   readonly hostDelete?: true;
   /**

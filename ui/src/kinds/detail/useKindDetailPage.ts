@@ -15,7 +15,7 @@ import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '.
 import type { KindFailureKind } from '../state';
 
 import type { useDetailEditor } from './editor/useDetailEditor';
-import type { KindOverview, ObjectRef } from './overview';
+import type { KindOverview, ObjectRef, OverviewSection } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
 import { detailView, objectTabContent } from './view';
@@ -31,9 +31,11 @@ export type DetailedKind<TRow extends KindRow = KindRow> = KindDefinition<TRow> 
 export const hasOverview = <TRow extends KindRow>(kind: KindDefinition<TRow>): kind is DetailedKind<TRow> => kind.detail?.overview !== undefined;
 
 const NO_SESSIONS: KindSessions = {};
+const NO_SECTIONS: readonly OverviewSection[] = [];
 
 /** Keep the same session hook throughout the life of a page. */
 const noSessions = (): KindSessions => NO_SESSIONS;
+const noSections = (): readonly OverviewSection[] => NO_SECTIONS;
 
 // The factory chooses one source hook for the life of the page, like it does for sessions.
 const usePlainSource = (source: DetailSource): Pick<DetailPageViewV1, 'source'> => ({ source });
@@ -187,9 +189,17 @@ export function useKindDetailPage(
     : undefined;
   // A reset can renew the native witness for the same record object. Never cache the old witness under the record's identity.
   const placement = object && placeExtensions?.(object, capabilities);
+  // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
+  const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
+  const added = (kind.detail.useSections ?? noSections)({
+    pluginID: plugin,
+    record: readable ? view.readableRecord : undefined,
+    target: readable ? view.readableTarget : undefined,
+  });
+  const shown = overview !== undefined && added.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added] } : overview;
   const ordinary =
-    overview !== undefined && (status.kind === 'ready' || status.kind === 'failed')
-      ? detailView(overview, {
+    shown !== undefined && (status.kind === 'ready' || status.kind === 'failed')
+      ? detailView(shown, {
           kind: kind.kind, namespace, age, resolve, visual, containers,
           commands: danger === undefined ? sessions.commands : { ...sessions.commands, danger },
           dialog: sessions.dialog,
