@@ -111,7 +111,7 @@ func (p *kubernetesProvider) namespaceSummaryAction(ctx context.Context, client 
 	if request.TypeTarget != nil {
 		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
 	}
-	if request.Input.Kind != "" && request.Input.Kind != "null" && !(request.Input.Kind == "map" && len(request.Input.Map) == 0) {
+	if request.Input.Kind != "" && request.Input.Kind != "null" && (request.Input.Kind != "map" || len(request.Input.Map) != 0) {
 		return result, resourcev2.NewError("INVALID_REQUEST", "A Namespace summary takes no input")
 	}
 	if client == nil || client.KubeClient == nil || client.MetadataClient == nil {
@@ -260,7 +260,6 @@ func namespaceCount(ctx context.Context, meta metadata.Interface, resource schem
 
 // failing is a workload that is not running as it should, as the page names it.
 type failing struct {
-	rank                  int // 0 for the kind's order in the page, then the name.
 	severity              string
 	typeToken, kind, name string
 	reason, message       string
