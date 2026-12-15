@@ -129,11 +129,11 @@ func TestReleaseFactsLinkMembersToTheirSupplyingChart(t *testing.T) {
 		facts.ChartSources: resource.StringsFact([]string{"https://github.com/prometheus-community/helm-charts"}),
 	}, derived.Facts)
 	require.Equal(t, []resource.DerivedLink{
-		{Relation: resource.LinkRelationMember, Target: member("k8s:/services", "observability", "non-brand-service"), Facts: map[string]resource.FactValue{
+		{Relation: resource.LinkRelationMemberOf, Direction: resource.EdgeIncoming, Target: member("k8s:/services", "observability", "non-brand-service"), Facts: map[string]resource.FactValue{
 			facts.Chart: resource.StringFact("grafana"), facts.ChartRepository: resource.StringFact("oci://ghcr.io/grafana-community/helm-charts"),
 		}},
-		{Relation: resource.LinkRelationMember, Target: member("k8s:/configmaps", "observability", "parent-dashboard"), Facts: root},
-		{Relation: resource.LinkRelationMember, Target: member("k8s:rbac.authorization.k8s.io/clusterroles", "", "stack-reader"), Facts: root},
+		{Relation: resource.LinkRelationMemberOf, Direction: resource.EdgeIncoming, Target: member("k8s:/configmaps", "observability", "parent-dashboard"), Facts: root},
+		{Relation: resource.LinkRelationMemberOf, Direction: resource.EdgeIncoming, Target: member("k8s:rbac.authorization.k8s.io/clusterroles", "", "stack-reader"), Facts: root},
 	}, derived.Links)
 
 	failed := stackRelease(stackManifest)

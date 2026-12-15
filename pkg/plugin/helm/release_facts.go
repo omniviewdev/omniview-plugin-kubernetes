@@ -227,7 +227,8 @@ func memberLinks(membership *releaseMembership, ref resource.ResourceReference, 
 		}
 		indices[address] = len(links)
 		links = append(links, resource.DerivedLink{
-			Relation: resource.LinkRelationMember,
+			Relation:  resource.LinkRelationMemberOf,
+			Direction: resource.EdgeIncoming,
 			Target: resource.ResourceReference{Address: resource.ResourceAddress{
 				Provider: ref.Address.Provider, Authority: ref.Address.Authority, Type: target.Type, Scope: scope, ID: member.name,
 			}},

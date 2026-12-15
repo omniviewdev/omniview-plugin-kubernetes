@@ -239,7 +239,7 @@ func TestPodRelationships_Types(t *testing.T) {
 	for _, rel := range rels {
 		expectedTargets[rel.TargetType] = true
 		assert.NotNil(t, rel.Extractor, "extractor should be set for %s", rel.TargetType)
-		assert.Equal(t, "fieldPath", rel.Extractor.Method)
+		assert.Equal(t, resource.MethodFieldPath, rel.Extractor.Method)
 		assert.NotEmpty(t, rel.Extractor.FieldPath)
 	}
 	for key, found := range expectedTargets {

@@ -19,7 +19,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "owned by", Direction: resource.EdgeIncoming,
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="ReplicaSet").name`,
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="ReplicaSet").name`,
 				},
 			},
 			{
@@ -27,7 +27,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "owned by", Direction: resource.EdgeIncoming,
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="DaemonSet").name`,
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="DaemonSet").name`,
 				},
 			},
 			{
@@ -35,7 +35,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "owned by", Direction: resource.EdgeIncoming,
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="StatefulSet").name`,
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="StatefulSet").name`,
 				},
 			},
 			{
@@ -43,7 +43,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "owned by", Direction: resource.EdgeIncoming,
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="Job").name`,
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="Job").name`,
 				},
 			},
 			// Direct references
@@ -51,7 +51,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Type: resource.RelRunsOn, TargetType: "k8s:/nodes",
 				Label: "runs on", TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.nodeName",
+					Method: resource.MethodFieldPath, FieldPath: "spec.nodeName",
 				},
 			},
 			// What the Pod's spec reads from its namespace: the account it runs as, the claims, ConfigMaps and Secrets its volumes and variables name, and what it pulls images with.
@@ -77,7 +77,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "owned by", Direction: resource.EdgeIncoming,
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="Deployment").name`,
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="Deployment").name`,
 				},
 			},
 		},
@@ -89,7 +89,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "owned by", Direction: resource.EdgeIncoming,
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="CronJob").name`,
+					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="CronJob").name`,
 				},
 			},
 		}, podSpecReferences("spec.template.spec")...),
@@ -148,7 +148,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "pulls images with",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "imagePullSecrets.#.name",
+					Method: resource.MethodFieldPath, FieldPath: "imagePullSecrets.#.name",
 				},
 			},
 			{
@@ -156,7 +156,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "lists as its token",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "secrets.#.name",
+					Method: resource.MethodFieldPath, FieldPath: "secrets.#.name",
 				},
 			},
 		},
@@ -169,7 +169,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "routes to",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.rules.#.http.paths.#.backend.service.name|@flatten",
+					Method: resource.MethodFieldPath, FieldPath: "spec.rules.#.http.paths.#.backend.service.name|@flatten",
 				},
 			},
 			{
@@ -177,7 +177,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "routes to",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.defaultBackend.service.name",
+					Method: resource.MethodFieldPath, FieldPath: "spec.defaultBackend.service.name",
 				},
 			},
 			{
@@ -185,14 +185,14 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "uses",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.tls.#.secretName",
+					Method: resource.MethodFieldPath, FieldPath: "spec.tls.#.secretName",
 				},
 			},
 			{
 				Type: resource.RelUses, TargetType: "k8s:networking.k8s.io/ingressclasses",
 				Label: "uses", TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.ingressClassName",
+					Method: resource.MethodFieldPath, FieldPath: "spec.ingressClassName",
 				},
 			},
 		},
@@ -203,14 +203,14 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Type: resource.RelUses, TargetType: "k8s:/persistentvolumes",
 				Label: "uses", TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.volumeName",
+					Method: resource.MethodFieldPath, FieldPath: "spec.volumeName",
 				},
 			},
 			{
 				Type: resource.RelUses, TargetType: "k8s:storage.k8s.io/storageclasses",
 				Label: "uses", TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.storageClassName",
+					Method: resource.MethodFieldPath, FieldPath: "spec.storageClassName",
 				},
 			},
 		},
@@ -221,7 +221,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Type: resource.RelUses, TargetType: "k8s:storage.k8s.io/storageclasses",
 				Label: "uses", TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.storageClassName",
+					Method: resource.MethodFieldPath, FieldPath: "spec.storageClassName",
 				},
 			},
 		},
@@ -249,7 +249,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "selects",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "labelSelector", FieldPath: "spec.selector",
+					Method: resource.MethodLabelSelector, FieldPath: "spec.selector",
 				},
 			},
 		},
@@ -264,7 +264,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "selects",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "labelSelectorObject", FieldPath: "spec.podSelector",
+					Method: resource.MethodLabelSelectorObject, FieldPath: "spec.podSelector",
 				},
 			},
 		},
@@ -276,7 +276,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "selects",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "labelSelectorObject", FieldPath: "spec.selector",
+					Method: resource.MethodLabelSelectorObject, FieldPath: "spec.selector",
 				},
 			},
 		},
@@ -287,7 +287,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Type: resource.RelUses, TargetType: "k8s:rbac.authorization.k8s.io/clusterroles",
 				Label: "uses", TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "roleRef.name",
+					Method: resource.MethodFieldPath, FieldPath: "roleRef.name",
 				},
 			},
 		},

@@ -268,7 +268,7 @@ func TestControllerLinkNamesOnlyTheSingleController(t *testing.T) {
 		t.Fatalf("a non-controller owner is linked: %+v", links)
 	}
 	links := derive(t, "", "pods", "Pod", withOwners(owner, controlling(owner))).Links
-	want := resource.DerivedLink{Relation: resource.LinkRelationController, UID: "rs-uid", Target: resource.ResourceReference{Address: resource.ResourceAddress{
+	want := resource.DerivedLink{Relation: resource.LinkRelationOwns, Direction: resource.EdgeIncoming, UID: "rs-uid", Target: resource.ResourceReference{Address: resource.ResourceAddress{
 		Provider: "kubernetes", Authority: "cluster", Type: "k8s:apps/replicasets", ID: "grafana-7c8b",
 		Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: "observability"}},
 	}}}
