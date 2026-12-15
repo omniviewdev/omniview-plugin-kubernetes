@@ -1,0 +1,135 @@
+import { callAction, ErrorTypes, jsonToValue, parseAppError, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+
+import { isObject } from '../object';
+
+import { base64Of } from './bytes';
+import { bytesOfContent, textOfContent, type Content } from './content';
+import { encodingOf, type Change } from './draft';
+
+// What the page asks of the plugin's backend to change the data of an object, and what it hears back. The new UI's runtime entry has no write of the SDK's `update` operation, so a save is the plugin's own action,
+// `kubernetes.data-update.v1` (`pkg/plugin/resource/editor_data_update.go`), which reads the object itself and changes the keys it is told to, each against the value the person saw of it. A refusal is said in the words of its
+// class, never in the words the cluster sent.
+
+export const DATA_UPDATE_ACTION = 'kubernetes.data-update.v1';
+export const DATA_ACCESS_ACTION = 'kubernetes.data-access.v1';
+
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+const written = (content: Content): { readonly encoding: 'text' | 'base64'; readonly value: string } => {
+  const text = textOfContent(content);
+  return text === undefined ? { encoding: 'base64', value: base64Of(bytesOfContent(content)) } : { encoding: 'text', value: text };
+};
+
+/** What one change says to the action: the key, what to do, the value written as text or base64 and what the person saw of the key. */
+function changeJson(change: Change): Json {
+  const item: Record<string, Json> = { op: change.op, key: change.key };
+  if (change.op === 'set') {
+    const encoding = encodingOf(change);
+    item.encoding = encoding;
+    item.value = encoding === 'text' ? (textOfContent(change.value) ?? '') : base64Of(bytesOfContent(change.value));
+  }
+
+  if (change.base !== undefined) {
+    item.base = change.base === 'absent' ? { absent: true } : written(change.base);
+  }
+
+  if (change.force) {
+    item.force = true;
+  }
+
+  return item;
+}
+
+/** The input of `kubernetes.data-update.v1` for a draft's changes, made against a version. */
+export const saveInput = (version: string, changes: readonly Change[]): Json => ({ resourceVersion: version, changes: changes.map(changeJson) });
+
+export type SaveResult =
+  | { readonly status: 'saved'; readonly version: string }
+  | { readonly status: 'conflict'; readonly version: string; readonly keys: readonly string[] };
+
+/** The answer of the action as a result, or undefined for an answer that is not the one the action declares. */
+export function resultOf(answer: unknown): SaveResult | undefined {
+  if (!isObject(answer) || typeof answer.resourceVersion !== 'string') {
+    return undefined;
+  }
+
+  if (answer.status === 'saved') {
+    return { status: 'saved', version: answer.resourceVersion };
+  }
+
+  if (answer.status === 'conflict' && Array.isArray(answer.keys) && answer.keys.every((key): key is string => typeof key === 'string')) {
+    return { status: 'conflict', version: answer.resourceVersion, keys: answer.keys };
+  }
+
+  return undefined;
+}
+
+/** Why a save or a read of access did not happen, in the words of its class. */
+export type Failure =
+  | { readonly kind: 'forbidden'; readonly message: string }
+  | { readonly kind: 'immutable'; readonly message: string }
+  | { readonly kind: 'replaced'; readonly message: string }
+  | { readonly kind: 'moved'; readonly message: string }
+  | { readonly kind: 'limit'; readonly message: string }
+  | { readonly kind: 'invalid'; readonly message: string }
+  | { readonly kind: 'gone'; readonly message: string }
+  | { readonly kind: 'declined'; readonly message: string }
+  | { readonly kind: 'cancelled'; readonly message: string }
+  | { readonly kind: 'unavailable'; readonly message: string };
+
+/** What a rejection of the host's call says: the class the host gave it, in this page's words. */
+export function failureOf(error: unknown): Failure {
+  const { type, code, status } = parseAppError(error);
+  if (type === ErrorTypes.CANCELLED) {
+    return { kind: 'cancelled', message: 'Cancelled' };
+  }
+
+  switch (code) {
+    case 'DECLINED':
+      return { kind: 'declined', message: 'Not approved' };
+    case 'FORBIDDEN':
+      return { kind: 'forbidden', message: 'You may not update this' };
+    case 'UNSUPPORTED':
+      return { kind: 'immutable', message: 'This cannot be changed' };
+    case 'NOT_FOUND':
+      return { kind: 'gone', message: 'It no longer exists' };
+    case 'CONFLICT':
+      return { kind: 'replaced', message: 'It changed while saving' };
+    case 'RESOURCE_LIMIT':
+      return { kind: 'limit', message: 'Over 1 MiB' };
+    case 'INVALID_REQUEST':
+      return { kind: 'invalid', message: 'The cluster refused it' };
+    default:
+      return status === 403 ? { kind: 'forbidden', message: 'You may not update this' } : { kind: 'unavailable', message: 'Not saved' };
+  }
+}
+
+/** What a page asks of the backend for one object: the host's one-shot call, which keeps nothing of the answer. */
+export type DataActions = {
+  readonly update: (version: string, changes: readonly Change[], signal?: AbortSignal) => Promise<SaveResult>;
+  /** Whether the cluster lets the person update the object. */
+  readonly access: (signal?: AbortSignal) => Promise<boolean>;
+};
+
+export function dataActions(pluginID: string, route: AccessRoute, reference: ResourceReference): DataActions {
+  const run = async (action: string, input: Json, signal: AbortSignal | undefined): Promise<unknown> =>
+    valueToJSON(await callAction({ pluginID, ...(signal === undefined ? {} : { signal }), request: { route, reference, action, input: jsonToValue(input) } }));
+  return {
+    update: async (version, changes, signal) => {
+      const result = resultOf(await run(DATA_UPDATE_ACTION, saveInput(version, changes), signal));
+      if (result === undefined) {
+        throw new TypeError('The answer is not the one the action declares.');
+      }
+
+      return result;
+    },
+    access: async (signal) => {
+      const answer = await run(DATA_ACCESS_ACTION, {}, signal);
+      if (!isObject(answer) || typeof answer.update !== 'boolean') {
+        throw new TypeError('The answer is not the one the action declares.');
+      }
+
+      return answer.update;
+    },
+  };
+}

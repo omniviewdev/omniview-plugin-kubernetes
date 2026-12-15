@@ -1,0 +1,135 @@
+import * as runtime from '@omniviewdev/runtime/ui/v2';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { bytesContent, textContent } from './content';
+import type { Change } from './draft';
+import { DATA_ACCESS_ACTION, DATA_UPDATE_ACTION, dataActions, failureOf, resultOf, saveInput } from './save';
+
+// What a save says to the plugin's action, and what the page makes of the answer and of a refusal. The input is held to the shape the Go side declares (`editor_data_update.go`, whose tests check the same JSON against the
+// descriptor's schema), and a refusal is said in the words of its class.
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
+
+const call = vi.mocked(runtime.callAction);
+
+const ROUTE = { connection: 'kind-a' };
+const REFERENCE = {
+  address: { provider: 'kubernetes', authority: 'local:a', type: 'k8s:/configmaps', scope: [{ dimension: 'namespace', value: 'shop' }], id: 'settings' },
+  incarnation: 'uid-settings',
+};
+
+const set = (over: Partial<Extract<Change, { op: 'set' }>>): Change => ({ op: 'set', key: 'k', value: textContent('v'), base: undefined, force: false, field: undefined, ...over });
+
+describe('the input of a save', () => {
+  it('names the version and the keys, each with how its value is written and what the person saw of it', () => {
+    const changes: readonly Change[] = [
+      set({ key: 'app.yaml', value: textContent('debug: true\n'), base: textContent('debug: false\n'), field: 'data' }),
+      set({ key: 'blob', value: bytesContent(Uint8Array.of(0xff, 0, 1)), base: bytesContent(Uint8Array.of(0xfe)), field: 'binaryData' }),
+      set({ key: 'fresh', value: textContent('new'), base: 'absent' }),
+      set({ key: 'text-in-binary', value: textContent('now text'), field: 'binaryData' }),
+      { op: 'remove', key: 'old', base: textContent('gone'), force: false },
+      { op: 'remove', key: 'blind', base: undefined, force: true },
+    ];
+    expect(saveInput('41', changes)).toEqual({
+      resourceVersion: '41',
+      changes: [
+        { op: 'set', key: 'app.yaml', encoding: 'text', value: 'debug: true\n', base: { encoding: 'text', value: 'debug: false\n' } },
+        { op: 'set', key: 'blob', encoding: 'base64', value: '/wAB', base: { encoding: 'base64', value: '/g==' } },
+        { op: 'set', key: 'fresh', encoding: 'text', value: 'new', base: { absent: true } },
+        { op: 'set', key: 'text-in-binary', encoding: 'base64', value: 'bm93IHRleHQ=' },
+        { op: 'remove', key: 'old', base: { encoding: 'text', value: 'gone' } },
+        { op: 'remove', key: 'blind', force: true },
+      ],
+    });
+  });
+
+  it('writes bytes that read as text as text, so that what the cluster compares is what it holds', () => {
+    expect(saveInput('1', [set({ value: bytesContent(new TextEncoder().encode('plain')), field: undefined })])).toEqual({ resourceVersion: '1', changes: [{ op: 'set', key: 'k', encoding: 'text', value: 'plain' }] });
+  });
+});
+
+describe('the answer of a save', () => {
+  it('is saved with the version it wrote, or a conflict with the keys that differ', () => {
+    expect(resultOf({ status: 'saved', resourceVersion: '8' })).toEqual({ status: 'saved', version: '8' });
+    expect(resultOf({ status: 'conflict', resourceVersion: '9', keys: ['a', 'b'] })).toEqual({ status: 'conflict', version: '9', keys: ['a', 'b'] });
+  });
+
+  it.each([
+    ['no version', { status: 'saved' }],
+    ['a version that is no text', { status: 'saved', resourceVersion: 8 }],
+    ['a status it does not know', { status: 'merged', resourceVersion: '8' }],
+    ['a conflict with no keys', { status: 'conflict', resourceVersion: '9' }],
+    ['a conflict with keys that are no text', { status: 'conflict', resourceVersion: '9', keys: [1] }],
+    ['no object', 'saved'],
+    ['nothing', null],
+  ])('is refused for %s', (_what, answer) => {
+    expect(resultOf(answer)).toBeUndefined();
+  });
+});
+
+function refusal(code: string, type: string, status: number): Error {
+  return Object.assign(new Error('The host said something.'), { type, code, status, title: 'Title', detail: 'The host said something.', recovery: 'none' });
+}
+
+describe('why a save did not happen', () => {
+  it.each([
+    ['FORBIDDEN', runtime.ErrorTypes.RESOURCE_FORBIDDEN, 403, 'forbidden'],
+    ['UNSUPPORTED', runtime.ErrorTypes.NOT_IMPLEMENTED, 501, 'immutable'],
+    ['NOT_FOUND', runtime.ErrorTypes.RESOURCE_NOT_FOUND, 404, 'gone'],
+    ['CONFLICT', runtime.ErrorTypes.RESOURCE_CONFLICT, 409, 'replaced'],
+    ['RESOURCE_LIMIT', runtime.ErrorTypes.RESOURCE_LIMIT, 429, 'limit'],
+    ['INVALID_REQUEST', runtime.ErrorTypes.VALIDATION, 400, 'invalid'],
+    ['DECLINED', runtime.ErrorTypes.ACTION_DECLINED, 499, 'declined'],
+    ['UNAVAILABLE', runtime.ErrorTypes.CONNECTION_FAILED, 503, 'unavailable'],
+    ['TIMEOUT', runtime.ErrorTypes.RESOURCE_TIMEOUT, 408, 'unavailable'],
+  ])('%s is %s', (code, type, status, kind) => {
+    expect(failureOf(refusal(code, type, status)).kind).toBe(kind);
+  });
+
+  it('says a cancelled call was cancelled, and a failure that has no class in words of its own that it did not save', () => {
+    expect(failureOf(Object.assign(new Error('x'), { name: 'AbortError' })).kind).toBe('cancelled');
+    expect(failureOf(new Error('boom')).kind).toBe('unavailable');
+    expect(failureOf('nonsense').kind).toBe('unavailable');
+  });
+
+  it('never carries the words the host or the cluster sent', () => {
+    expect(failureOf(refusal('FORBIDDEN', runtime.ErrorTypes.RESOURCE_FORBIDDEN, 403)).message).not.toContain('host said');
+    expect(JSON.stringify(failureOf(refusal('INVALID_REQUEST', runtime.ErrorTypes.VALIDATION, 400)))).not.toContain('host said');
+  });
+});
+
+describe('the calls', () => {
+  beforeEach(() => {
+    call.mockReset();
+  });
+
+  it('runs the update for the object the page read, against its incarnation, and answers what it says', async () => {
+    call.mockResolvedValue(runtime.jsonToValue({ status: 'saved', resourceVersion: '8' }));
+    const controller = new AbortController();
+    const changes: readonly Change[] = [{ op: 'remove', key: 'old', base: undefined, force: false }];
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', changes, controller.signal)).resolves.toEqual({ status: 'saved', version: '8' });
+    expect(call).toHaveBeenCalledWith({
+      pluginID: 'kubernetes',
+      signal: controller.signal,
+      request: { route: ROUTE, reference: REFERENCE, action: DATA_UPDATE_ACTION, input: runtime.jsonToValue(saveInput('7', changes)) },
+    });
+  });
+
+  it('asks whether the person may update, and nothing else', async () => {
+    call.mockResolvedValue(runtime.jsonToValue({ update: false }));
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).access()).resolves.toBe(false);
+    expect(call).toHaveBeenCalledWith({ pluginID: 'kubernetes', request: { route: ROUTE, reference: REFERENCE, action: DATA_ACCESS_ACTION, input: runtime.jsonToValue({}) } });
+  });
+
+  it('refuses an answer that is not the one the action declares', async () => {
+    call.mockResolvedValue(runtime.jsonToValue({ status: 'merged' }));
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', [], undefined)).rejects.toBeInstanceOf(TypeError);
+    call.mockResolvedValue(runtime.jsonToValue({ update: 'yes' }));
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).access()).rejects.toBeInstanceOf(TypeError);
+  });
+
+  it('lets the host\'s refusal through as it came, so that its class can be read', async () => {
+    const failure = refusal('FORBIDDEN', runtime.ErrorTypes.RESOURCE_FORBIDDEN, 403);
+    call.mockRejectedValue(failure);
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', [], undefined)).rejects.toBe(failure);
+  });
+});
