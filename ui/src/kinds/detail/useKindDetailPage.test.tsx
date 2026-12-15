@@ -507,3 +507,33 @@ describe('useKindDetailPage: the Containers tab', () => {
     expect(mount({}, WITH).result.current.source.view).toBeUndefined();
   });
 });
+
+describe('useKindDetailPage: sections a kind adds from its backend', () => {
+  const section = { kind: 'card', id: 'access', title: 'Access', rows: [{ id: 'row', label: 'Bindings', value: { kind: 'text', text: '2' } }] } as const;
+  const useSections = vi.fn<NonNullable<KindDetail['useSections']>>(() => [section]);
+  const WITH = { ...DEPLOYMENT, detail: { ...DEPLOYMENT.detail, useSections } } as DetailedKind;
+  const target = { targetId: 'target' } as never;
+
+  it('draws them after the kind\'s own sections, in the Overview', () => {
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    const overview = mount({}, WITH).result.current.source.view?.tabs.overview;
+    expect(overview?.kind === 'overview' && overview.sections.map(({ id }) => id)).toEqual(['access']);
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', record: RECORD, target });
+  });
+
+  it('gives the hook no record until the page can name the object\'s version, and still runs it', () => {
+    useKindObject.mockReturnValue(view({ readableRecord: undefined, readableTarget: undefined }));
+    mount({}, WITH);
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', record: undefined, target: undefined });
+    cleanup();
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    mount({ params: { namespace: 'checkout', name: 'cart-api', connection: 'kind-a' } }, WITH);
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', record: undefined, target: undefined });
+  });
+
+  it('adds nothing for a kind that has none', () => {
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    const overview = mount().result.current.source.view?.tabs.overview;
+    expect(overview?.kind === 'overview' && overview.sections.some(({ id }) => id === 'access')).toBe(false);
+  });
+});
