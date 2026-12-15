@@ -1225,3 +1225,28 @@ func BenchmarkWorkloadRBACFilterWindows(b *testing.B) {
 		})
 	}
 }
+
+func TestWorkloadRBACSourcesSayWhichSubjectReachesTheAccount(t *testing.T) {
+	subject := workloadServiceAccount{name: "runner", namespace: "team"}
+	client := kubefake.NewSimpleClientset(
+		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "everyone"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"},
+			Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:serviceaccounts"}}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "mixed"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "read"},
+			Subjects: []rbacv1.Subject{{Kind: "Group", Name: "system:serviceaccounts:team"}, {Kind: "User", Name: "system:serviceaccount:team:runner"}, {Kind: "ServiceAccount", Name: "runner"}}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "user"}, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "read"},
+			Subjects: []rbacv1.Subject{{Kind: "User", Name: "system:serviceaccount:team:runner"}}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}},
+		&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "read"}, Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}},
+	)
+	result, err := resolveWorkloadRBAC(t.Context(), client.RbacV1(), subject, workloadRBACSelection{scope: workloadRBACNamespace, namespace: "team", key: "team", bindings: []string{"team"}})
+	require.NoError(t, err)
+	via := map[string]workloadRBACObject{}
+	for _, source := range result.sources {
+		via[source.id] = source.via
+	}
+	require.Equal(t, map[string]workloadRBACObject{
+		"ClusterRoleBinding//everyone": {kind: "Group", name: "system:serviceaccounts"},
+		"RoleBinding/team/mixed":       {kind: "ServiceAccount", namespace: "team", name: "runner"},
+		"RoleBinding/team/user":        {kind: "User", name: "system:serviceaccount:team:runner"},
+	}, via)
+}

@@ -378,6 +378,7 @@ func (s *workloadRBACSnapshot) value(grid resourcev2.Value, subject workloadServ
 		sources[i] = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{
 			"id": workloadRBACString(source.id), "roleID": workloadRBACString(source.roleID),
 			"binding": {Kind: "map", Map: source.binding.fields()}, "role": {Kind: "map", Map: source.role.fields()},
+			"via": {Kind: "map", Map: source.via.fields()},
 		}}
 	}
 	grid.Map["sources"] = resourcev2.Value{Kind: "list", List: sources}
