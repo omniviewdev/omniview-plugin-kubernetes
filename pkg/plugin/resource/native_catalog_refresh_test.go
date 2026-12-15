@@ -271,7 +271,7 @@ func TestNativeCatalogRefreshTracksActionDescriptorChanges(t *testing.T) {
 	_, client := newRefreshHTTPFixture(t)
 	p := refreshTestProvider()
 	const token = "k8s:/pods"
-	p.helpers = nativeSpecializedHelpers(p.logger, nil)
+	p.helpers = nativeSpecializedHelpers(p.logger)
 	helper := &changingCatalogAction{nativeActionHelper: p.helpers[token].(nativeActionHelper)}
 	p.helpers[token] = helper
 	ctx, connection := refreshTestContext("action-catalog")

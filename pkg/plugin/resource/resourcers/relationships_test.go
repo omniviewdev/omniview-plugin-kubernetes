@@ -12,7 +12,6 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 
 	expectedKeys := []string{
 		"k8s:/pods",
-		"k8s:/nodes",
 		"k8s:apps/replicasets",
 		"k8s:batch/jobs",
 		"k8s:batch/cronjobs",
@@ -25,6 +24,7 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 		"k8s:/persistentvolumes",
 		"k8s:autoscaling/horizontalpodautoscalers",
 		"k8s:/services",
+		"k8s:discovery.k8s.io/endpointslices",
 		"k8s:networking.k8s.io/networkpolicies",
 		"k8s:policy/poddisruptionbudgets",
 		"k8s:rbac.authorization.k8s.io/clusterrolebindings",
@@ -96,21 +96,26 @@ func TestRelationshipTable_ClusterScopedTargets(t *testing.T) {
 	}
 }
 
-func TestRelationshipTable_ExtractorsHaveValidMethod(t *testing.T) {
+// Every row is one the host's extractor reads and records from the type that declares it: it names a method of the vocabulary and a path, and
+// the type that declares it is the end that holds the relationship (HolderDirection), which is how the host decides what it records. A row with no
+// extractor, or held by the other end, would be a declaration nothing reads.
+func TestRelationshipTable_EveryRowIsRecordedByTheHost(t *testing.T) {
 	table := RelationshipTable()
 
 	for key, rels := range table {
 		for i, r := range rels {
-			// Some descriptors are resolve-only (no extractor)
-			if r.Extractor == nil {
-				continue
-			}
-			switch r.Extractor.Method {
-			case "fieldPath", "labelSelector", "labelSelectorObject":
-			default:
-				t.Errorf("%s relationship[%d] has unknown method %q", key, i, r.Extractor.Method)
+			switch {
+			case r.Extractor == nil:
+				t.Errorf("%s relationship[%d] (%s) has no extractor, so the host reads nothing of it", key, i, r.Type)
+			case !r.Extractor.Method.Valid() || r.Extractor.FieldPath == "":
+				t.Errorf("%s relationship[%d] (%s) names method %q at %q", key, i, r.Type, r.Extractor.Method, r.Extractor.FieldPath)
+			case !r.HeldBySource():
+				t.Errorf("%s relationship[%d] (%s, %q) is not held by the type that declares it", key, i, r.Type, r.Direction)
 			}
 		}
+	}
+	if err := resource.ValidateRelationshipCatalog(table); err != nil {
+		t.Fatalf("the relationships of the types are not a valid catalog: %v", err)
 	}
 }
 
@@ -141,9 +146,6 @@ func TestRelationshipTable_PodSelectorsUseFullLabelSelector(t *testing.T) {
 func TestRelationshipNamespaceScopeExtractors(t *testing.T) {
 	for source, descriptors := range RelationshipTable() {
 		for _, descriptor := range descriptors {
-			if descriptor.Extractor == nil {
-				continue
-			}
 			if descriptor.TargetScope != nil {
 				if len(descriptor.ScopeExtractors) != 0 {
 					t.Errorf("%s: cluster target must not extract namespace", source)

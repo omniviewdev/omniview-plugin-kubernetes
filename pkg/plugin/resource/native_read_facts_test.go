@@ -23,7 +23,7 @@ func TestNativeReadsCarryDerivedFacts(t *testing.T) {
 	descriptor := resourcev2.ResourceType{
 		Type: "k8s:sample.example/widgets", IdentityDimensions: []resourcev2.Dimension{{Name: "namespace"}},
 		QueryDimensions: []resourcev2.Dimension{{Name: "namespace"}, nativeNameDimension},
-		Facts:           facts.Fields("sample.example", "widgets"), Links: facts.Links(),
+		Facts:           facts.Fields("sample.example", "widgets"), Links: facts.Links("sample.example", "widgets"),
 	}
 
 	record, err := NativeGet(context.Background(), derive, nativeTestClient(object.DeepCopy()), nativeTestGVR, true, nativeTestGet("selected"), nativeTestRepresentation())

@@ -4,11 +4,15 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-// RelationshipTable returns all declarative relationship descriptors for Kubernetes resources.
-// Keys and target types use the native API group and plural resource, independent of served version.
+// RelationshipTable returns the relationships the Kubernetes resource types declare, which the host's one extractor reads from
+// the body of each object: every row names where in the body of the type that declares it the targets are (a field path, or a
+// selector), and every core relationship is held by the end the SDK's vocabulary says (resource.RelationshipType.HolderDirection):
+// the owned resource holds `owns`, and the origin holds the rest. Keys and target types use the native API group and plural
+// resource, independent of served version.
 //
-// Some entries have nil Extractor — these are "resolve-only" descriptors used as templates
-// by ResolveRelationships() methods. The graph indexer skips descriptors with nil Extractor.
+// A relationship that no path in the body says (a claim named from a template, an account named among a binding's subjects) is
+// a derived link of the facts of its kind instead (package facts), because the host records a link only for a type that holds
+// a row of this table.
 func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 	return map[string][]resource.RelationshipDescriptor{
 		// ── k8s:/pods ──────────────────────────────────────────
@@ -57,19 +61,6 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 			// What the Pod's spec reads from its namespace: the account it runs as, the claims, ConfigMaps and Secrets its volumes and variables name, and what it pulls images with.
 		}, podSpecReferences("spec")...),
 
-		// ── k8s:/nodes ─────────────────────────────────────────
-		// No extractor — graph indexer skips descriptors with nil Extractor.
-		// Kept so that NodeResourcer.ResolveRelationships() has a descriptor template.
-		"k8s:/nodes": {
-			{
-				Type:         resource.RelRunsOn,
-				TargetType:   "k8s:/pods",
-				Label:        "runs",
-				InverseLabel: "runs on",
-				Cardinality:  "one-to-many",
-			},
-		},
-
 		// ── k8s:apps/replicasets ───────────────────────────────────
 		"k8s:apps/replicasets": {
 			{
@@ -98,47 +89,11 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 		// What a CronJob's Jobs will read, as its template says, so that a CronJob between two runs still uses what it will read.
 		"k8s:batch/cronjobs": podSpecReferences("spec.jobTemplate.spec.template.spec"),
 
-		// ── k8s:apps/deployments ───────────────────────────────────
-		"k8s:apps/deployments": append([]resource.RelationshipDescriptor{
-			// Resolve-only: no Extractor — used by ResolveRelationships() as descriptor template.
-			{
-				Type: resource.RelManages, TargetType: "k8s:apps/replicasets",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "manages", InverseLabel: "managed by",
-				Cardinality: "one-to-many",
-			},
-			// Graph indexer extractors: what the Pod template reads.
-		}, podSpecReferences("spec.template.spec")...),
-
-		// ── k8s:apps/daemonsets ────────────────────────────────────
-		"k8s:apps/daemonsets": append([]resource.RelationshipDescriptor{
-			// Resolve-only: no Extractor
-			{
-				Type: resource.RelOwns, TargetType: "k8s:/pods",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "owns", InverseLabel: "owned by",
-				Cardinality: "one-to-many",
-			},
-			// Graph indexer extractors: what the Pod template reads.
-		}, podSpecReferences("spec.template.spec")...),
-
-		// ── k8s:apps/statefulsets ──────────────────────────────────
-		"k8s:apps/statefulsets": append([]resource.RelationshipDescriptor{
-			// Resolve-only: no Extractor
-			{
-				Type: resource.RelOwns, TargetType: "k8s:/pods",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "owns", InverseLabel: "owned by",
-				Cardinality: "one-to-many",
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/persistentvolumeclaims",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses", InverseLabel: "used by",
-				Cardinality: "one-to-many",
-			},
-			// Graph indexer extractors: what the Pod template reads.
-		}, podSpecReferences("spec.template.spec")...),
+		// ── workloads ──────────────────────────────────────────────
+		// What the Pod template reads. What a workload makes is held by what it makes: a Pod, a ReplicaSet and a Job each declare their owner above.
+		"k8s:apps/deployments":  podSpecReferences("spec.template.spec"),
+		"k8s:apps/daemonsets":   podSpecReferences("spec.template.spec"),
+		"k8s:apps/statefulsets": podSpecReferences("spec.template.spec"),
 
 		// ── k8s:/serviceaccounts ───────────────────────────────
 		// The Secrets an account names: the ones its Pods pull images with, and the ones it lists as its tokens. Without them the page of a Secret could not say which accounts name it.
@@ -227,18 +182,23 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 		},
 
 		// ── k8s:autoscaling/horizontalpodautoscalers ───────────────
-		// Resolve-only: the HPA resourcer inspects spec.scaleTargetRef.kind at
-		// runtime to emit an edge to either Deployment or StatefulSet (not both).
+		// The workload it scales, which spec.scaleTargetRef names by kind: of the kinds the catalog binds, a Deployment or a StatefulSet.
 		"k8s:autoscaling/horizontalpodautoscalers": {
 			{
 				Type: resource.RelManages, TargetType: "k8s:apps/deployments",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "manages",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: whenKind("spec.scaleTargetRef", "Deployment"),
+				},
 			},
 			{
 				Type: resource.RelManages, TargetType: "k8s:apps/statefulsets",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "manages",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: whenKind("spec.scaleTargetRef", "StatefulSet"),
+				},
 			},
 		},
 
@@ -254,10 +214,31 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 			},
 		},
 
+		// ── k8s:discovery.k8s.io/endpointslices ────────────────────────────
+		// The Service a slice is of, which the label `kubernetes.io/service-name` names, and the Pods its endpoints point at: which Pods back a Service,
+		// without a selector. An endpoint whose target is not a Pod names none.
+		"k8s:discovery.k8s.io/endpointslices": {
+			{
+				Type: resource.RelMemberOf, TargetType: "k8s:/services",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "member of",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: `metadata.labels.kubernetes\.io/service-name`,
+				},
+			},
+			{
+				Type: resource.RelExposes, TargetType: "k8s:/pods",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "exposes",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: `endpoints.#(targetRef.kind=="Pod")#.targetRef.name`,
+				},
+			},
+		},
+
 		// ── k8s:networking.k8s.io/networkpolicies ──────────────────────────
 		// labelSelectorObject reads the whole LabelSelector, so matchExpressions
 		// apply and an empty podSelector selects every Pod in the namespace.
-		// Hosts that predate the method skip it (no edges) rather than over-select.
 		"k8s:networking.k8s.io/networkpolicies": {
 			{
 				Type: resource.RelSelects, TargetType: "k8s:/pods",
@@ -282,6 +263,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 		},
 
 		// ── k8s:rbac.authorization.k8s.io/clusterrolebindings ───────────────────────────
+		// A ClusterRoleBinding names a ClusterRole and nothing else: the API server refuses any other kind.
 		"k8s:rbac.authorization.k8s.io/clusterrolebindings": {
 			{
 				Type: resource.RelUses, TargetType: "k8s:rbac.authorization.k8s.io/clusterroles",
@@ -293,18 +275,30 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 		},
 
 		// ── k8s:rbac.authorization.k8s.io/rolebindings ──────────────────────────────────
-		// Resolve-only: the RoleBinding resourcer inspects roleRef.kind at
-		// runtime to route to either Role or ClusterRole.
+		// A RoleBinding names a Role of its own namespace or a ClusterRole, which roleRef.kind says.
 		"k8s:rbac.authorization.k8s.io/rolebindings": {
 			{
 				Type: resource.RelUses, TargetType: "k8s:rbac.authorization.k8s.io/roles",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
 				Label:           "uses",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: whenKind("roleRef", "Role"),
+				},
 			},
 			{
 				Type: resource.RelUses, TargetType: "k8s:rbac.authorization.k8s.io/clusterroles",
 				Label: "uses", TargetScope: []resource.ScopeEntry{},
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: whenKind("roleRef", "ClusterRole"),
+				},
 			},
 		},
 	}
+}
+
+// whenKind is the path of the name an object reference makes when it is of the kind given, and of nothing when it is of another: the
+// reference is `reference` in the body (a roleRef, a scaleTargetRef). A path tests the fields of the members of an array, so the
+// object is made the one member of an array, and its kind is tested there.
+func whenKind(reference, kind string) string {
+	return `[` + reference + `]|#(kind=="` + kind + `").name`
 }

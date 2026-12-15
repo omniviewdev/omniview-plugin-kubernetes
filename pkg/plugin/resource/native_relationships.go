@@ -24,11 +24,7 @@ func (p *kubernetesProvider) GetRelationships(ctx context.Context, route resourc
 		if !exists {
 			return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 		}
-		if helper, ok := p.helpers[token].(nativeRelationshipDeclarer); ok {
-			relationships = helper.DeclareRelationships()
-		} else {
-			relationships = p.relationships[token]
-		}
+		relationships = p.relationships[token]
 		if relationships == nil {
 			relationships = []resourcev2.RelationshipDescriptor{}
 		}
@@ -37,25 +33,10 @@ func (p *kubernetesProvider) GetRelationships(ctx context.Context, route resourc
 	return relationships, err
 }
 
-func (p *kubernetesProvider) ResolveRelationships(ctx context.Context, request resourcev2.RelationshipResolutionRequest) (relationships []resourcev2.ResolvedRelationship, err error) {
-	if err := resourcev2.ValidateRelationshipResolutionRequest(request); err != nil {
-		return nil, err
-	}
-	if _, err := p.Get(ctx, request.Source); err != nil {
-		return nil, err
-	}
-	helper, ok := p.helpers[request.Source.Reference.Address.Type].(nativeRelationshipResolver)
-	if !ok {
-		return nil, resourcev2.NewError("UNSUPPORTED", "Resource type does not resolve native relationships")
-	}
-	err = p.WithClient(ctx, request.Source.Route, func(ctx context.Context, client *clients.ClientSet) error {
-		relationships, err = helper.ResolveRelationships(ctx, client, request)
-		if err != nil {
-			return err
-		}
-		return resourcev2.ValidateRelationshipResolutionResult(request, relationships)
-	})
-	return relationships, err
+// ResolveRelationships resolves nothing: the relationships of every type are declared (GetRelationships), which the host reads from the
+// bodies of the objects, and the ones a declaration cannot say are derived links of the facts of the kind.
+func (p *kubernetesProvider) ResolveRelationships(context.Context, resourcev2.RelationshipResolutionRequest) ([]resourcev2.ResolvedRelationship, error) {
+	return nil, resourcev2.NewError("UNSUPPORTED", "Relationships are declared and read by the host, not resolved by the provider")
 }
 
 func (p *kubernetesProvider) GetHealth(ctx context.Context, request resourcev2.GetRequest, body resourcev2.Value) (health *resourcev2.ResourceHealth, err error) {
@@ -116,12 +97,6 @@ func (s *nativeCatalogSnapshot) nativeEventKind(token string) (string, error) {
 	return "", resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 }
 
-type nativeRelationshipDeclarer interface {
-	DeclareRelationships() []resourcev2.RelationshipDescriptor
-}
-type nativeRelationshipResolver interface {
-	ResolveRelationships(context.Context, *clients.ClientSet, resourcev2.RelationshipResolutionRequest) ([]resourcev2.ResolvedRelationship, error)
-}
 type nativeHealthAssessor interface {
 	AssessHealth(context.Context, *clients.ClientSet, resourcev2.GetRequest, resourcev2.Value) (*resourcev2.ResourceHealth, error)
 }

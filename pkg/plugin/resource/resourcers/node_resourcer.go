@@ -48,51 +48,6 @@ func NewNodeResourcer(logger *zap.SugaredLogger, opts ...Option) *NodeResourcer 
 	}
 }
 
-// ResolveRelationships resolves runtime relationship instances for a Node.
-func (n *NodeResourcer) ResolveRelationships(
-	ctx context.Context,
-	client *clients.ClientSet,
-	request resource.RelationshipResolutionRequest,
-) ([]resource.ResolvedRelationship, error) {
-	source := request.Source
-	id := source.Reference.Address.ID
-	if _, err := nativeRequestNamespace(source.Reference.Address.Scope); err != nil {
-		return nil, err
-	}
-	podList, err := client.KubeClient.CoreV1().Pods("").List(ctx, metav1.ListOptions{
-		FieldSelector: fields.SelectorFromSet(fields.Set{"spec.nodeName": id}).String(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list pods on node %s: %w", id, err)
-	}
-
-	if len(podList.Items) == 0 {
-		return nil, nil
-	}
-
-	targets := make([]resource.RelationshipTarget, 0, len(podList.Items))
-	for _, pod := range podList.Items {
-		target, err := makeRef(request, "k8s:/pods", pod.Name, pod.Namespace, string(pod.UID))
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, target)
-	}
-
-	byTarget := descriptorByTarget(n.DeclareRelationships())
-	desc, ok := byTarget["k8s:/pods"]
-	if !ok {
-		return nil, fmt.Errorf("missing relationship descriptor for k8s:/pods")
-	}
-
-	return []resource.ResolvedRelationship{
-		{
-			Descriptor: desc,
-			Targets:    targets,
-		},
-	}, nil
-}
-
 // ====================== ACTION INTERFACE ====================== //
 
 func (n *NodeResourcer) GetActions(

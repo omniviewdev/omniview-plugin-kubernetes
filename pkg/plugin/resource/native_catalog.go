@@ -329,7 +329,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 					Representations:    []resourcev2.Representation{},
 					Capabilities:       capabilities,
 					Facts:              facts.Fields(gv.Group, api.Name),
-					Links:              facts.Links(),
+					Links:              facts.Links(gv.Group, api.Name),
 					History:            facts.History(gv.Group, api.Name),
 				},
 			}

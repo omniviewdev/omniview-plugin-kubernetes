@@ -20,7 +20,7 @@ func TestUnaryActionsDeclareParamsSchema(t *testing.T) {
 		"helm:repos":     helm.NewRepoResourcerWithActions(logger),
 		"helm:charts":    helm.NewChartResourcerWithActions(logger),
 	}
-	for token, helper := range nativeSpecializedHelpers(logger, nil) {
+	for token, helper := range nativeSpecializedHelpers(logger) {
 		helpers[token] = helper
 	}
 	checked := 0
