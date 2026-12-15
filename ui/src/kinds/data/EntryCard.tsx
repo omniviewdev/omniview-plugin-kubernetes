@@ -1,6 +1,6 @@
 import { Button, Chip, FileButton, IconButton, SensitiveValue, TextInput, tip, type IconName } from '@omniviewdev/kit';
 import type { AccessRoute, ResourceReference } from '@omniviewdev/runtime/ui/v2';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { copyText } from '../../landing/clipboard';
 import type { EnvValue } from '../../podspec/env';
@@ -147,6 +147,15 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
   const key = item?.key ?? entry?.key ?? '';
   const detection = useDetection(key, content, item?.language);
   const [copied, setCopied] = useState(false);
+  // The check mark goes back to the copy glyph after a moment; the timer ends with the card.
+  useEffect(() => {
+    if (!copied) {
+      return undefined;
+    }
+
+    const timer = setTimeout(() => { setCopied(false); }, 1500);
+    return () => { clearTimeout(timer); };
+  }, [copied]);
   const removed = item?.removed === true;
   const changed = item !== undefined && isChanged(item);
   const conflicted = standing !== 'clean' || item?.conflict === true;
@@ -174,9 +183,6 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
     const text = textOfContent(content);
     void copyText(text ?? base64Of(bytesOfContent(content))).then((ok) => {
       setCopied(ok);
-      if (ok) {
-        setTimeout(() => { setCopied(false); }, 1500);
-      }
     });
   };
 

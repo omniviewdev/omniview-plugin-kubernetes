@@ -136,6 +136,21 @@ describe('the cards', () => {
     await waitFor(() => { expect(navigator.clipboard.writeText).toHaveBeenCalledWith('hello'); });
   });
 
+  it('lets go of the timer that puts the copy glyph back when the card goes away', async () => {
+    const { unmount } = open();
+    await settled();
+    vi.useFakeTimers();
+    try {
+      press('Copy greeting');
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(vi.getTimerCount()).toBe(1);
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('has no keys to draw for an object that holds none', async () => {
     open(configMapRecord({}));
     await settled();
