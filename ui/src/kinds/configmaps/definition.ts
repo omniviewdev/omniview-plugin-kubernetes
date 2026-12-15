@@ -3,6 +3,7 @@ import { ageCell, countCell, namesCell, textCell } from '../display';
 import { bytesText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
+import { configMapDataSpec } from './data';
 import { configMapOverview } from './detail';
 import { configMapRecord, configMapRow, configMapRows, configMapSearchText, type ConfigMapRow } from './row';
 
@@ -87,5 +88,6 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
     overview: configMapOverview,
     hostDelete: true,
     usedBy: true,
+    data: configMapDataSpec,
   },
 };

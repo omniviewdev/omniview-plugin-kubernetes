@@ -5,13 +5,13 @@ import { bytesText } from '../fields';
 
 import { linesIn } from './bytes';
 import { sizeOfContent, textContent, textOfContent, type Content } from './content';
+import styles from './data.module.css';
 import { CONTENT_TYPES, TYPE_LABELS, type ContentType } from './detect';
 import type { Working } from './draft';
 import { MAX_BYTES } from './draft';
 import { languageOf, serviceOf, type LanguageContext } from './languages';
 import { useDiagnostics } from './useDiagnostics';
 import { ValueView } from './ValueView';
-import styles from './data.module.css';
 
 // How the value of a key is edited. Text is edited in the host's code editor, in the language the key's type says and the person may change; the language's problems are drawn in it (`useDiagnostics`) and its schema and
 // completions, when a service has them, are handed to it. A Secret's value that was never read is replaced and not edited: in the kit's masked field, which holds no copy of what is typed. A value that is a file, or is bytes
@@ -31,6 +31,8 @@ export type EntryEditorProps = {
   readonly target: EditorTarget;
   readonly onChange: (value: Content, file?: string) => void;
   readonly onLanguage: (type: ContentType | undefined) => void;
+  /** The person gives the key up: it is as the cluster has it again. */
+  readonly onCancel: () => void;
   /** The button that picks a file for the value. */
   readonly upload: ReactNode;
 };
@@ -69,7 +71,7 @@ function Source({ text, type, item, target, onChange, onLanguage }: { readonly t
   );
 }
 
-export function EntryEditor({ item, covered, type, target, onChange, onLanguage, upload }: EntryEditorProps) {
+export function EntryEditor({ item, covered, type, target, onChange, onLanguage, onCancel, upload }: EntryEditorProps) {
   const { value } = item;
   // A plugin bundle reads the running host's kit, not the one it compiled against.
   if (typeof CodeEditor !== 'function') {
@@ -96,9 +98,10 @@ export function EntryEditor({ item, covered, type, target, onChange, onLanguage,
             maxBytes={MAX_BYTES}
             label={`Value of ${item.key === '' ? 'the new key' : item.key}`}
             presence={item.origin === undefined ? 'unset' : 'set'}
-            changed={value !== undefined}
+            // A key the person chose to replace is open for the new value at once; giving it up drops what the draft holds of it, and writes nothing.
+            changed={value !== undefined || item.origin !== undefined}
             onValueChange={(next) => { onChange(textContent(next)); }}
-            {...(item.origin === undefined ? {} : { onRevert: () => { onChange(item.base ?? textContent('')); } })}
+            {...(item.origin === undefined ? {} : { onRevert: onCancel })}
           />
         </div>
         {upload}

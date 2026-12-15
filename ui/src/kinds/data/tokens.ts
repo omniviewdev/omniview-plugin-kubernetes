@@ -396,15 +396,15 @@ const xml: EditorTokenizer<XmlState> = {
 
 /** The tokenizer of a type, and the tokens it names with the role that colours each. Text and binary have none: they are plain. */
 export const TOKENIZERS: Readonly<Partial<Record<ContentType, EditorTokenizer>>> = {
-  json: json as EditorTokenizer,
-  yaml: yaml as EditorTokenizer,
-  toml: toml as EditorTokenizer,
-  ini: ini as EditorTokenizer,
-  env: env as EditorTokenizer,
-  properties: properties as EditorTokenizer,
-  pem: pem as EditorTokenizer,
-  shell: shell as EditorTokenizer,
-  xml: xml as EditorTokenizer,
+  json,
+  yaml,
+  toml,
+  ini,
+  env,
+  properties,
+  pem,
+  shell,
+  xml,
 };
 
 /** A run of one line and the token that colours it; a run with none is plain. */

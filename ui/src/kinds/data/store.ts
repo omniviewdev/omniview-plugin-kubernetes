@@ -9,11 +9,12 @@ export type DraftStore = {
   readonly read: () => Draft | undefined;
   readonly dirty: () => boolean;
   readonly subscribe: (listener: () => void) => () => void;
-  /** Replaces the draft; `undefined` gives it up. A draft that no change is left in is given up too. */
+  /** Replaces the draft; `undefined` gives it up. */
   readonly write: (next: Draft | undefined) => void;
 };
 
-function createStore(): DraftStore {
+/** A store with no draft. */
+export function createDraftStore(): DraftStore {
   const listeners = new Set<() => void>();
   let draft: Draft | undefined;
   return {
@@ -40,9 +41,9 @@ function createStore(): DraftStore {
 
 /** The store of a visit: a new one for another identity. */
 export function useDraftStore(identity: string): DraftStore {
-  const [owned, setOwned] = useState(() => ({ identity, store: createStore() }));
+  const [owned, setOwned] = useState(() => ({ identity, store: createDraftStore() }));
   if (owned.identity !== identity) {
-    const store = createStore();
+    const store = createDraftStore();
     setOwned({ identity, store });
     return store;
   }

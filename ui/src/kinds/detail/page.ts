@@ -2,6 +2,8 @@ import type { LinkTarget } from '@omniviewdev/kit';
 import type { DetailPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { CONTAINERS_TAB } from '../../podspec/tab/view';
+import { DATA_TAB } from '../data/spec';
+import { dataSourceOf } from '../data/useDataSource';
 import { typeKeyOf } from '../definition';
 
 import { EDITOR_TAB, useDetailEditor } from './editor/useDetailEditor';
@@ -12,7 +14,8 @@ import { useKindDetailPage, type DetailedKind } from './useKindDetailPage';
 // detail contribution beside `listPage` (`../list.tsx`): every kind that has an overview has `detailPage(definition, resolve)`, and nothing here knows which kind it is given. The return type is where
 // the page's types meet the contract's.
 export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => LinkTarget | undefined, withEditor = false): DetailPageV1 {
-  const useSource = withEditor ? useDetailEditor : undefined;
+  const { data } = kind.detail;
+  const useSource = withEditor ? useDetailEditor : data === undefined ? undefined : dataSourceOf(data);
   return {
     kind: 'detail',
     definition: {
@@ -28,6 +31,7 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
         { id: 'overview', label: 'Overview' },
         ...(kind.detail.podTemplate === undefined ? [] : [CONTAINERS_TAB]),
         ...(kind.detail.secondaryTab ? [kind.detail.secondaryTab.tab] : []),
+        ...(data === undefined ? [] : [DATA_TAB]),
         ...(withEditor ? [EDITOR_TAB] : []),
       ],
       // The tab points the page places, stated ahead of its data, so that a row's menu is offered a tab of this page only for one of them.

@@ -5,9 +5,9 @@ import { bytesText } from '../fields';
 
 import { dumpOf, linesIn } from './bytes';
 import { bytesOfContent, sizeOfContent, textOfContent, type Content } from './content';
+import styles from './data.module.css';
 import type { ContentType } from './detect';
 import { highlight } from './tokens';
-import styles from './data.module.css';
 
 // How a value is drawn when it is read: text in the colours of its type, bytes as the rows of a dump, and nothing for a value with nothing in it. A long value is cut to its first lines and says how many more it has; the whole is
 // one press away. What is drawn is data, a person's own text, and not the words of the page.
@@ -52,7 +52,11 @@ function Code({ text, type }: { readonly text: string; readonly type: ContentTyp
     const lines = text.slice(0, PREVIEW_CHARS).split('\n').slice(0, PREVIEW_LINES);
     return { text: lines.join('\n'), cut: true };
   }, [text, all]);
-  const lines = useMemo(() => highlight(type, shown.text), [type, shown.text]);
+  // The break that ends the last line is not a line of its own, as it is not in an editor.
+  const lines = useMemo(() => {
+    const all = highlight(type, shown.text);
+    return all.length > 1 && shown.text.endsWith('\n') ? all.slice(0, -1) : all;
+  }, [type, shown.text]);
   const total = linesIn(text);
   return (
     <div className={styles.value} data-ov-prose="data">

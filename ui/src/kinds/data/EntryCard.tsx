@@ -6,17 +6,18 @@ import { copyText } from '../../landing/clipboard';
 import type { EnvValue } from '../../podspec/env';
 import type { ReadSecret } from '../../podspec/reveal';
 import { CoveredValue } from '../../podspec/tab/sections/CoveredValue';
+import { useRevision } from '../../podspec/tab/useRevision';
 import { bytesText } from '../fields';
 
 import { base64Of, linesIn } from './bytes';
 import { bytesOfContent, sizeOfContent, textOfContent, type Content } from './content';
+import styles from './data.module.css';
 import { detect, TYPE_LABELS, type Detection } from './detect';
 import type { Problem, Standing, Working } from './draft';
 import { isChanged } from './draft';
 import { storedContent, type Entry } from './entries';
 import { EntryEditor, type EditorTarget } from './EntryEditor';
 import { ValueView } from './ValueView';
-import styles from './data.module.css';
 
 // One key of the object: its name, what it holds (the type found from the key and the value, the size, the lines), what can be done to it, and its value, read or edited. A card knows no kind: the page says whether the
 // record holds the value (a ConfigMap's) or the value is covered until it is asked for (a Secret's), and the card draws the one it is given.
@@ -69,7 +70,13 @@ export type EntryCardProps = {
   readonly secret: SecretLink | undefined;
   readonly target: EditorTarget;
   readonly ops: Ops;
+  /** Why a file cannot be saved from here, when it cannot. */
+  readonly download: string | undefined;
 };
+
+/** What no Secret has been refused, and what to do about a refusal that has nowhere to go. */
+const NONE: ReadonlySet<string> = new Set();
+const ignore = (): void => undefined;
 
 const STANDING_WORDS: Readonly<Record<Exclude<Standing, 'clean'>, string>> = {
   changed: 'Changed in the cluster',
@@ -103,12 +110,10 @@ function useDetection(key: string, content: Content | undefined, chosen: Detecti
 }
 
 /** The value as the page holds it: the working copy of a key that is being changed, else what the record holds. A covered value is not here. */
-function contentOf(row: Row): Content | undefined {
-  if (row.item?.value !== undefined) {
-    return row.item.value;
-  }
-
-  return row.entry === undefined ? undefined : storedContent(row.entry.stored);
+function useContent({ entry, item }: Row): Content | undefined {
+  const stored = entry?.stored;
+  const held = useMemo(() => (stored === undefined ? undefined : storedContent(stored)), [stored]);
+  return item?.value ?? held;
 }
 
 function Meta({ size, content, detection }: { readonly size: number; readonly content: Content | undefined; readonly detection: Detection }) {
@@ -136,9 +141,9 @@ function Marks({ row, standing, detection }: { readonly row: Row; readonly stand
   );
 }
 
-export function EntryCard({ row, standing, problems, editing, busy, locked, covered, secret, target, ops }: EntryCardProps) {
+export function EntryCard({ row, standing, problems, editing, busy, locked, covered, secret, target, ops, download }: EntryCardProps) {
   const { entry, item, id } = row;
-  const content = contentOf(row);
+  const content = useContent(row);
   const key = item?.key ?? entry?.key ?? '';
   const detection = useDetection(key, content, item?.language);
   const [copied, setCopied] = useState(false);
@@ -147,13 +152,19 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
   const conflicted = standing !== 'clean' || item?.conflict === true;
   const state = removed ? 'removed' : conflicted ? 'conflict' : item === undefined || !changed ? undefined : item.origin === undefined ? 'new' : 'edited';
   const size = content === undefined ? (entry?.size ?? 0) : sizeOfContent(content);
-  // What a value that is covered is read from: the page's Secret and this key of it.
+  // A value the record does not hold: covered, with the size, and a press of Reveal where the page knows the Secret by its incarnation.
   const masked: Extract<EnvValue, { readonly kind: 'masked' }> | undefined =
-    covered && content === undefined && entry !== undefined && secret !== undefined
-      ? { kind: 'masked', size: entry.size, reveal: { kind: 'secret', route: secret.route, reference: secret.reference, key: entry.key, version: secret.version } }
+    covered && content === undefined && entry !== undefined
+      ? secret === undefined
+        ? { kind: 'masked', size: entry.size }
+        : { kind: 'masked', size: entry.size, reveal: { kind: 'secret', route: secret.route, reference: secret.reference, key: entry.key, version: secret.version } }
       : undefined;
   const editable = locked === undefined && !removed;
   const reasons = problems.filter((problem) => problem.id === id);
+  // What stays covered until it is asked for, though the page holds it: a Secret's value that was read to be edited, and a private key wherever it is. The key that covers it again carries how often it changed and never the value.
+  const guarded = content !== undefined && (covered || detection.blocks.some((block) => block.private));
+  const guardedText = guarded ? (textOfContent(content) ?? base64Of(bytesOfContent(content))) : undefined;
+  const revision = useRevision(guardedText);
 
   const copy = () => {
     if (content === undefined) {
@@ -202,7 +213,7 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
             <>
               {content === undefined ? null : <IconButton icon={copied ? 'check' : 'copy'} size="row" variant="ghost" label={`Copy ${key}`} onClick={copy} />}
               {entry === undefined && item?.value === undefined ? null : (
-                <IconButton icon="download" size="row" variant="ghost" label={`Download ${key}`} busy={busy} onClick={() => { ops.download(row); }} />
+                <IconButton icon="download" size="row" variant="ghost" label={`Download ${key}`} busy={busy} disabledReason={download} onClick={() => { ops.download(row); }} />
               )}
               {editing ? (
                 <IconButton icon="check" size="row" variant="ghost" label={`Done with ${key}`} onClick={() => { ops.done(id); }} />
@@ -239,28 +250,29 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
               target={target}
               onChange={(value, file) => { ops.change(id, value, file); }}
               onLanguage={(type) => { ops.language(id, type); }}
+              onCancel={() => { ops.revert(id); }}
               upload={
                 <FileButton icon="arrow-up-from-line" onFiles={(files) => { ops.upload(id, files); }}>Replace with file</FileButton>
               }
             />
-          ) : masked !== undefined && secret !== undefined ? (
+          ) : masked !== undefined ? (
             <CoveredValue
               name={entry?.key ?? key}
               value={masked}
               container="data"
-              readSecret={secret.read}
+              readSecret={secret?.read}
               overridden={false}
-              refused={secret.refused}
-              onRefused={secret.onRefused}
+              refused={secret?.refused ?? NONE}
+              onRefused={secret?.onRefused ?? ignore}
             />
           ) : content !== undefined ? (
-            covered || detection.blocks.some((block) => block.private) ? (
+            guarded ? (
               <SensitiveValue
                 label={key}
                 size={size}
-                reveal={() => Promise.resolve(textOfContent(content) ?? base64Of(bytesOfContent(content)))}
+                reveal={() => Promise.resolve(guardedText ?? '')}
                 encoding={textOfContent(content) === undefined ? 'base64' : 'text'}
-                resetKey={JSON.stringify(['local', id, size])}
+                resetKey={JSON.stringify(['local', id, revision])}
                 mono
                 data-ov-prose="data"
               />

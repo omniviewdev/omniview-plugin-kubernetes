@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { secretDataSpec } from './data';
 import { secretOverview } from './detail';
 import { secretRecord, secretRow, secretRows, secretSearchText, type SecretRow } from './row';
 
@@ -85,5 +86,6 @@ export const secretDefinition: KindDefinition<SecretRow> = {
     overview: secretOverview,
     hostDelete: true,
     usedBy: true,
+    data: secretDataSpec,
   },
 };
