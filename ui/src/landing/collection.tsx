@@ -24,7 +24,7 @@ export type CollectionInput = {
 };
 
 /** The id of the connection's column: the identity column of the table, which the person cannot hide and which leads. */
-export const IDENTITY_COLUMN = 'name';
+const IDENTITY_COLUMN = 'name';
 
 /** What the count of a cell of several items takes after the first (`+12` and its gap), so that the column keeps room for it whatever it clips. */
 const COUNT = 28;
