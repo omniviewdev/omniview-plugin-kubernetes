@@ -163,6 +163,23 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 
 		// ── k8s:networking.k8s.io/ingresses ────────────────────────────────
 		"k8s:networking.k8s.io/ingresses": {
+			// The Services its rules and its default backend send traffic to, so that the page of a Service says which Ingresses route to it. A backend that is a resource and not a Service names none.
+			{
+				Type: resource.RelUses, TargetType: "k8s:/services",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "routes to",
+				Extractor: &resource.RelationshipExtractor{
+					Method: "fieldPath", FieldPath: "spec.rules.#.http.paths.#.backend.service.name|@flatten",
+				},
+			},
+			{
+				Type: resource.RelUses, TargetType: "k8s:/services",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "routes to",
+				Extractor: &resource.RelationshipExtractor{
+					Method: "fieldPath", FieldPath: "spec.defaultBackend.service.name",
+				},
+			},
 			{
 				Type: resource.RelUses, TargetType: "k8s:/secrets",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},

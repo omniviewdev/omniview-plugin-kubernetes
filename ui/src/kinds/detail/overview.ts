@@ -64,6 +64,10 @@ export type OverviewList = {
   readonly id: string;
   readonly title: string;
   readonly rows: readonly OverviewListRow[];
+  /** What the heading counts: the rows by default, a number when the rows are the first of more (`Selected Pods 120` over fifty rows), and `null` for a list that has no count to say (its rows say a state, not things). */
+  readonly count?: number | null;
+  /** A control in the heading that does something about the list: ask again for a list that could not be read. */
+  readonly action?: { readonly label: string; readonly onSelect: () => void };
   readonly placement?: 'main' | 'aside';
   readonly priority?: number;
 };
@@ -129,8 +133,8 @@ export function card(id: string, title: string, rows: ReadonlyArray<DetailFact |
 }
 
 /** A list of the rows given. Nothing for none. */
-export function listOf(id: string, title: string, rows: readonly OverviewListRow[], { placement, priority }: Pick<OverviewList, 'placement' | 'priority'> = {}): OverviewList | undefined {
-  return rows.length === 0 ? undefined : { kind: 'list', id, title, rows, ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }) };
+export function listOf(id: string, title: string, rows: readonly OverviewListRow[], { count, placement, priority }: Pick<OverviewList, 'count' | 'placement' | 'priority'> = {}): OverviewList | undefined {
+  return rows.length === 0 ? undefined : { kind: 'list', id, title, rows, ...(count === undefined ? {} : { count }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }) };
 }
 
 /** The sections that exist, in the order given. */

@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { followsChanges } from '../history/follow';
 import { kindNameOf } from '../history/kindNames';
 import { followedOf } from '../history/recording';
-import { useNamed } from '../history/useHistoryTabs';
+import { useNamed } from '../history/useNamed';
 import { useRecording } from '../history/useRecording';
 import type { ObjectRef } from '../kinds/detail/overview';
 

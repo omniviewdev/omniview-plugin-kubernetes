@@ -51,8 +51,8 @@ describe('the definition', () => {
     expect(by.age).toMatchObject({ fit: 'fixed', width: 59, align: 'left', sort: 'time' });
   });
 
-  it('has no detail page and keeps no tail of a name that was not generated', () => {
-    expect(ingressDefinition.detail).toBeUndefined();
+  it('has a detail page of its own, by namespace and name, and keeps no tail of a name that was not generated', () => {
+    expect(ingressDefinition.detail).toMatchObject({ page: 'ingress', identity: ['namespace', 'name'], hostDelete: true });
     expect(ingressDefinition.list.identity.tail(shop)).toBe(0);
   });
 });

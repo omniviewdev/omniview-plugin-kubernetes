@@ -1,0 +1,104 @@
+import type { DetailFact, DetailValue, OverviewCard, OverviewList, OverviewListRow } from '../kinds/detail/overview';
+
+import type { EndpointCounts, SelectedPods } from './read';
+import type { NetworkRead } from './useNetworkRead';
+
+// The sections of the Overview of a Service and of a NetworkPolicy that are about other objects, as plain data: the Pods the object's selector finds, and the readiness of a Service's endpoints. Pure: the hook gives them what the backend answered (`read.ts`) and
+// draws what they return. Each says what it cannot say in words and never as a zero: a read on its way, one that failed, and a part the credential may not list are each a row that says so, and a count is drawn only for an answer.
+
+/** The words of the objects a section is about, for the rows that say what could not be read. */
+export type NetworkWords = {
+  /** The namespace the Pods and slices are listed in. */
+  readonly namespace: string;
+  /** What the section's subject is, as a person says it (`Service`, `policy`). */
+  readonly subject: string;
+};
+
+const say = (id: string, title: string, detail: string): OverviewListRow => ({ id, title: { kind: 'text', text: title }, detail });
+const plural = (count: number, word: string): string => `${count.toLocaleString('en-US')} ${word}${count === 1 ? '' : 's'}`;
+const text = (text: string): DetailValue => ({ kind: 'text', text });
+
+const PLACE = { main: { placement: 'main', priority: 24 }, pods: { placement: 'main', priority: 28 } } as const;
+
+/** What a part that is not an answer says: the credential may not list the objects, or the read failed. */
+const refusal = (state: 'forbidden' | 'failed', cannotTell: string, listed: string, { namespace }: NetworkWords): { readonly title: string; readonly detail: string } =>
+  state === 'forbidden'
+    ? { title: `Can't tell ${cannotTell}`, detail: `This connection may not list ${listed} in ${namespace}.` }
+    : { title: `Couldn't read ${cannotTell}`, detail: 'The cluster did not answer. It is asked again when something changes, or press Retry.' };
+
+/** How many Pods and endpoints are said in full before the rest are counted. */
+export const SHOWN_PODS = 50;
+
+const podWord = ({ phase, ready }: { readonly phase: string; readonly ready: boolean }): string => (phase === 'Terminating' ? 'Terminating' : ready ? 'Ready' : phase === 'Running' ? 'Not ready' : phase);
+
+/**
+ * The list of the Pods a selector finds: one row for each (a link to the Pod, its phase and containers, and whether it is ready), counted in the heading with the number the backend counted, which may be over the rows it lists. The title is the person's
+ * word for the relation (`Selected Pods`).
+ */
+export function selectedPodsSection(id: string, title: string, read: NetworkRead<SelectedPods | undefined>, words: NetworkWords, retry: () => void): OverviewList {
+  const base = { kind: 'list', id, title, ...PLACE.pods } as const;
+  if (read.kind === 'loading') {
+    return { ...base, count: null, rows: [say('loading', 'Reading Pods', `Looking at the Pods in ${words.namespace}.`)] };
+  }
+
+  const pods = read.kind === 'failed' ? ({ state: 'failed' } as const) : read.value;
+  if (pods === undefined) {
+    return { ...base, count: null, rows: [say('none', 'No selector', `This ${words.subject} selects no Pod.`)] };
+  }
+
+  if (pods.state !== 'ok') {
+    const { title: said, detail } = refusal(pods.state, 'which Pods', 'Pods', words);
+    return { ...base, count: null, rows: [say(pods.state, said, detail)], ...(pods.state === 'failed' ? { action: { label: 'Retry', onSelect: retry } } : {}) };
+  }
+
+  if (pods.total === 0) {
+    return { ...base, count: 0, rows: [say('empty', `No Pod in ${words.namespace} matches`, `The selector finds no Pod.`)] };
+  }
+
+  const rows: OverviewListRow[] = pods.items.map((pod) => ({
+    id: pod.name,
+    title: { kind: 'ref', ref: { kind: 'Pod', name: pod.name, namespace: words.namespace }, text: pod.name },
+    detail: `${pod.phase} \u00b7 ${pod.containers} ready`,
+    meta: text(podWord(pod)),
+  }));
+  if (pods.total > pods.items.length) {
+    rows.push(say('more', `${(pods.total - pods.items.length).toLocaleString('en-US')} more${pods.truncated ? ' (at least)' : ''}`, `The first ${pods.items.length} are listed, in name order.`));
+  }
+
+  return { ...base, count: pods.truncated ? null : pods.total, rows };
+}
+
+const fact = (id: string, label: string, value: string, tip?: string): DetailFact => ({ id, label, value: { kind: 'text', text: value, ...(tip === undefined ? {} : { tip }) } });
+
+/** The card of a Service's endpoints: how many are ready, not ready and terminating, and how many slices say so. */
+export function endpointsSection(read: NetworkRead<EndpointCounts>, words: NetworkWords, retry: () => void): OverviewCard | OverviewList {
+  if (read.kind === 'loading') {
+    return { kind: 'card', id: 'endpoints', title: 'Endpoints', ...PLACE.main, rows: [fact('state', 'Endpoints', 'Reading\u2026')] };
+  }
+
+  const counts = read.kind === 'failed' ? ({ state: 'failed' } as const) : read.value;
+  if (counts.state !== 'ok') {
+    const { title, detail } = refusal(counts.state, 'its endpoints', 'EndpointSlices', words);
+    return { kind: 'list', id: 'endpoints', title: 'Endpoints', ...PLACE.main, count: null, rows: [say(counts.state, title, detail)], ...(counts.state === 'failed' ? { action: { label: 'Retry', onSelect: retry } } : {}) };
+  }
+
+  const { total, ready, notReady, terminating, slices, truncated } = counts;
+  if (total === 0) {
+    return { kind: 'card', id: 'endpoints', title: 'Endpoints', ...PLACE.main, rows: [fact('none', 'Endpoints', 'None', slices === 0 ? 'No EndpointSlice names this Service.' : 'Its EndpointSlices list no endpoint.')] };
+  }
+
+  const more = truncated ? '+' : '';
+  return {
+    kind: 'card',
+    id: 'endpoints',
+    title: 'Endpoints',
+    ...PLACE.main,
+    columns: 2,
+    rows: [
+      fact('ready', 'Ready', `${ready.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}${more}`, ready === total ? 'Every endpoint takes traffic.' : 'Endpoints that take traffic.'),
+      ...(notReady === 0 ? [] : [fact('notReady', 'Not ready', notReady.toLocaleString('en-US'), 'The endpoint exists, and its Pod does not pass its readiness check, so no traffic is sent to it.')]),
+      ...(terminating === 0 ? [] : [fact('terminating', 'Terminating', terminating.toLocaleString('en-US'), 'The Pod is being deleted: it is no longer sent new traffic.')]),
+      fact('slices', 'EndpointSlices', plural(slices, 'slice')),
+    ],
+  };
+}

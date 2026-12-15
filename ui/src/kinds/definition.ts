@@ -1,6 +1,6 @@
 import type { IconName, KindTileTone, PageOperation, StatusRole } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { typeVisualKey, type HistoryHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
 import type { LocatedObject } from '../extensions/object';
@@ -169,6 +169,8 @@ export type KindSessionInput = {
 
 /** What a kind's `useSections` is given. `record` and `target` are both present or both absent. */
 export type KindSectionsInput = {
+  /** The host's history of the connection, when the window has one and records the connection: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
+  readonly history: HistoryHostV1 | undefined;
   readonly pluginID: string;
   readonly record: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;

@@ -11,7 +11,7 @@ import { serviceRow } from './row';
 
 // The page of one Service: what it says of the object a record holds, from the mock's `OVERVIEW.Service` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the words are the
 // mock's. The mock's header word (`Ready`, `No endpoints`) needs the Service's EndpointSlices, a related read this plugin does not have yet, so the header says none: a word made up from the spec alone
-// would be a guess. The ports and the endpoints are not here either: the status file of K2c-1 says what each needs.
+// would be a guess. The endpoints, the Pods the selector finds and the Ingresses that route to the Service are about other objects and come from the backend and the host's history (`./sections.ts`), not from this record.
 
 /** The part of a Service that its page reads, beyond what its list reads (`./object.ts`). */
 export type ServiceDetail = {

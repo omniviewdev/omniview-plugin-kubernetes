@@ -136,6 +136,9 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	if supportsWorkloadRBAC(binding) {
 		result = append(result, workloadRBACDescriptor())
 	}
+	if verbSliceContains(binding.API.Verbs, "get") {
+		result = append(result, networkDescriptors(token, binding.API.Namespaced)...)
+	}
 	if binding.GVR.Group == "metrics.k8s.io" || binding.GVR.Group == "custom.metrics.k8s.io" || binding.GVR.Group == "external.metrics.k8s.io" {
 		addProtocol(sdkaction.Descriptor{
 			ID: "kubernetes.metrics.v1", Label: "Query metrics", Icon: "activity",
@@ -227,7 +230,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction:
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction, serviceNetworkAction, networkPolicyPodsAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -270,6 +273,8 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return dataUpdate(ctx, client, binding, request, namespace)
 	case dataAccessAction:
 		return dataAccess(ctx, client, binding, request, namespace)
+	case serviceNetworkAction, networkPolicyPodsAction:
+		return networkAction(ctx, client, request, namespace)
 	case "kubernetes.cert-manager.v1":
 		return editorCertManager(ctx, client, binding, request, namespace)
 	case crossplaneActivationProtocol:

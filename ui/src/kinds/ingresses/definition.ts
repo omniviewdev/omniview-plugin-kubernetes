@@ -2,6 +2,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { ingressOverview } from './detail';
 import { ingressRecord, ingressRow, ingressRows, ingressSearchText, type IngressRow } from './row';
 
 // The Ingress definition, as the mock's `PRINTER.Ingress` has it (MOCK k8s-resource-definitions.js:783-792; ch17 K60.3): after the name, Class, Hosts, Address, Ports and Age. The wide set (TLS hosts) and the
@@ -77,4 +78,6 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
       display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Ingress has no creation time.'),
     },
   ],
+  // The page of one Ingress (`./detail.ts`), drawn by the generic detail page: its rules and TLS sections are its own.
+  detail: { page: 'ingress', identity: ['namespace', 'name'], overview: ingressOverview, hostDelete: true },
 };

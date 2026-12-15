@@ -1,11 +1,11 @@
 import type { ContextV1, DetailSource, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
 import type { ResourceReference } from '@omniviewdev/runtime/ui/v2';
-import { useState } from 'react';
 
 import { followsChanges } from './follow';
 import { HistoryTab } from './HistoryTab';
 import { clearedOf, followedOf } from './recording';
 import { TopologyTab } from './TopologyTab';
+import { useNamed } from './useNamed';
 import { useRecording } from './useRecording';
 import { TABS } from './words';
 
@@ -24,20 +24,6 @@ export type HistoryTabsInput = {
   /** The kind's name (`Pod`). */
   readonly kind: string;
 };
-
-/**
- * The reference the tabs read the history for, held for as long as it names the same object. The page makes a new one each time it renews its record (a watch event, a refetch), and a record that is renewed is not another object: a tab that read
- * again for it would read the history for no change in the history.
- */
-export function useNamed(reference: ResourceReference | undefined): ResourceReference | undefined {
-  const [held, setHeld] = useState(reference);
-  if (held === reference || (held !== undefined && reference !== undefined && held.incarnation === reference.incarnation && JSON.stringify(held.address) === JSON.stringify(reference.address))) {
-    return held;
-  }
-
-  setHeld(reference);
-  return reference;
-}
 
 /**
  * The page's source with the history's tabs, when they are to be offered, and the source as it was when they are not. Called on every render of the page, in the same order: the one read it makes is the handle's `info`, when the handle is first held and
