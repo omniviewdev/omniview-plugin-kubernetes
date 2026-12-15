@@ -15,14 +15,14 @@ func podSpecReferences(spec string) []resource.RelationshipDescriptor {
 		return resource.RelationshipDescriptor{
 			Type: resource.RelUses, TargetType: target, Label: label,
 			ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-			Extractor:       &resource.RelationshipExtractor{Method: "fieldPath", FieldPath: spec + "." + path},
+			Extractor:       &resource.RelationshipExtractor{Method: resource.MethodFieldPath, FieldPath: spec + "." + path},
 		}
 	}
 	// The classes a Pod names live in no namespace: the edge leaves the scope of the object that names it.
 	cluster := func(target, label, path string) resource.RelationshipDescriptor {
 		return resource.RelationshipDescriptor{
 			Type: resource.RelUses, TargetType: target, Label: label, TargetScope: []resource.ScopeEntry{},
-			Extractor: &resource.RelationshipExtractor{Method: "fieldPath", FieldPath: spec + "." + path},
+			Extractor: &resource.RelationshipExtractor{Method: resource.MethodFieldPath, FieldPath: spec + "." + path},
 		}
 	}
 	const (

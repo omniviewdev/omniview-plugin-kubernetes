@@ -39,7 +39,7 @@ func TestNativeReadsCarryDerivedFacts(t *testing.T) {
 	if *record.Derived.Facts[facts.Group].String != "sample.example" || *record.Derived.Facts[facts.Kind].String != "Widget" {
 		t.Fatalf("facts = %+v", record.Derived.Facts)
 	}
-	want := resourcev2.DerivedLink{Relation: resourcev2.LinkRelationController, UID: "parent-uid", Target: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{
+	want := resourcev2.DerivedLink{Relation: resourcev2.LinkRelationOwns, Direction: resourcev2.EdgeIncoming, UID: "parent-uid", Target: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{
 		Provider: "kubernetes", Authority: "authority", Type: "k8s:sample.example/gadgets", ID: "parent",
 		Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "selected"}},
 	}}}

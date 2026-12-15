@@ -142,13 +142,13 @@ func Fields(group, resourceName string) []resource.FactField {
 
 // Links declares the link relations of native kinds: an object names its
 // single controlling owner.
-func Links() []string { return []string{resource.LinkRelationController} }
+func Links() []string { return []string{resource.LinkRelationOwns} }
 
 // ReleaseFields declares the facts of Helm releases and their member links.
 func ReleaseFields() []resource.FactField { return slices.Clone(releaseFields) }
 
 // ReleaseLinks declares the link relations of Helm releases.
-func ReleaseLinks() []string { return []string{resource.LinkRelationMember} }
+func ReleaseLinks() []string { return []string{resource.LinkRelationMemberOf} }
 
 // Native derives the facts of one native kind. It is built with the catalog
 // and shared by every source of the kind.
@@ -270,9 +270,10 @@ func (x *Extractor) controller(metadata map[string]any, derived *resource.Derive
 		scope = []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}}
 	}
 	derived.Links = append(derived.Links, resource.DerivedLink{
-		Relation: resource.LinkRelationController,
-		Target:   resource.ResourceReference{Address: resource.ResourceAddress{Provider: x.provider, Authority: x.authority, Type: target.Type, Scope: scope, ID: name}},
-		UID:      uid,
+		Relation:  resource.LinkRelationOwns,
+		Direction: resource.EdgeIncoming,
+		Target:    resource.ResourceReference{Address: resource.ResourceAddress{Provider: x.provider, Authority: x.authority, Type: target.Type, Scope: scope, ID: name}},
+		UID:       uid,
 	})
 }
 
