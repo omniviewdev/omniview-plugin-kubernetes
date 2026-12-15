@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { podSpecOf } from '../../podspec/object';
 import type { TemplateSubject } from '../../podspec/subject';
+import { configMapData } from '../data/entries';
 import type { KindDetail } from '../definition';
 
 import type { KindOverview } from './overview';
@@ -24,6 +25,8 @@ const kindOf = (kind: string, page: string, identity: KindDetail['identity']): D
 }) as DetailedKind;
 
 const withTemplate = (kind: DetailedKind): DetailedKind => ({ ...kind, detail: { ...kind.detail, podTemplate: () => TEMPLATE } }) as DetailedKind;
+
+const withData = (kind: DetailedKind): DetailedKind => ({ ...kind, detail: { ...kind.detail, data: { noun: 'ConfigMap', covered: false, dataOf: configMapData } } }) as DetailedKind;
 
 const resolve = () => undefined;
 
@@ -64,5 +67,19 @@ describe('detailPage', () => {
     expect(ids(withTemplate(deployment), false)).toEqual([['overview', 'Overview'], ['containers', 'Containers']]);
     expect(ids(deployment, true)).toEqual([['overview', 'Overview'], ['editor', 'Editor']]);
     expect(ids(deployment, false)).toEqual([['overview', 'Overview']]);
+  });
+
+  it('has the Data tab after the Overview for a kind that holds data, and no such tab for any other', () => {
+    const map = kindOf('ConfigMap', 'configmap', ['namespace', 'name']);
+    const ids = (kind: DetailedKind) => detailPage(kind, resolve).definition.tabs.map((tab) => [tab.id, tab.label]);
+    expect(ids(withData(map))).toEqual([['overview', 'Overview'], ['data', 'Data']]);
+    expect(ids(map)).toEqual([['overview', 'Overview']]);
+  });
+
+  it('has the Editor tab or the Data tab, never both: the page has one source hook, and a Data tab beside the Editor would have no content', () => {
+    const map = withData(kindOf('ConfigMap', 'configmap', ['namespace', 'name']));
+    const ids = (editor: boolean) => detailPage(map, resolve, editor).definition.tabs.map((tab) => tab.id);
+    expect(ids(true)).toEqual(['overview', 'editor']);
+    expect(ids(false)).toEqual(['overview', 'data']);
   });
 });
