@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -80,6 +81,21 @@ func (i *nativeIdentity) releaseOf() nativeRelease {
 // cloneNativeEnvironment gives each type its own declaration to own.
 func cloneNativeEnvironment(environment []resourcev2.EnvironmentIdentity) []resourcev2.EnvironmentIdentity {
 	return slices.Clone(environment)
+}
+
+// nativeConnectionKeys declares what a connection reaches, as a key a host joins on: the cluster, by the UID of its kube-system namespace, which the catalog already reads as its authority hint. Two connections
+// to one cluster carry one value. A cluster whose UID the caller cannot read carries none, and neither does one whose UID is not a UUID, the only value the kind of the key takes: a value that a remote server
+// gave must never make the whole catalog invalid.
+func nativeConnectionKeys(hint *resourcev2.NativeAuthorityHint) []link.ConnectionKey {
+	if hint == nil {
+		return nil
+	}
+	kind, _ := link.Core().Lookup(link.KindK8sCluster)
+	value, ok := kind.Normalize(hint.ID)
+	if !ok {
+		return nil
+	}
+	return []link.ConnectionKey{{Kind: link.KindK8sCluster, Value: value}}
 }
 
 // nativeClusterEnvironment merges the namespace UID, the facts read once at

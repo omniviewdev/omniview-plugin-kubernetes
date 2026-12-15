@@ -14,6 +14,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.uber.org/zap"
@@ -70,6 +71,7 @@ type kubernetesProvider struct {
 	schemaBudget     nativeSchemaBudget
 	helpers          map[string]any
 	relationships    map[string][]resourcev2.RelationshipDescriptor
+	keys             map[string][]link.KeyField
 	helmTypes        []resourcev2.ResourceType
 	helmDefinitions  map[string]resourcev2.ResourceDefinition
 	helmAncillary    *helm.HelmAncillary
@@ -103,6 +105,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		catalogs:        make(map[string]*nativeCatalogSnapshot),
 		helpers:         nativeSpecializedHelpers(logger),
 		relationships:   relationships,
+		keys:            resourcers.KeyTable(),
 		helmTypes:       helm.HelmResourceTypes(),
 		helmDefinitions: helm.HelmResourceDefinitions(),
 		logger:          logger,
