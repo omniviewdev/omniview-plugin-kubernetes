@@ -167,6 +167,24 @@ The plugin's backend sends no Secret value in resource records: list, Get, mutat
 
 In the Containers tab, an explicit Reveal for a referenced key calls `kubernetes.secret-value.v1` through `callAction` (`../podspec/reveal.ts`). This read requires native host confirmation. The result stays with the requesting control, not in the resource cache or Activity.
 
+## The Data tab of a ConfigMap and of a Secret (`data/`)
+
+A kind's `detail.data` (`DataSpec`, `data/spec.ts`: `noun`, `covered`, `dataOf(record)`) gives its page a Data tab after the Overview, with the number of keys beside it. `detail/page.ts` lists the tab and `data/useDataSource.tsx` is the page's source hook for it; a page has ONE source hook, so a kind has the Editor tab or the Data tab, never both (`page.test.ts`). The tab draws one card for each key: its name, the type found from the key and the content (`detect.ts`: a guess that says so, and the person may choose another), its size, the value in the colours of its type (`tokens.ts`; a value that is not text is a hex dump with its size), Copy and Download. Each key can be edited in the host's code editor, added, renamed, removed and uploaded from a file; nothing is written until the review sheet (one line for each key, with the editor's own comparison) is confirmed.
+
+| File | What |
+|---|---|
+| `spec.ts`, `entries.ts` | What a kind says of its data and how the entries are read from a record (`configMapData`, `secretData`): name, field, size, and the stored value or `covered`. |
+| `draft.ts`, `store.ts` | The draft as a plain value (edited, added, renamed and removed keys, each with the value the person saw) and the store above the tab that keeps it for the visit, so that a change of tab or a failed read does not lose it and the page says it is unsaved. |
+| `save.ts`, `useAccess.ts` | The save through `kubernetes.data-update.v1` and the access check through `kubernetes.data-access.v1` (the new-UI runtime entry has no write of the SDK's update). The save carries the object's `resourceVersion` and the value the person saw of each key, and a refusal for a key that holds another value says `conflict` with the key names. |
+| `languages.ts`, `useDiagnostics.ts` | The editor language of each key and `LanguageService` (`diagnose`, `schema`, `complete`), registered for a content type with `registerLanguageService`: the local checks of `.env`, ini and TOML are services of that kind, and a language server or a schema validator plugs in the same way. A service that answers later is drawn when it does, and an answer for a text that has since changed is dropped. |
+| `DataTab.tsx`, `EntryCard.tsx`, `EntryEditor.tsx`, `ReviewSheet.tsx`, `ValueView.tsx` | The components. They know no kind. |
+
+**A Secret's values are never in the page until a person asks.** The Secret record holds each key's name and size and no value (see the section above), so its cards are covered. Reveal reads ONE key through `kubernetes.secret-value.v1`, with the host's confirmation; the value stays with the card and is covered again when the tab is left. A key the person edits after reading it is compared against the value read; a key they replace without reading is a blind replace, in the kit's masked field, which holds no copy of what is typed. The review and its comparison cover values too until a press.
+
+**Read-only.** An immutable object and a person who the cluster says may not update (`kubernetes.data-access.v1`) get the cards without editing and the reason in words. A save the cluster refuses for either reason says so.
+
+**Not covered here.** Download is a Blob download in browser mode and is disabled, with its reason, in the native window (the host has no save-bytes binding). A PEM key shows its block chips and has no link to a certificate viewer.
+
 ## The page of one Pod reads through this layer too
 
 `ui/src/pod/` (the detail page) uses this layer's `state.ts` (the same words for the connection and the read), the Pod definition's type and `useKindRows.ts`'s `FIRST_SET`, `PLUGIN_ID` and `settled`. Its read is one file, `ui/src/pod/data/usePod.ts`: the page narrows the read to its Pod by namespace and name (a query dimension of every native kind, D1c), so its source view holds that one object. The generic page below does the same for the kinds that have a `detail` part; the Pod's page is its own (`ui/src/pod/`) and keeps its own copy of the read, the Conditions table and the labels, which the generic ones are held to by parity tests (`detail/metadata.test.ts`, `detail/conditions.test.ts`): moving the Pod page onto them, and deleting the copies, is a later step.

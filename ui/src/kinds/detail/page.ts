@@ -14,7 +14,8 @@ import { useKindDetailPage, type DetailedKind } from './useKindDetailPage';
 // detail contribution beside `listPage` (`../list.tsx`): every kind that has an overview has `detailPage(definition, resolve)`, and nothing here knows which kind it is given. The return type is where
 // the page's types meet the contract's.
 export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => LinkTarget | undefined, withEditor = false): DetailPageV1 {
-  const { data } = kind.detail;
+  // A page has one source hook, so a kind has the Editor tab or the Data tab: a kind that asks for both has the Editor, and its Data tab is not listed (it would have no content).
+  const data = withEditor ? undefined : kind.detail.data;
   const useSource = withEditor ? useDetailEditor : data === undefined ? undefined : dataSourceOf(data);
   return {
     kind: 'detail',
