@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -18,6 +20,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
@@ -43,10 +46,15 @@ type previewTarget struct {
 	declared []string
 }
 
+// previewObjectVersion is the resource version of every object the targets build, so that a preview has a
+// version to name in its dry run.
+const previewObjectVersion = "100"
+
 func editedObject(object runtime.Object, edits []func(runtime.Object)) runtime.Object {
 	for _, edit := range edits {
 		edit(object)
 	}
+	object.(metav1.Object).SetResourceVersion(previewObjectVersion)
 	return object
 }
 
@@ -102,22 +110,27 @@ func previewTargetNamed(t testing.TB, name string) previewTarget {
 	return previewTarget{}
 }
 
-var previewTimestamp = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
-
-// withoutTimes names the instants in the values of changes, which differ between the
-// preview and the write that follows it, and nothing else.
-func withoutTimes(changes []sdkaction.Change) []sdkaction.Change {
-	named := make([]sdkaction.Change, len(changes))
-	for i, change := range changes {
-		change.Before = previewTimestamp.ReplaceAllString(change.Before, "<time>")
-		change.After = previewTimestamp.ReplaceAllString(change.After, "<time>")
-		named[i] = change
+// restartedAtIn is the time a patch sets the restart annotation to, and false for a patch that does not set it.
+func restartedAtIn(t testing.TB, patch []byte) (string, bool) {
+	t.Helper()
+	var body struct {
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Annotations map[string]string `json:"annotations"`
+				} `json:"metadata"`
+			} `json:"template"`
+		} `json:"spec"`
 	}
-	return named
+	require.NoError(t, json.Unmarshal(patch, &body))
+	value, ok := body.Spec.Template.Metadata.Annotations["kubectl.kubernetes.io/restartedAt"]
+	return value, ok
 }
 
 func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 	const restarted = "kubectl.kubernetes.io/restartedAt"
+	const restartedPath = "/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt"
+	marked := strconv.Quote(restartedAtMarker)
 	annotate := func(annotations map[string]string) func(runtime.Object) {
 		return func(object runtime.Object) {
 			switch o := object.(type) {
@@ -130,7 +143,7 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			}
 		}
 	}
-	restartAdded := []sdkaction.Change{{Path: "/spec/template/metadata/annotations", Op: sdkaction.ChangeAdd, After: `{"` + restarted + `":"<time>"}`}}
+	restartAdded := []sdkaction.Change{{Path: restartedPath, Op: sdkaction.ChangeAdd, After: marked}}
 	for _, tc := range []struct {
 		name   string
 		target string
@@ -147,10 +160,10 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 		{name: "restart adds the annotation", target: "deployment", action: "rollout-restart", want: restartAdded},
 		{name: "restart adds it to the annotations there are", target: "deployment", action: "rollout-restart",
 			edits: []func(runtime.Object){annotate(map[string]string{"team": "web"})},
-			want:  []sdkaction.Change{{Path: "/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt", Op: sdkaction.ChangeAdd, After: `"<time>"`}}},
+			want:  restartAdded},
 		{name: "a second restart replaces the time of the first", target: "deployment", action: "rollout-restart",
 			edits: []func(runtime.Object){annotate(map[string]string{restarted: "2020-01-02T03:04:05Z"})},
-			want:  []sdkaction.Change{{Path: "/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt", Op: sdkaction.ChangeReplace, Before: `"<time>"`, After: `"<time>"`}}},
+			want:  []sdkaction.Change{{Path: restartedPath, Op: sdkaction.ChangeReplace, Before: `"2020-01-02T03:04:05Z"`, After: marked}}},
 		{name: "pause", target: "deployment", action: "pause",
 			want: []sdkaction.Change{{Path: "/spec/paused", Op: sdkaction.ChangeAdd, After: "true"}}},
 		{name: "resume", target: "deployment", action: "resume",
@@ -195,7 +208,7 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			if len(tc.want) == 0 {
 				require.Empty(t, preview.Changes)
 			} else {
-				require.Equal(t, tc.want, withoutTimes(preview.Changes))
+				require.Equal(t, tc.want, preview.Changes)
 			}
 
 			// The write of the same request, against the same object.
@@ -206,19 +219,77 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			require.NoError(t, err)
 			afterWrite, err := written.Tracker().Get(target.gvr, target.namespace, target.id)
 			require.NoError(t, err)
-			made, err := objectChanges(beforeWrite, afterWrite, false)
-			require.NoError(t, err)
-			require.Equal(t, withoutTimes(made), withoutTimes(preview.Changes), "the preview says what the write does")
-
-			// Both sent one patch: the bytes one function builds, to the one object.
 			sent, wrote := recordedPatches(kube), recordedPatches(written)
 			require.Len(t, sent, 1)
 			require.Len(t, wrote, 1)
+			paths, err := patchedPaths(wrote[0].GetPatch())
+			require.NoError(t, err)
+			made, err := objectChanges(beforeWrite, afterWrite, valuesAt(paths))
+			require.NoError(t, err)
+
+			// Both sent one patch: the bytes one function builds, to the one object. The two differ in two places and no
+			// other. The preview names the version of the object it read, as the one condition of its dry run, and the
+			// write names none. A restart sets the time it runs at, which no preview can know: the preview sets the
+			// marker that says so, and the write sets a time.
+			wantPatch, wantChanges := string(wrote[0].GetPatch()), made
+			if at, restart := restartedAtIn(t, wrote[0].GetPatch()); restart {
+				_, err = time.Parse(time.RFC3339Nano, at)
+				require.NoError(t, err, "a restart sets the annotation to a time")
+				wantPatch = strings.Replace(wantPatch, at, restartedAtMarker, 1)
+				wantChanges = make([]sdkaction.Change, len(made))
+				for i, change := range made {
+					if change.After == strconv.Quote(at) {
+						change.After = marked
+					}
+					wantChanges[i] = change
+				}
+			}
+			if len(wantChanges) == 0 {
+				require.Empty(t, preview.Changes, "the write changed nothing")
+			} else {
+				require.Equal(t, wantChanges, preview.Changes, "the preview says what the write does")
+			}
+			require.NotContains(t, string(wrote[0].GetPatch()), "resourceVersion", "the write has no precondition")
+			require.Contains(t, string(sent[0].GetPatch()), `"resourceVersion":"`+previewObjectVersion+`"`)
+			sentWithoutPin := strings.Replace(string(sent[0].GetPatch()), `"metadata":{"resourceVersion":"`+previewObjectVersion+`"},`, "", 1)
+			require.Equal(t, wantPatch, sentWithoutPin)
 			require.Equal(t, wrote[0].GetName(), sent[0].GetName())
 			require.Equal(t, wrote[0].GetPatchType(), sent[0].GetPatchType())
-			require.Equal(t, previewTimestamp.ReplaceAllString(string(wrote[0].GetPatch()), "<time>"),
-				previewTimestamp.ReplaceAllString(string(sent[0].GetPatch()), "<time>"))
 			require.Empty(t, wrote[0].PatchOptions.DryRun, "the write is not a dry run")
+		})
+	}
+}
+
+// The time of a restart is set when it runs. A preview that carried the time it was made at would differ from the preview
+// before it, and from the write after it, and a host that compares one preview with another could not tell a change of the
+// cluster from the passing of time.
+func TestTwoPreviewsOfARestartAreTheSame(t *testing.T) {
+	_, err := time.Parse(time.RFC3339Nano, restartedAtMarker)
+	require.Error(t, err, "the marker is not a time")
+	require.NoError(t, sdkaction.Preview{Warnings: []string{restartedAtMarker}}.Validate(), "the marker is text the contract admits")
+
+	for _, name := range []string{"deployment", "statefulset", "daemonset"} {
+		target := previewTargetNamed(t, name)
+		t.Run(name, func(t *testing.T) {
+			resourcer := target.resourcer(zap.NewNop().Sugar())
+			request := workloadActionRequest("rollout-restart", target.id, target.namespace, nil)
+			var previews, patches []string
+			for range 2 {
+				kube := fake.NewSimpleClientset(target.object())
+				serveDryRun(kube)
+				preview, err := resourcer.PreviewAction(t.Context(), &clients.ClientSet{KubeClient: kube}, request)
+				require.NoError(t, err)
+				require.Len(t, preview.Changes, 1)
+				require.Equal(t, strconv.Quote(restartedAtMarker), preview.Changes[0].After)
+				encoded, err := json.Marshal(preview)
+				require.NoError(t, err)
+				previews = append(previews, string(encoded))
+				sent := recordedPatches(kube)
+				require.Len(t, sent, 1)
+				patches = append(patches, string(sent[0].GetPatch()))
+			}
+			require.Equal(t, previews[0], previews[1])
+			require.Equal(t, patches[0], patches[1])
 		})
 	}
 }
@@ -295,7 +366,7 @@ func TestPreviewPinsTheIncarnationAsTheWriteDoes(t *testing.T) {
 		require.Equal(t, []sdkaction.Change{{Path: "/spec/unschedulable", Op: sdkaction.ChangeAdd, After: "true"}}, preview.Changes)
 		patches := recordedPatches(kube)
 		require.Len(t, patches, 1)
-		require.JSONEq(t, `{"metadata":{"uid":"observed-node-uid"},"spec":{"unschedulable":true}}`, string(patches[0].GetPatch()))
+		require.JSONEq(t, `{"metadata":{"uid":"observed-node-uid","resourceVersion":"`+previewObjectVersion+`"},"spec":{"unschedulable":true}}`, string(patches[0].GetPatch()))
 	})
 	t.Run("a node that was replaced is a blocker, and the node is not touched", func(t *testing.T) {
 		kube := fake.NewSimpleClientset(node())

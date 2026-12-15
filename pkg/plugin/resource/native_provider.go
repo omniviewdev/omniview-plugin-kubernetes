@@ -32,6 +32,7 @@ type nativeCatalogSnapshot struct {
 	rbacTargets       rbacTargetCatalog
 	workloadRBAC      *workloadRBACState
 	environmentFacts  []resourcev2.EnvironmentIdentity
+	release           nativeRelease
 	schemas           *nativeSchemaState
 	discoveryRevision string
 	nextRefresh       time.Time
@@ -377,8 +378,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unknown Kubernetes action")
 	}
 	// A dry run is served by the helper's PreviewAction and never by Action. The SDK calls it only for an
-	// action whose descriptor declares a preview, and requires it for a registration that declares one.
-	if helper, ok := p.helpers[token].(nativePreviewHelper); ok {
+	// action whose descriptor declares a preview, and requires it for a registration that declares one. A
+	// connection whose server is not known to honour a dry run declares none (withoutPreviews), and so serves none.
+	if helper, ok := p.helpers[token].(nativePreviewHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Preview != "" }) {
 		registration.PreviewAction = helper.PreviewAction
 	}
 	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Streaming }) {

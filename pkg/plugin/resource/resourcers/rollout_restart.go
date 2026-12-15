@@ -45,7 +45,7 @@ func patchRolloutRestart[T rolloutWorkload](ctx context.Context, workloads rollo
 	// The finite Kubernetes transport prevents replay of write requests. Use
 	// the typed path so fake clients and native patch options remain intact.
 	writeCtx, attempt := trackKubeWrite(ctx, restClient)
-	patched, err := workloads.Patch(writeCtx, input.Reference.Address.ID, types.StrategicMergePatchType, rolloutRestartPatch(input, time.Now()), metav1.PatchOptions{})
+	patched, err := workloads.Patch(writeCtx, input.Reference.Address.ID, types.StrategicMergePatchType, rolloutRestartPatch(input, time.Now().Format(time.RFC3339Nano)).write(), metav1.PatchOptions{})
 	if err != nil {
 		return zero, classifyKubeWriteError(attempt, err, "The cluster may have accepted the restart, but did not confirm it.")
 	}

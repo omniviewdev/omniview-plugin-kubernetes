@@ -175,12 +175,23 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 			return nil, false, err
 		}
 	}
+	// The release of the server is read once, when the connection starts, and every refresh carries it. A server
+	// that did not say one is asked again by the refresh: the catalog built without it offers no preview, and
+	// is built again when the server says.
+	release := nativeRelease{}
+	if previous != nil {
+		release = previous.release
+	}
+	if !release.known() {
+		release = readNativeRelease(ctx, client)
+	}
 	encoded, err := json.Marshal(struct {
 		Bindings    map[string]nativeType
 		Unavailable []nativeUnavailable
 		Identity    *resourcev2.NativeAuthorityHint
 		WatchScope  resourcev2.QueryScope
-	}{support.bindings, support.unavailable, hint, watchScope})
+		DryRun      bool
+	}{support.bindings, support.unavailable, hint, watchScope, release.servesDryRun()})
 	if err != nil {
 		return nil, false, err
 	}
@@ -197,12 +208,13 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if discoveryOnly && unchangedDiscovery {
 		return previous, false, nil
 	}
-	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts, nativeConfigurationHints(ctx))}
+	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts, nativeConfigurationHints(ctx)), release: release}
 	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, support.bindings, declared, watchScope)
 	if err != nil {
 		return nil, false, err
 	}
 	snapshot.environmentFacts = facts
+	snapshot.release = release
 	snapshot.watchScope = watchScope
 	snapshot.rbacTargets = rbacTargets
 	if previous != nil {

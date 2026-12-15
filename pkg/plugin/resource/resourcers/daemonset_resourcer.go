@@ -106,7 +106,7 @@ func (d *DaemonSetResourcer) PreviewAction(
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
 	return previewPatch(ctx, client.KubeClient.AppsV1().DaemonSets(namespace), d.GroupVersionResource(),
-		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, rolloutRestartPatch(input, time.Now()))
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, rolloutRestartPatch(input, restartedAtMarker))
 }
 
 func (d *DaemonSetResourcer) StreamAction(

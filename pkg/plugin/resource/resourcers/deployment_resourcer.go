@@ -152,10 +152,10 @@ func (d *DeploymentResourcer) PreviewAction(
 	if scopeErr != nil {
 		return sdkaction.Preview{}, scopeErr
 	}
-	var patch []byte
+	var patch nativePatch
 	switch input.Action {
 	case "rollout-restart":
-		patch = rolloutRestartPatch(input, time.Now())
+		patch = rolloutRestartPatch(input, restartedAtMarker)
 	case "scale":
 		var patchErr error
 		if patch, _, patchErr = scalePatch(input); patchErr != nil {
@@ -341,7 +341,7 @@ func (d *DeploymentResourcer) executeScale(
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
 	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch, metav1.PatchOptions{},
+		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
 	)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to scale deployment %s: %w", input.Reference.Address.ID, err)
@@ -373,7 +373,7 @@ func (d *DeploymentResourcer) executePauseResume(
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
 	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		pausePatch(input, paused), metav1.PatchOptions{},
+		pausePatch(input, paused).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
 		verb := "pause"

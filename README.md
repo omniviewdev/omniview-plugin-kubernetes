@@ -109,18 +109,33 @@ See [Invocation SDK contract](#invocation-sdk-contract) for authoring guidance.
 `rollout-restart`; CronJob `suspend` and `resume`; Node `cordon` and `uncordon`. They declare
 `preview: dryRun`. A preview sends the patch the write sends, built by the same function, with the API
 server's own dry run (`dryRun=All`), and lists what differs between the object as it was and the object
-the server answered, as changes at JSON Pointer paths with their values. Nothing is stored, and the SDK
-never gives a dry run to a write handler. The fields a server writes into every object it updates
-(`managedFields`, `resourceVersion`, `generation`) and the status are left out of the changes. What the
-cluster refuses (a permission, an admission policy, a field that is not valid, an object that was
-replaced) comes back as a blocker, in the cluster's own words as one line, and not as an error. A preview
-reads the object as well as patching it, so it needs `get` as well as `patch`; the write needs only
-`patch`. A kind whose history declaration is sensitive (Secrets and ConfigMaps) shows paths and no
-values, in its changes and in what the cluster said; none of the eleven is one. Streaming `restart`,
-`drain`, the taint actions, Run Now and the Helm actions declare no preview, and a request for one of
-them is refused before it reaches the cluster. The cluster must serve dry run (Kubernetes 1.19 and
-later). A host built on plugin-sdk v0.45.0 or older refuses the action lists of the five kinds that carry
-the member, so it lists none of their actions (see [MIGRATING.md](MIGRATING.md)).
+the server answered, as changes at JSON Pointer paths. Nothing is stored, and the SDK never gives a dry
+run to a write handler. The dry run names the `resourceVersion` of the object the preview read, so the
+server refuses it as a conflict when the object has changed since; the preview then reads again, at most
+three more times, and ends as a `CONFLICT` error when the object keeps changing. The difference is
+therefore always the one between the object the server patched and the result. The write names no
+version. A change shows its values only at the paths the patch sets (`replicas`, `paused`, `suspend`,
+`unschedulable`, the restart annotation); everything else the dry run changed, such as a default the
+server fills in or what an admission policy adds, is listed by its path alone. A restart sets the time it
+runs at, which no preview knows: its preview says the annotation is "set when the restart runs", the same
+on every preview, so two previews of one restart are the same. The fields a server writes into every
+object it updates (`managedFields`, `resourceVersion`, `generation`) and the status are left out of the
+changes. What the cluster refuses comes back as a blocker, and not as an error, in a sentence of the
+plugin's own: that the cluster's access rules forbid the change, that an admission policy or a webhook
+denied it, that it forbids it, or that it found it invalid, with the field paths and kinds of fault the
+answer lists. The cluster's message is never in it, because a policy or a webhook can quote the object or
+a value of it. A
+preview reads the object as well as patching it, so it needs `get` as well as `patch`; the write needs
+only `patch`. A kind whose history declaration is sensitive (Secrets and ConfigMaps) shows paths and no
+values; none of the eleven is one. Streaming `restart`, `drain`, the taint actions, Run Now and the Helm
+actions declare no preview, and a request for one of them is refused before it reaches the cluster.
+A connection is offered a preview only when its API server says a release that honours a dry run, 1.18 or
+later, in the version the connection probe reads (`GET /version`). A server before 1.13 ignores `dryRun`
+and would store the patch it was asked only to try, so for a connection to an older server, or to one that
+did not say its version or said what is not one, the same actions are listed and none declares a preview.
+A server that did not say is asked again by each catalog refresh. A host built on plugin-sdk v0.45.0 or
+older refuses the action lists of the five kinds that carry the member, so it lists none of their actions
+(see [MIGRATING.md](MIGRATING.md)).
 
 **What it builds against.** `ui/vendor/` holds the kit, runtime and Vite compiler from one host commit
 (`ui/vendor/HOST_COMMIT`), the host's list of shared names, and this owner's compiled point package.
@@ -1284,8 +1299,11 @@ An action that is one patch of its object (scale, pause, cordon, restart) can de
 sends it, and the resourcer's `PreviewAction` sends the same bytes through `previewPatch`, which asks the
 API server for a dry run and describes the difference. Declare a preview only when the backend honours a
 dry run: an action that is not one patch (a stream, a create, a delete, a Helm release) cannot be
-answered this way, and a backend that ignores a dry run would perform the change. The declarations are
-listed in `TestActionPreviewDeclarationsAcrossThePlugin`, so a new one is a change to that list.
+answered this way, and a backend that ignores a dry run would perform the change. The plugin declares none
+for a connection whose server is not known to honour one (`withoutPreviews`, `native_release.go`). A patch
+whose value is the time of the run takes a marker for the preview (`restartedAtMarker`), so that previews
+do not differ by the time they were made. The declarations are listed in
+`TestActionPreviewDeclarationsAcrossThePlugin`, so a new one is a change to that list.
 
 For a worked cordon example and migration steps, see the host's
 [action author docs](https://github.com/omniviewdev/omniview/tree/main/docs/actions).

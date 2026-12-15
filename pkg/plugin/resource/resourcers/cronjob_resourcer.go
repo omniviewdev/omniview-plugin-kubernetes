@@ -126,7 +126,7 @@ func (c *CronJobResourcer) PreviewAction(
 	if scopeErr != nil {
 		return sdkaction.Preview{}, scopeErr
 	}
-	var patch []byte
+	var patch nativePatch
 	switch input.Action {
 	case "suspend":
 		patch = suspendPatch(input, true)
@@ -232,7 +232,7 @@ func (c *CronJobResourcer) executeSuspend(
 	telemetry.stage, telemetry.operation = "patching", "patch_cronjob"
 	_, err := client.KubeClient.BatchV1().CronJobs(namespace).Patch(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		suspendPatch(input, suspend), metav1.PatchOptions{},
+		suspendPatch(input, suspend).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to %s cronjob %s: %w", verb, input.Reference.Address.ID, err)

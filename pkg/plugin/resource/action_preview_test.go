@@ -36,14 +36,15 @@ var previewDeclarations = map[string][]string{
 	"k8s:/nodes":            {"cordon", "uncordon"},
 }
 
-// Walk every descriptor the plugin declares: a declared preview is on a finite action that writes, has a handler in
-// the registration of its type, and no other action declares one.
-func TestActionPreviewDeclarationsAcrossThePlugin(t *testing.T) {
-	provider := newActionBaselineProvider(t)
-	route := connectActionBaselineProvider(t, provider, &clients.ClientSet{}, actionBaselineDiscovery())
-	fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
-	require.NoError(t, err)
+// serverAt is the identity of a connection whose API server says its version is gitVersion.
+func serverAt(gitVersion string) *nativeIdentity {
+	return &nativeIdentity{release: nativeReleaseOf(gitVersion)}
+}
 
+// declaredPreviews walks every descriptor of a catalog and returns the actions that declare a preview, by the type they are
+// on: a declared preview is on a finite action that writes.
+func declaredPreviews(t *testing.T, fixture actionBaselineCatalogFixture) map[string][]string {
+	t.Helper()
 	declared := map[string][]string{}
 	walk := func(typ string, actions []sdkaction.Descriptor) {
 		for _, action := range actions {
@@ -65,6 +66,18 @@ func TestActionPreviewDeclarationsAcrossThePlugin(t *testing.T) {
 	for _, ids := range declared {
 		slices.Sort(ids)
 	}
+	return declared
+}
+
+// Walk every descriptor the plugin declares for a server that honours a dry run: a declared preview is on a finite action that
+// writes, has a handler in the registration of its type, and no other action declares one.
+func TestActionPreviewDeclarationsAcrossThePlugin(t *testing.T) {
+	provider := newActionBaselineProvider(t)
+	route := connectActionBaselineProvider(t, provider, &clients.ClientSet{}, actionBaselineDiscovery(), serverAt("v1.34.0"))
+	fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
+	require.NoError(t, err)
+
+	declared := declaredPreviews(t, fixture)
 	require.Equal(t, previewDeclarations, declared)
 
 	for typ := range declared {
@@ -82,24 +95,82 @@ func TestActionPreviewDeclarationsAcrossThePlugin(t *testing.T) {
 	}
 }
 
+// A server before 1.13 ignores a dry run and stores what it was asked only to try, so a connection is offered a preview only
+// when its server has said a release that honours one, from 1.18. For any other connection the descriptors of the same
+// actions declare no preview, and the registration of their type has no dry run to serve: nothing can ask, and nothing would
+// answer.
+func TestActionPreviewsFollowTheReleaseOfTheServer(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		identity *nativeIdentity
+		offered  bool
+	}{
+		{"the floor", serverAt("v1.18.0"), true},
+		{"a release of today", serverAt("v1.34.0-eks-aeac579"), true},
+		{"a release before the floor", serverAt("v1.17.17"), false},
+		{"a server that ignores a dry run", serverAt("v1.12.10"), false},
+		{"a version that is not one", serverAt("latest"), false},
+		{"a server that did not say", serverAt(""), false},
+		{"a catalog with no identity", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := newActionBaselineProvider(t)
+			route := connectActionBaselineProvider(t, provider, &clients.ClientSet{}, actionBaselineDiscovery(), tc.identity)
+			fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
+			require.NoError(t, err)
+
+			declared := declaredPreviews(t, fixture)
+			if tc.offered {
+				require.Equal(t, previewDeclarations, declared)
+			} else {
+				require.Empty(t, declared, "no action declares a preview for this connection")
+			}
+			for typ := range fixture.Actions {
+				registration, err := provider.registration(t.Context(), route, typ)
+				require.NoError(t, err)
+				if tc.offered && len(previewDeclarations[typ]) != 0 {
+					require.NotNil(t, registration.PreviewAction, typ)
+				} else {
+					require.Nil(t, registration.PreviewAction, "%s: nothing declares a preview, so there is no dry run to serve", typ)
+				}
+			}
+			offered := map[string][]string{}
+			for typ, actions := range fixture.Actions {
+				for _, action := range actions {
+					offered[typ] = append(offered[typ], action.ID)
+				}
+			}
+			for typ, ids := range previewDeclarations {
+				for _, id := range ids {
+					require.Contains(t, offered[typ], id, "%s still offers %s: only its preview is not offered", typ, id)
+				}
+			}
+		})
+	}
+}
+
 // previewAPI is the API server of the Deployments of one namespace, as far as a preview and a write need it: it reads
 // an object and patches it by strategic merge, and it answers a patch that is a dry run without storing it, the way
 // kube-apiserver does. It records every request it receives, so that a test sees what the plugin sent.
 type previewAPI struct {
 	mu      sync.Mutex
+	version string // The version /version says, set before the connection starts. None says nothing: the path is not found.
 	objects map[string]*appsv1.Deployment
 	refuse  map[string]metav1.Status // The answer to a patch that is a dry run, by name.
-	seen    []previewRequest
+	// afterRead is what another writer does to an object once the next read has answered with it, by name. It happens once.
+	afterRead map[string]func(*appsv1.Deployment)
+	seen      []previewRequest
 }
 
 type previewRequest struct {
 	Method string
 	Name   string
 	Query  url.Values
+	Body   string
 }
 
 func newPreviewAPI(names ...string) *previewAPI {
-	api := &previewAPI{objects: map[string]*appsv1.Deployment{}, refuse: map[string]metav1.Status{}}
+	api := &previewAPI{objects: map[string]*appsv1.Deployment{}, refuse: map[string]metav1.Status{}, afterRead: map[string]func(*appsv1.Deployment){}}
 	for _, name := range names {
 		replicas := int32(3)
 		api.objects[name] = &appsv1.Deployment{
@@ -141,21 +212,30 @@ func (api *previewAPI) object(name string) appsv1.Deployment {
 	return *api.objects[name].DeepCopy()
 }
 
-// patchedDeployment is what a patch makes of an object: the pin of its incarnation is checked, the patch is merged,
-// and the object carries what a server writes into every object it updates. The cluster's refusal is the status,
-// when it refuses.
+// patchedDeployment is what a patch makes of an object: the pins of its incarnation and of its version are checked, the
+// patch is merged, and the object carries what a server writes into every object it updates. The cluster's refusal is the
+// status, when it refuses.
 func patchedDeployment(stored *appsv1.Deployment, body []byte) (*appsv1.Deployment, *metav1.Status, error) {
 	var pin struct {
 		Metadata struct {
-			UID k8stypes.UID `json:"uid"`
+			UID             k8stypes.UID `json:"uid"`
+			ResourceVersion string       `json:"resourceVersion"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(body, &pin); err != nil {
 		return nil, nil, err
 	}
+	if pin.Metadata.ResourceVersion != "" && pin.Metadata.ResourceVersion != stored.ResourceVersion {
+		return nil, &metav1.Status{Code: http.StatusConflict, Reason: metav1.StatusReasonConflict,
+			Message: `Operation cannot be fulfilled on deployments.apps "` + stored.Name + `": the object has been modified; please apply your changes to the latest version and try again`}, nil
+	}
 	if pin.Metadata.UID != "" && pin.Metadata.UID != stored.UID {
+		// As the API server words it: the message names the value, and the cause names the field.
+		invalid := `Invalid value: "` + string(pin.Metadata.UID) + `": field is immutable`
 		return nil, &metav1.Status{Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid,
-			Message: `Deployment.apps "` + stored.Name + `" is invalid: metadata.uid: Invalid value: "` + string(pin.Metadata.UID) + `": field is immutable`}, nil
+			Message: `Deployment.apps "` + stored.Name + `" is invalid: metadata.uid: ` + invalid,
+			Details: &metav1.StatusDetails{Name: stored.Name, Group: "apps", Kind: "Deployment",
+				Causes: []metav1.StatusCause{{Type: metav1.CauseTypeFieldValueInvalid, Field: "metadata.uid", Message: invalid}}}}, nil
 	}
 	current, err := json.Marshal(stored)
 	if err != nil {
@@ -178,13 +258,28 @@ func patchedDeployment(stored *appsv1.Deployment, body []byte) (*appsv1.Deployme
 
 func (api *previewAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request) bool {
 	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/version" {
+			if api.version == "" {
+				return false
+			}
+			w.Header().Set("Content-Type", "application/json")
+			assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"major": "1", "minor": "34", "gitVersion": api.version, "platform": "linux/arm64"}))
+			return true
+		}
 		name, ok := strings.CutPrefix(r.URL.Path, "/apis/apps/v1/namespaces/checkout/deployments/")
 		if !ok || name == "" || strings.Contains(name, "/") {
 			return false
 		}
+		var body []byte
+		if r.Method == http.MethodPatch {
+			var err error
+			if body, err = io.ReadAll(r.Body); !assert.NoError(t, err) {
+				return true
+			}
+		}
 		api.mu.Lock()
 		defer api.mu.Unlock()
-		api.seen = append(api.seen, previewRequest{Method: r.Method, Name: name, Query: r.URL.Query()})
+		api.seen = append(api.seen, previewRequest{Method: r.Method, Name: name, Query: r.URL.Query(), Body: string(body)})
 		w.Header().Set("Content-Type", "application/json")
 		answer := func(code int, object any) {
 			w.WriteHeader(code)
@@ -203,14 +298,14 @@ func (api *previewAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Reques
 		switch r.Method {
 		case http.MethodGet:
 			answer(http.StatusOK, stored)
+			if change := api.afterRead[name]; change != nil {
+				delete(api.afterRead, name)
+				change(stored)
+			}
 		case http.MethodPatch:
 			dryRun := r.URL.Query().Get("dryRun") == metav1.DryRunAll
 			if refusal, refused := api.refuse[name]; refused && dryRun {
 				fail(refusal)
-				return true
-			}
-			body, err := io.ReadAll(r.Body)
-			if !assert.NoError(t, err) {
 				return true
 			}
 			patched, refusal, err := patchedDeployment(stored, body)
@@ -235,11 +330,23 @@ func (api *previewAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Reques
 func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	api := newPreviewAPI("web", "locked", "odd", "broken")
+	api := newPreviewAPI("web", "locked", "policy", "webhook", "odd", "invalid", "broken", "busy")
+	api.version = "v1.34.0"
 	api.refuse["locked"] = metav1.Status{Code: http.StatusForbidden, Reason: metav1.StatusReasonForbidden,
 		Message: `deployments.apps "locked" is forbidden: User "viewer" cannot patch resource "deployments" in API group "apps" in the namespace "checkout"`}
+	// A policy that gives no reason of its own is answered as invalid, in a message that says forbidden, with its words as the one cause.
+	policyDenial := `deployments.apps "policy" is forbidden: ValidatingAdmissionPolicy 'max-replicas' with binding 'max-replicas' denied request: replicas must be at most 4, not secret-value`
+	api.refuse["policy"] = metav1.Status{Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid, Message: policyDenial,
+		Details: &metav1.StatusDetails{Causes: []metav1.StatusCause{{Message: policyDenial}}}}
+	// A webhook that gives no reason is answered as a bad request.
+	api.refuse["webhook"] = metav1.Status{Code: http.StatusBadRequest,
+		Message: `admission webhook "guard.example.com" denied the request: no scaling during the freeze, not secret-value`}
+	// A message with every character that could make a line mean more than it says, and a secret in it.
 	api.refuse["odd"] = metav1.Status{Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid,
-		Message: "policy \"max-replicas\" denied the request:\nreplicas\tmust be at most 4\x00\u0085 " + strings.Repeat("世", 200)}
+		Message: "policy \"max-replicas\" denied the request:\nreplicas\tmust be at most 4\x00\u0085\u202e secret-value " + strings.Repeat("世", 200)}
+	api.refuse["invalid"] = metav1.Status{Code: http.StatusUnprocessableEntity, Reason: metav1.StatusReasonInvalid,
+		Message: `Deployment.apps "invalid" is invalid: spec.replicas: Invalid value: 9: secret-value`,
+		Details: &metav1.StatusDetails{Causes: []metav1.StatusCause{{Type: metav1.CauseTypeFieldValueInvalid, Field: "spec.replicas", Message: "Invalid value: 9: secret-value"}}}}
 	api.refuse["broken"] = metav1.Status{Code: http.StatusInternalServerError, Reason: metav1.StatusReasonInternalError, Message: "etcd: secret-detail"}
 	client, route, catalog := startActionTransport(t, ctx, api.hook(t))
 
@@ -279,6 +386,15 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		require.Equal(t, url.Values{"dryRun": {metav1.DryRunAll}}, seen[1].Query, "the dry run, and no other option")
 		require.Zero(t, api.writes())
 	}
+	// requireNoValueOf fails when a preview carries what the cluster wrote in a refusal.
+	requireNoValueOf := func(t *testing.T, preview sdkaction.Preview) {
+		t.Helper()
+		encoded, err := json.Marshal(preview)
+		require.NoError(t, err)
+		require.NotContains(t, string(encoded), "secret-value")
+		require.NotContains(t, string(encoded), "max-replicas")
+		require.NoError(t, preview.Validate())
+	}
 
 	t.Run("a preview describes the change and writes nothing", func(t *testing.T) {
 		api.reset()
@@ -288,6 +404,8 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		require.Empty(t, preview.Warnings)
 		require.Empty(t, preview.Blockers)
 		requireOneDryRun(t, "web")
+		require.JSONEq(t, `{"metadata":{"uid":"web-uid","resourceVersion":"3"},"spec":{"replicas":5}}`, api.requests()[1].Body,
+			"the dry run names the incarnation the request names, and the version of the object that was read")
 		stored := api.object("web")
 		require.Equal(t, int32(3), *stored.Spec.Replicas, "the object is as it was")
 		require.Equal(t, "3", stored.ResourceVersion)
@@ -328,23 +446,71 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		}
 		require.Empty(t, api.requests(), "a request for a preview that is not declared never reaches the cluster")
 	})
-	t.Run("a dry run the cluster forbids is a blocker", func(t *testing.T) {
+	t.Run("a dry run the access rules forbid is a blocker that says so", func(t *testing.T) {
 		api.reset()
 		preview, err := client.PreviewAction(ctx, scale("locked", 5))
 		require.NoError(t, err)
 		require.Empty(t, preview.Changes)
-		require.Equal(t, []string{api.refuse["locked"].Message}, preview.Blockers)
+		require.Equal(t, []string{"The cluster's access rules forbid this change."}, preview.Blockers)
+		requireNoValueOf(t, preview)
 		requireOneDryRun(t, "locked")
 	})
-	t.Run("what the cluster says arrives as one line the contract admits", func(t *testing.T) {
+	t.Run("a dry run an admission policy denies is a blocker that says so, and not what the policy says", func(t *testing.T) {
+		api.reset()
+		preview, err := client.PreviewAction(ctx, scale("policy", 5))
+		require.NoError(t, err)
+		require.Empty(t, preview.Changes)
+		require.Equal(t, []string{"An admission policy of the cluster denied this change."}, preview.Blockers)
+		requireNoValueOf(t, preview)
+		requireOneDryRun(t, "policy")
+	})
+	t.Run("a dry run a webhook denies is a blocker too, whatever code the webhook gave", func(t *testing.T) {
+		api.reset()
+		preview, err := client.PreviewAction(ctx, scale("webhook", 5))
+		require.NoError(t, err)
+		require.Empty(t, preview.Changes)
+		require.Equal(t, []string{"An admission policy of the cluster denied this change."}, preview.Blockers)
+		requireNoValueOf(t, preview)
+		requireOneDryRun(t, "webhook")
+	})
+	t.Run("a dry run that is invalid names the field and not the message", func(t *testing.T) {
+		api.reset()
+		preview, err := client.PreviewAction(ctx, scale("invalid", 5))
+		require.NoError(t, err)
+		require.Equal(t, []string{"The cluster found this change invalid: spec.replicas (invalid value)."}, preview.Blockers)
+		requireNoValueOf(t, preview)
+		requireOneDryRun(t, "invalid")
+	})
+	t.Run("a message with characters that mean more than they say is not in the blocker", func(t *testing.T) {
 		api.reset()
 		preview, err := client.PreviewAction(ctx, scale("odd", 5))
 		require.NoError(t, err, "a message with control characters must not make the preview invalid")
-		require.Len(t, preview.Blockers, 1)
-		require.NoError(t, preview.Validate())
-		require.Contains(t, preview.Blockers[0], `policy "max-replicas" denied the request: replicas must be at most 4`)
+		require.Equal(t, []string{"The cluster found this change invalid."}, preview.Blockers)
+		requireNoValueOf(t, preview)
 		require.Equal(t, -1, strings.IndexFunc(preview.Blockers[0], unicode.IsControl))
-		require.LessOrEqual(t, len(preview.Blockers[0]), sdkaction.MaxPreviewTextBytes)
+		requireOneDryRun(t, "odd")
+	})
+	t.Run("an object another writer changed after it was read is previewed as the cluster patched it", func(t *testing.T) {
+		api.reset()
+		api.afterRead["busy"] = func(stored *appsv1.Deployment) {
+			stored.ResourceVersion = "4"
+			*stored.Spec.Replicas = 20
+		}
+		preview, err := client.PreviewAction(ctx, scale("busy", 5))
+		require.NoError(t, err)
+		require.Equal(t, []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "20", After: "5"}}, preview.Changes,
+			"the change of the object that was patched, not of the one that was read first")
+		seen := api.requests()
+		require.Len(t, seen, 4, "a read, a dry run the cluster refused as conflicting, a second read and a second dry run")
+		verbs := make([]string, len(seen))
+		for i, request := range seen {
+			verbs[i] = request.Method
+		}
+		require.Equal(t, []string{http.MethodGet, http.MethodPatch, http.MethodGet, http.MethodPatch}, verbs)
+		require.JSONEq(t, `{"metadata":{"uid":"web-uid","resourceVersion":"3"},"spec":{"replicas":5}}`, seen[1].Body)
+		require.JSONEq(t, `{"metadata":{"uid":"web-uid","resourceVersion":"4"},"spec":{"replicas":5}}`, seen[3].Body)
+		require.Zero(t, api.writes())
+		require.Equal(t, int32(20), *api.object("busy").Spec.Replicas)
 	})
 	t.Run("a failure the plugin cannot say is an error that says nothing of the cluster", func(t *testing.T) {
 		api.reset()
@@ -363,8 +529,8 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		preview, err := client.PreviewAction(ctx, request)
 		require.NoError(t, err)
 		require.Empty(t, preview.Changes)
-		require.Len(t, preview.Blockers, 1)
-		require.Contains(t, preview.Blockers[0], "metadata.uid")
+		require.Equal(t, []string{"The cluster found this change invalid: metadata.uid (invalid value)."}, preview.Blockers, "the field, and not the UID the cluster quotes")
+		require.NotContains(t, preview.Blockers[0], "replacement-uid")
 		requireOneDryRun(t, "web")
 		require.Equal(t, int32(3), *api.object("web").Spec.Replicas)
 	})
@@ -374,6 +540,11 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 1, api.writes(), "the run sends its patch without a dry run")
 		require.Equal(t, int32(5), *api.object("web").Spec.Replicas)
+		for _, request := range api.requests() {
+			if request.Method == http.MethodPatch {
+				require.JSONEq(t, `{"metadata":{"uid":"web-uid"},"spec":{"replicas":5}}`, request.Body, "the run names the incarnation, and no version")
+			}
+		}
 
 		api.reset()
 		preview, err := client.PreviewAction(ctx, scale("web", 8))
@@ -382,4 +553,64 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		requireOneDryRun(t, "web")
 		require.Equal(t, int32(5), *api.object("web").Spec.Replicas)
 	})
+}
+
+// A server before 1.13 ignores a dry run and stores the patch it was asked only to try, so a connection to a server that is
+// not known to honour one is offered no preview: the actions are the same, and none declares one. A host that asks for one
+// anyway, from a descriptor it held before, is refused before the plugin makes a request of the cluster.
+func TestKubernetesPreviewIsNotOfferedWhenTheServerMayIgnoreADryRun(t *testing.T) {
+	for _, tc := range []struct{ name, version string }{
+		{"a server before 1.13", "v1.12.10"},
+		{"a server before the floor", "v1.17.17"},
+		{"a server that does not say its version", ""},
+		{"a server that says what is not a version", "not-a-version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			api := newPreviewAPI("web")
+			api.version = tc.version
+			client, route, catalog := startActionTransport(t, ctx, api.hook(t))
+			ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+			api.reset() // What the connection read when it started is not the question.
+			reference := resourcev2.ResourceReference{
+				Address: resourcev2.ResourceAddress{
+					Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:apps/deployments", ID: "web",
+					Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "checkout"}},
+				},
+				Incarnation: new("web-uid"),
+			}
+
+			for _, typ := range catalog.Types {
+				if !slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool {
+					return capability.Operation == resourcev2.OperationAction
+				}) {
+					continue
+				}
+				actions, err := client.GetActions(ctx, route, typ.Type)
+				require.NoError(t, err)
+				for _, action := range actions {
+					require.Empty(t, action.Preview, "%s %s declares a preview for a connection that is not offered one", typ.Type, action.ID)
+				}
+			}
+			request := discoveredStreamRequest(t, ctx, client, route, reference, "scale")
+			request.Input = editorTestValue(t, map[string]any{"replicas": 5})
+
+			_, err := client.PreviewAction(ctx, request)
+			require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
+
+			forged := *request.ExpectedDescriptor
+			forged.Preview = sdkaction.PreviewDryRun
+			request.ExpectedDescriptor = &forged
+			_, err = client.PreviewAction(ctx, request)
+			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err), "a descriptor that declares what this connection does not is a descriptor that changed")
+			require.Empty(t, api.requests(), "no request reached the cluster: not a read, and not a dry run")
+
+			request = discoveredStreamRequest(t, ctx, client, route, reference, "scale")
+			request.Input = editorTestValue(t, map[string]any{"replicas": 5})
+			_, err = client.Action(ctx, request)
+			require.NoError(t, err, "the action is still there: only its preview is not offered")
+			require.Equal(t, 1, api.writes())
+		})
+	}
 }

@@ -104,7 +104,8 @@ func TestNativeStartUsesAggregatedDiscovery(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, f.count("/api"))
 	require.Equal(t, 1, f.count("/apis"))
-	require.Equal(t, 2, f.count(""), "no per-version request is made")
+	require.Equal(t, 1, f.count("/version"), "the release of the server is read once, with the discovery")
+	require.Equal(t, 3, f.count(""), "no per-version request is made")
 	for _, accept := range []string{accepted.get("/api"), accepted.get("/apis")} {
 		require.Contains(t, accept, "application/json;g=apidiscovery.k8s.io;v=v2;as=APIGroupDiscoveryList", "asks for aggregated discovery")
 		require.True(t, strings.HasSuffix(accept, ",application/json"), "and accepts the legacy format: %q", accept)

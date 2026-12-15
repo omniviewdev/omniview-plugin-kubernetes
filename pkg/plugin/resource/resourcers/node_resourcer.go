@@ -246,7 +246,7 @@ func (n *NodeResourcer) PreviewAction(
 	if _, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope); scopeErr != nil {
 		return sdkaction.Preview{}, scopeErr
 	}
-	var patch []byte
+	var patch nativePatch
 	switch input.Action {
 	case "cordon":
 		patch = cordonPatch(input, true)
@@ -285,7 +285,7 @@ func (n *NodeResourcer) executeCordon(
 	telemetry.stage, telemetry.operation = "patching", "patch_node"
 	_, err := client.KubeClient.CoreV1().Nodes().Patch(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		cordonPatch(input, unschedulable), metav1.PatchOptions{},
+		cordonPatch(input, unschedulable).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to patch node %s: %w", input.Reference.Address.ID, err)
@@ -986,11 +986,7 @@ func sendUnknownActionOutcome(ctx context.Context, stream chan<- sdkaction.Event
 
 // nativeActionPatch pins native mutations to the requested incarnation.
 func nativeActionPatch(request resource.ActionRequest, patch string) []byte {
-	if request.Reference.Incarnation == nil {
-		return []byte(patch)
-	}
-	uid, _ := json.Marshal(*request.Reference.Incarnation)
-	return []byte("{\"metadata\":{\"uid\":" + string(uid) + "}," + patch[1:])
+	return pinnedPatch(request.Reference.Incarnation, "", patch)
 }
 
 func nativeActionObjectMatches(request resource.ActionRequest, object metav1.Object) error {

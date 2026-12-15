@@ -57,6 +57,8 @@ var nativeUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 type nativeIdentity struct {
 	hint        *resourcev2.NativeAuthorityHint
 	environment []resourcev2.EnvironmentIdentity
+	// release is the release of the API server, which decides whether the catalog offers a preview.
+	release nativeRelease
 }
 
 // parts is nil safe: a catalog assembled without identity declares none.
@@ -65,6 +67,14 @@ func (i *nativeIdentity) parts() (*resourcev2.NativeAuthorityHint, []resourcev2.
 		return nil, nil
 	}
 	return i.hint, i.environment
+}
+
+// releaseOf is nil safe: a catalog assembled without identity knows no release.
+func (i *nativeIdentity) releaseOf() nativeRelease {
+	if i == nil {
+		return nativeRelease{}
+	}
+	return i.release
 }
 
 // cloneNativeEnvironment gives each type its own declaration to own.

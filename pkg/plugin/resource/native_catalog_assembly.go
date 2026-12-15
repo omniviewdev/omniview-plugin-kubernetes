@@ -20,6 +20,7 @@ import (
 // from local metadata. API groups that did not answer do not declare support.
 func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connectionID string, bindings map[string]nativeType, identity *nativeIdentity, watchScope resourcev2.QueryScope) (*nativeCatalogSnapshot, error) {
 	identityHint, environment := identity.parts()
+	release := identity.releaseOf()
 	route := resourcev2.AccessRoute{Connection: connectionID}
 	registrations := make(map[string]resourcev2.Registration[clients.ClientSet], len(bindings))
 	kinds := facts.NewKinds(len(bindings))
@@ -45,6 +46,10 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			descriptors, err := actions.GetActions(ctx, nil)
 			if err != nil {
 				return nil, err
+			}
+			// A server that is not known to honour a dry run is offered no preview: it may store what it was asked only to try.
+			if !release.servesDryRun() {
+				descriptors = withoutPreviews(descriptors)
 			}
 			binding.Actions = descriptors
 		}
