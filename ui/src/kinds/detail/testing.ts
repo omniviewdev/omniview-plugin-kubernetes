@@ -26,6 +26,7 @@ export function valueText(value: DetailValue): string {
     case 'ref': return value.text;
     case 'moment': return `at ${new Date(value.at).toISOString()}`;
     case 'running': return `since ${new Date(value.since).toISOString()}`;
+    case 'status': return value.word;
   }
 }
 

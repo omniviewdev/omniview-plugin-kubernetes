@@ -18,6 +18,13 @@ func podSpecReferences(spec string) []resource.RelationshipDescriptor {
 			Extractor:       &resource.RelationshipExtractor{Method: "fieldPath", FieldPath: spec + "." + path},
 		}
 	}
+	// The classes a Pod names live in no namespace: the edge leaves the scope of the object that names it.
+	cluster := func(target, label, path string) resource.RelationshipDescriptor {
+		return resource.RelationshipDescriptor{
+			Type: resource.RelUses, TargetType: target, Label: label, TargetScope: []resource.ScopeEntry{},
+			Extractor: &resource.RelationshipExtractor{Method: "fieldPath", FieldPath: spec + "." + path},
+		}
+	}
 	const (
 		serviceAccounts = "k8s:/serviceaccounts"
 		claims          = "k8s:/persistentvolumeclaims"
@@ -31,6 +38,8 @@ func podSpecReferences(spec string) []resource.RelationshipDescriptor {
 		uses(secrets, "mounts", "volumes.#.secret.secretName"),
 		uses(secrets, "mounts with", "volumes.#.csi.nodePublishSecretRef.name"),
 		uses(secrets, "pulls images with", "imagePullSecrets.#.name"),
+		cluster("k8s:scheduling.k8s.io/priorityclasses", "takes its priority from", "priorityClassName"),
+		cluster("k8s:node.k8s.io/runtimeclasses", "runs with", "runtimeClassName"),
 	}
 	// Nested projections produce one array per container; flatten one level so the graph indexer receives native IDs rather than arrays.
 	for _, containers := range []string{"containers", "initContainers"} {

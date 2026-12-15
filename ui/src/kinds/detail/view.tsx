@@ -6,10 +6,10 @@ import type { ContainersTabView } from '../../podspec/tab/view';
 import type { DetailTabContribution, KindSessions } from '../definition';
 import type { KindStatus } from '../status';
 
-import { DetailValueView, Run, Since, StateCell } from './cells';
+import { DetailValueView, Run, Since, StateCell, TableCellView } from './cells';
 import type { ConditionRow } from './conditions';
 import { MASK, type TagModel } from './metadata';
-import type { KindOverview, ObjectRef, OverviewMatrix, OverviewMatrixRow, OverviewSection } from './overview';
+import type { KindOverview, ObjectRef, OverviewMatrix, OverviewMatrixRow, OverviewSection, OverviewTable, OverviewTableRow } from './overview';
 import type { KindObjectView } from './useKindObject';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections.
@@ -111,10 +111,49 @@ function matrixSection(section: OverviewMatrix): DetailSection {
   };
 }
 
+/** The columns of a table the kind added, built once for each table the kind hands over: a table keeps the identity of its columns across renders, and a kind keeps the identity of its sections as long as what they say is the same. */
+const tableColumns = new WeakMap<OverviewTable, ReadonlyArray<DataTableColumn<OverviewTableRow>>>();
+
+function tableSection(section: OverviewTable): DetailSection {
+  let columns = tableColumns.get(section);
+  if (columns === undefined) {
+    columns = section.columns.map(({ id, header, width, align }, index): DataTableColumn<OverviewTableRow> => {
+      const cell = (row: OverviewTableRow) => <TableCellView cell={row.cells[id] ?? { kind: 'missing', name: `No ${header.toLowerCase()}` }} />;
+      const text = (row: OverviewTableRow): string => {
+        const found = row.cells[id];
+        return found?.kind === 'text' ? found.text : found?.kind === 'meter' ? found.valueText : '';
+      };
+      // The first column names the row and keeps its words whole; a column with a width has it; the rest share what is left.
+      if (index === 0) {
+        return { id, header, fit: 'id', text, cell };
+      }
+
+      return width === undefined ? { id, header, fit: 'flex', text, cell } : { id, header, fit: 'fixed', width, ...(align === undefined ? {} : { align }), cell };
+    });
+    tableColumns.set(section, columns);
+  }
+
+  return {
+    id: section.id,
+    kind: 'table',
+    title: section.title,
+    ...(section.count === null ? {} : { count: section.count ?? section.rows.length }),
+    priority: section.priority ?? 50,
+    placement: 'main',
+    columns,
+    rows: section.rows,
+    getRowKey: (row: OverviewTableRow) => row.id,
+  } satisfies DetailTableSection<OverviewTableRow>;
+}
+
 /** A section the kind added, as the host draws it: a card is the key-value list, a list is its rows with a link where an object is named, a matrix is a small table. Each takes the ordinary column and place of the design when it states none. */
 function addedSection(section: OverviewSection, resolve: DetailViewInputs['resolve']): DetailSection {
   if (section.kind === 'matrix') {
     return matrixSection(section);
+  }
+
+  if (section.kind === 'table') {
+    return tableSection(section);
   }
 
   const placement = section.placement ?? 'main';
@@ -126,7 +165,7 @@ function addedSection(section: OverviewSection, resolve: DetailViewInputs['resol
       mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined,
       wide: fact.wide,
     }));
-    return { id: section.id, kind: 'kv', title: section.title, priority: section.priority ?? 20, placement, columns: section.columns ?? 1, rows, ...(section.action === undefined ? {} : { action: section.action }) };
+    return { id: section.id, kind: 'kv', title: section.title, priority: section.priority ?? 20, placement, columns: section.columns ?? 1, ...(section.labelWidth === undefined ? {} : { labelWidth: section.labelWidth }), rows, ...(section.action === undefined ? {} : { action: section.action }) };
   }
 
   return {

@@ -3,7 +3,7 @@ import { ageCell, statusCell, textCell } from '../display';
 import { bytesText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
-import { persistentVolumeOverview } from './detail';
+import { persistentVolumeClaimOf, persistentVolumeOverview } from './detail';
 import {
   persistentVolumeRecord,
   persistentVolumeRow,
@@ -140,5 +140,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     identity: ['name'],
     overview: persistentVolumeOverview,
     hostDelete: true,
+    // A volume is used through the claim it is bound to: the card lists what mounts that claim.
+    usedBy: { of: persistentVolumeClaimOf },
   },
 };

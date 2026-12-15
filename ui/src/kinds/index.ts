@@ -32,10 +32,12 @@ import { persistentVolumeDefinition } from './persistentvolumes/definition';
 import { podDisruptionBudgetDefinition } from './poddisruptionbudgets/definition';
 import { podDefinition } from './pods/definition';
 import { usePrefetchKind, usePrefetchObject } from './prefetch';
+import { priorityClassDefinition } from './priorityclasses/definition';
 import { replicaSetDefinition } from './replicasets/definition';
 import { resourceQuotaDefinition } from './resourcequotas/definition';
 import { roleBindingDefinition } from './rolebindings/definition';
 import { roleDefinition } from './roles/definition';
+import { runtimeClassDefinition } from './runtimeclasses/definition';
 import { secretDefinition } from './secrets/definition';
 import { serviceAccountDefinition } from './serviceaccounts/definition';
 import { serviceDefinition } from './services/definition';
@@ -54,9 +56,9 @@ export const CLUSTER: readonly AnyKind[] = [nodeDefinition, namespaceDefinition]
 /** The Workloads of the mock, in its order (Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs, CronJobs, PodTemplates, ControllerRevisions): the ones this plugin lists so far. */
 export const WORKLOADS: readonly AnyKind[] = [podDefinition, deploymentDefinition, statefulSetDefinition, daemonSetDefinition, replicaSetDefinition, jobDefinition, cronJobDefinition];
 
-/** The Config group of the mock (ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers, PodDisruptionBudgets, PriorityClasses, ...): the ones this plugin lists so far. */
+/** The Config group of the mock (ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers, PodDisruptionBudgets, PriorityClasses, RuntimeClasses, ...): the ones this plugin lists so far. */
 export const CONFIG: readonly AnyKind[] = [
-  configMapDefinition, secretDefinition, resourceQuotaDefinition, limitRangeDefinition, horizontalPodAutoscalerDefinition, podDisruptionBudgetDefinition,
+  configMapDefinition, secretDefinition, resourceQuotaDefinition, limitRangeDefinition, horizontalPodAutoscalerDefinition, podDisruptionBudgetDefinition, priorityClassDefinition, runtimeClassDefinition,
 ];
 
 /** The Network group of the mock (Services, Endpoints, EndpointSlices, Ingresses, IngressClasses, NetworkPolicies): all of it. */

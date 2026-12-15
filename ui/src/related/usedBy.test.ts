@@ -93,6 +93,16 @@ describe('how an object is used', () => {
     ]);
     expect(usedByOf(read).users[0]?.uses).toEqual(['runs as', 'signs with']);
   });
+
+  it('says how a Pod uses a class it names in the words of the plugin, before what it mounts', () => {
+    const read = neighbourhoodOf(nodes, [
+      { source: 1, target: 0, type: 'uses', label: 'mounts' },
+      { source: 1, target: 0, type: 'uses', label: 'runs with' },
+      { source: 1, target: 0, type: 'uses', label: 'takes its priority from' },
+      ...owners,
+    ]);
+    expect(usedByOf(read).users[0]?.uses).toEqual(['takes its priority from', 'runs with', 'mounts']);
+  });
 });
 
 describe('what has no maker in the read', () => {
@@ -167,6 +177,9 @@ describe('how far the answer is to be trusted', () => {
     expect(usedByOf(neighbourhoodOf(nodes, edges, { coverage: { ...COVERAGE, partial: true } }))).toMatchObject({ unobserved: true, cut: false });
     expect(usedByOf(neighbourhoodOf(nodes, edges, { truncation: { truncated: true, causes: ['nodes'] } }))).toMatchObject({ unobserved: false, cut: true });
     expect(usedByOf(neighbourhoodOf(nodes, edges, { truncation: COMPLETE }))).toMatchObject({ unobserved: false, cut: false });
+    // The read stops at the depth it asked for: more beyond it is not users missing, and it is the only cause that is no cut.
+    expect(usedByOf(neighbourhoodOf(nodes, edges, { truncation: { truncated: true, causes: ['depth'] } }))).toMatchObject({ cut: false });
+    expect(usedByOf(neighbourhoodOf(nodes, edges, { truncation: { truncated: true, causes: ['depth', 'fanOut'] } }))).toMatchObject({ cut: true });
   });
 
   it('says so for an answer that names nothing too', () => {

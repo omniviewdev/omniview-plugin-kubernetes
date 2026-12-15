@@ -48,6 +48,8 @@ const CLUSTER_SCOPED = new Set([
   'Namespace',
   'PersistentVolume',
   'StorageClass',
+  'PriorityClass',
+  'RuntimeClass',
   'IngressClass',
   'ClusterRole',
   'ClusterRoleBinding',
@@ -83,7 +85,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ]);
   });
 
-  it('lists ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers and PodDisruptionBudgets in Config (PriorityClasses, RuntimeClasses, Leases, FlowSchemas, PriorityLevelConfigurations and ComponentStatuses are not built yet)', () => {
+  it('lists ConfigMaps, Secrets, ResourceQuotas, LimitRanges, HorizontalPodAutoscalers and PodDisruptionBudgets in Config, with PriorityClasses and RuntimeClasses after them (Leases, FlowSchemas, PriorityLevelConfigurations and ComponentStatuses are not built yet)', () => {
     expect(nounsOf(CONFIG)).toEqual([
       'ConfigMaps',
       'Secrets',
@@ -91,6 +93,8 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'LimitRanges',
       'HorizontalPodAutoscalers',
       'PodDisruptionBudgets',
+      'PriorityClasses',
+      'RuntimeClasses',
     ]);
     expect(CONFIG.map((kind) => kind.page)).toEqual([
       'configmaps',
@@ -99,6 +103,8 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'limitranges',
       'horizontalpodautoscalers',
       'poddisruptionbudgets',
+      'priorityclasses',
+      'runtimeclasses',
     ]);
   });
 
@@ -536,6 +542,8 @@ const MOCK_KIND_GLYPHS: ReadonlyArray<readonly [kind: string, mock: string, kit:
   ['LimitRange', 'LuRuler', 'ruler'],
   ['HorizontalPodAutoscaler', 'LuScaling', 'scaling'],
   ['PodDisruptionBudget', 'LuUmbrella', 'umbrella'],
+  ['PriorityClass', 'LuArrowUpWideNarrow', 'arrow-up-wide-narrow'],
+  ['RuntimeClass', 'LuCpu', 'cpu'],
   ['Service', 'LuWaypoints', 'waypoints'],
   ['Endpoints', 'LuTarget', 'target'],
   ['EndpointSlice', 'LuSplit', 'split'],
@@ -683,7 +691,7 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
   const entries = leavesOf(sidebarNodes());
 
   it('has an entry for each of the 29 kinds, and each carries the Kind first and then its kubectl short names; the Overview is the one entry that is no kind', () => {
-    expect(entries.filter((entry) => entry.id !== OVERVIEW_PAGE)).toHaveLength(29);
+    expect(entries.filter((entry) => entry.id !== OVERVIEW_PAGE)).toHaveLength(31);
     expect(entries.map((entry) => entry.id)).toContain(OVERVIEW_PAGE);
     for (const kind of KINDS) {
       const entry = entries.find((candidate) => candidate.id === kind.page);

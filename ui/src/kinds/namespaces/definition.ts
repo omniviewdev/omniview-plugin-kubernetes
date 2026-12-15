@@ -10,6 +10,7 @@ import {
   namespaceSearchText,
   type NamespaceRow,
 } from './row';
+import { useNamespaceSections } from './useNamespaceSections';
 
 // The Namespace definition, as the mock's `PRINTER.Namespace` has it (MOCK k8s-resource-definitions.js:803-806; ch17 K60.3): after the name, Status and Age. The wide set (Labels) and the Columns chooser's
 // (Finalizers, Marked for deletion) wait for the list page to have them. Namespace reads are cluster-scoped.
@@ -93,5 +94,7 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
     identity: ['name'],
     overview: namespaceOverview,
     hostDelete: true,
+    // What the Namespace holds is the backend's to say (`./summary.ts`): the sections come from one read it answers and the page follows.
+    useSections: useNamespaceSections,
   },
 };

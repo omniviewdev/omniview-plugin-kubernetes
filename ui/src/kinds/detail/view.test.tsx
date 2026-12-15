@@ -1,12 +1,12 @@
 import { LinkProvider, type LinkHandler, type LinkTarget } from '@omniviewdev/kit';
-import type { DetailKvSection, DetailTableSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailKvSection, DetailListSection, DetailTableSection, DetailTagsSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { conditionRows } from './conditions';
 import { annotationModels, labelModels, MASK } from './metadata';
-import { facts, momentFact, refFact, runningFact, tagsFact, textFact, type KindOverview, type ObjectRef } from './overview';
+import { facts, momentFact, refFact, runningFact, tagsFact, textFact, type KindOverview, type ObjectRef, type OverviewSection, type OverviewTable, type OverviewTableRow } from './overview';
 import { detailView, type DetailViewInputs } from './view';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections. The
@@ -251,5 +251,70 @@ describe('the sections a kind adds beside the Details', () => {
     expect(added(view, 'card')?.action?.label).toBe('Retry');
     added(view, 'counted')?.action?.onSelect();
     expect(onSelect).toHaveBeenCalledOnce();
+describe('the sections a kind adds', () => {
+  const withSections = (sections: readonly OverviewSection[]) => overviewTab(detailView({ ...OVERVIEW, sections }, inputs())).sections;
+  const TABLE: OverviewTable = {
+    kind: 'table',
+    id: 'quota',
+    title: 'Quota compute',
+    priority: 17,
+    columns: [{ id: 'resource', header: 'Resource' }, { id: 'usage', header: 'Used' }, { id: 'max', header: 'Max', width: 88, align: 'end' }],
+    rows: [
+      { id: 'pods', cells: { resource: { kind: 'text', text: 'pods' }, usage: { kind: 'meter', label: 'pods', ratio: 0.4, valueText: '4 of 10 \u00b7 40%' }, max: { kind: 'text', text: '10' } } },
+      { id: 'jobs', cells: { resource: { kind: 'text', text: 'count/jobs' } } },
+    ],
+  };
+
+  it('has a list with its count by default, with none when the kind says none, with the count it says, and with the one command it gives', () => {
+    const onSelect = vi.fn();
+    const rows = [{ id: 'a', title: { kind: 'text', text: 'A' } }, { id: 'b', title: { kind: 'text', text: 'B' } }] as const;
+    const lists = withSections([
+      { kind: 'list', id: 'by-default', title: 'Rows', rows },
+      { kind: 'list', id: 'none', title: 'None', rows, count: null, action: { label: 'Retry', onSelect } },
+      { kind: 'list', id: 'said', title: 'Said', rows, count: 0 },
+    ]).filter((section): section is DetailListSection => section.kind === 'list');
+    expect(lists.map((list) => [list.id, list.count, list.action?.label])).toEqual([['by-default', 2, undefined], ['none', undefined, 'Retry'], ['said', 0, undefined]]);
+    lists[1]?.action?.onSelect();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws a state in a list as the platform\'s word with the glyph of its role', () => {
+    const [list] = withSections([{ kind: 'list', id: 'a', title: 'Needs attention', rows: [{ id: 'x', title: { kind: 'text', text: 'Deployment api' }, meta: { kind: 'status', word: 'Failing', role: 'error' } }] }]).filter((section): section is DetailListSection => section.kind === 'list');
+    render(linked(<span data-testid="meta">{list?.rows[0]?.meta}</span>));
+    expect(screen.getByTestId('meta')).toHaveTextContent('Failing');
+  });
+
+  it('has a table in the main column, counted, with the first column naming the row, a column of its own width at its end and the rest sharing what is left', () => {
+    const table = withSections([TABLE]).find((section): section is DetailTableSection<OverviewTableRow> => section.id === 'quota');
+    expect(table).toMatchObject({ kind: 'table', title: 'Quota compute', count: 2, priority: 17, placement: 'main' });
+    expect(table?.columns.map((column) => [column.id, column.header, column.fit, column.width, column.align])).toEqual([
+      ['resource', 'Resource', 'id', undefined, undefined],
+      ['usage', 'Used', 'flex', undefined, undefined],
+      ['max', 'Max', 'fixed', 88, 'end'],
+    ]);
+    expect(table?.rows.map((row) => table.getRowKey(row))).toEqual(['pods', 'jobs']);
+  });
+
+  it('keeps the columns of a table it is given again, so that a page that is drawn again does not make the table\'s columns new', () => {
+    const first = withSections([TABLE]).find((section): section is DetailTableSection<OverviewTableRow> => section.id === 'quota');
+    const again = withSections([TABLE]).find((section): section is DetailTableSection<OverviewTableRow> => section.id === 'quota');
+    expect(again?.columns).toBe(first?.columns);
+  });
+
+  it('draws a quantity as the kit\'s meter named for what it measures with its figures beside it, text as a run, and a dash that says what is missing', () => {
+    const table = withSections([TABLE]).find((section): section is DetailTableSection<OverviewTableRow> => section.id === 'quota');
+    const [first, second] = table?.rows ?? [];
+    const cells = (row: OverviewTableRow | undefined) => table?.columns.map((column) => (row === undefined ? null : column.cell(row)));
+    render(linked(<div data-testid="first">{cells(first)}</div>));
+    expect(screen.getByTestId('first')).toHaveTextContent('pods');
+    expect(screen.getByRole('img', { name: /pods.*4 of 10/ })).toBeInTheDocument();
+    cleanup();
+    render(linked(<div data-testid="second">{cells(second)}</div>));
+    expect(screen.getByRole('img', { name: 'No used' })).toBeInTheDocument();
+  });
+
+  it('has a card in as many columns as it says, and the label track it says', () => {
+    const [card] = withSections([{ kind: 'card', id: 'contents', title: 'Contents', columns: 3, labelWidth: 160, rows: [{ id: 'pods', label: 'Pods', value: { kind: 'text', text: '5' } }] }]).filter((section): section is DetailKvSection => section.id === 'contents');
+    expect(card).toMatchObject({ kind: 'kv', columns: 3, labelWidth: 160 });
   });
 });

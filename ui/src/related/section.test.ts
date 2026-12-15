@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ObjectRef } from '../kinds/detail/overview';
 
+import { POD_USERS, STORAGE_USERS } from './plan';
 import { SHOWN, usedBySection, type UsedByCard } from './section';
 import type { User } from './usedBy';
 import type { UsedByRead } from './useUsedBy';
@@ -20,9 +21,11 @@ const kindName = (type: string): string => ({ 'k8s:apps/deployments': 'Deploymen
 function card(read: UsedByRead, over: Partial<UsedByCard> = {}): UsedByCard {
   return {
     read,
-    kind: 'ConfigMap',
-    namespace: 'shop',
-    podsFollowed: true,
+    subject: 'this ConfigMap',
+    scope: 'shop',
+    users: POD_USERS,
+    qualified: false,
+    usersFollowed: true,
     clearing: false,
     expanded: false,
     toggle: vi.fn(),
@@ -99,7 +102,7 @@ describe('an answer that is not whole', () => {
 
 describe('what the card cannot say', () => {
   it('is a can\'t tell, with no count and no zero, when the host does not read Pods, whatever else was read', () => {
-    const section = usedBySection(card(ready([]), { podsFollowed: false }));
+    const section = usedBySection(card(ready([]), { usersFollowed: false }));
     expect(section.count).toBeUndefined();
     expect(section.rows).toMatchObject([{ id: 'cannot', title: "Can't tell what uses this ConfigMap" }]);
     expect(section.rows[0]?.detail).toContain('Pods in shop are not being read');
@@ -126,5 +129,29 @@ describe('what the card cannot say', () => {
 
   it('is said while the host clears the history, before anything the read holds', () => {
     expect(usedBySection(card(ready([user({ name: 'api' })]), { clearing: true })).rows).toMatchObject([{ id: 'clearing' }]);
+  });
+});
+
+describe('what uses an object that is used by claims and volumes, and lives in no namespace', () => {
+  const storage = (read: UsedByRead, over: Partial<UsedByCard> = {}): UsedByCard => card(read, { subject: 'this StorageClass', scope: 'this cluster', users: STORAGE_USERS, qualified: true, ...over });
+  const claim = (name: string, namespace: string) => user({ name, namespace, type: 'k8s:/persistentvolumeclaims', own: true });
+
+  it('names each user with its namespace, since two of them can have one name', () => {
+    const section = usedBySection(storage(ready([claim('data', 'shop'), claim('data', 'blog')]), { kindName: () => 'PersistentVolumeClaim' }));
+    expect(section.count).toBe(2);
+    expect(section.rows.map((row) => row.title)).toEqual(['PersistentVolumeClaim shop/data', 'PersistentVolumeClaim blog/data']);
+  });
+
+  it('says what it knows in the words of claims and volumes, not of Pods', () => {
+    expect(usedBySection(storage(ready([]))).rows).toEqual([{ id: 'none', title: 'Not used by any claim or volume in this cluster', detail: 'No claim or volume in this cluster refers to this StorageClass.' }]);
+    expect(usedBySection(storage({ kind: 'loading' })).rows).toMatchObject([{ detail: 'Looking at the claims and volumes in this cluster.' }]);
+    expect(usedBySection(storage(ready([]), { usersFollowed: false })).rows).toMatchObject([
+      { title: "Can't tell what uses this StorageClass", detail: 'Claims and volumes in this cluster are not being read in this connection (it may not be allowed to list them), so a claim or volume that uses it would not show here.' },
+    ]);
+  });
+
+  it('names a user of a volume\'s claim in the words of the claim, and the namespace the claim is in', () => {
+    const section = usedBySection(card(ready([]), { subject: 'claim shop/data' }));
+    expect(section.rows).toMatchObject([{ title: 'Not used by any Pod in shop', detail: 'No Pod or workload in shop refers to claim shop/data.' }]);
   });
 });

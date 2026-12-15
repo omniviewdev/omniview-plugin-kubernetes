@@ -5,7 +5,7 @@ import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { persistentVolumeDefinition } from './definition';
-import { persistentVolumeOverview } from './detail';
+import { persistentVolumeClaimOf, persistentVolumeOverview } from './detail';
 
 const record = (object: unknown) => hostRecord(object, undefined, persistentVolumeDefinition.type);
 const metadata = { name: 'pvc-1234', creationTimestamp: '2026-11-17T20:00:00Z', labels: { tier: 'data' }, annotations: { 'pv.kubernetes.io/provisioned-by': 'ebs.csi.aws.com' } };
@@ -67,6 +67,30 @@ describe('the page of a PersistentVolume', () => {
     const overview = persistentVolumeOverview(record({ metadata, spec: { capacity: { storage: '1Gi' }, hostPath: { path: '/data' } }, status: { phase: 'Available' } }));
     expect(overview.state?.word).toBe('Available');
     expect(rowsOf(overview)).toEqual([['Capacity', '1 GiB'], ['Source type', 'hostPath']]);
+  });
+
+  it('says why a volume failed, as the cluster says it', () => {
+    const overview = persistentVolumeOverview(record({ metadata, spec: { capacity: { storage: '1Gi' } }, status: { phase: 'Failed', reason: 'VolumeFailedDelete', message: 'could not delete the volume' } }));
+    expect(rowsOf(overview).slice(-2)).toEqual([['Reason', 'VolumeFailedDelete'], ['Message', 'could not delete the volume']]);
+  });
+
+  describe('its Used by card, which is of the claim it is bound to', () => {
+    it('is of the claim named by claimRef, with its incarnation, for a volume that is Bound', () => {
+      const claim = persistentVolumeClaimOf(record({ metadata, spec: { claimRef: { namespace: 'shop', name: 'data', uid: 'claim-uid' } }, status: { phase: 'Bound' } }));
+      expect(claim).toEqual({ type: 'k8s:/persistentvolumeclaims', name: 'data', namespace: 'shop', uid: 'claim-uid', subject: 'claim shop/data' });
+      expect(persistentVolumeDefinition.detail.usedBy).toEqual({ of: persistentVolumeClaimOf });
+    });
+
+    it('is of nothing for a volume whose claim does not exist or is not its own yet: Available, Pending, Released, Failed, or a reference that leaves out a name', () => {
+      const of = (phase: string | undefined, claimRef: unknown) => persistentVolumeClaimOf(record({ metadata, spec: claimRef === undefined ? {} : { claimRef }, status: phase === undefined ? {} : { phase } }));
+      for (const phase of ['Available', 'Pending', 'Released', 'Failed', undefined]) {
+        expect(of(phase, { namespace: 'shop', name: 'data' })).toBeUndefined();
+      }
+      expect(of('Bound', { namespace: 'shop' })).toBeUndefined();
+      expect(of('Bound', { name: 'data' })).toBeUndefined();
+      expect(of('Bound', undefined)).toBeUndefined();
+      expect(persistentVolumeClaimOf(record('not an object'))).toBeUndefined();
+    });
   });
 
   it('reads an object of another shape as an empty volume, never an error', () => {

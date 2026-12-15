@@ -323,6 +323,24 @@
         "namespaced": true,
         "shortNames": []
       }
+    ],
+    "/apis/scheduling.k8s.io/v1": [
+      {
+        "name": "priorityclasses",
+        "kind": "PriorityClass",
+        "namespaced": false,
+        "shortNames": [
+          "pc"
+        ]
+      }
+    ],
+    "/apis/node.k8s.io/v1": [
+      {
+        "name": "runtimeclasses",
+        "kind": "RuntimeClass",
+        "namespaced": false,
+        "shortNames": []
+      }
     ]
   }
 }

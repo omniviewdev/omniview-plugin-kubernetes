@@ -219,7 +219,7 @@ describe('useSidebarNodes: only what is on screen is counted', () => {
 
     rerender(context(['workloads', 'config']));
     fake.drain();
-    expect(fake.counts()).toHaveLength(15);
+    expect(fake.counts()).toHaveLength(17);
   });
 
   it('stops reading a group when the host says it is closed: what was in flight for it is cancelled, and nothing of it is read later', () => {

@@ -12,6 +12,8 @@ import (
 // A Pod spec that reads something in each of the ways podSpecReferences knows, and one container that reads nothing.
 const podSpec = `{
 	"serviceAccountName": "api-sa",
+	"priorityClassName": "high",
+	"runtimeClassName": "gvisor",
 	"imagePullSecrets": [{"name": "pull-secret"}, {"name": "second-pull"}],
 	"initContainers": [
 		{"name": "init", "envFrom": [{"secretRef": {"name": "init-secret"}}], "env": [{"name": "A", "valueFrom": {"configMapKeyRef": {"name": "init-cm", "key": "k"}}}]}
@@ -62,9 +64,11 @@ func found(t *testing.T, descriptors []resource.RelationshipDescriptor, object s
 
 func TestPodSpecReferencesFindWhatTheSpecReadsInEveryWay(t *testing.T) {
 	want := map[string][]string{
-		"k8s:/serviceaccounts":        {"runs as: api-sa"},
-		"k8s:/persistentvolumeclaims": {"mounts: data"},
-		"k8s:/configmaps":             {"mounts: vol-cm", "reads variables from: env-cm", "reads variables from: init-cm", "reads variables from: key-cm"},
+		"k8s:/serviceaccounts":                  {"runs as: api-sa"},
+		"k8s:scheduling.k8s.io/priorityclasses": {"takes its priority from: high"},
+		"k8s:node.k8s.io/runtimeclasses":        {"runs with: gvisor"},
+		"k8s:/persistentvolumeclaims":           {"mounts: data"},
+		"k8s:/configmaps":                       {"mounts: vol-cm", "reads variables from: env-cm", "reads variables from: init-cm", "reads variables from: key-cm"},
 		"k8s:/secrets": {
 			"mounts with: csi-secret", "mounts: vol-secret", "pulls images with: pull-secret", "pulls images with: second-pull",
 			"reads variables from: env-secret", "reads variables from: init-secret", "reads variables from: key-secret",
@@ -127,6 +131,7 @@ func TestPodSpecReferencesDoNotTreatProjectedSourcesAsUses(t *testing.T) {
 }
 
 func TestPodSpecReferencesAreWellFormedAndDistinct(t *testing.T) {
+	clusterWide := map[string]bool{"k8s:scheduling.k8s.io/priorityclasses": true, "k8s:node.k8s.io/runtimeclasses": true}
 	seen := map[string]bool{}
 	for _, prefix := range []string{"spec", "spec.template.spec", "spec.jobTemplate.spec.template.spec"} {
 		for _, descriptor := range podSpecReferences(prefix) {
@@ -136,7 +141,12 @@ func TestPodSpecReferencesAreWellFormedAndDistinct(t *testing.T) {
 			if descriptor.Extractor == nil || descriptor.Extractor.Method != "fieldPath" || !strings.HasPrefix(descriptor.Extractor.FieldPath, prefix+".") {
 				t.Errorf("%s: extractor must read a field path of the spec: %+v", prefix, descriptor.Extractor)
 			}
-			if len(descriptor.ScopeExtractors) != 1 || descriptor.ScopeExtractors[0].Dimension != "namespace" || descriptor.ScopeExtractors[0].FieldPath != "metadata.namespace" {
+			if clusterWide[descriptor.TargetType] {
+				// A class lives in no namespace: its edge leaves the scope of the object that names it.
+				if len(descriptor.ScopeExtractors) != 0 || descriptor.TargetScope == nil || len(descriptor.TargetScope) != 0 {
+					t.Errorf("%s: a cluster-wide target must declare an empty target scope and no scope extractor: %+v", prefix, descriptor)
+				}
+			} else if len(descriptor.ScopeExtractors) != 1 || descriptor.ScopeExtractors[0].Dimension != "namespace" || descriptor.ScopeExtractors[0].FieldPath != "metadata.namespace" {
 				t.Errorf("%s: a namespaced target must extract the namespace of the object that declares it", prefix)
 			}
 			key := descriptor.TargetType + "\x00" + descriptor.Extractor.FieldPath

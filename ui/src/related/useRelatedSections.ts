@@ -10,8 +10,8 @@ import { useNamed } from '../history/useNamed';
 import { useRecording } from '../history/useRecording';
 import type { ObjectRef } from '../kinds/detail/overview';
 
+import type { UsedByPlan } from './plan';
 import { usedBySection } from './section';
-import { POD_TYPE } from './usedBy';
 import { useUsedBy } from './useUsedBy';
 
 // What the page of an object adds to its Overview from the host's history of the connection: the cards that follow the OTHER objects of the connection, which the page's own object does not hold. Today the one card is "Used by". The history is the host's
@@ -22,29 +22,27 @@ export type RelatedInput = {
   readonly context: ContextV1;
   /** The object as the host names it, once the page has read it: absent before. */
   readonly reference: ResourceReference | undefined;
-  /** The object's kind as the person says it (`ConfigMap`). */
-  readonly kind: string;
-  /** The object's namespace, from its route. */
-  readonly namespace: string | undefined;
-  /** Whether this kind of object has the card (the kind's definition says so). */
-  readonly usedBy: boolean;
+  /** The card of this object, or nothing when its kind has none (the kind's definition says so) or the object is bound to none. */
+  readonly usedBy: UsedByPlan | undefined;
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
 };
 
 /** The page's source with the cards the history gives it added to its Overview, and the source as it was when there is none to add. */
-export function useRelatedSections(source: DetailSource, { context, reference: renewed, kind, namespace, usedBy, resolve }: RelatedInput): DetailSource {
+export function useRelatedSections(source: DetailSource, { context, reference: renewed, usedBy: plan, resolve }: RelatedInput): DetailSource {
   const { history: handle } = context;
   // The cards follow the history by the calls that tell a page it changed and by no other: a handle that has none is one that offers nothing.
   const history = followsChanges(handle) ? handle : undefined;
   const recording = useRecording(history);
-  const reference = useNamed(renewed);
+  // What the history is read for: the page's own object, or the one it is bound to, held for as long as it names the same object.
+  const reference = useNamed(plan?.reference ?? renewed);
   const key = reference === undefined ? '' : JSON.stringify([reference.address, reference.incarnation]);
   const [shown, setShown] = useState({ key, all: false });
   const followed = recording.kind === 'ready' && reference !== undefined ? followedOf(recording.info, reference.address.type) : undefined;
   const clearing = followed?.state === 'clearing';
-  const podsFollowed = recording.kind === 'ready' && followedOf(recording.info, POD_TYPE) !== undefined;
-  const offered = usedBy && history !== undefined && source.view !== undefined && followed !== undefined;
-  const { read, retry } = useUsedBy({ history, reference, enabled: offered && podsFollowed && !clearing });
+  const follows = plan?.follows;
+  const usersFollowed = recording.kind === 'ready' && follows !== undefined && follows.every((type) => followedOf(recording.info, type) !== undefined);
+  const offered = plan !== undefined && history !== undefined && source.view !== undefined && followed !== undefined;
+  const { read, retry } = useUsedBy({ history, reference, up: plan?.up ?? 0, enabled: offered && usersFollowed && !clearing });
   const overview = source.view?.tabs.overview;
   if (!offered || overview?.kind !== 'overview' || source.view === undefined) {
     return source;
@@ -52,9 +50,11 @@ export function useRelatedSections(source: DetailSource, { context, reference: r
 
   const card = usedBySection({
     read,
-    kind,
-    namespace: namespace ?? '',
-    podsFollowed,
+    subject: plan.subject,
+    scope: plan.scope,
+    users: plan.users,
+    qualified: plan.qualified,
+    usersFollowed,
     clearing,
     expanded: shown.key === key && shown.all,
     toggle: () => {

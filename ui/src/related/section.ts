@@ -3,6 +3,7 @@ import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 
 import type { ObjectRef } from '../kinds/detail/overview';
 
+import type { UserWords } from './plan';
 import type { User } from './usedBy';
 import type { UsedByRead } from './useUsedBy';
 
@@ -28,12 +29,15 @@ const WORKLOADS: Readonly<Record<string, true>> = {
 
 export type UsedByCard = {
   readonly read: UsedByRead;
-  /** The kind of the object, as the person says it (`ConfigMap`): the words of a row that says what it cannot tell. */
-  readonly kind: string;
-  /** Where the object lives: Pods are listed in it. */
-  readonly namespace: string;
-  /** The host follows Pods in this connection. Without it nothing that uses the object is known. */
-  readonly podsFollowed: boolean;
+  /** What the object is called in the card's sentences (`this ConfigMap`, `claim shop/data`) and where its users are (`shop`, `this cluster`). */
+  readonly subject: string;
+  readonly scope: string;
+  /** What uses it, in the words of the sentences. */
+  readonly users: UserWords;
+  /** A user of an object that lives in no namespace is named with its own. */
+  readonly qualified: boolean;
+  /** The host follows every kind of user in this connection. Without it nothing that uses the object is known. */
+  readonly usersFollowed: boolean;
   /** The host is clearing the history of the connection: nothing is read from it until it has finished. */
   readonly clearing: boolean;
   readonly expanded: boolean;
@@ -51,14 +55,14 @@ const say = (id: string, title: string, detail: string): Row => ({ id, title, de
 
 const pods = (count: number): string => `${count.toLocaleString('en-US')} ${count === 1 ? 'Pod' : 'Pods'}`;
 
-function rowOf(user: User, { kindName, resolve }: Pick<UsedByCard, 'kindName' | 'resolve'>): Row {
+function rowOf(user: User, { kindName, resolve, qualified }: Pick<UsedByCard, 'kindName' | 'resolve' | 'qualified'>): Row {
   const kind = kindName(user.type);
   const target = resolve({ kind, name: user.name, ...(user.namespace === '' ? {} : { namespace: user.namespace }) });
   // How it uses the object, in its plugin's words (`mounts · reads variables from`), and that a workload that says so in its template has no Pod running.
   const said = [...user.uses, ...(user.pods === 0 && user.own && Object.hasOwn(WORKLOADS, user.type) ? ['no Pods running'] : [])].join(' · ');
   const row = {
     id: user.id,
-    title: `${kind} ${user.name}`,
+    title: qualified && user.namespace !== '' ? `${kind} ${user.namespace}/${user.name}` : `${kind} ${user.name}`,
     ...(said === '' ? {} : { detail: `${said.charAt(0).toUpperCase()}${said.slice(1)}` }),
     ...(user.pods === 0 ? {} : { meta: pods(user.pods) }),
   };
@@ -67,19 +71,19 @@ function rowOf(user: User, { kindName, resolve }: Pick<UsedByCard, 'kindName' | 
 
 /** The card for what the page holds. It is always a card: the page that offers it has the history and the host follows the object's kind. */
 export function usedBySection(card: UsedByCard): DetailListSection {
-  const { read, kind, namespace, expanded } = card;
+  const { read, subject, scope, users: words, expanded } = card;
   const base = { id: 'usedby', kind: 'list', title: 'Used by', ...PLACEMENT } as const;
   if (card.clearing) {
     return { ...base, rows: [say('clearing', 'The history is being cleared', 'What uses this comes back when it has finished.')] };
   }
 
-  if (!card.podsFollowed) {
-    return { ...base, rows: [say('cannot', `Can't tell what uses this ${kind}`, `Pods in ${namespace} are not being read in this connection (it may not be allowed to list them), so a Pod that uses it would not show here.`)] };
+  if (!card.usersFollowed) {
+    return { ...base, rows: [say('cannot', `Can't tell what uses ${subject}`, `${words.many} in ${scope} are not being read in this connection (it may not be allowed to list them), so a ${words.one} that uses it would not show here.`)] };
   }
 
   switch (read.kind) {
     case 'loading':
-      return { ...base, rows: [say('loading', 'Reading what uses this', `Looking at the Pods and workloads in ${namespace}.`)] };
+      return { ...base, rows: [say('loading', 'Reading what uses this', `Looking at the ${words.looks} in ${scope}.`)] };
     case 'starting':
       return { ...base, rows: [say('starting', 'Not read yet', 'The history is about to read these resources.')] };
     case 'failed':
@@ -92,14 +96,14 @@ export function usedBySection(card: UsedByCard): DetailListSection {
   const whole = !unobserved && !cut;
   if (users.length === 0) {
     return whole
-      ? { ...base, count: 0, rows: [say('none', `Not used by any Pod in ${namespace}`, `No Pod or workload in ${namespace} refers to this ${kind}.`)] }
-      : { ...base, rows: [say('incomplete', 'Nothing found so far', unobserved ? `Part of ${namespace} was not observed, so something may use this ${kind}.` : 'The answer was cut, so something may use this.')] };
+      ? { ...base, count: 0, rows: [say('none', `Not used by any ${words.one} in ${scope}`, `No ${words.either} in ${scope} refers to ${subject}.`)] }
+      : { ...base, rows: [say('incomplete', 'Nothing found so far', unobserved ? `Part of ${scope} was not observed, so something may use ${subject}.` : 'The answer was cut, so something may use this.')] };
   }
 
   const shown = expanded ? users : users.slice(0, SHOWN);
   const rows = shown.map((user) => rowOf(user, card));
   if (!whole) {
-    rows.push(say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? `Part of ${namespace} was not observed, so this list may be incomplete.` : 'The answer was cut at the history\u2019s bound.'));
+    rows.push(say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? `Part of ${scope} was not observed, so this list may be incomplete.` : 'The answer was cut at the history\u2019s bound.'));
   }
 
   const action = users.length > SHOWN ? { label: expanded ? 'Show fewer' : `View all ${users.length.toLocaleString('en-US')}`, onSelect: card.toggle } : undefined;

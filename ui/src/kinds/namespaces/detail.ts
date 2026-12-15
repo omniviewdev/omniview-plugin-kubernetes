@@ -10,8 +10,8 @@ import { bodyOf, isObject, text, type Json } from '../object';
 import { namespaceRow } from './row';
 
 // The page of one Namespace: what it says of the object a record holds, from the mock's `OVERVIEW.Namespace` (MOCK k8s-resource-definitions.js; K59). The values are the API's (decision A19) and the words
-// are the mock's. The header's word is the list's (`namespaceRow`), so the page and the row never disagree. The mock's counts of what the Namespace holds (Pods, Deployments, ...) need a read of other
-// kinds, which the page has none for: there is no summary.
+// are the mock's. The header's word is the list's (`namespaceRow`), so the page and the row never disagree. What the Namespace holds (counts by kind, the workloads that need a look, quotas, limit ranges) is not in its record: the backend says it and the page adds it as sections
+// (`./summary.ts`, `./sections.tsx`, `./useNamespaceSections.ts`).
 
 /** The part of a Namespace that its page reads, beyond what its list reads (`./object.ts`). */
 export type NamespaceDetail = {

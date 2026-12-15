@@ -40,7 +40,7 @@ export type User = {
 const GENERIC = 'uses';
 
 /** The order the ways of using an object are said in: what makes the Pod what it is, then what it reads. A way that is not here comes after them, in the order of its words. */
-const WAYS: readonly string[] = ['runs as', 'mounts', 'mounts with', 'reads variables from', 'pulls images with', 'lists as its token'];
+const WAYS: readonly string[] = ['runs as', 'takes its priority from', 'runs with', 'mounts', 'mounts with', 'reads variables from', 'pulls images with', 'lists as its token'];
 
 const rank = (way: string): number => {
   const at = WAYS.indexOf(way);
@@ -65,7 +65,8 @@ const byName = (a: User, b: User): number => a.name.localeCompare(b.name, 'en') 
 export function usedByOf(read: GraphHistoryNeighbourhood): UsedBy {
   const { nodes, edges } = read;
   const unobserved = read.coverage.partial;
-  const cut = read.truncation.truncated;
+  // The read is bounded in depth on purpose (a class of storage is used by claims, one step up): a read that stopped at the depth it was asked for is not cut. A bound on how many it holds is.
+  const cut = read.truncation.truncated && read.truncation.causes.some((cause) => cause !== 'depth');
   if (nodes.length === 0) {
     return { users: [], unobserved, cut };
   }

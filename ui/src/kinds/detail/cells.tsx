@@ -1,9 +1,9 @@
-import { Link, MissingValue, Status, TagList, compactAge, useAge, type LinkTarget, type StatusRole } from '@omniviewdev/kit';
+import { Link, Meter, MissingValue, Status, TagList, compactAge, useAge, type LinkTarget, type StatusRole } from '@omniviewdev/kit';
 
 import { spanSince } from '../fields';
 
 import styles from './cells.module.css';
-import type { DetailValue, ObjectRef } from './overview';
+import type { DetailValue, ObjectRef, TableCell } from './overview';
 import { utcStamp } from './text';
 
 // What the cells of an object's page draw, from the kit's atoms. `view.tsx` decides which cell a row has; this file decides how a cell is drawn, for every kind alike. It imports the kit and the kinds'
@@ -68,5 +68,19 @@ export function DetailValueView({ value, label, resolve }: { readonly value: Det
       return <Since at={value.at} />;
     case 'running':
       return <Running since={value.since} />;
+    case 'status':
+      return <StateCell state={value} name={label} />;
+  }
+}
+
+/** A cell of a table a kind adds: text that may be cut with its whole in the tip, a quantity against its scale, or the dash of a value the object does not say. */
+export function TableCellView({ cell }: { readonly cell: TableCell }) {
+  switch (cell.kind) {
+    case 'text':
+      return <Run text={cell.text} name="No value" mono={cell.mono === true} {...(cell.tip === undefined ? {} : { tip: cell.tip })} />;
+    case 'meter':
+      return <Meter label={cell.label} max={1} parts={[{ value: cell.ratio, label: `Used ${cell.valueText}`, tone: cell.tone }]} valueText={cell.valueText} valueWidth={18} />;
+    case 'missing':
+      return <MissingValue name={cell.name} />;
   }
 }
