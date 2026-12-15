@@ -62,6 +62,8 @@ describe('the rules of a policy', () => {
   it('are a denial, said as a row, for a direction the policy covers and has no rule for', () => {
     expect(lines(policy({ podSelector: {}, policyTypes: ['Ingress', 'Egress'] }), 'ingress')).toEqual([['Denies all ingress', 'No rule allows traffic to the selected Pods.']]);
     expect(lines(policy({ podSelector: {}, policyTypes: ['Ingress', 'Egress'] }), 'egress')).toEqual([['Denies all egress', 'No rule allows traffic from the selected Pods.']]);
+    expect(section(policy({ podSelector: {}, policyTypes: ['Ingress'] }), 'ingress')?.count).toBe(0);
+    expect(section(policy({ policyTypes: ['Ingress'], ingress: INGRESS }), 'ingress')?.count).toBe(2);
   });
 
   it('are not drawn for a direction the policy does not cover', () => {

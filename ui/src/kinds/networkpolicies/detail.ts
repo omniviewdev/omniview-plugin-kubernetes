@@ -113,13 +113,14 @@ const denied = (side: 'from' | 'to'): OverviewListRow =>
     ? { id: 'deny-from', title: { kind: 'text', text: 'Denies all ingress' }, detail: 'No rule allows traffic to the selected Pods.' }
     : { id: 'deny-to', title: { kind: 'text', text: 'Denies all egress' }, detail: 'No rule allows traffic from the selected Pods.' };
 
-function rulesOf(types: readonly string[], direction: string, rules: unknown, side: 'from' | 'to'): readonly OverviewListRow[] {
+/** The rows of one direction, and how many rules the policy states there: a denial is a row and no rule, so the heading counts none. */
+function rulesOf(types: readonly string[], direction: string, rules: unknown, side: 'from' | 'to'): { readonly rows: readonly OverviewListRow[]; readonly count: number } {
   const parsed = policyRules(rules, side);
   if (parsed.length > 0) {
-    return parsed.map((rule, index) => ruleRow(rule, index, side));
+    return { rows: parsed.map((rule, index) => ruleRow(rule, index, side)), count: parsed.length };
   }
 
-  return types.includes(direction) ? [denied(side)] : [];
+  return { rows: types.includes(direction) ? [denied(side)] : [], count: 0 };
 }
 
 export const networkPolicyOverview = overviewModel((host): KindOverview => {
@@ -131,6 +132,8 @@ export const networkPolicyOverview = overviewModel((host): KindOverview => {
   const selector = selectorOf(specification.podSelector);
   const items = selectorItems(selector);
   const types = policyTypes(specification.policyTypes, (objects(specification.egress) ?? []).length > 0);
+  const ingress = rulesOf(types, 'Ingress', specification.ingress, 'from');
+  const egress = rulesOf(types, 'Egress', specification.egress, 'to');
   return {
     state: undefined,
     createdAt: row.createdAt,
@@ -143,8 +146,8 @@ export const networkPolicyOverview = overviewModel((host): KindOverview => {
       ownerFact(meta),
     ),
     sections: presentSections(
-      listOf('ingress', 'Ingress rules', rulesOf(types, 'Ingress', specification.ingress, 'from'), { priority: 24 }),
-      listOf('egress', 'Egress rules', rulesOf(types, 'Egress', specification.egress, 'to'), { priority: 26 }),
+      listOf('ingress', 'Ingress rules', ingress.rows, { count: ingress.count, priority: 24 }),
+      listOf('egress', 'Egress rules', egress.rows, { count: egress.count, priority: 26 }),
     ),
     conditions: [],
     labels: labelModels(meta.labels),
