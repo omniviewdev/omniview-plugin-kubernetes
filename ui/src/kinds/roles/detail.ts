@@ -1,39 +1,60 @@
-import type { Value } from '@omniviewdev/runtime/ui/v2';
+import { useMemo, useState } from 'react';
 
 import { Permissions } from '../../rbac/Permissions';
-import type { KindDetail } from '../definition';
+import { useBoundSections } from '../../rbac/useAccessSections';
+import type { KindDetail, KindSectionsInput } from '../definition';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { facts, overviewModel, textFact } from '../detail/overview';
+import { detailMeta } from '../detail/object';
+import { facts, overviewModel, presentSections, textFact, type OverviewSection } from '../detail/overview';
 import { timeOf } from '../fields';
+import { bodyOf, isObject } from '../object';
 
-function tags(value: Value | undefined): Record<string, string> {
-  const result = Object.create(null) as Record<string, string>;
-  if (value?.kind === 'map') {
-    for (const [key, entry] of Object.entries(value.value)) {
-      if (entry.kind === 'string') result[key] = entry.value;
-    }
-  }
-  return result;
+import { aggregationCard } from './aggregation';
+import { rulesMatrix, shownRules } from './matrix';
+import { rulesOf } from './rules';
+
+// Both RBAC kinds share this projection. The Overview says what the role declares from its own fields (its rules as a matrix of resources against verbs, and for a ClusterRole what it aggregates); who the role is bound to is the backend's to say
+// (`../../rbac/useAccessSections.ts`), and what the Permissions tab shows is read from the versioned backend action.
+
+const rulesOfBody = (host: Parameters<typeof bodyOf>[0]): unknown => {
+  const body = bodyOf(host);
+  return isObject(body) ? body.rules : undefined;
+};
+
+/** The rules of the role the page draws, as the matrix of the Overview, and the card of who it is bound to: the first is a way of reading the record, and the second is read from the backend and kept current. */
+function useRoleSections(input: KindSectionsInput): readonly OverviewSection[] {
+  const bound = useBoundSections(input);
+  const { shown } = input;
+  const matrix = useMemo(() => (shown === undefined ? undefined : rulesMatrix(rulesOfBody(shown))), [shown]);
+  const identity = shown?.addressKey ?? '';
+  const [expansion, setExpansion] = useState({ identity, all: false });
+  const expanded = expansion.identity === identity && expansion.all;
+  const toggle = () => {
+    setExpansion((held) => ({ identity, all: held.identity === identity ? !held.all : true }));
+  };
+  return [...(matrix === undefined || matrix.rows.length === 0 ? [] : [shownRules(matrix, expanded, toggle)]), ...bound];
 }
 
-// Both RBAC kinds share this projection. Only metadata feeds the overview; the
-// Permissions tab reads the declared grants from the versioned backend action.
 export const roleDetail = {
   primaryTab: { tab: { id: 'permissions', label: 'Permissions' }, Body: Permissions, fill: true },
-  overview: overviewModel(({ record: { body, reference, sourceRevision } }) => {
-    const raw = body.kind === 'map' ? body.value.metadata : undefined;
-    const meta = raw?.kind === 'map' ? raw.value : undefined;
-    const created = meta?.creationTimestamp;
+  overview: overviewModel((host) => {
+    const { reference, sourceRevision } = host.record;
+    const json = bodyOf(host);
+    const meta = detailMeta(isObject(json) ? json.metadata : undefined);
+    const rules = rulesOf(rulesOfBody(host));
     return {
       state: undefined,
-      createdAt: timeOf(created?.kind === 'string' || created?.kind === 'timestamp' ? created.value : undefined),
+      createdAt: timeOf(meta.creationTimestamp),
       details: facts(
+        textFact('rules', 'Rules', rules === undefined ? undefined : String(rules.count)),
         textFact('uid', 'UID', reference.incarnation, { mono: true }),
         textFact('resourceVersion', 'Resource version', sourceRevision, { mono: true }),
       ),
+      sections: presentSections(aggregationCard(json, meta.labels)),
       conditions: [],
-      labels: labelModels(tags(meta?.labels)),
-      annotations: annotationModels(tags(meta?.annotations)),
+      labels: labelModels(meta.labels),
+      annotations: annotationModels(meta.annotations),
     };
   }),
-} satisfies Pick<KindDetail, 'primaryTab' | 'overview'>;
+  useSections: useRoleSections,
+} satisfies Pick<KindDetail, 'primaryTab' | 'overview' | 'useSections'>;

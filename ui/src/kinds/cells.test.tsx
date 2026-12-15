@@ -336,7 +336,7 @@ describe("IdentityCell for a kind that has no page of one object: the name is pl
     render(
       linked(
         <KindIdentityCell
-          kind={roleBindingDefinition}
+          kind={{ ...roleBindingDefinition, detail: undefined }}
           row={
             {
               key: 'k1',

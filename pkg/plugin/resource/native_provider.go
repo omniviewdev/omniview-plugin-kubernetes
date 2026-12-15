@@ -364,6 +364,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		if request.Action == rbacPermissionsAction {
 			return p.rbacPermissionsAction(ctx, client, binding, request)
 		}
+		if request.Action == roleBindingsAction {
+			return p.roleBindingsAction(ctx, client, binding, request)
+		}
 		if request.Action == workloadRBACAction {
 			return p.workloadRBACAction(ctx, client, binding, request)
 		}

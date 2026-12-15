@@ -1,4 +1,4 @@
-import { ErrorBody, LoadingBody, type DataTableColumn, type KeyValueRow, type LinkTarget, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
+import { ErrorBody, Icon, LoadingBody, type DataTableColumn, type KeyValueRow, type LinkTarget, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
 import type { DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { podSpecSections } from '../../podspec/sections';
@@ -9,7 +9,7 @@ import type { KindStatus } from '../status';
 import { DetailValueView, Run, Since, StateCell } from './cells';
 import type { ConditionRow } from './conditions';
 import { MASK, type TagModel } from './metadata';
-import type { KindOverview, ObjectRef, OverviewSection } from './overview';
+import type { KindOverview, ObjectRef, OverviewMatrix, OverviewMatrixRow, OverviewSection } from './overview';
 import type { KindObjectView } from './useKindObject';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections.
@@ -71,8 +71,52 @@ export type DetailViewInputs = Pick<KindSessions, 'dialog' | 'operation'> & {
   readonly secondaryTabs?: DetailView['tabs'] | undefined;
 };
 
-/** A section the kind added, as the host draws it: a card is the key-value list, a list is its rows with a link where an object is named. Each takes the ordinary column and place of the design when it states none. */
+const OTHER = 'other';
+
+/** The mark of a cell of a matrix: the glyph for every object, the dashed one for the named few, and the names in the tip. Nothing for a column the row does not have. */
+function markOf(row: OverviewMatrixRow, column: string) {
+  const mark = row.marks[column];
+  if (mark === undefined) {
+    return null;
+  }
+
+  const tip = mark.tip ?? `${column} ${mark.kind === 'all' ? 'granted' : 'granted for some'}`;
+  return (
+    <span data-ov-tip={tip}>
+      <Icon name={mark.kind === 'all' ? 'check' : 'circle-dashed-check'} size={16} aria-label={tip} />
+    </span>
+  );
+}
+
+/** A matrix as the host draws a small table: the row's words first, a narrow column for each of the columns given, and one of words for what no column takes when a row has some. */
+function matrixSection(section: OverviewMatrix): DetailSection {
+  const columns: Array<DataTableColumn<OverviewMatrixRow>> = [
+    { id: 'row', header: section.rowHeader, fit: 'id', text: (row) => row.label, cell: (row) => <Run text={row.label} name="No name" tip={row.tip ?? row.label} mono /> },
+    ...section.columns.map((column): DataTableColumn<OverviewMatrixRow> => ({ id: column, header: column, fit: 'fixed', width: 60, align: 'start', cell: (row) => markOf(row, column) })),
+  ];
+  if (section.otherLabel !== undefined && section.rows.some((row) => row.other !== undefined)) {
+    columns.push({ id: OTHER, header: section.otherLabel, fit: 'flex', text: (row) => row.other ?? '', cell: (row) => (row.other === undefined ? null : <Run text={row.other} name="No other verbs" />) });
+  }
+
+  return {
+    id: section.id,
+    kind: 'table',
+    title: section.title,
+    count: section.count ?? section.rows.length,
+    priority: section.priority ?? 50,
+    ...(section.action === undefined ? {} : { action: section.action }),
+    columns,
+    rows: section.rows,
+    getRowKey: (row: OverviewMatrixRow) => row.id,
+  };
+}
+
+/** A section the kind added, as the host draws it: a card is the key-value list, a list is its rows with a link where an object is named, a matrix is a small table. Each takes the ordinary column and place of the design when it states none. */
 function addedSection(section: OverviewSection, resolve: DetailViewInputs['resolve']): DetailSection {
+  if (section.kind === 'matrix') {
+    return matrixSection(section);
+  }
+
   const placement = section.placement ?? 'main';
   if (section.kind === 'card') {
     const rows: readonly KeyValueRow[] = section.rows.map((fact) => ({
@@ -82,7 +126,7 @@ function addedSection(section: OverviewSection, resolve: DetailViewInputs['resol
       mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined,
       wide: fact.wide,
     }));
-    return { id: section.id, kind: 'kv', title: section.title, priority: section.priority ?? 20, placement, columns: section.columns ?? 1, rows };
+    return { id: section.id, kind: 'kv', title: section.title, priority: section.priority ?? 20, placement, columns: section.columns ?? 1, rows, ...(section.action === undefined ? {} : { action: section.action }) };
   }
 
   return {
@@ -90,9 +134,9 @@ function addedSection(section: OverviewSection, resolve: DetailViewInputs['resol
     kind: 'list',
     title: section.title,
     ...(section.count === null ? {} : { count: section.count ?? section.rows.length }),
-    ...(section.action === undefined ? {} : { action: section.action }),
     priority: section.priority ?? 50,
     placement,
+    ...(section.action === undefined ? {} : { action: section.action }),
     rows: section.rows.map((row) => ({
       id: row.id,
       title: <DetailValueView value={row.title} label={section.title} resolve={resolve} />,

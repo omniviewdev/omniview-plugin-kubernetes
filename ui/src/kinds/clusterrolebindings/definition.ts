@@ -2,6 +2,7 @@ import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition
 import { ageCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { bindingFilterFields, roleCell } from '../rolebindings/binding';
+import { bindingOverview } from '../rolebindings/detail';
 
 import {
   clusterRoleBindingRecord,
@@ -80,4 +81,6 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
         ageCell(createdAt, now, 'The ClusterRoleBinding has no creation time.'),
     },
   ],
+  // The page of one ClusterRoleBinding (`../rolebindings/detail.ts`), drawn by the generic detail page.
+  detail: { page: 'clusterrolebinding', identity: ['name'], overview: bindingOverview(false) },
 };

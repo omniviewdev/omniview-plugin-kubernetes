@@ -167,11 +167,15 @@ export type KindSessionInput = {
   readonly scope: string;
 };
 
-/** What a kind's `useSections` is given. `record` and `target` are both present or both absent. */
+/**
+ * What a kind's `useSections` is given. `record` and `target` are both present or both absent: the object's current version, for a read that is bound to it. `shown` is the record the page draws, which stays while the object is read again; a section that is
+ * only a way of reading that record (a table of its rules) takes it, so that it does not leave the page and come back with each refresh.
+ */
 export type KindSectionsInput = {
   /** The host's history of the connection, when the window has one and records the connection: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
   readonly history: HistoryHostV1 | undefined;
   readonly pluginID: string;
+  readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;
 };

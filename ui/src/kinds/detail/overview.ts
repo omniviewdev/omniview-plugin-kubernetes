@@ -48,7 +48,11 @@ export type OverviewCard = {
   readonly columns?: 1 | 2;
   readonly placement?: 'main' | 'aside';
   readonly priority?: number;
+  readonly action?: SectionAction;
 };
+
+/** One command at the end of a section's heading ("View all 12", "Retry"). A section a hook draws keeps the state it acts on; the pure overview of a record has none. */
+export type SectionAction = { readonly label: string; readonly onSelect: () => void };
 
 /** One row of an `OverviewList`: a title (an object that is named is a link, as everywhere on the page), a muted line under it and a trailing value. */
 export type OverviewListRow = {
@@ -72,8 +76,38 @@ export type OverviewList = {
   readonly priority?: number;
 };
 
+/** What a cell of an `OverviewMatrix` says: `all` for every object of the row, `some` for the ones it names (`tip` names them). */
+export type MatrixMark = { readonly kind: 'all' | 'some'; readonly tip?: string };
+
+/** One row of an `OverviewMatrix`: what it is about (`label`, with `tip` for the whole), a mark under the columns it has, and words for what no column takes. */
+export type OverviewMatrixRow = {
+  readonly id: string;
+  readonly label: string;
+  readonly tip?: string;
+  /** By column id. A column with no mark is blank. */
+  readonly marks: Readonly<Record<string, MatrixMark>>;
+  readonly other?: string;
+};
+
+/**
+ * Rows against columns with a mark where a row has a column (a Role's rules: resources against verbs). `columns` are the ids drawn as columns, in order; `otherLabel` heads one more column of words for what no column takes, drawn only when a row has some.
+ * Drawn as a table in the main column.
+ */
+export type OverviewMatrix = {
+  readonly kind: 'matrix';
+  readonly id: string;
+  readonly title: string;
+  readonly rowHeader: string;
+  readonly columns: readonly string[];
+  readonly otherLabel?: string;
+  readonly rows: readonly OverviewMatrixRow[];
+  readonly count?: number;
+  readonly priority?: number;
+  readonly action?: SectionAction;
+};
+
 /** A section the kind adds to the Overview, as plain data. The ONE generic page draws it (`view.tsx`); a section with no row is not drawn. */
-export type OverviewSection = OverviewCard | OverviewList;
+export type OverviewSection = OverviewCard | OverviewList | OverviewMatrix;
 
 export type KindOverview = {
   /** The header's chip: the platform's word and its role, from the same table as the lists. The kind says none when the object does not say its state. */
@@ -127,14 +161,14 @@ export function facts(...rows: ReadonlyArray<DetailFact | undefined>): readonly 
 }
 
 /** A card of the rows that exist. Nothing for none. */
-export function card(id: string, title: string, rows: ReadonlyArray<DetailFact | undefined>, { columns, placement, priority }: Pick<OverviewCard, 'columns' | 'placement' | 'priority'> = {}): OverviewCard | undefined {
+export function card(id: string, title: string, rows: ReadonlyArray<DetailFact | undefined>, { columns, placement, priority, action }: Pick<OverviewCard, 'columns' | 'placement' | 'priority' | 'action'> = {}): OverviewCard | undefined {
   const present = facts(...rows);
-  return present.length === 0 ? undefined : { kind: 'card', id, title, rows: present, ...(columns === undefined ? {} : { columns }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }) };
+  return present.length === 0 ? undefined : { kind: 'card', id, title, rows: present, ...(columns === undefined ? {} : { columns }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }), ...(action === undefined ? {} : { action }) };
 }
 
 /** A list of the rows given. Nothing for none. */
-export function listOf(id: string, title: string, rows: readonly OverviewListRow[], { count, placement, priority }: Pick<OverviewList, 'count' | 'placement' | 'priority'> = {}): OverviewList | undefined {
-  return rows.length === 0 ? undefined : { kind: 'list', id, title, rows, ...(count === undefined ? {} : { count }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }) };
+export function listOf(id: string, title: string, rows: readonly OverviewListRow[], { count, placement, priority, action }: Pick<OverviewList, 'count' | 'placement' | 'priority' | 'action'> = {}): OverviewList | undefined {
+  return rows.length === 0 ? undefined : { kind: 'list', id, title, rows, ...(count === undefined ? {} : { count }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }), ...(action === undefined ? {} : { action }) };
 }
 
 /** The sections that exist, in the order given. */

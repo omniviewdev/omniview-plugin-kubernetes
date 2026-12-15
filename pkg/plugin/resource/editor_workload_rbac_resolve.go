@@ -50,6 +50,37 @@ func (sa workloadServiceAccount) matches(subject rbacv1.Subject, namespace strin
 	}
 }
 
+// via names which subject of a binding reaches the account: the account itself, else the user name it authenticates as, else a group it belongs to. A binding
+// that names the account in more than one way is said by the most direct one.
+func (sa workloadServiceAccount) via(subjects []rbacv1.Subject, namespace string) (workloadRBACObject, bool) {
+	rank := func(subject rbacv1.Subject) int {
+		switch subject.Kind {
+		case rbacv1.ServiceAccountKind:
+			return 0
+		case rbacv1.UserKind:
+			return 1
+		default:
+			return 2
+		}
+	}
+	var best workloadRBACObject
+	bestRank := -1
+	for _, subject := range subjects {
+		if !sa.matches(subject, namespace) || bestRank != -1 && rank(subject) >= bestRank {
+			continue
+		}
+		bestRank = rank(subject)
+		best = workloadRBACObject{kind: subject.Kind, name: subject.Name}
+		if subject.Kind == rbacv1.ServiceAccountKind {
+			best.namespace = subject.Namespace
+			if best.namespace == "" {
+				best.namespace = namespace
+			}
+		}
+	}
+	return best, bestRank != -1
+}
+
 type workloadRBACObject struct{ kind, namespace, name string }
 
 func (o workloadRBACObject) id() string { return o.kind + "/" + o.namespace + "/" + o.name }
@@ -57,6 +88,8 @@ func (o workloadRBACObject) id() string { return o.kind + "/" + o.namespace + "/
 type workloadRBACSource struct {
 	id, roleID    string
 	binding, role workloadRBACObject
+	// The subject of the binding that reaches the account.
+	via workloadRBACObject
 }
 
 type workloadRBACIssue struct {
@@ -260,7 +293,8 @@ func scanWorkloadBindingPages[T any](ctx context.Context, budget *workloadRBACBi
 }
 
 func (s *workloadRBACSnapshot) addBinding(subject workloadServiceAccount, binding workloadRBACObject, ref rbacv1.RoleRef, subjects []rbacv1.Subject) string {
-	if !slices.ContainsFunc(subjects, func(candidate rbacv1.Subject) bool { return subject.matches(candidate, binding.namespace) }) {
+	via, named := subject.via(subjects, binding.namespace)
+	if !named {
 		return ""
 	}
 	role := workloadRBACObject{kind: ref.Kind, name: ref.Name}
@@ -277,7 +311,7 @@ func (s *workloadRBACSnapshot) addBinding(subject workloadServiceAccount, bindin
 	if len(s.sources) == workloadRBACMaxSources {
 		return "limit"
 	}
-	s.sources = append(s.sources, workloadRBACSource{id: binding.id(), roleID: role.id(), binding: binding, role: role})
+	s.sources = append(s.sources, workloadRBACSource{id: binding.id(), roleID: role.id(), binding: binding, role: role, via: via})
 	return ""
 }
 

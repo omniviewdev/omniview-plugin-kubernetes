@@ -19,6 +19,9 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({
   useResolvedResourceTarget: vi.fn(), useResources: vi.fn(), useResourceTypes: vi.fn(), callAction: vi.fn(),
 }));
 
+// This file is about the Permissions tab: the Overview's cards that read the backend for who a role is bound to are `rbac/useAccessSections.test.tsx`'s.
+vi.mock('../../rbac/useAccessSections', () => ({ useBoundSections: () => [], useAccessSections: () => [] }));
+
 const pages = kindPages();
 const connection = 'kind-test';
 const plugin = 'kubernetes';
