@@ -39,7 +39,7 @@ import (
 //   - The trail of a call is ids and an outcome, never a key's name or a value.
 //   - It is not offered to agents (it is a hidden protocol, and says so) and needs no confirmation: what it hands out is what a certificate's holder gives to anyone who connects.
 //
-// The SDK has no subscribable action, so a page asks again when the object's revision changes (`ui/src/certs/useInsight.ts`).
+// The SDK has no subscribable action, so a page asks again when the object's revision changes (`ui/src/certs/useInspection.ts`).
 const dataInspectAction = "kubernetes.data-inspect.v1"
 
 const (
