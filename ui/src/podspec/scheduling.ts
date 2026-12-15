@@ -1,7 +1,8 @@
+import { formatElapsed } from '@omniviewdev/kit';
+
 import type { PodDetail } from '../pod/data/object';
 
 import type { LabelSelector, NodeTerm, PodSpecDetail, PodTerm, Requirement, Toleration } from './object';
-import { spanText } from './probes';
 
 // Where a Pod may run and why it did not: the node selector, the affinities (what the Pod must have beside it and what it prefers, with the weight of each preference), the spread across a topology, the taints it tolerates, its priority and
 // its scheduler. Each requirement is one short phrase of the key, the operator and the values. The tolerations every Pod is given are not shown. Pure and time-free.
@@ -84,7 +85,7 @@ const isDefaultToleration = ({ key, operator, value, effect, seconds }: Tolerati
 
 function tolerationText({ key, operator = 'Equal', value, effect, seconds }: Toleration): string {
   const what = key === undefined || key === '' ? 'everything' : `${key}${operator === 'Equal' && value !== undefined ? ` = ${value}` : ''}`;
-  return `${what}${effect === undefined ? '' : ` : ${effect}`}${seconds === undefined ? '' : ` \u00b7 ${spanText(seconds)}`}`;
+  return `${what}${effect === undefined ? '' : ` : ${effect}`}${seconds === undefined ? '' : ` \u00b7 ${formatElapsed(seconds)}`}`;
 }
 
 const DEFAULT_SCHEDULER = 'default-scheduler';

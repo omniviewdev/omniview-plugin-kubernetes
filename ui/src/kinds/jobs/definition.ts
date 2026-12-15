@@ -1,9 +1,10 @@
+import { formatElapsed } from '@omniviewdev/kit';
+
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type Cell, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
-import { spanText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 
 import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
@@ -92,8 +93,8 @@ function durationCell({ startedAt, finishedAt }: JobRow, now: number): Cell {
   }
 
   return finishedAt === undefined
-    ? { kind: 'elapsed', since: startedAt, text: spanText(Math.floor((now - startedAt) / 1000)) }
-    : { kind: 'text', text: spanText((finishedAt - startedAt) / 1000) };
+    ? { kind: 'elapsed', since: startedAt, text: formatElapsed(Math.floor((now - startedAt) / 1000)) }
+    : { kind: 'text', text: formatElapsed((finishedAt - startedAt) / 1000) };
 }
 
 /** The reader of the Pod template of a Job: the Containers tab reads it, and so does Forward port, which keeps what it read for each record, so that a template is read once. */

@@ -1,5 +1,3 @@
-import type { AgeFormatter } from '@omniviewdev/kit';
-
 import type { ObjectMeta } from './object';
 
 // What a list says of an object that every kind says the same way, derived from the object a cluster served (docs/ui-next/slices/1a-pods-list.md 1.3). A value the object does not hold
@@ -77,35 +75,6 @@ export function formatAge(createdAt: number, now: number): Age {
 
   return { text: compactAge(seconds), long: `${stamp} · ${seconds < 60 ? 'just now' : `${words(seconds)} ago`}` };
 }
-
-const SPAN_UNITS: ReadonlyArray<readonly [size: number, name: string]> = [[86400, 'd'], [3600, 'h'], [60, 'min'], [1, 's']];
-
-/** A span of seconds as the mock says it (`spanText`, K61.1: human units, two of them at most): `7 s`, `6 min 12 s`, `1 h 2 min`, `3 d`. */
-export function spanText(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-  // The largest unit the span reaches (seconds for none, so 0 reads `0 s`), and the one below it for the remainder.
-  const found = SPAN_UNITS.findIndex(([size]) => total >= size);
-  const at = found === -1 ? SPAN_UNITS.length - 1 : found;
-  const [size, name] = SPAN_UNITS[at];
-  const below = SPAN_UNITS[at + 1];
-  const rest = below === undefined ? 0 : Math.floor((total % size) / below[0]);
-  return `${Math.floor(total / size)} ${name}${rest === 0 || below === undefined ? '' : ` ${rest} ${below[1]}`}`;
-}
-
-/**
- * The time since a start, as `spanText` says it, for the page's one age clock (`useAge`): the label changes each second below an hour, each minute below a day and each hour after,
- * and `changesAt` says exactly when. A start in the future reads `0 s` until it comes.
- */
-export const spanSince: AgeFormatter = (date, now) => {
-  const start = date.getTime();
-  const elapsed = Math.floor((now - start) / 1000);
-  if (elapsed < 0) {
-    return { text: spanText(0), changesAt: start };
-  }
-
-  const step = elapsed < 3600 ? 1 : elapsed < 86400 ? 60 : 3600;
-  return { text: spanText(elapsed), changesAt: start + (Math.floor(elapsed / step) + 1) * step * 1000 };
-};
 
 const grouped = (value: number): string => Math.round(value).toLocaleString('en-US');
 const oneDecimal = (value: number): string => String(Number(value.toFixed(1)));

@@ -1,3 +1,4 @@
+import { formatElapsed } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -7,7 +8,6 @@ import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, statusBehind, strategyOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
 import { counted, selectorItems, strategyText, UPDATE_NOT_OBSERVED, type SelectorDetail, type StrategyDetail } from '../detail/text';
-import { spanText } from '../fields';
 import { bodyOf, count, flag, isObject, type Json } from '../object';
 
 import { deploymentRow, type DeploymentRow } from './row';
@@ -97,8 +97,8 @@ export const deploymentOverview = overviewModel((host): KindOverview => {
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account }),
       textFact('history', 'Revision history', spec.revisionHistoryLimit === undefined ? undefined : counted(spec.revisionHistoryLimit, 'revision')),
-      textFact('deadline', 'Progress deadline', spec.progressDeadlineSeconds === undefined ? undefined : spanText(spec.progressDeadlineSeconds)),
-      textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : spanText(spec.minReadySeconds)),
+      textFact('deadline', 'Progress deadline', spec.progressDeadlineSeconds === undefined ? undefined : formatElapsed(spec.progressDeadlineSeconds)),
+      textFact('minReady', 'Minimum ready time', spec.minReadySeconds === undefined || spec.minReadySeconds === 0 ? undefined : formatElapsed(spec.minReadySeconds)),
     ),
     conditions: conditionRows(status?.conditions),
     labels: labelModels(metadata.labels),

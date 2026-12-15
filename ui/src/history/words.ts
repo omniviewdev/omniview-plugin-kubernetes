@@ -104,6 +104,7 @@ export const HISTORY = {
     interrupted: 'This kind is not being followed right now, so changes since are not recorded.',
     disconnected: 'The connection is not connected, so nothing is observed now.',
     incomplete: 'The plugin could list only part of this kind, so what is recorded of it is read once a listing is complete.',
+    skipped: 'Part of what this connection may read was not read, so versions may be missing. That is unknown, not absent.',
   },
   detail: {
     facts: 'Facts',
@@ -135,7 +136,7 @@ export const HISTORY = {
     recording: 'Recording',
     nameOnly: 'Recorded by name only: the value of the label is not kept.',
     sensitive: 'Sensitive: only identity and relationships are recorded, with no label and no fact.',
-    partial: 'Partial: a fact is as it was when the version began, or the record is not complete.',
+    partial: 'Partial: a fact is as it was when the version began, the record is not complete, or part of what the connection may read was not read.',
     starting: 'Starting: recording has begun, so older versions may be missing.',
     unobserved: 'Not observed now: the kind is not being followed or the connection is down, so changes since are not recorded.',
     clearing: 'Clearing: the history of this connection is being cleared. Nothing is read from it until that is done.',
@@ -163,6 +164,7 @@ export const ACTIONS = {
   affected: 'Affected',
   uncertain: 'Uncertain effect',
   incomplete: 'Incomplete record',
+  skipped: 'Part of what this connection may read was not read, so actions may be missing. That is unknown, not absent.',
   outcomes: {
     succeeded: 'Succeeded',
     failed: 'Failed',
@@ -204,6 +206,7 @@ export const TOPOLOGY = {
   /** What the marks of the toolbar say about the read, and what the banner says that its few words do not. A mark that has two causes says both, as two sentences. */
   reasons: {
     partial: 'Part of what surrounds this object was not observed at this time, so relationships may be missing.',
+    skipped: 'Part of what this connection may read was not read, so relationships may be missing. That is unknown, not absent.',
     scopes: 'This kind is listed scope by scope, so what is in a scope that was never listed is not in this graph.',
     gap: 'Nobody was watching then, so what is drawn is the last state that was recorded before.',
     beforeStart: 'This time is before the history starts, so nothing was recorded then.',

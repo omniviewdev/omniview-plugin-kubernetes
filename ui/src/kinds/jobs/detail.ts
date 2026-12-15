@@ -1,3 +1,4 @@
+import { formatElapsed } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import { podSpecModel } from '../../podspec/model';
@@ -6,7 +7,6 @@ import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, controllerOf, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, momentFact, overviewModel, refFact, runningFact, textFact, type KindOverview } from '../detail/overview';
-import { spanText } from '../fields';
 import { bodyOf, count, isObject, type Json } from '../object';
 
 import { completionsText, jobRow, type JobRow } from './row';
@@ -55,7 +55,7 @@ export function jobDetail(host: HostRecord): JobDetail {
  * up. Why a Job failed is the Failed condition's reason, in the Conditions table, and how far a running one is is the Completions row: the note said both again.
  */
 function tookOf({ status, startedAt, finishedAt }: JobRow): string | undefined {
-  return status?.word === 'Complete' && startedAt !== undefined && finishedAt !== undefined ? spanText((finishedAt - startedAt) / 1000) : undefined;
+  return status?.word === 'Complete' && startedAt !== undefined && finishedAt !== undefined ? formatElapsed((finishedAt - startedAt) / 1000) : undefined;
 }
 
 /** The Pod page's time-free rule (`../pod/overview/model.ts` STARTED_AFTER_MS): a Job starts a moment after it is made, and the header's age already says so. */
@@ -80,8 +80,8 @@ export const jobOverview = overviewModel((host): KindOverview => {
       momentFact('started', 'Started', late ? startedAt : undefined),
       runningFact('duration', 'Duration', row.status?.word === 'Running' ? startedAt : undefined),
       textFact('duration', 'Duration', tookOf(row)),
-      textFact('deadline', 'Time limit', spec.activeDeadlineSeconds === undefined || spec.activeDeadlineSeconds <= 0 ? undefined : spanText(spec.activeDeadlineSeconds)),
-      textFact('cleanup', 'Cleaned up', spec.ttlSecondsAfterFinished === undefined ? undefined : `${spanText(spec.ttlSecondsAfterFinished)} after it finishes`),
+      textFact('deadline', 'Time limit', spec.activeDeadlineSeconds === undefined || spec.activeDeadlineSeconds <= 0 ? undefined : formatElapsed(spec.activeDeadlineSeconds)),
+      textFact('cleanup', 'Cleaned up', spec.ttlSecondsAfterFinished === undefined ? undefined : `${formatElapsed(spec.ttlSecondsAfterFinished)} after it finishes`),
     ),
     conditions: conditionRows(conditions),
     labels: labelModels(metadata.labels),

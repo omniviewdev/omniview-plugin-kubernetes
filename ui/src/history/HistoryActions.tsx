@@ -1,11 +1,11 @@
-import { Button, Notice } from '@omniviewdev/kit';
+import { Badge, Button, Notice } from '@omniviewdev/kit';
 import { ErrorTypes, parseAppError, type GraphActionRun, type GraphActionRunsResult, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useRef, useState } from 'react';
 
 import { dataChanged } from './follow';
 import { momentText } from './format';
 import styles from './history.module.css';
-import { ACTIONS, HISTORY } from './words';
+import { ACTIONS, HISTORY, MARKS } from './words';
 
 type Phase = 'idle' | 'loading' | 'failed';
 type Ready = {
@@ -41,7 +41,7 @@ function appendPage(previous: GraphActionRunsResult, answer: GraphActionRunsResu
   if (previous.runs.length === 0) {
     return answer;
   }
-  return { runs: answer.runs.length === 0 ? previous.runs : [...previous.runs, ...answer.runs], next: answer.next };
+  return { runs: answer.runs.length === 0 ? previous.runs : [...previous.runs, ...answer.runs], next: answer.next, skipped: previous.skipped.length > 0 ? previous.skipped : answer.skipped };
 }
 
 function Run({ run }: { readonly run: GraphActionRun }) {
@@ -204,7 +204,10 @@ export function HistoryActions({ history, actionRuns, reference }: { readonly hi
 
   return (
     <section className={styles.section} aria-label={ACTIONS.title}>
-      <h3 className={styles.sectionTitle}>{ACTIONS.title}</h3>
+      <div className={styles.sectionHead}>
+        <h3 className={styles.sectionTitle}>{ACTIONS.title}</h3>
+        {read.kind === 'ready' && read.page.skipped.length > 0 ? <Badge icon="circle-half" tone="warning" label={MARKS.partial.label} detail={ACTIONS.skipped} /> : null}
+      </div>
       {read.kind === 'loading' ? <p className={styles.when} role="status">{ACTIONS.loading}</p> : null}
       {read.kind === 'failed' ? (
         <Notice tone="error" title={ACTIONS.failed} live="alert" actions={<Button size="compact" onClick={() => commands.current?.refresh()}>{HISTORY.retry}</Button>} />

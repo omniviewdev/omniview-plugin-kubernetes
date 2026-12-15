@@ -50,8 +50,13 @@ export function historyMarks(followed: Followed, read: VersionsRead): readonly B
     partial.push(HISTORY.state.gaps);
   }
 
+  const skipped = read.kind === 'ready' && read.coverage.skipped.length > 0;
+  if (skipped) {
+    partial.push(HISTORY.state.skipped);
+  }
+
   if (partial.length > 0) {
-    marks.push({ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: said(partial), tone: gapsUnread ? 'warning' : undefined });
+    marks.push({ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: said(partial), tone: gapsUnread || skipped ? 'warning' : undefined });
   }
 
   const unobserved: string[] = [];
@@ -94,6 +99,10 @@ function unseen(where: TimeBand['kind'] | 'unknown', coverage: GraphHistoryNeigh
 
   if (where === 'partial' || (coverage?.partial === true && coverage.unobserved.length > 0)) {
     return { id: 'partial', icon: 'circle-half', description: TOPOLOGY.reasons.partial };
+  }
+
+  if (coverage !== undefined && coverage.skipped.length > 0) {
+    return { id: 'partial', icon: 'circle-half', description: TOPOLOGY.reasons.skipped };
   }
 
   return undefined;
@@ -141,12 +150,17 @@ export function topologyMarks(topology: Pick<Topology, 'graph' | 'axis'>, follow
     partial.push(TOPOLOGY.reasons.partial);
   }
 
+  const skipped = graph.kind === 'ready' && graph.neighbourhood.coverage.skipped.length > 0 && banner?.icon === undefined;
+  if (skipped) {
+    partial.push(TOPOLOGY.reasons.skipped);
+  }
+
   if (graph.kind === 'ready' && followed.partial) {
     partial.push(TOPOLOGY.reasons.scopes);
   }
 
   if (partial.length > 0) {
-    marks.push({ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: said(partial), tone: unobserved ? 'warning' : undefined });
+    marks.push({ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: said(partial), tone: unobserved || skipped ? 'warning' : undefined });
   }
 
   if (axis.changes.kind === 'failed' && banner?.id !== 'changes') {

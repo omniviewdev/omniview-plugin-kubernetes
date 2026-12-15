@@ -188,7 +188,7 @@ describe('what the card says as the answers come', () => {
     const { result } = mount({ history: history.host });
     await know(history);
 
-    await answer(history, 0, neighbourhoodOf([{ reference: CONFIG, depth: 0 }], [], { coverage: { partial: true, unobserved: [], unobservedTotal: 1, historyStart: '', beforeHistoryStart: false } }));
+    await answer(history, 0, neighbourhoodOf([{ reference: CONFIG, depth: 0 }], [], { coverage: { partial: true, unobserved: [], unobservedTotal: 1, historyStart: '', beforeHistoryStart: false, skipped: [] } }));
 
     expect(card(result.current)?.count).toBeUndefined();
     expect(card(result.current)?.rows).toMatchObject([{ id: 'incomplete', title: 'Nothing found so far' }]);

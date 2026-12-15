@@ -1,6 +1,4 @@
-import { Link, Meter, MissingValue, Status, TagList, compactAge, useAge, type LinkTarget, type StatusRole } from '@omniviewdev/kit';
-
-import { spanSince } from '../fields';
+import { Link, Meter, MissingValue, Status, TagList, compactAge, elapsedSince, useAge, type LinkTarget, type StatusRole } from '@omniviewdev/kit';
 
 import styles from './cells.module.css';
 import type { DetailValue, ObjectRef, TableCell } from './overview';
@@ -46,7 +44,7 @@ export function Since({ at }: { readonly at: number | undefined }) {
 
 /** The time since a start that has not ended (a Job that is still running): `6 min 12 s`, kept current by the same clock. */
 export function Running({ since }: { readonly since: number }) {
-  return useAge(since, spanSince);
+  return useAge(since, elapsedSince);
 }
 
 /**

@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { formatElapsed } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
 import { annotationModels } from '../detail/metadata';
 import { describedFields, parseDetailFixture, rowOf, rowsOf } from '../detail/testing';
-import { spanText } from '../fields';
 import { hostRecord, idOf, kubectlSeconds, type CapturedObject } from '../testing';
 
 import { jobDefinition } from './definition';
@@ -250,9 +250,9 @@ describe('the rows of each Job, against `kubectl describe`', () => {
 
     it(`${id}: the Time limit is Active Deadline Seconds, and the Cleaned up row is TTL Seconds After Finished`, () => {
       const deadline = fields.get('Active Deadline Seconds');
-      expect(row('Time limit')).toBe(deadline === undefined ? undefined : spanText(Number.parseInt(deadline, 10)));
+      expect(row('Time limit')).toBe(deadline === undefined ? undefined : formatElapsed(Number.parseInt(deadline, 10)));
       const ttl = fields.get('TTL Seconds After Finished');
-      expect(row('Cleaned up')).toBe(ttl === undefined ? undefined : `${spanText(Number(ttl))} after it finishes`);
+      expect(row('Cleaned up')).toBe(ttl === undefined ? undefined : `${formatElapsed(Number(ttl))} after it finishes`);
     });
 
     it(`${id}: the Duration row of a finished Job is describe's Duration, and a Job that has not finished has none`, () => {
@@ -260,7 +260,7 @@ describe('the rows of each Job, against `kubectl describe`', () => {
       const described = fields.get('Duration');
       if (word === 'Complete') {
         expect(described, id).toBeDefined();
-        expect(duration(object)).toBe(spanText(kubectlSeconds(described ?? '')));
+        expect(duration(object)).toBe(formatElapsed(kubectlSeconds(described ?? '')));
       } else {
         expect(described, id).toBeUndefined();
       }

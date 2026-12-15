@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { podSpecOf, type ContainerPort, type ProbeAction } from './object';
-import { actionText, lifecycleOf, nowMark, spanText, type LifecycleModel } from './probes';
+import { actionText, lifecycleOf, nowMark, type LifecycleModel } from './probes';
 import { containerNamed, labPod } from './testing';
 
 // The probes and the hooks of a container as rows on three timelines, Start, Run and Stop, each on its own axis in seconds: what the kubelet does and when, from the numbers of the spec and nothing else. A row says the handler, a wait
@@ -260,19 +260,3 @@ describe('the words of a handler', () => {
   });
 });
 
-describe('a span of seconds in words', () => {
-  it.each([
-    [0, '0 s'],
-    [1, '1 s'],
-    [59, '59 s'],
-    [60, '1 min'],
-    [61, '1 min 1 s'],
-    [100, '1 min 40 s'],
-    [160, '2 min 40 s'],
-    [3600, '1 h'],
-    [3660, '1 h 1 min'],
-    [7325, '2 h 2 min'],
-  ])('is %d as %s', (seconds, words) => {
-    expect(spanText(seconds)).toBe(words);
-  });
-});
