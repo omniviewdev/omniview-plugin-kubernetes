@@ -62,6 +62,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		binding.Descriptor.ModelRepresentation = nativeModelRepresentationVersion + "/" + binding.GVR.GroupVersion().String()
 		binding.Descriptor.NativeAuthorityHint = identityHint
 		binding.Descriptor.Environment = cloneNativeEnvironment(environment)
+		binding.Descriptor.Keys = slices.Clone(p.keys[token])
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})
 		}
@@ -74,7 +75,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		registrations[token] = p.nativeRegistration(route, binding)
 	}
 
-	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage()}
+	catalog := resourcev2.Catalog{Provider: "kubernetes", Types: sortedNativeTypes(bindings), Coverage: nativeCompleteCoverage(), ConnectionKeys: nativeConnectionKeys(identityHint)}
 	var helmActions map[string][]sdkaction.Descriptor
 	if len(p.helmTypes) != 0 {
 		helmActions = make(map[string][]sdkaction.Descriptor, len(p.helmTypes))
