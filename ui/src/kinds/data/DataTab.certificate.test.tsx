@@ -57,9 +57,9 @@ const card = (key: string): HTMLElement => {
 describe('a Secret whose keys the backend read', () => {
   const tls = () => secretRecord({ sizes: { 'tls.crt': 1209, 'tls.key': 119, note: 4 }, type: 'kubernetes.io/tls', name: 'web-tls' });
 
-  it('asks once, for the object the page shows and with no input, and opens a key that holds a certificate in the viewer', async () => {
+  it('asks once, for the object the page shows and with no input, and opens a key that holds a certificate in the viewer, from the card of that key', async () => {
     open(SECRET, tls());
-    const control = await screen.findByRole('button', { name: 'View certificate in tls.crt' });
+    const control = await within(card('tls.crt')).findByRole('button', { name: 'View certificate' });
     expect(inspections()).toHaveLength(1);
     expect(inspections()[0]).toMatchObject({ route: { connection: 'kind-a' }, reference: { incarnation: 'uid-credentials' }, input: runtime.jsonToValue({}) });
 
@@ -71,7 +71,7 @@ describe('a Secret whose keys the backend read', () => {
 
   it('opens the private key on what identifies it, never the key: the Secret\'s own value is not read to say it', async () => {
     open(SECRET, tls());
-    fireEvent.click(await screen.findByRole('button', { name: 'View key details in tls.key' }));
+    fireEvent.click(await within(card('tls.key')).findByRole('button', { name: 'View key details' }));
     const sheet = screen.getByRole('dialog', { name: 'Private key' });
     expect(within(sheet).getByText('pair.example.com (tls.crt)')).toBeInTheDocument();
     expect(call.mock.calls.map(([options]) => options.request.action)).not.toContain('kubernetes.secret-value.v1');
@@ -79,13 +79,13 @@ describe('a Secret whose keys the backend read', () => {
 
   it('gives no control to a key that is no PEM, or that holds nothing the backend reads', async () => {
     open(SECRET, tls());
-    await screen.findByRole('button', { name: 'View certificate in tls.crt' });
+    await within(card('tls.crt')).findByRole('button', { name: 'View certificate' });
     expect(within(card('note')).queryByRole('button', { name: /^View / })).toBeNull();
   });
 
   it('closes the viewer and leaves the tab as it was', async () => {
     open(SECRET, tls());
-    fireEvent.click(await screen.findByRole('button', { name: 'View certificate in tls.crt' }));
+    fireEvent.click(await within(card('tls.crt')).findByRole('button', { name: 'View certificate' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('list', { name: 'Keys' })).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('a Secret whose keys the backend read', () => {
 
   it('asks again when the cluster\'s version of the Secret changes, and the open viewer shows the new certificate', async () => {
     const view = open(SECRET, tls());
-    fireEvent.click(await screen.findByRole('button', { name: 'View certificate in tls.crt' }));
+    fireEvent.click(await within(card('tls.crt')).findByRole('button', { name: 'View certificate' }));
     expect(within(screen.getByRole('dialog')).getAllByText('pair.example.com', { selector: 'span[data-ov-prose]' }).length).toBeGreaterThan(0);
 
     served.inspect = wireOf('tls-expired');
@@ -128,7 +128,7 @@ describe('a ConfigMap that holds a CA bundle', () => {
   it('is asked about because a key reads as PEM from its value, and each key it found something in has the control', async () => {
     served.inspect = wireOf('config-bundle');
     open(CONFIGMAP, configMapRecord({ data: { 'ca-bundle.crt': '-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n', 'leaf.der': 'x', note: 'hello' }, name: 'bundle' }));
-    expect(await screen.findByRole('button', { name: 'View certificate in ca-bundle.crt' })).toBeInTheDocument();
+    expect(await within(card('ca-bundle.crt')).findByRole('button', { name: 'View certificate' })).toBeInTheDocument();
     expect(within(card('note')).queryByRole('button', { name: /^View / })).toBeNull();
   });
 });

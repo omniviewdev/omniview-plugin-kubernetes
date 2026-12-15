@@ -170,7 +170,7 @@ export function tokenSection(token: TokenClaims, now: number): OverviewCard | un
 
   const since = token.notBefore ?? token.issuedAt ?? Number.NEGATIVE_INFINITY;
   const validity = token.expiresAt === undefined ? undefined : validityOf(since, token.expiresAt, now);
-  const ends = token.expiresAt === undefined || validity === undefined ? textFact('expires', 'Expires', 'Never: the token has no expiry') : stateFact('expires', 'Expires', validity.state, `${validityLine(validity, since, now)} (${instantWords(token.expiresAt)})`);
+  const ends = token.expiresAt === undefined || validity === undefined ? textFact('expires', 'Expires', 'Does not expire', { tip: 'The token states no end.' }) : stateFact('expires', 'Expires', validity.state, `${validityLine(validity, since, now)} (${instantWords(token.expiresAt)})`);
   return card(
     'token',
     'Token',

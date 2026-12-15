@@ -167,7 +167,7 @@ describe('the token of a service account', () => {
 
   it('says that a token that states no end never ends', () => {
     const card = cardOf(tokenSection(inspectionOf('token-legacy').token!, NOW));
-    expect(textOf(card, 'expires')).toBe('Never: the token has no expiry');
+    expect(textOf(card, 'expires')).toBe('Does not expire');
     expect(rowOf(card, 'issued')).toBeUndefined();
   });
 

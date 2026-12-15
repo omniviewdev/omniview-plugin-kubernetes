@@ -344,7 +344,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const inspectOf = (row: Row): Inspect | undefined => {
     const key = row.entry?.key;
     const label = key === undefined || (row.item !== undefined && isChanged(row.item)) ? undefined : inspectLabel(sources?.find((source) => source.key === key));
-    return key === undefined || label === undefined ? undefined : { label: `${label} in ${key}`, open: () => { setViewing(key); } };
+    return key === undefined || label === undefined ? undefined : { label, open: () => { setViewing(key); } };
   };
   const target = { instance, object: { kind: spec.noun, namespace: reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value ?? '', name: reference.address.id } };
   const saved = outcome?.kind === 'saved';

@@ -1,5 +1,5 @@
-import { Button, KeyValue, Text, type KeyValueRow } from '@omniviewdev/kit';
-import { useId, useState } from 'react';
+import { Button, Text } from '@omniviewdev/kit';
+import { useId, useState, type ReactNode } from 'react';
 
 import styles from './certs.module.css';
 import { Copyable } from './Copyable';
@@ -41,16 +41,29 @@ function Names({ extension }: { readonly extension: Extension }) {
   );
 }
 
-function Section({ section, status }: { readonly section: GeneralSection; readonly status: KeyValueRow | undefined }) {
+/** A name and its value: what the section draws for a row of text and for the validity's state. */
+type Row = { readonly id: string; readonly label: string; readonly value: ReactNode };
+
+/**
+ * The rows of a section are a list of the page's own, not the kit's key-value list: the viewer opens from a card of the Overview, which is a key-value list of its own, and the kit styles every list inside one by the outer list's column count.
+ */
+function Section({ section, status }: { readonly section: GeneralSection; readonly status: Row | undefined }) {
   const heading = useId();
-  const rows: readonly KeyValueRow[] = [
-    ...section.rows.map((row): KeyValueRow => ({ id: row.id, label: row.label, value: <Copyable text={row.value} label={row.label} mono={row.mono === true} /> })),
+  const rows: readonly Row[] = [
+    ...section.rows.map((row): Row => ({ id: row.id, label: row.label, value: <Copyable text={row.value} label={row.label} mono={row.mono === true} /> })),
     ...(status === undefined ? [] : [status]),
   ];
   return (
     <section aria-labelledby={heading} className={styles.section}>
       <Text as="h3" variant="title"><span id={heading}>{section.title}</span></Text>
-      <KeyValue rows={rows} labelWidth={160} />
+      <dl className={styles.rows}>
+        {rows.map((row) => (
+          <div key={row.id} className={styles.row}>
+            <dt className={styles.rowLabel}>{row.label}</dt>
+            <dd className={styles.rowValue}>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
@@ -60,7 +73,7 @@ export function GeneralTab({ block, bundle, sources, sourceKey, now }: { readonl
   const certificate = block.kind === 'certificate' ? block.certificate : undefined;
   const validity = certificate === undefined ? undefined : validityOf(certificate.notBefore, certificate.notAfter, now);
   const names = certificate === undefined ? undefined : alternativeNames(certificate.extensions);
-  const status: KeyValueRow | undefined =
+  const status: Row | undefined =
     certificate === undefined || validity === undefined
       ? undefined
       : {

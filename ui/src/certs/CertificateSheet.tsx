@@ -129,7 +129,8 @@ function Body({ sources, omitted, sourceKey, object, onClose }: { readonly sourc
         ) : (
           <div className={styles.layout}>
             <nav className={styles.chain} aria-label={`Certificates in ${source.key}`}>
-              {source.bundle.chain?.problems.map((problem) => <Notice key={problem.code} tone="warning">{PROBLEM_WORDS[problem.code]}</Notice>)}
+              {/* The order is a fact about a value that is served to a TLS client; a CA bundle is in no such order, so it is said, not warned of. */}
+              {source.bundle.chain?.problems.map((problem) => <Notice key={problem.code} tone={problem.code === 'outOfOrder' ? 'info' : 'warning'}>{PROBLEM_WORDS[problem.code]}</Notice>)}
               {source.bundle.skipped > 0 ? <Notice tone="warning">{`${String(source.bundle.skipped)} ${source.bundle.skipped === 1 ? 'block' : 'blocks'} could not be read.`}</Notice> : null}
               {source.bundle.truncated > 0 ? <Notice tone="info">{`${String(source.bundle.truncated)} more ${source.bundle.truncated === 1 ? 'block is' : 'blocks are'} not shown.`}</Notice> : null}
               <ul className={styles.entries}>

@@ -58,7 +58,7 @@ export type Ops = {
 
 /** What a key that holds certificates, a request or a key can be opened in: the sheet that says what it holds. The page says whether the key has one and what it is called. */
 export type Inspect = {
-  /** The accessible name of the control, which says what opens and of which key (`View certificate in tls.crt`). */
+  /** What the control says it opens (`View certificate`): the card is the key's, so it names no key. */
   readonly label: string;
   readonly open: () => void;
 };
@@ -225,7 +225,7 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
             <IconButton icon="rotate-ccw" size="row" variant="ghost" label={`Undo removing ${key}`} disabledReason={locked} onClick={() => { ops.restore(id); }} />
           ) : (
             <>
-              {inspect === undefined ? null : <IconButton icon="shield-check" size="row" variant="ghost" label={inspect.label} onClick={inspect.open} />}
+              {inspect === undefined ? null : <Button icon="shield-check" size="row" variant="ghost" onClick={inspect.open}>{inspect.label}</Button>}
               {content === undefined ? null : <IconButton icon={copied ? 'check' : 'copy'} size="row" variant="ghost" label={`Copy ${key}`} onClick={copy} />}
               {entry === undefined && item?.value === undefined ? null : (
                 <IconButton icon="download" size="row" variant="ghost" label={`Download ${key}`} busy={busy} disabledReason={download} onClick={() => { ops.download(row); }} />

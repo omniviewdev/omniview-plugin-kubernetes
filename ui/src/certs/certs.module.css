@@ -29,6 +29,10 @@
   flex-direction: column;
   gap: var(--ov-spacing-8);
   min-inline-size: 0;
+  /* The sheet's body is the one scroller: the chain stays where it is while a long certificate scrolls beside it. */
+  position: sticky;
+  inset-block-start: 0;
+  align-self: start;
 }
 
 .entries {
@@ -110,13 +114,44 @@
 .section {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: var(--ov-spacing-6);
   min-inline-size: 0;
 }
 
-.section > * {
-  max-inline-size: 100%;
+.section > button {
+  align-self: flex-start;
+}
+
+/* The rows of a section: a label track and the value, as the kit's key-value list draws them, in a list of the page's own (see `GeneralTab.tsx`). */
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 160px) minmax(0, 1fr);
+  column-gap: var(--ov-spacing-16);
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: contents;
+}
+
+.rowLabel {
+  min-inline-size: 0;
+  padding-block: var(--ov-spacing-4);
+  margin: 0;
+  color: var(--ov-fg-muted);
+  font-size: var(--ov-fs-12);
+  line-height: var(--ov-lh-16);
+  overflow-wrap: anywhere;
+}
+
+.rowValue {
+  min-inline-size: 0;
+  padding-block: var(--ov-spacing-2);
+  margin: 0;
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-20);
+  overflow-wrap: anywhere;
 }
 
 .status {
