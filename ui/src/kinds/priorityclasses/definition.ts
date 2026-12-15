@@ -70,7 +70,7 @@ export const priorityClassDefinition: KindDefinition<PriorityClassRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The PriorityClass has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The PriorityClass has no creation time.'),
     },
   ],
   // The page of one PriorityClass (`./detail.ts`), drawn by the generic detail page. The Pods and workloads that name it are one step up the history, grouped under what makes them, in every namespace.

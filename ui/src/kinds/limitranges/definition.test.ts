@@ -8,8 +8,6 @@ import { limitRangeRow, limitRangeSearchText, type LimitRangeRow } from './row';
 // The LimitRange definition, as the mock's `PRINTER.LimitRange` has it (MOCK k8s-resource-definitions.js:807; ch17 K60.1 and K60.3): after the name, Items (the mock's `limitsCount`: the entries of `spec.limits`),
 // Types (its `scopes`: the type of each entry) and Age. kubectl prints only a name and the time the object was made, so the mock names the first two itself.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): LimitRangeRow =>
   limitRangeRow(hostRecord(object, 'row:1', limitRangeDefinition.type));
 const limitRange = (spec: Record<string, unknown> | undefined) =>
@@ -22,7 +20,7 @@ const limitRange = (spec: Record<string, unknown> | undefined) =>
     ...(spec === undefined ? {} : { spec }),
   });
 const cell = (id: string, target: LimitRangeRow) =>
-  limitRangeDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  limitRangeDefinition.fields.find((field) => field.id === id)!.display(target);
 
 /** One entry of `spec.limits`: the type it limits and a maximum, which the list does not read. */
 const entry = (type?: string) => ({ ...(type === undefined ? {} : { type }), max: { cpu: '1' } });
@@ -213,7 +211,7 @@ describe('the cells', () => {
   });
 
   it('draws the age, and a dash that says why for an object that has no creation time', () => {
-    expect(cell('age', three)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', three)).toEqual({ kind: 'age', at: expect.any(Number) });
     expect(cell('age', row({ metadata: { name: 'defaults', namespace: 'checkout' } }))).toEqual({
       kind: 'none',
       reason: 'The LimitRange has no creation time.',

@@ -66,8 +66,8 @@ export const limitRangeDefinition: KindDefinition<LimitRangeRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The LimitRange has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The LimitRange has no creation time.'),
     },
   ],
 };

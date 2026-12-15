@@ -8,8 +8,6 @@ import { serviceAccountRow, serviceAccountSearchText, type ServiceAccountRow } f
 // The ServiceAccount definition, as the mock's `PRINTER.ServiceAccount` has it (MOCK k8s-resource-definitions.js:845; ch17 K60.1 and K60.3): kubectl prints a name and an age only, so the list gets the
 // next most useful column, Secrets (the mock's `secretCount`, which reads zero for an object without `secrets`), after the name, and Age.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): ServiceAccountRow =>
   serviceAccountRow(hostRecord(object, 'row:1', serviceAccountDefinition.type));
 const account = (extra: Record<string, unknown>) =>
@@ -18,7 +16,7 @@ const account = (extra: Record<string, unknown>) =>
     ...extra,
   });
 const cell = (id: string, target: ServiceAccountRow) =>
-  serviceAccountDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  serviceAccountDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -191,9 +189,7 @@ describe('the cells', () => {
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
     expect(cell('age', account({}))).toEqual({
       kind: 'age',
-      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
-      text: '2d',
-      long: '2026-11-17 20:00 UTC · 2 days ago',
+      at: Date.UTC(2026, 10, 17, 20, 0, 0),
     });
     expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
       kind: 'none',

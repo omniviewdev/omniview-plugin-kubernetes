@@ -1,11 +1,11 @@
-import { Button, Chip, Icon, IconButton, MissingValue, ResourceGlyph, tip } from '@omniviewdev/kit';
+import { Button, CellView, Chip, Icon, IconButton, MissingValue, ResourceGlyph, tip } from '@omniviewdev/kit';
 import { useEffect, useState } from 'react';
 
+import { stateCell } from '../../kinds/display';
 import { copyText } from '../../landing/clipboard';
 import type { ContainerStatusDetail } from '../../pod/data/object';
 import { Since } from '../../pod/overview/cells';
 import { restartsOf } from '../../pod/overview/model';
-import { StateCell } from '../cells';
 import { commandLine, type CommandLine } from '../command';
 import type { ContainerKind, ContainerState } from '../containers';
 import { defaultPullPolicy, digestOf, imageReference, type ImageDigest, type ImageReference } from '../image';
@@ -194,7 +194,7 @@ export function ContainerHeader({ kind, container, status, state, visual, variab
             {`\u2192 ${container.targetContainerName}`}
           </span>
         ) : null}
-        {state === undefined ? null : <StateCell state={state} name="No state" />}
+        {state === undefined ? null : <CellView cell={stateCell(state, 'No state')} />}
         {Number.isFinite(startedAt) && state?.word === 'Running' ? <Since at={startedAt} /> : null}
         {ready === undefined ? null : <span className={ready ? styles.muted : styles.warning}>{ready ? 'Ready' : 'Not ready'}</span>}
         {restarts === undefined ? null : (

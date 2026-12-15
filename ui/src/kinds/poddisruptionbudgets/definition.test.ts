@@ -13,8 +13,6 @@ import {
 // (Min available, Max unavailable: the columns it shows only while its box has room) and its Columns chooser (Healthy, Desired healthy, Expected Pods) wait for the list page to have them: the list contract
 // has no wide set yet, so they are not drawn. The mock has no quick filters for the kind.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, paths?: readonly string[]): PodDisruptionBudgetRow => {
   const host = hostRecord(object, 'row:1', podDisruptionBudgetDefinition.type);
   return podDisruptionBudgetRow(paths === undefined ? host : { ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
@@ -25,7 +23,7 @@ const budget = (extra: Record<string, unknown>) =>
     ...extra,
   });
 const cell = (id: string, target: PodDisruptionBudgetRow) =>
-  podDisruptionBudgetDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  podDisruptionBudgetDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const web = budget({
   spec: { minAvailable: 2, selector: { matchLabels: { app: 'web' } } },
@@ -156,7 +154,7 @@ describe('the cells', () => {
   });
 
   it('draws the age, and a dash that says why for an object that has no creation time', () => {
-    expect(cell('age', web)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', web)).toEqual({ kind: 'age', at: expect.any(Number) });
     expect(cell('age', row({ metadata: { name: 'web', namespace: 'shop' } }))).toEqual({
       kind: 'none',
       reason: 'The PodDisruptionBudget has no creation time.',

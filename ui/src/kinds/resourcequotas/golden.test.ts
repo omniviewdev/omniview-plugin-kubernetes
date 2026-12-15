@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { resourceQuotaDefinition } from './definition';
@@ -84,7 +84,7 @@ for (const capture of golden.captures) {
           const expected = expectedPieces(cell(cells, 'Request'), 'requests.');
 
           expect(row.request).toEqual(expected.length === 0 ? undefined : expected);
-          expect(field('request').display(row, now)).toEqual(expected.length === 0 ? { kind: 'none', reason: 'The quota sets no requests.' } : { kind: 'text', text: expected.join(', ') });
+          expect(field('request').display(row)).toEqual(expected.length === 0 ? { kind: 'none', reason: 'The quota sets no requests.' } : { kind: 'text', text: expected.join(', ') });
         });
 
         it('Limit: each `limits.` limit kubectl prints, in the same words, and a dash where it prints none', () => {
@@ -94,7 +94,7 @@ for (const capture of golden.captures) {
           const expected = expectedPieces(printed, 'limits.');
 
           expect(row.limit).toEqual(expected.length === 0 ? undefined : expected);
-          expect(field('limit').display(row, now)).toEqual(expected.length === 0 ? { kind: 'none', reason: 'The quota sets no limits.' } : { kind: 'text', text: expected.join(', ') });
+          expect(field('limit').display(row)).toEqual(expected.length === 0 ? { kind: 'none', reason: 'The quota sets no limits.' } : { kind: 'text', text: expected.join(', ') });
         });
 
         it('What else kubectl prints under REQUEST (the Pod count, the counts of objects) is in neither column of the list: the mock keeps them for its Columns chooser (Pods used, Pod limit)', () => {
@@ -111,7 +111,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

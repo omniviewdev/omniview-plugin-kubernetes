@@ -8,8 +8,6 @@ import { namespaceRow, namespaceSearchText, type NamespaceRow } from './row';
 // The Namespace definition, as the mock's `PRINTER.Namespace` has it (MOCK k8s-resource-definitions.js:803-806; ch17 K60.3): after the name, Status and Age. The wide set (Labels) and the Columns chooser's
 // (Finalizers, Marked for deletion) wait for the list page to have them.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): NamespaceRow =>
   namespaceRow(hostRecord(object, 'row:1', namespaceDefinition.type));
 const namespace = (extra: Record<string, unknown>, metadata: Record<string, unknown> = {}) =>
@@ -18,7 +16,7 @@ const namespace = (extra: Record<string, unknown>, metadata: Record<string, unkn
     ...extra,
   });
 const cell = (id: string, target: NamespaceRow) =>
-  namespaceDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  namespaceDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const active = namespace({ spec: { finalizers: ['kubernetes'] }, status: { phase: 'Active' } });
 const terminating = namespace(
@@ -145,17 +143,15 @@ describe('the cells', () => {
   it('draws the word with its role, and the age', () => {
     expect(cell('status', active)).toEqual({
       kind: 'status',
-      raw: 'Active',
       label: 'Active',
       role: 'healthy',
     });
     expect(cell('status', terminating)).toEqual({
       kind: 'status',
-      raw: 'Terminating',
       label: 'Terminating',
       role: 'progress',
     });
-    expect(cell('age', active)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', active)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('draws a dash that says why for a Namespace that states no phase', () => {

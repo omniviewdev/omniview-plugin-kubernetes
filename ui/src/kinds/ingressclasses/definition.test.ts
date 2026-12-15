@@ -9,8 +9,6 @@ import { ingressClassRow, ingressClassSearchText, type IngressClassRow } from '.
 // The IngressClass definition, as the mock's `PRINTER.IngressClass` has it (MOCK k8s-resource-definitions.js:796; ch17 K60.3): after the name, Controller, Parameters and Age. The Columns chooser's Default (the
 // annotation `ingressclass.kubernetes.io/is-default-class`) is not a column here. An IngressClass lives in no namespace and has no state word.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): IngressClassRow =>
   ingressClassRow(hostRecord(object, 'row:1', ingressClassDefinition.type));
 const ingressClass = (
@@ -22,7 +20,7 @@ const ingressClass = (
     ...(spec === undefined ? {} : { spec }),
   });
 const cell = (id: string, target: IngressClassRow) =>
-  ingressClassDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  ingressClassDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const parameters = {
   apiGroup: 'k8s.example.com',
@@ -192,7 +190,7 @@ describe('the cells', () => {
       kind: 'text',
       text: 'IngressParameters/external-lb',
     });
-    expect(cell('age', external)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', external)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('draws a dash that says why for what the class does not state, and for a body with no creation time', () => {

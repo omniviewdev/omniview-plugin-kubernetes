@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, kubectlSeconds, type Capture } from '../testing';
 
 import { statefulSetDefinition } from './definition';
@@ -71,7 +71,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const age = formatAge(row.createdAt!, now).text;
+          const age = compactAge(new Date(row.createdAt!), now).text;
           const [from, to] = ageWindow(age);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 

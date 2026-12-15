@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
+import { detailTarget } from '../index';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { roleBindingDefinition } from './definition';
@@ -52,17 +53,17 @@ for (const capture of golden.captures) {
           const printed = cell(cells, 'Role');
           expect(printed).toBe(`${object.roleRef.kind}/${object.roleRef.name}`);
 
-          const shown = field('role').display(row, now);
+          const shown = field('role').display(row, detailTarget);
           const { kind, name } = object.roleRef;
           expect(shown).toEqual(kind === 'Role'
-            ? { kind: 'ref', ref: { kind, name, namespace: object.metadata.namespace }, text: name, tip: printed }
-            : { kind: 'ref', ref: { kind, name }, text: printed });
+            ? { kind: 'ref', to: detailTarget({ kind, name, namespace: object.metadata.namespace }), text: name, tip: printed }
+            : { kind: 'ref', to: detailTarget({ kind, name }), text: printed });
         });
 
         it('Subjects: the name of each subject once, in order, the first two in the cell and the whole list in the tip', () => {
           const names = [...new Set((object.subjects ?? []).map((subject) => subject.name))];
           expect(row.subjects).toEqual(names);
-          expect(field('subjects').display(row, now)).toEqual(
+          expect(field('subjects').display(row)).toEqual(
             names.length === 0
               ? { kind: 'none', reason: 'The binding has no subjects.' }
               : names.length > 2
@@ -77,7 +78,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.
@@ -98,7 +99,7 @@ for (const capture of golden.captures) {
 
 describe('the fixture covers what the list has to show', () => {
   const rows = new Map(golden.captures.flatMap((capture) => capture.rows.map(({ object }) => [idOf(object), roleBindingRow(hostRecord(object, undefined, roleBindingDefinition.type))] as const)));
-  const shown = (id: string, column: string) => field(column).display(rows.get(id)!, 0);
+  const shown = (id: string, column: string) => field(column).display(rows.get(id)!, detailTarget);
 
   it('holds a binding of a user, a group and a service account, whose three names are two in the cell and one more', () => {
     expect(rows.get('access/read-pods')).toMatchObject({ role: { kind: 'Role', name: 'pod-reader' }, subjects: ['alice', 'devs', 'builder'] });
@@ -107,7 +108,7 @@ describe('the fixture covers what the list has to show', () => {
 
   it('holds a RoleBinding to a ClusterRole, which the cell says whole', () => {
     expect(rows.get('access/cluster-view')).toMatchObject({ role: { kind: 'ClusterRole', name: 'view' }, subjects: ['deployer'] });
-    expect(shown('access/cluster-view', 'role')).toEqual({ kind: 'ref', ref: { kind: 'ClusterRole', name: 'view' }, text: 'ClusterRole/view' });
+    expect(shown('access/cluster-view', 'role')).toEqual({ kind: 'ref', to: detailTarget({ kind: 'ClusterRole', name: 'view' }), text: 'ClusterRole/view' });
   });
 
   it('holds a binding with no subjects, and bindings of groups and of the cluster\'s own controllers', () => {

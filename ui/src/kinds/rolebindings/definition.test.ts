@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { roleBindingDefinition } from './definition';
@@ -9,8 +10,6 @@ import { roleBindingRow, roleBindingSearchText, type RoleBindingRow } from './ro
 // Role (`roleRef`: the name alone, with `Kind/name` in the tip, when the kind is the one a RoleBinding implies, a Role), Subjects (the name of each subject, the first two) and Age. The mock's Users,
 // Groups and Service accounts columns wait for the Columns chooser. A ClusterRoleBinding has the same shape (`../clusterrolebindings`).
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): RoleBindingRow =>
   roleBindingRow(hostRecord(object, 'row:1', roleBindingDefinition.type));
 const binding = (extra: Record<string, unknown>) =>
@@ -19,7 +18,7 @@ const binding = (extra: Record<string, unknown>) =>
     ...extra,
   });
 const cell = (id: string, target: RoleBindingRow) =>
-  roleBindingDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  roleBindingDefinition.fields.find((field) => field.id === id)!.display(target, detailTarget);
 
 const roleRef = (kind: string, name: string) => ({
   apiGroup: 'rbac.authorization.k8s.io',
@@ -228,7 +227,7 @@ describe('the cells', () => {
   it('draws the name of a Role, which a RoleBinding implies, with Kind/name in the tip', () => {
     expect(cell('role', binding({ roleRef: roleRef('Role', 'pod-reader') }))).toEqual({
       kind: 'ref',
-      ref: { kind: 'Role', namespace: 'access', name: 'pod-reader' },
+      to: detailTarget({ kind: 'Role', namespace: 'access', name: 'pod-reader' }),
       text: 'pod-reader',
       tip: 'Role/pod-reader',
     });
@@ -237,7 +236,7 @@ describe('the cells', () => {
   it('draws a ClusterRole whole, with no tip: a RoleBinding does not imply it', () => {
     expect(cell('role', binding({ roleRef: roleRef('ClusterRole', 'view') }))).toEqual({
       kind: 'ref',
-      ref: { kind: 'ClusterRole', name: 'view' },
+      to: detailTarget({ kind: 'ClusterRole', name: 'view' }),
       text: 'ClusterRole/view',
     });
   });
@@ -288,9 +287,7 @@ describe('the cells', () => {
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
     expect(cell('age', binding({}))).toEqual({
       kind: 'age',
-      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
-      text: '2d',
-      long: '2026-11-17 20:00 UTC · 2 days ago',
+      at: Date.UTC(2026, 10, 17, 20, 0, 0),
     });
     expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
       kind: 'none',

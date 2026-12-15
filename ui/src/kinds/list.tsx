@@ -1,15 +1,12 @@
-import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import { MissingValue, type DataTableColumn } from '@omniviewdev/kit';
 import type { ListFilterDefinition, RowDetail, FilterListPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
-import { rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow } from './definition';
-import type { ObjectRef } from './detail/overview';
+import { rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow, type Resolve } from './definition';
 import { tableDefaultSort, tableSort } from './sortKey';
 import { useKindPage } from './useKindPage';
-
-type DetailLink = (ref: ObjectRef) => LinkTarget | undefined;
 
 function fieldOf<TRow extends KindRow>(kind: KindDefinition<TRow>, id: string): KindField<TRow> {
   const field = kind.fields.find((candidate) => candidate.id === id);
@@ -30,7 +27,7 @@ const NAME_LEAD = 28;
 function tableColumn<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   spec: KindColumn,
-  resolve: (ref: ObjectRef) => LinkTarget | undefined,
+  resolve: Resolve,
 ): DataTableColumn<TRow> {
   const field = fieldOf(kind, spec.id);
   const column = {
@@ -96,7 +93,7 @@ function rowDetail<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow):
  */
 export function listDefinition<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
-  resolve: (ref: ObjectRef) => LinkTarget | undefined,
+  resolve: Resolve,
 ): ListFilterDefinition<TRow> {
   const columns = kind.columns.map((column) => tableColumn(kind, column, resolve));
   if (kind.namespaced) {
@@ -126,7 +123,7 @@ export function listDefinition<TRow extends KindRow>(
 // the contract's: a definition or a source the host's list page cannot draw does not compile here.
 export function listPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
-  resolve: DetailLink,
+  resolve: Resolve,
 ): FilterListPageV1<TRow> & { readonly resourceType: VisualKey } {
   return {
     kind: 'filter-list',

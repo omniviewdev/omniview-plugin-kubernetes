@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import {
   ageWindow,
   hostRecord,
@@ -81,7 +81,7 @@ for (const capture of golden.captures) {
         const row = ingressClassRow(hostRecord(object, undefined, ingressClassDefinition.type));
 
         it('Controller: the controller kubectl prints', () => {
-          expect(field('controller').display(row, now)).toEqual({
+          expect(field('controller').display(row)).toEqual({
             kind: 'text',
             text: cell(cells, 'Controller'),
           });
@@ -91,7 +91,7 @@ for (const capture of golden.captures) {
           const printed = cell(cells, 'Parameters');
           if (printed === '<none>') {
             expect(object.spec.parameters).toBeUndefined();
-            expect(field('parameters').display(row, now)).toEqual({
+            expect(field('parameters').display(row)).toEqual({
               kind: 'none',
               reason: 'The class has no parameters.',
             });
@@ -103,14 +103,14 @@ for (const capture of golden.captures) {
           const withoutGroup =
             apiGroup === undefined ? printed : printed.replace(`.${apiGroup}/`, '/');
           expect(withoutGroup).not.toBe(printed);
-          expect(field('parameters').display(row, now)).toEqual({
+          expect(field('parameters').display(row)).toEqual({
             kind: 'text',
             text: withoutGroup,
           });
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

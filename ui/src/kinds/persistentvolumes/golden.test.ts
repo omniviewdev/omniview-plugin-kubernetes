@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { bytesText, formatAge } from '../fields';
+
+import { bytesText } from '../fields';
 import { quantityOf } from '../quantity';
-import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture } from '../testing';
+import { ageWindow, hostRecord, idOf, kubectlSeconds, quantityText, type Capture } from '../testing';
 
 import { persistentVolumeDefinition } from './definition';
 import { persistentVolumeRow } from './row';
@@ -43,17 +45,13 @@ for (const capture of golden.captures) {
 
           expect(printed).toBeDefined();
           expect(row.capacity).toBe(printed);
-          expect(field('capacity').display(row, now)).toEqual({
-            kind: 'text',
-            text: bytesText(printed!),
-          });
+          expect(quantityText(field('capacity').display(row))).toBe(bytesText(printed!));
         });
 
         it('Status: the word kubectl prints, with the role the table gives it', () => {
           expect(row.status?.word).toBe(cell(cells, 'Status'));
-          expect(field('status').display(row, now)).toMatchObject({
+          expect(field('status').display(row)).toMatchObject({
             kind: 'status',
-            raw: cell(cells, 'Status'),
             label: cell(cells, 'Status'),
           });
         });
@@ -63,13 +61,13 @@ for (const capture of golden.captures) {
 
           if (printed === '') {
             expect(row.claim).toBeUndefined();
-            expect(field('claim').display(row, now)).toEqual({
+            expect(field('claim').display(row)).toEqual({
               kind: 'none',
               reason: 'The volume is not claimed.',
             });
           } else {
             expect(row.claim).toBe(printed);
-            expect(field('claim').display(row, now)).toEqual({ kind: 'text', text: printed });
+            expect(field('claim').display(row)).toEqual({ kind: 'text', text: printed });
           }
         });
 
@@ -78,13 +76,13 @@ for (const capture of golden.captures) {
 
           if (printed === '') {
             expect(row.storageClass).toBeUndefined();
-            expect(field('storageClass').display(row, now)).toEqual({
+            expect(field('storageClass').display(row)).toEqual({
               kind: 'none',
               reason: 'The volume names no storage class.',
             });
           } else {
             expect(row.storageClass).toBe(printed);
-            expect(field('storageClass').display(row, now)).toEqual({
+            expect(field('storageClass').display(row)).toEqual({
               kind: 'text',
               text: printed,
             });
@@ -92,7 +90,7 @@ for (const capture of golden.captures) {
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

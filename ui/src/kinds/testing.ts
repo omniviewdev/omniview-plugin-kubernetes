@@ -1,3 +1,4 @@
+import { formatUnit, type Cell } from '@omniviewdev/kit';
 import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 // Test support only: nothing in the data layer imports this file.
@@ -77,4 +78,9 @@ export function ageWindow(text: string): readonly [number, number] {
   const [, amount, unit] = /^(\d+)([dhms])$/.exec(text) ?? [];
   const size = UNIT_SECONDS[unit ?? 's'] ?? 1;
   return [Number(amount) * size, (Number(amount) + 1) * size];
+}
+
+/** What a `quantity` cell says in the kit's words (`1,558 MiB`); undefined for any other cell. */
+export function quantityText(cell: Cell): string | undefined {
+  return cell.kind === 'quantity' ? formatUnit(cell.value, cell.unit) : undefined;
 }

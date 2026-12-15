@@ -8,8 +8,6 @@ import { roleRow, roleSearchText, type RoleRow } from './row';
 // The Role definition, as the mock's `PRINTER.Role` has it (MOCK k8s-resource-definitions.js:846; ch17 K60.1 and K60.3): kubectl prints a name and the creation time only, so the list gets the next most
 // useful columns, Rules (the mock's `ruleCount`) and Resources (the names the rules reach, `resourceNamesOf`: a rule's `resources`, else its `nonResourceURLs`), after the name, and Age. A ClusterRole has the same shape (`../clusterroles`).
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): RoleRow => roleRow(hostRecord(object, 'row:1', roleDefinition.type));
 const role = (rules: unknown) =>
   row({
@@ -21,7 +19,7 @@ const role = (rules: unknown) =>
     rules,
   });
 const cell = (id: string, target: RoleRow) =>
-  roleDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  roleDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const rule = (resources: readonly string[]) => ({ verbs: ['get'], apiGroups: [''], resources });
 
@@ -232,9 +230,7 @@ describe('the cells', () => {
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
     expect(cell('age', several)).toEqual({
       kind: 'age',
-      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
-      text: '2d',
-      long: '2026-11-17 20:00 UTC · 2 days ago',
+      at: Date.UTC(2026, 10, 17, 20, 0, 0),
     });
     expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
       kind: 'none',

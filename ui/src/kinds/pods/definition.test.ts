@@ -1,6 +1,7 @@
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
+import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { podDefinition } from './definition';
@@ -8,8 +9,6 @@ import { podRow, podSearchText } from './row';
 
 // The Pod definition has the shape of the mock's definition record (docs/ui-next/slices/1a-pods-list.md 2.4, MOCK
 // k8s-resource-definitions.js:1053-1086): columns, the list rules, and one display function per field that answers a Cell.
-
-const NOW = Date.UTC(2026, 10, 16, 20, 0, 0);
 
 const row = (object: unknown) => podRow(hostRecord(object));
 const running = row({
@@ -138,7 +137,7 @@ describe('the list rules', () => {
     ] as const)('uses the displayed status of phase %s with container state %j for %s', (phase, containerState, value) => {
       const target = withStatus(phase, containerState);
       expect(state.read(target)).toBe(value);
-      const cell = podDefinition.fields.find((field) => field.id === 'status')!.display(target, NOW);
+      const cell = podDefinition.fields.find((field) => field.id === 'status')!.display(target, detailTarget);
       if (cell.kind !== 'status') throw new Error('Expected a rendered Status role');
       expect(state.options.find((option) => option.value === value)?.visual)
         .toEqual(value === 'pending' ? { role: cell.role, queued: true } : { role: cell.role });
@@ -501,8 +500,8 @@ describe('metadata filters', () => {
 });
 
 describe('the cells', () => {
-  const cell = (id: string, target = running, now = NOW) =>
-    podDefinition.fields.find((field) => field.id === id)!.display(target, now);
+  const cell = (id: string, target = running) =>
+    podDefinition.fields.find((field) => field.id === id)!.display(target, detailTarget);
 
   it('shows the name as text, Ready as mono text, and Restarts grouped', () => {
     expect(cell('name')).toEqual({ kind: 'text', text: 'cart-api-86bf766589-78whc' });
@@ -513,7 +512,6 @@ describe('the cells', () => {
   it('draws the status with its role, and a word without a role as plain text', () => {
     expect(cell('status')).toEqual({
       kind: 'status',
-      raw: 'Running',
       label: 'Running',
       role: 'running',
     });
@@ -531,9 +529,7 @@ describe('the cells', () => {
   it('shows the age in one unit, and the absolute time for the tip', () => {
     expect(cell('age')).toEqual({
       kind: 'age',
-      createdAt: Date.UTC(2026, 9, 30, 20, 0, 0),
-      text: '17d',
-      long: '2026-10-30 20:00 UTC · 17 days ago',
+      at: Date.UTC(2026, 9, 30, 20, 0, 0),
     });
   });
 
@@ -566,7 +562,7 @@ describe('the cells', () => {
     });
     expect(cell('controlledBy', target)).toEqual({
       kind: 'ref',
-      ref: { kind: 'ReplicaSet', name: 'cart-api', namespace: target.namespace },
+      to: detailTarget({ kind: 'ReplicaSet', name: 'cart-api', namespace: target.namespace }),
       text: 'ReplicaSet/cart-api',
     });
     expect(cell('qos', target)).toEqual({ kind: 'text', text: 'Burstable' });

@@ -68,7 +68,7 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The class has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The class has no creation time.'),
     },
   ],
   // The page of one IngressClass (`./detail.ts`), drawn by the generic detail page.

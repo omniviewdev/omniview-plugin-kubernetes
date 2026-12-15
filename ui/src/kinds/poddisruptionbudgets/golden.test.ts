@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { podDisruptionBudgetDefinition } from './definition';
@@ -43,11 +43,11 @@ for (const capture of golden.captures) {
 
         it('Allowed disruptions: the number kubectl prints, in the code face', () => {
           expect(row.allowed).toBe(Number(cell(cells, 'Allowed Disruptions')));
-          expect(field('allowed').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Allowed Disruptions'), mono: true });
+          expect(field('allowed').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Allowed Disruptions'), mono: true });
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

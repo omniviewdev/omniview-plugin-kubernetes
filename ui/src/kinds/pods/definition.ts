@@ -142,7 +142,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Pod has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The Pod has no creation time.'),
     },
     {
       id: 'node',
@@ -169,11 +169,12 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     {
       id: 'controlledBy',
       sortValue: (row) => row.controlledBy,
-      display: ({ controller, controlledBy, namespace }) =>
+      display: ({ controller, controlledBy, namespace }, resolve) =>
         refCell(
           controller && { ...controller, namespace },
           controlledBy,
           'The Pod has no controlling owner.',
+          resolve,
         ),
     },
     {

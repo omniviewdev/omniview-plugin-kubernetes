@@ -1,7 +1,8 @@
-import { MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import { CellView, MissingValue, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
 import type { DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
 import type { ObjectRef } from '../kinds/detail/overview';
+import { stateCell } from '../kinds/display';
 
 import {
   ContainerNameCell,
@@ -11,7 +12,6 @@ import {
   MountPathCell,
   ReadyCell,
   Run,
-  StateCell,
   VolumeNameCell,
   VolumeSourceCell,
   VolumeTypeCell,
@@ -50,7 +50,7 @@ function containerColumns(kind: ContainerKind, ports: boolean, resources: boolea
       ...(resources ? [{ id: 'resources', header: 'Resources', fit: 'flex' as const, text: (row: ContainerRow) => row.resources ?? '', cell: (row: ContainerRow) => <Run text={row.resources} name="No resources" /> }] : []),
       ...(status
         ? [
-          { id: 'state', header: 'State', fit: 'fixed' as const, width: 144, cell: (row: ContainerRow) => <StateCell state={row.state} name="No state" /> },
+          { id: 'state', header: 'State', fit: 'fixed' as const, width: 144, cell: (row: ContainerRow) => <CellView cell={stateCell(row.state, 'No state')} /> },
           ...(kind === 'regular' ? [{ id: 'ready', header: 'Ready', fit: 'fixed' as const, width: 56, cell: (row: ContainerRow) => <ReadyCell ready={row.ready} /> }] : []),
           {
             id: 'restarts',

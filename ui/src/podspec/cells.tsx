@@ -7,7 +7,6 @@ import {
   ResourceChip,
   ResourceGlyph,
   Stack,
-  Status,
   tip,
   type ChipRowItem,
   type LinkTarget,
@@ -16,7 +15,7 @@ import {
 import type { ObjectRef } from '../kinds/detail/overview';
 
 import styles from './cells.module.css';
-import type { ContainerKind, ContainerRow, ContainerState } from './containers';
+import type { ContainerKind, ContainerRow } from './containers';
 import { chromeOf } from './measure';
 import { useObjectVisual, type ObjectVisualOf } from './objectVisual';
 import type { VolumeRow, VolumeSource } from './volumes';
@@ -25,18 +24,6 @@ import type { VolumeRow, VolumeSource } from './volumes';
 
 /** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
 type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
-
-/** A state with the glyph of its role and the platform's word. The tip is what the platform said about it (a message, an exit code). */
-export function StateCell({ state, name }: { readonly state: ContainerState | undefined; readonly name: string }) {
-  if (state === undefined) {
-    return <MissingValue name={name} />;
-  }
-
-  const { word, role, tip: said } = state;
-  // Work that waits to start is drawn with the clock, work under way with the loader (design 13 SR1).
-  const drawn = role === 'progress' ? <Status role="progress" queued={word === 'Pending'}>{word}</Status> : <Status role={role}>{word}</Status>;
-  return said === undefined ? drawn : <span data-ov-tip={said}>{drawn}</span>;
-}
 
 /** A run of text that may be longer than its column: one line, whole in the tip. A missing one is the dash, named for what is missing. */
 export function Run({ text, name, mono = false, tip: said = text }: { readonly text: string | undefined; readonly name: string; readonly mono?: boolean; readonly tip?: string | undefined }) {

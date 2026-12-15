@@ -10,8 +10,6 @@ import { endpointSliceRow, endpointSliceSearchText, type EndpointSliceRow } from
 // and the Columns chooser's (Namespace, Ready, Endpoint count) wait for the list page to have them. An EndpointSlice has no state word (the mock's list does not read readiness).
 // Its name is generated (`kube-dns-jn2hf`): the list keeps the end whole when it cuts the name.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): EndpointSliceRow =>
   endpointSliceRow(hostRecord(object, 'row:1', endpointSliceDefinition.type));
 const slice = (extra: Record<string, unknown>, name = 'cart-api-7k2xq') =>
@@ -20,7 +18,7 @@ const slice = (extra: Record<string, unknown>, name = 'cart-api-7k2xq') =>
     ...extra,
   });
 const cell = (id: string, target: EndpointSliceRow) =>
-  endpointSliceDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  endpointSliceDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const entries = (...addresses: string[]) =>
   addresses.map((address) => ({ addresses: [address], conditions: { ready: true } }));
@@ -282,7 +280,7 @@ describe('the cells', () => {
   });
 
   it('draws the age', () => {
-    expect(cell('age', web)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', web)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('sorts by the address type, the whole list of ports, the whole list of addresses, and the time of creation; a value the slice does not state is missing', () => {

@@ -8,12 +8,10 @@ import { ingressRow, ingressSearchText, type IngressRow } from './row';
 // The Ingress definition, as the mock's `PRINTER.Ingress` has it (MOCK k8s-resource-definitions.js:783-792; ch17 K60.3): after the name, Class, Hosts, Address, Ports and Age. The wide set (TLS hosts) and the
 // Columns chooser's (TLS Secrets) wait for the list page to have them. An Ingress has no lifecycle state of its own (an address it has not got is not a state it states).
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): IngressRow => ingressRow(hostRecord(object, 'row:1', ingressDefinition.type));
 const ingress = (spec: Record<string, unknown> | undefined, status: Record<string, unknown> | undefined = undefined) =>
   row({ metadata: { name: 'shop', namespace: 'checkout', creationTimestamp: '2026-11-17T20:00:00Z' }, ...(spec === undefined ? {} : { spec }), ...(status === undefined ? {} : { status }) });
-const cell = (id: string, target: IngressRow) => ingressDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: IngressRow) => ingressDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const rule = (host?: string) => ({ ...(host === undefined ? {} : { host }), http: { paths: [{ path: '/', pathType: 'Prefix', backend: { service: { name: 'web', port: { number: 80 } } } }] } });
 const shop = ingress({ ingressClassName: 'nginx', rules: [rule('shop.example.test')] }, { loadBalancer: { ingress: [{ ip: '10.0.0.7' }] } });

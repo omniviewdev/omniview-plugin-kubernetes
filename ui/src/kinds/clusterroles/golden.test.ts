@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, type Capture, type CapturedObject } from '../testing';
 
 import { clusterRoleDefinition } from './definition';
@@ -59,7 +59,7 @@ for (const capture of golden.captures) {
         it('Rules: the number of rules the object holds, zero for the null the API sends', () => {
           const rules = object.rules?.length ?? 0;
           expect(row.rules).toBe(rules);
-          expect(field('rules').display(row, now)).toEqual({
+          expect(field('rules').display(row)).toEqual({
             kind: 'text',
             text: String(rules),
             mono: true,
@@ -69,7 +69,7 @@ for (const capture of golden.captures) {
         it('Resources: the resources of the rules, else their URLs, once each, the first three in the cell and the whole list in the tip', () => {
           const names = reached(object.rules);
           expect(row.resources).toEqual(names);
-          expect(field('resources').display(row, now)).toEqual(
+          expect(field('resources').display(row)).toEqual(
             names.length === 0
               ? { kind: 'none', reason: 'The role grants no resource.' }
               : names.length > 3
@@ -85,14 +85,14 @@ for (const capture of golden.captures) {
         it("Age: the age of kubectl's Created At lies in the span our one unit stands for", () => {
           // kubectl prints the timestamp; the age it would print is the server's clock less that timestamp, in whole seconds.
           const printed = Math.floor((now - Date.parse(cell(cells, 'Created At'))) / 1000);
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
 
           expect(row.createdAt).toBe(Date.parse(cell(cells, 'Created At')));
           expect(printed).toBeGreaterThanOrEqual(from);
           expect(printed).toBeLessThan(to);
-          expect(field('age').display(row, now)).toMatchObject({
+          expect(field('age').display(row)).toMatchObject({
             kind: 'age',
-            createdAt: row.createdAt,
+            at: row.createdAt,
           });
         });
 
@@ -126,7 +126,7 @@ describe('the fixture covers what the list has to show', () => {
       rules: 2,
       resources: ['pods', 'deployments', 'services', 'configmaps', 'nodes', '/healthz'],
     });
-    expect(field('resources').display(rows.get('k2b2-reader')!, 0)).toEqual({
+    expect(field('resources').display(rows.get('k2b2-reader')!)).toEqual({
       kind: 'text',
       text: 'pods, deployments, services +3',
       tip: 'pods, deployments, services, configmaps, nodes, /healthz',
@@ -146,7 +146,7 @@ describe('the fixture covers what the list has to show', () => {
 
   it('holds `cluster-admin` (a `*` rule and a `*` URL rule: one name) and the aggregated `admin`, `edit` and `view`, with many rules and many names', () => {
     expect(rows.get('cluster-admin')).toMatchObject({ rules: 2, resources: ['*'] });
-    expect(field('resources').display(rows.get('cluster-admin')!, 0)).toEqual({
+    expect(field('resources').display(rows.get('cluster-admin')!)).toEqual({
       kind: 'text',
       text: '*',
     });
@@ -161,7 +161,7 @@ describe('the fixture covers what the list has to show', () => {
       [13, 48],
     ]);
     // `view` reaches 48 names and the cell prints three: `+45`.
-    const view = field('resources').display(rows.get('view')!, 0);
+    const view = field('resources').display(rows.get('view')!);
     expect(view.kind === 'text' && view.text.endsWith(' +45')).toBe(true);
     expect(rows.size).toBe(78);
   });

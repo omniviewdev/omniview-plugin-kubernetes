@@ -9,8 +9,6 @@ import { networkPolicyRow, networkPolicySearchText, type NetworkPolicyRow } from
 // The NetworkPolicy definition, as the mock's `PRINTER.NetworkPolicy` has it (MOCK k8s-resource-definitions.js:797; ch17 K60.3): after the name, the Pod selector and Age. The Columns chooser's set (Namespace,
 // Policy types, Ingress rules, Egress rules) waits for the list page to have it. A NetworkPolicy has no state of its own.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): NetworkPolicyRow =>
   networkPolicyRow(hostRecord(object, 'row:1', networkPolicyDefinition.type));
 const policy = (spec: Record<string, unknown> | undefined) =>
@@ -24,7 +22,7 @@ const policy = (spec: Record<string, unknown> | undefined) =>
   });
 const selecting = (podSelector: unknown) => policy({ podSelector, policyTypes: ['Ingress'] });
 const cell = (id: string, target: NetworkPolicyRow) =>
-  networkPolicyDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  networkPolicyDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const web = selecting({ matchLabels: { app: 'web', tier: 'frontend' } });
 const empty = selecting({});
@@ -178,7 +176,7 @@ describe('the cells', () => {
       kind: 'text',
       text: 'app In (web, api), env NotIn (dev), tier Exists, zone DoesNotExist',
     });
-    expect(cell('age', web)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', web)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('draws All pods for an empty selector: a statement of the policy, not a dash', () => {

@@ -28,16 +28,10 @@
   white-space: nowrap;
 }
 
-.text,
-.mono {
+.text {
   display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* A count in the code face, as the mock draws Ready and Restarts. */
-.mono {
-  font-family: var(--ov-font-code);
 }

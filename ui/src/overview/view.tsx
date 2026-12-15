@@ -1,9 +1,9 @@
-import { Link, type DataTableColumn, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
+import { CellView, Link, type DataTableColumn, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
 import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
 import type { ClusterPlacement } from '../extensions/connection';
 
-import { FigureCell, SeverityGlyph, StateCell, ValueCell, WordsCell } from './cells';
+import { FigureCell, SeverityGlyph, ValueCell, WordsCell } from './cells';
 import type { Attention, AttentionRow, ClusterRow, OverviewModel, WorkloadRow, Workloads } from './model';
 
 // The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's three sections, all in the
@@ -37,7 +37,7 @@ function attentionSection({ rows, count, retry }: Attention): DetailListSection 
 // The widths are the mock's worksheet (7.2 px a character plus the cell's padding): the longest status here is `Needs attention` with its glyph, the longest figure `None failing`.
 const COLUMNS: ReadonlyArray<DataTableColumn<WorkloadRow>> = [
   { id: 'kind', header: 'Kind', fit: 'id', text: (row) => row.label, cell: (row) => <Link to={row.to}>{row.label}</Link> },
-  { id: 'status', header: 'Status', fit: 'fixed', width: 157, cell: (row) => <StateCell role={row.status.role} label={row.status.label} /> },
+  { id: 'status', header: 'Status', fit: 'fixed', width: 157, cell: (row) => <CellView cell={{ kind: 'status', label: row.status.label, role: row.status.role }} /> },
   { id: 'total', header: 'Total', fit: 'fixed', width: 96, align: 'end', cell: (row) => <FigureCell figure={row.total} /> },
   { id: 'failing', header: 'Failing', fit: 'fixed', width: 120, align: 'end', cell: (row) => <FigureCell figure={row.failing} /> },
 ];

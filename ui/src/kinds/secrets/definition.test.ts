@@ -10,8 +10,6 @@ import { secretRow, secretSearchText, type SecretRow } from './row';
 // the list knows its name, its type and how many keys it has, and nothing of the keys' names or of what they hold (K21, the mock's contract: "Secret key names, values, stringData and full source NEVER
 // become catalog projections").
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 /** Values that name themselves, so that a row or a text that holds one is found. */
 const SENTINELS = { username: 'sentinel-username-4f1c', password: 'sentinel-password-9b7e', note: 'sentinel-note-2d8a' };
 
@@ -21,7 +19,7 @@ const note = 'example.com/note';
 const metadata = { name: 'credentials', namespace: 'more', creationTimestamp: '2026-11-17T20:00:00Z' };
 const secretOf = (object: unknown, key = 'row:1'): HostRecord => hostRecord(object, key, secretDefinition.type);
 const row = (object: unknown): SecretRow => secretRow(secretOf(object));
-const cell = (id: string, target: SecretRow) => secretDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: SecretRow) => secretDefinition.fields.find((field) => field.id === id)!.display(target);
 
 /** A map whose values throw when anything reads them: its keys can be counted and named, and nothing more is done to it. */
 const untouchable = (keys: readonly string[]): Value => ({

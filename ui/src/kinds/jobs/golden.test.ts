@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, kubectlSeconds, type Capture } from '../testing';
 
 import { jobDefinition } from './definition';
@@ -34,12 +34,12 @@ for (const capture of golden.captures) {
         });
 
         it('Completions: the text kubectl prints, succeeded over wanted, "of N" for a work queue that runs N at a time', () => {
-          expect(field('completions').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Completions'), mono: true });
+          expect(field('completions').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Completions'), mono: true });
         });
 
         it('Duration: kubectl\'s span, to the second for a Job that finished, and since its start for one that has not', () => {
           const printed = cell(cells, 'Duration');
-          const shown = field('duration').display(row, now);
+          const shown = field('duration').display(row);
 
           if (printed === '') {
             // A Job that never started (suspended) has no duration: kubectl prints nothing, the list a dash.
@@ -49,7 +49,7 @@ for (const capture of golden.captures) {
 
           const seconds = kubectlSeconds(printed);
           if (row.finishedAt !== undefined) {
-            expect(shown.kind).toBe('text');
+            expect(shown).toEqual({ kind: 'elapsed', since: row.startedAt, until: row.finishedAt });
             expect((row.finishedAt - row.startedAt!) / 1000).toBe(seconds);
           } else {
             // Still counting, a Failed Job too: kubectl and the mock both read time since the start for a Job that has no completion time.
@@ -59,7 +59,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const age = formatAge(row.createdAt!, now).text;
+          const age = compactAge(new Date(row.createdAt!), now).text;
           const [from, to] = ageWindow(age);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 

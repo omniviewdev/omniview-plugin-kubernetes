@@ -1,4 +1,4 @@
-import type { IconName, KindTileTone, PageOperation, StatusRole } from '@omniviewdev/kit';
+import type { Cell, IconName, KindTileTone, LinkTarget, PageOperation } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HistoryHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
@@ -20,30 +20,8 @@ export type Ratio = {
   readonly total: number;
 };
 
-/** The closed vocabulary of cells a page draws. */
-export type Cell =
-  /** `tip` says what the cell cuts or abbreviates: the whole list behind `a, b, c +2`, the whole version behind `v1.31.4`. */
-  | { readonly kind: 'text'; readonly text: string; readonly mono?: true; readonly tip?: string }
-  /** A state: the glyph of its role beside the word. `tip` explains a state the word alone does not (Ready `1/2` on a Deployment: "1 of 2 ready"). */
-  | {
-      readonly kind: 'status';
-      readonly raw: string;
-      readonly label: string;
-      readonly role: StatusRole;
-      readonly tip?: string;
-    }
-  /** The time since an instant: `text` is the one unit at the moment of reading and the page's age clock keeps it current; `long` is the tip. The instant is the creation of an object, or when a CronJob last ran. */
-  | {
-      readonly kind: 'age';
-      readonly createdAt: number;
-      readonly text: string;
-      readonly long: string;
-    }
-  /** The time since a start, still running: `text` is the span at the moment of reading and the page's age clock keeps it current (a Job that has not finished). */
-  | { readonly kind: 'elapsed'; readonly since: number; readonly text: string }
-  /** A reference to another object: a link to its page when the plugin has one for its kind, plain text when it has none. `tip` is the whole text when it is cut. */
-  | { readonly kind: 'ref'; readonly ref: ObjectRef; readonly text: string; readonly tip?: string }
-  | { readonly kind: 'none'; readonly reason: string };
+/** Where a reference to another object goes, or undefined when the plugin has no page for its kind. */
+export type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
 
 /** What every row of every kind holds: the identity the list shows and keys rows by. */
 export type KindRow = {
@@ -89,8 +67,8 @@ export type KindField<TRow> = {
   readonly id: string;
   /** What the column sorts by. Undefined is a missing value, which is last whatever the direction. */
   readonly sortValue: (row: TRow) => SortValue;
-  /** `now` is the clock the age is read against, in epoch milliseconds. */
-  readonly display: (row: TRow, now: number) => Cell;
+  /** `resolve` says where a reference goes; a reference is plain text without it. A cell that keeps time holds its instant, and the kit's one age clock keeps it current. */
+  readonly display: (row: TRow, resolve?: Resolve) => Cell;
 };
 
 /** What a kind's rows are made from: one row per record object, computed once and never in render, and what a person can read in a row for the search. */

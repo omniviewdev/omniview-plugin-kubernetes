@@ -73,8 +73,8 @@ export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRo
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The PodDisruptionBudget has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The PodDisruptionBudget has no creation time.'),
     },
   ],
 };

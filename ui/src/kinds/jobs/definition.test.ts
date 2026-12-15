@@ -8,7 +8,6 @@ import { jobRow, type JobRow } from './row';
 // The Job definition, as the mock's `PRINTER.Job` has it (MOCK k8s-resource-definitions.js:769-774; ch17 K60.3): Status, Completions, Duration and Age after the name; the wide set (Images,
 // Owner) and the Owner facet wait for the list page to have them.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 const START = '2026-11-19T19:50:00Z';
 
 const row = (object: unknown, paths?: readonly string[]): JobRow => {
@@ -23,7 +22,7 @@ const running = job({ completions: 1, parallelism: 1 }, { startTime: START, acti
 const complete = job({ completions: 1, parallelism: 1 }, { startTime: START, completionTime: '2026-11-19T19:57:36Z', succeeded: 1, ...condition('Complete') });
 const failed = job({ completions: 1, parallelism: 1 }, { startTime: START, failed: 1, ...condition('Failed') });
 const suspended = job({ completions: 1, suspend: true }, { ...condition('Suspended') });
-const cell = (id: string, target: JobRow = complete) => jobDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: JobRow = complete) => jobDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -173,12 +172,13 @@ describe('the cells', () => {
   });
 
   it('shows the span of a Job that finished, in the mock\'s human units', () => {
-    expect(cell('duration')).toEqual({ kind: 'text', text: '7 min 36 s' });
+    expect(cell('duration')).toEqual({ kind: 'elapsed', since: Date.UTC(2026, 10, 19, 19, 50, 0), until: Date.UTC(2026, 10, 19, 19, 57, 36) });
   });
 
   it('keeps counting for a Job that has not finished, from its start (a Failed Job has no completion time either)', () => {
-    expect(cell('duration', running)).toEqual({ kind: 'elapsed', since: Date.UTC(2026, 10, 19, 19, 50, 0), text: '10 min' });
-    expect(cell('duration', failed)).toMatchObject({ kind: 'elapsed', text: '10 min' });
+    expect(cell('duration', running)).toEqual({ kind: 'elapsed', since: Date.UTC(2026, 10, 19, 19, 50, 0) });
+    expect(cell('duration', failed)).toMatchObject({ kind: 'elapsed' });
+    expect(cell('duration', failed)).not.toHaveProperty('until');
   });
 
   it('shows a dash with its reason for a Job that has not started', () => {
@@ -186,9 +186,9 @@ describe('the cells', () => {
   });
 
   it('draws the state with its role, and the age in one unit with the time in the tip', () => {
-    expect(cell('status')).toEqual({ kind: 'status', raw: 'Complete', label: 'Complete', role: 'healthy' });
-    expect(cell('status', failed)).toEqual({ kind: 'status', raw: 'Failed', label: 'Failed', role: 'error' });
-    expect(cell('age')).toEqual({ kind: 'age', createdAt: Date.UTC(2026, 10, 19, 19, 50, 0), text: '10m', long: '2026-11-19 19:50 UTC · 10 minutes ago' });
+    expect(cell('status')).toEqual({ kind: 'status', label: 'Complete', role: 'healthy' });
+    expect(cell('status', failed)).toEqual({ kind: 'status', label: 'Failed', role: 'error' });
+    expect(cell('age')).toEqual({ kind: 'age', at: Date.UTC(2026, 10, 19, 19, 50, 0) });
   });
 
   it('shows a dash with its reason where the object states nothing, never an invented word (ch13 D7)', () => {

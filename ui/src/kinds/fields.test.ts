@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { bytesText, createdAt, formatAge, nameTail, namesText, versionText } from './fields';
+import { bytesText, createdAt, nameTail, namesText, versionText } from './fields';
 
-// What every kind's list says the same way, from the object a cluster served (plan 1.3): when it was made, how old it is, and the end of a generated name.
+// What every kind's list says the same way, from the object a cluster served (plan 1.3): when it was made and the end of a generated name.
 // A value the object does not hold is undefined, never zero, empty or "Unknown" (ch13 D7).
 
 describe('createdAt', () => {
@@ -13,34 +13,6 @@ describe('createdAt', () => {
   it('is undefined when it is missing or not a time', () => {
     expect(createdAt({})).toBeUndefined();
     expect(createdAt({ metadata: { creationTimestamp: 'yesterday' } })).toBeUndefined();
-  });
-});
-
-describe('formatAge: one unit, rounded down (mock Cell.age; ch13 D5)', () => {
-  const created = Date.UTC(2026, 10, 1, 9, 0, 0);
-  const at = (seconds: number) => formatAge(created, created + seconds * 1000).text;
-
-  it('is seconds below a minute, then minutes, hours and days', () => {
-    expect(at(0)).toBe('0s');
-    expect(at(42)).toBe('42s');
-    expect(at(60)).toBe('1m');
-    expect(at(3599)).toBe('59m');
-    expect(at(3600)).toBe('1h');
-    expect(at(86399)).toBe('23h');
-    expect(at(86400 * 17 + 5)).toBe('17d');
-  });
-
-  it('gives the absolute time and the words in the long form', () => {
-    const age = formatAge(created, created + 3 * 86400 * 1000);
-
-    expect(age.long).toBe('2026-11-01 09:00 UTC · 3 days ago');
-  });
-
-  it('says in the future when the clock is behind the cluster', () => {
-    const age = formatAge(created, created - 90 * 1000);
-
-    expect(age.text).toBe('in 1m');
-    expect(age.long).toBe('2026-11-01 09:00 UTC · in 1 minute');
   });
 });
 

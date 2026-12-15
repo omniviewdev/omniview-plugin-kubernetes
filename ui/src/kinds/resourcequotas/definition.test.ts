@@ -9,8 +9,6 @@ import { resourceQuotaRow, resourceQuotaSearchText, type ResourceQuotaRow } from
 // Age, Request and Limit, in the order of the mock's `show` (kubectl prints Age last). A Request says `<resource> <used> of <hard>` for each hard limit on `requests.`, and a Limit says the same over `limits.`.
 // The mock's Columns chooser (Scopes, Pods used, Pod limit) waits for the list page to have it.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): ResourceQuotaRow =>
   resourceQuotaRow(hostRecord(object, 'row:1', resourceQuotaDefinition.type));
 const quota = (extra: Record<string, unknown>) =>
@@ -24,7 +22,7 @@ const reported = (
   used: Record<string, unknown> | undefined = undefined,
 ) => quota({ spec: { hard }, status: { hard, ...(used === undefined ? {} : { used }) } });
 const cell = (id: string, target: ResourceQuotaRow) =>
-  resourceQuotaDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  resourceQuotaDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const compute = reported(
   {
@@ -305,7 +303,7 @@ describe('the cells', () => {
   });
 
   it('draws the age, and a dash that says why for an object that has no creation time', () => {
-    expect(cell('age', compute)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', compute)).toEqual({ kind: 'age', at: expect.any(Number) });
     expect(cell('age', row({ metadata: { name: 'compute', namespace: 'checkout' } }))).toEqual({
       kind: 'none',
       reason: 'The ResourceQuota has no creation time.',

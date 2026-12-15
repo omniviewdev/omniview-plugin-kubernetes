@@ -59,7 +59,7 @@ export const roleDefinition: KindDefinition<RoleRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Role has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The Role has no creation time.'),
     },
   ],
   detail: { page: 'role', identity: ['namespace', 'name'], ...roleDetail },

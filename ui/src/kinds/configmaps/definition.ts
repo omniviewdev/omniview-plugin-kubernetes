@@ -1,6 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
-import { ageCell, countCell, namesCell, textCell } from '../display';
-import { bytesText } from '../fields';
+import { ageCell, countCell, namesCell, quantityCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
 import { configMapDataSpec } from './data';
@@ -73,13 +72,13 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
     {
       id: 'size',
       sortValue: (row) => row.size,
-      display: ({ size }) => textCell(size === undefined ? undefined : bytesText(size), UNREADABLE),
+      display: ({ size }) => quantityCell(size, 'bytes', UNREADABLE),
     },
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The ConfigMap has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The ConfigMap has no creation time.'),
     },
   ],
   // The page of one ConfigMap (`./detail.ts`), drawn by the generic detail page.

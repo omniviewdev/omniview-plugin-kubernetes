@@ -75,7 +75,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Ingress has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The Ingress has no creation time.'),
     },
   ],
   // The page of one Ingress (`./detail.ts`), drawn by the generic detail page: its rules and TLS sections are its own.

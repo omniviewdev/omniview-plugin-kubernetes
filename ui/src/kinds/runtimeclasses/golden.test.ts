@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { runtimeClassDefinition } from './definition';
@@ -30,11 +30,11 @@ for (const capture of golden.captures) {
         const row = runtimeClassRow(hostRecord(object, undefined, runtimeClassDefinition.type));
 
         it('Handler: the handler kubectl prints', () => {
-          expect(field('handler').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Handler'), mono: true });
+          expect(field('handler').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Handler'), mono: true });
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
           expect(printed).toBeGreaterThanOrEqual(from - 1);
           expect(printed).toBeLessThan(to + 1);

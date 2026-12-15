@@ -8,8 +8,6 @@ import { cronJobRow, cronJobSearchText, type CronJobRow } from './row';
 // The CronJob definition, as the mock's `PRINTER.CronJob` has it (MOCK k8s-resource-definitions.js:762-766; ch17 K60.3): after the name, Schedule, Status, Active, Last schedule and Age. The wide set
 // (Suspend, Time zone) and the Columns chooser's wait for the list page to have them. The state is the mock's: Active, or Suspended when `spec.suspend` says so.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, paths?: readonly string[]): CronJobRow => {
   const host = hostRecord(object, 'row:1', cronJobDefinition.type);
   return cronJobRow(paths === undefined ? host : { ...host, record: { ...host.record, coverage: { kind: 'partial', paths } } });
@@ -20,7 +18,7 @@ const cronJob = (spec: Record<string, unknown> | undefined, status: Record<strin
 const running = cronJob({ schedule: '0 */6 * * *', suspend: false }, { lastScheduleTime: '2026-11-19T18:00:00Z', active: [{ kind: 'Job', name: 'ledger-backup-29908440' }] });
 const suspended = cronJob({ schedule: '15 * * * *', suspend: true }, { lastScheduleTime: '2026-11-19T19:15:00Z' });
 const never = cronJob({ schedule: '0 0 1 1 *', suspend: false }, {});
-const cell = (id: string, target: CronJobRow = running) => cronJobDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: CronJobRow = running) => cronJobDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -144,14 +142,14 @@ describe('the row: what the object states', () => {
 describe('the cells', () => {
   it('draws the schedule as it is written, the word with its role, and the active Jobs as a count', () => {
     expect(cell('schedule')).toEqual({ kind: 'text', text: '0 */6 * * *' });
-    expect(cell('status')).toEqual({ kind: 'status', raw: 'Active', label: 'Active', role: 'healthy' });
-    expect(cell('status', suspended)).toEqual({ kind: 'status', raw: 'Suspended', label: 'Suspended', role: 'stopped' });
+    expect(cell('status')).toEqual({ kind: 'status', label: 'Active', role: 'healthy' });
+    expect(cell('status', suspended)).toEqual({ kind: 'status', label: 'Suspended', role: 'stopped' });
     expect(cell('active')).toEqual({ kind: 'text', text: '1', mono: true });
     expect(cell('active', never)).toEqual({ kind: 'text', text: '0', mono: true });
   });
 
   it('draws the last schedule as an age, and a dash that says why for a CronJob that has not run', () => {
-    expect(cell('lastSchedule')).toMatchObject({ kind: 'age', text: '2h' });
+    expect(cell('lastSchedule')).toEqual({ kind: 'age', at: expect.any(Number) });
     expect(cell('lastSchedule', never)).toEqual({ kind: 'none', reason: 'The CronJob has not run yet.' });
   });
 
