@@ -246,7 +246,7 @@ describe('the states of the tab', () => {
   it('draws no row for the moment before the object’s kind was first listed, and says it in the start of the history', async () => {
     const seen = String(BigInt(HISTORY_START) + 354_000n);
     const first = versionOf({ from: seen, attributes: { phase: 'Running' } });
-    const coverage = { ...COVERAGE, partial: true, unobserved: [{ environment: 'env', type: POD, scope: 'namespace=shop' }], unobservedTotal: 1 };
+    const coverage = { ...COVERAGE, partial: true, unobserved: [{ type: POD, scope: 'namespace=shop' }], unobservedTotal: 1 };
     const { history } = mount();
     await load(history, versionsOf([first], { coverage }), coverageOf([{ from: HISTORY_START, to: seen }]));
 
@@ -257,7 +257,7 @@ describe('the states of the tab', () => {
   });
 
   it('marks nothing for the populations of other kinds, or for a kind the host lists scope by scope: neither is a stretch of this object’s history', async () => {
-    const other = { ...COVERAGE, partial: true, unobserved: [{ environment: 'env', type: 'k8s:apps/deployments', scope: '' }], unobservedTotal: 1 };
+    const other = { ...COVERAGE, partial: true, unobserved: [{ type: 'k8s:apps/deployments', scope: '' }], unobservedTotal: 1 };
     const { history } = mount({ followed: { ...FOLLOWED, partial: true } });
     await load(history, versionsOf([V3], { coverage: other }));
 

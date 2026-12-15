@@ -73,7 +73,7 @@ describe('the banner of the History tab', () => {
 
 const THEN = at('2026-12-03T12:00:00Z');
 const kindName = (type: string): string => type;
-const UNOBSERVED = { partial: true, unobserved: [{ environment: 'env', type: POD, scope: '' }], unobservedTotal: 1 };
+const UNOBSERVED = { partial: true, unobserved: [{ type: POD, scope: '' }], unobservedTotal: 1 };
 
 /** A Topology as the builders read it: the time, the graph of a read whose coverage is as given, and a strip whose changes are as given. */
 function topologyOf(time: string, coverage: Partial<typeof COVERAGE> = {}, changes: Topology['axis']['changes'] = { kind: 'loading' }): Pick<Topology, 'at' | 'axis' | 'graph' | 'setAt' | 'retryAxis'> {

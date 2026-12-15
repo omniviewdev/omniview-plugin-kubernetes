@@ -10,3 +10,8 @@ generic component; keep those decisions in the view that owns them.
 ## Visuals
 
 Any visual that stands for an object (a container, a ConfigMap, a workload) is the window's store's, asked by the object's key (a container's: `ui/src/podspec/visual.ts`), so that the packs' rules and a person's own apply wherever it is drawn; never pick a glyph, logo or tone from an object's name or image in a page.
+
+## Cross-object facts
+
+No new hidden read action and no new follow hook for cross-object facts.
+A new cross-object section reads `ctx.history` as the Used by card does, or waits for the host's `useBinding` (views V3).

@@ -40,7 +40,7 @@ export const versionsOf = (list: readonly GraphHistoryVersion[], over: Partial<G
 
 /** What the coverage of the object's population says: observed since the start of the history, with the gaps given. */
 export function coverageOf(gaps: ReadonlyArray<{ readonly from: string; readonly to: string }> = []): GraphHistoryCoverageResult {
-  return { populations: [{ population: { environment: 'env', type: POD, scope: 'namespace=shop' }, firstObserved: HISTORY_START, observedSince: HISTORY_START, gaps }], coverage: COVERAGE, truncation: COMPLETE };
+  return { populations: [{ population: { type: POD, scope: 'namespace=shop' }, firstObserved: HISTORY_START, observedSince: HISTORY_START, gaps }], coverage: COVERAGE, truncation: COMPLETE };
 }
 
 export const recordedOf = (type: string, over: Partial<GraphHistoryRecordedType> = {}): GraphHistoryRecordedType => ({ type, state: 'recording', partial: false, details: 'recorded', ...over });

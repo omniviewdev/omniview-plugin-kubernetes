@@ -59,18 +59,18 @@ describe('the scene of a neighbourhood', () => {
   });
 
   it('draws a resource of a population that was not observed as the last state recorded, with its lines, and says the centre is one when it is', () => {
-    const unobserved = { ...COVERAGE, partial: true, unobserved: [{ environment: 'env', type: REPLICA_SET, scope: '' }], unobservedTotal: 1 };
+    const unobserved = { ...COVERAGE, partial: true, unobserved: [{ type: REPLICA_SET, scope: '' }], unobservedTotal: 1 };
 
     const scene = sceneOf(read({ coverage: unobserved }), kindName);
 
     expect(scene.nodes[1]).toMatchObject({ state: 'last-seen', sublabel: 'shop', stateLabel: 'Not observed', live: true });
     expect(scene.edges.map((edge) => edge.state)).toEqual(['last-seen', 'last-seen']);
     expect(scene.centreUnobserved).toBe(false);
-    expect(sceneOf(read({ coverage: { ...unobserved, unobserved: [{ environment: 'env', type: POD, scope: '' }] } }), kindName).centreUnobserved).toBe(true);
+    expect(sceneOf(read({ coverage: { ...unobserved, unobserved: [{ type: POD, scope: '' }] } }), kindName).centreUnobserved).toBe(true);
   });
 
   it('draws a resource that only a relationship names as referred to and not recorded, whatever else is said of it', () => {
-    const base = read({ coverage: { ...COVERAGE, partial: true, unobserved: [{ environment: 'env', type: DEPLOYMENT, scope: 'namespace=shop' }], unobservedTotal: 1 } });
+    const base = read({ coverage: { ...COVERAGE, partial: true, unobserved: [{ type: DEPLOYMENT, scope: 'namespace=shop' }], unobservedTotal: 1 } });
     const scene = sceneOf({ ...base, nodes: base.nodes.map((node, index) => (index === 2 ? { ...node, unresolved: true } : node)) }, kindName);
 
     expect(scene.nodes[2]).toMatchObject({ state: 'unknown', stateLabel: 'Not recorded' });
