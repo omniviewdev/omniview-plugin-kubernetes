@@ -176,7 +176,7 @@ test("refuses a catalogue the host's own decoder refuses, which the shape check 
     [{ ...catalogue, schemaVersion: 2 }, /schemaVersion: expected 1/],
     [
       { ...catalogue, points: [{ ...point, protocol: 'other/service-view@1' }] },
-      /protocol: expected a supported publication or a private protocol of the point owner/,
+      /protocol of point "service-tabs": expected a private protocol of the point owner/,
     ],
     [
       { ...catalogue, points: [{ ...point, placement: 'nowhere' }] },
