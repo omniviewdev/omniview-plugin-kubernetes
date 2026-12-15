@@ -9,7 +9,7 @@ import { SHORT_NAMES } from './shortNames';
 // the interface (`ResourceType` has no such member), so the interface holds a table, and this is what holds the table to the server. The fixture is the discovery document of each group the plugin lists,
 // as a real API server answered it, cut to what is read here. To make it again from a cluster:
 //
-//   for each of /api/v1 /apis/apps/v1 /apis/batch/v1 /apis/autoscaling/v2 /apis/policy/v1 /apis/networking.k8s.io/v1 /apis/discovery.k8s.io/v1 /apis/storage.k8s.io/v1 /apis/rbac.authorization.k8s.io/v1:
+//   for each of /api/v1 /apis/apps/v1 /apis/batch/v1 /apis/autoscaling/v2 /apis/policy/v1 /apis/networking.k8s.io/v1 /apis/discovery.k8s.io/v1 /apis/storage.k8s.io/v1 /apis/rbac.authorization.k8s.io/v1 /apis/scheduling.k8s.io/v1 /apis/node.k8s.io/v1:
 //     kubectl --context <cluster> get --raw <path>   ->   groupVersions[<path>] = its `resources` without the subresources (names holding `/`), each as { name, kind, namespaced, shortNames } (`[]` when it has none)
 //   server = `kubectl --context <cluster> version -o json`'s serverVersion.gitVersion; source = the sentence the fixture holds.
 

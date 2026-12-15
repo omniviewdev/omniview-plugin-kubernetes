@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { CONFIG_MAP, DEPLOYMENT, POD, REPLICA_SET, infoOf, neighbourhoodOf, recordedOf, referenceOf } from '../history/testing';
 
+import { POD_USERS, STORAGE_USERS, type UsedByPlan } from './plan';
 import { SHOWN } from './section';
+import { POD_TYPE } from './usedBy';
 import { useRelatedSections } from './useRelatedSections';
 
 // What the page of an object adds to its Overview from the host's history: the Used by card, live. The history is the runtime's test double, which answers what the test says when it says it. What is under test is when the card is drawn (a handle, a kind
@@ -20,12 +22,14 @@ const OVERVIEW = { kind: 'overview', sections: [OWN] } as const;
 const sourceOf = (view: DetailSource['view'] = { tabs: { overview: OVERVIEW } }): DetailSource => ({ state: { kind: 'ready' }, view, refreshing: false, refresh: async () => undefined });
 const contextOf = (history: HistoryHostV1 | undefined): ContextV1 => ({ plugin: 'kubernetes', route: { page: 'configmap', connection: 'north', params: { namespace: 'shop', name: 'app-config' } }, ...(history === undefined ? {} : { history }) });
 
-type Mounted = { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly source: DetailSource; readonly usedBy: boolean };
+type Mounted = { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly source: DetailSource; readonly usedBy: boolean; readonly plan?: UsedByPlan };
+
+const planOf = (reference: ResourceReference): UsedByPlan => ({ up: 3, follows: [POD_TYPE], users: POD_USERS, scope: 'shop', subject: 'this ConfigMap', reference, qualified: false });
 
 function mount(over: Partial<Mounted> = {}) {
   const props: Mounted = { history: undefined, reference: CONFIG, source: sourceOf(), usedBy: true, ...over };
   return renderHook(
-    (input: Mounted) => useRelatedSections(input.source, { context: contextOf(input.history), reference: input.reference, kind: 'ConfigMap', namespace: 'shop', usedBy: input.usedBy, resolve: () => undefined }),
+    (input: Mounted) => useRelatedSections(input.source, { context: contextOf(input.history), reference: input.reference, usedBy: input.plan ?? (input.usedBy && input.reference !== undefined ? planOf(input.reference) : undefined), resolve: () => undefined }),
     { initialProps: props },
   );
 }
@@ -264,5 +268,40 @@ describe('what the card says as the answers come', () => {
     unmount();
 
     expect(history.listening()).toEqual({ changes: 0, live: 0 });
+  });
+});
+
+describe('the card of the object another is bound to, and of a class that claims and volumes use', () => {
+  const PVC = 'k8s:/persistentvolumeclaims';
+  const PV = 'k8s:/persistentvolumes';
+  const CLAIM = referenceOf(PVC, 'data');
+
+  it('reads the history for the claim, and not for the volume the page is of', async () => {
+    const history = createHistoryDouble();
+    const volume = referenceOf(PV, 'pv-1', '');
+    const { result } = mount({ history: history.host, reference: volume, plan: { ...planOf(CLAIM), subject: 'claim shop/data' } });
+
+    await know(history, infoOf([recordedOf(PVC), recordedOf(POD)]));
+
+    expect(history.readsOf('neighbourhood')[0]?.request).toEqual({ reference: CLAIM, up: 3, down: 0, relationships: ['uses', 'owns'], maxNodes: 250 });
+    expect(card(result.current)?.rows).toMatchObject([{ id: 'loading' }]);
+    await answer(history, 0, neighbourhoodOf([{ reference: CLAIM, depth: 0 }], []));
+    expect(card(result.current)).toMatchObject({ count: 0, rows: [{ title: 'Not used by any Pod in shop', detail: 'No Pod or workload in shop refers to claim shop/data.' }] });
+  });
+
+  it('reads as far up as the kind says, and says it cannot tell when the host reads one of the kinds of user and not the other', async () => {
+    const history = createHistoryDouble();
+    const storage: UsedByPlan = { ...planOf(referenceOf('k8s:storage.k8s.io/storageclasses', 'fast', '')), up: 1, follows: [PVC, PV], users: STORAGE_USERS, scope: 'this cluster', qualified: true };
+    const reading = mount({ history: history.host, reference: storage.reference, plan: storage });
+    const half = createHistoryDouble();
+    const cannot = mount({ history: half.host, reference: storage.reference, plan: storage });
+
+    await know(history, infoOf([recordedOf('k8s:storage.k8s.io/storageclasses'), recordedOf(PVC), recordedOf(PV)]));
+    await know(half, infoOf([recordedOf('k8s:storage.k8s.io/storageclasses'), recordedOf(PVC), recordedOf(PV, { state: 'stopped' })]));
+
+    expect(history.readsOf('neighbourhood')[0]?.request).toMatchObject({ up: 1 });
+    expect(card(reading.result.current)?.rows).toMatchObject([{ id: 'loading', detail: 'Looking at the claims and volumes in this cluster.' }]);
+    expect(half.readsOf('neighbourhood')).toHaveLength(0);
+    expect(card(cannot.result.current)?.rows).toMatchObject([{ id: 'cannot', title: "Can't tell what uses this ConfigMap" }]);
   });
 });

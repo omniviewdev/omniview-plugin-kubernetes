@@ -15,6 +15,7 @@ export const SHORT_NAMES: Readonly<Record<string, readonly string[]>> = {
   'k8s:/limitranges': ['limits'],
   'k8s:autoscaling/horizontalpodautoscalers': ['hpa'],
   'k8s:policy/poddisruptionbudgets': ['pdb'],
+  'k8s:scheduling.k8s.io/priorityclasses': ['pc'],
   'k8s:/services': ['svc'],
   'k8s:/endpoints': ['ep'],
   'k8s:networking.k8s.io/ingresses': ['ing'],

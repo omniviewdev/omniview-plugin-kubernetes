@@ -55,6 +55,9 @@ const ALL_KINDS = [
   { directory: 'limitranges', path: '/api/v1/limitranges' },
   { directory: 'horizontalpodautoscalers', path: '/apis/autoscaling/v2/horizontalpodautoscalers' },
   { directory: 'poddisruptionbudgets', path: '/apis/policy/v1/poddisruptionbudgets' },
+  // The classes a Pod names: class-kinds.yaml makes the objects.
+  { directory: 'priorityclasses', path: '/apis/scheduling.k8s.io/v1/priorityclasses' },
+  { directory: 'runtimeclasses', path: '/apis/node.k8s.io/v1/runtimeclasses' },
   { directory: 'serviceaccounts', path: '/api/v1/serviceaccounts' },
   { directory: 'roles', path: '/apis/rbac.authorization.k8s.io/v1/roles' },
   { directory: 'clusterroles', path: '/apis/rbac.authorization.k8s.io/v1/clusterroles' },

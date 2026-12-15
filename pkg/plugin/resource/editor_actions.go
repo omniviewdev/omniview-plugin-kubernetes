@@ -104,6 +104,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, rbacPermissionsDescriptor(), roleBindingsDescriptor())
 		}
+	case namespaceType:
+		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
+			result = append(result, namespaceSummaryDescriptor())
+		}
 	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
 			addProtocol(sdkaction.Descriptor{

@@ -42,9 +42,9 @@ func TestRelationshipTable_PodRelationships(t *testing.T) {
 	table := RelationshipTable()
 	rels := table["k8s:/pods"]
 
-	// A Pod has: 4 ownership (RS, DS, SS, Job), the Node it runs on, and the 14 references its spec makes (podSpecReferences).
-	if len(rels) != 19 {
-		t.Fatalf("expected 19 Pod relationships, got %d", len(rels))
+	// A Pod has: 4 ownership (RS, DS, SS, Job), the Node it runs on, and the 16 references its spec makes (podSpecReferences).
+	if len(rels) != 21 {
+		t.Fatalf("expected 21 Pod relationships, got %d", len(rels))
 	}
 
 	ownershipCount, uses, runsOn := 0, 0, 0
@@ -58,8 +58,8 @@ func TestRelationshipTable_PodRelationships(t *testing.T) {
 			runsOn++
 		}
 	}
-	if ownershipCount != 4 || uses != 14 || runsOn != 1 {
-		t.Errorf("expected 4 ownership (EdgeIncoming), 14 uses and 1 runs-on declarations, got %d, %d and %d", ownershipCount, uses, runsOn)
+	if ownershipCount != 4 || uses != 16 || runsOn != 1 {
+		t.Errorf("expected 4 ownership (EdgeIncoming), 16 uses and 1 runs-on declarations, got %d, %d and %d", ownershipCount, uses, runsOn)
 	}
 
 	for _, r := range rels {
@@ -80,6 +80,8 @@ func TestRelationshipTable_ClusterScopedTargets(t *testing.T) {
 		"k8s:storage.k8s.io/storageclasses":          true,
 		"k8s:rbac.authorization.k8s.io/clusterroles": true,
 		"k8s:networking.k8s.io/ingressclasses":       true,
+		"k8s:scheduling.k8s.io/priorityclasses":      true,
+		"k8s:node.k8s.io/runtimeclasses":             true,
 	}
 
 	for sourceKey, rels := range table {

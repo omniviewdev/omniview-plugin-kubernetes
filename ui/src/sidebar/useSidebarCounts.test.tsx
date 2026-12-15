@@ -147,15 +147,15 @@ describe('what each kind of answer draws', () => {
 });
 
 describe('the cost of counting: only what is on screen, four reads at a time, and not again before it is due', () => {
-  it('reads each of the 29 kinds once when every group is open, all of them a page of one, never more than four at a time, and then nothing for 30 s', () => {
-    expect(KINDS).toHaveLength(29);
+  it('reads each of the 31 kinds once when every group is open, all of them a page of one, never more than four at a time, and then nothing for 30 s', () => {
+    expect(KINDS).toHaveLength(31);
     mount({ open: GROUPS });
     // The four slots are full as soon as the sidebar is on screen.
     expect(fake.pending(isCount)).toHaveLength(4);
 
     fake.drain();
 
-    expect(fake.counts()).toHaveLength(29);
+    expect(fake.counts()).toHaveLength(31);
     expect([...types(fake.counts())].sort()).toEqual([...typesOf(KINDS)].sort());
     expect(fake.reads.every((read) => read.pageSize === 1 && !read.collection)).toBe(true);
     expect(fake.peak).toBe(4);
@@ -165,7 +165,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
       vi.advanceTimersByTime(30_000);
     });
 
-    expect(fake.reads).toHaveLength(29);
+    expect(fake.reads).toHaveLength(31);
     expect(fake.pending()).toEqual([]);
   });
 
@@ -178,10 +178,10 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
       act(() => {
         fake.answer(last as FakeRead);
       });
-      expect(fake.pending(isCount)).toHaveLength(fake.counts().length < 29 ? 4 : 29 - fake.counts().filter((read) => read.state === 'answered').length);
+      expect(fake.pending(isCount)).toHaveLength(fake.counts().length < 31 ? 4 : 31 - fake.counts().filter((read) => read.state === 'answered').length);
     }
 
-    expect(fake.counts()).toHaveLength(29);
+    expect(fake.counts()).toHaveLength(31);
     expect(fake.peak).toBe(4);
   });
 
@@ -216,12 +216,12 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
   it('reads every count again when the refresh interval is over, four at a time, and not before', () => {
     mount({ open: GROUPS });
     fake.drain();
-    expect(fake.counts()).toHaveLength(29);
+    expect(fake.counts()).toHaveLength(31);
 
     act(() => {
       vi.advanceTimersByTime(REFRESH_MS - 1);
     });
-    expect(fake.counts()).toHaveLength(29);
+    expect(fake.counts()).toHaveLength(31);
 
     act(() => {
       vi.advanceTimersByTime(1);
@@ -229,7 +229,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     expect(fake.pending(isCount)).toHaveLength(4);
 
     fake.drain();
-    expect(fake.counts()).toHaveLength(58);
+    expect(fake.counts()).toHaveLength(62);
     expect(fake.peak).toBe(4);
   });
 
@@ -309,7 +309,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
       rerender(input({ open: [...GROUPS], scope: { kind: 'all' } }));
     }
 
-    expect(fake.counts()).toHaveLength(29);
+    expect(fake.counts()).toHaveLength(31);
   });
 
   it('stops everything when the sidebar goes away: its reads are cancelled and no timer is left to read later', () => {
@@ -537,14 +537,14 @@ describe('the scope: several namespaces, counted by one read for each and summed
     expect(shown(result.current, 'pods')).toEqual({ value: 1005, approximate: true });
   });
 
-  it('never has more than four reads in flight, the parts of every kind on screen included, and reads one for each part: 7 kinds in no namespace, 22 in one', () => {
+  it('never has more than four reads in flight, the parts of every kind on screen included, and reads one for each part: 9 kinds in no namespace, 22 in one', () => {
     mount({ open: GROUPS, scope: oneOf('a', 'b', 'c') });
     expect(fake.pending(isCount)).toHaveLength(4);
 
     drainWith(() => exact(1));
 
     expect(fake.peak).toBe(4);
-    expect(fake.counts()).toHaveLength(7 + 22 * 3);
+    expect(fake.counts()).toHaveLength(9 + 22 * 3);
     expect(fake.cancelled()).toEqual([]);
   });
 
@@ -676,7 +676,7 @@ describe('a kind the user may not list', () => {
     expect(shown(result.current, 'configmaps')).toBe(1);
     expect(shown(result.current, 'limitranges')).toBe(1);
     expect(shown(result.current, 'nodes')).toBe(1);
-    expect(fake.counts()).toHaveLength(8);
+    expect(fake.counts()).toHaveLength(10);
   });
 
   it('frees the slot of a refused read, so that the kinds after it are read', () => {
@@ -688,7 +688,7 @@ describe('a kind the user may not list', () => {
 
     expect(shown(result.current, 'resourcequotas')).toBe(1);
     expect(shown(result.current, 'poddisruptionbudgets')).toBe(1);
-    expect(fake.counts()).toHaveLength(8);
+    expect(fake.counts()).toHaveLength(10);
   });
 
   // A refusal is final until the user does something that asks again: repeated 403s every minute are noise in a cluster's audit log, and can trip an alert, for exactly the users this state is for.
@@ -842,7 +842,7 @@ describe('a kind the user may not list', () => {
     expect(shown(result.current, 'secrets')).toBeNull();
     expect(shown(result.current, 'resourcequotas')).toBe(1);
     expect(types(fake.counts())).not.toContain(SECRETS?.type);
-    expect(fake.counts()).toHaveLength(7);
+    expect(fake.counts()).toHaveLength(9);
   });
 
   // A target that failed stays in the runtime's cache with its error while it is resolved again (`isFetching`); the error is the last attempt's, and the attempt that is on its way may well succeed.
@@ -852,7 +852,7 @@ describe('a kind the user may not list', () => {
 
     fake.drain();
     expect(shown(result.current, 'secrets')).toBeNull();
-    expect(fake.counts()).toHaveLength(7);
+    expect(fake.counts()).toHaveLength(9);
     expect(fake.pending()).toEqual([]);
 
     // The attempt ends and fails: the slot is settled with no count, and the kind is read again only at the interval.
@@ -863,14 +863,14 @@ describe('a kind the user may not list', () => {
       vi.advanceTimersByTime(REFRESH_MS - 1);
     });
     expect(shown(result.current, 'secrets')).toBeNull();
-    expect(fake.counts()).toHaveLength(7);
+    expect(fake.counts()).toHaveLength(9);
   });
 
   it('reads the kind when the attempt that was on its way succeeds', () => {
     fake.failTarget(SECRETS?.type ?? '', FORBIDDEN, { fetching: true });
     const { result } = mount({ open: ['config'] });
     fake.drain();
-    expect(fake.counts()).toHaveLength(7);
+    expect(fake.counts()).toHaveLength(9);
 
     act(() => {
       fake.clearTarget(SECRETS?.type ?? '');
@@ -955,7 +955,7 @@ describe('a kind the catalog does not serve: there is nothing to read', () => {
 
     fake.drain();
 
-    expect(fake.counts()).toHaveLength(27);
+    expect(fake.counts()).toHaveLength(29);
     expect(types(fake.counts())).not.toContain(SECRETS?.type);
     expect(shown(result.current, 'secrets')).toBeNull();
     expect(shown(result.current, 'storageclasses')).toBeNull();
@@ -997,7 +997,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
 
     fake.drain();
 
-    expect(fake.counts()).toHaveLength(28);
+    expect(fake.counts()).toHaveLength(30);
     expect(types(fake.counts())).not.toContain(PODS?.type);
     expect(shown(result.current, 'pods')).toBe(12);
   });

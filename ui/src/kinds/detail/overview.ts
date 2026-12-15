@@ -1,4 +1,4 @@
-import type { TagItem } from '@omniviewdev/kit';
+import type { StatusRole, TagItem } from '@omniviewdev/kit';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { PodSpecModel } from '../../podspec/model';
@@ -26,7 +26,9 @@ export type DetailValue =
   /** An instant, drawn as the time since, kept current, with the instant in the tip. */
   | { readonly kind: 'moment'; readonly at: number }
   /** The time since a start that has not ended, kept current. */
-  | { readonly kind: 'running'; readonly since: number };
+  | { readonly kind: 'running'; readonly since: number }
+  /** A state: the glyph of its role beside the platform's word (a workload that is failing). `tip` says what the word alone does not. */
+  | { readonly kind: 'status'; readonly word: string; readonly role: StatusRole; readonly tip?: string };
 
 /** One name and value of the Details card. A `wide` row spans both columns. */
 export type DetailFact = {
@@ -45,7 +47,9 @@ export type OverviewCard = {
   readonly id: string;
   readonly title: string;
   readonly rows: readonly DetailFact[];
-  readonly columns?: 1 | 2;
+  readonly columns?: 1 | 2 | 3;
+  /** The label track in px: 96, 130 (the default) or 160, for labels that are kind names. */
+  readonly labelWidth?: 96 | 130 | 160;
   readonly placement?: 'main' | 'aside';
   readonly priority?: number;
   readonly action?: SectionAction;
@@ -106,8 +110,42 @@ export type OverviewMatrix = {
   readonly action?: SectionAction;
 };
 
+/** One column of an `OverviewTable`. A `fixed` column has the width it says; the others share what is left. */
+export type TableColumn = {
+  readonly id: string;
+  /** One noun or short noun phrase: also the column's accessible name. */
+  readonly header: string;
+  readonly width?: number;
+  readonly align?: 'start' | 'end';
+};
+
+/**
+ * What a cell of an `OverviewTable` is: a run of text that may be longer than its column (one line, whole in the tip), a quantity against its scale (a quota's use, drawn as the kit's meter with its figures beside it), or nothing the object says.
+ * `missing` names what is missing, for the dash's accessible name.
+ */
+export type TableCell =
+  | { readonly kind: 'text'; readonly text: string; readonly mono?: true; readonly tip?: string }
+  /** `ratio` is a fraction of the scale (1 is full); a ratio past 1 stays on the track. `tone` is a level of use: the figures in `valueText` say the same in words. */
+  | { readonly kind: 'meter'; readonly label: string; readonly ratio: number; readonly valueText: string; readonly tone?: 'warning' | 'error' }
+  | { readonly kind: 'missing'; readonly name: string };
+
+/** One row of an `OverviewTable`, by the id of each column. A column the row has no cell for is a missing value. */
+export type OverviewTableRow = { readonly id: string; readonly cells: Readonly<Record<string, TableCell>> };
+
+/** A small table the kind adds: the quotas of a Namespace and what is used of each, its limit ranges. The kit's table, in the main column only: a table in the narrow aside would scroll sideways. */
+export type OverviewTable = {
+  readonly kind: 'table';
+  readonly id: string;
+  readonly title: string;
+  /** The count after the heading. Absent: the number of rows. */
+  readonly count?: number | null;
+  readonly columns: readonly TableColumn[];
+  readonly rows: readonly OverviewTableRow[];
+  readonly priority?: number;
+};
+
 /** A section the kind adds to the Overview, as plain data. The ONE generic page draws it (`view.tsx`); a section with no row is not drawn. */
-export type OverviewSection = OverviewCard | OverviewList | OverviewMatrix;
+export type OverviewSection = OverviewCard | OverviewList | OverviewMatrix | OverviewTable;
 
 export type KindOverview = {
   /** The header's chip: the platform's word and its role, from the same table as the lists. The kind says none when the object does not say its state. */

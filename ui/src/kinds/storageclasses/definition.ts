@@ -1,3 +1,4 @@
+import { STORAGE_USERS } from '../../related/plan';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, flagCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -139,5 +140,7 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
     identity: ['name'],
     overview: storageClassOverview,
     hostDelete: true,
+    // The claims that ask for the class and the volumes made for it are one step up the history: no Pod is named, so the host need follow only the two kinds.
+    usedBy: { up: 1, follows: ['k8s:/persistentvolumeclaims', 'k8s:/persistentvolumes'], users: STORAGE_USERS },
   },
 };

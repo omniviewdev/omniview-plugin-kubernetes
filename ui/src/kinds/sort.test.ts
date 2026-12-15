@@ -5,7 +5,7 @@ import mock from './mock-sorts.json';
 
 import { KINDS, detailTarget } from './index';
 
-// The 29 kinds sort as the design mock says (K3a). `mock-sorts.json` is what the mock's own definitions say (`hack/mock-sorts/capture.mjs`: `K8s.resourceDefinitions.list()` of k8s-resource-definitions.js, with
+// The 31 kinds sort as the design mock says (K3a). `mock-sorts.json` is what the mock's own definitions say (`hack/mock-sorts/capture.mjs`: `K8s.resourceDefinitions.list()` of k8s-resource-definitions.js, with
 // no connection): for each kind its columns, each column's `sort` (`columns[i].sort = field.sort || SORT[field.format] || 'text'`, :1069, with `SORT` at :973) and the list's `defaultSort` (`:1084`: Name ascending
 // unless the kind's printer says another, which only the Events kinds do). The definitions here are data in that shape; these tests hold each of them to the mock's, kind by kind.
 //
@@ -48,8 +48,8 @@ const POD_MOCK_LABELS: Readonly<Record<string, string>> = {
 };
 
 describe('every kind sorts as the mock says', () => {
-  it('lists the 29 kinds the plugin has, and the mock has each of them', () => {
-    expect(KINDS).toHaveLength(29);
+  it('lists the 31 kinds the plugin has, and the mock has each of them', () => {
+    expect(KINDS).toHaveLength(31);
     expect(
       KINDS.filter((kind) => mocked(kind.type) === undefined).map((kind) => kind.type),
     ).toEqual([]);

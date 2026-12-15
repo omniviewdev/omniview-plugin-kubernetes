@@ -1,12 +1,13 @@
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
-import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
-import { bodyOf, isObject, type Json } from '../object';
+import { card, facts, overviewModel, presentSections, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { bodyOf, isObject, text, type Json } from '../object';
 
 import { storageClassRow } from './row';
 
 // The page of one StorageClass: who provisions its volumes, what becomes of them when their claim goes, when they bind, whether a claim may grow, and whether it is the default class of the cluster (the
-// annotation `storageclass.kubernetes.io/is-default-class`, or its beta spelling). The parameters are not shown: they are the provisioner's own and the page has no rule for them yet.
+// annotation `storageclass.kubernetes.io/is-default-class`, or its beta spelling), said either way: a class that is not the default says so. The parameters are the provisioner's own and are shown as it wrote them, one row each; the claims and
+// volumes that use the class are the Used by card (`../../related/`), from the host's history.
 
 const NOTHING: Json = {};
 
@@ -15,7 +16,7 @@ const DEFAULT_CLASS = ['storageclass.kubernetes.io/is-default-class', 'storagecl
 export const storageClassOverview = overviewModel((host): KindOverview => {
   const row = storageClassRow(host);
   const body = bodyOf(host);
-  const { metadata } = isObject(body) ? body : NOTHING;
+  const { metadata, parameters, mountOptions } = isObject(body) ? body : NOTHING;
   const { labels, annotations } = detailMeta(metadata);
   const isDefault = DEFAULT_CLASS.some((key) => annotations[key] === 'true');
   return {
@@ -26,7 +27,18 @@ export const storageClassOverview = overviewModel((host): KindOverview => {
       textFact('reclaimPolicy', 'Reclaim policy', row.reclaimPolicy),
       textFact('binding', 'Binding mode', row.binding),
       textFact('expansion', 'Volume expansion', row.expansion === undefined ? undefined : row.expansion ? 'Allowed' : 'Not allowed'),
-      textFact('default', 'Default class', isDefault ? 'Yes' : undefined),
+      textFact('default', 'Default class', isDefault ? 'Yes' : 'No'),
+      tagsFact('mountOptions', 'Mount options', Array.isArray(mountOptions) ? mountOptions.flatMap((option) => text(option) ?? []).map((key) => ({ key })) : []),
+    ),
+    sections: presentSections(
+      card(
+        'parameters',
+        'Parameters',
+        isObject(parameters)
+          ? Object.keys(parameters).sort().map((key) => textFact(key, key, text(parameters[key]), { mono: true }))
+          : [],
+        { placement: 'aside', priority: 20 },
+      ),
     ),
     conditions: [],
     labels: labelModels(labels),

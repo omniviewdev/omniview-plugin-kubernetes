@@ -16,14 +16,14 @@ const leaves = (nodes: readonly SidebarNodeV1[]): readonly SidebarNodeV1[] => no
 const LISTS = [
   'nodes', 'namespaces',
   'pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs', 'cronjobs',
-  'configmaps', 'secrets', 'resourcequotas', 'limitranges', 'horizontalpodautoscalers', 'poddisruptionbudgets',
+  'configmaps', 'secrets', 'resourcequotas', 'limitranges', 'horizontalpodautoscalers', 'poddisruptionbudgets', 'priorityclasses', 'runtimeclasses',
   'services', 'endpoints', 'endpointslices', 'ingresses', 'ingressclasses', 'networkpolicies',
   'persistentvolumes', 'persistentvolumeclaims', 'storageclasses',
   'serviceaccounts', 'roles', 'clusterroles', 'rolebindings', 'clusterrolebindings',
 ];
 
 /** Well-known detail routes and their public page IDs. */
-const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'serviceaccount', 'role', 'clusterrole'];
+const DETAILS = ['node', 'namespace', 'deployment', 'statefulset', 'daemonset', 'replicaset', 'job', 'cronjob', 'configmap', 'secret', 'service', 'persistentvolume', 'persistentvolumeclaim', 'storageclass', 'priorityclass', 'runtimeclass', 'serviceaccount', 'role', 'clusterrole'];
 
 describe('the contribution', () => {
   const { contributionV1 } = entry;
@@ -100,6 +100,8 @@ describe('the contribution', () => {
       ['limitranges', 'LimitRanges', 'ruler'],
       ['horizontalpodautoscalers', 'HorizontalPodAutoscalers', 'scaling'],
       ['poddisruptionbudgets', 'PodDisruptionBudgets', 'umbrella'],
+      ['priorityclasses', 'PriorityClasses', 'arrow-up-wide-narrow'],
+      ['runtimeclasses', 'RuntimeClasses', 'cpu'],
     ]);
     expect(network?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])).toEqual([
       ['services', 'Services', 'waypoints'],
@@ -289,6 +291,8 @@ describe('the contribution', () => {
       ['persistentvolume', 'PersistentVolume', 'persistentvolumes', undefined],
       ['persistentvolumeclaim', 'PersistentVolumeClaim', 'persistentvolumeclaims', ['namespace']],
       ['storageclass', 'StorageClass', 'storageclasses', undefined],
+      ['priorityclass', 'PriorityClass', 'priorityclasses', undefined],
+      ['runtimeclass', 'RuntimeClass', 'runtimeclasses', undefined],
       ['serviceaccount', 'ServiceAccount', 'serviceaccounts', ['namespace']],
       ['role', 'Role', 'roles', ['namespace']],
       ['clusterrole', 'ClusterRole', 'clusterroles', undefined],

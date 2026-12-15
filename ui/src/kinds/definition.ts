@@ -5,6 +5,7 @@ import type { ComponentType, ReactNode } from 'react';
 
 import type { LocatedObject } from '../extensions/object';
 import type { TemplateSubject } from '../podspec/subject';
+import type { KindUsedBy } from '../related/plan';
 
 import type { DataSpec } from './data/spec';
 import type { KindOverview, ObjectRef, OverviewSection } from './detail/overview';
@@ -226,7 +227,7 @@ export type KindDetail = {
    * The page has the Used by card: what uses the object, read from the host's history of the connection (`../related/`). For a kind that other objects refer to (a ConfigMap, a Secret, a ServiceAccount, a claim); the card is drawn only where the page
    * has the history and the host follows the kind, so a kind that says it here is not promised the card in every window.
    */
-  readonly usedBy?: true;
+  readonly usedBy?: true | KindUsedBy;
   /** The owning kind's session controls, called with the same hook for the life of the page. */
   readonly useSessions?: (input: KindSessionInput) => KindSessions;
   /**
