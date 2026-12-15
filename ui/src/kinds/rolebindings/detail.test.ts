@@ -23,9 +23,9 @@ describe('the page of a RoleBinding', () => {
     subjects: [{ kind: 'ServiceAccount', name: 'runner', namespace: 'ci' }, { kind: 'User', name: 'ada', apiGroup: rbac }, { kind: 'Group', name: 'devs', apiGroup: rbac }, { kind: 'ServiceAccount', name: 'local' }],
   };
 
-  it('says the role it grants as a link to a Role of its own namespace, where it grants it, and how many subjects it has', () => {
+  it('says the role it grants as a link to a Role of its own namespace, and where it grants it', () => {
     const overview = roleBinding(binding);
-    expect(rowsOf(overview).map(([label, text]) => `${label}: ${text}`).slice(0, 3)).toEqual(['Role: Role pod-reader', 'Grants in: Namespace team', 'Subjects: 4']);
+    expect(rowsOf(overview).map(([label, text]) => `${label}: ${text}`).slice(0, 2)).toEqual(['Role: Role pod-reader', 'Grants in: Namespace team']);
     expect(overview.details[0]?.value).toEqual({ kind: 'ref', ref: { kind: 'Role', name: 'pod-reader', namespace: 'team' }, text: 'Role pod-reader' });
   });
 
@@ -54,15 +54,20 @@ describe('the page of a RoleBinding', () => {
   it('says nothing it was not told: no role, no subjects field and no namespace are no rows', () => {
     const overview = roleBinding({ metadata: { name: 'bare' } });
     expect(rowOf(overview, 'Role')).toBeUndefined();
-    expect(rowOf(overview, 'Subjects')).toBeUndefined();
     expect(rowOf(overview, 'Grants in')).toBeUndefined();
     expect(overview.sections).toEqual([]);
   });
 
-  it('says a binding with an empty list of subjects has none, and draws no list', () => {
-    const overview = roleBinding({ ...binding, subjects: [] });
-    expect(rowOf(overview, 'Subjects')).toBe('0');
-    expect(overview.sections).toEqual([]);
+  it('says a binding that binds nobody has no subjects (an empty list, null, or none: the API sends any), and draws no list', () => {
+    const { subjects: _listed, ...omitted } = binding;
+    for (const object of [{ ...binding, subjects: [] }, { ...binding, subjects: null }, omitted]) {
+      const overview = roleBinding(object);
+      expect(rowOf(overview, 'Subjects'), JSON.stringify(object.subjects)).toBe('None');
+      expect(overview.sections).toEqual([]);
+    }
+
+    expect(rowOf(roleBinding(binding), 'Subjects')).toBeUndefined();
+    expect(rowOf(roleBinding({ ...binding, subjects: 'x' }), 'Subjects')).toBeUndefined();
   });
 
   it('skips a subject without a kind or a name and keeps the rest', () => {

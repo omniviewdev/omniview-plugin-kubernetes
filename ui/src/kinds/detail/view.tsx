@@ -95,7 +95,7 @@ function matrixSection(section: OverviewMatrix): DetailSection {
     ...section.columns.map((column): DataTableColumn<OverviewMatrixRow> => ({ id: column, header: column, fit: 'fixed', width: 60, align: 'start', cell: (row) => markOf(row, column) })),
   ];
   if (section.otherLabel !== undefined && section.rows.some((row) => row.other !== undefined)) {
-    columns.push({ id: OTHER, header: section.otherLabel, fit: 'flex', text: (row) => row.other ?? '', cell: (row) => <Run text={row.other} name="No other verbs" /> });
+    columns.push({ id: OTHER, header: section.otherLabel, fit: 'flex', text: (row) => row.other ?? '', cell: (row) => (row.other === undefined ? null : <Run text={row.other} name="No other verbs" />) });
   }
 
   return {

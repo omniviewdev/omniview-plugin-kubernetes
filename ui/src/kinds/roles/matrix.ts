@@ -101,7 +101,7 @@ export function rulesMatrix(rules: unknown): OverviewMatrix | undefined {
     const other = [...draft.other].join(', ');
     return { id, label: draft.label, tip: draft.tip, marks, ...(other === '' ? {} : { other }) };
   });
-  return { kind: 'matrix', id: 'rules', title: 'Rules', rowHeader: 'Resource', columns: VERBS, otherLabel: 'Other verbs', rows, priority: 20 };
+  return { kind: 'matrix', id: 'rules', title: 'Rules by resource', rowHeader: 'Resource', columns: VERBS, otherLabel: 'Other verbs', rows, priority: 20 };
 }
 
 /** The matrix with only its first rows, and the command that shows the rest; the whole one when it is short or `expanded`. The heading counts all of them. */

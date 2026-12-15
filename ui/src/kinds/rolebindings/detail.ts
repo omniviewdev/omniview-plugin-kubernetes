@@ -57,6 +57,7 @@ export const bindingOverview = (namespaced: boolean) =>
     const role = roleRefOf(body.roleRef);
     const subjects = objects(body.subjects);
     const rows = (subjects ?? []).flatMap((subject, index) => subjectRow(subject, index, meta.namespace) ?? []);
+    const bindsNobody = isObject(json) && (subjects?.length === 0 || body.subjects === null || body.subjects === undefined);
     const grantsClusterRole = namespaced && role?.kind === 'ClusterRole';
     return {
       state: undefined,
@@ -69,13 +70,14 @@ export const bindingOverview = (namespaced: boolean) =>
           namespaced ? (meta.namespace === undefined ? undefined : `Namespace ${meta.namespace}`) : 'Every namespace and the cluster',
           grantsClusterRole ? { tip: "The ClusterRole's rules apply only in this namespace." } : {},
         ),
-        textFact('subjects', 'Subjects', subjects === undefined ? undefined : String(subjects.length)),
+        // The API sends `subjects: null` for a binding that binds nobody, and may omit it: a binding with none says so, since it grants nothing to anyone.
+        textFact('subjects', 'Subjects', bindsNobody ? 'None' : undefined),
         managedByFact(meta),
         helmReleaseFact(meta),
         textFact('uid', 'UID', reference.incarnation, { mono: true }),
         textFact('resourceVersion', 'Resource version', sourceRevision, { mono: true }),
       ),
-      sections: presentSections(listOf('subjects', 'Bound to', rows, { priority: 20 })),
+      sections: presentSections(listOf('subjects', 'Subjects', rows, { priority: 20 })),
       conditions: [],
       labels: labelModels(meta.labels),
       annotations: annotationModels(meta.annotations),
