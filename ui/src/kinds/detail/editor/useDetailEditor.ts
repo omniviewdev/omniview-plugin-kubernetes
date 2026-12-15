@@ -1,17 +1,44 @@
-import { ErrorBody, Icon } from '@omniviewdev/kit';
+import { CodeEditor, ErrorBody, Icon } from '@omniviewdev/kit';
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailTab, DetailTabContent } from '@omniviewdev/runtime/ui/pages/v1';
-import { createElement, lazy, Suspense, useMemo, useState, useSyncExternalStore } from 'react';
+import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
 
 import type { KindObjectView } from '../useKindObject';
 
 import { useResourceDraft } from './draft';
 import type { SourceKind } from './source';
 import { sameRepresentation, sameResource } from './sourceIdentity';
+import type * as EditorBundle from './WorkloadEditor';
 
 export const EDITOR_TAB = { id: 'editor', label: 'Editor', icon: 'code' } as const satisfies DetailTab;
 
-const WorkloadEditor = lazy(() => import('./WorkloadEditor'));
-const loading = createElement('div', { role: 'status' }, createElement(Icon, { name: 'loader-circle' }), 'Loading editor');
+let loaded: typeof EditorBundle | undefined;
+let warming = false;
+
+async function loadEditor() {
+  // Keep YAML and draft tools out of the plugin's landing and list bundle.
+  loaded ??= await import('./WorkloadEditor');
+  return loaded;
+}
+
+// React.lazy suspends even for an already downloaded module. Read the completed
+// import at mount, not when the overview creates the tab's element.
+function WorkloadEditor(props: ComponentProps<typeof EditorBundle.default>) {
+  const [module, setModule] = useState(loaded);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (module) return;
+    let active = true;
+    void loadEditor().then(
+      (result) => { if (active) setModule(result); },
+      () => { if (active) setFailed(true); },
+    );
+    return () => { active = false; };
+  }, [module]);
+
+  if (module) return createElement(module.default, props);
+  if (failed) return createElement(ErrorBody, { title: 'Editor unavailable', message: 'Could not load the editor. Reopen the tab to try again.' });
+  return createElement('div', { role: 'status' }, createElement(Icon, { name: 'loader-circle' }), 'Loading editor');
+}
 
 type EditorSource = Pick<DetailPageViewV1, 'source' | 'unsaved'>;
 
@@ -37,6 +64,25 @@ export function useDetailEditor(
   // A retained row can be replayed in a new visit without any local denial history.
   // Only the current readable publication may supply the displayed manifest.
   const readable = view.readableRecord?.record;
+  const canWarm = readable !== undefined && !lostAccess && !draftInAnotherConnection;
+  useEffect(() => {
+    // The host supplies the kit. Older hosts expose the editor without preloading.
+    const editor: typeof CodeEditor & { preload?: () => Promise<void> } = CodeEditor;
+    const preload = editor?.preload;
+    if (!canWarm || warming || !preload) return;
+    const warm = () => {
+      if (warming || document.visibilityState !== 'visible') return;
+      warming = true;
+      // A failed speculative load must not prevent a later attempt.
+      void Promise.all([preload(), loadEditor()]).catch(() => { warming = false; });
+    };
+    if (typeof requestIdleCallback === 'function') {
+      const idle = requestIdleCallback(warm);
+      return () => cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(warm, 500);
+    return () => window.clearTimeout(timer);
+  }, [canWarm]);
   const [privateVisit, setPrivateVisit] = useState<string>();
   const opening = privateVisit === key && readable !== undefined && ownsDraft && exact ? draft.read()?.baseline : undefined;
   const recovered = readable !== undefined && opening !== undefined && sameResource(opening, readable) &&
@@ -66,7 +112,7 @@ export function useDetailEditor(
     fill: true,
     content: unavailable !== undefined
       ? createElement(ErrorBody, unavailable)
-      : createElement(Suspense, { fallback: loading }, createElement(WorkloadEditor, {
+      : createElement(WorkloadEditor, {
           key: selectedConnection === route.connection ? key : JSON.stringify([key, selectedConnection]),
           pluginID: plugin,
           identity,
@@ -74,7 +120,7 @@ export function useDetailEditor(
           displayed: readable,
           current: target === undefined ? undefined : observed,
           target,
-        })),
+        }),
   };
   if (presented !== undefined) {
     return { source: { ...source, view: { ...presented, tabs: { ...presented.tabs, editor } } }, unsaved };

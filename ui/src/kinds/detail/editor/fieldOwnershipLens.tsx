@@ -1,8 +1,8 @@
-import { Icon, menuTrigger, tip, useMenu, type CodeEditorInitialFold, type CodeEditorPresentation, type CodeEditorPresentationMark } from '@omniviewdev/kit';
+import { Icon, menuTrigger, tip, useMenu, type CodeEditorPresentation, type CodeEditorPresentationMark } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { findManagedFieldsFold, hasFieldManagerEvidence, indexFieldOwnership, mapFieldOwnership, type FieldOwnershipIndex, type FieldOwnershipMapping, type ManagedFieldsFold } from './ownership';
+import { findManagedFieldsFold, hasFieldManagerEvidence, indexFieldOwnership, mapFieldOwnership, type FieldOwnershipIndex, type FieldOwnershipMapping } from './ownership';
 import styles from './WorkloadEditor.module.css';
 
 const LABEL = 'Field managers';
@@ -15,7 +15,7 @@ type Input = {
   readonly baseline: Value | undefined;
   readonly documentKey: string;
   readonly value: string;
-  readonly foldText: string | undefined;
+  readonly foldSource: 'printed' | 'draft' | undefined;
 };
 
 type Snapshot = {
@@ -43,11 +43,10 @@ function marksFor({ marks }: Snapshot['mapping'], manager: string): readonly Cod
 }
 
 /** Index only when the lens is opened. A manager switch projects an existing range map. */
-export function useFieldOwnershipLens({ active, baseline, documentKey, value, foldText }: Input) {
+export function useFieldOwnershipLens({ active, baseline, documentKey, value, foldSource }: Input) {
   const cache = useRef<Cache | undefined>(undefined);
   const [resolved, setResolved] = useState<Snapshot>();
   const [choice, setChoice] = useState<{ documentKey: string; manager: string }>();
-  const [foldLookup, setFoldLookup] = useState<{ value: string; fold: ManagedFieldsFold | undefined }>();
   const hasEvidence = useMemo(() => baseline !== undefined && hasFieldManagerEvidence(baseline), [baseline]);
   const atBaseline = resolved?.baseline === baseline ? resolved : undefined;
   const exact = atBaseline?.value === value ? atBaseline : undefined;
@@ -55,7 +54,7 @@ export function useFieldOwnershipLens({ active, baseline, documentKey, value, fo
   const selected = requested !== undefined && (atBaseline === undefined || atBaseline.index.managers.includes(requested))
     ? requested : undefined;
   const enabled = hasEvidence && selected !== undefined;
-  const atOpeningText = foldText === value;
+  const atOpeningText = foldSource !== undefined;
   if (resolved !== undefined && (resolved.baseline !== baseline || ((!active || !enabled) && resolved.value !== value))) {
     setResolved(undefined);
   }
@@ -107,16 +106,11 @@ export function useFieldOwnershipLens({ active, baseline, documentKey, value, fo
   }, revision);
 
   // Reuse the mark parse on clean refresh, or look up only the fold when Source is visible.
-  if (foldLookup?.value !== foldText) {
-    if (active && atOpeningText && foldText !== undefined && exact === undefined && !enabled) {
-      setFoldLookup({ value: foldText, fold: findManagedFieldsFold(foldText) });
-    } else if (foldLookup !== undefined) {
-      setFoldLookup(undefined);
-    }
-  }
-  const fold = active && atOpeningText ? exact?.mapping.fold ?? (foldLookup?.value === foldText ? foldLookup?.fold : undefined) : undefined;
-  const folds = useMemo((): readonly CodeEditorInitialFold[] | undefined => fold === undefined
-    ? undefined : [{ id: 'metadata.managedFields', ...fold }], [fold]);
+  const foldText = active && atOpeningText && exact === undefined && !enabled ? value : undefined;
+  const initialFold = useMemo(() => foldText === undefined ? undefined : findManagedFieldsFold(foldText, foldSource), [foldSource, foldText]);
+  const fold = active && atOpeningText ? exact?.mapping.fold ?? initialFold : undefined;
+  const folds = useMemo(() => fold === undefined
+    ? undefined : [{ id: 'metadata.managedFields', verified: true, ...fold }], [fold]);
   const marks = useMemo(() => active && selected !== undefined && exact !== undefined ? marksFor(exact.mapping, selected) : undefined,
     [active, exact, selected]);
   const presentation = useMemo((): CodeEditorPresentation | undefined => folds === undefined && marks === undefined

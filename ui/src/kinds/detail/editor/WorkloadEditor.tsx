@@ -107,16 +107,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const ownershipBaseline = useMemo(() => presentationSupported && baseline !== undefined && (baseline === current || canDraftSource(baseline, identity))
     ? baselineBody : undefined, [baseline, baselineBody, current, identity, presentationSupported]);
   const metadata = baselineBody?.kind === 'map' ? baselineBody.value.metadata : undefined;
-  const firstDraftText = modelEpoch === 0 && draft !== undefined ? openingDraftText : undefined;
-  const foldText = presentationSupported && metadata?.kind === 'map' && Object.hasOwn(metadata.value, 'managedFields')
-    ? firstDraftText ?? baselineText
-    : undefined;
+  const foldSource = !presentationSupported || metadata?.kind !== 'map' || !Object.hasOwn(metadata.value, 'managedFields')
+    ? undefined : draft === undefined ? 'printed' : modelEpoch === 0 && draft.text === openingDraftText ? 'draft' : undefined;
   const ownership = useFieldOwnershipLens({
     active: view === 'source',
     baseline: ownershipBaseline,
     documentKey: ownershipDocumentKey,
     value: text,
-    foldText,
+    foldSource,
   });
   const subject = { name, kind, meta: namespace };
   const resetLabel = editable ? 'Reset from saved resource…' : 'Discard local draft…';
