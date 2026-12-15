@@ -215,3 +215,41 @@ describe('the dialog a command of the kind asks in', () => {
     expect(container.children[0]).toContainElement(screen.getByTestId('asking'));
   });
 });
+
+describe('the sections a kind adds beside the Details', () => {
+  const onSelect = vi.fn();
+  const withSections = (...sections: NonNullable<KindOverview['sections']>): DetailView => detailView({ ...OVERVIEW, sections }, inputs());
+  const added = (view: DetailView, id: string) => overviewTab(view).sections.find((section) => section.id === id);
+
+  it('draws a matrix as a small table in the main column: the row\'s words, a narrow column for each column given, and the words for what no column takes only when a row has some', () => {
+    const rows = [
+      { id: 'pods', label: 'pods', marks: { get: { kind: 'all' as const }, list: { kind: 'some' as const, tip: 'list pods: only a' } }, other: 'deletecollection' },
+      { id: 'nodes', label: 'nodes', marks: {} },
+    ];
+    const matrix = withSections({ kind: 'matrix', id: 'rules', title: 'Rules', rowHeader: 'Resource', columns: ['get', 'list'], otherLabel: 'Other verbs', rows, priority: 20 });
+    const table = added(matrix, 'rules') as DetailTableSection<(typeof rows)[number]>;
+    expect(table).toMatchObject({ kind: 'table', title: 'Rules', count: 2, priority: 20 });
+    expect(table.columns.map((column) => column.header)).toEqual(['Resource', 'get', 'list', 'Other verbs']);
+    const { container } = render(linked(<>{table.columns[1]?.cell?.(rows[0]!)}{table.columns[2]?.cell?.(rows[0]!)}{table.columns[1]?.cell?.(rows[1]!)}</>));
+    expect([...container.querySelectorAll('[data-ov-tip]')].map((node) => node.getAttribute('data-ov-tip'))).toEqual(['get granted', 'list pods: only a']);
+    const noOther = added(withSections({ kind: 'matrix', id: 'rules', title: 'Rules', rowHeader: 'Resource', columns: ['get'], otherLabel: 'Other verbs', rows: [rows[1]!] }), 'rules') as DetailTableSection<unknown>;
+    expect(noOther.columns.map((column) => column.header)).toEqual(['Resource', 'get']);
+  });
+
+  it('counts the rows of a list unless it says otherwise, counts none when it says null, and gives a section its command', () => {
+    const rows = [{ id: 'a', title: { kind: 'text' as const, text: 'a' } }, { id: 'b', title: { kind: 'text' as const, text: 'b' } }];
+    const action = { label: 'View all 9', onSelect };
+    const view = withSections(
+      { kind: 'list', id: 'plain', title: 'Plain', rows },
+      { kind: 'list', id: 'counted', title: 'Counted', rows, count: 9, action },
+      { kind: 'list', id: 'open', title: 'Open', rows, count: null },
+      { kind: 'card', id: 'card', title: 'Card', rows: [{ id: 'r', label: 'State', value: { kind: 'text', text: 'x' } }], action: { label: 'Retry', onSelect } },
+    );
+    expect(added(view, 'plain')).toMatchObject({ count: 2 });
+    expect(added(view, 'counted')).toMatchObject({ count: 9, action });
+    expect(added(view, 'open')?.count).toBeUndefined();
+    expect(added(view, 'card')?.action?.label).toBe('Retry');
+    added(view, 'counted')?.action?.onSelect();
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+});

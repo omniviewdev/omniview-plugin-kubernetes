@@ -50,8 +50,8 @@ function currentRevision(fact: Fact | undefined) {
   return fact?.state === 'current' && typeof fact.value === 'string' && fact.value !== '' ? fact.value : undefined;
 }
 
-export function usePermissionMetadata(pluginID: string, connectionID: string, workload = false) {
-  const metadata = useConnectionMetadata({ pluginID, connectionID });
+export function usePermissionMetadata(pluginID: string, connectionID: string | undefined, workload = false, enabled = true) {
+  const metadata = useConnectionMetadata({ pluginID, connectionID, enabled });
   const observed = metadata.supported === true && metadata.snapshot?.connectionID === connectionID ? metadata.snapshot : undefined;
   const inventoryFact = observed && readFact(metadata, 'kubernetes.discovery.inventory_revision');
   const watchFact = observed && workload ? readFact(metadata, 'kubernetes.rbac.workload_revision') : undefined;
@@ -74,7 +74,7 @@ function terminal(failure: Failure | undefined): Terminal | undefined {
 
 // A permission action can already cover a watch revision that metadata has not
 // delivered yet. Only counters within the same opaque watch epoch are ordered.
-function supersedes(observed: string, accepted: string) {
+export function supersedes(observed: string, accepted: string) {
   if (observed === accepted) return false;
   const observedSeparator = observed.indexOf(':');
   const acceptedSeparator = accepted.indexOf(':');

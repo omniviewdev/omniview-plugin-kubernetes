@@ -3,6 +3,7 @@ import { ageCell, namesCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
 import { bindingFilterFields, roleCell } from './binding';
+import { bindingOverview } from './detail';
 import { roleBindingRecord, roleBindingRow, roleBindingRows, roleBindingSearchText, type RoleBindingRow } from './row';
 
 // The RoleBinding definition, as the mock's `PRINTER.RoleBinding` has it (MOCK k8s-resource-definitions.js:848-851 and the `'reference'` case of `displayCell`; ch17 K60.1 and K60.3): kubectl prints a name, the
@@ -72,4 +73,6 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
         ageCell(createdAt, now, 'The RoleBinding has no creation time.'),
     },
   ],
+  // The page of one RoleBinding (`./detail.ts`), drawn by the generic detail page.
+  detail: { page: 'rolebinding', identity: ['namespace', 'name'], overview: bindingOverview(true) },
 };

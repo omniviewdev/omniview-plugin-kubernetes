@@ -194,6 +194,7 @@ export function useKindDetailPage(
   const added = (kind.detail.useSections ?? noSections)({
     history: context.history,
     pluginID: plugin,
+    shown: record,
     record: readable ? view.readableRecord : undefined,
     target: readable ? view.readableTarget : undefined,
   });

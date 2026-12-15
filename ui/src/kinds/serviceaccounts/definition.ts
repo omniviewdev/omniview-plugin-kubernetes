@@ -1,3 +1,4 @@
+import { useAccessSections } from '../../rbac/useAccessSections';
 import { serviceAccountPermissionsTab } from '../../rbac/workloadTab';
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell } from '../display';
@@ -85,6 +86,7 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     identity: ['namespace', 'name'],
     overview: serviceAccountOverview,
     secondaryTab: serviceAccountPermissionsTab,
+    useSections: useAccessSections,
     hostDelete: true,
     usedBy: true,
   },
