@@ -9,7 +9,7 @@ import type { KindStatus } from '../status';
 import { DetailValueView, Run, Since, StateCell } from './cells';
 import type { ConditionRow } from './conditions';
 import { MASK, type TagModel } from './metadata';
-import type { KindOverview, ObjectRef } from './overview';
+import type { KindOverview, ObjectRef, OverviewSection } from './overview';
 import type { KindObjectView } from './useKindObject';
 
 // The page of an object as the host draws it (the contribution contract's `DetailView`), from a kind's overview: the header's state, facts and commands, and the Overview tab's sections.
@@ -71,6 +71,36 @@ export type DetailViewInputs = Pick<KindSessions, 'dialog' | 'operation'> & {
   readonly secondaryTabs?: DetailView['tabs'] | undefined;
 };
 
+/** A section the kind added, as the host draws it: a card is the key-value list, a list is its rows with a link where an object is named. Each takes the ordinary column and place of the design when it states none. */
+function addedSection(section: OverviewSection, resolve: DetailViewInputs['resolve']): DetailSection {
+  const placement = section.placement ?? 'main';
+  if (section.kind === 'card') {
+    const rows: readonly KeyValueRow[] = section.rows.map((fact) => ({
+      id: fact.id,
+      label: fact.label,
+      value: <DetailValueView value={fact.value} label={fact.label} resolve={resolve} />,
+      mono: fact.value.kind === 'text' && fact.value.mono === true ? true : undefined,
+      wide: fact.wide,
+    }));
+    return { id: section.id, kind: 'kv', title: section.title, priority: section.priority ?? 20, placement, columns: section.columns ?? 1, rows };
+  }
+
+  return {
+    id: section.id,
+    kind: 'list',
+    title: section.title,
+    count: section.rows.length,
+    priority: section.priority ?? 50,
+    placement,
+    rows: section.rows.map((row) => ({
+      id: row.id,
+      title: <DetailValueView value={row.title} label={section.title} resolve={resolve} />,
+      detail: row.detail,
+      meta: row.meta === undefined ? undefined : <DetailValueView value={row.meta} label={section.title} resolve={resolve} />,
+    })),
+  };
+}
+
 /** The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card first, the kind's tables, the Conditions; the aside after). */
 function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve'], dialog: DetailViewInputs['dialog']): readonly DetailSection[] {
   const rows: readonly KeyValueRow[] = overview.details.map((fact, index) => {
@@ -80,6 +110,7 @@ function sectionsOf(overview: KindOverview, resolve: DetailViewInputs['resolve']
   });
   const sections: ReadonlyArray<DetailSection | undefined> = [
     rows.length === 0 ? undefined : { id: 'details', kind: 'kv', title: 'Details', priority: 10, columns: 2, rows },
+    ...(overview.sections ?? []).map((section) => addedSection(section, resolve)),
     ...(overview.template === undefined ? [] : podSpecSections(overview.template, { resolve, status: false })),
     overview.conditions.length === 0
       ? undefined

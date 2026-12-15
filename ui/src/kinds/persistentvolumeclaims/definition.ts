@@ -136,5 +136,6 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
     identity: ['namespace', 'name'],
     overview: persistentVolumeClaimOverview,
     hostDelete: true,
+    usedBy: true,
   },
 };

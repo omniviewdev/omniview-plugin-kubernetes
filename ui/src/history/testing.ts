@@ -54,12 +54,12 @@ const resourceOf = ({ address }: ResourceReference): GraphHistoryResource => ({ 
 /** A neighbourhood: the first resource is the one asked about; `depth` is signed, as the host's is. */
 export function neighbourhoodOf(
   nodes: ReadonlyArray<{ readonly reference: ResourceReference; readonly depth: number; readonly state?: 'live' | 'historical' | 'removed'; readonly unresolved?: boolean }>,
-  edges: ReadonlyArray<{ readonly source: number; readonly target: number; readonly type: string; readonly from?: string; readonly to?: string }> = [],
+  edges: ReadonlyArray<{ readonly source: number; readonly target: number; readonly type: string; readonly label?: string; readonly from?: string; readonly to?: string }> = [],
   over: Partial<GraphHistoryNeighbourhood> = {},
 ): GraphHistoryNeighbourhood {
   return {
     nodes: nodes.map(({ reference, depth, state = 'live', unresolved = false }) => ({ resource: resourceOf(reference), depth, state, unresolved })),
-    edges: edges.map(({ source, target, type, from = HISTORY_START, to = '' }) => ({ source, target, type, label: '', from, to })),
+    edges: edges.map(({ source, target, type, label = '', from = HISTORY_START, to = '' }) => ({ source, target, type, label, from, to })),
     coverage: COVERAGE,
     truncation: COMPLETE,
     ...over,

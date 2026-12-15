@@ -216,7 +216,8 @@ func TestPodHealth_InvalidJSON(t *testing.T) {
 func TestPodRelationships(t *testing.T) {
 	r := NewPodResourcer(zap.NewNop().Sugar(), WithRelationships(RelationshipTable()["k8s:/pods"]))
 	rels := r.DeclareRelationships()
-	assert.Len(t, rels, 11)
+	// 4 ownership, the Node, and the 14 references of the spec (podSpecReferences).
+	assert.Len(t, rels, 19)
 }
 
 func TestPodRelationships_Types(t *testing.T) {

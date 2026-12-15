@@ -27,6 +27,7 @@ describe('the page of a PersistentVolumeClaim', () => {
       ['Requested', '10 GiB'],
       ['Access modes', 'ReadWriteOnce'],
       ['Volume mode', 'Filesystem'],
+      ['Provisioner', 'ebs.csi.aws.com'],
     ]);
     expect(overview.labels.map((tag) => tag.key)).toEqual(['app']);
     expect(overview.annotations.map((tag) => tag.key)).toEqual(['volume.kubernetes.io/storage-provisioner']);
@@ -48,7 +49,41 @@ describe('the page of a PersistentVolumeClaim', () => {
   it('says only what a pending claim states: no volume, no capacity', () => {
     const overview = persistentVolumeClaimOverview(record({ metadata, spec: { resources: { requests: { storage: '1Gi' } } }, status: { phase: 'Pending' } }));
     expect(overview.state?.word).toBe('Pending');
-    expect(rowsOf(overview)).toEqual([['Requested', '1 GiB']]);
+    expect(rowsOf(overview)).toEqual([['Requested', '1 GiB'], ['Provisioner', 'ebs.csi.aws.com']]);
+  });
+
+  it('says where a claim was made from and which Node a late binding chose, and who made and keeps it, and links the Node and the owner', () => {
+    const overview = persistentVolumeClaimOverview(
+      record({
+        metadata: {
+          ...metadata,
+          annotations: { 'volume.beta.kubernetes.io/storage-provisioner': 'old.csi', 'volume.kubernetes.io/selected-node': 'node-a', 'meta.helm.sh/release-name': 'shop' },
+          labels: { 'app.kubernetes.io/managed-by': 'Helm', 'helm.sh/chart': 'db-1.2.3' },
+          ownerReferences: [{ kind: 'StatefulSet', name: 'db', controller: true }],
+        },
+        spec: { storageClassName: 'fast', dataSourceRef: { kind: 'VolumeSnapshot', name: 'nightly' }, resources: { requests: { storage: '1Gi' } } },
+        status: { phase: 'Pending' },
+      }),
+    );
+    expect(rowsOf(overview)).toEqual([
+      ['Storage class', 'fast'],
+      ['Requested', '1 GiB'],
+      ['Provisioner', 'old.csi'],
+      ['Selected node', 'node-a'],
+      ['Created from', 'VolumeSnapshot nightly'],
+      ['Managed by', 'Helm'],
+      ['Helm release', 'shop'],
+      ['Owner', 'StatefulSet db'],
+    ]);
+    const refs = overview.details.flatMap((fact) => (fact.value.kind === 'ref' ? [fact.value.ref] : []));
+    expect(refs).toEqual([{ kind: 'StorageClass', name: 'fast' }, { kind: 'Node', name: 'node-a' }, { kind: 'StatefulSet', name: 'db', namespace: 'shop' }]);
+  });
+
+  it('prefers the data source reference to the older field, and takes the older field when it is the only one', () => {
+    const both = persistentVolumeClaimOverview(record({ metadata, spec: { dataSource: { kind: 'PersistentVolumeClaim', name: 'old' }, dataSourceRef: { kind: 'VolumeSnapshot', name: 'new' } }, status: { phase: 'Pending' } }));
+    expect(rowsOf(both).find(([label]) => label === 'Created from')?.[1]).toBe('VolumeSnapshot new');
+    const older = persistentVolumeClaimOverview(record({ metadata, spec: { dataSource: { kind: 'PersistentVolumeClaim', name: 'old' } }, status: { phase: 'Pending' } }));
+    expect(rowsOf(older).find(([label]) => label === 'Created from')?.[1]).toBe('PersistentVolumeClaim old');
   });
 
   it('reads an object of another shape as an empty claim, never an error', () => {

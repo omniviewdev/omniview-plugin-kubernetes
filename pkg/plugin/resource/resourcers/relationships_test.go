@@ -15,6 +15,8 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 		"k8s:/nodes",
 		"k8s:apps/replicasets",
 		"k8s:batch/jobs",
+		"k8s:batch/cronjobs",
+		"k8s:/serviceaccounts",
 		"k8s:apps/deployments",
 		"k8s:apps/daemonsets",
 		"k8s:apps/statefulsets",
@@ -40,19 +42,24 @@ func TestRelationshipTable_PodRelationships(t *testing.T) {
 	table := RelationshipTable()
 	rels := table["k8s:/pods"]
 
-	// Pod should have: 4 ownership (RS, DS, SS, Job) + 7 direct refs = 11
-	if len(rels) != 11 {
-		t.Fatalf("expected 11 Pod relationships, got %d", len(rels))
+	// A Pod has: 4 ownership (RS, DS, SS, Job), the Node it runs on, and the 14 references its spec makes (podSpecReferences).
+	if len(rels) != 19 {
+		t.Fatalf("expected 19 Pod relationships, got %d", len(rels))
 	}
 
-	ownershipCount := 0
+	ownershipCount, uses, runsOn := 0, 0, 0
 	for _, r := range rels {
-		if r.Type == resource.RelOwns && r.Direction == resource.EdgeIncoming {
+		switch {
+		case r.Type == resource.RelOwns && r.Direction == resource.EdgeIncoming:
 			ownershipCount++
+		case r.Type == resource.RelUses:
+			uses++
+		case r.Type == resource.RelRunsOn:
+			runsOn++
 		}
 	}
-	if ownershipCount != 4 {
-		t.Errorf("expected 4 ownership (EdgeIncoming) declarations, got %d", ownershipCount)
+	if ownershipCount != 4 || uses != 14 || runsOn != 1 {
+		t.Errorf("expected 4 ownership (EdgeIncoming), 14 uses and 1 runs-on declarations, got %d, %d and %d", ownershipCount, uses, runsOn)
 	}
 
 	for _, r := range rels {
@@ -165,8 +172,12 @@ func TestPodEnvFromExtractorsProduceFlatNativeIDs(t *testing.T) {
 	} {
 		t.Run(tc.target, func(t *testing.T) {
 			var path string
+			want := map[string]string{
+				"k8s:/configmaps": "spec.containers.#.envFrom.#.configMapRef.name|@flatten",
+				"k8s:/secrets":    "spec.containers.#.envFrom.#.secretRef.name|@flatten",
+			}[tc.target]
 			for _, rel := range RelationshipTable()["k8s:/pods"] {
-				if rel.TargetType == tc.target && rel.Extractor != nil && len(rel.Extractor.FieldPath) >= len("spec.containers.") && rel.Extractor.FieldPath[:len("spec.containers.")] == "spec.containers." {
+				if rel.TargetType == tc.target && rel.Extractor != nil && rel.Extractor.FieldPath == want {
 					path = rel.Extractor.FieldPath
 				}
 			}

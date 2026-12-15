@@ -12,7 +12,7 @@ import (
 func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 	return map[string][]resource.RelationshipDescriptor{
 		// ── k8s:/pods ──────────────────────────────────────────
-		"k8s:/pods": {
+		"k8s:/pods": append([]resource.RelationshipDescriptor{
 			// Ownership — child declares parent via EdgeIncoming
 			{
 				Type: resource.RelOwns, TargetType: "k8s:apps/replicasets",
@@ -54,57 +54,8 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 					Method: "fieldPath", FieldPath: "spec.nodeName",
 				},
 			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/serviceaccounts",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.serviceAccountName",
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/persistentvolumeclaims",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.volumes.#.persistentVolumeClaim.claimName",
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/configmaps",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.volumes.#.configMap.name",
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/secrets",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.volumes.#.secret.secretName",
-				},
-			},
-			// Nested projections produce one array per container; flatten one level
-			// so the graph indexer receives native IDs rather than arrays.
-			{
-				Type: resource.RelUses, TargetType: "k8s:/configmaps",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.containers.#.envFrom.#.configMapRef.name|@flatten",
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/secrets",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.containers.#.envFrom.#.secretRef.name|@flatten",
-				},
-			},
-		},
+			// What the Pod's spec reads from its namespace: the account it runs as, the claims, ConfigMaps and Secrets its volumes and variables name, and what it pulls images with.
+		}, podSpecReferences("spec")...),
 
 		// ── k8s:/nodes ─────────────────────────────────────────
 		// No extractor — graph indexer skips descriptors with nil Extractor.
@@ -132,7 +83,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 		},
 
 		// ── k8s:batch/jobs ─────────────────────────────────────────
-		"k8s:batch/jobs": {
+		"k8s:batch/jobs": append([]resource.RelationshipDescriptor{
 			{
 				Type: resource.RelOwns, TargetType: "k8s:batch/cronjobs",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
@@ -141,10 +92,14 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 					Method: "fieldPath", FieldPath: `metadata.ownerReferences.#(kind=="CronJob").name`,
 				},
 			},
-		},
+		}, podSpecReferences("spec.template.spec")...),
+
+		// ── k8s:batch/cronjobs ─────────────────────────────────────
+		// What a CronJob's Jobs will read, as its template says, so that a CronJob between two runs still uses what it will read.
+		"k8s:batch/cronjobs": podSpecReferences("spec.jobTemplate.spec.template.spec"),
 
 		// ── k8s:apps/deployments ───────────────────────────────────
-		"k8s:apps/deployments": {
+		"k8s:apps/deployments": append([]resource.RelationshipDescriptor{
 			// Resolve-only: no Extractor — used by ResolveRelationships() as descriptor template.
 			{
 				Type: resource.RelManages, TargetType: "k8s:apps/replicasets",
@@ -152,27 +107,11 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Label:           "manages", InverseLabel: "managed by",
 				Cardinality: "one-to-many",
 			},
-			// Graph indexer extractors
-			{
-				Type: resource.RelUses, TargetType: "k8s:/configmaps",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.template.spec.volumes.#.configMap.name",
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/secrets",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.template.spec.volumes.#.secret.secretName",
-				},
-			},
-		},
+			// Graph indexer extractors: what the Pod template reads.
+		}, podSpecReferences("spec.template.spec")...),
 
 		// ── k8s:apps/daemonsets ────────────────────────────────────
-		"k8s:apps/daemonsets": {
+		"k8s:apps/daemonsets": append([]resource.RelationshipDescriptor{
 			// Resolve-only: no Extractor
 			{
 				Type: resource.RelOwns, TargetType: "k8s:/pods",
@@ -180,27 +119,11 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Label:           "owns", InverseLabel: "owned by",
 				Cardinality: "one-to-many",
 			},
-			// Graph indexer extractors
-			{
-				Type: resource.RelUses, TargetType: "k8s:/configmaps",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.template.spec.volumes.#.configMap.name",
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:/secrets",
-				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
-				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.template.spec.volumes.#.secret.secretName",
-				},
-			},
-		},
+			// Graph indexer extractors: what the Pod template reads.
+		}, podSpecReferences("spec.template.spec")...),
 
 		// ── k8s:apps/statefulsets ──────────────────────────────────
-		"k8s:apps/statefulsets": {
+		"k8s:apps/statefulsets": append([]resource.RelationshipDescriptor{
 			// Resolve-only: no Extractor
 			{
 				Type: resource.RelOwns, TargetType: "k8s:/pods",
@@ -214,21 +137,26 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Label:           "uses", InverseLabel: "used by",
 				Cardinality: "one-to-many",
 			},
-			// Graph indexer extractors
+			// Graph indexer extractors: what the Pod template reads.
+		}, podSpecReferences("spec.template.spec")...),
+
+		// ── k8s:/serviceaccounts ───────────────────────────────
+		// The Secrets an account names: the ones its Pods pull images with, and the ones it lists as its tokens. Without them the page of a Secret could not say which accounts name it.
+		"k8s:/serviceaccounts": {
 			{
-				Type: resource.RelUses, TargetType: "k8s:/configmaps",
+				Type: resource.RelUses, TargetType: "k8s:/secrets",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
+				Label:           "pulls images with",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.template.spec.volumes.#.configMap.name",
+					Method: "fieldPath", FieldPath: "imagePullSecrets.#.name",
 				},
 			},
 			{
 				Type: resource.RelUses, TargetType: "k8s:/secrets",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
-				Label:           "uses",
+				Label:           "lists as its token",
 				Extractor: &resource.RelationshipExtractor{
-					Method: "fieldPath", FieldPath: "spec.template.spec.volumes.#.secret.secretName",
+					Method: "fieldPath", FieldPath: "secrets.#.name",
 				},
 			},
 		},

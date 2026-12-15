@@ -86,5 +86,6 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     overview: serviceAccountOverview,
     secondaryTab: serviceAccountPermissionsTab,
     hostDelete: true,
+    usedBy: true,
   },
 };

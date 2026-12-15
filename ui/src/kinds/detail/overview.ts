@@ -36,12 +36,49 @@ export type DetailFact = {
   readonly wide?: true;
 };
 
+/**
+ * A card of facts the kind adds beside Details (the kit's key-value list): a Secret's certificate, a ServiceAccount's token. `aside` puts it in the narrow column; a card that has no row is never built, as a fact that has nothing to
+ * say is not.
+ */
+export type OverviewCard = {
+  readonly kind: 'card';
+  readonly id: string;
+  readonly title: string;
+  readonly rows: readonly DetailFact[];
+  readonly columns?: 1 | 2;
+  readonly placement?: 'main' | 'aside';
+  readonly priority?: number;
+};
+
+/** One row of an `OverviewList`: a title (an object that is named is a link, as everywhere on the page), a muted line under it and a trailing value. */
+export type OverviewListRow = {
+  readonly id: string;
+  readonly title: DetailValue;
+  readonly detail?: string;
+  readonly meta?: DetailValue;
+};
+
+/** A short list of objects or words the kind adds, one row each, counted in its heading: the Secrets a ServiceAccount lists, the registries a pull Secret names. */
+export type OverviewList = {
+  readonly kind: 'list';
+  readonly id: string;
+  readonly title: string;
+  readonly rows: readonly OverviewListRow[];
+  readonly placement?: 'main' | 'aside';
+  readonly priority?: number;
+};
+
+/** A section the kind adds to the Overview, as plain data. The ONE generic page draws it (`view.tsx`); a section with no row is not drawn. */
+export type OverviewSection = OverviewCard | OverviewList;
+
 export type KindOverview = {
   /** The header's chip: the platform's word and its role, from the same table as the lists. The kind says none when the object does not say its state. */
   readonly state: KindStatus | undefined;
   /** Epoch milliseconds: what the header's age counts from. */
   readonly createdAt: number | undefined;
   readonly details: readonly DetailFact[];
+  /** What the kind adds beside Details, in the order given (a section's `priority` orders it in its column). */
+  readonly sections?: readonly OverviewSection[] | undefined;
   readonly conditions: readonly ConditionRow[];
   readonly labels: readonly TagModel[];
   readonly annotations: readonly TagModel[];
@@ -83,6 +120,22 @@ export function runningFact(id: string, label: string, since: number | undefined
 /** The rows that exist, in the order given. */
 export function facts(...rows: ReadonlyArray<DetailFact | undefined>): readonly DetailFact[] {
   return rows.filter((row): row is DetailFact => row !== undefined);
+}
+
+/** A card of the rows that exist. Nothing for none. */
+export function card(id: string, title: string, rows: ReadonlyArray<DetailFact | undefined>, { columns, placement, priority }: Pick<OverviewCard, 'columns' | 'placement' | 'priority'> = {}): OverviewCard | undefined {
+  const present = facts(...rows);
+  return present.length === 0 ? undefined : { kind: 'card', id, title, rows: present, ...(columns === undefined ? {} : { columns }), ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }) };
+}
+
+/** A list of the rows given. Nothing for none. */
+export function listOf(id: string, title: string, rows: readonly OverviewListRow[], { placement, priority }: Pick<OverviewList, 'placement' | 'priority'> = {}): OverviewList | undefined {
+  return rows.length === 0 ? undefined : { kind: 'list', id, title, rows, ...(placement === undefined ? {} : { placement }), ...(priority === undefined ? {} : { priority }) };
+}
+
+/** The sections that exist, in the order given. */
+export function presentSections(...sections: ReadonlyArray<OverviewSection | undefined>): readonly OverviewSection[] {
+  return sections.filter((section): section is OverviewSection => section !== undefined);
 }
 
 /**

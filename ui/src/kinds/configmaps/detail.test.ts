@@ -127,6 +127,34 @@ describe('the values of a ConfigMap are not read by the page', () => {
   });
 });
 
+describe('who made a ConfigMap and who keeps it', () => {
+  const made = {
+    metadata: {
+      name: 'x',
+      namespace: 'shop',
+      labels: { 'app.kubernetes.io/managed-by': 'Helm', 'helm.sh/chart': 'api-1.2.3' },
+      annotations: { 'meta.helm.sh/release-name': 'shop', 'meta.helm.sh/release-namespace': 'ops' },
+      ownerReferences: [{ kind: 'Deployment', name: 'api' }, { kind: 'Certificate', name: 'api-cert', controller: true }],
+    },
+    data: { a: '1' },
+  };
+
+  it('says the tool that manages it, the Helm release it belongs to (the chart and the release\'s namespace in the tip) and the owner that controls it, as a link to it', () => {
+    const overview = configMapOverview(record(made));
+    expect(rowsOf(overview)).toEqual([['Keys', '1'], ['Size', '1 B'], ['Managed by', 'Helm'], ['Helm release', 'shop'], ['Owner', 'Certificate api-cert']]);
+    expect(overview.details.find((fact) => fact.id === 'helmRelease')?.value).toMatchObject({ tip: 'Chart api-1.2.3 · Release namespace ops' });
+    expect(overview.details.find((fact) => fact.id === 'owner')?.value).toEqual({ kind: 'ref', ref: { kind: 'Certificate', name: 'api-cert', namespace: 'shop' }, text: 'Certificate api-cert' });
+  });
+
+  it('names the first owner when none of them controls it, and no owner when none names a kind and a name', () => {
+    const owner = (ownerReferences: unknown) => rowOf(configMapOverview(record({ metadata: { name: 'x', namespace: 'shop', ownerReferences }, data: {} })), 'Owner');
+    expect(owner([{ kind: 'Deployment', name: 'api' }])).toBe('Deployment api');
+    expect(owner([{ kind: 'Deployment' }, { name: 'api' }, 'bad'])).toBeUndefined();
+    expect(owner(null)).toBeUndefined();
+    expect(rowOf(configMapOverview(record({ metadata: { name: 'x', namespace: 'shop' }, data: {} })), 'Owner')).toBeUndefined();
+  });
+});
+
 describe('an object that says little, or is not a ConfigMap at all', () => {
   it('says the keys and the size of an object with no data as the list does: no key, no bytes', () => {
     const overview = configMapOverview(record({ metadata: { name: 'x', namespace: 'n' } }));
