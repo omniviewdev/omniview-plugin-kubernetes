@@ -1,9 +1,10 @@
+import { formatElapsed } from '@omniviewdev/kit';
+
 import { annotationModels, labelModels, type TagModel } from '../kinds/detail/metadata';
 import type { ObjectRef } from '../kinds/detail/overview';
 import type { ContainerStatusDetail } from '../pod/data/object';
 
 import type { ContainerSpec, PodSpecDetail } from './object';
-import { spanText } from './probes';
 import { quantityOf } from './quantity';
 import { labelOf, quantityText, unitOf } from './resources';
 import { namespaceOf, specOf, type PodSpecSubject } from './subject';
@@ -69,8 +70,8 @@ export function podFacts(subject: PodSpecSubject): readonly FactRow[] {
     spec.shareProcessNamespace === true ? text('processNamespace', 'Process namespace', 'Shared') : undefined,
     ...networkFacts(spec),
     spec.restartPolicy === undefined || spec.restartPolicy === 'Always' ? undefined : text('restartPolicy', 'Restart policy', spec.restartPolicy),
-    spec.terminationGracePeriodSeconds === undefined || spec.terminationGracePeriodSeconds === 30 ? undefined : text('gracePeriod', 'Grace period', spanText(spec.terminationGracePeriodSeconds)),
-    spec.activeDeadlineSeconds === undefined ? undefined : text('deadline', 'Deadline', spanText(spec.activeDeadlineSeconds)),
+    spec.terminationGracePeriodSeconds === undefined || spec.terminationGracePeriodSeconds === 30 ? undefined : text('gracePeriod', 'Grace period', formatElapsed(spec.terminationGracePeriodSeconds)),
+    spec.activeDeadlineSeconds === undefined ? undefined : text('deadline', 'Deadline', formatElapsed(spec.activeDeadlineSeconds)),
     text('os', 'OS', spec.osName),
     spec.imagePullSecrets.length === 0 ? undefined : { id: 'pullSecrets', label: 'Pull secrets', value: { kind: 'refs', refs: spec.imagePullSecrets.map((name) => ({ ref: { kind: 'Secret', name, namespace }, text: name })) } },
     chips(

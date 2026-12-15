@@ -5,6 +5,7 @@ import {
   ResourceGlyph,
   Status,
   compactAge,
+  elapsedSince,
   useAge,
   type LinkTarget,
 } from '@omniviewdev/kit';
@@ -21,7 +22,6 @@ import {
   typeKeyOf,
 } from './definition';
 import type { ObjectRef } from './detail/overview';
-import { spanSince } from './fields';
 
 // What a row draws in its cells, from the closed vocabulary of cells a kind's definition answers (`text`, `status`, `age`, `elapsed`, `ref`, `none`) and kit atoms. The definition decides what a
 // field says; this file decides how it is drawn, for every kind alike.
@@ -124,7 +124,7 @@ function AgeCell<TRow extends KindRow>({
 
 /** The time since a start that has not ended (a Job that is still running): `6 min 12 s`, kept current by the same clock. */
 function ElapsedCell({ since }: { readonly since: number }) {
-  return useAge(since, spanSince);
+  return useAge(since, elapsedSince);
 }
 
 /**

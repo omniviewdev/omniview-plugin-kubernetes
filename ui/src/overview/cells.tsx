@@ -1,15 +1,13 @@
-import { Icon, Link, MissingValue, Pending, Status, useAge, type AgeFormatter, type StatusRole } from '@omniviewdev/kit';
-
-import { spanSince } from '../kinds/fields';
+import { Icon, Link, MissingValue, Pending, Status, elapsedSince, useAge, type AgeFormatter, type StatusRole } from '@omniviewdev/kit';
 
 import type { Severity } from './assess';
 import type { Figure, Value, Words } from './model';
 
 // What the overview's cells draw, from the kit's atoms. `view.tsx` decides which cell a row has; this file decides how a cell is drawn. It imports the kit and the plugin's own types only.
 
-/** `4 min ago`: the time since an instant as the plugin says a span (`spanSince`), for the page's one age clock. */
+/** `4 min ago`: the time since an instant as the kit says a span (`elapsedSince`), for the page's one age clock. */
 const agoSince: AgeFormatter = (date, now) => {
-  const { text, changesAt } = spanSince(date, now);
+  const { text, changesAt } = elapsedSince(date, now);
   return { text: `${text} ago`, changesAt };
 };
 

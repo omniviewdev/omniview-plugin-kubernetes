@@ -17,7 +17,7 @@ const READY: Extract<VersionsRead, { readonly kind: 'ready' }> = {
   kind: 'ready',
   versions: [],
   next: '',
-  coverage: { partial: false, unobserved: [], unobservedTotal: 0, historyStart: '1', beforeHistoryStart: false },
+  coverage: { partial: false, unobserved: [], unobservedTotal: 0, historyStart: '1', beforeHistoryStart: false, skipped: [] },
   truncation: { truncated: false, causes: [] },
   gaps: [],
   gapsRead: 'ready',
@@ -42,6 +42,13 @@ describe('the marks of the History tab', () => {
     const read = historyMarks({ ...WHOLE, details: 'undeclared' }, { ...READY, gapsRead: 'cut' });
     expect(read).toHaveLength(1);
     expect(read[0]).toMatchObject({ icon: 'circle-half', detail: `${HISTORY.state.undeclared} ${HISTORY.state.gaps}`, tone: 'warning' });
+  });
+
+  it('say partial, in the colour of a warning, for a read that left a connection out, with its sentence after the others', () => {
+    const left: typeof READY = { ...READY, coverage: { ...READY.coverage, skipped: [{ plugin: 'example', connection: 'north', reason: 'notPermitted' }] } };
+
+    expect(historyMarks(WHOLE, left)).toEqual([{ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: HISTORY.state.skipped, tone: 'warning' }]);
+    expect(historyMarks({ ...WHOLE, details: 'undeclared' }, left)[0]).toMatchObject({ detail: `${HISTORY.state.undeclared} ${HISTORY.state.skipped}`, tone: 'warning' });
   });
 
   it('say not observed once, for a kind that was interrupted and for a connection that is down, with both sentences when both are so', () => {
@@ -74,6 +81,7 @@ describe('the banner of the History tab', () => {
 const THEN = at('2026-12-03T12:00:00Z');
 const kindName = (type: string): string => type;
 const UNOBSERVED = { partial: true, unobserved: [{ type: POD, scope: '' }], unobservedTotal: 1 };
+const SKIPPED = { skipped: [{ plugin: 'example', connection: 'north', reason: 'neverRecorded' }] } as const;
 
 /** A Topology as the builders read it: the time, the graph of a read whose coverage is as given, and a strip whose changes are as given. */
 function topologyOf(time: string, coverage: Partial<typeof COVERAGE> = {}, changes: Topology['axis']['changes'] = { kind: 'loading' }): Pick<Topology, 'at' | 'axis' | 'graph' | 'setAt' | 'retryAxis'> {
@@ -104,6 +112,11 @@ describe('the banner of the Topology tab', () => {
     expect(topologyBanner(topologyOf(THEN, { partial: true }), 'observed')).toMatchObject({ id: 'past', tone: 'info' });
   });
 
+  it('takes a connection the read left out as a reason, with its own sentence, after what the read says of kinds', () => {
+    expect(topologyBanner(topologyOf(THEN, SKIPPED), 'observed')).toMatchObject({ id: 'partial', tone: 'warning', icon: 'circle-half', description: TOPOLOGY.reasons.skipped });
+    expect(topologyBanner(topologyOf(THEN, { ...UNOBSERVED, ...SKIPPED }), 'observed')).toMatchObject({ id: 'partial', description: TOPOLOGY.reasons.partial });
+  });
+
   it('says a gap before a time before the start, and that before what is partial', () => {
     const everything = topologyOf(THEN, { ...UNOBSERVED, beforeHistoryStart: true });
 
@@ -123,6 +136,13 @@ describe('the marks of the Topology tab', () => {
 
   it('say partial for kinds around the object that were not observed, in the colour of a warning, over the live graph, where nothing else says it', () => {
     expect(topologyMarks(topologyOf('live', UNOBSERVED), WHOLE_RECORD, undefined)).toEqual([{ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: TOPOLOGY.reasons.partial, tone: 'warning' }]);
+  });
+
+  it('say partial for a connection the read left out, over the live graph, and say nothing of it when the banner does', () => {
+    expect(topologyMarks(topologyOf('live', SKIPPED), WHOLE_RECORD, undefined)).toEqual([{ id: 'partial', icon: 'circle-half', label: MARKS.partial.label, detail: TOPOLOGY.reasons.skipped, tone: 'warning' }]);
+
+    const past = topologyOf(THEN, SKIPPED);
+    expect(topologyMarks(past, WHOLE_RECORD, topologyBanner(past, 'observed'))).toEqual([]);
   });
 
   it('say nothing of it when the banner does: a time that was not fully observed is its glyph and the hatching of the frame, and not a mark as well', () => {

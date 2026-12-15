@@ -1,4 +1,4 @@
-import type { IconName, TimelineMark, TimelineRow, TimelineSpan } from '@omniviewdev/kit';
+import { formatElapsed, type IconName, type TimelineMark, type TimelineRow, type TimelineSpan } from '@omniviewdev/kit';
 
 import type { ContainerPort, ContainerSpec, PodSpecDetail, Probe, ProbeAction } from './object';
 
@@ -20,22 +20,6 @@ const DEFAULT_GRACE = 30;
 
 /** The shortest axis of a Start that has only a hook, which has no length of its own to draw. */
 const HOOK_AXIS = 10;
-
-/** A span of seconds in words: `45 s`, `1 min`, `2 min 40 s`, `1 h 5 min`. */
-export function spanText(seconds: number): string {
-  const whole = Math.round(seconds);
-  if (whole >= 3600) {
-    const minutes = Math.floor((whole % 3600) / 60);
-    return `${String(Math.floor(whole / 3600))} h${minutes === 0 ? '' : ` ${String(minutes)} min`}`;
-  }
-
-  if (whole >= 60) {
-    const rest = whole % 60;
-    return `${String(Math.floor(whole / 60))} min${rest === 0 ? '' : ` ${String(rest)} s`}`;
-  }
-
-  return `${String(whole)} s`;
-}
 
 /** The handler of a probe or a hook in one short phrase: what it asks, of which port, and the number a named port stands for. */
 export function actionText(action: ProbeAction, ports: readonly ContainerPort[]): string {
@@ -62,7 +46,7 @@ export function actionText(action: ProbeAction, ports: readonly ContainerPort[])
     case 'exec':
       return ['exec', ...action.command].join(' ');
     case 'sleep':
-      return action.seconds === undefined ? 'sleep' : `sleep ${spanText(action.seconds)}`;
+      return action.seconds === undefined ? 'sleep' : `sleep ${formatElapsed(action.seconds)}`;
   }
 }
 
@@ -91,8 +75,8 @@ function probeRow(id: string, label: string, probe: Probe, ports: readonly Conta
 
   const { delay, period, failures, window } = numbersOf(probe);
   const spans: TimelineSpan[] = [
-    ...(delay > 0 ? [{ from: 0, to: delay, label: `Initial delay ${spanText(delay)}`, shape: 'hatch' as const }] : []),
-    { from: delay, to: delay + window, label: `Fails after ${String(failures)} ${failures === 1 ? 'check' : 'checks'}, ${spanText(window)}`, shape: 'bracket', tone: 'warning' },
+    ...(delay > 0 ? [{ from: 0, to: delay, label: `Initial delay ${formatElapsed(delay)}`, shape: 'hatch' as const }] : []),
+    { from: delay, to: delay + window, label: `Fails after ${String(failures)} ${failures === 1 ? 'check' : 'checks'}, ${formatElapsed(window)}`, shape: 'bracket', tone: 'warning' },
   ];
   const grace = probe.terminationGracePeriodSeconds;
   return {
@@ -100,9 +84,9 @@ function probeRow(id: string, label: string, probe: Probe, ports: readonly Conta
     label,
     meta: actionText(probe.action, ports),
     spans,
-    cadence: { from: delay, every: period, ...(startup ? { until: delay + window } : {}), label: `Every ${spanText(period)}` },
-    marks: [{ at: delay + window, label: grace === undefined ? outcome.label : `${outcome.label}, grace ${spanText(grace)}`, icon: outcome.icon, tone: outcome.tone }],
-    value: spanText(startup ? delay + window : window),
+    cadence: { from: delay, every: period, ...(startup ? { until: delay + window } : {}), label: `Every ${formatElapsed(period)}` },
+    marks: [{ at: delay + window, label: grace === undefined ? outcome.label : `${outcome.label}, grace ${formatElapsed(grace)}`, icon: outcome.icon, tone: outcome.tone }],
+    value: formatElapsed(startup ? delay + window : window),
   };
 }
 
@@ -110,7 +94,7 @@ function probeRow(id: string, label: string, probe: Probe, ports: readonly Conta
 function hookRow(id: string, label: string, action: ProbeAction, ports: readonly ContainerPort[]): TimelineRow {
   const meta = actionText(action, ports);
   if (action.kind === 'sleep' && action.seconds !== undefined) {
-    return { id, label, meta, spans: [{ from: 0, to: action.seconds, label: `Sleeps ${spanText(action.seconds)}` }], value: spanText(action.seconds) };
+    return { id, label, meta, spans: [{ from: 0, to: action.seconds, label: `Sleeps ${formatElapsed(action.seconds)}` }], value: formatElapsed(action.seconds) };
   }
 
   return { id, label, meta, marks: [{ at: 0, label }] };
@@ -187,9 +171,9 @@ function stopOf(container: ContainerSpec, spec: PodSpecDetail, reported: string 
       id: 'grace',
       label: 'Grace',
       ...(signal === undefined ? {} : { meta: signal }),
-      spans: [{ from: 0, to: seconds, label: `Grace period ${spanText(seconds)}`, shape: 'bracket' }],
+      spans: [{ from: 0, to: seconds, label: `Grace period ${formatElapsed(seconds)}`, shape: 'bracket' }],
       marks: [...(signalAt === undefined ? [] : [{ at: signalAt, label: signal ?? 'Stop signal' }]), { at: seconds, label: 'SIGKILL', icon: 'close' as const, tone: 'error' as const }],
-      value: spanText(seconds),
+      value: formatElapsed(seconds),
     },
   ];
   return { id: 'stop', label: 'Stop', domain: [0, Math.max(seconds, 1)], rows };
@@ -200,7 +184,7 @@ function stopOf(container: ContainerSpec, spec: PodSpecDetail, reported: string 
  * model stays time-free.
  */
 export function nowMark(elapsed: number): TimelineMark {
-  return { at: elapsed, label: `Now ${spanText(elapsed)}`, tone: 'info' };
+  return { at: elapsed, label: `Now ${formatElapsed(elapsed)}`, tone: 'info' };
 }
 
 /**

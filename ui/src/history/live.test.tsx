@@ -203,9 +203,9 @@ describe('Actions in a resource’s History tab', () => {
     outcome: 'succeeded', role: 'target', disposition: '', incomplete: false,
   };
 
-  async function answer(history: HistoryDouble, index: number, page: GraphActionRunsResult) {
+  async function answer(history: HistoryDouble, index: number, page: Pick<GraphActionRunsResult, 'runs' | 'next'> & { readonly skipped?: GraphActionRunsResult['skipped'] }) {
     await act(async () => {
-      history.readsOf('actionRuns')[index]?.answer(page);
+      history.readsOf('actionRuns')[index]?.answer({ skipped: [], ...page });
     });
   }
 
@@ -295,6 +295,26 @@ describe('Actions in a resource’s History tab', () => {
     expect(actions().queryByRole('button', { name: 'Refresh actions' })).not.toBeInTheDocument();
   });
 
+  it('marks the list partial while any page of it left a connection out, and not otherwise', async () => {
+    const history = createHistoryDouble();
+    render(<Page history={history.host} shown="history" reference={reference} />);
+    const mark = () => actions().queryByRole('img', { name: MARKS.partial.label });
+    await know(history, 0, RECORDING);
+
+    await answer(history, 0, { runs: [first], next: 'cursor-2' });
+    expect(mark()).not.toBeInTheDocument();
+
+    fireEvent.click(actions().getByRole('button', { name: 'Load more actions' }));
+    await answer(history, 1, { runs: [{ ...first, runID: 'run-2', actionID: 'older-action' }], next: '', skipped: [{ plugin: 'example', connection: 'north', reason: 'notConnected' }] });
+    expect(mark()).toBeInTheDocument();
+    expect(actions().getByText('older-action')).toBeInTheDocument();
+
+    act(() => history.change({ data: true }));
+    fireEvent.click(actions().getByRole('button', { name: 'Refresh actions' }));
+    await answer(history, 2, { runs: [first], next: '' });
+    expect(mark()).not.toBeInTheDocument();
+  });
+
   it('shows a completed empty result while a trailing refresh is pending', async () => {
     const history = createHistoryDouble();
     render(<Page history={history.host} shown="history" reference={reference} />);
@@ -343,7 +363,7 @@ describe('Actions in a resource’s History tab', () => {
     expect(actions().getByText('restart')).toBeInTheDocument();
     fireEvent.click(actions().getByRole('button', { name: 'Load more actions' }));
     await act(async () => {
-      outdated?.answer({ runs: [{ ...first, actionID: 'old-recording' }], next: '' });
+      outdated?.answer({ runs: [{ ...first, actionID: 'old-recording' }], next: '', skipped: [] });
       history.change({ recording: true });
     });
 

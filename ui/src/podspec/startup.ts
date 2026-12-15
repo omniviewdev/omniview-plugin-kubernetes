@@ -1,10 +1,10 @@
-import type { TimelineMark, TimelineRow, TimelineSpan } from '@omniviewdev/kit';
+import { formatElapsed, type TimelineMark, type TimelineRow, type TimelineSpan } from '@omniviewdev/kit';
 
 import type { ContainerStateDetail, ContainerStatusDetail, PodDetail } from '../pod/data/object';
 import { containersOf } from '../pod/overview/model';
 
 import { entryIdOf, type ContainerKind } from './containers';
-import { nowMark, spanText } from './probes';
+import { nowMark } from './probes';
 
 // How a Pod started, as rows of one timeline on an axis that begins when the Pod was made: what each init container did (a bar from its start to its end), what each container that runs does (a bar from its start to the end of the axis, open, for it goes on),
 // what a container that has not started waits in (stripes from the stage before it), what a container in the back-off of a crash loop did before and waits in (a bar for the run that ended, in the tone of its exit, and stripes from where it ended), and the
@@ -101,7 +101,7 @@ function endedSpan(terminated: ContainerStateDetail['terminated'], run: Ended, p
   return { from: place(run.start), to: place(run.end), label: code === undefined ? word : `${word}, exit ${String(code)}`, ...(code === undefined || code === 0 ? {} : { tone: 'error' as const }) };
 }
 
-const took = (run: Ended): string => spanText((run.end - run.start) / 1_000);
+const took = (run: Ended): string => formatElapsed((run.end - run.start) / 1_000);
 
 const KINDS: readonly ContainerKind[] = ['init', 'regular'];
 
@@ -137,7 +137,7 @@ export function startupOf(pod: PodDetail, now: number): StartupModel | undefined
   const seconds = (at: number): number => Math.max(0, (at - created) / 1_000);
   const { unit, size } = unitOf(seconds(end));
   const place = (at: number): number => seconds(at) / size;
-  const words = (at: number): string => spanText(seconds(at));
+  const words = (at: number): string => formatElapsed(seconds(at));
 
   const phase = pod.status.phase ?? 'Ended';
   const moments: TimelineMark[] = [

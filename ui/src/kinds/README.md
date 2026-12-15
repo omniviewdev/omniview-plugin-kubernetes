@@ -27,7 +27,7 @@ Declare `list.filters` with [`resourceFilters`](resourceFilters.ts). Give each f
 | `sort.ts` | The column comparisons of the mock, for the rows in the list's default order; a missing value is always last. |
 | `sortKey.ts` | The kit table's sort key and kind for a column (`tableSort`: text in natural order, numbers, an age as its instant, a ratio by its fraction and then its total), and the list's default sort in the table's words (`tableDefaultSort`). `mock-sorts.json` is what the mock's own definitions say (`hack/mock-sorts/capture.mjs`); `sort.test.ts` holds every kind to it. |
 | `status.ts` | The ONE table of state words (K61.3) that maps a word to one of the kit's seven `StatusRole`s, spelled as the platform spells it. |
-| `fields.ts` | What every kind says the same way: when it was made (`timeOf`, `createdAt`), how old it is (`formatAge`), the tail of a generated name, a span (`spanText`, `spanSince`), a size (`bytesText`) and the first names of a list (`namesText`). |
+| `fields.ts` | What every kind says the same way: when it was made (`timeOf`, `createdAt`), how old it is (`formatAge`), the tail of a generated name, a size (`bytesText`) and the first names of a list (`namesText`). |
 | `quantity.ts` | A Kubernetes quantity (`100m`, `64Mi`, `2e3`) as a number (`quantityOf`): the sizes of the storage kinds and the cores and bytes of a quota are said from it through `bytesText`. |
 | `object.ts` | The helpers a decoder reads an object with, and `metadata`. |
 | `workload.ts` | The state word of a Deployment, a StatefulSet or a DaemonSet (the mock's `workloadState`) and of a ReplicaSet (`replicaSetState`), from the counts. |

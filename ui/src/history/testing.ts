@@ -29,7 +29,7 @@ export const DEPLOYMENT_REFERENCE = referenceOf(DEPLOYMENT, 'web');
 
 export const HISTORY_START = at('2026-12-01T00:00:00Z');
 
-export const COVERAGE: GraphHistoryCoverage = { partial: false, unobserved: [], unobservedTotal: 0, historyStart: HISTORY_START, beforeHistoryStart: false };
+export const COVERAGE: GraphHistoryCoverage = { partial: false, unobserved: [], unobservedTotal: 0, historyStart: HISTORY_START, beforeHistoryStart: false, skipped: [] };
 export const COMPLETE = { truncated: false, causes: [] } as const;
 
 export function versionOf(over: Partial<GraphHistoryVersion> & { readonly from: string }): GraphHistoryVersion {
