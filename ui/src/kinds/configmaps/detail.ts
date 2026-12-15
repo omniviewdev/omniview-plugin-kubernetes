@@ -1,6 +1,7 @@
 import { annotationModels, labelModels } from '../detail/metadata';
 import { detailMeta } from '../detail/object';
 import { facts, overviewModel, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact, managedByFact, ownerFact } from '../detail/provenance';
 import { bytesText } from '../fields';
 import { bodyOf, flag, isObject, type Json } from '../object';
 
@@ -15,7 +16,7 @@ export const configMapOverview = overviewModel((host): KindOverview => {
   const row = configMapRow(host);
   const body = bodyOf(host);
   const { metadata, immutable } = isObject(body) ? body : NOTHING;
-  const { labels, annotations } = detailMeta(metadata);
+  const meta = detailMeta(metadata);
   return {
     state: undefined,
     createdAt: row.createdAt,
@@ -25,9 +26,12 @@ export const configMapOverview = overviewModel((host): KindOverview => {
       textFact('keys', 'Keys', row.names === undefined || row.size === undefined ? undefined : row.names.length.toLocaleString('en-US')),
       textFact('size', 'Size', row.names === undefined || row.size === undefined ? undefined : bytesText(row.size)),
       textFact('immutable', 'Immutable', flag(immutable) === true ? 'Yes' : undefined),
+      managedByFact(meta),
+      helmReleaseFact(meta),
+      ownerFact(meta),
     ),
     conditions: [],
-    labels: labelModels(labels),
-    annotations: annotationModels(annotations),
+    labels: labelModels(meta.labels),
+    annotations: annotationModels(meta.annotations),
   };
 });

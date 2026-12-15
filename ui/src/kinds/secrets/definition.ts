@@ -84,5 +84,6 @@ export const secretDefinition: KindDefinition<SecretRow> = {
     identity: ['namespace', 'name'],
     overview: secretOverview,
     hostDelete: true,
+    usedBy: true,
   },
 };

@@ -86,5 +86,6 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
     identity: ['namespace', 'name'],
     overview: configMapOverview,
     hostDelete: true,
+    usedBy: true,
   },
 };

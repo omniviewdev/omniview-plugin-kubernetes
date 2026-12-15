@@ -197,6 +197,11 @@ export type KindDetail = {
   readonly podTemplate?: (record: HostRecord) => TemplateSubject;
   /** This page places the host's confirmed Delete control in the danger slot. */
   readonly hostDelete?: true;
+  /**
+   * The page has the Used by card: what uses the object, read from the host's history of the connection (`../related/`). For a kind that other objects refer to (a ConfigMap, a Secret, a ServiceAccount, a claim); the card is drawn only where the page
+   * has the history and the host follows the kind, so a kind that says it here is not promised the card in every window.
+   */
+  readonly usedBy?: true;
   /** The owning kind's session controls, called with the same hook for the life of the page. */
   readonly useSessions?: (input: KindSessionInput) => KindSessions;
   /**

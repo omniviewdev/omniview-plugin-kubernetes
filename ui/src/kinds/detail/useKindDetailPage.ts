@@ -9,6 +9,7 @@ import { locateObject } from '../../extensions/object';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
 import type { TemplateSubject } from '../../podspec/subject';
 import { containersTab } from '../../podspec/tab/view';
+import { useRelatedSections } from '../../related/useRelatedSections';
 import type { KindDetail, KindSessions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../delete';
 import type { KindFailureKind } from '../state';
@@ -207,13 +208,15 @@ export function useKindDetailPage(
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
   const withHistory = useHistoryTabs(edited.source, { context, reference: record?.record.reference, name, kind: kind.kind });
+  // The cards that follow the other objects of the connection (Used by), from the same history, and none where the page has no history or the kind has no such card.
+  const withRelated = useRelatedSections(withHistory, { context, reference: record?.record.reference, kind: kind.kind, namespace, usedBy: kind.detail.usedBy === true, resolve });
   const displayedDeleteTarget = source.view === undefined ? undefined : deleteTarget;
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.
   return {
     scope: [connectionFace(connection), ...(namespace === undefined ? [] : [namespacesFace(namespace === '' ? 'Unknown' : namespace)])],
     ...edited,
-    source: withHistory,
+    source: withRelated,
     resourceReference: source.view === undefined ? undefined : record?.record.reference,
     record: exactResource && source.view !== undefined ? view.displayedRecord : undefined,
     deleteTarget: displayedDeleteTarget,
