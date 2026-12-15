@@ -32,6 +32,7 @@ type nativeCatalogSnapshot struct {
 	rbacTargets       rbacTargetCatalog
 	workloadRBAC      *workloadRBACState
 	environmentFacts  []resourcev2.EnvironmentIdentity
+	release           nativeRelease
 	schemas           *nativeSchemaState
 	discoveryRevision string
 	nextRefresh       time.Time
@@ -376,6 +377,12 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 		return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Unknown Kubernetes action")
 	}
+	// A dry run is served by the helper's PreviewAction and never by Action. The SDK calls it only for an
+	// action whose descriptor declares a preview, and requires it for a registration that declares one. A
+	// connection whose server is not known to honour a dry run declares none (withoutPreviews), and so serves none.
+	if helper, ok := p.helpers[token].(nativePreviewHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Preview != "" }) {
+		registration.PreviewAction = helper.PreviewAction
+	}
 	if helper, ok := p.helpers[token].(nativeStreamingActionHelper); ok && slices.ContainsFunc(binding.Actions, func(action sdkaction.Descriptor) bool { return action.Streaming }) {
 		registration.StreamAction = func(ctx context.Context, client *clients.ClientSet, request resourcev2.ActionRequest, stream chan<- sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]) error {
 			operation, _ := ctx.Value(streamActionPreflightKey{}).(*string)
@@ -448,4 +455,10 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 type nativeActionHelper interface {
 	GetActions(context.Context, *clients.ClientSet) ([]sdkaction.Descriptor, error)
 	ExecuteAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (resourcev2.Value, error)
+}
+
+// nativePreviewHelper is the optional dry run of a helper: it answers the actions whose descriptors
+// declare a preview, from the server-side dry run of the patch their write sends, and no other.
+type nativePreviewHelper interface {
+	PreviewAction(context.Context, *clients.ClientSet, resourcev2.ActionRequest) (sdkaction.Preview, error)
 }

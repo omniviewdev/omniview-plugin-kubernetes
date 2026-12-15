@@ -25,6 +25,15 @@ func startNativeActionTelemetry(ctx context.Context, log *zap.SugaredLogger, kin
 	return ctx, &nativeActionTelemetry{span: span, log: log, kind: kind, action: input.Action, connection: input.Route.Connection, id: input.Reference.Address.ID, namespace: namespace, stage: "validation", operation: "validate"}
 }
 
+// startPreviewTelemetry is startNativeActionTelemetry for the dry run of an action. Its
+// span and its log line name the action with a ".preview" suffix, so that a dry run is
+// never taken for the run, and neither carries a value of the object or a message of
+// the cluster.
+func startPreviewTelemetry(ctx context.Context, log *zap.SugaredLogger, kind string, input resource.ActionRequest) (context.Context, *nativeActionTelemetry) {
+	input.Action += ".preview"
+	return startNativeActionTelemetry(ctx, log, kind, input)
+}
+
 func (t *nativeActionTelemetry) finish(err error) {
 	defer t.span.End()
 	classification := diag.ClassifyError(err, t.stage == "validation")

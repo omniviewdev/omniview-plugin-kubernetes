@@ -93,18 +93,18 @@ func newActionBaselineProvider(t testing.TB) *kubernetesProvider {
 	return provider
 }
 
-func assembleActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider, discovery nativeDiscovery) (*nativeCatalogSnapshot, error) {
+func assembleActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider, discovery nativeDiscovery, identity *nativeIdentity) (*nativeCatalogSnapshot, error) {
 	bindings, err := buildNativeTypes(ctx, discovery)
 	if err != nil {
 		return nil, err
 	}
-	return provider.assembleNativeCatalog(ctx, actionBaselineConnection, bindings, nil, nativeTestAny())
+	return provider.assembleNativeCatalog(ctx, actionBaselineConnection, bindings, identity, nativeTestAny())
 }
 
-func connectActionBaselineProvider(t testing.TB, provider *kubernetesProvider, client *clients.ClientSet, discovery nativeDiscovery) resourcev2.AccessRoute {
+func connectActionBaselineProvider(t testing.TB, provider *kubernetesProvider, client *clients.ClientSet, discovery nativeDiscovery, identity *nativeIdentity) resourcev2.AccessRoute {
 	t.Helper()
 	ctx := t.Context()
-	snapshot, err := assembleActionBaselineCatalog(ctx, provider, discovery)
+	snapshot, err := assembleActionBaselineCatalog(ctx, provider, discovery, identity)
 	require.NoError(t, err)
 	provider.catalogs = map[string]*nativeCatalogSnapshot{actionBaselineConnection: snapshot}
 	connection := types.Connection{ID: actionBaselineConnection, Name: "Action baseline fixture"}
@@ -154,7 +154,7 @@ func readActionBaselineCatalog(ctx context.Context, provider *kubernetesProvider
 
 func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	provider := newActionBaselineProvider(t)
-	route := connectActionBaselineProvider(t, provider, &clients.ClientSet{}, actionBaselineDiscovery())
+	route := connectActionBaselineProvider(t, provider, &clients.ClientSet{}, actionBaselineDiscovery(), nil)
 	fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
 	require.NoError(t, err)
 	wantCounts := map[string]int{
@@ -246,7 +246,7 @@ func BenchmarkActionBaselineKubernetesDiscovery(b *testing.B) {
 		ctx := b.Context()
 		b.ReportAllocs()
 		for b.Loop() {
-			if _, err := assembleActionBaselineCatalog(ctx, provider, discovery); err != nil {
+			if _, err := assembleActionBaselineCatalog(ctx, provider, discovery, nil); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -254,7 +254,7 @@ func BenchmarkActionBaselineKubernetesDiscovery(b *testing.B) {
 	b.Run("lookup", func(b *testing.B) {
 		// Start the fake connection once. Each operation reads the native
 		// snapshot and calls GetActions for all catalogs. No wire encoding.
-		route := connectActionBaselineProvider(b, provider, client, discovery)
+		route := connectActionBaselineProvider(b, provider, client, discovery, nil)
 		ctx := b.Context()
 		b.ReportAllocs()
 		for b.Loop() {

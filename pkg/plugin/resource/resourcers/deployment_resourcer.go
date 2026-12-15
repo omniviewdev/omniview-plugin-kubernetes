@@ -70,6 +70,7 @@ func (d *DeploymentResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: false, Palette: new(false), Agent: nil},
 			Confirmation: rolloutRestartConfirmation("Deployment"),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
 			ID:          "scale",
@@ -80,6 +81,7 @@ func (d *DeploymentResourcer) GetActions(
 			Effect:      sdkaction.EffectWrite,
 			Group:       "scheduling",
 			Order:       10,
+			Preview:     sdkaction.PreviewDryRun,
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
 					"replicas": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("0"), Maximum: sdkaction.Number("2147483647"), Description: "Desired number of replicas"},
@@ -99,6 +101,7 @@ func (d *DeploymentResourcer) GetActions(
 			Order:        30,
 			Availability: specFlagAvailability("kubernetes.object.v1/apps/v1", "paused", sdkaction.ConditionNotEquals, "The rollout is already paused."),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 		{
 			ID:           "resume",
@@ -111,6 +114,7 @@ func (d *DeploymentResourcer) GetActions(
 			Order:        40,
 			Availability: specFlagAvailability("kubernetes.object.v1/apps/v1", "paused", sdkaction.ConditionEquals, "The rollout is not paused."),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
+			Preview:      sdkaction.PreviewDryRun,
 		},
 	}, nil
 }
@@ -132,6 +136,41 @@ func (d *DeploymentResourcer) ExecuteAction(
 	default:
 		return resource.Value{}, fmt.Errorf("unknown action: %s", input.Action)
 	}
+}
+
+// PreviewAction answers a dry run of the actions that are one patch of the Deployment:
+// the patch the write sends, sent with a server-side dry run. It is served for exactly
+// the actions whose descriptor declares a preview, and never calls ExecuteAction.
+func (d *DeploymentResourcer) PreviewAction(
+	ctx context.Context,
+	client *clients.ClientSet,
+	input resource.ActionRequest,
+) (preview sdkaction.Preview, resultErr error) {
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", input.Action+".preview", input)
+	defer func() { diagnostic.finish(resultErr) }()
+	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
+	if scopeErr != nil {
+		return sdkaction.Preview{}, scopeErr
+	}
+	var patch nativePatch
+	switch input.Action {
+	case "rollout-restart":
+		patch = rolloutRestartPatch(input, restartedAtMarker)
+	case "scale":
+		var patchErr error
+		if patch, _, patchErr = scalePatch(input); patchErr != nil {
+			return sdkaction.Preview{}, patchErr
+		}
+	case "pause":
+		patch = pausePatch(input, true)
+	case "resume":
+		patch = pausePatch(input, false)
+	default:
+		return sdkaction.Preview{}, resource.NewError("UNSUPPORTED", "This action does not answer a dry run")
+	}
+	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
+	return previewPatch(ctx, client.KubeClient.AppsV1().Deployments(namespace), d.GroupVersionResource(),
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
 }
 
 func (d *DeploymentResourcer) StreamAction(
@@ -296,20 +335,13 @@ func (d *DeploymentResourcer) executeScale(
 	if scopeErr != nil {
 		return resource.Value{}, scopeErr
 	}
-	params, paramsErr := nativeActionParams(input.Input)
-	if paramsErr != nil {
-		return resource.Value{}, paramsErr
+	patch, replicaCount, patchErr := scalePatch(input)
+	if patchErr != nil {
+		return resource.Value{}, patchErr
 	}
-	replicas, parseErr := nativeActionInteger(params["replicas"], 0, 2147483647)
-	if parseErr != nil {
-		return resource.Value{}, fmt.Errorf("replicas: %w", parseErr)
-	}
-	replicaCount := int32(replicas)
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
-	patch := fmt.Sprintf(`{"spec":{"replicas":%d}}`, replicaCount)
 	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch.write(), metav1.PatchOptions{},
 	)
 	if err != nil {
 		return resource.Value{}, fmt.Errorf("failed to scale deployment %s: %w", input.Reference.Address.ID, err)
@@ -339,10 +371,9 @@ func (d *DeploymentResourcer) executePauseResume(
 		return resource.Value{}, scopeErr
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "patch"
-	patch := fmt.Sprintf(`{"spec":{"paused":%t}}`, paused)
 	_, err := client.KubeClient.AppsV1().Deployments(namespace).Patch(
 		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		pausePatch(input, paused).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
 		verb := "pause"

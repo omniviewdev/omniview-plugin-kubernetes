@@ -54,12 +54,14 @@ func TestNodeCordonExample(t *testing.T) {
 			}, nil
 		},
 		Registrations: []resource.Registration[clients.ClientSet]{{
-			Type: nodeType, Actions: declarations, Action: node.ExecuteAction, StreamAction: node.StreamAction,
+			Type: nodeType, Actions: declarations, Action: node.ExecuteAction, PreviewAction: node.PreviewAction, StreamAction: node.StreamAction,
 		}},
 		Lifecycle: &resource.Lifecycle[clients.ClientSet]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) { return []types.Connection{profile}, nil },
-			CreateClient:    func(context.Context, types.Connection) (*clients.ClientSet, error) { return &clients.ClientSet{KubeClient: kube}, nil },
-			DestroyClient:   func(context.Context, *clients.ClientSet) error { return nil },
+			CreateClient: func(context.Context, types.Connection) (*clients.ClientSet, error) {
+				return &clients.ClientSet{KubeClient: kube}, nil
+			},
+			DestroyClient: func(context.Context, *clients.ClientSet) error { return nil },
 		},
 	})
 	require.NoError(t, err)
