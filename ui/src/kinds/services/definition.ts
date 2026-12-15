@@ -110,7 +110,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Service has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The Service has no creation time.'),
     },
   ],
   // The page of one Service (`./detail.ts`), drawn by the generic detail page. It places the tabs of `service-tabs` and the menu of its header (`service-actions`), and says the tabs ahead of its data (`tabPoints`), which is also what lets a row's menu open one of them.

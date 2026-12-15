@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { hostRecord } from '../testing';
+import { hostRecord, quantityText } from '../testing';
 
 import { configMapDefinition } from './definition';
 import { configMapRow, configMapSearchText, type ConfigMapRow } from './row';
@@ -8,11 +8,9 @@ import { configMapRow, configMapSearchText, type ConfigMapRow } from './row';
 // The ConfigMap definition, as the mock's `PRINTER.ConfigMap` has it (MOCK k8s-resource-definitions.js:735-737; ch17 K60.1 and K60.3): the printer set is a name and an age, so it gets the next most useful
 // columns, Keys, Key names and Size, and Age. Its values are plain text, so the table may read their size.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): ConfigMapRow => configMapRow(hostRecord(object, 'row:1', configMapDefinition.type));
 const configMap = (extra: Record<string, unknown>) => row({ metadata: { name: 'app-settings', namespace: 'checkout', creationTimestamp: '2026-11-17T20:00:00Z' }, ...extra });
-const cell = (id: string, target: ConfigMapRow) => configMapDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: ConfigMapRow) => configMapDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -150,9 +148,9 @@ describe('the cells', () => {
   });
 
   it('draws the size in the mock\'s units: bytes, then KiB', () => {
-    expect(cell('size', configMap({ data: { a: 'xx' } }))).toEqual({ kind: 'text', text: '2 B' });
-    expect(cell('size', configMap({ data: { a: 'x'.repeat(1337) } }))).toEqual({ kind: 'text', text: '1 KiB' });
-    expect(cell('size', empty)).toEqual({ kind: 'text', text: '0 B' });
+    expect(quantityText(cell('size', configMap({ data: { a: 'xx' } })))).toBe('2 B');
+    expect(quantityText(cell('size', configMap({ data: { a: 'x'.repeat(1337) } })))).toBe('1 KiB');
+    expect(quantityText(cell('size', empty))).toBe('0 B');
   });
 
   it('draws dashes for the keys and the size of a body that is not an object', () => {

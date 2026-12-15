@@ -9,14 +9,12 @@ import { clusterRoleRow, clusterRoleSearchText, type ClusterRoleRow } from './ro
 // next most useful columns, Rules (the mock's `ruleCount`) and Resources (the names the rules reach, `resourceNamesOf`: a rule's `resources`, else its `nonResourceURLs`), after the name, and Age. The mock's
 // Aggregation column waits for the Columns chooser. It is the shape of a Role (`../roles`) with no namespace.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): ClusterRoleRow =>
   clusterRoleRow(hostRecord(object, 'row:1', clusterRoleDefinition.type));
 const role = (rules: unknown, extra: Record<string, unknown> = {}) =>
   row({ metadata: { name: 'view', creationTimestamp: '2026-11-17T20:00:00Z' }, rules, ...extra });
 const cell = (id: string, target: ClusterRoleRow) =>
-  clusterRoleDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  clusterRoleDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const rule = (resources: readonly string[]) => ({ verbs: ['get'], apiGroups: [''], resources });
 
@@ -240,9 +238,7 @@ describe('the cells', () => {
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
     expect(cell('age', several)).toEqual({
       kind: 'age',
-      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
-      text: '2d',
-      long: '2026-11-17 20:00 UTC · 2 days ago',
+      at: Date.UTC(2026, 10, 17, 20, 0, 0),
     });
     expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
       kind: 'none',

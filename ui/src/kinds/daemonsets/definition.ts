@@ -94,8 +94,8 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The DaemonSet has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The DaemonSet has no creation time.'),
     },
   ],
   // The page of one DaemonSet (`./detail.ts`), drawn by the generic detail page.

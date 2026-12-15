@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
+import { detailTarget } from '../index';
 import {
   ageWindow,
   hostRecord,
@@ -71,10 +72,10 @@ for (const capture of golden.captures) {
           const printed = cell(cells, 'Role');
           expect(printed).toBe(`${object.roleRef.kind}/${object.roleRef.name}`);
 
-          const shown = field('role').display(row, now);
+          const shown = field('role').display(row, detailTarget);
           expect(shown).toEqual(
             object.roleRef.kind === 'ClusterRole'
-              ? { kind: 'ref', ref: { kind: 'ClusterRole', name: object.roleRef.name }, text: object.roleRef.name, tip: printed }
+              ? { kind: 'ref', to: detailTarget({ kind: 'ClusterRole', name: object.roleRef.name }), text: object.roleRef.name, tip: printed }
               : { kind: 'text', text: printed },
           );
         });
@@ -82,7 +83,7 @@ for (const capture of golden.captures) {
         it('Subjects: the name of each subject once, in order, the first two in the cell and the whole list in the tip', () => {
           const names = [...new Set((object.subjects ?? []).map((subject) => subject.name))];
           expect(row.subjects).toEqual(names);
-          expect(field('subjects').display(row, now)).toEqual(
+          expect(field('subjects').display(row)).toEqual(
             names.length === 0
               ? { kind: 'none', reason: 'The binding has no subjects.' }
               : names.length > 2
@@ -105,7 +106,7 @@ for (const capture of golden.captures) {
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.
@@ -136,7 +137,7 @@ describe('the fixture covers what the list has to show', () => {
       ),
     ),
   );
-  const shown = (id: string, column: string) => field(column).display(rows.get(id)!, 0);
+  const shown = (id: string, column: string) => field(column).display(rows.get(id)!, detailTarget);
 
   it('holds a binding of a group, a user and a service account, whose three names are two in the cell and one more', () => {
     expect(rows.get('k2b2-readers')).toMatchObject({
@@ -150,7 +151,7 @@ describe('the fixture covers what the list has to show', () => {
     });
     expect(shown('k2b2-readers', 'role')).toEqual({
       kind: 'ref',
-      ref: { kind: 'ClusterRole', name: 'k2b2-reader' },
+      to: detailTarget({ kind: 'ClusterRole', name: 'k2b2-reader' }),
       text: 'k2b2-reader',
       tip: 'ClusterRole/k2b2-reader',
     });
@@ -186,7 +187,7 @@ describe('the fixture covers what the list has to show', () => {
     });
     expect(shown('kubeadm:cluster-admins', 'role')).toEqual({
       kind: 'ref',
-      ref: { kind: 'ClusterRole', name: 'cluster-admin' },
+      to: detailTarget({ kind: 'ClusterRole', name: 'cluster-admin' }),
       text: 'cluster-admin',
       tip: 'ClusterRole/cluster-admin',
     });

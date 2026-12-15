@@ -114,13 +114,13 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
     {
       id: 'lastSchedule',
       sortValue: (row) => row.lastScheduleAt,
-      display: ({ lastScheduleAt }, now) =>
-        ageCell(lastScheduleAt, now, 'The CronJob has not run yet.'),
+      display: ({ lastScheduleAt }) =>
+        ageCell(lastScheduleAt, 'The CronJob has not run yet.'),
     },
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The CronJob has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The CronJob has no creation time.'),
     },
   ],
   // The page of one CronJob (`./detail.ts`), drawn by the generic detail page.

@@ -101,7 +101,7 @@ export const networkPolicyDefinition: KindDefinition<NetworkPolicyRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The policy has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The policy has no creation time.'),
     },
   ],
   // The page of one NetworkPolicy (`./detail.ts`), drawn by the generic detail page.

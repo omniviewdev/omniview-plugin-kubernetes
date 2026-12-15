@@ -1,8 +1,8 @@
-import { formatElapsed } from '@omniviewdev/kit';
+import type { Cell } from '@omniviewdev/kit';
 
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
-import { column, typeOf, type Cell, type KindDefinition } from '../definition';
+import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, mono, none, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -87,14 +87,12 @@ const filters = resourceFilters(jobRecord, [
  * The span a Job ran: from its start to its completion, to the second; a Job that has not finished (still running, or Failed, which has no completion time) is read from its start to now and the page's
  * clock keeps it current. kubectl and the mock read it the same way; a Job that never started has none.
  */
-function durationCell({ startedAt, finishedAt }: JobRow, now: number): Cell {
+function durationCell({ startedAt, finishedAt }: JobRow): Cell {
   if (startedAt === undefined) {
     return none('The Job has not started.');
   }
 
-  return finishedAt === undefined
-    ? { kind: 'elapsed', since: startedAt, text: formatElapsed(Math.floor((now - startedAt) / 1000)) }
-    : { kind: 'text', text: formatElapsed((finishedAt - startedAt) / 1000) };
+  return { kind: 'elapsed', since: startedAt, ...(finishedAt === undefined ? {} : { until: finishedAt }) };
 }
 
 /** The reader of the Pod template of a Job: the Containers tab reads it, and so does Forward port, which keeps what it read for each record, so that a template is read once. */
@@ -153,7 +151,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Job has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The Job has no creation time.'),
     },
   ],
   // The page of one Job (`./detail.ts`), drawn by the generic detail page.

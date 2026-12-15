@@ -61,7 +61,7 @@ export const runtimeClassDefinition: KindDefinition<RuntimeClassRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The RuntimeClass has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The RuntimeClass has no creation time.'),
     },
   ],
   // The page of one RuntimeClass (`./detail.ts`), drawn by the generic detail page. The Pods and workloads that name it are one step up the history, grouped under what makes them, in every namespace.

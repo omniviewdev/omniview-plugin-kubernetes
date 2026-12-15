@@ -1,6 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
-import { ageCell, statusCell, textCell } from '../display';
-import { bytesText } from '../fields';
+import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
 import { persistentVolumeClaimOf, persistentVolumeOverview } from './detail';
@@ -107,10 +106,7 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
       id: 'capacity',
       sortValue: (row) => row.capacity,
       display: ({ capacity }) =>
-        textCell(
-          capacity === undefined ? undefined : bytesText(capacity),
-          'The PersistentVolume states no capacity.',
-        ),
+        quantityCell(capacity, 'bytes', 'The PersistentVolume states no capacity.'),
     },
     {
       id: 'status',
@@ -130,8 +126,8 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The PersistentVolume has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The PersistentVolume has no creation time.'),
     },
   ],
   // The page of one PersistentVolume (`./detail.ts`), drawn by the generic detail page. A volume lives in no namespace: its name alone says which.

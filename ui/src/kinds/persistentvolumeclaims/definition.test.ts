@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { hostRecord } from '../testing';
+import { hostRecord, quantityText } from '../testing';
 
 import { persistentVolumeClaimDefinition } from './definition';
 import {
@@ -11,8 +11,6 @@ import {
 
 // The PersistentVolumeClaim definition, as the mock's `PRINTER.PersistentVolumeClaim` has it (MOCK k8s-resource-definitions.js:829-833; ch17 K60.3): after the name, Status, Volume, Capacity, Storage class and
 // Age. The wide set (Access modes, Volume mode, Requested) and the Columns chooser's wait for the list page to have them.
-
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
 const row = (object: unknown): PersistentVolumeClaimRow =>
   persistentVolumeClaimRow(hostRecord(object, 'row:1', persistentVolumeClaimDefinition.type));
@@ -27,7 +25,7 @@ const claim = (extra: Record<string, unknown>, metadata: Record<string, unknown>
     ...extra,
   });
 const cell = (id: string, target: PersistentVolumeClaimRow) =>
-  persistentVolumeClaimDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  persistentVolumeClaimDefinition.fields.find((field) => field.id === id)!.display(target);
 const sortOf = (id: string, target: PersistentVolumeClaimRow) =>
   persistentVolumeClaimDefinition.fields.find((field) => field.id === id)!.sortValue(target);
 
@@ -241,24 +239,19 @@ describe('the cells', () => {
   it("draws the word with its role, the volume, the capacity in the mock's units, the class and the age", () => {
     expect(cell('status', bound)).toEqual({
       kind: 'status',
-      raw: 'Bound',
       label: 'Bound',
       role: 'healthy',
     });
     expect(cell('status', terminating)).toEqual({
       kind: 'status',
-      raw: 'Terminating',
       label: 'Terminating',
       role: 'progress',
     });
     expect(cell('volume', bound)).toEqual({ kind: 'text', text: 'pv-data' });
-    expect(cell('capacity', bound)).toEqual({ kind: 'text', text: '1 GiB' });
-    expect(cell('capacity', claim({ status: { capacity: { storage: '1536Mi' } } }))).toEqual({
-      kind: 'text',
-      text: '1.5 GiB',
-    });
+    expect(quantityText(cell('capacity', bound))).toBe('1 GiB');
+    expect(quantityText(cell('capacity', claim({ status: { capacity: { storage: '1536Mi' } } })))).toBe('1.5 GiB');
     expect(cell('storageClass', bound)).toEqual({ kind: 'text', text: 'standard' });
-    expect(cell('age', bound)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', bound)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it("draws a dash that says why where the object states nothing, and for a Lost claim that never had a capacity: the object states none, and kubectl's `0` is the zero Quantity", () => {

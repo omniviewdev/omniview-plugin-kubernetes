@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { bytesText, formatAge } from '../fields';
-import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
+
+import { bytesText } from '../fields';
+import { ageWindow, hostRecord, idOf, kubectlSeconds, quantityText, type Capture, type CapturedObject } from '../testing';
 
 import { configMapDefinition } from './definition';
 import { configMapRow } from './row';
@@ -42,22 +44,22 @@ for (const capture of golden.captures) {
 
         it('Keys: the number kubectl prints as DATA', () => {
           expect(row.keys).toBe(Number(cell(cells, 'Data')));
-          expect(field('keys').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Data'), mono: true });
+          expect(field('keys').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Data'), mono: true });
         });
 
         it('Key names: the keys of data and binaryData, in order, the first three in the cell', () => {
           const names = [...Object.keys(object.data ?? {}), ...Object.keys(object.binaryData ?? {})].sort();
           expect(row.names).toEqual(names);
-          expect(field('names').display(row, now).kind).toBe(names.length === 0 ? 'none' : 'text');
+          expect(field('names').display(row).kind).toBe(names.length === 0 ? 'none' : 'text');
         });
 
         it('Size: the bytes of the values, in the mock\'s units', () => {
           expect(row.size).toBe(bytesOf(object));
-          expect(field('size').display(row, now)).toEqual({ kind: 'text', text: bytesText(bytesOf(object)) });
+          expect(quantityText(field('size').display(row))).toBe(bytesText(bytesOf(object)));
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.
@@ -83,7 +85,7 @@ describe('the fixture covers what the list has to show', () => {
     expect(rows.get('more/many-keys')).toMatchObject({ keys: 5, names: ['alpha', 'bravo', 'charlie', 'delta', 'echo'], size: 5 });
     // `readme` is 24 bytes of text and `blob` decodes to the ten bytes of AAECAwQFBgcICQ==.
     expect(rows.get('more/binary')).toMatchObject({ keys: 2, names: ['blob', 'readme'], size: 24 + 10 });
-    expect(field('size').display(rows.get('more/bulk')!, 0)).toEqual({ kind: 'text', text: '1 KiB' });
+    expect(quantityText(field('size').display(rows.get('more/bulk')!))).toBe('1 KiB');
     expect(rows.size).toBe(25);
   });
 });

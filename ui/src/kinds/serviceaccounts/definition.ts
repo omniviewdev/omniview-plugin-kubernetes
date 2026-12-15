@@ -76,8 +76,8 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The ServiceAccount has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The ServiceAccount has no creation time.'),
     },
   ],
   // The page of one ServiceAccount (`./detail.ts`), drawn by the generic detail page.

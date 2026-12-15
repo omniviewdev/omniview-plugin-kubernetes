@@ -7,8 +7,6 @@ import { nodeIsReady, nodeRow, nodeSearchText, type NodeRow } from './row';
 
 // A Node lives in no namespace. Its internal IP comes from the status addresses.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): NodeRow => nodeRow(hostRecord(object, 'row:1', nodeDefinition.type));
 const ready = (status: string) => ({ type: 'Ready', status });
 const node = (
@@ -33,7 +31,7 @@ const wellStatus = {
 };
 const well = node({}, wellStatus);
 const cell = (id: string, target: NodeRow = well) =>
-  nodeDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  nodeDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -233,7 +231,6 @@ describe('the cells', () => {
   it("draws the word with its role, and the version as three numbers with the whole version in the tip (the mock's `v1.31.4`)", () => {
     expect(cell('status')).toEqual({
       kind: 'status',
-      raw: 'Ready',
       label: 'Ready',
       role: 'healthy',
     });

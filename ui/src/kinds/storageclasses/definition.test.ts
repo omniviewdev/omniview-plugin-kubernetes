@@ -9,14 +9,12 @@ import { storageClassRow, storageClassSearchText, type StorageClassRow } from '.
 // Age. The Columns chooser's (Default, Mount options) wait for the list page to have them. A StorageClass lives in no namespace and has no state.
 // Its fields are at the top of the object (it has no spec or status).
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): StorageClassRow =>
   storageClassRow(hostRecord(object, 'row:1', storageClassDefinition.type));
 const storageClass = (extra: Record<string, unknown>) =>
   row({ metadata: { name: 'fast', creationTimestamp: '2026-11-17T20:00:00Z' }, ...extra });
 const cell = (id: string, target: StorageClassRow) =>
-  storageClassDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  storageClassDefinition.fields.find((field) => field.id === id)!.display(target);
 const sortOf = (id: string, target: StorageClassRow) =>
   storageClassDefinition.fields.find((field) => field.id === id)!.sortValue(target);
 
@@ -205,7 +203,7 @@ describe('the cells', () => {
     expect(cell('reclaimPolicy', full)).toEqual({ kind: 'text', text: 'Retain' });
     expect(cell('binding', full)).toEqual({ kind: 'text', text: 'WaitForFirstConsumer' });
     expect(cell('expansion', full)).toEqual({ kind: 'text', text: 'Yes' });
-    expect(cell('age', full)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', full)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('draws No for an object that states no expansion', () => {

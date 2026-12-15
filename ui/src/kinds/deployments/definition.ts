@@ -106,8 +106,8 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The Deployment has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The Deployment has no creation time.'),
     },
   ],
   // The page of one Deployment (`./detail.ts`), drawn by the generic detail page. It places the tabs of `deployment-tabs` and the menu of its header (`deployment-actions`), and says the tabs ahead of its data (`tabPoints`), which is also what lets a row's menu open one of them.

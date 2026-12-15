@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture } from '../testing';
@@ -37,7 +38,7 @@ for (const capture of golden.captures) {
         const row = cronJobRow(hostRecord(object, undefined, cronJobDefinition.type));
 
         it('Schedule: the text kubectl prints', () => {
-          expect(field('schedule').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Schedule') });
+          expect(field('schedule').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Schedule') });
         });
 
         it('Status: the word of kubectl\'s SUSPEND, and the word written down for this state', () => {
@@ -47,12 +48,12 @@ for (const capture of golden.captures) {
 
         it('Active: the number of Jobs kubectl prints', () => {
           expect(row.active).toBe(Number(cell(cells, 'Active')));
-          expect(field('active').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Active'), mono: true });
+          expect(field('active').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Active'), mono: true });
         });
 
         it('Last schedule: the span its cell says stands for kubectl\'s, and a CronJob that has not run says <none> where the list has a dash', () => {
           const printed = cell(cells, 'Last Schedule');
-          const shown = field('lastSchedule').display(row, now);
+          const shown = field('lastSchedule').display(row);
 
           if (printed === '<none>') {
             expect(shown.kind).toBe('none');
@@ -63,19 +64,19 @@ for (const capture of golden.captures) {
             throw new Error(`the Last schedule cell is a ${shown.kind}`);
           }
 
-          const [from, to] = ageWindow(shown.text);
+          const [from, to] = ageWindow(compactAge(new Date(shown.at), now).text);
           const seconds = kubectlSeconds(printed);
           expect(seconds).toBeGreaterThanOrEqual(from - 1);
           expect(seconds).toBeLessThan(to + 1);
         });
 
         it('Age: the span its cell says stands for kubectl\'s', () => {
-          const shown = field('age').display(row, now);
+          const shown = field('age').display(row);
           if (shown.kind !== 'age') {
             throw new Error(`the Age cell is a ${shown.kind}`);
           }
 
-          const [from, to] = ageWindow(shown.text);
+          const [from, to] = ageWindow(compactAge(new Date(shown.at), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

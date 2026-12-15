@@ -1,4 +1,6 @@
-import { column, typeOf, type Cell, type KindDefinition } from '../definition';
+import type { Cell } from '@omniviewdev/kit';
+
+import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
@@ -126,7 +128,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The Node has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The Node has no creation time.'),
     },
   ],
   // A Node lives in no namespace. The page owns its privileged shell session; the host adds catalog actions.

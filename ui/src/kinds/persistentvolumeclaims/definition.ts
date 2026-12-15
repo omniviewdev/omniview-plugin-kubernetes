@@ -1,6 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
-import { ageCell, statusCell, textCell } from '../display';
-import { bytesText } from '../fields';
+import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
 import { persistentVolumeClaimOverview } from './detail';
@@ -113,10 +112,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
       id: 'capacity',
       sortValue: (row) => row.capacity,
       display: ({ capacity }) =>
-        textCell(
-          capacity === undefined ? undefined : bytesText(capacity),
-          'The claim has no capacity yet.',
-        ),
+        quantityCell(capacity, 'bytes', 'The claim has no capacity yet.'),
     },
     {
       id: 'storageClass',
@@ -126,8 +122,8 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The PersistentVolumeClaim has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The PersistentVolumeClaim has no creation time.'),
     },
   ],
   // The page of one PersistentVolumeClaim (`./detail.ts`), drawn by the generic detail page.

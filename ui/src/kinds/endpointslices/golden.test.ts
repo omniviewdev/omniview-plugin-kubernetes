@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { endpointSliceDefinition } from './definition';
@@ -73,12 +73,12 @@ for (const capture of golden.captures) {
         const row = endpointSliceRow(hostRecord(object, undefined, endpointSliceDefinition.type));
 
         it('Address type: the word kubectl prints', () => {
-          expect(field('addressType').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'AddressType') });
+          expect(field('addressType').display(row)).toEqual({ kind: 'text', text: cell(cells, 'AddressType') });
         });
 
         it('Ports: the numbers kubectl prints, in the order of the object, each with the protocol the object states, and a dash where kubectl prints <unset>', () => {
           const printed = cell(cells, 'Ports');
-          const display = field('ports').display(row, now);
+          const display = field('ports').display(row);
           if (printed === '<unset>') {
             expect(row.ports).toBeUndefined();
             expect(display).toEqual({ kind: 'none', reason: 'The slice has no ports.' });
@@ -96,7 +96,7 @@ for (const capture of golden.captures) {
 
         it('Endpoints: the addresses kubectl prints, the first two in the cell, the rest counted, and a dash where kubectl prints <unset>', () => {
           const printed = cell(cells, 'Endpoints');
-          const display = field('endpoints').display(row, now);
+          const display = field('endpoints').display(row);
           if (printed === '<unset>') {
             expect(row.endpoints).toBeUndefined();
             expect(display).toEqual({ kind: 'none', reason: 'The slice has no endpoints.' });
@@ -118,7 +118,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

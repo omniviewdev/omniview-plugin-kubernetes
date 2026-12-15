@@ -75,7 +75,7 @@ function stateOf(record: HostRecord | undefined) {
 const AGE: KindField<KindRow> = {
   id: 'age',
   sortValue: (row) => row.createdAt,
-  display: ({ createdAt }, now) => ageCell(createdAt, now, 'The object has no creation time.'),
+  display: ({ createdAt }) => ageCell(createdAt, 'The object has no creation time.'),
 };
 
 /** An age says no reference to another object. */

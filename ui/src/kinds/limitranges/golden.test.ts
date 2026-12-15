@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, type Capture, type CapturedObject } from '../testing';
 
 import { limitRangeDefinition } from './definition';
@@ -42,14 +42,14 @@ for (const capture of golden.captures) {
 
         it('Items: the number of entries of spec.limits, which kubectl does not print', () => {
           expect(row.items).toBe(object.spec.limits.length);
-          expect(field('items').display(row, now)).toEqual({ kind: 'text', text: String(object.spec.limits.length), mono: true });
+          expect(field('items').display(row)).toEqual({ kind: 'text', text: String(object.spec.limits.length), mono: true });
         });
 
         it('Types: the type of each entry of spec.limits, once each and in order, which kubectl does not print', () => {
           // The cell holds the first three and the number of the rest: no entry of the fixture has more than three types, so the whole list is in the text.
           expect(types.length).toBeLessThanOrEqual(3);
           expect(row.types).toEqual(types);
-          expect(field('types').display(row, now)).toEqual({ kind: 'text', text: types.join(', ') });
+          expect(field('types').display(row)).toEqual({ kind: 'text', text: types.join(', ') });
         });
 
         it('Age: kubectl prints CREATED AT, the time the object was made; its age at the server\'s clock lies in the span our one unit stands for', () => {
@@ -58,10 +58,10 @@ for (const capture of golden.captures) {
 
           // The age kubectl would print: the clock of the server less the time it printed. Both are whole seconds, so there is no second to give either way.
           const printed = (now - Date.parse(created)) / 1000;
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           expect(printed).toBeGreaterThanOrEqual(from);
           expect(printed).toBeLessThan(to);
-          expect(field('age').display(row, now)).toMatchObject({ kind: 'age', createdAt: Date.parse(created), text: formatAge(Date.parse(created), now).text });
+          expect(field('age').display(row)).toMatchObject({ kind: 'age', at: Date.parse(created) });
         });
 
         it('Name and namespace: the identity kubectl prints, with no tail kept: a LimitRange\'s name is not generated', () => {

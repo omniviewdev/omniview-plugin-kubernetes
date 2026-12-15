@@ -130,8 +130,8 @@ export const storageClassDefinition: KindDefinition<StorageClassRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The StorageClass has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The StorageClass has no creation time.'),
     },
   ],
   // The page of one StorageClass (`./detail.ts`), drawn by the generic detail page.

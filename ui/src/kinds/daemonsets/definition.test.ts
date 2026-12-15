@@ -8,8 +8,6 @@ import { daemonSetRow, type DaemonSetRow } from './row';
 // The DaemonSet definition, as the mock's `PRINTER.DaemonSet` has it (MOCK k8s-resource-definitions.js:750-753; ch17 K60.3): Status, Desired, Ready, Up-to-date and Age after the name; the wide set
 // (Available, Current, Images) and the Node selector wait for the list page to have them.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, omitted?: string[]): DaemonSetRow => {
   const host = hostRecord(object, 'row:1', daemonSetDefinition.type);
   return daemonSetRow(omitted === undefined ? host : {
@@ -21,7 +19,7 @@ const daemon = (status: Record<string, unknown> | undefined) =>
   row({ metadata: { name: 'node-agent', namespace: 'monitoring', creationTimestamp: '2026-11-02T20:00:00Z' }, spec: {}, ...(status === undefined ? {} : { status }) });
 
 const well = daemon({ desiredNumberScheduled: 3, currentNumberScheduled: 3, numberReady: 3, updatedNumberScheduled: 3, numberAvailable: 3 });
-const cell = (id: string, target: DaemonSetRow = well) => daemonSetDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: DaemonSetRow = well) => daemonSetDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -114,8 +112,8 @@ describe('the cells', () => {
   });
 
   it('draws the state with its role', () => {
-    expect(cell('status')).toEqual({ kind: 'status', raw: 'Available', label: 'Available', role: 'healthy' });
-    expect(cell('status', daemon({ desiredNumberScheduled: 3, numberReady: 2, numberAvailable: 2, updatedNumberScheduled: 3 }))).toEqual({ kind: 'status', raw: 'Partially ready', label: 'Partially ready', role: 'attention' });
+    expect(cell('status')).toEqual({ kind: 'status', label: 'Available', role: 'healthy' });
+    expect(cell('status', daemon({ desiredNumberScheduled: 3, numberReady: 2, numberAvailable: 2, updatedNumberScheduled: 3 }))).toEqual({ kind: 'status', label: 'Partially ready', role: 'attention' });
   });
 
   it('holds the counts the API omits when zero (Up-to-date, Available) as zero, and the two it never omits (Desired, Ready) as unknown when they are absent: a dash and no state word, never Scaled to zero', () => {

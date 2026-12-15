@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { detailTarget } from '../index';
 import { hostRecord } from '../testing';
 
 import { clusterRoleBindingDefinition } from './definition';
@@ -13,14 +14,12 @@ import {
 // the name, Role (`roleRef`: the name alone, with `Kind/name` in the tip, when the kind is the one a ClusterRoleBinding implies, a ClusterRole), Subjects (the name of each subject, the first two) and
 // Age. The mock's Users, Groups and Service accounts columns wait for the Columns chooser. It is the shape of a RoleBinding (`../rolebindings`) with no namespace.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): ClusterRoleBindingRow =>
   clusterRoleBindingRow(hostRecord(object, 'row:1', clusterRoleBindingDefinition.type));
 const binding = (extra: Record<string, unknown>) =>
   row({ metadata: { name: 'k2b2-readers', creationTimestamp: '2026-11-17T20:00:00Z' }, ...extra });
 const cell = (id: string, target: ClusterRoleBindingRow) =>
-  clusterRoleBindingDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  clusterRoleBindingDefinition.fields.find((field) => field.id === id)!.display(target, detailTarget);
 
 const roleRef = (kind: string, name: string) => ({
   apiGroup: 'rbac.authorization.k8s.io',
@@ -208,7 +207,7 @@ describe('the cells', () => {
   it('draws the name of a ClusterRole, which a ClusterRoleBinding implies, with Kind/name in the tip', () => {
     expect(cell('role', binding({ roleRef: roleRef('ClusterRole', 'cluster-admin') }))).toEqual({
       kind: 'ref',
-      ref: { kind: 'ClusterRole', name: 'cluster-admin' },
+      to: detailTarget({ kind: 'ClusterRole', name: 'cluster-admin' }),
       text: 'cluster-admin',
       tip: 'ClusterRole/cluster-admin',
     });
@@ -257,9 +256,7 @@ describe('the cells', () => {
   it('draws the age in one unit, with the time in the tip, and a dash that says why for an object with no creation time', () => {
     expect(cell('age', binding({}))).toEqual({
       kind: 'age',
-      createdAt: Date.UTC(2026, 10, 17, 20, 0, 0),
-      text: '2d',
-      long: '2026-11-17 20:00 UTC · 2 days ago',
+      at: Date.UTC(2026, 10, 17, 20, 0, 0),
     });
     expect(cell('age', row({ metadata: { name: 'x' } }))).toEqual({
       kind: 'none',

@@ -1,6 +1,8 @@
-import type { Cell, Ratio } from './definition';
+import type { Cell, StatusRole, UnitId } from '@omniviewdev/kit';
+
+import type { Ratio, Resolve } from './definition';
 import type { ObjectRef } from './detail/overview';
-import { formatAge, namesText } from './fields';
+import { namesText } from './fields';
 import type { KindStatus } from './status';
 
 // The cells of the closed vocabulary (`definition.ts`), made the way every kind makes them: a count in the code face and grouped, a ratio, a state with its role, an age, and a dash that says
@@ -15,8 +17,14 @@ export const textCell = (text: string | undefined, reason: string, code = false)
   text === undefined ? none(reason) : { kind: 'text', text, ...(code ? { mono: true as const } : {}) };
 
 /** A reference to another object, drawn as a link when its kind has a page; a dash that says why where there is none. */
-export const refCell = (ref: ObjectRef | undefined, text: string | undefined, reason: string): Cell =>
-  ref === undefined || text === undefined ? none(reason) : { kind: 'ref', ref, text };
+export function refCell(ref: ObjectRef | undefined, text: string | undefined, reason: string, resolve: Resolve | undefined, tip?: string): Cell {
+  if (ref === undefined || text === undefined) {
+    return none(reason);
+  }
+
+  const to = resolve?.(ref);
+  return { kind: 'ref', text, ...(to === undefined ? {} : { to }), ...(tip === undefined ? {} : { tip }) };
+}
 
 /** The first `max` names of a list, how many more there are, and every name in the tip; a dash that says why for a list with no name. */
 export function namesCell(names: readonly string[] | undefined, max: number, reason: string, code = false): Cell {
@@ -47,7 +55,24 @@ export function watchedRatioCell(ratio: Ratio | undefined, reason: string): Cell
   }
 
   const text = `${ratio.ready}/${ratio.total}`;
-  return ratio.ready < ratio.total ? { kind: 'status', raw: text, label: text, role: 'attention', tip: `${ratio.ready} of ${ratio.total} ready` } : mono(text);
+  return ratio.ready < ratio.total ? { kind: 'status', label: text, role: 'attention', tip: `${ratio.ready} of ${ratio.total} ready` } : mono(text);
+}
+
+const BOOLEAN_WORD = /^(?:yes|no|true|false)$/i;
+
+/** A state with its role: work that waits to start (`Pending`) is drawn with the clock, work under way with the loader (design 13 SR1; plan E8). No state is a dash that says why. */
+export function stateCell(state: { readonly word: string; readonly role: StatusRole; readonly tip?: string | undefined } | undefined, reason: string): Cell {
+  if (state === undefined) {
+    return none(reason);
+  }
+
+  const { word, role, tip } = state;
+  // The kit's status draws a bare boolean as plain words and drops its tip (a condition named `Yes` or `False`), so the words keep their message as a text cell.
+  if (tip !== undefined && BOOLEAN_WORD.test(word)) {
+    return { kind: 'text', text: word, tip };
+  }
+
+  return { kind: 'status', label: word, role, ...(role === 'progress' && word === 'Pending' ? { queued: true as const } : {}), ...(tip === undefined ? {} : { tip }) };
 }
 
 /** A state: the glyph of its role and the platform's word; a word the table has no role for is plain text, never guessed (SR1). */
@@ -56,8 +81,10 @@ export function statusCell(status: KindStatus | undefined, reason: string): Cell
     return none(reason);
   }
 
-  return status.role === undefined ? { kind: 'text', text: status.word } : { kind: 'status', raw: status.word, label: status.word, role: status.role };
+  return status.role === undefined ? { kind: 'text', text: status.word } : stateCell({ word: status.word, role: status.role }, reason);
 }
 
-export const ageCell = (createdAt: number | undefined, now: number, reason: string): Cell =>
-  createdAt === undefined ? none(reason) : { kind: 'age', createdAt, ...formatAge(createdAt, now) };
+export const ageCell = (createdAt: number | undefined, reason: string): Cell => (createdAt === undefined ? none(reason) : { kind: 'age', at: createdAt });
+
+/** An amount in an SDK unit (`bytes`), said by the kit's `formatUnit`; a dash that says why where the object states none. */
+export const quantityCell = (value: number | undefined, unit: UnitId, reason: string): Cell => (value === undefined ? none(reason) : { kind: 'quantity', value, unit });

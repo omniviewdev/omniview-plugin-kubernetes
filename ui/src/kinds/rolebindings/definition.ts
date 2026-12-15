@@ -53,7 +53,7 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
     {
       id: 'role',
       sortValue: ({ role }) => (role === undefined ? undefined : `${role.kind}/${role.name}`),
-      display: ({ role, namespace }) => roleCell(role, 'Role', namespace),
+      display: ({ role, namespace }, resolve) => roleCell(role, 'Role', resolve, namespace),
     },
     // The first two names and the number of the rest, as the mock's `listText` with `max: 2`; the whole list is the tip.
     {
@@ -69,8 +69,8 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The RoleBinding has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The RoleBinding has no creation time.'),
     },
   ],
   // The page of one RoleBinding (`./detail.ts`), drawn by the generic detail page.

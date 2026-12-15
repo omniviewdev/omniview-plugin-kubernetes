@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { endpointsDefinition } from './definition';
@@ -83,7 +83,7 @@ for (const capture of golden.captures) {
 
         it('Endpoints: the entries kubectl prints, in its order; the first two in the cell, the rest counted, and a dash where kubectl prints <none> or nothing', () => {
           const printed = cell(cells, 'Endpoints');
-          const display = field('endpoints').display(row, now);
+          const display = field('endpoints').display(row);
           if (printed === '<none>' || printed === '') {
             // <none>: the object has no subset. The empty cell: a subset whose addresses are all not ready.
             expect(row.endpoints).toBeUndefined();
@@ -105,7 +105,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

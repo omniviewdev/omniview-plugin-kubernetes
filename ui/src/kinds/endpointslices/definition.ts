@@ -78,7 +78,7 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) => ageCell(createdAt, now, 'The slice has no creation time.'),
+      display: ({ createdAt }) => ageCell(createdAt, 'The slice has no creation time.'),
     },
   ],
 };

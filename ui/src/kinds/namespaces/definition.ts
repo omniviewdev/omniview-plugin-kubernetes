@@ -84,8 +84,8 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The Namespace has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The Namespace has no creation time.'),
     },
   ],
   // The page of one Namespace (`./detail.ts`), drawn by the generic detail page. It lives in no namespace: its route is its name.

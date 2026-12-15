@@ -61,7 +61,7 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
     {
       id: 'role',
       sortValue: ({ role }) => (role === undefined ? undefined : `${role.kind}/${role.name}`),
-      display: ({ role }) => roleCell(role, 'ClusterRole'),
+      display: ({ role }, resolve) => roleCell(role, 'ClusterRole', resolve),
     },
     // The first two names and the number of the rest, as the mock's `listText` with `max: 2`; the whole list is the tip.
     {
@@ -77,8 +77,8 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The ClusterRoleBinding has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The ClusterRoleBinding has no creation time.'),
     },
   ],
   // The page of one ClusterRoleBinding (`../rolebindings/detail.ts`), drawn by the generic detail page.

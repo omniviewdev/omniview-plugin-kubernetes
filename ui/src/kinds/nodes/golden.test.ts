@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture } from '../testing';
 
 import { nodeDefinition } from './definition';
@@ -46,21 +46,21 @@ for (const capture of golden.captures) {
         it('Version: the kubelet version kubectl prints, three numbers in the cell and the whole in the tip', () => {
           const printed = cell(cells, 'Version');
           expect(row.version).toBe(printed);
-          expect(field('version').display(row, now)).toMatchObject({
+          expect(field('version').display(row)).toMatchObject({
             kind: 'text',
             text: /^v?\d+\.\d+\.\d+/.exec(printed)?.[0],
           });
         });
 
         it('Internal IP: the address kubectl prints with -o wide', () => {
-          expect(field('address').display(row, now)).toMatchObject({
+          expect(field('address').display(row)).toMatchObject({
             kind: 'text',
             text: cell(cells, 'Internal-IP'),
           });
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

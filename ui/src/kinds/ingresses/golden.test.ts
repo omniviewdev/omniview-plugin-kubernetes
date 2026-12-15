@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture } from '../testing';
 
 import { ingressDefinition } from './definition';
@@ -54,25 +54,25 @@ for (const capture of golden.captures) {
 
         it('Class: the class kubectl prints, and a dash where it prints <none>', () => {
           const printed = cell(cells, 'Class');
-          expect(field('class').display(row, now)).toEqual(printed === '<none>' ? { kind: 'none', reason: 'The Ingress names no class.' } : { kind: 'text', text: printed });
+          expect(field('class').display(row)).toEqual(printed === '<none>' ? { kind: 'none', reason: 'The Ingress names no class.' } : { kind: 'text', text: printed });
         });
 
         it('Hosts: the hosts kubectl prints, joined by a comma and a space; an Ingress with no rules has none where kubectl prints *', () => {
           const printed = cell(cells, 'Hosts');
-          expect(field('hosts').display(row, now)).toEqual(printed === '*' ? { kind: 'none', reason: 'The Ingress has no rules.' } : { kind: 'text', text: printed.split(',').join(', ') });
+          expect(field('hosts').display(row)).toEqual(printed === '*' ? { kind: 'none', reason: 'The Ingress has no rules.' } : { kind: 'text', text: printed.split(',').join(', ') });
         });
 
         it('Address: the address kubectl prints, and a dash where it prints nothing', () => {
           const printed = cell(cells, 'Address');
-          expect(field('address').display(row, now)).toEqual(printed === '' ? { kind: 'none', reason: 'No controller has given the Ingress an address.' } : { kind: 'text', text: printed.split(',').join(', '), mono: true });
+          expect(field('address').display(row)).toEqual(printed === '' ? { kind: 'none', reason: 'No controller has given the Ingress an address.' } : { kind: 'text', text: printed.split(',').join(', '), mono: true });
         });
 
         it('Ports: the text kubectl prints, 80 or 80, 443', () => {
-          expect(field('ports').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Ports') });
+          expect(field('ports').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Ports') });
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

@@ -9,8 +9,6 @@ import { endpointsRow, endpointsSearchText, type EndpointsRow } from './row';
 // The Endpoints definition, as the mock's `PRINTER.Endpoints` has it (MOCK k8s-resource-definitions.js:780-783; ch17 K60.3): after the name, Endpoints and Age. The wide set (Ready, Not ready) and the Columns
 // chooser's (Namespace, Ports) wait for the list page to have them. An Endpoints object has no state word.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): EndpointsRow =>
   endpointsRow(hostRecord(object, 'row:1', endpointsDefinition.type));
 const endpoints = (subsets: readonly unknown[] | undefined) =>
@@ -23,7 +21,7 @@ const endpoints = (subsets: readonly unknown[] | undefined) =>
     ...(subsets === undefined ? {} : { subsets }),
   });
 const cell = (id: string, target: EndpointsRow) =>
-  endpointsDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  endpointsDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const ips = (...addresses: string[]) => addresses.map((ip) => ({ ip }));
 const http = { name: 'http', port: 8080, protocol: 'TCP' };
@@ -224,7 +222,7 @@ describe('the cells', () => {
   });
 
   it('draws the age', () => {
-    expect(cell('age', one)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', one)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('sorts by the whole list of entries, not by the text the cell cuts it to, and puts an object with none nowhere: its value is missing', () => {

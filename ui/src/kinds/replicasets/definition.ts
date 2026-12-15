@@ -110,8 +110,8 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The ReplicaSet has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The ReplicaSet has no creation time.'),
     },
   ],
   // The page of one ReplicaSet (`./detail.ts`), drawn by the generic detail page.

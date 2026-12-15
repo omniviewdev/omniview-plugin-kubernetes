@@ -8,8 +8,6 @@ import { replicaSetRow, replicaSetSearchText, type ReplicaSetRow } from './row';
 // The ReplicaSet definition, as the mock's `PRINTER.ReplicaSet` has it (MOCK k8s-resource-definitions.js:754-757; ch17 K60.3): after the name, Status, Desired, Current, Ready and Age. The mock has no
 // quick filters for it. The wide set (Images) and the Columns chooser's (Containers, Owner, ...) wait for the list page to have them. A ReplicaSet's name is generated (a Deployment's template hash).
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, omitted?: string[]): ReplicaSetRow => {
   const host = hostRecord(object, 'row:1', replicaSetDefinition.type);
   return replicaSetRow(omitted === undefined ? host : {
@@ -21,7 +19,7 @@ const replicaSet = (spec: Record<string, unknown>, status: Record<string, unknow
   row({ metadata: { name, namespace: 'checkout', creationTimestamp: '2026-11-17T20:00:00Z' }, spec, ...(status === undefined ? {} : { status }) });
 
 const well = replicaSet({ replicas: 3 }, { replicas: 3, readyReplicas: 3, availableReplicas: 3 });
-const cell = (id: string, target: ReplicaSetRow = well) => replicaSetDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: ReplicaSetRow = well) => replicaSetDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -157,7 +155,7 @@ describe('the row: the counts the object states, and the word of the rule over t
 
 describe('the cells', () => {
   it('draws the word with its role, and the counts in the code face, grouped', () => {
-    expect(cell('status')).toEqual({ kind: 'status', raw: 'Ready', label: 'Ready', role: 'healthy' });
+    expect(cell('status')).toEqual({ kind: 'status', label: 'Ready', role: 'healthy' });
     expect(cell('desired')).toEqual({ kind: 'text', text: '3', mono: true });
     expect(cell('current')).toEqual({ kind: 'text', text: '3', mono: true });
     expect(cell('ready')).toEqual({ kind: 'text', text: '3', mono: true });
@@ -172,7 +170,7 @@ describe('the cells', () => {
   });
 
   it('draws the age of the ReplicaSet, and a dash for one with no creation time', () => {
-    expect(cell('age')).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age')).toEqual({ kind: 'age', at: expect.any(Number) });
     expect(cell('age', { ...well, createdAt: undefined })).toEqual({ kind: 'none', reason: 'The ReplicaSet has no creation time.' });
   });
 

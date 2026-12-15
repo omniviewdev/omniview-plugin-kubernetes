@@ -8,12 +8,10 @@ import { serviceRow, serviceSearchText, type ServiceRow } from './row';
 // The Service definition, as the mock's `PRINTER.Service` has it (MOCK k8s-resource-definitions.js:775-780; ch17 K60.3): after the name, Type, Cluster IP, Ports and Age. The wide set (External IP) and the
 // Columns chooser's (Selector, Session affinity, ...) wait for the list page to have them. A Service has no lifecycle state.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown): ServiceRow => serviceRow(hostRecord(object, 'row:1', serviceDefinition.type));
 const service = (spec: Record<string, unknown> | undefined) =>
   row({ metadata: { name: 'cart-api', namespace: 'checkout', creationTimestamp: '2026-11-17T20:00:00Z' }, ...(spec === undefined ? {} : { spec }) });
-const cell = (id: string, target: ServiceRow) => serviceDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: ServiceRow) => serviceDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const web = service({ type: 'ClusterIP', clusterIP: '10.96.95.82', ports: [{ protocol: 'TCP', port: 80, targetPort: 8080 }] });
 

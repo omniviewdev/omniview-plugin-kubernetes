@@ -7,8 +7,6 @@ import { statefulSetRow, type StatefulSetRow } from './row';
 
 // The StatefulSet definition, as the mock's `PRINTER.StatefulSet` has it (MOCK k8s-resource-definitions.js:759-763; ch17 K60.3): Status, Ready, Service and Age after the name.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, omitted?: string[]): StatefulSetRow => {
   const host = hostRecord(object, 'row:1', statefulSetDefinition.type);
   return statefulSetRow(omitted === undefined ? host : {
@@ -21,7 +19,7 @@ const set = (spec: Record<string, unknown>, status: Record<string, unknown> | un
 
 const well = set({ replicas: 2, serviceName: 'cart-cache' }, { replicas: 2, readyReplicas: 2, availableReplicas: 2, updatedReplicas: 2 });
 const half = set({ replicas: 2, serviceName: 'cart-cache' }, { replicas: 2, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 2 });
-const cell = (id: string, target: StatefulSetRow = well) => statefulSetDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: StatefulSetRow = well) => statefulSetDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -111,12 +109,12 @@ describe('the cells', () => {
     expect(cell('name')).toEqual({ kind: 'text', text: 'cart-cache' });
     expect(cell('service')).toEqual({ kind: 'text', text: 'cart-cache' });
     expect(cell('ready')).toEqual({ kind: 'text', text: '2/2', mono: true });
-    expect(cell('ready', half)).toEqual({ kind: 'status', raw: '1/2', label: '1/2', role: 'attention', tip: '1 of 2 ready' });
+    expect(cell('ready', half)).toEqual({ kind: 'status', label: '1/2', role: 'attention', tip: '1 of 2 ready' });
   });
 
   it('draws the state with its role', () => {
-    expect(cell('status')).toEqual({ kind: 'status', raw: 'Available', label: 'Available', role: 'healthy' });
-    expect(cell('status', half)).toEqual({ kind: 'status', raw: 'Partially ready', label: 'Partially ready', role: 'attention' });
+    expect(cell('status')).toEqual({ kind: 'status', label: 'Available', role: 'healthy' });
+    expect(cell('status', half)).toEqual({ kind: 'status', label: 'Partially ready', role: 'attention' });
   });
 
   it('shows a dash with its reason where the object states nothing, never an invented word (ch13 D7)', () => {

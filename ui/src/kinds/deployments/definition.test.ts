@@ -9,8 +9,6 @@ import { deploymentRow, deploymentSearchText, type DeploymentRow } from './row';
 // The Deployment definition, as the mock's `PRINTER.Deployment` has it (MOCK k8s-resource-definitions.js:745-749; ch17 K60.3): Status, Ready, Up-to-date and Age after the name; the wide set
 // (Available, Images) and the Columns chooser wait for the list page to have them.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, omitted?: string[]): DeploymentRow => {
   const host = hostRecord(object, 'row:1', deploymentDefinition.type);
   return deploymentRow(omitted === undefined ? host : {
@@ -23,7 +21,7 @@ const deployment = (spec: Record<string, unknown>, status: Record<string, unknow
 
 const well = deployment({ replicas: 3 }, { replicas: 3, readyReplicas: 3, availableReplicas: 3, updatedReplicas: 3 });
 const half = deployment({ replicas: 2 }, { replicas: 2, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 2 });
-const cell = (id: string, target: DeploymentRow = well) => deploymentDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+const cell = (id: string, target: DeploymentRow = well) => deploymentDefinition.fields.find((field) => field.id === id)!.display(target);
 
 describe('the definition', () => {
   it('names the type, the kind and the nouns', () => {
@@ -139,19 +137,19 @@ describe('the cells', () => {
   });
 
   it('draws the state with its role: the word kept, the glyph the role\'s', () => {
-    expect(cell('status')).toEqual({ kind: 'status', raw: 'Available', label: 'Available', role: 'healthy' });
-    expect(cell('status', half)).toEqual({ kind: 'status', raw: 'Partially ready', label: 'Partially ready', role: 'attention' });
-    expect(cell('status', deployment({ replicas: 2 }, { replicas: 2 }))).toEqual({ kind: 'status', raw: 'Unavailable', label: 'Unavailable', role: 'error' });
-    expect(cell('status', deployment({ replicas: 0 }, {}))).toEqual({ kind: 'status', raw: 'Scaled to zero', label: 'Scaled to zero', role: 'stopped' });
+    expect(cell('status')).toEqual({ kind: 'status', label: 'Available', role: 'healthy' });
+    expect(cell('status', half)).toEqual({ kind: 'status', label: 'Partially ready', role: 'attention' });
+    expect(cell('status', deployment({ replicas: 2 }, { replicas: 2 }))).toEqual({ kind: 'status', label: 'Unavailable', role: 'error' });
+    expect(cell('status', deployment({ replicas: 0 }, {}))).toEqual({ kind: 'status', label: 'Scaled to zero', role: 'stopped' });
   });
 
   it('watches Ready: a count below the wanted one is a state of its own, with the words in its tip (the mock\'s `watch`)', () => {
-    expect(cell('ready', half)).toEqual({ kind: 'status', raw: '1/2', label: '1/2', role: 'attention', tip: '1 of 2 ready' });
+    expect(cell('ready', half)).toEqual({ kind: 'status', label: '1/2', role: 'attention', tip: '1 of 2 ready' });
     expect(cell('ready', deployment({ replicas: 0 }, {}))).toEqual({ kind: 'text', text: '0/0', mono: true });
   });
 
   it('shows the age in one unit, and the absolute time for the tip', () => {
-    expect(cell('age')).toEqual({ kind: 'age', createdAt: Date.UTC(2026, 10, 2, 20, 0, 0), text: '17d', long: '2026-11-02 20:00 UTC · 17 days ago' });
+    expect(cell('age')).toEqual({ kind: 'age', at: Date.UTC(2026, 10, 2, 20, 0, 0) });
   });
 
   it('shows a dash with its reason where the object states nothing, never 0 or an invented word (ch13 D7)', () => {

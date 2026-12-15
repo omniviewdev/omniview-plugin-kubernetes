@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture } from '../testing';
 
 import { storageClassDefinition } from './definition';
@@ -47,15 +47,15 @@ for (const capture of golden.captures) {
           expect(row.provisioner).toBe(cell(cells, 'Provisioner'));
           expect(row.reclaimPolicy).toBe(cell(cells, 'ReclaimPolicy'));
           expect(row.binding).toBe(cell(cells, 'VolumeBindingMode'));
-          expect(field('provisioner').display(row, now)).toEqual({
+          expect(field('provisioner').display(row)).toEqual({
             kind: 'text',
             text: cell(cells, 'Provisioner'),
           });
-          expect(field('reclaimPolicy').display(row, now)).toEqual({
+          expect(field('reclaimPolicy').display(row)).toEqual({
             kind: 'text',
             text: cell(cells, 'ReclaimPolicy'),
           });
-          expect(field('binding').display(row, now)).toEqual({
+          expect(field('binding').display(row)).toEqual({
             kind: 'text',
             text: cell(cells, 'VolumeBindingMode'),
           });
@@ -66,14 +66,14 @@ for (const capture of golden.captures) {
 
           expect(['true', 'false']).toContain(printed);
           expect(row.expansion).toBe(printed === 'true');
-          expect(field('expansion').display(row, now)).toEqual({
+          expect(field('expansion').display(row)).toEqual({
             kind: 'text',
             text: printed === 'true' ? 'Yes' : 'No',
           });
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

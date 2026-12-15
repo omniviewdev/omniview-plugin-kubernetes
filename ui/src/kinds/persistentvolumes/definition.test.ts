@@ -1,14 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { hostRecord } from '../testing';
+import { hostRecord, quantityText } from '../testing';
 
 import { persistentVolumeDefinition } from './definition';
 import { persistentVolumeRow, persistentVolumeSearchText, type PersistentVolumeRow } from './row';
 
 // The PersistentVolume definition, as the mock's `PRINTER.PersistentVolume` has it (MOCK k8s-resource-definitions.js:824-828; ch17 K60.3): after the name, Capacity, Status, Claim, Storage class and Age. The
 // wide set (Access modes, Reclaim policy, Reason) and the Columns chooser's wait for the list page to have them.
-
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
 
 const row = (object: unknown): PersistentVolumeRow =>
   persistentVolumeRow(hostRecord(object, 'row:1', persistentVolumeDefinition.type));
@@ -18,7 +16,7 @@ const volume = (extra: Record<string, unknown>, metadata: Record<string, unknown
     ...extra,
   });
 const cell = (id: string, target: PersistentVolumeRow) =>
-  persistentVolumeDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  persistentVolumeDefinition.fields.find((field) => field.id === id)!.display(target);
 const sortOf = (id: string, target: PersistentVolumeRow) =>
   persistentVolumeDefinition.fields.find((field) => field.id === id)!.sortValue(target);
 
@@ -256,35 +254,24 @@ describe('the row: capacity, the word, the claim and the class', () => {
 
 describe('the cells', () => {
   it("draws the capacity in the mock's units, the word with its role, the claim, the class and the age", () => {
-    expect(cell('capacity', bound)).toEqual({ kind: 'text', text: '1 GiB' });
-    expect(cell('capacity', available)).toEqual({ kind: 'text', text: '2 TiB' });
-    expect(cell('capacity', volume({ spec: { capacity: { storage: '1536Mi' } } }))).toEqual({
-      kind: 'text',
-      text: '1.5 GiB',
-    });
-    expect(cell('capacity', volume({ spec: { capacity: { storage: '500Mi' } } }))).toEqual({
-      kind: 'text',
-      text: '500 MiB',
-    });
-    expect(cell('capacity', volume({ spec: { capacity: { storage: '10Mi' } } }))).toEqual({
-      kind: 'text',
-      text: '10 MiB',
-    });
+    expect(quantityText(cell('capacity', bound))).toBe('1 GiB');
+    expect(quantityText(cell('capacity', available))).toBe('2 TiB');
+    expect(quantityText(cell('capacity', volume({ spec: { capacity: { storage: '1536Mi' } } })))).toBe('1.5 GiB');
+    expect(quantityText(cell('capacity', volume({ spec: { capacity: { storage: '500Mi' } } })))).toBe('500 MiB');
+    expect(quantityText(cell('capacity', volume({ spec: { capacity: { storage: '10Mi' } } })))).toBe('10 MiB');
     expect(cell('status', bound)).toEqual({
       kind: 'status',
-      raw: 'Bound',
       label: 'Bound',
       role: 'healthy',
     });
     expect(cell('status', terminating)).toEqual({
       kind: 'status',
-      raw: 'Terminating',
       label: 'Terminating',
       role: 'progress',
     });
     expect(cell('claim', bound)).toEqual({ kind: 'text', text: 'storage/data' });
     expect(cell('storageClass', bound)).toEqual({ kind: 'text', text: 'standard' });
-    expect(cell('age', bound)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', bound)).toEqual({ kind: 'age', at: expect.any(Number) });
   });
 
   it('draws a dash that says why where the object states nothing', () => {

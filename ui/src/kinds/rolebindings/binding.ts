@@ -1,6 +1,8 @@
+import type { Cell } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
 
-import type { Cell } from '../definition';
+
+import type { Resolve } from '../definition';
 import { none } from '../display';
 import { isObject, objects, text } from '../object';
 
@@ -42,7 +44,7 @@ export function subjectNamesOf(value: unknown): readonly string[] | undefined {
  * The Role cell as the mock draws it (`displayCell`, `'reference'`): a role of the kind the binding implies (`implied`: a RoleBinding's `Role`, a ClusterRoleBinding's `ClusterRole`) is the name alone, with
  * `Kind/name` in the tip; any other kind is `Kind/name` with no tip. A binding that names no role is a dash.
  */
-export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRole', namespace?: string): Cell {
+export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRole', resolve: Resolve | undefined, namespace?: string): Cell {
   if (role === undefined) {
     return none('The binding names no role.');
   }
@@ -50,8 +52,9 @@ export function roleCell(role: RoleRef | undefined, implied: 'Role' | 'ClusterRo
   const whole = `${role.kind}/${role.name}`;
   const label = role.kind === implied ? { text: role.name, tip: whole } : { text: whole };
   if (role.name && role.apiGroup === 'rbac.authorization.k8s.io') {
-    if (role.kind === 'ClusterRole') return { kind: 'ref', ref: { kind: role.kind, name: role.name }, ...label };
-    if (role.kind === 'Role' && namespace) return { kind: 'ref', ref: { kind: role.kind, name: role.name, namespace }, ...label };
+    const ref = role.kind === 'ClusterRole' ? { kind: role.kind, name: role.name } : role.kind === 'Role' && namespace ? { kind: role.kind, name: role.name, namespace } : undefined;
+    const to = ref === undefined ? undefined : resolve?.(ref);
+    if (ref !== undefined) return { kind: 'ref', ...label, ...(to === undefined ? {} : { to }) };
   }
   return { kind: 'text', ...label };
 }

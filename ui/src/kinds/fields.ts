@@ -19,63 +19,6 @@ export function nameTail(name: string): number {
   return /-[a-z0-9]{1,10}$/.exec(name)?.[0].length ?? 0;
 }
 
-export type Age = {
-  /** One unit, rounded down: `42s`, `5m`, `3h`, `17d`; `in 5m` when the cluster's clock is ahead. */
-  readonly text: string;
-  /** The absolute time and the words, for the tip: `2026-11-01 09:00 UTC · 3 days ago`. */
-  readonly long: string;
-};
-
-const counted = (value: number, word: string) => `${value} ${word}${value === 1 ? '' : 's'}`;
-
-function compactAge(seconds: number): string {
-  if (seconds >= 86400) {
-    return `${Math.floor(seconds / 86400)}d`;
-  }
-
-  if (seconds >= 3600) {
-    return `${Math.floor(seconds / 3600)}h`;
-  }
-
-  if (seconds >= 60) {
-    return `${Math.floor(seconds / 60)}m`;
-  }
-
-  return `${Math.max(0, Math.floor(seconds))}s`;
-}
-
-function words(seconds: number): string {
-  if (seconds < 3600) {
-    return counted(Math.max(1, Math.floor(seconds / 60)), 'minute');
-  }
-
-  if (seconds < 86400) {
-    return counted(Math.floor(seconds / 3600), 'hour');
-  }
-
-  if (seconds < 86400 * 60) {
-    return counted(Math.floor(seconds / 86400), 'day');
-  }
-
-  if (seconds < 86400 * 730) {
-    return counted(Math.floor(seconds / 86400 / 30), 'month');
-  }
-
-  return counted(Math.floor(seconds / 86400 / 365), 'year');
-}
-
-/** The age of an object as the mock draws it (MOCK k8s-resource-definitions.js `Cell.age`): one unit in the cell, the exact time in the tip. */
-export function formatAge(createdAt: number, now: number): Age {
-  const delta = (now - createdAt) / 1000;
-  const seconds = Math.abs(delta);
-  const stamp = `${new Date(createdAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-  if (delta < 0) {
-    return { text: `in ${compactAge(seconds)}`, long: `${stamp} · ${seconds < 60 ? 'now' : `in ${words(seconds)}`}` };
-  }
-
-  return { text: compactAge(seconds), long: `${stamp} · ${seconds < 60 ? 'just now' : `${words(seconds)} ago`}` };
-}
-
 const grouped = (value: number): string => Math.round(value).toLocaleString('en-US');
 const oneDecimal = (value: number): string => String(Number(value.toFixed(1)));
 

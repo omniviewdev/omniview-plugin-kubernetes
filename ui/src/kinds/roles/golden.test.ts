@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, type Capture, type CapturedObject } from '../testing';
 
 import { roleDefinition } from './definition';
@@ -45,13 +45,13 @@ for (const capture of golden.captures) {
         it('Rules: the number of rules the object holds, zero for the null the API sends', () => {
           const rules = object.rules?.length ?? 0;
           expect(row.rules).toBe(rules);
-          expect(field('rules').display(row, now)).toEqual({ kind: 'text', text: String(rules), mono: true });
+          expect(field('rules').display(row)).toEqual({ kind: 'text', text: String(rules), mono: true });
         });
 
         it('Resources: the resources of the rules, else their URLs, once each, the first three in the cell and the whole list in the tip', () => {
           const names = reached(object.rules);
           expect(row.resources).toEqual(names);
-          expect(field('resources').display(row, now)).toEqual(
+          expect(field('resources').display(row)).toEqual(
             names.length === 0
               ? { kind: 'none', reason: 'The role grants no resource.' }
               : names.length > 3
@@ -63,12 +63,12 @@ for (const capture of golden.captures) {
         it('Age: the age of kubectl\'s Created At lies in the span our one unit stands for', () => {
           // kubectl prints the timestamp; the age it would print is the server's clock less that timestamp, in whole seconds.
           const printed = Math.floor((now - Date.parse(cell(cells, 'Created At'))) / 1000);
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
 
           expect(row.createdAt).toBe(Date.parse(cell(cells, 'Created At')));
           expect(printed).toBeGreaterThanOrEqual(from);
           expect(printed).toBeLessThan(to);
-          expect(field('age').display(row, now)).toMatchObject({ kind: 'age', createdAt: row.createdAt });
+          expect(field('age').display(row)).toMatchObject({ kind: 'age', at: row.createdAt });
         });
 
         it('Name and namespace: the identity kubectl prints, with no tail kept: a Role\'s name is not generated', () => {
@@ -89,7 +89,7 @@ describe('the fixture covers what the list has to show', () => {
     expect(rows.get('access/no-rules')).toMatchObject({ rules: 0, resources: [] });
     expect(rows.get('access/wildcard')).toMatchObject({ rules: 1, resources: ['*'] });
     expect(rows.get('access/many-rules')).toMatchObject({ rules: 4, resources: ['pods', 'pods/log', 'services', 'configmaps', 'deployments', 'statefulsets'] });
-    expect(field('resources').display(rows.get('access/many-rules')!, 0)).toEqual({ kind: 'text', text: 'pods, pods/log, services +3', tip: 'pods, pods/log, services, configmaps, deployments, statefulsets' });
+    expect(field('resources').display(rows.get('access/many-rules')!)).toEqual({ kind: 'text', text: 'pods, pods/log, services +3', tip: 'pods, pods/log, services, configmaps, deployments, statefulsets' });
     expect(rows.get('access/pod-reader')).toMatchObject({ rules: 1, resources: ['pods'] });
     expect(rows.size).toBe(16);
   });

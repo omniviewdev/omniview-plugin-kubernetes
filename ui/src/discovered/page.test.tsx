@@ -1,5 +1,4 @@
-import { LinkProvider, useAge, type LinkHandler } from '@omniviewdev/kit';
-import type * as Kit from '@omniviewdev/kit';
+import { LinkProvider, type LinkHandler } from '@omniviewdev/kit';
 import type { CustomPageContextV1, ListFilterPageViewV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type * as Runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -54,12 +53,6 @@ Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
   get: function get(this: HTMLElement) {
     return this.getAttribute('role') === 'region' ? 1117 : 0;
   },
-});
-
-// The age cell is the one the kit draws with its clock: counting its calls counts the age cells that were drawn.
-vi.mock('@omniviewdev/kit', async (importActual) => {
-  const actual = await importActual<typeof Kit>();
-  return { ...actual, useAge: vi.fn(actual.useAge) };
 });
 
 beforeEach(() => {
@@ -148,15 +141,13 @@ describe('the table of a discovered kind: the columns a person chose', () => {
     return commits;
   }
 
+  /** The age cells drawn: each carries the instant, in UTC, as its tip. */
+  const ageCells = () => document.querySelectorAll('[data-ov-tip*=" UTC · "]');
   const headers = () => screen.getAllByRole('columnheader').map((head) => head.textContent);
   const trigger = () => screen.getByRole('button', { name: 'Columns' });
   const panel = () => screen.getByRole('dialog', { name: 'Columns' });
   const box = (name: string) => within(panel()).getByRole('checkbox', { name });
   const listed = () => [...panel().querySelectorAll('li[data-ov-column]')].map((item) => item.getAttribute('data-ov-column'));
-
-  beforeEach(() => {
-    vi.mocked(useAge).mockClear();
-  });
 
   it('offers the Columns chooser with the columns the table declares, the name among them as one that cannot be hidden, and none where the host keeps no choices', () => {
     mountList(PROMETHEUS, fakeColumns());
@@ -182,13 +173,13 @@ describe('the table of a discovered kind: the columns a person chose', () => {
     const store = fakeColumns({ [scopeOf(PROMETHEUS)]: { order: ALL, hidden: ['age'] } });
     mountList(PROMETHEUS, store);
     expect(headers()).toEqual(['Name', 'Namespace', 'Status']);
-    expect(useAge).not.toHaveBeenCalled();
+    expect(ageCells()).toHaveLength(0);
     expect(screen.getByText('alpha')).toBeVisible();
 
     fireEvent.click(trigger());
     fireEvent.click(box('Age'));
     expect(headers()).toEqual(['Name', 'Namespace', 'Status', 'Age']);
-    expect(vi.mocked(useAge).mock.calls.length).toBeGreaterThanOrEqual(ROWS.length);
+    expect(ageCells()).toHaveLength(ROWS.length);
     expect(store.held(scopeOf(PROMETHEUS))?.hidden ?? []).toEqual([]);
   });
 

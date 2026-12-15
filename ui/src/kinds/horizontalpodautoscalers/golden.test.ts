@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { horizontalPodAutoscalerDefinition } from './definition';
@@ -68,19 +68,19 @@ for (const capture of golden.captures) {
           const word = reading(object.status.conditions);
 
           expect(row.status?.word).toBe(word);
-          expect(field('status').display(row, now)).toEqual(word === undefined ? { kind: 'none', reason: 'The autoscaler has not reported yet.' } : { kind: 'status', raw: word, label: word, role: ROLES[word] });
+          expect(field('status').display(row)).toEqual(word === undefined ? { kind: 'none', reason: 'The autoscaler has not reported yet.' } : { kind: 'status', label: word, role: ROLES[word] });
         });
 
         it('Reference: the reference kubectl prints', () => {
           expect(row.reference).toBe(cell(cells, 'Reference'));
-          expect(field('reference').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Reference') });
+          expect(field('reference').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Reference') });
         });
 
         it('Targets: the targets kubectl prints, in the words of the list: the colon after the resource goes, and what kubectl cannot read, <unknown>, is the dash', () => {
           // The presentation mapping (the mock's `hpaTargets`): kubectl's `cpu: 0%/50%, memory: 304Ki/100Mi` is `cpu 0%/50%, memory 304Ki/100Mi`, and `cpu: <unknown>/80%` is `cpu —/80%`.
           const expected = cell(cells, 'Targets').split(', ').map((piece) => piece.replace(': ', ' ').replace('<unknown>', '—')).join(', ');
 
-          expect(field('targets').display(row, now)).toEqual({ kind: 'text', text: expected });
+          expect(field('targets').display(row)).toEqual({ kind: 'text', text: expected });
         });
 
         it('Replicas: the number kubectl prints; where the object states none, a dash', () => {
@@ -88,7 +88,7 @@ for (const capture of golden.captures) {
 
           // kubectl reads a Go number and prints 0 for a status that holds no `currentReplicas` (the API leaves a zero out, as the `zero` autoscaler's status shows). The list says what the object holds,
           // and where it holds nothing it does not make 0 up: the dash that says why.
-          expect(field('replicas').display(row, now)).toEqual(stated === undefined ? { kind: 'none', reason: 'The autoscaler reports no current replicas.' } : { kind: 'text', text: cell(cells, 'Replicas'), mono: true });
+          expect(field('replicas').display(row)).toEqual(stated === undefined ? { kind: 'none', reason: 'The autoscaler reports no current replicas.' } : { kind: 'text', text: cell(cells, 'Replicas'), mono: true });
           expect(row.replicas).toBe(stated);
           if (stated === undefined) {
             expect(cell(cells, 'Replicas')).toBe('0');
@@ -96,7 +96,7 @@ for (const capture of golden.captures) {
         });
 
         it('Age: kubectl\'s age lies in the span our one unit stands for', () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
 
           // One second either way: the server prints against its own clock, and creationTimestamp is whole seconds.

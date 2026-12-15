@@ -127,8 +127,8 @@ export const horizontalPodAutoscalerDefinition: KindDefinition<HorizontalPodAuto
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The HorizontalPodAutoscaler has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The HorizontalPodAutoscaler has no creation time.'),
     },
   ],
 };

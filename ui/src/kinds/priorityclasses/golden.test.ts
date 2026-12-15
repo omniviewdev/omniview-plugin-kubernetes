@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { compactAge } from '@omniviewdev/kit';
 import { describe, expect, it } from 'vitest';
 
-import { formatAge } from '../fields';
 import { ageWindow, hostRecord, idOf, kubectlSeconds, type Capture, type CapturedObject } from '../testing';
 
 import { priorityClassDefinition } from './definition';
@@ -31,11 +31,11 @@ for (const capture of golden.captures) {
 
         it('Value: the number kubectl prints, grouped', () => {
           expect(row.value).toBe(Number(cell(cells, 'Value')));
-          expect(field('value').display(row, now)).toEqual({ kind: 'text', text: Number(cell(cells, 'Value')).toLocaleString('en-US'), mono: true });
+          expect(field('value').display(row)).toEqual({ kind: 'text', text: Number(cell(cells, 'Value')).toLocaleString('en-US'), mono: true });
         });
 
         it('Global default: Yes or No for the true or false kubectl prints, though the API leaves out a false', () => {
-          expect(field('globalDefault').display(row, now)).toEqual({ kind: 'text', text: cell(cells, 'Global-Default') === 'true' ? 'Yes' : 'No' });
+          expect(field('globalDefault').display(row)).toEqual({ kind: 'text', text: cell(cells, 'Global-Default') === 'true' ? 'Yes' : 'No' });
         });
 
         it('Preemption policy: what kubectl prints wide', () => {
@@ -43,7 +43,7 @@ for (const capture of golden.captures) {
         });
 
         it("Age: kubectl's age lies in the span our one unit stands for", () => {
-          const [from, to] = ageWindow(formatAge(row.createdAt!, now).text);
+          const [from, to] = ageWindow(compactAge(new Date(row.createdAt!), now).text);
           const printed = kubectlSeconds(cell(cells, 'Age'));
           expect(printed).toBeGreaterThanOrEqual(from - 1);
           expect(printed).toBeLessThan(to + 1);

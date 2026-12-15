@@ -59,8 +59,8 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The Endpoints have no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The Endpoints have no creation time.'),
     },
   ],
 };

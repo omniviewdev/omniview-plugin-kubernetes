@@ -1,9 +1,10 @@
-import type { DataTableColumn, KeyValueRow, LinkTarget, PageHeaderCommand, PageHeaderFact, PageHeaderState, TagItem } from '@omniviewdev/kit';
+import { CellView, type DataTableColumn, type KeyValueRow, type LinkTarget, type PageHeaderCommand, type PageHeaderFact, type PageHeaderState, type TagItem } from '@omniviewdev/kit';
 import type { DetailSection, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
 import type { PodPlacement } from '../../extensions/pod';
 import type { ObjectRef } from '../../kinds/detail/overview';
-import { Run, StateCell } from '../../podspec/cells';
+import { stateCell } from '../../kinds/display';
+import { Run } from '../../podspec/cells';
 import { podSpecSections } from '../../podspec/sections';
 import type { ContainersTabView } from '../../podspec/tab/view';
 import type { PodForwardCommand } from '../forward/command';
@@ -43,7 +44,7 @@ const CONDITION_COLUMNS: ReadonlyArray<DataTableColumn<ConditionRow>> = [
     header: 'Condition',
     fit: 'id',
     text: (row) => row.type,
-    cell: (row) => <StateCell state={{ word: row.type, role: row.role, tip: row.message }} name="No condition" />,
+    cell: (row) => <CellView cell={stateCell({ word: row.type, role: row.role, tip: row.message }, 'No condition')} />,
   },
   { id: 'status', header: 'Status', fit: 'fixed', width: 88, cell: (row) => row.status },
   { id: 'reason', header: 'Reason', fit: 'flex', text: (row) => row.reason ?? '', cell: (row) => <Run text={row.reason} name="No reason" tip={row.message ?? row.reason} /> },

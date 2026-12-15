@@ -13,8 +13,6 @@ import {
 // after the name, Status, Reference (the mock's `targetRef`), Targets, Replicas and Age. The mock's wide set (Min pods, Max pods) and its Columns chooser wait for the list page to have them. The mock has a
 // state word and no quick filters for the kind. The objects are autoscaling/v2, which the plugin's catalog reads as the preferred version.
 
-const NOW = Date.UTC(2026, 10, 19, 20, 0, 0);
-
 const row = (object: unknown, paths?: readonly string[]): HorizontalPodAutoscalerRow => {
   const host = hostRecord(object, 'row:1', horizontalPodAutoscalerDefinition.type);
   if (paths === undefined) return horizontalPodAutoscalerRow(host);
@@ -34,7 +32,7 @@ const autoscaler = (
     ...(status === undefined ? {} : { status }),
   });
 const cell = (id: string, target: HorizontalPodAutoscalerRow) =>
-  horizontalPodAutoscalerDefinition.fields.find((field) => field.id === id)!.display(target, NOW);
+  horizontalPodAutoscalerDefinition.fields.find((field) => field.id === id)!.display(target);
 
 const reference = (kind = 'Deployment', name = 'web') => ({
   scaleTargetRef: { apiVersion: 'apps/v1', kind, name },
@@ -394,7 +392,6 @@ describe('the cells', () => {
   it('draws the state with the glyph of its role', () => {
     expect(cell('status', web)).toEqual({
       kind: 'status',
-      raw: 'Scaling active',
       label: 'Scaling active',
       role: 'healthy',
     });
@@ -403,9 +400,9 @@ describe('the cells', () => {
         'status',
         autoscaler(reference(), conditions(['ScalingActive', 'True'], ['ScalingLimited', 'True'])),
       ),
-    ).toEqual({ kind: 'status', raw: 'Limited', label: 'Limited', role: 'attention' });
+    ).toEqual({ kind: 'status', label: 'Limited', role: 'attention' });
     expect(cell('status', autoscaler(reference(), conditions(['ScalingActive', 'False'])))).toEqual(
-      { kind: 'status', raw: 'Unable to scale', label: 'Unable to scale', role: 'error' },
+      { kind: 'status', label: 'Unable to scale', role: 'error' },
     );
   });
 
@@ -456,7 +453,7 @@ describe('the cells', () => {
   });
 
   it('draws the age, and a dash that says why for an object that has no creation time', () => {
-    expect(cell('age', web)).toMatchObject({ kind: 'age', text: '2d' });
+    expect(cell('age', web)).toEqual({ kind: 'age', at: expect.any(Number) });
     expect(cell('age', row({ metadata: { name: 'web', namespace: 'shop' } }))).toEqual({
       kind: 'none',
       reason: 'The HorizontalPodAutoscaler has no creation time.',

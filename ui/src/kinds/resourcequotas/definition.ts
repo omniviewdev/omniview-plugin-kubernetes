@@ -69,8 +69,8 @@ export const resourceQuotaDefinition: KindDefinition<ResourceQuotaRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The ResourceQuota has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The ResourceQuota has no creation time.'),
     },
     // Every piece, joined by a comma and a space; the column cuts what does not fit.
     {

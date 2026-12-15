@@ -83,8 +83,8 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The ClusterRole has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The ClusterRole has no creation time.'),
     },
   ],
   detail: { page: 'clusterrole', identity: ['name'], ...roleDetail },

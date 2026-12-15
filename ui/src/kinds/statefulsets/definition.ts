@@ -99,8 +99,8 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     {
       id: 'age',
       sortValue: (row) => row.createdAt,
-      display: ({ createdAt }, now) =>
-        ageCell(createdAt, now, 'The StatefulSet has no creation time.'),
+      display: ({ createdAt }) =>
+        ageCell(createdAt, 'The StatefulSet has no creation time.'),
     },
   ],
   // The page of one StatefulSet (`./detail.ts`), drawn by the generic detail page.

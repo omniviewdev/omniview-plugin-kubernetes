@@ -1,4 +1,4 @@
-import { Icon, Link, MissingValue, Pending, Status, elapsedSince, useAge, type AgeFormatter, type StatusRole } from '@omniviewdev/kit';
+import { Icon, Link, MissingValue, Pending, Status, elapsedSince, useAge, type AgeFormatter } from '@omniviewdev/kit';
 
 import type { Severity } from './assess';
 import type { Figure, Value, Words } from './model';
@@ -15,11 +15,6 @@ const agoSince: AgeFormatter = (date, now) => {
 function LastRead({ at }: { readonly at: number | undefined }) {
   const ago = useAge(at, agoSince);
   return at === undefined ? 'last read at an unknown time' : `last read ${ago}`;
-}
-
-/** A state with the glyph of its role and the platform's word. Work that is on its way (a read that has not answered) is drawn with the loader. */
-export function StateCell({ role, label }: { readonly role: StatusRole; readonly label: string }) {
-  return role === 'progress' ? <Status role="progress">{label}</Status> : <Status role={role}>{label}</Status>;
 }
 
 /** A number or a state in a cell: text, a link, or the dash that says what is missing. */
