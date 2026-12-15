@@ -251,6 +251,9 @@ describe('the sections a kind adds beside the Details', () => {
     expect(added(view, 'card')?.action?.label).toBe('Retry');
     added(view, 'counted')?.action?.onSelect();
     expect(onSelect).toHaveBeenCalledOnce();
+  });
+});
+
 describe('the sections a kind adds', () => {
   const withSections = (sections: readonly OverviewSection[]) => overviewTab(detailView({ ...OVERVIEW, sections }, inputs())).sections;
   const TABLE: OverviewTable = {
