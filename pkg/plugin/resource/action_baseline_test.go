@@ -85,7 +85,7 @@ func newActionBaselineProvider(t testing.TB) *kubernetesProvider {
 	relationships := resourcers.RelationshipTable()
 	provider := &kubernetesProvider{
 		logger:        logger,
-		helpers:       nativeSpecializedHelpers(logger, relationships),
+		helpers:       nativeSpecializedHelpers(logger),
 		relationships: relationships,
 		helmTypes:     helm.HelmResourceTypes(),
 	}

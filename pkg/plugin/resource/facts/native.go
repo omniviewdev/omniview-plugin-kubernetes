@@ -140,9 +140,17 @@ func Fields(group, resourceName string) []resource.FactField {
 	return fields
 }
 
-// Links declares the link relations of native kinds: an object names its
-// single controlling owner.
-func Links() []string { return []string{resource.LinkRelationOwns} }
+// Links declares the link relations of the native kind a group and resource
+// name serve, sorted: every kind names its single controlling owner, and the
+// kinds of linkKinds make the links that kind says.
+func Links(group, resourceName string) []string {
+	relations := []string{resource.LinkRelationOwns}
+	if kind, ok := linkKinds[groupResource{group, resourceName}]; ok {
+		relations = append(relations, kind.relations()...)
+	}
+	slices.Sort(relations)
+	return relations
+}
 
 // ReleaseFields declares the facts of Helm releases and their member links.
 func ReleaseFields() []resource.FactField { return slices.Clone(releaseFields) }
@@ -159,6 +167,7 @@ type Native struct {
 	workload    bool
 	secret      bool
 	status      statusFunc // nil for a kind that declares no status facts
+	links       linkFunc   // nil for a kind whose only link is its controller
 	kinds       *Kinds
 }
 
@@ -170,7 +179,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	return &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		secret: key == secrets, status: statusKinds[key].derive, kinds: kinds,
+		secret: key == secrets, status: statusKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
 	}
 }
 
@@ -202,6 +211,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	derived.Facts = facts
 	metadata, _ := object.Object["metadata"].(map[string]any)
 	x.controller(metadata, derived)
+	if n.links != nil {
+		n.links(x, object.Object, metadata, derived)
+	}
 	switch {
 	case n.secret:
 		if secretType, ok := object.Object["type"].(string); ok && len(secretType) <= resource.MaxFactTextBytes {

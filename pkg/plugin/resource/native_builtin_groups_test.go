@@ -61,7 +61,7 @@ func TestNativeBuiltinGroupsHoldTheGroupsOfTheKindsThePluginNames(t *testing.T) 
 			tokens[descriptor.TargetType] = "a relationship target of " + source
 		}
 	}
-	for token := range nativeSpecializedHelpers(zap.NewNop().Sugar(), relationships) {
+	for token := range nativeSpecializedHelpers(zap.NewNop().Sugar()) {
 		tokens[token] = "a specialized resourcer"
 	}
 	groups := map[string]string{}

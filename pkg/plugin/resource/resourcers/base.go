@@ -39,23 +39,17 @@ type MetaAccessor interface {
 	GetLabels() map[string]string
 }
 
-// KubernetesResourcerBase holds optional native update and relationship behavior.
+// KubernetesResourcerBase holds optional native update behavior.
 // Finite operations belong to the provider's shared native dispatch.
 type KubernetesResourcerBase[T MetaAccessor] struct {
 	sync.RWMutex
-	log           *zap.SugaredLogger
-	resourceType  schema.GroupVersionResource
-	relationships []resource.RelationshipDescriptor
-	facts         *facts.Native
+	log          *zap.SugaredLogger
+	resourceType schema.GroupVersionResource
+	facts        *facts.Native
 }
 type Option func(*baseOptions)
 type baseOptions struct {
-	relationships []resource.RelationshipDescriptor
-	facts         *facts.Native
-}
-
-func WithRelationships(r []resource.RelationshipDescriptor) Option {
-	return func(o *baseOptions) { o.relationships = r }
+	facts *facts.Native
 }
 
 // WithFacts derives the kind's facts into every observation a source upserts.
@@ -67,13 +61,10 @@ func NewKubernetesResourcerBase[T MetaAccessor](logger *zap.SugaredLogger, nativ
 	for _, apply := range opts {
 		apply(&o)
 	}
-	return &KubernetesResourcerBase[T]{log: logger.With("service", nativeType.Resource+"Service"), resourceType: nativeType, relationships: o.relationships, facts: o.facts}
+	return &KubernetesResourcerBase[T]{log: logger.With("service", nativeType.Resource+"Service"), resourceType: nativeType, facts: o.facts}
 }
 func (s *KubernetesResourcerBase[T]) GroupVersionResource() schema.GroupVersionResource {
 	return s.resourceType
-}
-func (s *KubernetesResourcerBase[T]) DeclareRelationships() []resource.RelationshipDescriptor {
-	return s.relationships
 }
 
 // nativeRequestNamespace accepts only the exact native namespace dimension.

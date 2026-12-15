@@ -100,7 +100,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	provider := &kubernetesProvider{
 		connections:     connections,
 		catalogs:        make(map[string]*nativeCatalogSnapshot),
-		helpers:         nativeSpecializedHelpers(logger, relationships),
+		helpers:         nativeSpecializedHelpers(logger),
 		relationships:   relationships,
 		helmTypes:       helm.HelmResourceTypes(),
 		helmDefinitions: helm.HelmResourceDefinitions(),
@@ -140,19 +140,14 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	return provider, nil
 }
 
-func nativeSpecializedHelpers(logger *zap.SugaredLogger, relationships map[string][]resourcev2.RelationshipDescriptor) map[string]any {
-	opts := func(token string) []resourcers.Option {
-		return []resourcers.Option{resourcers.WithRelationships(relationships[token])}
-	}
+func nativeSpecializedHelpers(logger *zap.SugaredLogger) map[string]any {
 	return map[string]any{
-		"k8s:/nodes":            resourcers.NewNodeResourcer(logger, opts("k8s:/nodes")...),
-		"k8s:/pods":             resourcers.NewPodResourcer(logger, opts("k8s:/pods")...),
-		"k8s:apps/deployments":  resourcers.NewDeploymentResourcer(logger, opts("k8s:apps/deployments")...),
-		"k8s:apps/daemonsets":   resourcers.NewDaemonSetResourcer(logger, opts("k8s:apps/daemonsets")...),
-		"k8s:apps/statefulsets": resourcers.NewStatefulSetResourcer(logger, opts("k8s:apps/statefulsets")...),
-		"k8s:autoscaling/horizontalpodautoscalers":   resourcers.NewHPAResourcer(logger, opts("k8s:autoscaling/horizontalpodautoscalers")...),
-		"k8s:batch/cronjobs":                         resourcers.NewCronJobResourcer(logger, opts("k8s:batch/cronjobs")...),
-		"k8s:rbac.authorization.k8s.io/rolebindings": resourcers.NewRoleBindingResourcer(logger, opts("k8s:rbac.authorization.k8s.io/rolebindings")...),
+		"k8s:/nodes":            resourcers.NewNodeResourcer(logger),
+		"k8s:/pods":             resourcers.NewPodResourcer(logger),
+		"k8s:apps/deployments":  resourcers.NewDeploymentResourcer(logger),
+		"k8s:apps/daemonsets":   resourcers.NewDaemonSetResourcer(logger),
+		"k8s:apps/statefulsets": resourcers.NewStatefulSetResourcer(logger),
+		"k8s:batch/cronjobs":    resourcers.NewCronJobResourcer(logger),
 	}
 }
 

@@ -31,6 +31,8 @@ func testKinds() *Kinds {
 	kinds.Add("apps", "ReplicaSet", "k8s:apps/replicasets", true)
 	kinds.Add("apps", "Deployment", "k8s:apps/deployments", true)
 	kinds.Add("", "Node", "k8s:/nodes", false)
+	kinds.Add("", "ServiceAccount", "k8s:/serviceaccounts", true)
+	kinds.Add("", "PersistentVolumeClaim", "k8s:/persistentvolumeclaims", true)
 	return kinds
 }
 
@@ -41,7 +43,7 @@ func derive(t testing.TB, group, resourceName, kind string, u *unstructured.Unst
 	if derived == nil {
 		t.Fatal("nothing derived")
 	}
-	descriptor := resource.ResourceType{Type: "k8s:" + group + "/" + resourceName, IdentityDimensions: []resource.Dimension{{Name: "namespace"}}, QueryDimensions: []resource.Dimension{{Name: "namespace"}, {Name: "name"}}, Facts: Fields(group, resourceName), Links: Links()}
+	descriptor := resource.ResourceType{Type: "k8s:" + group + "/" + resourceName, IdentityDimensions: []resource.Dimension{{Name: "namespace"}}, QueryDimensions: []resource.Dimension{{Name: "namespace"}, {Name: "name"}}, Facts: Fields(group, resourceName), Links: Links(group, resourceName)}
 	if err := resource.ValidateDerivedFacts(descriptor, *derived); err != nil {
 		t.Fatalf("derived facts violate the declared schema: %v", err)
 	}
