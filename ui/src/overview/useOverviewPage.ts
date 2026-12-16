@@ -81,7 +81,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const claims = useKindRows(persistentVolumeClaimDefinition, options);
   const nodes = useKindRows(nodeDefinition, options);
   const namespaces = useKindRows(namespaceDefinition, options);
-  // The nine views follow the cluster. When one of them counts another number of objects, the kind changed, and the sidebar, which reads its own count of a kind once and never by the clock, is told and reads it again (`sidebar/useCountChanges.ts`).
+  // The nine views follow the cluster. When one of them counts a number of objects that is not the sidebar's, the kind changed (also while no page held it open), and the sidebar, which reads its own count of a kind once and never by the clock, is told and reads it again (`sidebar/useCountChanges.ts`).
   useCountChanges(plugin, connectionID, podDefinition, narrowed, pods);
   useCountChanges(plugin, connectionID, deploymentDefinition, narrowed, deployments);
   useCountChanges(plugin, connectionID, statefulSetDefinition, narrowed, statefulSets);
