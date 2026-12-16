@@ -68,7 +68,7 @@ export function useDetailEditor(
   useEffect(() => {
     // The host supplies the kit. Older hosts expose the editor without preloading.
     const editor: typeof CodeEditor & { preload?: () => Promise<void> } = CodeEditor;
-    const preload = editor?.preload;
+    const preload = editor?.preload?.bind(editor);
     if (!canWarm || warming || !preload) return;
     const warm = () => {
       if (warming || document.visibilityState !== 'visible') return;
