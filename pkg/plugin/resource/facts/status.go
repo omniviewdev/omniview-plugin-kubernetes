@@ -2,6 +2,7 @@ package facts
 
 import (
 	"math"
+	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -26,6 +27,17 @@ var (
 	podStatusFields = []resource.FactField{
 		{Name: Phase, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "Phase of the Pod as the Pods table shows it: Terminating once the Pod is being deleted, else status.phase."},
 		{Name: Restarts, Kind: resource.FactKindNumber, Track: resource.FactTrackLatest, Description: "Restarts of the regular containers, summed."},
+		{Name: Ready, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "Whether all regular containers are ready, once container statuses are reported."},
+		{Name: StartedAt, Kind: resource.FactKindNumber, Track: resource.FactTrackChanges, Description: "Pod status.startTime, in Unix milliseconds."},
+	}
+	// The binding extractor also makes the grants links, in the same pass.
+	bindingFields = []resource.FactField{
+		{Name: Subjects, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Up to 64 binding subjects as Kind/namespace/name, in declaration order."},
+	}
+	// History's sensitive policy overrides the track: this time is available on
+	// the observation only. No data key or value is read.
+	configMapFields = []resource.FactField{
+		{Name: DataChangedAt, Kind: resource.FactKindNumber, Track: resource.FactTrackChanges, Description: "Latest managedFields time of a manager of data, in Unix milliseconds."},
 	}
 	// Scaling and readiness are the events of a workload: how many replicas it
 	// wants and how many are ready, at each moment.
@@ -54,6 +66,7 @@ var statusKinds = map[groupResource]statusKind{
 	{"apps", "statefulsets"}: {replicaFields, replicatedStatus},
 	{"apps", "daemonsets"}:   {replicaFields, daemonSetStatus},
 	{"", "nodes"}:            {nodeStatusFields, nodeStatus},
+	configMaps:               {configMapFields, configMapStatus},
 }
 
 // Observations share the facts of a status that is a few words or small whole
@@ -73,7 +86,7 @@ var (
 		}
 		return numbers
 	}()
-	nodeReady, nodeNotReady = resource.BoolFact(true), resource.BoolFact(false)
+	readyFact, notReadyFact = resource.BoolFact(true), resource.BoolFact(false)
 )
 
 func numberFact(n int64) resource.FactValue {
@@ -113,9 +126,40 @@ func count(status map[string]any, key string) (int64, bool) {
 	return n, ok && n >= 0
 }
 
+func timestamp(value any) (int64, bool) {
+	text, _ := value.(string)
+	if text == "" {
+		return 0, false
+	}
+	t, err := time.Parse(time.RFC3339, text)
+	return t.UnixMilli(), err == nil
+}
+
+// configMapStatus reads field ownership, not the data or the names of its keys.
+// Several managers can own parts of data; the entries are not time ordered.
+func configMapStatus(object map[string]any, facts map[string]resource.FactValue) {
+	metadata, _ := object["metadata"].(map[string]any)
+	managers, _ := metadata["managedFields"].([]any)
+	var latest int64
+	var found bool
+	for _, value := range managers {
+		manager, _ := value.(map[string]any)
+		fields, _ := manager["fieldsV1"].(map[string]any)
+		if _, owns := fields["f:data"].(map[string]any); !owns {
+			continue
+		}
+		if ms, ok := timestamp(manager["time"]); ok && (!found || ms > latest) {
+			latest, found = ms, true
+		}
+	}
+	if found {
+		facts[DataChangedAt] = numberFact(latest)
+	}
+}
+
 // podStatus derives the phase the Pods table shows, which is Terminating once
-// the Pod is being deleted, and the restarts of its regular containers, as that
-// table sums them. A Pod no container has reported on has no restarts to tell.
+// the Pod is being deleted. Readiness and restarts use regular containers only;
+// until one has reported, neither is known.
 func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 	metadata, _ := object["metadata"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
@@ -128,17 +172,30 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 			facts[Phase] = resource.StringFact(phase)
 		}
 	}
+	if ms, ok := timestamp(status["startTime"]); ok {
+		facts[StartedAt] = numberFact(ms)
+	}
 	containers, _ := status["containerStatuses"].([]any)
 	if len(containers) == 0 || len(containers) > maxContainers {
 		return
 	}
+	spec, _ := object["spec"].(map[string]any)
+	wanted, _ := spec["containers"].([]any)
+	allReady := len(containers) >= len(wanted)
 	var restarts int64
 	for _, value := range containers {
 		container, _ := value.(map[string]any)
+		ready, _ := container["ready"].(bool)
+		allReady = allReady && ready
 		n, _ := count(container, "restartCount")
 		restarts += n
 	}
 	facts[Restarts] = numberFact(restarts)
+	if allReady {
+		facts[Ready] = readyFact
+	} else {
+		facts[Ready] = notReadyFact
+	}
 }
 
 // replicatedStatus derives the replicas a Deployment or a StatefulSet wants and
@@ -190,9 +247,9 @@ func nodeStatus(object map[string]any, facts map[string]resource.FactValue) {
 		}
 		switch state, _ := condition["status"].(string); state {
 		case "True":
-			facts[Ready] = nodeReady
+			facts[Ready] = readyFact
 		case "False", "Unknown":
-			facts[Ready] = nodeNotReady
+			facts[Ready] = notReadyFact
 		}
 		return
 	}

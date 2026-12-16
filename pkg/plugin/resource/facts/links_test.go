@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
@@ -69,6 +70,41 @@ func TestABindingGrantsEachServiceAccountItNamesAndNoOtherSubject(t *testing.T) 
 
 	if links := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop"))).Links; links != nil {
 		t.Fatalf("a binding with no subject links %+v", links)
+	}
+}
+
+func TestBindingSubjectsDoNotDependOnLinks(t *testing.T) {
+	for _, tc := range []struct {
+		kind, resource, namespace, account string
+	}{
+		{"RoleBinding", "rolebindings", "shop", ""},
+		{"ClusterRoleBinding", "clusterrolebindings", "", "shop"},
+	} {
+		obj := object(t, binding(tc.kind, tc.namespace,
+			subject("Group", "developers", ""), subject("User", "jane", ""), subject("ServiceAccount", "builder", tc.account)))
+		want := []string{"Group//developers", "User//jane", "ServiceAccount/shop/builder"}
+		withLinks := derive(t, rbac, tc.resource, tc.kind, obj)
+		withoutLinks := resource.Derive(NewNative(rbac, tc.resource, tc.kind, NewKinds(0)).For("kubernetes", "cluster"), obj)
+		for _, got := range []*resource.DerivedFacts{withLinks, withoutLinks} {
+			if !slices.Equal(got.Facts[Subjects].Strings, want) {
+				t.Errorf("%s subjects = %v, want %v", tc.kind, got.Facts[Subjects].Strings, want)
+			}
+		}
+	}
+}
+
+func TestSubjectBoundDoesNotCutGrants(t *testing.T) {
+	list := []any{subject("User", strings.Repeat("a", resource.MaxFactTextBytes), "")}
+	want := make([]string, resource.MaxFactListItems)
+	for i := range want {
+		name := fmt.Sprintf("u%d", i)
+		list = append(list, subject("User", name, ""))
+		want[i] = "User//" + name
+	}
+	list = append(list, subject("ServiceAccount", "builder", "shop"))
+	got := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop", list...)))
+	if !slices.Equal(got.Facts[Subjects].Strings, want) || !reflect.DeepEqual(got.Links, []resource.DerivedLink{accountLink("shop", "builder")}) {
+		t.Fatalf("subjects = %v, links = %+v", got.Facts[Subjects].Strings, got.Links)
 	}
 }
 

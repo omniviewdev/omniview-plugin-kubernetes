@@ -95,6 +95,92 @@ func TestPodStatusFacts(t *testing.T) {
 	}
 }
 
+func TestPodReadyAndStartedAt(t *testing.T) {
+	const started = "1970-01-01T01:00:42.123456789+01:00"
+	for _, tc := range []struct {
+		name         string
+		status       map[string]any
+		known, ready bool
+		started      bool
+	}{
+		{"all regular containers ready", map[string]any{
+			"startTime": started, "containerStatuses": containerStatuses(0, 1),
+			"initContainerStatuses": []any{map[string]any{"ready": false}},
+		}, true, true, true},
+		{"one not ready", map[string]any{"containerStatuses": []any{
+			map[string]any{"ready": false}, map[string]any{"ready": true},
+		}}, true, false, false},
+		{"one not reported", map[string]any{"containerStatuses": containerStatuses(0)}, true, false, false},
+		{"no status", nil, false, false, false},
+		{"started before containers report", map[string]any{"startTime": started}, false, false, true},
+		{"invalid start", map[string]any{"startTime": "not a time"}, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := mixedPod()
+			if tc.status != nil {
+				pod["status"] = tc.status
+			}
+			facts := derive(t, "", "pods", "Pod", object(t, pod)).Facts
+			if got, ok := factBool(t, facts, Ready); ok != tc.known || got != tc.ready {
+				t.Errorf("ready = %t, %t; want %t, %t", got, ok, tc.ready, tc.known)
+			}
+			if got, ok := factNumber(t, facts, StartedAt); ok != tc.started || ok && got != 42123 {
+				t.Errorf("startedAt = %v, %t; want 42123 when present (%t)", got, ok, tc.started)
+			}
+		})
+	}
+}
+
+func TestConfigMapDataTimeIsNotHistory(t *testing.T) {
+	entry := func(field, stamp string) map[string]any {
+		return map[string]any{"time": stamp, "fieldsV1": map[string]any{field: map[string]any{}}}
+	}
+	newest := entry("f:data", "1970-01-01T00:00:02.345Z")
+	earlier := entry("f:data", "1970-01-01T00:00:01Z")
+	other := entry("f:metadata", "1970-01-01T00:00:03Z")
+	bad := entry("f:data", "not a time")
+	for _, tc := range []struct {
+		kind, resource string
+		entries        []any
+		wantTime       bool
+	}{
+		{"ConfigMap", "configmaps", []any{other, newest, bad, earlier}, true},
+		{"ConfigMap", "configmaps", []any{earlier, newest}, true},
+		{"ConfigMap", "configmaps", []any{other}, false},
+		{"ConfigMap", "configmaps", []any{bad}, false},
+		{"ConfigMap", "configmaps", nil, false},
+		{"Secret", "secrets", []any{newest}, false},
+	} {
+		obj := object(t, map[string]any{
+			"apiVersion": "v1", "kind": tc.kind, "metadata": map[string]any{"managedFields": tc.entries},
+			"data": map[string]any{"private": "not a fact"},
+		})
+		facts := derive(t, "", tc.resource, tc.kind, obj).Facts
+		if got, ok := factNumber(t, facts, DataChangedAt); ok != tc.wantTime || ok && got != 2345 {
+			t.Errorf("%s dataChangedAt = %v, %t; want 2345 when present (%t)", tc.kind, got, ok, tc.wantTime)
+		}
+		descriptor := resource.ResourceType{History: History("", tc.resource), Facts: Fields("", tc.resource)}
+		if descriptor.FactTracking(DataChangedAt) != resource.FactTrackNone || descriptor.History.LabelDisposition("app", "web") != resource.LabelDrop {
+			t.Errorf("%s would record a timestamp or a label", tc.kind)
+		}
+	}
+}
+
+func TestHistoryTracksGraphAttributes(t *testing.T) {
+	for key, names := range map[groupResource][]string{
+		pods:                          {Ready, StartedAt},
+		{rbac, "rolebindings"}:        {Subjects},
+		{rbac, "clusterrolebindings"}: {Subjects},
+	} {
+		descriptor := resource.ResourceType{History: History(key.group, key.resource), Facts: Fields(key.group, key.resource)}
+		for _, name := range names {
+			if got := descriptor.FactTracking(name); got != resource.FactTrackChanges {
+				t.Errorf("%v tracks %s as %q, want changes", key, name, got)
+			}
+		}
+	}
+}
+
 func workload(kind string, spec, status map[string]any) map[string]any {
 	object := map[string]any{"apiVersion": "apps/v1", "kind": kind, "metadata": map[string]any{"name": "web", "namespace": "shop"}, "spec": spec}
 	if status != nil {
@@ -196,9 +282,6 @@ func TestNodeReadyFact(t *testing.T) {
 			}
 		})
 	}
-	if _, ok := derive(t, "", "pods", "Pod", object(t, podWithStatus(map[string]any{"phase": "Running"}, ""))).Facts[Ready]; ok {
-		t.Fatal("only a node declares ready")
-	}
 }
 
 // A fact is kept as every change, as its latest value or not at all, and a fact
@@ -211,6 +294,9 @@ func TestEveryDeclaredFactChoosesHowItIsTracked(t *testing.T) {
 		{"apps", "daemonsets"}, {"apps", "replicasets"}, {"batch", "jobs"}, {"batch", "cronjobs"}, {"sample.example", "widgets"},
 	} {
 		declared[kind[0]+"/"+kind[1]] = Fields(kind[0], kind[1])
+	}
+	for key := range linkKinds {
+		declared[key.group+"/"+key.resource] = Fields(key.group, key.resource)
 	}
 	for kind, fields := range declared {
 		for _, field := range fields {

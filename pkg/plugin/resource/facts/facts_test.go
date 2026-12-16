@@ -306,8 +306,7 @@ func TestSecretTypeWithoutValues(t *testing.T) {
 	}
 }
 
-// statusPod is a controlled two-container Pod whose status is large. Ready is
-// what its containers report, which no fact derives.
+// statusPod is a controlled two-container Pod whose status is large.
 func statusPod(t testing.TB, phase string, ready bool) *unstructured.Unstructured {
 	pod := mixedPod()
 	pod["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "grafana-7c8b", "uid": "rs-uid", "controller": true}}
@@ -319,16 +318,19 @@ func statusPod(t testing.TB, phase string, ready bool) *unstructured.Unstructure
 	return object(t, pod)
 }
 
-// A status-only update that changes neither the phase nor the restarts derives
-// equal facts, and an update of any status derives them with a bounded number of
-// allocations that does not grow with the status.
+// Unrelated status changes do not affect the facts. Changes to readiness and
+// phase do. Allocations do not grow with the size of the status.
 func TestStatusOnlyPodUpdateDerivesEqualFactsWithinAllocationBound(t *testing.T) {
 	extractor := NewNative("", "pods", "Pod", testKinds()).For("kubernetes", "cluster")
 	ready, unready, failed := statusPod(t, "Running", true), statusPod(t, "Running", false), statusPod(t, "Failed", false)
 	before := resource.Derive[*unstructured.Unstructured](extractor, ready)
-	after := resource.Derive[*unstructured.Unstructured](extractor, unready)
+	ready.Object["status"].(map[string]any)["podIP"] = "192.0.2.1"
+	after := resource.Derive[*unstructured.Unstructured](extractor, ready)
 	if !reflect.DeepEqual(before, after) {
-		t.Fatalf("a status-only update changed the facts:\n%+v\n%+v", before, after)
+		t.Fatalf("a Pod IP change changed the facts:\n%+v\n%+v", before, after)
+	}
+	if next := resource.Derive[*unstructured.Unstructured](extractor, unready); !*before.Facts[Ready].Bool || *next.Facts[Ready].Bool {
+		t.Fatal("a container readiness change did not change the ready fact")
 	}
 	changed := resource.Derive[*unstructured.Unstructured](extractor, failed)
 	if reflect.DeepEqual(before, changed) || *changed.Facts[Phase].String != "Failed" {

@@ -36,6 +36,9 @@ const (
 	DesiredReplicas = "desiredReplicas"
 	ReadyReplicas   = "readyReplicas"
 	Ready           = "ready"
+	StartedAt       = "startedAt"
+	Subjects        = "subjects"
+	DataChangedAt   = "dataChangedAt"
 )
 
 // Part categories of a Pod's containers.
@@ -134,10 +137,8 @@ func Fields(group, resourceName string) []resource.FactField {
 	case key == secrets:
 		fields = append(fields, secretFields...)
 	}
-	if status, ok := statusKinds[key]; ok {
-		fields = append(fields, status.fields...)
-	}
-	return fields
+	fields = append(fields, statusKinds[key].fields...)
+	return append(fields, linkKinds[key].fields...)
 }
 
 // Links declares the link relations of the native kind a group and resource
@@ -206,7 +207,11 @@ func (x *Extractor) Fields() []resource.FactField { return slices.Clone(x.native
 // Extract derives the facts of one object.
 func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource.DerivedFacts) {
 	n := x.native
-	facts := make(map[string]resource.FactValue, len(n.fields))
+	size := len(n.fields)
+	if n.workload {
+		size-- // Image belongs to each part, not the object.
+	}
+	facts := make(map[string]resource.FactValue, size)
 	facts[Group], facts[Kind] = n.group, n.kind
 	derived.Facts = facts
 	metadata, _ := object.Object["metadata"].(map[string]any)
