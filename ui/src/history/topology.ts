@@ -1,4 +1,4 @@
-import type { DataColor, GraphEdge, GraphEdgeState, GraphKind, GraphNode, GraphNodeState, VisualRef } from '@omniviewdev/kit';
+import type { CanvasEdge, CanvasNode, DataColor, GraphEdgeState, GraphKind, GraphNodeState, VisualRef } from '@omniviewdev/kit';
 import { resourceVisualKey, typeVisualKey, unobservedSet, type GraphHistoryNeighbourhood, type GraphHistoryResource } from '@omniviewdev/runtime/ui/v2';
 
 import { TOPOLOGY, relationshipWord } from './words';
@@ -19,8 +19,8 @@ type SceneNode = {
 };
 
 export type Scene = {
-  readonly nodes: readonly GraphNode[];
-  readonly edges: readonly GraphEdge[];
+  readonly nodes: readonly CanvasNode[];
+  readonly edges: readonly CanvasEdge[];
   readonly kinds: Readonly<Record<string, GraphKind>>;
   readonly centreId: string;
   readonly centreUnobserved: boolean;
@@ -54,7 +54,7 @@ export function sceneOf(read: GraphHistoryNeighbourhood, kindName: (type: string
   const missing = unobservedSet(read.coverage.unobserved);
   const nodes: SceneNode[] = read.nodes.map((node) => ({ id: node.resource.addressKey, resource: node.resource, depth: node.depth, state: node.state, unobserved: missing.holds(node.resource.reference.address), unresolved: node.unresolved }));
   const byId = new Map(nodes.map((node) => [node.id, node] as const));
-  const edges: GraphEdge[] = [];
+  const edges: CanvasEdge[] = [];
   const seen = new Set<string>();
   for (const edge of read.edges) {
     const source = nodes[edge.source];
@@ -76,7 +76,7 @@ export function sceneOf(read: GraphHistoryNeighbourhood, kindName: (type: string
     kinds[type] ??= { label: kindName(type), hue: hueOf(type), glyph: 'box' };
   }
 
-  const drawn = nodes.map((node): GraphNode => {
+  const drawn = nodes.map((node): CanvasNode => {
     const state = stateOf(node);
     const place = placeOf(node.resource);
     return {
