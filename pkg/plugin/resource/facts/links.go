@@ -1,6 +1,8 @@
 package facts
 
 import (
+	"bytes"
+	"encoding/json"
 	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
@@ -33,13 +35,14 @@ type linkFunc func(x *Extractor, object, metadata map[string]any, derived *resou
 type linkKind struct {
 	relations func() []string
 	derive    linkFunc
+	fields    []resource.FactField // object facts collected while making the links
 }
 
 // linkKinds are the kinds that declare links of their own.
 var linkKinds = map[groupResource]linkKind{
 	{"apps", "statefulsets"}:                             {relations: usesRelation, derive: (*Extractor).claimLinks},
-	{"rbac.authorization.k8s.io", "rolebindings"}:        {relations: grantsRelation, derive: (*Extractor).grantLinks},
-	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {relations: grantsRelation, derive: (*Extractor).grantLinks},
+	{"rbac.authorization.k8s.io", "rolebindings"}:        {relations: grantsRelation, derive: (*Extractor).grantLinks, fields: bindingFields},
+	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {relations: grantsRelation, derive: (*Extractor).grantLinks, fields: bindingFields},
 }
 
 func usesRelation() []string   { return []string{string(resource.RelUses)} }
@@ -100,28 +103,62 @@ func (x *Extractor) claimLinks(object, metadata map[string]any, derived *resourc
 	}
 }
 
-// grantLinks links a binding to each ServiceAccount among its subjects. A subject that is a user or a group is no object, and a
-// ServiceAccount that a RoleBinding names without a namespace is one of the RoleBinding's own, as the authorizer reads it.
+// History drops a fact entirely if its encoded JSON exceeds 1 KiB. Keep a
+// prefix of the binding's subjects, independently of the links we emit.
+const maxSubjectBytes = 1024
+
+// Charge the quotes and the item's comma or closing bracket. Plain ASCII
+// names need no encoding. Otherwise match the host's non-HTML JSON encoder.
+func subjectBytes(text string) int {
+	for i := range len(text) {
+		c := text[i]
+		if c < ' ' || c == '"' || c == '\\' || c >= 0x80 {
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			_ = enc.Encode(text) // A string always encodes. The newline pays for the separator.
+			return buf.Len()
+		}
+	}
+	return len(text) + 3
+}
+
+// grantLinks collects a binding's subjects even when this connection cannot serve
+// ServiceAccounts. Only ServiceAccounts are link targets, and one without a
+// namespace is in the RoleBinding's own namespace, as the authorizer reads it.
+// The list of subjects and the links have independent bounds.
 func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resource.DerivedFacts) {
 	subjects, _ := object["subjects"].([]any)
 	bindingNamespace, _ := metadata["namespace"].(string)
 	target, known := x.native.kinds.Lookup("", "ServiceAccount")
-	if len(subjects) == 0 || !known || !target.Namespaced {
-		return
-	}
+	names := make([]string, 0, min(len(subjects), resource.MaxFactListItems))
+	remaining := maxSubjectBytes - 1 // opening bracket; charge each item its comma or closing bracket
+	linkAccounts := known && target.Namespaced
 	var seen map[[2]string]struct{}
-	made := 0
 	for _, value := range subjects {
-		subject, _ := value.(map[string]any)
-		if kind, _ := subject["kind"].(string); kind != "ServiceAccount" {
-			continue
+		if !linkAccounts && (remaining == 0 || len(names) == resource.MaxFactListItems) {
+			break
 		}
+		subject, _ := value.(map[string]any)
+		kind, _ := subject["kind"].(string)
 		name, _ := subject["name"].(string)
 		namespace, _ := subject["namespace"].(string)
-		if namespace == "" {
+		if kind == "" || name == "" {
+			continue
+		}
+		if kind == "ServiceAccount" && namespace == "" {
 			namespace = bindingNamespace
 		}
-		if name == "" || namespace == "" || len(name) > maxNameBytes {
+		if remaining > 0 && len(names) < resource.MaxFactListItems && len(kind)+len(namespace)+len(name)+2 <= resource.MaxFactTextBytes {
+			text := kind + "/" + namespace + "/" + name
+			if size := subjectBytes(text); size > remaining {
+				remaining = 0
+			} else {
+				remaining -= size
+				names = append(names, text)
+			}
+		}
+		if !linkAccounts || kind != "ServiceAccount" || namespace == "" || len(name) > maxNameBytes {
 			continue
 		}
 		key := [2]string{namespace, name}
@@ -129,18 +166,16 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 			continue
 		}
 		if seen == nil {
-			seen = make(map[[2]string]struct{}, len(subjects))
+			seen = make(map[[2]string]struct{}, min(len(subjects), maxKindLinks))
 		}
 		seen[key] = struct{}{}
-		if made == maxKindLinks {
-			return
-		}
-		made++
 		derived.Links = append(derived.Links, resource.DerivedLink{
 			Relation: GrantsRelation(), Direction: resource.EdgeOutgoing,
 			Target: resource.ResourceReference{Address: resource.ResourceAddress{
 				Provider: x.provider, Authority: x.authority, Type: target.Type, ID: name, Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}},
 			}},
 		})
+		linkAccounts = len(seen) < maxKindLinks
 	}
+	derived.Facts[Subjects] = resource.StringsFact(names)
 }

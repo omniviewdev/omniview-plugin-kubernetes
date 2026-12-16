@@ -1,9 +1,12 @@
 package facts
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
@@ -69,6 +72,69 @@ func TestABindingGrantsEachServiceAccountItNamesAndNoOtherSubject(t *testing.T) 
 
 	if links := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop"))).Links; links != nil {
 		t.Fatalf("a binding with no subject links %+v", links)
+	}
+}
+
+func TestBindingSubjectsDoNotDependOnLinks(t *testing.T) {
+	for _, tc := range []struct {
+		kind, resource, namespace, account string
+	}{
+		{"RoleBinding", "rolebindings", "shop", ""},
+		{"ClusterRoleBinding", "clusterrolebindings", "", "shop"},
+	} {
+		obj := object(t, binding(tc.kind, tc.namespace,
+			subject("Group", "developers", ""), subject("User", "jane", ""), subject("ServiceAccount", "builder", tc.account)))
+		want := []string{"Group//developers", "User//jane", "ServiceAccount/shop/builder"}
+		withLinks := derive(t, rbac, tc.resource, tc.kind, obj)
+		withoutLinks := resource.Derive(NewNative(rbac, tc.resource, tc.kind, NewKinds(0)).For("kubernetes", "cluster"), obj)
+		for _, got := range []*resource.DerivedFacts{withLinks, withoutLinks} {
+			if !slices.Equal(got.Facts[Subjects].Strings, want) {
+				t.Errorf("%s subjects = %v, want %v", tc.kind, got.Facts[Subjects].Strings, want)
+			}
+		}
+	}
+}
+
+func TestBindingSubjectsFitRecordedJSON(t *testing.T) {
+	size := func(names []string) int {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(names); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Len() - 1
+	}
+	for _, prefix := range []string{"developer", `user"<&`, strings.Repeat("<", 200), "é\u2028name"} {
+		var list []any
+		for i := range resource.MaxFactListItems {
+			list = append(list, subject("User", fmt.Sprintf("%s%02d", prefix, i), ""))
+		}
+		list = append(list, subject("ServiceAccount", "builder", "shop"))
+		got := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop", list...)))
+		names := got.Facts[Subjects].Strings
+		if n := size(names); n > 1024 || len(names) == 0 {
+			t.Fatalf("history cannot retain the subjects: %d bytes", n)
+		}
+		next := append(names, fmt.Sprintf("User//%s%02d", prefix, len(names)))
+		if size(next) <= 1024 || !reflect.DeepEqual(got.Links, []resource.DerivedLink{accountLink("shop", "builder")}) {
+			t.Fatalf("expected the longest fitting prefix and the later grant, got %v", got)
+		}
+	}
+}
+
+func TestSubjectBoundDoesNotCutGrants(t *testing.T) {
+	list := []any{subject("User", strings.Repeat("a", resource.MaxFactTextBytes), "")}
+	want := make([]string, resource.MaxFactListItems)
+	for i := range want {
+		name := fmt.Sprintf("u%d", i)
+		list = append(list, subject("User", name, ""))
+		want[i] = "User//" + name
+	}
+	list = append(list, subject("ServiceAccount", "builder", "shop"))
+	got := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop", list...)))
+	if !slices.Equal(got.Facts[Subjects].Strings, want) || !reflect.DeepEqual(got.Links, []resource.DerivedLink{accountLink("shop", "builder")}) {
+		t.Fatalf("subjects = %v, links = %+v", got.Facts[Subjects].Strings, got.Links)
 	}
 }
 
