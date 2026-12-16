@@ -52,6 +52,13 @@ func TestNativeBuiltinGroupsHoldEveryGroupClientGoServes(t *testing.T) {
 	require.Empty(t, missingFromBuiltinGroups(groups), "a group client-go knows is served by the API server in process: add it to nativeBuiltinGroups")
 }
 
+// extensionKinds are the kinds the plugin's relationships name that CRDs serve, with the group of each. A CRD is served by the API server but is an extension: its group is no built-in group, and a group version of it that
+// does not answer leaves its kinds out of the catalog without failing the start. The declarations of these kinds are read only when a cluster serves them.
+var extensionKinds = map[string]string{
+	"k8s:elbv2.k8s.aws/targetgroupbindings":          "elbv2.k8s.aws",
+	"k8s:vpcresources.k8s.aws/securitygrouppolicies": "vpcresources.k8s.aws",
+}
+
 func TestNativeBuiltinGroupsHoldTheGroupsOfTheKindsThePluginNames(t *testing.T) {
 	tokens := map[string]string{}
 	relationships := resourcers.RelationshipTable()
@@ -60,6 +67,11 @@ func TestNativeBuiltinGroupsHoldTheGroupsOfTheKindsThePluginNames(t *testing.T) 
 		for _, descriptor := range descriptors {
 			tokens[descriptor.TargetType] = "a relationship target of " + source
 		}
+	}
+	for token, group := range extensionKinds {
+		require.Contains(t, relationships, token, "a kind of the list of extensions is one the plugin declares relationships of")
+		require.NotContains(t, nativeBuiltinGroups, group, "%s is an extension: its group is not served in process", token)
+		delete(tokens, token)
 	}
 	for token := range nativeSpecializedHelpers(zap.NewNop().Sugar()) {
 		tokens[token] = "a specialized resourcer"

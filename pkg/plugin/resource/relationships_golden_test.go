@@ -76,6 +76,7 @@ var relationshipKinds = []struct {
 	{"rbac.authorization.k8s.io/v1", "roles", "Role", true}, {"rbac.authorization.k8s.io/v1", "rolebindings", "RoleBinding", true},
 	{"rbac.authorization.k8s.io/v1", "clusterroles", "ClusterRole", false}, {"rbac.authorization.k8s.io/v1", "clusterrolebindings", "ClusterRoleBinding", false},
 	{"cert-manager.io/v1", "certificates", "Certificate", true},
+	{"elbv2.k8s.aws/v1beta1", "targetgroupbindings", "TargetGroupBinding", true}, {"vpcresources.k8s.aws/v1beta1", "securitygrouppolicies", "SecurityGroupPolicy", true},
 }
 
 func relationshipSnapshot(t *testing.T) (*kubernetesProvider, *nativeCatalogSnapshot) {

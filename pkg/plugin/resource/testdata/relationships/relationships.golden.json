@@ -148,6 +148,9 @@
       {"type":"member_of","targetType":"k8s:/services","label":"member of","extractor":{"method":"fieldPath","fieldPath":"metadata.labels.kubernetes\\.io/service-name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
       {"type":"exposes","targetType":"k8s:/pods","label":"exposes","extractor":{"method":"fieldPath","fieldPath":"endpoints.#(targetRef.kind==\"Pod\")#.targetRef.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
     ]},
+    {"type":"k8s:elbv2.k8s.aws/targetgroupbindings","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"uses","targetType":"k8s:/services","label":"registers the Pods of","extractor":{"method":"fieldPath","fieldPath":"spec.serviceRef.name"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
+    ]},
     {"type":"k8s:networking.k8s.io/ingressclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
     {"type":"k8s:networking.k8s.io/ingresses","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
       {"type":"uses","targetType":"k8s:/services","label":"routes to","extractor":{"method":"fieldPath","fieldPath":"spec.rules.#.http.paths.#.backend.service.name|@flatten"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]},
@@ -172,7 +175,10 @@
     ]},
     {"type":"k8s:rbac.authorization.k8s.io/roles","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"]},
     {"type":"k8s:scheduling.k8s.io/priorityclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
-    {"type":"k8s:storage.k8s.io/storageclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]}
+    {"type":"k8s:storage.k8s.io/storageclasses","identity":[],"query":["name"],"updates":[{"dimension":"name","match":"any"}],"links":["owns"]},
+    {"type":"k8s:vpcresources.k8s.aws/securitygrouppolicies","identity":["namespace"],"query":["namespace","name"],"updates":[{"dimension":"name","match":"any"},{"dimension":"namespace","match":"any"}],"links":["owns"],"relationships":[
+      {"type":"selects","targetType":"k8s:/pods","label":"selects","extractor":{"method":"labelSelectorObject","fieldPath":"spec.podSelector"},"targetScope":null,"scopeExtractors":[{"dimension":"namespace","fieldPath":"metadata.namespace"}]}
+    ]}
   ],
   "members": [
     {"type":"k8s:/nodes","name":"node-a"},

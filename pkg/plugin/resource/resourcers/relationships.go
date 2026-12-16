@@ -214,6 +214,19 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 			},
 		},
 
+		// ── k8s:elbv2.k8s.aws/targetgroupbindings ──────────────────────────
+		// The Service whose Pods a binding registers in its target group: the controller of the load balancer reads `spec.serviceRef.name` in the namespace of the binding, so the Service is one of its own namespace.
+		"k8s:elbv2.k8s.aws/targetgroupbindings": {
+			{
+				Type: resource.RelUses, TargetType: "k8s:/services",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "registers the Pods of",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodFieldPath, FieldPath: "spec.serviceRef.name",
+				},
+			},
+		},
+
 		// ── k8s:discovery.k8s.io/endpointslices ────────────────────────────
 		// The Service a slice is of, which the label `kubernetes.io/service-name` names, and the Pods its endpoints point at: which Pods back a Service,
 		// without a selector. An endpoint whose target is not a Pod names none.
@@ -240,6 +253,19 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 		// labelSelectorObject reads the whole LabelSelector, so matchExpressions
 		// apply and an empty podSelector selects every Pod in the namespace.
 		"k8s:networking.k8s.io/networkpolicies": {
+			{
+				Type: resource.RelSelects, TargetType: "k8s:/pods",
+				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},
+				Label:           "selects",
+				Extractor: &resource.RelationshipExtractor{
+					Method: resource.MethodLabelSelectorObject, FieldPath: "spec.podSelector",
+				},
+			},
+		},
+
+		// ── k8s:vpcresources.k8s.aws/securitygrouppolicies ─────────────────────────
+		// The Pods whose security groups a policy sets, which `spec.podSelector` selects by their labels in the namespace of the policy. A policy that selects by the labels of the account (`spec.serviceAccountSelector`) is not read.
+		"k8s:vpcresources.k8s.aws/securitygrouppolicies": {
 			{
 				Type: resource.RelSelects, TargetType: "k8s:/pods",
 				ScopeExtractors: []resource.ScopeExtractor{{Dimension: "namespace", FieldPath: "metadata.namespace"}},

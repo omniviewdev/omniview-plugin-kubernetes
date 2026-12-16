@@ -58,6 +58,18 @@ func TestAnEndpointSliceIsMemberOfItsServiceAndExposesThePodsItsEndpointsNameAnd
 	}
 }
 
+// A binding registers the Pods of a Service in a target group that the cloud holds. The Service is named by `spec.serviceRef.name`, in the namespace of the binding, and a binding that names none uses none.
+func TestATargetGroupBindingUsesTheServiceItsServiceRefNames(t *testing.T) {
+	rows := rowsTo(t, "k8s:elbv2.k8s.aws/targetgroupbindings", "k8s:/services", resource.RelUses)
+	const named = `{"metadata":{"name":"web","namespace":"shop"},"spec":{"serviceRef":{"name":"web","port":8080},"targetGroupARN":"arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/k8s-shop-web-4f3a2b1c9d/9e8d7c6b5a4f3e2d","targetType":"ip"}}`
+	if got := found(t, rows, named)["k8s:/services"]; !slices.Equal(got, []string{"registers the Pods of: web"}) {
+		t.Fatalf("the Service of the binding: got %v", got)
+	}
+	if got := found(t, rows, `{"metadata":{"name":"web","namespace":"shop"},"spec":{"targetType":"ip"}}`); len(got) != 0 {
+		t.Fatalf("a binding that names no Service uses none: got %v", got)
+	}
+}
+
 func TestAnHPAManagesTheDeploymentOrTheStatefulSetItsScaleTargetNamesAndNothingElse(t *testing.T) {
 	const hpas = "k8s:autoscaling/horizontalpodautoscalers"
 	both := slices.Concat(rowsTo(t, hpas, "k8s:apps/deployments", resource.RelManages), rowsTo(t, hpas, "k8s:apps/statefulsets", resource.RelManages))
