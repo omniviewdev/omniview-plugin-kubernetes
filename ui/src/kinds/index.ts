@@ -1,4 +1,4 @@
-import type { IconName, LinkTarget } from '@omniviewdev/kit';
+import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { discoveredApiGroup, discoveredDetail } from '../discovered/catalog';
@@ -86,7 +86,7 @@ export const SIDEBAR_GROUPS = [
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS];
 
 /** Turns the host's verified native address into the same object route a list row opens. */
-function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1): LinkTarget | undefined {
+function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1): PageLinkTarget | undefined {
   if (provider !== PROVIDER) return undefined;
 
   const namespace = scope[0]?.dimension === 'namespace' ? scope[0].value : undefined;
