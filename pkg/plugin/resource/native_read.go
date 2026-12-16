@@ -157,10 +157,12 @@ func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.I
 		return resourcev2.SourcePage{}, resourcev2.NewError("RESET_REQUIRED", "The native source connection generation changed")
 	}
 	cursor.Generation = generation
+	// Every listed object is returned or carried forward by the cursor. The SDK uses page coverage for enumeration;
+	// a projection limits the fields of each record, not which objects were listed.
 	page := resourcev2.SourcePage{
 		Records:     []resourcev2.Record{},
 		Count:       resourcev2.Count{Kind: "unknown"},
-		Coverage:    nativeRepresentationCoverage(gvr, representation),
+		Coverage:    nativeCompleteCoverage(),
 		Consistency: resourcev2.ConsistencyBestEffort,
 	}
 	if len(slots) == 0 {
