@@ -51,8 +51,8 @@ const stores = new Map<string, { readonly store: CountStore<CountJob>; readonly 
 
 /**
  * The store of a plugin's counts. A list that opens takes its kind's count over from the sidebar's own read (`cancel`: what is in flight is cancelled, the answer it has is kept, so the number goes on being drawn
- * while the list has none to say), and a list that goes leaves the number it had said as the sidebar's answer (`seed`), so the kind is neither blank nor read again until it is due. Both are done here and not in the
- * hook, so that they happen while no sidebar is mounted too.
+ * while the list has none to say), and a list that goes leaves the number it had said as the sidebar's answer (`seed`), so the kind is neither blank nor read again. A list that goes with no number to say leaves the answer
+ * the sidebar had, which is not current any more (the kind changed unseen while the list was open): the kind is read when it is wanted. Both are done here and not in the hook, so that they happen while no sidebar is mounted too.
  */
 export function storeOf(plugin: string): CountStore<CountJob> {
   const held = stores.get(plugin);
@@ -82,6 +82,19 @@ export function storeOf(plugin: string): CountStore<CountJob> {
   });
   stores.set(plugin, { store, stop });
   return store;
+}
+
+/**
+ * Says that the number of objects a kind has in a connection may have changed: the one way in for a source that sees it (a change of the kind's entry in the catalog, a live view of the kind that counts another number
+ * (`useCountChanges`), and the runtime's change events for a type when it offers them).
+ * It reads nothing at once and asks for nothing that is not on screen: the store gathers the events of a burst and reads each kind that is wanted again, once, when the burst is over (`CountStore.invalidate`). A plugin whose sidebar
+ * never ran has no counts to change, and nothing is made for it.
+ */
+export function invalidateCounts(plugin: string, connection: string, type: string): void {
+  stores.get(plugin)?.store.invalidate((key) => {
+    const owner = openKeyParts(key);
+    return owner.plugin === plugin && owner.connection === connection && owner.type === type;
+  });
 }
 
 /** Forgets every plugin's counts, and stops listening to the lists. For tests, which share this module. */

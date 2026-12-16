@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createCountStore, MAX_ANSWER_AGE_MS, REFRESH_MS, SLOTS, type CountStore } from './store';
+import { createCountStore, INVALIDATION_WINDOW_MS, MAX_ANSWER_AGE_MS, SLOTS, type CountStore } from './store';
 
-// The scheduler of the sidebar's counts, with no React in it: what is wanted, in row order; four slots, the backend's CountConcurrency, that the reads go through; what each read answered and when; and the
-// timer that asks again when an answer is old. The React side (`useSidebarCounts`) only puts what a slot's read says into `settle`.
+// The scheduler of the sidebar's counts, with no React in it: what is wanted, in row order; four slots, the backend's CountConcurrency, that the reads go through; what each read answered and when; and the window in which the events
+// that say a kind changed are gathered. NOTHING IN IT ASKS AGAIN BECAUSE TIME HAS PASSED: a read starts when a key comes on screen, and again when an event says the key changed. The React side (`useSidebarCounts`) only puts what a slot's
+// read says into `settle`.
 
 type Job = { readonly key: string };
 const job = (key: string): Job => ({ key });
@@ -15,6 +16,27 @@ const create = (now: () => number = () => Date.now()): Store => createCountStore
 /** The key each slot reads, by slot; undefined for a slot that is free. */
 const reading = (store: Store): ReadonlyArray<string | undefined> => store.getSnapshot().slots.map((slot) => slot?.key);
 const answers = (store: Store): Readonly<Record<string, unknown>> => Object.fromEntries(store.getSnapshot().answers);
+/** What says a key changed: these keys, and no other. */
+const only = (...keys: readonly string[]) => (key: string): boolean => keys.includes(key);
+const free = [undefined, undefined, undefined, undefined];
+const TEN_MINUTES = 600_000;
+
+/** The keys that took a slot from now on, in order, each time: the reads that were made. */
+function started(store: Store): readonly string[] {
+  const log: string[] = [];
+  let busy = new Set(reading(store).filter((key) => key !== undefined));
+  store.subscribe(() => {
+    const now = new Set(reading(store).filter((key) => key !== undefined));
+    for (const key of now) {
+      if (!busy.has(key)) {
+        log.push(key);
+      }
+    }
+
+    busy = now;
+  });
+  return log;
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -113,7 +135,8 @@ describe('settle: an answer frees the slot, and the next key that is due takes i
     const store = create();
     store.want(jobs('a'));
     store.settle(0, 'a', 1);
-    vi.advanceTimersByTime(REFRESH_MS);
+    store.invalidate(only('a'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     expect(reading(store)[0]).toBe('a');
 
     store.settle(0, 'a', 2);
@@ -155,7 +178,8 @@ describe('settle: an answer frees the slot, and the next key that is due takes i
     store.settle(0, 'e', 1);
     expect(reading(store)).toEqual([undefined, 'b', 'c', 'd']);
 
-    vi.advanceTimersByTime(REFRESH_MS);
+    store.invalidate(only('a', 'e'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     // a and e are due together; one slot is free.
     expect(reading(store)).toEqual(['a', 'b', 'c', 'd']);
 
@@ -165,76 +189,55 @@ describe('settle: an answer frees the slot, and the next key that is due takes i
   });
 });
 
-describe('the interval: an answer is not asked for again until it is old', () => {
-  it('does not ask for a key it has an answer for until the refresh interval has gone, and then asks again by itself', () => {
-    expect(REFRESH_MS).toBe(60_000);
+describe('time alone: nothing is asked for again because it is old', () => {
+  it('reads nothing, and starts no timer, however long it waits: ten minutes with every answer in and every key wanted', () => {
     const store = create();
-    store.want(jobs('a'));
-    store.settle(0, 'a', 3);
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    store.want(jobs('a', 'b', 'c'));
+    const reads = started(store);
+    for (const [slot, key] of [[0, 'a'], [1, 'b'], [2, 'c']] as const) {
+      store.settle(slot, key, 1);
+    }
 
-    vi.advanceTimersByTime(REFRESH_MS - 1);
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    const before = store.getSnapshot();
+    expect(vi.getTimerCount()).toBe(0);
 
-    vi.advanceTimersByTime(1);
-    expect(reading(store)).toEqual(['a', undefined, undefined, undefined]);
+    vi.advanceTimersByTime(TEN_MINUTES);
+
+    expect(reading(store)).toEqual(free);
+    expect(store.getSnapshot()).toBe(before);
+    expect(answers(store)).toEqual({ a: 1, b: 1, c: 1 });
+    expect(reads).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps the answer it has while it asks again: the number does not go blank during a refresh', () => {
-    const store = create();
-    store.want(jobs('a'));
-    store.settle(0, 'a', 3);
-
-    vi.advanceTimersByTime(REFRESH_MS);
-
-    expect(reading(store)[0]).toBe('a');
-    expect(answers(store)).toEqual({ a: 3 });
-  });
-
-  it('counts the interval from the answer, not from the ask', () => {
-    const store = create();
-    store.want(jobs('a'));
-    vi.advanceTimersByTime(5_000);
-    store.settle(0, 'a', 3);
-
-    vi.advanceTimersByTime(REFRESH_MS - 1);
-    expect(reading(store)[0]).toBeUndefined();
-
-    vi.advanceTimersByTime(1);
-    expect(reading(store)[0]).toBe('a');
-  });
-
-  it('sets its timer for the earliest answer that is due, and for the next one after it', () => {
-    const store = create();
-    store.want(jobs('a', 'b'));
-    store.settle(0, 'a', 1);
-    vi.advanceTimersByTime(10_000);
-    store.settle(1, 'b', 2);
-
-    vi.advanceTimersByTime(REFRESH_MS - 10_000);
-    expect(reading(store)).toEqual(['a', undefined, undefined, undefined]);
-
-    store.settle(0, 'a', 1);
-    vi.advanceTimersByTime(10_000);
-    expect(reading(store)).toEqual(['b', undefined, undefined, undefined]);
-  });
-
-  it('asks for what is due when the wish is made, if the timer that would have done it has not run: the clock is the one it was given', () => {
+  it('asks for nothing when the same wish is made again after any time: the clock it was given dates the answers and starts no read', () => {
     let now = 0;
     const store = create(() => now);
     store.want(jobs('a'));
     store.settle(0, 'a', 1);
 
-    now = REFRESH_MS - 1;
+    now = 6 * TEN_MINUTES;
     store.want(jobs('a'));
-    expect(reading(store)[0]).toBeUndefined();
 
-    now = REFRESH_MS;
-    store.want(jobs('a'));
-    expect(reading(store)[0]).toBe('a');
+    expect(reading(store)).toEqual(free);
+    expect(answers(store)).toEqual({ a: 1 });
   });
 
-  it('records an answer of none like any other: it draws nothing, and it is asked for again after the interval and never at once', () => {
+  it('keeps, and draws, the answer of a key that stays wanted for as long as it stays: it is never forgotten for being old', () => {
+    let now = 0;
+    const store = create(() => now);
+    store.want(jobs('a'));
+    store.settle(0, 'a', 4);
+
+    now = 3 * MAX_ANSWER_AGE_MS;
+    expect(answers(store)).toEqual({ a: 4 });
+
+    store.want(jobs('a'));
+    expect(answers(store)).toEqual({ a: 4 });
+    expect(reading(store)).toEqual(free);
+  });
+
+  it('records an answer of none like any other: it draws nothing, and it is not asked for again, by waiting or at once', () => {
     const store = create();
     store.want(jobs('a', 'b'));
 
@@ -245,14 +248,12 @@ describe('the interval: an answer is not asked for again until it is old', () =>
     store.want(jobs('a', 'b'));
     expect(reading(store)).toEqual([undefined, 'b', undefined, undefined]);
 
-    vi.advanceTimersByTime(REFRESH_MS - 1);
-    expect(reading(store)[0]).toBeUndefined();
+    vi.advanceTimersByTime(TEN_MINUTES);
 
-    vi.advanceTimersByTime(1);
-    expect(reading(store)[0]).toBe('a');
+    expect(reading(store)).toEqual([undefined, 'b', undefined, undefined]);
   });
 
-  it('leaves no timer running when nothing is to be asked later: the wish is empty, or every key of it is being read', () => {
+  it('leaves no timer running: not while a key is read, not when it answers, not when the wish is empty', () => {
     const store = create();
     expect(vi.getTimerCount()).toBe(0);
 
@@ -260,25 +261,186 @@ describe('the interval: an answer is not asked for again until it is old', () =>
     expect(vi.getTimerCount()).toBe(0);
 
     store.settle(0, 'a', 1);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
 
     store.want([]);
     expect(vi.getTimerCount()).toBe(0);
   });
+});
 
-  it('runs one timer, not one for each answer', () => {
+describe('invalidate: something says a kind changed, and it is read again, once', () => {
+  it('reads nothing at once: the answer stays, and the read waits for the end of the window in which the events are gathered', () => {
     const store = create();
-    store.want(jobs('a', 'b', 'c', 'd'));
+    store.want(jobs('a'));
+    store.settle(0, 'a', 3);
 
-    for (const [slot, key] of [[0, 'a'], [1, 'b'], [2, 'c'], [3, 'd']] as const) {
-      store.settle(slot, key, 1);
+    store.invalidate(only('a'));
+
+    expect(reading(store)).toEqual(free);
+    expect(answers(store)).toEqual({ a: 3 });
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS - 1);
+    expect(reading(store)).toEqual(free);
+
+    vi.advanceTimersByTime(1);
+
+    expect(reading(store)).toEqual(['a', undefined, undefined, undefined]);
+    expect(answers(store)).toEqual({ a: 3 });
+  });
+
+  it('reads a key once, whatever the number of events: a hundred events at once are one read', () => {
+    const store = create();
+    store.want(jobs('a', 'b'));
+    store.settle(0, 'a', 3);
+    store.settle(1, 'b', 4);
+    const reads = started(store);
+
+    for (let event = 0; event < 100; event += 1) {
+      store.invalidate(only('a'));
     }
 
     expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    expect(reads).toEqual(['a']);
+    store.settle(0, 'a', 5);
+    vi.advanceTimersByTime(TEN_MINUTES);
+
+    expect(reads).toEqual(['a']);
+    expect(answers(store)).toEqual({ a: 5, b: 4 });
+  });
+
+  it('reads a key once when a hundred events come over the window, and not once for each', () => {
+    const store = create();
+    store.want(jobs('a'));
+    store.settle(0, 'a', 3);
+    const reads = started(store);
+
+    for (let event = 0; event < 100; event += 1) {
+      store.invalidate(only('a'));
+      vi.advanceTimersByTime(10);
+    }
+
+    expect(reads).toEqual([]);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    expect(reads).toEqual(['a']);
+    store.settle(0, 'a', 5);
+
+    vi.advanceTimersByTime(TEN_MINUTES);
+
+    expect(reads).toEqual(['a']);
+  });
+
+  it('reads each kind that the events of a burst name once, and no kind that they do not name', () => {
+    const store = create();
+    store.want(jobs('a', 'b', 'c'));
+    for (const [slot, key] of [[0, 'a'], [1, 'b'], [2, 'c']] as const) {
+      store.settle(slot, key, 1);
+    }
+
+    const reads = started(store);
+
+    for (let event = 0; event < 20; event += 1) {
+      store.invalidate(only('a'));
+      store.invalidate(only('c'));
+    }
+
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(reads).toEqual(['a', 'c']);
+  });
+
+  it('opens another window for the events that come after one has ended', () => {
+    const store = create();
+    store.want(jobs('a'));
+    store.settle(0, 'a', 1);
+    const reads = started(store);
+
+    store.invalidate(only('a'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    store.settle(0, 'a', 2);
+    store.invalidate(only('a'));
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(reads).toEqual(['a', 'a']);
+  });
+
+  it('reads a key once more when the window ended while it was read, after the read that answered is let go of: the change may be newer than that read, and the slot is not handed back at once', () => {
+    const store = create();
+    store.want(jobs('a'));
+    store.settle(0, 'a', 1);
+    store.invalidate(only('a'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    expect(reading(store)[0]).toBe('a');
+    const reads = started(store);
+
+    store.invalidate(only('a'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    expect(reads).toEqual([]);
+    store.settle(0, 'a', 2);
+
+    // The slot is let go of first: a read of the same key handed to the same slot would be the read that answered, and never answer again.
+    expect(reading(store)).toEqual(free);
+    expect(reads).toEqual([]);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    expect(reads).toEqual(['a']);
+    expect(reading(store)[0]).toBe('a');
+    store.settle(0, 'a', 3);
+    expect(reading(store)).toEqual(free);
+    vi.advanceTimersByTime(TEN_MINUTES);
+
+    expect(reads).toEqual(['a']);
+    expect(answers(store)).toEqual({ a: 3 });
+  });
+
+  it('does not read a key that is not wanted: it is not on screen, and nothing is asked for it', () => {
+    const store = create();
+    store.want(jobs('a', 'b'));
+    store.settle(0, 'a', 1);
+    store.settle(1, 'b', 2);
+    store.want(jobs('b'));
+
+    store.invalidate(only('a', 'b'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(reading(store)).toEqual(['b', undefined, undefined, undefined]);
+    expect(answers(store)).toEqual({ a: 1, b: 2 });
+  });
+
+  it('never asks again for a key that was refused: a read the user may not make is not made for an event', () => {
+    const store = create();
+    store.want(jobs('a', 'b'));
+    store.refuse(0, 'a');
+    store.settle(1, 'b', 2);
+
+    store.invalidate(() => true);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(reading(store)).toEqual(['b', undefined, undefined, undefined]);
+  });
+
+  it('sets no timer for events that name nothing it holds', () => {
+    const store = create();
+    store.want(jobs('a'));
+    store.settle(0, 'a', 1);
+
+    store.invalidate(only('zzz'));
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('asks again for a key that failed to answer, like any other: it has nothing to draw, and the event is a reason to look', () => {
+    const store = create();
+    store.want(jobs('a'));
+    store.settle(0, 'a', null);
+
+    store.invalidate(only('a'));
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(reading(store)[0]).toBe('a');
   });
 });
 
-describe('refuse: a read the user may not make is not asked for again on a timer', () => {
+describe('refuse: a read the user may not make is not asked for again', () => {
   it('frees the slot like an answer, records no count, and gives the slot to the next key that is due', () => {
     const store = create();
     store.want(jobs('a', 'b', 'c', 'd', 'e'));
@@ -296,29 +458,29 @@ describe('refuse: a read the user may not make is not asked for again on a timer
     store.refuse(0, 'a');
 
     expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(5 * REFRESH_MS);
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    vi.advanceTimersByTime(TEN_MINUTES);
+    expect(reading(store)).toEqual(free);
     store.want(jobs('a'));
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(reading(store)).toEqual(free);
     expect(answers(store)).toEqual({ a: null });
   });
 
-  it('goes on asking for the keys that are not refused, at the interval: the refusal is the key\'s own', () => {
+  it('goes on reading the keys that are not refused when an event says they changed: the refusal is the key\'s own', () => {
     const store = create();
     store.want(jobs('a', 'b'));
     store.refuse(0, 'a');
     store.settle(1, 'b', null);
 
-    vi.advanceTimersByTime(REFRESH_MS);
+    store.invalidate(() => true);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
 
     expect(reading(store)).toEqual(['b', undefined, undefined, undefined]);
     store.settle(0, 'b', null);
-    vi.advanceTimersByTime(4 * REFRESH_MS);
-    expect(reading(store)).toEqual(['b', undefined, undefined, undefined]);
-    expect(reading(store)).not.toContain('a');
+    vi.advanceTimersByTime(TEN_MINUTES);
+    expect(reading(store)).toEqual(free);
   });
 
-  it('asks for it once more when the wish drops it and names it again at once: a refusal is not kept for the interval as an answer is', () => {
+  it('asks for it once more when the wish drops it and names it again at once: a refusal is not kept as an answer is', () => {
     const store = create();
     store.want(jobs('a', 'b'));
     store.refuse(0, 'a');
@@ -335,14 +497,14 @@ describe('refuse: a read the user may not make is not asked for again on a timer
     store.want(jobs('a'));
     store.refuse(0, 'a');
     store.want([]);
-    vi.advanceTimersByTime(10 * REFRESH_MS);
+    vi.advanceTimersByTime(TEN_MINUTES);
 
     store.want(jobs('a'));
     expect(reading(store)).toEqual(['a', undefined, undefined, undefined]);
     store.refuse(0, 'a');
-    vi.advanceTimersByTime(10 * REFRESH_MS);
+    vi.advanceTimersByTime(TEN_MINUTES);
 
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(reading(store)).toEqual(free);
   });
 
   it('forgets the refusal, and the answer of none that stood for it, when the wish drops it', () => {
@@ -407,7 +569,7 @@ describe('want: the wish is replaced, and what it no longer names is dropped', (
 
     store.want([]);
 
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(reading(store)).toEqual(free);
   });
 
   it('leaves a key that is still wanted where it is, whatever else changed: a read in flight is not started again', () => {
@@ -432,67 +594,97 @@ describe('want: the wish is replaced, and what it no longer names is dropped', (
     expect(reading(store)).toEqual(['e', 'b', 'c', 'd']);
   });
 
-  it('keeps the answers of keys that are no longer wanted, so that a group opened again within the interval asks for nothing', () => {
+  it('reads a key again when it is wanted again after it was dropped, and draws the answer it kept meanwhile: a group that is opened again is read again', () => {
     const store = create();
     store.want(jobs('a'));
     store.settle(0, 'a', 4);
 
     store.want([]);
     vi.advanceTimersByTime(10_000);
+    expect(answers(store)).toEqual({ a: 4 });
     store.want(jobs('a'));
 
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(reading(store)).toEqual(['a', undefined, undefined, undefined]);
     expect(answers(store)).toEqual({ a: 4 });
   });
 
-  it('asks again at once for a key that comes back after its answer is old', () => {
+  it('reads the keys that come on screen when the wish grows, and not the ones that stay', () => {
     const store = create();
-    store.want(jobs('a'));
-    store.settle(0, 'a', 4);
-    store.want([]);
-    vi.advanceTimersByTime(REFRESH_MS * 2);
+    store.want(jobs('a', 'b'));
+    store.settle(0, 'a', 1);
+    store.settle(1, 'b', 2);
 
-    store.want(jobs('a'));
+    store.want(jobs('a', 'b', 'c'));
 
-    expect(reading(store)[0]).toBe('a');
-    expect(answers(store)).toEqual({ a: 4 });
+    expect(reading(store)).toEqual(['c', undefined, undefined, undefined]);
   });
 
-  it('keeps the answer of a key that is no longer wanted past the interval, so that it is drawn while it is read again, and forgets it when it is older than MAX_ANSWER_AGE_MS', () => {
+  it('does not read a key again because the wish was made again, with other jobs or in another order: it stays on screen', () => {
+    const store = create();
+    store.want(jobs('a', 'b'));
+    store.settle(0, 'a', 1);
+    store.settle(1, 'b', 2);
+
+    store.want([job('b'), job('a')]);
+    store.want(jobs('a', 'b'));
+    vi.advanceTimersByTime(TEN_MINUTES);
+    store.want(jobs('a', 'b'));
+
+    expect(reading(store)).toEqual(free);
+  });
+
+  it('reads every key it names again when the wish follows an empty one: the sidebar is on screen again, and what it had is old', () => {
+    const store = create();
+    store.want(jobs('a', 'b'));
+    store.settle(0, 'a', 1);
+    store.settle(1, 'b', 2);
+    store.want([]);
+    // A number that came while nobody looked: a list that was open went.
+    store.seed('a', 7);
+
+    store.want(jobs('a', 'b'));
+
+    expect(reading(store)).toEqual(['a', 'b', undefined, undefined]);
+    expect(answers(store)).toEqual({ a: 7, b: 2 });
+  });
+
+  it('keeps the answer of a key that is no longer wanted for MAX_ANSWER_AGE_MS from the time it stopped being wanted, and forgets it after', () => {
     let now = 0;
     const store = create(() => now);
     store.want(jobs('a', 'b'));
     store.settle(0, 'a', 1);
     store.settle(1, 'b', 2);
+
+    // It was wanted for an hour: an answer is not old for being old while somebody wants it.
+    now = 6 * TEN_MINUTES;
     store.want(jobs('b'));
-
-    // The clock moves; nothing has planned since, so nothing has been forgotten.
-    now = REFRESH_MS;
     expect(answers(store)).toEqual({ a: 1, b: 2 });
 
-    // Old, but inside the age: both are kept, and the one that is wanted is read again.
-    store.want(jobs('b', 'c'));
+    // Nothing has planned since, and the clock moves: what is drawn is what is kept.
+    now += MAX_ANSWER_AGE_MS - 1;
     expect(answers(store)).toEqual({ a: 1, b: 2 });
-    expect(reading(store)).toEqual(['b', 'c', undefined, undefined]);
 
-    // Beyond the age nothing is kept, wanted or not.
-    now = MAX_ANSWER_AGE_MS;
+    now += 1;
+    expect(answers(store)).toEqual({ b: 2 });
+
+    // Beyond the age nothing that nobody wants is kept, and a plan finds the same.
     store.want(jobs('b', 'c'));
-    expect(answers(store)).toEqual({});
+    expect(answers(store)).toEqual({ b: 2 });
   });
 
-  it('does not say an answer older than MAX_ANSWER_AGE_MS, even before it has planned again: what is drawn is what is kept', () => {
+  it('does not forget the answer of a key that comes back after it was kept for the age: it is wanted again, and drawn while it is read', () => {
     let now = 0;
     const store = create(() => now);
-    store.want(jobs('a'));
+    store.want(jobs('a', 'z'));
     store.settle(0, 'a', 1);
-    store.want([]);
+    store.want(jobs('z'));
 
     now = MAX_ANSWER_AGE_MS - 1;
-    expect(answers(store)).toEqual({ a: 1 });
+    store.want(jobs('a', 'z'));
+    now = 3 * MAX_ANSWER_AGE_MS;
 
-    now = MAX_ANSWER_AGE_MS;
-    expect(answers(store)).toEqual({});
+    expect(answers(store)).toEqual({ a: 1 });
+    expect(reading(store)).toEqual(['a', 'z', undefined, undefined]);
   });
 
   it('tells the age of an answer, so that the newer of two can be drawn', () => {
@@ -552,16 +744,33 @@ describe('who is told', () => {
     expect(listener).toHaveBeenCalledTimes(3);
   });
 
-  it('tells its listeners when the timer hands a slot to a key that is due', () => {
+  it('tells its listeners when the window of events ends and a slot goes to a key that changed, and not before', () => {
     const store = create();
     store.want(jobs('a'));
     store.settle(0, 'a', 1);
     const listener = vi.fn();
     store.subscribe(listener);
 
-    vi.advanceTimersByTime(REFRESH_MS);
+    store.invalidate(() => true);
+    expect(listener).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
 
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells nobody when the window ends on keys that are not wanted: there is nothing to read', () => {
+    const store = create();
+    store.want(jobs('a', 'b'));
+    store.settle(0, 'a', 1);
+    store.settle(1, 'b', 1);
+    store.want([]);
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.invalidate(() => true);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it('stops telling a listener that has unsubscribed', () => {
@@ -590,14 +799,16 @@ describe('who is told', () => {
 });
 
 describe('reset: the connection is not the one the answers were read from', () => {
-  it('frees every slot, forgets every answer and stops the timer', () => {
+  it('frees every slot, forgets every answer and the events it gathered, and stops the timer', () => {
     const store = create();
     store.want(jobs('a', 'b', 'c', 'd', 'e'));
     store.settle(0, 'a', 1);
+    store.invalidate(() => true);
+    expect(vi.getTimerCount()).toBe(1);
 
     store.reset();
 
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(reading(store)).toEqual(free);
     expect(answers(store)).toEqual({});
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -677,6 +888,25 @@ describe('reset of some keys: one connection is not the one the answers were rea
     expect(reading(store)).toEqual(['a:1', undefined, undefined, undefined]);
   });
 
+  it('forgets the events it gathered for those keys only: the others are read at the end of the window, and the window is not left for nothing', () => {
+    const store = create();
+    store.want(jobs('a:1', 'b:1'));
+    store.settle(0, 'a:1', 1);
+    store.settle(1, 'b:1', 2);
+    store.invalidate(() => true);
+
+    store.reset(owned);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+
+    expect(reading(store)).toEqual(['b:1', undefined, undefined, undefined]);
+
+    store.settle(0, 'b:1', 3);
+    store.invalidate(() => true);
+    store.reset(() => true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('tells nobody when none of the keys is there', () => {
     const store = create();
     store.want(jobs('b:1'));
@@ -700,28 +930,31 @@ describe('cancel: a list takes the count over, and what the sidebar has is kept'
     expect(reading(store)).toEqual(['a', 'e', 'c', 'd']);
   });
 
-  it('keeps the answer of the key, and its age: the number stays on screen and is not read again before it is due', () => {
+  it('keeps the answer of the key, so that it is drawn while the list has no number; the key is read when it is wanted again, since the kind may have changed while the list was open', () => {
     const store = create();
-    store.want(jobs('a'));
+    store.want(jobs('a', 'b'));
     store.settle(0, 'a', 7);
+    store.settle(1, 'b', 8);
 
     store.cancel(new Set(['a']));
-    store.want(jobs('a'));
+    expect(answers(store)).toEqual({ a: 7, b: 8 });
+    store.want(jobs('a', 'b'));
 
-    expect(answers(store)).toEqual({ a: 7 });
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(answers(store)).toEqual({ a: 7, b: 8 });
+    expect(reading(store)).toEqual(['a', undefined, undefined, undefined]);
   });
 
   it('keeps the answer while the key is read again, and cancels that read', () => {
     const store = create();
     store.want(jobs('a'));
     store.settle(0, 'a', 7);
-    vi.advanceTimersByTime(REFRESH_MS);
+    store.invalidate(() => true);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     expect(reading(store)[0]).toBe('a');
 
     store.cancel(new Set(['a']));
 
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(reading(store)).toEqual(free);
     expect(answers(store)).toEqual({ a: 7 });
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -739,46 +972,62 @@ describe('cancel: a list takes the count over, and what the sidebar has is kept'
 });
 
 describe('seed: the number a list had said is the sidebar\'s answer when the list goes', () => {
-  it('records it as an answer of now: the key is not read before the interval, and then it is', () => {
+  it('records it as a current answer: the key is not read for it, however long it waits', () => {
     const store = create();
-    store.want(jobs('a'));
+    store.want(jobs('a', 'b'));
+    store.settle(1, 'b', 1);
     store.cancel(new Set(['a']));
 
     store.seed('a', 12);
-    store.want(jobs('a'));
-    expect(answers(store)).toEqual({ a: 12 });
-    expect(reading(store)).toEqual([undefined, undefined, undefined, undefined]);
+    store.want(jobs('a', 'b'));
+    expect(answers(store)).toEqual({ a: 12, b: 1 });
+    expect(reading(store)).toEqual(free);
 
-    vi.advanceTimersByTime(REFRESH_MS - 1);
-    expect(reading(store)[0]).toBeUndefined();
+    vi.advanceTimersByTime(TEN_MINUTES);
 
-    vi.advanceTimersByTime(1);
-    expect(reading(store)[0]).toBe('a');
-    expect(answers(store)).toEqual({ a: 12 });
+    expect(reading(store)).toEqual(free);
+    expect(answers(store)).toEqual({ a: 12, b: 1 });
   });
 
   it('replaces an older answer and is the age of now, not of the answer it replaced', () => {
-    const store = create();
+    let now = 0;
+    const store = create(() => now);
     store.want(jobs('a'));
     store.settle(0, 'a', 3);
-    vi.advanceTimersByTime(REFRESH_MS - 1_000);
 
+    now = 59_000;
     store.seed('a', 4);
-    vi.advanceTimersByTime(1_000);
 
     expect(answers(store)).toEqual({ a: 4 });
-    expect(reading(store)[0]).toBeUndefined();
+    expect(store.getSnapshot().at('a')).toBe(59_000);
+    expect(reading(store)).toEqual(free);
   });
 
-  it('lifts a refusal of the key: the list was able to read it', () => {
+  it('lifts a refusal of the key: the list was able to read it, and an event asks again', () => {
     const store = create();
     store.want(jobs('a'));
     store.refuse(0, 'a');
 
     store.seed('a', 2);
-    vi.advanceTimersByTime(REFRESH_MS);
+    store.invalidate(() => true);
+    vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
 
     expect(reading(store)[0]).toBe('a');
+  });
+
+  it('keeps the number, and draws it, for MAX_ANSWER_AGE_MS from the seed when nobody wants the key', () => {
+    let now = 0;
+    const store = create(() => now);
+    store.want(jobs('z'));
+
+    now = 5_000;
+    store.seed('a', 9);
+
+    now = 5_000 + MAX_ANSWER_AGE_MS - 1;
+    expect(answers(store)).toEqual({ a: 9 });
+
+    now += 1;
+    expect(answers(store)).toEqual({});
   });
 
   it('tells its listeners', () => {
