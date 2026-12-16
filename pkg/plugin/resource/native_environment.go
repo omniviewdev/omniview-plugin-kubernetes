@@ -2,9 +2,7 @@ package resource
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/pem"
 	"regexp"
 	"slices"
@@ -38,8 +36,6 @@ const (
 	nativeRootCAScheme = "kubernetes.root-ca.v1"
 	// nativeClusterPropertyScheme is the About API's cluster ID.
 	nativeClusterPropertyScheme = "kubernetes.cluster-property.v1"
-	// nativeEKSClusterARNScheme is read from local configuration only.
-	nativeEKSClusterARNScheme = "aws.eks-cluster-arn.v1"
 
 	nativeRootCAConfigMap     = "kube-root-ca.crt"
 	nativeRootCAConfigMapKey  = "ca.crt"
@@ -101,12 +97,12 @@ func nativeConnectionKeys(hint *resourcev2.NativeAuthorityHint) []link.Connectio
 	return []link.ConnectionKey{{Kind: link.KindK8sCluster, Value: value}}
 }
 
-// nativeClusterEnvironment merges the namespace UID, the facts read once at
-// start and the local hints into one declaration: ordered, without repeats (the
-// strongest wins) and without any value the SDK would reject. A connection that
-// can read nothing declares nothing.
-func nativeClusterEnvironment(hint *resourcev2.NativeAuthorityHint, facts, hints []resourcev2.EnvironmentIdentity) []resourcev2.EnvironmentIdentity {
-	strongest := make(map[[2]string]resourcev2.EnvironmentIdentity, len(facts)+len(hints)+1)
+// nativeClusterEnvironment merges the namespace UID and the facts read once at
+// start into one declaration: ordered, without repeats (the strongest wins) and
+// without any value the SDK would reject. A connection that can read nothing
+// declares nothing.
+func nativeClusterEnvironment(hint *resourcev2.NativeAuthorityHint, facts []resourcev2.EnvironmentIdentity) []resourcev2.EnvironmentIdentity {
+	strongest := make(map[[2]string]resourcev2.EnvironmentIdentity, len(facts)+1)
 	add := func(fingerprint resourcev2.EnvironmentIdentity) {
 		if !nativeEnvironmentValue(fingerprint.Scheme) || !nativeEnvironmentValue(fingerprint.ID) {
 			return
@@ -121,9 +117,6 @@ func nativeClusterEnvironment(hint *resourcev2.NativeAuthorityHint, facts, hints
 		add(resourcev2.EnvironmentIdentity{Scheme: nativeClusterIdentityScheme, ID: hint.ID, Strength: resourcev2.EnvironmentStrong, Exclusive: true})
 	}
 	for _, fingerprint := range facts {
-		add(fingerprint)
-	}
-	for _, fingerprint := range hints {
 		add(fingerprint)
 	}
 	if len(strongest) == 0 {
@@ -246,41 +239,37 @@ func nativeRootCAConfigMapFingerprints(ctx context.Context, client kubernetes.In
 }
 
 // nativeRootCAFingerprints fingerprints every certificate in a PEM bundle, one
-// fingerprint each, ordered and without repeats, at most nativeMaxRootCAs.
+// fingerprint each, ordered and without repeats, at most nativeMaxRootCAs. The
+// value is the one link.SPKIDigests writes, the one way this plugin hashes a
+// certificate into a fingerprint or a key: the root CA of a cluster is the same
+// value in its environment and in the keys of its connection
+// (connectionKeysOf), and the same value that any plugin that uses the SDK
+// function writes for that certificate.
 func nativeRootCAFingerprints(bundle []byte, strength string) []resourcev2.EnvironmentIdentity {
-	seen := make(map[string]bool)
-	var fingerprints []resourcev2.EnvironmentIdentity
-	for rest := bundle; len(rest) > 0; {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		certificate, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			continue
-		}
-		fingerprint := nativeRootCAFingerprint(certificate, strength)
-		if !seen[fingerprint.ID] {
-			seen[fingerprint.ID] = true
-			fingerprints = append(fingerprints, fingerprint)
-		}
+	digests := link.SPKIDigests(bundle)
+	if len(digests) > nativeMaxRootCAs {
+		digests = digests[:nativeMaxRootCAs]
 	}
-	slices.SortFunc(fingerprints, func(a, b resourcev2.EnvironmentIdentity) int { return strings.Compare(a.ID, b.ID) })
-	if len(fingerprints) > nativeMaxRootCAs {
-		fingerprints = fingerprints[:nativeMaxRootCAs]
+	if len(digests) == 0 {
+		return nil
+	}
+	fingerprints := make([]resourcev2.EnvironmentIdentity, len(digests))
+	for i, digest := range digests {
+		fingerprints[i] = resourcev2.EnvironmentIdentity{Scheme: nativeRootCAScheme, ID: digest, Strength: strength}
 	}
 	return fingerprints
 }
 
-// nativeRootCAFingerprint hashes the public key, not the certificate, so a CA
-// certificate renewed with the same key keeps its fingerprint.
-func nativeRootCAFingerprint(certificate *x509.Certificate, strength string) resourcev2.EnvironmentIdentity {
-	sum := sha256.Sum256(certificate.RawSubjectPublicKeyInfo)
-	return resourcev2.EnvironmentIdentity{Scheme: nativeRootCAScheme, ID: hex.EncodeToString(sum[:]), Strength: strength}
+// nativeRootCAFingerprint fingerprints one certificate, such as the root of a
+// verified TLS chain. It hashes the public key, not the certificate, so a CA
+// certificate renewed with the same key keeps its fingerprint. It reports false
+// for a certificate that holds no DER to read.
+func nativeRootCAFingerprint(certificate *x509.Certificate, strength string) (resourcev2.EnvironmentIdentity, bool) {
+	fingerprints := nativeRootCAFingerprints(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw}), strength)
+	if len(fingerprints) == 0 {
+		return resourcev2.EnvironmentIdentity{}, false
+	}
+	return fingerprints[0], true
 }
 
 // nativeClusterPropertyFingerprint reads the About API's cluster ID when the
@@ -317,23 +306,4 @@ func nativeClusterPropertyFingerprint(ctx context.Context, client dynamic.Interf
 		return []resourcev2.EnvironmentIdentity{{Scheme: nativeClusterPropertyScheme, ID: value, Strength: strength}}, nil
 	}
 	return nil, nil
-}
-
-// nativeConfigurationHints returns identifiers that only local configuration
-// supplies. A kubeconfig names its cluster however its author likes, so they are
-// weak: a hint for correlating with another system, never an identity.
-func nativeConfigurationHints(ctx context.Context) []resourcev2.EnvironmentIdentity {
-	session, ok := resourcev2.SessionFromContext(ctx)
-	if !ok || session.Connection == nil {
-		return nil
-	}
-	connection := session.Connection
-	cluster, _ := connection.Data["cluster"].(string)
-	label, _ := connection.Labels["cluster"].(string)
-	for _, candidate := range []string{connection.ID, cluster, label} {
-		if eksClusterARN.MatchString(candidate) {
-			return []resourcev2.EnvironmentIdentity{{Scheme: nativeEKSClusterARNScheme, ID: candidate, Strength: resourcev2.EnvironmentWeak}}
-		}
-	}
-	return nil
 }
