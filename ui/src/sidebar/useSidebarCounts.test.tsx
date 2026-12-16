@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCESS, CLUSTER, CONFIG, KINDS, NETWORK, SIDEBAR_GROUPS, STORAGE, WORKLOADS } from '../kinds';
 
 import type { SidebarCounts } from './count';
-import { forgetSidebarCounts } from './countStores';
+import { forgetSidebarCounts, invalidateCounts } from './countStores';
 import { openKey, publishOpenCount, resetOpenCounts, type OpenCountClaim } from './openCounts';
 import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from './scope';
-import { MAX_ANSWER_AGE_MS, REFRESH_MS } from './store';
+import { INVALIDATION_WINDOW_MS, MAX_ANSWER_AGE_MS } from './store';
 import { fake, hooks, isCount, type FakeRead, type Outcome } from './testing';
 import { useSidebarCounts, type SidebarCountsInput } from './useSidebarCounts';
 
@@ -23,6 +23,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
 });
 
 const GROUPS = SIDEBAR_GROUPS.map((group) => group.id);
+const TEN_MINUTES = 600_000;
 const types = (reads: readonly FakeRead[]): readonly string[] => reads.map((read) => read.type);
 const typesOf = (kinds: ReadonlyArray<{ readonly type: string }>): readonly string[] => kinds.map((kind) => kind.type);
 
@@ -128,7 +129,7 @@ describe('what each kind of answer draws', () => {
     expect(shown(result.current, 'deployments')).toBe(1);
   });
 
-  it('keeps the number while the count is read again, and draws the new one when it arrives', () => {
+  it('keeps the number while the count is read again, because an event said the kind changed, and draws the new one when it arrives', () => {
     fake.script(NODES?.type ?? '', { count: { kind: 'exact', value: '3' } });
     const { result } = mount({ open: [] });
     fake.drain();
@@ -136,9 +137,10 @@ describe('what each kind of answer draws', () => {
 
     fake.script(NODES?.type ?? '', { count: { kind: 'exact', value: '4' } });
     act(() => {
-      vi.advanceTimersByTime(REFRESH_MS);
+      invalidateCounts('kubernetes', 'kind-a', NODES?.type ?? '');
+      vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     });
-    expect(fake.pending(isCount).map((read) => read.type)).toContain(NODES?.type);
+    expect(types(fake.pending(isCount))).toEqual([NODES?.type]);
     expect(shown(result.current, 'nodes')).toBe(3);
 
     fake.drain();
@@ -146,8 +148,8 @@ describe('what each kind of answer draws', () => {
   });
 });
 
-describe('the cost of counting: only what is on screen, four reads at a time, and not again before it is due', () => {
-  it('reads each of the 31 kinds once when every group is open, all of them a page of one, never more than four at a time, and then nothing for 30 s', () => {
+describe('the cost of counting: only what is on screen, four reads at a time, and nothing again until something says it changed', () => {
+  it('reads each of the 31 kinds once when every group is open, all of them a page of one, never more than four at a time, and then nothing, however long it waits', () => {
     expect(KINDS).toHaveLength(31);
     mount({ open: GROUPS });
     // The four slots are full as soon as the sidebar is on screen.
@@ -162,7 +164,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     expect(fake.cancelled()).toEqual([]);
 
     act(() => {
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(TEN_MINUTES);
     });
 
     expect(fake.reads).toHaveLength(31);
@@ -213,54 +215,58 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     expect(types(fake.counts())).toEqual([...typesOf(CLUSTER), ...typesOf(ACCESS)]);
   });
 
-  it('reads every count again when the refresh interval is over, four at a time, and not before', () => {
+  it('reads nothing again however long it waits: ten minutes pass with every group open and every count in, and no timer is left, no read made', () => {
     mount({ open: GROUPS });
     fake.drain();
     expect(fake.counts()).toHaveLength(31);
+    expect(vi.getTimerCount()).toBe(0);
 
-    act(() => {
-      vi.advanceTimersByTime(REFRESH_MS - 1);
-    });
+    for (let minute = 0; minute < 10; minute += 1) {
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+    }
+
     expect(fake.counts()).toHaveLength(31);
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(fake.pending(isCount)).toHaveLength(4);
-
-    fake.drain();
-    expect(fake.counts()).toHaveLength(62);
-    expect(fake.peak).toBe(4);
+    expect(fake.reads).toHaveLength(31);
+    expect(fake.pending()).toEqual([]);
+    expect(fake.cancelled()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('does not read again, when a group is collapsed and opened again within the interval, what it has read', () => {
-    const { rerender } = mount({ open: ['workloads'] });
+  it('reads a group again when it is opened again, and draws the numbers it had meanwhile: what comes back on screen is read, and what stayed is not', () => {
+    const { rerender, result } = mount({ open: ['workloads'] });
     fake.drain();
     expect(fake.counts()).toHaveLength(9);
+    expect(shown(result.current, 'pods')).toBe(1);
 
     rerender(input({ open: [] }));
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
+    expect(fake.counts()).toHaveLength(9);
     rerender(input({ open: ['workloads'] }));
 
-    expect(fake.counts()).toHaveLength(9);
-    expect(fake.pending()).toEqual([]);
+    // The workloads are read again, in the order of the sidebar, and the number each had stays drawn; the top level stayed on screen and is not read.
+    expect(types(fake.pending(isCount))).toEqual(typesOf(WORKLOADS).slice(0, 4));
+    expect(shown(result.current, 'pods')).toBe(1);
+    fake.drain();
+
+    expect(types(fake.counts())).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS), ...typesOf(WORKLOADS)]);
+    expect(fake.peak).toBe(4);
   });
 
-  it('reads again, when a group is opened after its counts are old, what is on screen', () => {
+  it('reads what comes back on screen however long it was away, and nothing for the time that passed', () => {
     const { rerender } = mount({ open: ['workloads'] });
     fake.drain();
     rerender(input({ open: [] }));
     act(() => {
-      vi.advanceTimersByTime(REFRESH_MS + 1);
+      vi.advanceTimersByTime(TEN_MINUTES);
     });
-    expect(fake.counts()).toHaveLength(11);
-    fake.drain();
+    expect(fake.counts()).toHaveLength(9);
 
     rerender(input({ open: ['workloads'] }));
 
-    // The top level was read again by the interval; the workloads are read again now, being old, and the top level is not read twice.
     expect(types(fake.pending(isCount))).toEqual(typesOf(WORKLOADS).slice(0, 4));
   });
 
@@ -323,7 +329,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
 
     const second = mount({ open: [] });
     fake.drain();
-    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    expect(vi.getTimerCount()).toBe(0);
     second.unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -398,7 +404,7 @@ describe('the scope: counts follow the namespaces chosen', () => {
     expect(shown(result.current, 'pods')).toBe(7);
   });
 
-  it('does not read again when the scope goes back to what it was within the interval: the answers of that scope are still good', () => {
+  it('reads the namespaced kinds again when the scope goes back to what it was: their counts come back on screen, and a kind of the cluster, which stayed, is not read again', () => {
     const { rerender } = mount({ open: ['workloads'] });
     fake.drain();
     rerender(input({ open: ['workloads'], scope: oneOf('dev') }));
@@ -406,8 +412,9 @@ describe('the scope: counts follow the namespaces chosen', () => {
     const before = fake.counts().length;
 
     rerender(input({ open: ['workloads'] }));
+    fake.drain();
 
-    expect(fake.counts()).toHaveLength(before);
+    expect(types(fake.counts().slice(before))).toEqual(typesOf(WORKLOADS));
   });
 
   it('does not read again for a new object that says the same choice', () => {
@@ -583,36 +590,44 @@ describe('the scope: several namespaces, counted by one read for each and summed
     expect(shown(result.current, 'pods')).toBeNull();
   });
 
-  it('reads the parts again at the interval, keeps the sum it has meanwhile and draws the new one when the parts arrive', () => {
+  it('reads the parts again when an event says the kind changed, keeps the sum it has meanwhile and draws the new one when the parts arrive', () => {
     const { result } = mount({ open: ['workloads'], scope: oneOf('a', 'b') });
     drainWith(holding({ a: 1, b: 2 }));
     expect(shown(result.current, 'pods')).toBe(3);
 
     act(() => {
-      vi.advanceTimersByTime(REFRESH_MS);
+      invalidateCounts('kubernetes', 'kind-a', PODS?.type ?? '');
+      vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     });
-    expect(fake.pending(isCount).length).toBeGreaterThan(0);
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type, PODS?.type]);
     expect(shown(result.current, 'pods')).toBe(3);
 
     drainWith(holding({ a: 1, b: 5 }));
     expect(shown(result.current, 'pods')).toBe(6);
   });
 
-  it('reads a part it was refused on once, and not again on a timer, while the other parts of the kind are read each minute: a refusal is final until something asks again', () => {
+  it('reads a part it was refused on once, and not again when an event says the kind changed, while the other parts of the kind are read again: a refusal is final until something asks again', () => {
     const refuseB = (read: FakeRead): Outcome => (read.type === SECRETS?.type && read.namespaces?.[0] === 'b' ? { error: FORBIDDEN } : exact(1));
     const { result } = mount({ open: ['config'], scope: oneOf('a', 'b') });
     drainWith(refuseB);
     const secretsIn = (namespace: string) => ofType(SECRETS?.type ?? '').filter((read) => read.namespaces?.[0] === namespace);
     expect(secretsIn('b')).toHaveLength(1);
 
-    for (let minute = 1; minute <= 5; minute += 1) {
+    for (let change = 1; change <= 5; change += 1) {
       act(() => {
-        vi.advanceTimersByTime(REFRESH_MS);
+        invalidateCounts('kubernetes', 'kind-a', SECRETS?.type ?? '');
+        vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
       });
       drainWith(refuseB);
-      expect(secretsIn('a')).toHaveLength(minute + 1);
+      expect(secretsIn('a')).toHaveLength(change + 1);
     }
 
+    act(() => {
+      vi.advanceTimersByTime(TEN_MINUTES);
+    });
+    drainWith(refuseB);
+
+    expect(secretsIn('a')).toHaveLength(6);
     expect(secretsIn('b')).toHaveLength(1);
     expect(shown(result.current, 'secrets')).toBeNull();
   });
@@ -691,8 +706,8 @@ describe('a kind the user may not list', () => {
     expect(fake.counts()).toHaveLength(10);
   });
 
-  // A refusal is final until the user does something that asks again: repeated 403s every minute are noise in a cluster's audit log, and can trip an alert, for exactly the users this state is for.
-  describe('a kind it was refused on is not asked again on a timer', () => {
+  // A refusal is final until the user does something that asks again: repeated 403s are noise in a cluster's audit log, and can trip an alert, for exactly the users this state is for. Time never asks, and nor does an event.
+  describe('a kind it was refused on is not asked again by time, nor by an event that says the kind changed', () => {
     const secrets = () => fake.counts().filter((read) => read.type === SECRETS?.type);
     const advance = (ms: number) => {
       act(() => {
@@ -701,16 +716,23 @@ describe('a kind the user may not list', () => {
       fake.drain();
     };
 
-    it.each([['FORBIDDEN', FORBIDDEN], ['a 403', FORBIDDEN_403]])('reads it once, and not again in five minutes, while the other kinds are read each minute (%s)', (_name, error) => {
+    it.each([['FORBIDDEN', FORBIDDEN], ['a 403', FORBIDDEN_403]])('reads it once, and not again in ten minutes, nor when events say its kinds changed, while the other kinds are read again for them (%s)', (_name, error) => {
       fake.script(SECRETS?.type ?? '', { error });
       mount({ open: ['config'] });
       fake.drain();
       const configmaps = () => fake.counts().filter((read) => read.type === CONFIG[0]?.type);
       expect(secrets()).toHaveLength(1);
 
-      for (let minute = 1; minute <= 5; minute += 1) {
-        advance(REFRESH_MS);
-        expect(configmaps()).toHaveLength(minute + 1);
+      advance(TEN_MINUTES);
+      expect(configmaps()).toHaveLength(1);
+      for (let change = 1; change <= 5; change += 1) {
+        act(() => {
+          invalidateCounts('kubernetes', 'kind-a', CONFIG[0]?.type ?? '');
+          invalidateCounts('kubernetes', 'kind-a', SECRETS?.type ?? '');
+          vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+        });
+        fake.drain();
+        expect(configmaps()).toHaveLength(change + 1);
       }
 
       expect(secrets()).toHaveLength(1);
@@ -728,12 +750,12 @@ describe('a kind the user may not list', () => {
       expect(secrets()).toHaveLength(2);
 
       rerender(input({ open: [] }));
-      advance(10 * REFRESH_MS);
+      advance(TEN_MINUTES);
       rerender(input({ open: ['config'] }));
       fake.drain();
       expect(secrets()).toHaveLength(3);
 
-      advance(5 * REFRESH_MS);
+      advance(TEN_MINUTES);
       expect(secrets()).toHaveLength(3);
     });
 
@@ -744,7 +766,7 @@ describe('a kind the user may not list', () => {
 
       rerender(input({ open: ['config'], connection: 'kind-b' }));
       fake.drain();
-      advance(5 * REFRESH_MS);
+      advance(TEN_MINUTES);
 
       expect(secrets().map((read) => read.connection)).toEqual(['kind-a', 'kind-b']);
     });
@@ -757,7 +779,7 @@ describe('a kind the user may not list', () => {
 
       rerender(input({ open: ['config'], scope: oneOf('a') }));
       fake.drain();
-      advance(5 * REFRESH_MS);
+      advance(TEN_MINUTES);
 
       expect(secrets()).toHaveLength(2);
     });
@@ -771,7 +793,7 @@ describe('a kind the user may not list', () => {
 
       rerender(input({ open: ['storage'], scope: oneOf('a') }));
       fake.drain();
-      advance(5 * REFRESH_MS);
+      advance(TEN_MINUTES);
 
       expect(volumes()).toHaveLength(1);
     });
@@ -786,33 +808,37 @@ describe('a kind the user may not list', () => {
       act(() => {
         leave = publishOpenCount(openKey('kubernetes', 'kind-a', SECRETS?.type ?? ''), null).withdraw;
       });
-      advance(5 * REFRESH_MS);
+      advance(TEN_MINUTES);
       expect(secrets()).toHaveLength(1);
 
       act(() => {
         leave();
       });
       fake.drain();
-      advance(5 * REFRESH_MS);
+      advance(TEN_MINUTES);
 
       expect(secrets()).toHaveLength(2);
     });
 
-    it('reads a kind that failed some other way again at the interval, like the rest: only a refusal is final', () => {
+    it('does not read a kind that failed some other way again by waiting, but only when an event says it changed: only a refusal is final, and nothing is asked again by the clock', () => {
       fake.script(SECRETS?.type ?? '', { error: new Error('connection reset') });
       mount({ open: ['config'] });
       fake.drain();
       expect(secrets()).toHaveLength(1);
 
-      advance(REFRESH_MS - 1);
+      advance(TEN_MINUTES);
       expect(secrets()).toHaveLength(1);
 
-      advance(1);
+      act(() => {
+        invalidateCounts('kubernetes', 'kind-a', SECRETS?.type ?? '');
+        vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+      });
+      fake.drain();
       expect(secrets()).toHaveLength(2);
     });
   });
 
-  it('draws no count for a read that failed some other way, or was cancelled by the runtime, and asks again after the interval, not at once', () => {
+  it('draws no count for a read that failed some other way, or was cancelled by the runtime, and does not ask again by itself, at once or later', () => {
     fake.script(NODES?.type ?? '', { error: new Error('connection reset') });
     fake.script(CLUSTER[1]?.type ?? '', { error: { name: 'AbortError' } });
     const { result } = mount({ open: [] });
@@ -828,9 +854,10 @@ describe('a kind the user may not list', () => {
     expect(fake.counts()).toHaveLength(2);
 
     act(() => {
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(TEN_MINUTES);
     });
-    expect(fake.counts()).toHaveLength(4);
+    expect(fake.counts()).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('draws no count for a kind whose target cannot be resolved, reads nothing for it, and goes on to the others', () => {
@@ -855,12 +882,12 @@ describe('a kind the user may not list', () => {
     expect(fake.counts()).toHaveLength(9);
     expect(fake.pending()).toEqual([]);
 
-    // The attempt ends and fails: the slot is settled with no count, and the kind is read again only at the interval.
+    // The attempt ends and fails: the slot is settled with no count, and the kind is not read again by waiting.
     act(() => {
       fake.failTarget(SECRETS?.type ?? '', FORBIDDEN);
     });
     act(() => {
-      vi.advanceTimersByTime(REFRESH_MS - 1);
+      vi.advanceTimersByTime(TEN_MINUTES);
     });
     expect(shown(result.current, 'secrets')).toBeNull();
     expect(fake.counts()).toHaveLength(9);
@@ -1062,7 +1089,8 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
     act(() => {
-      vi.advanceTimersByTime(REFRESH_MS);
+      invalidateCounts('kubernetes', 'kind-a', PODS?.type ?? '');
+      vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     });
     expect(types(fake.pending(isCount))).toContain(PODS?.type);
     const cancelled = fake.cancelled().length;
@@ -1076,13 +1104,11 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBe(5);
   });
 
-  it('draws the list\'s number when the list closes, and reads nothing for the kind before it is due: the number is neither blank nor read again', () => {
+  it('draws the list\'s number when the list closes, and reads nothing for the kind however long it waits: the number is neither blank nor read again, until something says the kind changed', () => {
     fake.script(PODS?.type ?? '', exact(5));
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
-    act(() => {
-      vi.advanceTimersByTime(30_000);
-    });
+    const reads = fake.counts().length;
 
     let withdraw: () => void;
     act(() => {
@@ -1096,17 +1122,17 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBe(12);
     expect(fake.pending(isCount)).toEqual([]);
 
-    // The other kinds fall due at their own time, the kind of the list a minute after the list went.
     act(() => {
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(TEN_MINUTES);
     });
-    expect(types(fake.pending(isCount))).not.toContain(PODS?.type);
-    fake.drain();
+    expect(fake.pending(isCount)).toEqual([]);
+    expect(fake.counts()).toHaveLength(reads);
     expect(shown(result.current, 'pods')).toBe(12);
 
     fake.script(PODS?.type ?? '', exact(14));
     act(() => {
-      vi.advanceTimersByTime(30_000);
+      invalidateCounts('kubernetes', 'kind-a', PODS?.type ?? '');
+      vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
     });
     expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
     expect(shown(result.current, 'pods')).toBe(12);
@@ -1114,7 +1140,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     expect(shown(result.current, 'pods')).toBe(14);
   });
 
-  it('leaves the number the sidebar had when the list closes with none to say', () => {
+  it('keeps the number the sidebar had when the list closes with none to say, and reads the kind again: it may have changed while the list was open', () => {
     fake.script(PODS?.type ?? '', exact(5));
     const { result } = mount({ open: ['workloads'] });
     fake.drain();
@@ -1122,13 +1148,17 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     act(() => {
       withdraw = publishOpenCount(pods, undefined).withdraw;
     });
+    expect(fake.pending(isCount)).toEqual([]);
 
+    fake.script(PODS?.type ?? '', exact(8));
     act(() => {
       withdraw();
     });
 
     expect(shown(result.current, 'pods')).toBe(5);
-    expect(fake.pending(isCount)).toEqual([]);
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(8);
   });
 
   it('keeps the numbers of each scope through a list that opens and closes, without disturbing another scope', () => {
@@ -1154,10 +1184,10 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     act(() => withdraw());
     expect(shown(result.current, 'pods')).toBe(7);
 
-    // Back to the first scope: what was read for it is kept, and not read again within the interval.
+    // Back to the first scope: the number that was read for it is drawn at once, while its kinds are read again, as they come back on screen.
     rerender(dev);
     expect(shown(result.current, 'pods')).toBe(5);
-    expect(fake.pending(isCount)).toEqual([]);
+    expect(types(fake.pending(isCount))).toEqual(typesOf(WORKLOADS).slice(0, 4));
   });
 
   it('draws the number of a list of several namespaces when it closes, while the parts are read', () => {
@@ -1192,10 +1222,8 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
     });
     expect(shown(result.current, 'pods')).toBe(12);
 
-    // The parts are read again when they are due, and then they are the newer answer.
-    act(() => {
-      vi.advanceTimersByTime(REFRESH_MS);
-    });
+    // The parts were read again when the list went, as they came back on screen with no number from the list, and then they are the newer answer.
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type, PODS?.type]);
     drainWith(holding({ a: 4, b: 5 }));
     expect(shown(result.current, 'pods')).toBe(9);
   });
@@ -1214,7 +1242,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
   });
 
   describe('a number that is drawn is not blanked by what is not a change of it', () => {
-    it('keeps every count while the catalog of a new generation is on its way, and reads nothing when it arrives', () => {
+    it('keeps every count while the catalog of a new generation is on its way, and reads the kinds on screen again when it arrives: the connection was replaced', () => {
       fake.script(PODS?.type ?? '', exact(9));
       const { result } = mount({ open: ['workloads'] });
       fake.drain();
@@ -1232,11 +1260,13 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
         fake.serve(KINDS);
       });
       expect(shown(result.current, 'pods')).toBe(9);
-      expect(fake.pending(isCount)).toEqual([]);
-      expect(fake.counts()).toHaveLength(reads);
+      expect(types(fake.pending(isCount))).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS).slice(0, 2)]);
+      fake.drain();
+      expect(fake.counts()).toHaveLength(reads + 9);
+      expect(shown(result.current, 'pods')).toBe(9);
     });
 
-    it('keeps every count while the connection is being checked, and reads nothing when it is connected again', () => {
+    it('keeps every count while the connection is being checked, and reads the kinds on screen again when it is connected again', () => {
       fake.script(PODS?.type ?? '', exact(9));
       const { result } = mount({ open: ['workloads'] });
       fake.drain();
@@ -1252,7 +1282,10 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
         fake.set({ phase: 'connected' });
       });
       expect(shown(result.current, 'pods')).toBe(9);
-      expect(fake.counts()).toHaveLength(reads);
+      expect(fake.pending(isCount)).toHaveLength(4);
+      fake.drain();
+      expect(fake.counts()).toHaveLength(reads + 9);
+      expect(shown(result.current, 'pods')).toBe(9);
     });
 
     it('forgets the counts of a connection that is lost, and of that connection only', () => {
@@ -1262,7 +1295,6 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       rerender(input({ open: ['workloads'], connection: 'kind-b' }));
       fake.drain();
       expect(shown(result.current, 'pods')).toBe(9);
-      const reads = fake.counts().filter((read) => read.connection === 'kind-a').length;
 
       act(() => {
         fake.set({ phase: 'disconnected' });
@@ -1275,12 +1307,12 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       expect(shown(result.current, 'pods')).toBe(9);
 
       rerender(input({ open: ['workloads'], connection: 'kind-a' }));
+      // The answers of the other connection were kept, and are drawn at once; its kinds are read again, as they come back on screen.
       expect(shown(result.current, 'pods')).toBe(9);
-      expect(fake.pending(isCount)).toEqual([]);
-      expect(fake.counts().filter((read) => read.connection === 'kind-a')).toHaveLength(reads);
+      expect(fake.pending(isCount).map((read) => read.connection)).toEqual(['kind-a', 'kind-a', 'kind-a', 'kind-a']);
     });
 
-    it('draws what it had when the sidebar is mounted again, and reads nothing that is not due', () => {
+    it('draws what it had when the sidebar is mounted again, while the kinds on screen are read again', () => {
       fake.script(PODS?.type ?? '', exact(9));
       const first = mount({ open: ['workloads'] });
       fake.drain();
@@ -1290,8 +1322,10 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       const { result } = mount({ open: ['workloads'] });
 
       expect(shown(result.current, 'pods')).toBe(9);
-      expect(fake.pending(isCount)).toEqual([]);
-      expect(fake.counts()).toHaveLength(reads);
+      expect(fake.pending(isCount)).toHaveLength(4);
+      fake.drain();
+      expect(fake.counts()).toHaveLength(reads + 9);
+      expect(shown(result.current, 'pods')).toBe(9);
     });
 
     it('draws nothing, from its first render, for an answer older than MAX_ANSWER_AGE_MS when the sidebar is mounted again: the old number is not drawn and then blanked', () => {
@@ -1312,7 +1346,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       expect(drawn).not.toContain(9);
     });
 
-    it('keeps the number a list said while no sidebar was mounted, and draws it when one is mounted again', () => {
+    it('keeps the number a list said while no sidebar was mounted, and draws it when one is mounted again, while the kinds on screen are read again', () => {
       fake.script(PODS?.type ?? '', exact(9));
       const first = mount({ open: ['workloads'] });
       fake.drain();
@@ -1322,7 +1356,7 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
       const { result } = mount({ open: ['workloads'] });
 
       expect(shown(result.current, 'pods')).toBe(12);
-      expect(fake.pending(isCount)).toEqual([]);
+      expect(types(fake.pending(isCount))).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS).slice(0, 2)]);
     });
 
     it('does not draw an answer that is older than MAX_ANSWER_AGE_MS when the sidebar is mounted again, and reads it', () => {
@@ -1477,5 +1511,208 @@ describe('a kind whose list is open: its count is the list\'s, with no second re
 
     expect(types(fake.counts())).not.toContain(NODES?.type);
     expect(shown(result.current, 'nodes')).toBe(4);
+  });
+});
+
+// Nothing polls: a count is read when its kind comes on screen, and again only when something says it changed. What says it, here, is an event that names the kind in the connection (`invalidateCounts`), which a source of change
+// events calls, and an entry of the kind in the catalog that changed. A burst of events is one read of the kind, at the end of a window that only an event starts.
+describe('what says a kind changed: it is read again, once, and nothing is read for the time that passes', () => {
+  const changed = (type: string, connection = 'kind-a', plugin = 'kubernetes') => {
+    act(() => {
+      invalidateCounts(plugin, connection, type);
+    });
+  };
+  const endOfWindow = () => {
+    act(() => {
+      vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    });
+  };
+  const readsOf = (type: string) => fake.counts().filter((read) => read.type === type);
+
+  it('reads the kind an event names once, at the end of the window, and no other kind, and then nothing more however long it waits', () => {
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    const reads = fake.counts().length;
+    fake.script(PODS?.type ?? '', exact(2));
+
+    changed(PODS?.type ?? '');
+    expect(fake.pending(isCount)).toEqual([]);
+    endOfWindow();
+
+    expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
+    expect(shown(result.current, 'pods')).toBe(1);
+    fake.drain();
+    expect(shown(result.current, 'pods')).toBe(2);
+    expect(fake.counts()).toHaveLength(reads + 1);
+
+    act(() => {
+      vi.advanceTimersByTime(TEN_MINUTES);
+    });
+    expect(fake.counts()).toHaveLength(reads + 1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reads the kind once for a burst of a hundred events, whether they come at once or over the window', () => {
+    mount({ open: ['workloads'] });
+    fake.drain();
+    const reads = readsOf(PODS?.type ?? '').length;
+
+    act(() => {
+      for (let event = 0; event < 100; event += 1) {
+        invalidateCounts('kubernetes', 'kind-a', PODS?.type ?? '');
+      }
+    });
+    expect(fake.pending(isCount)).toEqual([]);
+    endOfWindow();
+    fake.drain();
+    expect(readsOf(PODS?.type ?? '')).toHaveLength(reads + 1);
+
+    for (let event = 0; event < 100; event += 1) {
+      act(() => {
+        invalidateCounts('kubernetes', 'kind-a', PODS?.type ?? '');
+        vi.advanceTimersByTime(10);
+      });
+    }
+    expect(fake.pending(isCount)).toEqual([]);
+    endOfWindow();
+    fake.drain();
+
+    expect(readsOf(PODS?.type ?? '')).toHaveLength(reads + 2);
+    expect(fake.peak).toBe(4);
+  });
+
+  it('reads each kind that the events of a burst name once, and none that they do not name', () => {
+    mount({ open: ['workloads'] });
+    fake.drain();
+    const reads = fake.counts().length;
+
+    act(() => {
+      for (let event = 0; event < 20; event += 1) {
+        invalidateCounts('kubernetes', 'kind-a', PODS?.type ?? '');
+        invalidateCounts('kubernetes', 'kind-a', WORKLOADS[1]?.type ?? '');
+      }
+    });
+    endOfWindow();
+    fake.drain();
+
+    expect(types(fake.counts().slice(reads))).toEqual([PODS?.type, WORKLOADS[1]?.type]);
+  });
+
+  it('reads nothing for the kind of a group that is collapsed: the kind is read when its group is opened, as every kind that comes on screen is', () => {
+    const { rerender } = mount({ open: [] });
+    fake.drain();
+
+    changed(PODS?.type ?? '');
+    endOfWindow();
+
+    expect(fake.pending(isCount)).toEqual([]);
+    expect(readsOf(PODS?.type ?? '')).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    rerender(input({ open: ['workloads'] }));
+    expect(types(fake.pending(isCount))).toEqual(typesOf(WORKLOADS).slice(0, 4));
+  });
+
+  it('reads nothing for the kind of another connection, nor of another plugin id: an event names a kind in a connection of a plugin', () => {
+    mount({ open: ['workloads'] });
+    fake.drain();
+    const reads = fake.counts().length;
+
+    changed(PODS?.type ?? '', 'kind-b');
+    changed(PODS?.type ?? '', 'kind-a', 'kubernetes-qa');
+    endOfWindow();
+
+    expect(fake.counts()).toHaveLength(reads);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reads nothing for a kind whose list is open, and keeps the number it draws: the list says how many, live', () => {
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    const reads = fake.counts().length;
+    act(() => {
+      publishOpenCount(openKey('kubernetes', 'kind-a', PODS?.type ?? ''), 12);
+    });
+    expect(shown(result.current, 'pods')).toBe(12);
+
+    changed(PODS?.type ?? '');
+    endOfWindow();
+
+    expect(fake.counts()).toHaveLength(reads);
+    expect(shown(result.current, 'pods')).toBe(12);
+  });
+
+  it('reads the kinds that are on screen again when the connection comes back, and none of a group that is collapsed', () => {
+    const { result } = mount({ open: ['workloads'] });
+    fake.drain();
+    const reads = fake.counts().length;
+
+    act(() => {
+      fake.set({ phase: 'disconnected' });
+    });
+    expect(shown(result.current, 'pods')).toBeNull();
+    act(() => {
+      fake.set({ phase: 'connected' });
+    });
+    fake.drain();
+
+    expect(types(fake.counts().slice(reads))).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS)]);
+    expect(shown(result.current, 'pods')).toBe(1);
+  });
+
+  describe('an entry of the catalog that changed', () => {
+    const edited = (version: string) => KINDS.map((kind) => (kind.type === PODS?.type ? { ...kind, identity: { group: '', version } } : kind));
+
+    it('reads the kind whose entry changed once, and no kind whose entry did not: a catalog that says the same is not a change', () => {
+      mount({ open: ['workloads'] });
+      fake.drain();
+      const reads = fake.counts().length;
+
+      act(() => {
+        fake.serve(KINDS);
+      });
+      endOfWindow();
+      expect(fake.counts()).toHaveLength(reads);
+
+      act(() => {
+        fake.serve(edited('v2'));
+      });
+      expect(fake.pending(isCount)).toEqual([]);
+      endOfWindow();
+      expect(types(fake.pending(isCount))).toEqual([PODS?.type]);
+      fake.drain();
+
+      expect(fake.counts()).toHaveLength(reads + 1);
+    });
+
+    it('reads the kind once for a hundred catalogs that change it', () => {
+      mount({ open: ['workloads'] });
+      fake.drain();
+      const reads = fake.counts().length;
+
+      for (let revision = 2; revision < 102; revision += 1) {
+        act(() => {
+          fake.serve(edited(`v${String(revision)}`));
+        });
+      }
+      endOfWindow();
+      fake.drain();
+
+      expect(types(fake.counts().slice(reads))).toEqual([PODS?.type]);
+    });
+
+    it('does not read a kind that is new in the catalog because of the catalog: a kind is read when it is on screen', () => {
+      fake.serve(CLUSTER);
+      mount({ open: [] });
+      fake.drain();
+      const reads = fake.counts().length;
+
+      act(() => {
+        fake.serve([...CLUSTER, ...WORKLOADS]);
+      });
+      endOfWindow();
+
+      expect(fake.counts()).toHaveLength(reads);
+    });
   });
 });

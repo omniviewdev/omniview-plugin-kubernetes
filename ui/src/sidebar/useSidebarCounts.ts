@@ -1,11 +1,11 @@
 import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type ResourceType } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { KINDS, kindsOnScreen } from '../kinds';
 import { kindFailure } from '../kinds/state';
 
 import { sidebarCount, type SidebarCounts } from './count';
-import { answerOf, countScopes, storeOf, type CountJob } from './countStores';
+import { answerOf, countScopes, invalidateCounts, storeOf, type CountJob } from './countStores';
 import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts, type OpenCounts } from './openCounts';
 import { ALL_NAMESPACES, isNamespaced, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 import type { CountSnapshot, CountStore } from './store';
@@ -19,10 +19,14 @@ import type { CountSnapshot, CountStore } from './store';
 //   - only the kinds of the top level (Nodes, Namespaces), which are always on screen, and of the groups the host says are open (`open`);
 //   - only while the connection is connected (a read never connects, plan D4), and only for the kinds the catalog serves;
 //   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list owns the count, even when it is unknown. What is in flight for it is cancelled, and the number the sidebar has is kept and drawn until the list has one;
-//   - a count is read again after REFRESH_MS, and not before, however often the sidebar renders; a group that is collapsed stops its reads (what is in flight is cancelled) and one that is opened again reads
-//     only what is not already known;
-//   - a kind the user may not list (the read was refused: a 403) is NOT read again on a timer, however long the sidebar stays: only when something asks again, which is its group being opened again, the connection
-//     or the namespaces counted changing, or its list having been open (`store.ts`). A 403 asked every minute is noise in the audit log of a cluster, for exactly the users who get one;
+//   - NOTHING POLLS. A count is read when its kind comes on screen (its group is opened, the sidebar is mounted, the connection is connected, the namespaces counted change), and it is read again only when something says it
+//     changed: its list having been open and gone with no number to say, the connection having been lost and found again, an entry of the kind in the catalog that was edited, or a change event for the kind (`invalidateCounts`: the
+//     events of a burst are one read). A kind that has none of these keeps the number it has until its group is opened again, however long the sidebar stays. The runtime's curated entry has no hook that says a kind's membership
+//     changed (the only count it gives is that of a view the caller holds open, which is what an open list is), so the sources of change events are the plugin's own: the catalog (an entry that changed) and the live views that a
+//     page holds open (`useCountChanges`: the nine of the overview, whose complete set counts another number). A kind that is not one of those nine and whose list is not open has no event source. A group that is collapsed stops
+//     its reads (what is in flight is cancelled);
+//   - a kind the user may not list (the read was refused: a 403) is NOT read again by anything but its own coming back on screen: its group being opened again, the connection or the namespaces counted changing, or its list having
+//     been open (`store.ts`). A 403 asked again and again is noise in the audit log of a cluster, for exactly the users who get one;
 //   - a count of a choice of several namespaces is the sum of one read for each of them (the backend has no count for several), through the same four slots and the same cache, drawn only when every part is known and never
 //     read above MAX_NAMESPACE_READS namespaces (`scope.ts`).
 
@@ -132,7 +136,8 @@ function useCountSlot(store: CountStore<CountJob>, slot: number, pluginID: strin
 /**
  * The counts of the sidebar's entries, by the id of the page each entry opens: a number, an approximate number, or `null` (nothing to draw: not read yet, unknown, refused). The same map until a count
  * changes. A number that is drawn is not blanked by anything that is not a change of that number: a list that opens and has none yet, a list that goes, a catalog that is read again, and a sidebar that is mounted
- * again (`MAX_ANSWER_AGE_MS`). It is forgotten when the connection is no longer there (`reset`, of that connection), and not when it is being checked.
+ * again (`MAX_ANSWER_AGE_MS`): the kinds that come back on screen are read again and draw the number they had meanwhile. It is forgotten when the connection is no longer there (`reset`, of that connection), and not when it is
+ * being checked.
  */
 export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCountsInput): SidebarCounts {
   const reading = connection !== undefined;
@@ -164,6 +169,33 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
     const onScreen = kindsOnScreen(open).map((kind) => kind.page);
     return entries.filter((entry) => onScreen.includes(entry.page) && !lists.has(entry.live)).flatMap((entry) => entry.jobs);
   }, [catalog, entries, open, lists]);
+
+  // What the catalog said of each kind counted, as of the last catalog of this connection. A kind whose entry changed (a custom resource that was edited, a version that came to be served) is said to have changed: its count is read again
+  // once, however many catalogs came (`invalidateCounts` gathers them). A kind that is new is read when it is wanted, as every kind is, and one that is gone is not wanted.
+  const served = useRef<{ readonly owner: string; readonly entries: ReadonlyMap<string, string> } | undefined>(undefined);
+  useEffect(() => {
+    if (catalog === undefined) {
+      return;
+    }
+
+    const owner = JSON.stringify([plugin, route.connection]);
+    const entries = new Map(KINDS.flatMap((kind) => {
+      const entry = catalog.find((candidate) => candidate.type === kind.type);
+      return entry === undefined ? [] : [[kind.type, JSON.stringify(entry)] as const];
+    }));
+    const before = served.current;
+    served.current = { owner, entries };
+    if (before?.owner !== owner) {
+      return;
+    }
+
+    for (const [type, entry] of entries) {
+      const earlier = before.entries.get(type);
+      if (earlier !== undefined && earlier !== entry) {
+        invalidateCounts(plugin, route.connection, type);
+      }
+    }
+  }, [catalog, plugin, route.connection]);
 
   useEffect(() => {
     if (connected) {
