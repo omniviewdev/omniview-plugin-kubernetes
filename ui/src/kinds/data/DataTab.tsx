@@ -315,6 +315,8 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       .update(draft.version, changesOf(draft, data), lifetime.current.signal)
       .then(
         (result) => {
+          // Unlock in the same update that exposes the conflict actions.
+          setSaving(false);
           if (result.status === 'saved') {
             store.write(undefined);
             setEditing(new Set());
@@ -327,13 +329,13 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
           }
         },
         (error: unknown) => {
+          setSaving(false);
           const failure = failureOf(error);
           if (failure.kind !== 'cancelled') {
             setOutcome({ kind: 'failed', failure });
           }
         },
-      )
-      .finally(() => { setSaving(false); });
+      );
   };
 
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
