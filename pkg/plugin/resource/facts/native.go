@@ -39,6 +39,8 @@ const (
 	StartedAt       = "startedAt"
 	Subjects        = "subjects"
 	DataChangedAt   = "dataChangedAt"
+	Status          = "status"
+	StatusRole      = "statusRole"
 )
 
 // Part categories of a Pod's containers.
@@ -50,7 +52,8 @@ const (
 
 const (
 	defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
-	// maxContainers bounds a container list worth reading; a longer one says nothing.
+	// maxContainers bounds lists for images, parts, readiness and restarts.
+	// The status word, like kubectl, must consider even the last report.
 	maxContainers = 256
 )
 
@@ -210,6 +213,13 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	size := len(n.fields)
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
+		if n.template == nil {
+			// Before the kubelet reports a Pod's start time, don't reserve
+			// a larger map for that time, readiness and restarts.
+			if status, _ := object.Object["status"].(map[string]any); status["startTime"] == nil {
+				size -= 3
+			}
+		}
 	}
 	facts := make(map[string]resource.FactValue, size)
 	facts[Group], facts[Kind] = n.group, n.kind
