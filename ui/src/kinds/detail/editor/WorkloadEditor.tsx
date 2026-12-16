@@ -91,10 +91,10 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     [baselineText, compared, identity]);
   const editableSource = editable || draft !== undefined;
   const format = current?.representation;
-  const schemaTarget = (view === 'source' || editableReview) && (draft === undefined ||
-    (relation !== 'replaced' && draft.baseline.representation.id === format?.id &&
+  const schemaTarget = format !== undefined && (view === 'source' || editableReview) && (draft === undefined ||
+    (relation !== 'replaced' && draft.baseline.representation.id === format.id &&
       draft.baseline.representation.revision === format.revision)) ? target : undefined;
-  const assist = useResourceSchema(pluginID, schemaTarget, format);
+  const assist = useResourceSchema(pluginID, schemaTarget);
   const schema = assist.kind === 'available' ? assist.schema : undefined;
   const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}/${String(modelEpoch)}`;
   // A watch update replaces the clean model, not its undo history. An edited draft keeps its old observation.
