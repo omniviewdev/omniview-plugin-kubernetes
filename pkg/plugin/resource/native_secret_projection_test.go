@@ -343,6 +343,7 @@ func requireSecretRecordAt(t *testing.T, record resourcev2.Record, secret heldSe
 
 	assert.Equal(t, "partial", record.Coverage.Kind, label)
 	assert.Contains(t, record.Coverage.Paths, "/data", label)
+	assert.Contains(t, record.Coverage.Paths, "/stringData", label)
 	assert.Contains(t, record.Coverage.Paths, "/metadata/annotations/kubectl.kubernetes.io~1last-applied-configuration", label)
 	assert.NotEmpty(t, record.Coverage.Reason, label)
 }
@@ -365,8 +366,7 @@ func requireSecretPage(t *testing.T, page resourcev2.SourcePage, wanted ...strin
 		requireSecretRecord(t, record, byKey[recordKey(record)])
 	}
 	assert.ElementsMatch(t, wanted, got)
-	assert.Equal(t, "partial", page.Coverage.Kind, "the page says what its records leave out")
-	assert.Contains(t, page.Coverage.Paths, "/data")
+	assert.Equal(t, resourcev2.Coverage{Kind: "complete", Paths: []string{}}, page.Coverage, "projecting values does not omit any Secret from the list")
 }
 
 func allSecrets() []string {
@@ -391,6 +391,16 @@ func TestSecretsAreListedByNameTypeAndSizeNeverByValue(t *testing.T) {
 	}
 }
 
+func TestSecretEnumerationExhaustsAnEmptyNamespace(t *testing.T) {
+	registrations, _ := secretsRegistrations(t)
+	scope := resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &[]string{"empty"}}, {Dimension: "name", Match: resourcev2.ScopeAny}}
+	page, err := registrations[secretsToken].Enumerate(t.Context(), secretsClient(t), resourcev2.EnumerateRequest{Target: secretsTarget(secretsToken, rawSecretRep, scope), PageSize: 256})
+	require.NoError(t, err)
+	requireSecretPage(t, page)
+	require.Nil(t, page.NextCursor)
+	requireCount(t, page, "exact", 0)
+}
+
 func TestSecretsOfOneNamespaceAndTheLabelQueryAreProjectedToo(t *testing.T) {
 	registrations, _ := secretsRegistrations(t)
 	registration := registrations[secretsToken]
@@ -400,6 +410,8 @@ func TestSecretsOfOneNamespaceAndTheLabelQueryAreProjectedToo(t *testing.T) {
 	page, err := registration.Enumerate(context.Background(), client, resourcev2.EnumerateRequest{Target: secretsTarget(secretsToken, rawSecretRep, scope), PageSize: 256})
 	require.NoError(t, err)
 	requireSecretPage(t, page, "billing/credentials")
+	require.Nil(t, page.NextCursor)
+	requireCount(t, page, "exact", 1)
 
 	query := resourcev2.NativeQueryRequest{
 		Target: secretsTarget(secretsToken, rawSecretRep, anyNamespaceAnyName()), Language: nativeLabelSelectorLanguage, PageSize: 256,
