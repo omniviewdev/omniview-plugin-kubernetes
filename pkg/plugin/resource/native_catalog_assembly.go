@@ -12,7 +12,9 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
+	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -62,7 +64,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		binding.Descriptor.ModelRepresentation = nativeModelRepresentationVersion + "/" + binding.GVR.GroupVersion().String()
 		binding.Descriptor.NativeAuthorityHint = identityHint
 		binding.Descriptor.Environment = cloneNativeEnvironment(environment)
-		binding.Descriptor.Keys = slices.Clone(p.keys[token])
+		binding.Descriptor.Keys = p.keysOf(token, binding.GVR.Group)
 		if verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "watch") {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationSourceUpdates, Scope: served, Guarantee: resourcev2.ContinuityBestEffort})
 		}
@@ -136,6 +138,14 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 	}
 	snapshot.catalog = catalog
 	return snapshot, nil
+}
+
+// keysOf returns the keys a type declares: its row of the table, or, for a discovered type the table has no row for, the keys of its API group (resourcers.GroupKeys).
+func (p *kubernetesProvider) keysOf(token, group string) []link.KeyField {
+	if keys, found := p.keys[token]; found {
+		return slices.Clone(keys)
+	}
+	return resourcers.GroupKeys(group)
 }
 
 type nativeTypeActionDigests struct {

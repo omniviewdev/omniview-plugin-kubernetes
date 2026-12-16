@@ -24,8 +24,10 @@ func TestRelationshipTable_AllKeysPresent(t *testing.T) {
 		"k8s:/persistentvolumes",
 		"k8s:autoscaling/horizontalpodautoscalers",
 		"k8s:/services",
+		"k8s:elbv2.k8s.aws/targetgroupbindings",
 		"k8s:discovery.k8s.io/endpointslices",
 		"k8s:networking.k8s.io/networkpolicies",
+		"k8s:vpcresources.k8s.aws/securitygrouppolicies",
 		"k8s:policy/poddisruptionbudgets",
 		"k8s:rbac.authorization.k8s.io/clusterrolebindings",
 		"k8s:rbac.authorization.k8s.io/rolebindings",
@@ -126,8 +128,9 @@ func TestRelationshipTable_PodSelectorsUseFullLabelSelector(t *testing.T) {
 	table := RelationshipTable()
 
 	for key, path := range map[string]string{
-		"k8s:networking.k8s.io/networkpolicies": "spec.podSelector",
-		"k8s:policy/poddisruptionbudgets":       "spec.selector",
+		"k8s:networking.k8s.io/networkpolicies":          "spec.podSelector",
+		"k8s:policy/poddisruptionbudgets":                "spec.selector",
+		"k8s:vpcresources.k8s.aws/securitygrouppolicies": "spec.podSelector",
 	} {
 		rels := table[key]
 		if len(rels) != 1 || rels[0].Extractor == nil {

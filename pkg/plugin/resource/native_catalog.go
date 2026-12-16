@@ -93,8 +93,10 @@ type nativeSupport struct {
 // Two rules rest on the list. A group version of one of them that does not answer
 // is the API server not being readable, not an extension that is down (the kinds
 // the plugin's own tables name, Pods, workloads, nodes, what relationships bind,
-// live there), so the start fails. And a refresh never takes a kind of one of them
-// away: a successful answer that lacks a built-in kind is not a deletion.
+// live there, but for the CRDs of the controllers of AWS that its relationships
+// and keys read when a cluster serves them), so the start fails. And a refresh
+// never takes a kind of one of them away: a successful answer that lacks a
+// built-in kind is not a deletion.
 // A CRD group is served by the API server too, but it is an extension: it comes
 // and goes. A group a newer server adds and this list lacks is read as an
 // extension; native_builtin_groups_test.go compares the list with client-go's

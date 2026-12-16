@@ -2,12 +2,15 @@ package resource
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	"github.com/omniviewdev/plugin-sdk/pkg/link/linktest"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	k8scorev1 "k8s.io/api/core/v1"
@@ -20,7 +23,9 @@ import (
 // The keys the catalog declares are what a host that keeps history reads of the bodies of a connection and joins to the resources of other plugins that hold the same value (package link): the catalog is
 // assembled by the provider the plugin starts, so that what it serves is what the host is given.
 
-// keysCatalog is the catalog of a connection to a cluster that serves Pods, Services and Ingresses. identity is what the catalog observed of its cluster, and may be nil.
+// keysCatalog is the catalog of a connection to a cluster that serves every type the plugin declares keys of: the Pods, Services, Ingresses, Nodes, PersistentVolumes and ServiceAccounts of the API, the kinds of the
+// controllers of AWS that a cluster of EKS has (a TargetGroupBinding, an ENIConfig, a SecurityGroupPolicy), a kind of ACK and a kind of Crossplane, which only discovery finds, and a kind of a controller that makes
+// nothing in AWS. identity is what the catalog observed of its cluster, and may be nil.
 func keysCatalog(t *testing.T, identity *nativeIdentity) resourcev2.Catalog {
 	t.Helper()
 	t.Setenv("HELM_DRIVER", "secret")
@@ -29,9 +34,30 @@ func keysCatalog(t *testing.T, identity *nativeIdentity) resourcev2.Catalog {
 		{GroupVersion: "v1", APIResources: []metav1.APIResource{
 			{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: verbs},
 			{Name: "services", Kind: "Service", Namespaced: true, Verbs: verbs},
+			{Name: "nodes", Kind: "Node", Verbs: verbs},
+			{Name: "persistentvolumes", Kind: "PersistentVolume", Verbs: verbs},
+			{Name: "serviceaccounts", Kind: "ServiceAccount", Namespaced: true, Verbs: verbs},
 		}},
 		{GroupVersion: "networking.k8s.io/v1", APIResources: []metav1.APIResource{
 			{Name: "ingresses", Kind: "Ingress", Namespaced: true, Verbs: verbs},
+		}},
+		{GroupVersion: "elbv2.k8s.aws/v1beta1", APIResources: []metav1.APIResource{
+			{Name: "targetgroupbindings", Kind: "TargetGroupBinding", Namespaced: true, Verbs: verbs},
+		}},
+		{GroupVersion: "crd.k8s.amazonaws.com/v1alpha1", APIResources: []metav1.APIResource{
+			{Name: "eniconfigs", Kind: "ENIConfig", Verbs: verbs},
+		}},
+		{GroupVersion: "vpcresources.k8s.aws/v1beta1", APIResources: []metav1.APIResource{
+			{Name: "securitygrouppolicies", Kind: "SecurityGroupPolicy", Namespaced: true, Verbs: verbs},
+		}},
+		{GroupVersion: keysACKGroup + "/v1alpha1", APIResources: []metav1.APIResource{
+			{Name: "buckets", Kind: "Bucket", Namespaced: true, Verbs: verbs},
+		}},
+		{GroupVersion: keysCrossplaneGroup + "/v1beta1", APIResources: []metav1.APIResource{
+			{Name: "buckets", Kind: "Bucket", Verbs: verbs},
+		}},
+		{GroupVersion: "cert-manager.io/v1", APIResources: []metav1.APIResource{
+			{Name: "certificates", Kind: "Certificate", Namespaced: true, Verbs: verbs},
 		}},
 	}}}
 	bindings, _, err := discoverNativeTypes(t.Context(), discovery)
@@ -49,6 +75,12 @@ func keysIdentity(uid string) *nativeIdentity {
 	return &nativeIdentity{hint: &resourcev2.NativeAuthorityHint{Scheme: nativeClusterIdentityScheme, ID: uid, Continuity: resourcev2.ContinuityConnectionLocal}}
 }
 
+// The API groups of a controller of ACK and of a provider of Crossplane that make resources of AWS, each of a kind that a cluster serves.
+const (
+	keysACKGroup        = "s3.services.k8s.aws"
+	keysCrossplaneGroup = "s3.aws.upbound.io"
+)
+
 // The values below are synthetic, and each is a value of its kind as the SDK writes it.
 const (
 	keysGroupWeb      = "sg-0a1b2c3d4e5f60001"
@@ -64,6 +96,18 @@ const (
 	keysEdgeARN       = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:loadbalancer/net/edge-nlb/3b2a1c0d9e8f7a6b"
 	keysEdgeHost      = "edge-nlb-5a4b3c2d1e.elb.eu-west-1.amazonaws.com"
 	keysOrphanHost    = "orphan-nlb-0123456789.elb.eu-west-1.amazonaws.com"
+	keysInstance      = "i-0a1b2c3d4e5f60001"
+	keysVolume        = "vol-0a1b2c3d4e5f60001"
+	keysVolumeOld     = "vol-0a1b2c3d4e5f60002"
+	keysFileSystem    = "fs-0a1b2c3d4e5f60001"
+	keysAccessPoint   = "fsap-0a1b2c3d4e5f60001"
+	keysSubnet        = "subnet-0a1b2c3d4e5f60001"
+	keysRole          = "arn:aws:iam::111122223333:role/shop-web-irsa"
+	keysTargetGroup   = "arn:aws:elasticloadbalancing:eu-west-1:111122223333:targetgroup/k8s-shop-web-4f3a2b1c9d/9e8d7c6b5a4f3e2d"
+	keysRepository    = "111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop/web"
+	keysBucketAssets  = "arn:aws:s3:::shop-assets"
+	keysBucketLogs    = "arn:aws:s3:::shop-logs"
+	keysDatabaseHost  = "db.cluster-ab12cd34ef56.eu-west-1.rds.amazonaws.com"
 )
 
 func keysIngressBody(t *testing.T, annotations map[string]string, hostnames ...string) []byte {
@@ -95,14 +139,25 @@ func keysServiceBody(t *testing.T, annotations map[string]string, hostnames ...s
 	return body
 }
 
-// keysCloudCatalog is what the plugin of the cloud declares of the keys of the types that the objects of a cluster name: a security group holds its identifier, a certificate its ARN, and a load balancer its ARN and
-// its DNS name. This repository does not import that plugin, so its declarations are written out here. Its records are the JSON of what the API of the cloud returns, which names each member as the structures
-// of the API do (GroupId, CertificateArn, LoadBalancerArn, DNSName), and the records below are made so.
+// keysCloudCatalog is what the plugin of the cloud declares of the keys of the types that the objects of a cluster name: a security group, a subnet, an instance, a volume, a file system and an access point hold
+// their identifier, a certificate, a role, a target group and a bucket their ARN, a repository its ARN and its URI, a load balancer its ARN and its DNS name, and a database cluster its ARN and its endpoint. This
+// repository does not import that plugin, so its declarations are written out here. Its records are the JSON of what the API of the cloud returns, which names each member as the structures of the API do (GroupId,
+// CertificateArn, LoadBalancerArn, DNSName), and the records below are made so; a bucket has no ARN in what the API returns, so its record holds the one that the plugin writes into it, `_Arn`.
 func keysCloudCatalog() resourcev2.Catalog {
 	return resourcev2.Catalog{Provider: "aws", Types: []resourcev2.ResourceType{
 		{Type: "securitygroups", Keys: []link.KeyField{{Kind: link.KindAWSVPCID, Path: "GroupId"}}},
+		{Type: "subnets", Keys: []link.KeyField{{Kind: link.KindAWSVPCID, Path: "SubnetId"}}},
 		{Type: "certificates", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "CertificateArn"}}},
 		{Type: "loadbalancers", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "LoadBalancerArn"}, {Kind: link.KindAWSELBDNS, Path: "DNSName"}}},
+		{Type: "targetgroups", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "TargetGroupArn"}}},
+		{Type: "instances", Keys: []link.KeyField{{Kind: link.KindAWSEC2Instance, Path: "InstanceId"}}},
+		{Type: "volumes", Keys: []link.KeyField{{Kind: link.KindAWSEBSVolume, Path: "VolumeId"}}},
+		{Type: "filesystems", Keys: []link.KeyField{{Kind: link.KindAWSEFSFileSystem, Path: "FileSystemId"}}},
+		{Type: "accesspoints", Keys: []link.KeyField{{Kind: link.KindAWSEFSAccessPoint, Path: "AccessPointId"}}},
+		{Type: "roles", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "Arn"}}},
+		{Type: "repositories", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "RepositoryArn"}, {Kind: link.KindOCIRepository, Path: "RepositoryUri"}}},
+		{Type: "buckets", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "_Arn"}}},
+		{Type: "dbclusters", Keys: []link.KeyField{{Kind: link.KindAWSARN, Path: "DBClusterArn"}, {Kind: link.KindDNSName, Path: "Endpoint"}}},
 	}}
 }
 
@@ -145,30 +200,44 @@ func keysResource(t *testing.T, plugin string, catalog resourcev2.Catalog, id, t
 	return linktest.Resource{ID: id, Plugin: plugin, Environment: plugin + "-env", Type: token, Name: id, Keys: held}
 }
 
-// keysRules are the rules a host derives from what the types declare: for each kind that a type refers to under `uses`, a rule that joins the reference to the resources that hold the value, strong, and read from
-// the resource that refers.
-func keysRules() []linktest.Rule {
+// keysRules are the rules a host derives from what the types of the catalog declare: for each kind and relationship that a type refers to, a rule that joins the reference to the resources that hold the value, as strong
+// as its kind is, and read from the resource that refers (a reference is held by its origin, which the plugin's own tests assert of each of its relationships).
+func keysRules(t *testing.T, catalog resourcev2.Catalog) []linktest.Rule {
+	t.Helper()
 	var rules []linktest.Rule
-	for _, kind := range []string{link.KindAWSARN, link.KindAWSELBDNS, link.KindAWSVPCID} {
-		rules = append(rules, linktest.Rule{
-			Name: "uses " + kind, Join: linktest.RuleReference, Kind: kind, Relationship: "uses", Sense: linktest.SenseForward, Strength: link.Strong,
-		})
+	for _, typ := range catalog.Types {
+		for _, field := range typ.Keys {
+			name := field.Relationship + " " + field.Kind
+			if field.Relationship == "" || slices.ContainsFunc(rules, func(rule linktest.Rule) bool { return rule.Name == name }) {
+				continue
+			}
+			kind, known := link.Core().Lookup(field.Kind)
+			require.True(t, known, "%s refers to the kind %s, which is no core kind", typ.Type, field.Kind)
+			rules = append(rules, linktest.Rule{
+				Name: name, Join: linktest.RuleReference, Kind: field.Kind, Relationship: field.Relationship, Sense: linktest.SenseForward, Strength: kind.Strength,
+			})
+		}
 	}
 	return rules
 }
 
-// keysLink is the link that a reference of a resource of the cluster makes to a resource of the cloud that holds the value.
-func keysLink(kind, from, to, value string) linktest.Link {
+// keysLinkAs is the link that a reference of a resource of the cluster makes, under its relationship, to a resource of the cloud that holds the value: it reads from the resource that refers to the one that holds it.
+func keysLinkAs(relationship, kind, from, to, value string) linktest.Link {
 	return linktest.Link{
-		From: from, To: to, Relationship: "uses", Sense: linktest.SenseForward,
-		Via: linktest.Via{Kind: kind, Value: value, Rule: "uses " + kind, Strength: link.Strong},
+		From: from, To: to, Relationship: relationship, Sense: linktest.SenseForward,
+		Via: linktest.Via{Kind: kind, Value: value, Rule: relationship + " " + kind, Strength: link.Strong},
 	}
 }
 
-// keysJoin joins the resources by the rules at one instant, as the history of a host does when it reads, and fails t for any link or count that is not wanted.
-func keysJoin(t *testing.T, want linktest.Expectation, resources ...linktest.Resource) {
+// keysLink is keysLinkAs for a reference under `uses`, which is how an Ingress and a Service refer to their load balancer.
+func keysLink(kind, from, to, value string) linktest.Link {
+	return keysLinkAs("uses", kind, from, to, value)
+}
+
+// keysJoin joins the resources by the rules that the types of the catalog of the cluster derive, at one instant, as the history of a host does when it reads, and fails t for any link or count that is not wanted.
+func keysJoin(t *testing.T, kube resourcev2.Catalog, want linktest.Expectation, resources ...linktest.Resource) {
 	t.Helper()
-	joined := linktest.Case{Name: "the keys of a cluster and of its cloud", Joins: []linktest.Join{linktest.JoinStore}, Rules: keysRules()}
+	joined := linktest.Case{Name: "the keys of a cluster and of its cloud", Joins: []linktest.Join{linktest.JoinStore}, Rules: keysRules(t, kube)}
 	got := linktest.Evaluate(t, joined, linktest.Scenario{Name: "a cluster and its cloud", Resources: resources}, want)
 	require.Empty(t, linktest.Differences(want, got))
 }
@@ -203,11 +272,14 @@ func TestTheKeysTheCatalogDeclaresJoinIngressesAndServicesToTheResourcesOfTheClo
 			"alb.ingress.kubernetes.io/group.name":      "shared",
 			"alb.ingress.kubernetes.io/security-groups": groups,
 		}, keysSharedHost),
-		// An Ingress of an internal load balancer whose values are written in capitals where the SDK folds case: the digits of an identifier, the service and the region of an ARN, and a host name.
+		// An Ingress of an internal load balancer whose values are written in capitals where the SDK folds case: the service and the region of an ARN, and a host name. Its group is written as AWS writes it, in lower case.
 		ingress("intranet", map[string]string{
-			"alb.ingress.kubernetes.io/security-groups": "sg-0A1B2C3D4E5F60004",
+			"alb.ingress.kubernetes.io/security-groups": keysGroupIntranet,
 			"alb.ingress.kubernetes.io/certificate-arn": "arn:aws:ACM:EU-WEST-1:111122223333:certificate/11111111-2222-3333-4444-555555555555",
 		}, strings.ToUpper(keysIntranetHost)+"."),
+		// An Ingress that lists its groups in capitals. AWS writes its identifiers in lower case, so these are names, as the controller of the load balancer reads them: no group holds them, though two groups hold their
+		// lower-case forms.
+		ingress("shouting", map[string]string{"alb.ingress.kubernetes.io/security-groups": strings.ToUpper(keysGroupWeb) + ", sg-0A1B2C3D4E5F60004"}),
 		// An Ingress that lists a security group by its name beside one by its identifier.
 		ingress("named", map[string]string{"alb.ingress.kubernetes.io/security-groups": keysGroupWeb + ",my-named-group"}),
 		service("edge", map[string]string{
@@ -228,7 +300,7 @@ func TestTheKeysTheCatalogDeclaresJoinIngressesAndServicesToTheResourcesOfTheClo
 		held("nlb-edge", "loadbalancers", keysBalancerRecord(t, keysEdgeARN, keysEdgeHost, "internet-facing", "network", "ipv4")),
 	}
 
-	keysJoin(t, linktest.Expectation{
+	keysJoin(t, kube, linktest.Expectation{
 		At: 1,
 		Links: []linktest.Link{
 			keysLink(link.KindAWSVPCID, "web", "sg-web", keysGroupWeb), keysLink(link.KindAWSVPCID, "web", "sg-shared", keysGroupShared),
@@ -284,12 +356,109 @@ func TestAHostNameJoinsTheLoadBalancerWhoseDNSNameItIsInTheFormsTheCloudReportsI
 			ingress := keysResource(t, "kubernetes", kube, "ingress", "k8s:networking.k8s.io/ingresses", keysIngressBody(t, nil, status))
 			balancer := keysResource(t, "aws", cloud, "balancer", "loadbalancers", keysBalancerRecord(t, keysSharedARN, form.dnsName, form.scheme, form.balancerType, form.addressType))
 
-			keysJoin(t, linktest.Expectation{
+			keysJoin(t, kube, linktest.Expectation{
 				At:    1,
 				Links: []linktest.Link{keysLink(link.KindAWSELBDNS, "ingress", "balancer", form.dnsName)},
 			}, ingress, balancer)
 		})
 	}
+}
+
+// The objects of a cluster that name what the cloud holds by a value are joined to it as their relationship says, and read from the object to the resource: a Node runs on its instance, a PersistentVolume is backed by its
+// volume (by its file system and its access point when the driver is the one of EFS), a ServiceAccount authenticates with its role, a Pod uses the repository of its image, a TargetGroupBinding, an ENIConfig and a
+// SecurityGroupPolicy use what they name, and the object of a controller of AWS manages what it made. The bodies have the shape of the objects of the estate of the host's proof, which the API server sends, and the records
+// that of the API of the cloud. What the cluster does not refer to under these fields joins nothing: a Node of another cloud, the image of Docker Hub that the cloud holds no repository of, and a volume of another driver.
+func TestTheKeysTheCatalogDeclaresJoinTheObjectsOfAClusterToTheResourcesOfTheCloudThatTheyNameInTheSenseOfEachRelationship(t *testing.T) {
+	kube, cloud := keysCatalog(t, nil), keysCloudCatalog()
+	object := func(id, token, body string) linktest.Resource {
+		return keysResource(t, "kubernetes", kube, id, token, []byte(body))
+	}
+	held := func(id, token string, record []byte) linktest.Resource {
+		return keysResource(t, "aws", cloud, id, token, record)
+	}
+	bucket := func(arn string) []byte {
+		return keysRecord(t, map[string]any{"Name": arn[strings.LastIndex(arn, ":")+1:], "_Arn": arn})
+	}
+
+	resources := []linktest.Resource{
+		object("node", "k8s:/nodes", `{"metadata":{"name":"ip-10-0-1-11.eu-west-1.compute.internal"},"spec":{"providerID":"aws:///eu-west-1a/`+keysInstance+`"}}`),
+		object("node-of-gce", "k8s:/nodes", `{"metadata":{"name":"gke-node-1"},"spec":{"providerID":"gce://my-project/europe-west1-b/gke-node-1"}}`),
+		object("disk", "k8s:/persistentvolumes", `{"metadata":{"name":"pvc-1"},"spec":{"csi":{"driver":"ebs.csi.aws.com","volumeHandle":"`+keysVolume+`","fsType":"ext4"}}}`),
+		object("disk-in-tree", "k8s:/persistentvolumes", `{"metadata":{"name":"pvc-2"},"spec":{"awsElasticBlockStore":{"volumeID":"aws://eu-west-1a/`+keysVolumeOld+`","fsType":"ext4"}}}`),
+		object("share", "k8s:/persistentvolumes", `{"metadata":{"name":"pvc-3"},"spec":{"csi":{"driver":"efs.csi.aws.com","volumeHandle":"`+keysFileSystem+`::`+keysAccessPoint+`"}}}`),
+		object("disk-of-gce", "k8s:/persistentvolumes", `{"metadata":{"name":"pvc-4"},"spec":{"csi":{"driver":"pd.csi.storage.gke.io","volumeHandle":"projects/p/zones/z/disks/d"}}}`),
+		object("web-account", "k8s:/serviceaccounts", `{"metadata":{"name":"web","namespace":"shop","annotations":{"eks.amazonaws.com/role-arn":"`+keysRole+`"}}}`),
+		object("web-pod", "k8s:/pods", `{"metadata":{"name":"web-5d8f7c9b6d-x2k4p","namespace":"shop"},"spec":{"containers":[{"name":"web","image":"`+keysRepository+`:1.4.2"},{"name":"proxy","image":"nginx:1.25"}]}}`),
+		object("web-binding", "k8s:elbv2.k8s.aws/targetgroupbindings", `{"metadata":{"name":"web","namespace":"shop"},"spec":{"targetGroupARN":"`+keysTargetGroup+`","serviceRef":{"name":"web","port":8080}}}`),
+		object("zone-a", "k8s:crd.k8s.amazonaws.com/eniconfigs", `{"metadata":{"name":"eu-west-1a"},"spec":{"subnet":"`+keysSubnet+`","securityGroups":["`+keysGroupWeb+`","`+keysGroupShared+`"]}}`),
+		object("web-policy", "k8s:vpcresources.k8s.aws/securitygrouppolicies", `{"metadata":{"name":"web","namespace":"shop"},"spec":{"podSelector":{"matchLabels":{"app":"web"}},"securityGroups":{"groupIds":["`+keysGroupEdge+`"]}}}`),
+		object("database", "k8s:/services", `{"metadata":{"name":"db","namespace":"shop"},"spec":{"type":"ExternalName","externalName":"`+keysDatabaseHost+`"}}`),
+		object("assets-of-ack", "k8s:"+keysACKGroup+"/buckets", `{"metadata":{"name":"assets","namespace":"shop"},"status":{"ackResourceMetadata":{"arn":"`+keysBucketAssets+`"}}}`),
+		object("logs-of-crossplane", "k8s:"+keysCrossplaneGroup+"/buckets", `{"metadata":{"name":"logs"},"status":{"atProvider":{"arn":"`+keysBucketLogs+`"}}}`),
+		object("certificate", "k8s:cert-manager.io/certificates", `{"metadata":{"name":"web","namespace":"shop"},"status":{"arn":"`+keysBucketAssets+`"}}`),
+
+		held("instance", "instances", keysRecord(t, map[string]any{"InstanceId": keysInstance, "InstanceType": "t3.medium"})),
+		held("volume", "volumes", keysRecord(t, map[string]any{"VolumeId": keysVolume, "Size": 20})),
+		held("volume-in-tree", "volumes", keysRecord(t, map[string]any{"VolumeId": keysVolumeOld, "Size": 8})),
+		held("file-system", "filesystems", keysRecord(t, map[string]any{"FileSystemId": keysFileSystem})),
+		held("access-point", "accesspoints", keysRecord(t, map[string]any{"AccessPointId": keysAccessPoint, "FileSystemId": keysFileSystem})),
+		held("role", "roles", keysRecord(t, map[string]any{"Arn": keysRole, "RoleName": "shop-web-irsa"})),
+		held("repository", "repositories", keysRecord(t, map[string]any{"RepositoryArn": "arn:aws:ecr:eu-west-1:111122223333:repository/shop/web", "RepositoryUri": keysRepository})),
+		held("target-group", "targetgroups", keysRecord(t, map[string]any{"TargetGroupArn": keysTargetGroup})),
+		held("subnet", "subnets", keysRecord(t, map[string]any{"SubnetId": keysSubnet, "VpcId": "vpc-0123456789abcdef0"})),
+		held("sg-web", "securitygroups", keysGroupRecord(t, keysGroupWeb)),
+		held("sg-shared", "securitygroups", keysGroupRecord(t, keysGroupShared)),
+		held("sg-edge", "securitygroups", keysGroupRecord(t, keysGroupEdge)),
+		held("bucket-assets", "buckets", bucket(keysBucketAssets)),
+		held("bucket-logs", "buckets", bucket(keysBucketLogs)),
+		held("database-cluster", "dbclusters", keysRecord(t, map[string]any{"DBClusterArn": "arn:aws:rds:eu-west-1:111122223333:cluster:shop", "Endpoint": keysDatabaseHost})),
+	}
+	strong := []linktest.Link{
+		keysLinkAs("runs_on", link.KindAWSEC2Instance, "node", "instance", keysInstance),
+		keysLinkAs("backed_by", link.KindAWSEBSVolume, "disk", "volume", keysVolume),
+		keysLinkAs("backed_by", link.KindAWSEBSVolume, "disk-in-tree", "volume-in-tree", keysVolumeOld),
+		keysLinkAs("backed_by", link.KindAWSEFSFileSystem, "share", "file-system", keysFileSystem),
+		keysLinkAs("backed_by", link.KindAWSEFSAccessPoint, "share", "access-point", keysAccessPoint),
+		keysLinkAs("authenticates_with", link.KindAWSARN, "web-account", "role", keysRole),
+		keysLinkAs("uses", link.KindOCIRepository, "web-pod", "repository", keysRepository),
+		keysLinkAs("uses", link.KindAWSARN, "web-binding", "target-group", keysTargetGroup),
+		keysLinkAs("uses", link.KindAWSVPCID, "zone-a", "subnet", keysSubnet),
+		keysLinkAs("uses", link.KindAWSVPCID, "zone-a", "sg-web", keysGroupWeb),
+		keysLinkAs("uses", link.KindAWSVPCID, "zone-a", "sg-shared", keysGroupShared),
+		keysLinkAs("uses", link.KindAWSVPCID, "web-policy", "sg-edge", keysGroupEdge),
+		keysLinkAs("manages", link.KindAWSARN, "assets-of-ack", "bucket-assets", keysBucketAssets),
+		keysLinkAs("manages", link.KindAWSARN, "logs-of-crossplane", "bucket-logs", keysBucketLogs),
+	}
+	// The image of Docker Hub names a repository that no resource of the cloud holds.
+	dangling := []linktest.Dangling{{Rule: "uses " + link.KindOCIRepository, Count: 1}}
+
+	keysJoin(t, kube, linktest.Expectation{At: 1, Links: strong, Dangling: dangling}, resources...)
+
+	// A host name that an ExternalName Service stands for is the endpoint of a database cluster, which is probably the same thing: the kind is shared and weak, so only a read that asks for weak links shows it.
+	endpoint := keysLinkAs("exposes", link.KindDNSName, "database", "database-cluster", keysDatabaseHost)
+	endpoint.Via.Strength = link.Weak
+	keysJoin(t, kube, linktest.Expectation{At: 1, Mode: linktest.ModeAll, Links: append(slices.Clone(strong), endpoint), Dangling: dangling}, resources...)
+}
+
+// What the catalog gives a type is the row of the table, or, for a type the table has no row for, the keys of its API group: a kind of ACK and a kind of Crossplane that only discovery finds are read, and a kind of a
+// controller that makes nothing in AWS is not. A catalog that declared a key the SDK refuses would not be admitted, and the connection would not start.
+func TestTheCatalogGivesEachTypeTheKeysOfItsRowOrOfItsAPIGroup(t *testing.T) {
+	catalog := keysCatalog(t, nil)
+	declared := map[string][]link.KeyField{}
+	for _, typ := range catalog.Types {
+		declared[typ.Type] = typ.Keys
+	}
+
+	for token, fields := range resourcers.KeyTable() {
+		require.Contains(t, declared, token, "the cluster serves %s", token)
+		assert.Equal(t, fields, declared[token], token)
+	}
+	assert.Equal(t, resourcers.GroupKeys(keysACKGroup), declared["k8s:"+keysACKGroup+"/buckets"])
+	assert.Equal(t, resourcers.GroupKeys(keysCrossplaneGroup), declared["k8s:"+keysCrossplaneGroup+"/buckets"])
+	assert.NotEmpty(t, declared["k8s:"+keysACKGroup+"/buckets"])
+	assert.NotEmpty(t, declared["k8s:"+keysCrossplaneGroup+"/buckets"])
+	assert.Empty(t, declared["k8s:cert-manager.io/certificates"], "a controller that makes nothing in AWS declares no key")
+	linktest.Validate(t, catalog)
 }
 
 func TestTheCatalogOfAConnectionDeclaresItsClusterAsAKeyWhenTheUIDOfItsKubeSystemNamespaceIsOne(t *testing.T) {
