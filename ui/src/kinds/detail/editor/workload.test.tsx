@@ -2,7 +2,7 @@ import * as kit from '@omniviewdev/kit';
 import type { ContextV1, PageV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { Parser } from 'yaml';
 
@@ -17,7 +17,7 @@ const kitSupport = vi.hoisted(() => ({ editors: true, presentation: true }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
   ...await importOriginal<typeof runtime>(),
   extensionRootOf: vi.fn(),
-  resolveResourceSchema: vi.fn(),
+  useBinding: vi.fn(),
   useConnectionReadiness: vi.fn(),
   useConnectionMetadata: vi.fn(),
   useConnections: vi.fn(),
@@ -144,12 +144,64 @@ function present(host: runtime.HostRecord, overrides: Partial<data.PodView> = {}
   });
 }
 
-function admittedSchema(id = 'pod-schema', host = initial) {
+function admittedSchema(id = 'pod-schema', host = initial): runtime.SchemaAnswer {
   return {
-    type: host.record.reference.address.type, target: { representation: host.record.representation }, observation: id, status: 'available' as const,
+    type: host.record.reference.address.type, target: { representation: host.record.representation }, observation: id, status: 'available',
     document: { documentId: id, schema: { $id: id, type: 'object' } },
   };
 }
+
+// The runtime's `useBinding`, as the editor meets it: the host tells every reader what the test says (`tellSchema`), and a binding is held for as long as a reader of it is mounted, which is as long as the host would read it.
+type SchemaTold = runtime.BindingResult<runtime.SchemaAnswer | undefined>;
+
+const schemaReaders = new Set<() => void>();
+const schemaHeld = new Map<string, number>();
+const schemaRefresh = vi.fn(async () => undefined);
+let schemaTold: SchemaTold;
+
+function schemaAnswer(data: runtime.SchemaAnswer | undefined, phase: runtime.DataPhase = 'ready', error?: runtime.DataState['error']): SchemaTold {
+  const ready = phase === 'ready';
+  return {
+    data,
+    state: { phase, freshness: ready ? 'live' : 'stale', coverage: ready ? 'complete' : 'unknown', source: { owner: 'catalog', key: 'audience:digest' }, ...(error === undefined ? {} : { error }) },
+    refresh: schemaRefresh,
+  };
+}
+
+function tellSchema(next: SchemaTold) {
+  schemaTold = next;
+  act(() => { for (const reader of schemaReaders) reader(); });
+}
+
+const listenToSchema = (reader: () => void) => {
+  schemaReaders.add(reader);
+  return () => { schemaReaders.delete(reader); };
+};
+
+function useScriptedBinding(binding: runtime.Binding | undefined): SchemaTold {
+  const key = binding === undefined ? undefined : JSON.stringify(binding);
+  const told = useSyncExternalStore(listenToSchema, () => schemaTold);
+  useEffect(() => {
+    if (key === undefined) return undefined;
+    schemaHeld.set(key, (schemaHeld.get(key) ?? 0) + 1);
+    return () => { schemaHeld.set(key, (schemaHeld.get(key) ?? 1) - 1); };
+  }, [key]);
+  // A binding that names nothing reads nothing.
+  return key === undefined ? schemaAnswer(undefined, 'idle') : told;
+}
+
+/** The schema bindings that any reader has passed to the runtime, each once: what the editor asked for. */
+function asked(): runtime.SchemaBinding[] {
+  const bindings = vi.mocked(runtime.useBinding).mock.calls.flatMap(([binding]) => binding?.source === 'schema' ? [binding] : []);
+  return bindings.filter((binding, index) => bindings.findIndex((other) => JSON.stringify(other) === JSON.stringify(binding)) === index);
+}
+
+/** The schema bindings held now: what the host is reading for the editors that are mounted. */
+function holding(): runtime.SchemaBinding[] {
+  return [...schemaHeld].filter(([, count]) => count > 0).map(([key]) => JSON.parse(key) as runtime.SchemaBinding);
+}
+
+const podSchemaBinding: runtime.SchemaBinding = { source: 'schema', plugin: 'kubernetes', connection, type: 'k8s:/pods' };
 
 function Page({ selected = 'editor', label = 'Pod visit', location = context }: {
   selected?: 'overview' | 'editor'; label?: string; location?: ContextV1;
@@ -204,7 +256,10 @@ beforeEach(() => {
   setConnections(primaryConnection);
   vi.mocked(runtime.useConnectionMetadata).mockReturnValue({ supported: false, transportAvailable: false, snapshot: undefined } as never);
   vi.mocked(runtime.extensionRootOf).mockReset().mockReturnValue(liveWitness);
-  vi.mocked(runtime.resolveResourceSchema).mockReset().mockResolvedValue(admittedSchema());
+  schemaHeld.clear();
+  schemaRefresh.mockClear();
+  schemaTold = schemaAnswer(admittedSchema());
+  vi.mocked(runtime.useBinding).mockReset().mockImplementation(useScriptedBinding as never);
   present(initial);
 });
 
@@ -224,7 +279,7 @@ it('cancels speculative loading on departure and warms a readable visit without 
     idle.mock.calls.at(-1)?.[0]({ didTimeout: false, timeRemaining: () => 20 });
     await vi.dynamicImportSettled();
     expect(preload).toHaveBeenCalledOnce();
-    expect(runtime.resolveResourceSchema).not.toHaveBeenCalled();
+    expect(asked()).toEqual([]);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     visit.rerender(<Page />);
     expect(source()).toBeVisible();
@@ -353,17 +408,16 @@ it('shows a clear unavailable state on a host without the editor kit', async () 
   kitSupport.editors = false;
   await mountEditor(<Page />);
   expect(screen.getByText('This version of Omniview does not support the Pod editor.')).toBeVisible();
-  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
 });
 
 it('opens YAML only inside Editor; checking and editing the normal diff stay local across section switches', async () => {
   const page = render(<Page selected="overview" />);
-  const schema = vi.mocked(runtime.resolveResourceSchema);
-  expect(schema).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
   page.rerender(<Page />);
   await settleEditorMount();
   await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'pod-schema'));
-  expect(schema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target, representation: initial.record.representation }));
+  expect(asked()).toEqual([podSchemaBinding]);
   const live = screen.getByRole('img', { name: 'Live source' });
   expect(live).toHaveTextContent(/^Live$/);
   expect(live).not.toHaveAccessibleDescription();
@@ -384,10 +438,10 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   fireEvent.change(review, { target: { value: review.value.replace('busybox:2', 'busybox:3') } });
   expect(screen.queryByRole('img', { name: /local checks passed/i })).not.toBeInTheDocument();
   expect(screen.getByRole('img', { name: 'Local draft' })).toHaveAccessibleDescription(/closing this tab.*discards the draft/i);
-  expect(schema).toHaveBeenCalledTimes(1);
+  expect(holding()).toEqual([podSchemaBinding]);
   page.rerender(<Page selected="overview" />);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
-  expect(schema.mock.calls[0][0].signal?.aborted).toBe(true);
+  expect(holding()).toEqual([]);
   page.rerender(<Page />);
   await settleEditorMount();
   expect(source().value).toContain('busybox:3');
@@ -576,27 +630,71 @@ it('keeps two visits to the same Pod independent', async () => {
   expect(second.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML · cart-api' }).value).toContain('busybox:1');
 });
 
-it('withdraws stale schema during mounted revalidation and ignores a response after leaving Editor', async () => {
-  const pending = Promise.withResolvers<ReturnType<typeof admittedSchema>>();
-  const schema = vi.mocked(runtime.resolveResourceSchema);
-  schema.mockResolvedValueOnce(admittedSchema()).mockReturnValueOnce(pending.promise);
+it('takes the schema the host tells, withdraws it while the host tells it anew, and never reads it again itself', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(10_000);
   try {
-    const page = await mountEditor(<Page />);
+    await mountEditor(<Page />);
     await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'pod-schema'));
+    // A window that took focus, or came back online, 30 s after the last read once read the schema again. The host does that now, when the plugin's catalog changes revision, and the editor asks for nothing.
     now.mockReturnValue(41_000);
     fireEvent(window, new Event('focus'));
-    await waitFor(() => expect(source()).not.toHaveAttribute('data-schema'));
-    expect(schema).toHaveBeenCalledTimes(2);
-    page.rerender(<Page selected="overview" />);
-    expect(schema.mock.calls[1][0].signal?.aborted).toBe(true);
-    await act(async () => { pending.resolve(admittedSchema('retired-schema')); });
-    schema.mockResolvedValue(admittedSchema('fresh-schema'));
-    page.rerender(<Page />);
-    await settleEditorMount();
-    await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'fresh-schema'));
+    fireEvent(window, new Event('online'));
+    expect(source()).toHaveAttribute('data-schema', 'pod-schema');
+
+    tellSchema(schemaAnswer(admittedSchema(), 'loading'));
+    expect(source()).not.toHaveAttribute('data-schema');
+    tellSchema(schemaAnswer(admittedSchema('fresh-schema')));
+    expect(source()).toHaveAttribute('data-schema', 'fresh-schema');
+    expect(schemaRefresh).not.toHaveBeenCalled();
+    expect(asked()).toEqual([podSchemaBinding]);
   } finally {
     now.mockRestore();
+  }
+});
+
+it('holds its schema binding while the editor is open, and lets it go when the editor is left', async () => {
+  const page = render(<Page selected="overview" />);
+  expect(holding()).toEqual([]);
+  page.rerender(<Page />);
+  await settleEditorMount();
+  expect(holding()).toEqual([podSchemaBinding]);
+  page.rerender(<Page selected="overview" />);
+  expect(holding()).toEqual([]);
+  page.rerender(<Page />);
+  await settleEditorMount();
+  await waitFor(() => expect(source()).toHaveAttribute('data-schema', 'pod-schema'));
+  expect(holding()).toEqual([podSchemaBinding]);
+  expect(asked()).toEqual([podSchemaBinding]);
+});
+
+const unanswered = (status: runtime.SchemaAnswer['status']): runtime.SchemaAnswer => ({
+  type: 'k8s:/pods', target: { representation: initial.record.representation }, observation: status, status,
+});
+
+it.each([
+  ['a first read still on its way', schemaAnswer(undefined, 'loading'), undefined, false],
+  ['a binding that waits for its connection', schemaAnswer(undefined, 'idle'), undefined, false],
+  ['a view that waits for a new delivery while it holds an answer', schemaAnswer(admittedSchema('held-schema'), 'loading'), undefined, false],
+  ['a schema the host trusts', schemaAnswer(admittedSchema('trusted-schema')), 'trusted-schema', false],
+  ['a type with no schema', schemaAnswer(unanswered('absent')), undefined, true],
+  ['a plugin that cannot give its schema now', schemaAnswer(unanswered('unavailable'), 'unavailable', { code: 'UNAVAILABLE', message: 'This data cannot be reached right now.' }), undefined, true],
+  ['a schema the host cannot use', schemaAnswer(unanswered('invalid'), 'failed', { code: 'INVALID_REQUEST', message: "The plugin's description of this data is not valid." }), undefined, true],
+  ['a failed read', schemaAnswer(undefined, 'failed', { code: 'INTERNAL', message: 'This data could not be read.' }), undefined, true],
+  ['a denial', schemaAnswer(undefined, 'denied', { code: 'FORBIDDEN', message: 'Access to this data was refused.' }), undefined, true],
+  ['a denial while the view holds an earlier answer', schemaAnswer(admittedSchema('earlier-schema'), 'denied', { code: 'FORBIDDEN', message: 'Access to this data was refused.' }), undefined, true],
+  ['a type the catalog does not have', schemaAnswer(undefined, 'not-found'), undefined, true],
+] as const)('draws the editor for %s', async (_state, told, schema, unavailable) => {
+  tellSchema(told);
+  await mountEditor(<Page />);
+  if (schema === undefined) expect(source()).not.toHaveAttribute('data-schema');
+  else expect(source()).toHaveAttribute('data-schema', schema);
+  expect(source()).toBeVisible();
+  if (unavailable) {
+    const indicator = screen.getByRole('img', { name: 'Live source · Schema assistance unavailable' });
+    expect(indicator).toHaveAccessibleDescription(/schema validation and completions are unavailable/i);
+    expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/schema assistance unavailable/i);
+  } else {
+    expect(screen.getByRole('img', { name: 'Live source' })).not.toHaveAccessibleDescription();
   }
 });
 
@@ -724,20 +822,19 @@ it('offers the editor only on registered workload details', () => {
 it.each(workloadPages)('opens the exact $kind source without loading it on Overview', async ({ page, kind, type }) => {
   const host = page === 'pod' ? initial : workload(type);
   const apiVersion = host.record.representation.id.slice('kubernetes.object.v1/'.length);
-  const exact = page === 'pod' ? target : following(host);
-  const schema = vi.mocked(runtime.resolveResourceSchema);
-  schema.mockResolvedValue(admittedSchema('workload-schema', host));
+  if (page !== 'pod') following(host);
+  tellSchema(schemaAnswer(admittedSchema('workload-schema', host)));
   const location = at(page);
   const mounted = render(<Page location={location} selected="overview" />);
   expect(screen.getByRole('region', { name: 'Overview' })).toBeVisible();
-  expect(schema).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
   mounted.rerender(<Page location={location} />);
   await settleEditorMount();
   const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: `${kind} YAML · cart-api` });
   expect(yaml.value).toContain(`apiVersion: ${apiVersion}\nkind: ${kind}\n`);
   expect(yaml).not.toHaveAttribute('readonly');
   await waitFor(() => expect(yaml).toHaveAttribute('data-schema', 'workload-schema'));
-  expect(schema).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: exact, representation: host.record.representation }));
+  expect(asked()).toEqual([{ source: 'schema', plugin: 'kubernetes', connection, type: host.record.reference.address.type }]);
 });
 
 it.each([
@@ -749,7 +846,7 @@ it.each([
   const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Deployment YAML · cart-api' });
   expect(yaml).toHaveAttribute('readonly');
   expect(screen.getByRole('img', { name: 'Read-only source' })).toHaveTextContent(/^Read-only$/);
-  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
 });
 
 it.each([
@@ -760,7 +857,7 @@ it.each([
   await mountEditor(<Page location={at('deployment')} />);
   expect(screen.getByText('Manifest unavailable')).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Deployment YAML · cart-api' })).not.toBeInTheDocument();
-  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
 });
 
 it('neither starts nor checks a draft from the retained rows of a following view with a sequence gap', async () => {
@@ -770,7 +867,7 @@ it('neither starts nor checks a draft from the retained rows of a following view
   const page = await mountEditor(<Page location={location} />);
   expect(screen.getByText('Manifest unavailable')).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Deployment YAML · cart-api' })).not.toBeInTheDocument();
-  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
 
   following(host);
   page.rerender(<Page location={location} />);
@@ -798,7 +895,7 @@ it.each(['partial raw', 'complete model'])('shows a %s workload without inventin
   expect(yaml).toHaveAttribute('readonly');
   expect(yaml.value).toContain('resourceVersion: "17"');
   expect(yaml.value).not.toMatch(/^(?:apiVersion|kind):/m);
-  expect(vi.mocked(runtime.resolveResourceSchema)).not.toHaveBeenCalled();
+  expect(asked()).toEqual([]);
 });
 
 it('keeps the Deployment Logs action on the live resource while a draft stays local', async () => {
