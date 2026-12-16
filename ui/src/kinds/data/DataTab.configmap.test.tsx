@@ -333,7 +333,9 @@ describe('the review and the save', () => {
     expect(within(card('greeting')).getAllByText('Changed in the cluster').length).toBeGreaterThan(0);
 
     served.update = { status: 'saved', resourceVersion: '10' };
+    expect(within(card('greeting')).getByRole('button', { name: 'Keep mine' })).not.toHaveAttribute('aria-disabled', 'true');
     press('Keep mine', card('greeting'));
+    expect(store.read()?.items.get('greeting')?.forced).toBe(true);
     press('Review changes');
     press('Save', screen.getByRole('dialog'));
     await waitFor(() => { expect(updates()).toHaveLength(2); });
