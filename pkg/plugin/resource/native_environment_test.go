@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -315,38 +316,34 @@ func TestNativeEnvironmentGainsTheNamespaceUIDWhenAccessIsGrantedAfterStart(t *t
 }
 
 // A weak fingerprint, however many clusters declare it, never makes them one
-// environment and never gives a cluster an identity.
+// environment and never gives a cluster an identity. The weak fingerprints that
+// remain are the ID of a cluster property that is no UUID and the root of a TLS
+// chain that a public CA or a proxy could have issued; none comes from a name.
 func TestNativeClustersThatShareAWeakFingerprintAreNotOneEnvironment(t *testing.T) {
-	arn := "arn:aws:eks:us-east-1:111122223333:cluster/prod"
-	shared := resourcev2.EnvironmentIdentity{Scheme: "aws.eks-cluster-arn.v1", ID: arn, Strength: resourcev2.EnvironmentWeak}
-	connection := func(id string) sdktypes.Connection {
-		return sdktypes.Connection{ID: id, Data: map[string]any{"cluster": arn}}
+	shared := resourcev2.EnvironmentIdentity{Scheme: nativeClusterPropertyScheme, ID: "prod", Strength: resourcev2.EnvironmentWeak}
+	hint := func(uid string) *resourcev2.NativeAuthorityHint {
+		return &resourcev2.NativeAuthorityHint{Scheme: nativeClusterIdentityScheme, ID: uid, Continuity: resourcev2.ContinuityConnectionLocal}
 	}
 	caA, caB := newEnvTestCA(t, "ca-A"), newEnvTestCA(t, "ca-B")
 
 	t.Run("each cluster has its own strong fingerprints", func(t *testing.T) {
-		a := newEnvFixture(t, connection("a"), k8sfake.NewClientset(envKubeSystem("uid-A"), envRootCAConfigMap("default", caA.pem)))
-		b := newEnvFixture(t, connection("b"), k8sfake.NewClientset(envKubeSystem("uid-B"), envRootCAConfigMap("default", caB.pem)))
-		require.NoError(t, a.start())
-		require.NoError(t, b.start())
-		require.Contains(t, a.environment(), shared)
-		require.Contains(t, b.environment(), shared, "both carry the hint they were configured with")
-		require.False(t, resourcev2.SameEnvironment(a.environment(), b.environment()))
+		a := nativeClusterEnvironment(hint("uid-A"), []resourcev2.EnvironmentIdentity{envRoot(caA), shared})
+		b := nativeClusterEnvironment(hint("uid-B"), []resourcev2.EnvironmentIdentity{envRoot(caB), shared})
+		require.Contains(t, a, shared)
+		require.Contains(t, b, shared, "both declare the weak value")
+		require.False(t, resourcev2.SameEnvironment(a, b))
 	})
 	t.Run("callers that can read nothing else have no identity at all", func(t *testing.T) {
-		blind := func(id string) []resourcev2.EnvironmentIdentity {
-			kube := k8sfake.NewClientset(envKubeSystem("uid-"+id), envRootCAConfigMap("default", caA.pem))
-			envForbid(kube, "namespaces")
-			envForbid(kube, "configmaps")
-			f := newEnvFixture(t, connection(id), kube)
-			require.NoError(t, f.start())
-			return f.environment()
-		}
-		a, b := blind("a"), blind("b")
+		a := nativeClusterEnvironment(nil, []resourcev2.EnvironmentIdentity{shared})
+		b := nativeClusterEnvironment(nil, []resourcev2.EnvironmentIdentity{shared})
 		require.Equal(t, []resourcev2.EnvironmentIdentity{shared}, a)
 		require.Equal(t, a, b)
-		require.False(t, resourcev2.HasStrongEnvironment(a), "a hint is not an identity")
-		require.False(t, resourcev2.SameEnvironment(a, b), "and the same hint never joins two clusters")
+		require.False(t, resourcev2.HasStrongEnvironment(a), "a weak fingerprint is not an identity")
+		require.False(t, resourcev2.SameEnvironment(a, b), "and the same weak fingerprint never joins two clusters")
+		_, err := resourcev2.NewDurableReference(a, resourcev2.ResourceReference{
+			Address: resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "a", Type: "k8s:/pods", Scope: []resourcev2.ScopeEntry{}, ID: "web-0"},
+		})
+		require.Error(t, err)
 	})
 }
 
@@ -598,36 +595,44 @@ func TestNativeTLSRootFingerprintClassifiesThePrivateClusterCA(t *testing.T) {
 	})
 }
 
-func TestNativeConfigurationHintsAreWeakAndNeverIdentify(t *testing.T) {
-	arn := "arn:aws:eks:us-east-1:111122223333:cluster/prod"
-	ctx := func(connection sdktypes.Connection) context.Context {
-		return resourcev2.WithSession(context.Background(), resourcev2.Session{Connection: &connection})
+// The name of a context, of a cluster entry or of a connection is display text. A connection that every one of them names as an EKS cluster ARN declares what any connection to that
+// cluster declares, byte for byte, and nothing read from the name: no fingerprint says "this is the cluster of that ARN". A caller that can read nothing else declares nothing.
+func TestNativeEnvironmentOfAConnectionNamedByAnEKSARNHoldsNothingOfTheName(t *testing.T) {
+	const arn = "arn:aws:eks:us-east-1:111122223333:cluster/prod"
+	named := sdktypes.Connection{
+		ID: arn, Name: "prod",
+		Data:   map[string]any{connid.DataKeyContext: arn, "cluster": arn},
+		Labels: map[string]any{LabelKubeconfigCluster: arn, "cluster": arn},
 	}
-	hints := nativeConfigurationHints(ctx(sdktypes.Connection{ID: arn}))
-	require.Equal(t, []resourcev2.EnvironmentIdentity{{Scheme: "aws.eks-cluster-arn.v1", ID: arn, Strength: resourcev2.EnvironmentWeak}}, hints)
-	require.Equal(t, hints, nativeConfigurationHints(ctx(sdktypes.Connection{ID: "context-name", Data: map[string]any{"cluster": arn}})))
-	require.Empty(t, nativeConfigurationHints(ctx(sdktypes.Connection{ID: "prod"})))
-	require.Empty(t, nativeConfigurationHints(context.Background()))
+	ca := newEnvTestCA(t, "cluster-ca")
 
-	environment := nativeClusterEnvironment(nil, nil, hints)
-	require.Equal(t, hints, environment)
-	require.False(t, resourcev2.HasStrongEnvironment(environment), "a hint from local configuration is never an identity")
-	_, err := resourcev2.NewDurableReference(environment, resourcev2.ResourceReference{
-		Address: resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "a", Type: "k8s:/pods", Scope: []resourcev2.ScopeEntry{}, ID: "web-0"},
+	t.Run("the fingerprints are those of the cluster", func(t *testing.T) {
+		f := newEnvFixture(t, named, k8sfake.NewClientset(envKubeSystem("cluster-uid-A"), envRootCAConfigMap("default", ca.pem)))
+		require.NoError(t, f.start())
+		require.Equal(t, []resourcev2.EnvironmentIdentity{envUID("cluster-uid-A"), envRoot(ca)}, f.environment())
 	})
-	require.Error(t, err)
+	t.Run("a caller that can read nothing declares nothing", func(t *testing.T) {
+		kube := k8sfake.NewClientset(envKubeSystem("cluster-uid-A"), envRootCAConfigMap("default", ca.pem))
+		envForbid(kube, "namespaces")
+		envForbid(kube, "configmaps")
+		f := newEnvFixture(t, named, kube)
+		require.NoError(t, f.start())
+		require.Nil(t, f.environment(), "a name is no evidence of which cluster this is")
+	})
 }
 
 func TestNativeClusterEnvironmentBuildsASaneDeclaration(t *testing.T) {
 	ca := newEnvTestCA(t, "cluster-ca")
 	hint := &resourcev2.NativeAuthorityHint{Scheme: "kubernetes.namespace-uid.v1", ID: "cluster-uid-A", Continuity: resourcev2.ContinuityConnectionLocal}
 	weakRoot := resourcev2.EnvironmentIdentity{Scheme: "kubernetes.root-ca.v1", ID: ca.fingerprint(), Strength: resourcev2.EnvironmentWeak}
-	got := nativeClusterEnvironment(hint,
-		[]resourcev2.EnvironmentIdentity{weakRoot, envRoot(ca), {Scheme: "kubernetes.cluster-property.v1", ID: "a\nb", Strength: resourcev2.EnvironmentWeak}},
-		[]resourcev2.EnvironmentIdentity{{Scheme: "aws.eks-cluster-arn.v1", ID: strings.Repeat("x", resourcev2.MaxEnvironmentIDBytes+1), Strength: resourcev2.EnvironmentWeak}})
+	got := nativeClusterEnvironment(hint, []resourcev2.EnvironmentIdentity{
+		weakRoot, envRoot(ca),
+		{Scheme: "kubernetes.cluster-property.v1", ID: "a\nb", Strength: resourcev2.EnvironmentWeak},
+		{Scheme: "kubernetes.cluster-property.v1", ID: strings.Repeat("x", resourcev2.MaxEnvironmentIDBytes+1), Strength: resourcev2.EnvironmentWeak},
+	})
 	require.Equal(t, []resourcev2.EnvironmentIdentity{envUID("cluster-uid-A"), envRoot(ca)}, got,
 		"the strongest repeat wins, invalid remote values are dropped, and the result is ordered")
-	require.Nil(t, nativeClusterEnvironment(nil, nil, nil))
+	require.Nil(t, nativeClusterEnvironment(nil, nil))
 	catalog := resourcev2.Catalog{Provider: "kubernetes", Revision: "r", Coverage: resourcev2.Coverage{Kind: "complete", Paths: []string{}}, Types: []resourcev2.ResourceType{{
 		Type: "t", IdentityDimensions: []resourcev2.Dimension{}, QueryDimensions: []resourcev2.Dimension{},
 		Representations: []resourcev2.Representation{}, Capabilities: []resourcev2.Capability{}, Environment: got,

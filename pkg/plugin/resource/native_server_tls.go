@@ -92,7 +92,10 @@ func nativeTLSRootFingerprint(ctx context.Context, httpClient *http.Client, conf
 	if slices.Contains(chain[0].DNSNames, nativeAPIServerServiceName) && !trustedBySystem(chain) {
 		strength = resourcev2.EnvironmentStrong
 	}
-	fingerprint := nativeRootCAFingerprint(chain[len(chain)-1], strength)
+	fingerprint, ok := nativeRootCAFingerprint(chain[len(chain)-1], strength)
+	if !ok {
+		return nil, nil
+	}
 	return &fingerprint, nil
 }
 

@@ -38,7 +38,8 @@ import (
 //	cloud.region           LabelCloudRegion          from the EKS cluster ARN, an EKS or AKS server host, a GKE context name, or the exec arguments
 //	cloud.availability_zone LabelCloudAvailabilityZone from a GKE context name or the `--zone` exec argument
 //	cloud.account.id       LabelCloudAccountID       the cloud account of the cluster: the account of an EKS cluster ARN, the GCP project of a GKE context name or gcloud arguments, the Azure subscription of az arguments.
-//	                                                 The account of an exec role ARN is not it (a role may be in another account) and is not set
+//	                                                 The account of an exec role ARN is not it (a role may be in another account) and is not set.
+//	                                                 It is display text: no key comes of a label or of a name (see connectionKeysOf), and the account of an EKS cluster is declared by the cloud side
 //	k8s.cluster.name       LabelK8sClusterName       the cloud's name for the cluster, from an EKS cluster ARN or a `gke_<project>_<location>_<cluster>` context name
 //	aws.profile            LabelAWSProfile           the AWS_PROFILE of the exec credential
 //	aws.role               LabelAWSRole              the role ARN of the aws exec credential

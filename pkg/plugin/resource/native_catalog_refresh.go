@@ -208,7 +208,7 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 	if discoveryOnly && unchangedDiscovery {
 		return previous, false, nil
 	}
-	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts, nativeConfigurationHints(ctx)), release: release}
+	declared := &nativeIdentity{hint: hint, environment: nativeClusterEnvironment(hint, facts), release: release}
 	snapshot, err := p.assembleNativeCatalog(ctx, connectionID, support.bindings, declared, watchScope)
 	if err != nil {
 		return nil, false, err

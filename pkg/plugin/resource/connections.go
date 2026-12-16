@@ -2,13 +2,16 @@ package resource
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
+	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils"
 )
@@ -63,6 +66,11 @@ func connectionDisplay(contextName string) (name, description string) {
 // (see package connid), so that two files that define a context of the same name give two IDs, and
 // two clusters of one name in two regions give two IDs.
 //
+// Its Keys are what the cluster entry of its context states of the cluster: the origin of the server and the
+// public key of the certificate authority (see connectionKeysOf). They are read when the list is built, with no
+// call to the cluster, so two contexts that name one cluster entry hold the same keys, and a connection that is
+// not connected holds them. A context that names no cluster entry holds none.
+//
 // It also returns the target of the file, the key under which one file that is reached by two
 // paths is recognized (see kubeconfigIdentity).
 func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, string, error) {
@@ -83,6 +91,10 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 	}
 
 	connections := make([]types.Connection, 0, len(config.Contexts))
+	// The keys of a cluster entry are read once, for the contexts that name it.
+	kubeconfigDir := filepath.Dir(kubeconfigPath)
+	keysOf := make(map[string][]link.ConnectionKey, len(config.Clusters))
+	left := 0
 
 	for contextName, context := range config.Contexts {
 		name, description := connectionDisplay(contextName)
@@ -93,6 +105,13 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 		}
 		enrichConnectionLabels(labels, config, context)
 		enrichClusterLabels(labels, config, contextName, context)
+		keys, read := keysOf[context.Cluster]
+		if !read {
+			var leftOut int
+			keys, leftOut = connectionKeysOf(kubeconfigDir, config.Clusters[context.Cluster])
+			keysOf[context.Cluster] = keys
+			left += leftOut
+		}
 
 		connections = append(connections, types.Connection{
 			ID:          connid.ID(connid.KindFile, locator, contextName),
@@ -107,8 +126,10 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 				"namespace":           context.Namespace,
 				"user":                context.AuthInfo,
 			},
+			Keys: slices.Clone(keys),
 		})
 	}
+	logKeysLeftOut(left)
 
 	return connections, target, nil
 }
