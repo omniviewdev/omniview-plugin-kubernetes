@@ -1,6 +1,8 @@
 package facts
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -89,6 +91,34 @@ func TestBindingSubjectsDoNotDependOnLinks(t *testing.T) {
 			if !slices.Equal(got.Facts[Subjects].Strings, want) {
 				t.Errorf("%s subjects = %v, want %v", tc.kind, got.Facts[Subjects].Strings, want)
 			}
+		}
+	}
+}
+
+func TestBindingSubjectsFitRecordedJSON(t *testing.T) {
+	size := func(names []string) int {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(names); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Len() - 1
+	}
+	for _, prefix := range []string{"developer", `user"<&`, strings.Repeat("<", 200), "é\u2028name"} {
+		var list []any
+		for i := range resource.MaxFactListItems {
+			list = append(list, subject("User", fmt.Sprintf("%s%02d", prefix, i), ""))
+		}
+		list = append(list, subject("ServiceAccount", "builder", "shop"))
+		got := derive(t, rbac, "rolebindings", "RoleBinding", object(t, binding("RoleBinding", "shop", list...)))
+		names := got.Facts[Subjects].Strings
+		if n := size(names); n > 1024 || len(names) == 0 {
+			t.Fatalf("history cannot retain the subjects: %d bytes", n)
+		}
+		next := append(names, fmt.Sprintf("User//%s%02d", prefix, len(names)))
+		if size(next) <= 1024 || !reflect.DeepEqual(got.Links, []resource.DerivedLink{accountLink("shop", "builder")}) {
+			t.Fatalf("expected the longest fitting prefix and the later grant, got %v", got)
 		}
 	}
 }

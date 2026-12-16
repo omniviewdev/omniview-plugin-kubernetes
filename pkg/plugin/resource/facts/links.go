@@ -1,6 +1,8 @@
 package facts
 
 import (
+	"bytes"
+	"encoding/json"
 	"strconv"
 
 	"github.com/omniview/kubernetes/pkg/pluginid"
@@ -101,6 +103,26 @@ func (x *Extractor) claimLinks(object, metadata map[string]any, derived *resourc
 	}
 }
 
+// History drops a fact entirely if its encoded JSON exceeds 1 KiB. Keep a
+// prefix of the binding's subjects, independently of the links we emit.
+const maxSubjectBytes = 1024
+
+// Charge the quotes and the item's comma or closing bracket. Plain ASCII
+// names need no encoding. Otherwise match the host's non-HTML JSON encoder.
+func subjectBytes(text string) int {
+	for i := range len(text) {
+		c := text[i]
+		if c < ' ' || c == '"' || c == '\\' || c >= 0x80 {
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			_ = enc.Encode(text) // A string always encodes. The newline pays for the separator.
+			return buf.Len()
+		}
+	}
+	return len(text) + 3
+}
+
 // grantLinks collects a binding's subjects even when this connection cannot serve
 // ServiceAccounts. Only ServiceAccounts are link targets, and one without a
 // namespace is in the RoleBinding's own namespace, as the authorizer reads it.
@@ -110,10 +132,11 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 	bindingNamespace, _ := metadata["namespace"].(string)
 	target, known := x.native.kinds.Lookup("", "ServiceAccount")
 	names := make([]string, 0, min(len(subjects), resource.MaxFactListItems))
+	remaining := maxSubjectBytes - 1 // opening bracket; charge each item its comma or closing bracket
 	linkAccounts := known && target.Namespaced
 	var seen map[[2]string]struct{}
 	for _, value := range subjects {
-		if !linkAccounts && len(names) == resource.MaxFactListItems {
+		if !linkAccounts && (remaining == 0 || len(names) == resource.MaxFactListItems) {
 			break
 		}
 		subject, _ := value.(map[string]any)
@@ -126,8 +149,14 @@ func (x *Extractor) grantLinks(object, metadata map[string]any, derived *resourc
 		if kind == "ServiceAccount" && namespace == "" {
 			namespace = bindingNamespace
 		}
-		if len(names) < resource.MaxFactListItems && len(kind)+len(namespace)+len(name)+2 <= resource.MaxFactTextBytes {
-			names = append(names, kind+"/"+namespace+"/"+name)
+		if remaining > 0 && len(names) < resource.MaxFactListItems && len(kind)+len(namespace)+len(name)+2 <= resource.MaxFactTextBytes {
+			text := kind + "/" + namespace + "/" + name
+			if size := subjectBytes(text); size > remaining {
+				remaining = 0
+			} else {
+				remaining -= size
+				names = append(names, text)
+			}
 		}
 		if !linkAccounts || kind != "ServiceAccount" || namespace == "" || len(name) > maxNameBytes {
 			continue
