@@ -28,6 +28,7 @@ const types = (reads: readonly FakeRead[]): readonly string[] => reads.map((read
 const typesOf = (kinds: ReadonlyArray<{ readonly type: string }>): readonly string[] => kinds.map((kind) => kind.type);
 
 const NODES = CLUSTER[0];
+const NAMESPACES = CLUSTER[1];
 const PODS = WORKLOADS[0];
 const SECRETS = CONFIG[1];
 
@@ -234,7 +235,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('reads a group again when it is opened again, and draws the numbers it had meanwhile: what comes back on screen is read, and what stayed is not', () => {
+  it('reads a group again when it is opened again, and draws the numbers it had meanwhile: what comes back on screen is read at once', () => {
     const { rerender, result } = mount({ open: ['workloads'] });
     fake.drain();
     expect(fake.counts()).toHaveLength(9);
@@ -247,7 +248,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     expect(fake.counts()).toHaveLength(9);
     rerender(input({ open: ['workloads'] }));
 
-    // The workloads are read again, in the order of the sidebar, and the number each had stays drawn; the top level stayed on screen and is not read.
+    // The workloads are read again, in the order of the sidebar, and the number each had stays drawn. The top level stayed on screen: it is said to have changed (below), and is not read at once.
     expect(types(fake.pending(isCount))).toEqual(typesOf(WORKLOADS).slice(0, 4));
     expect(shown(result.current, 'pods')).toBe(1);
     fake.drain();
@@ -289,7 +290,7 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     expect(fake.peak).toBe(4);
   });
 
-  it('reads only the kinds of a group that is opened: what it has read, it does not read again', () => {
+  it('reads only the kinds of a group that is opened, at once: the kinds of the other groups are not read again', () => {
     const { rerender } = mount({ open: [] });
     fake.drain();
     expect(types(fake.counts())).toEqual(typesOf(CLUSTER));
@@ -299,6 +300,47 @@ describe('the cost of counting: only what is on screen, four reads at a time, an
     fake.drain();
 
     expect(types(fake.counts())).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS)]);
+  });
+
+  it('reads the kinds of the top level again when a group is opened, a window later and once however many groups are opened: no group brings them back, and nothing else says they changed', () => {
+    fake.script(NAMESPACES?.type ?? '', exact(6));
+    const { rerender, result } = mount({ open: [] });
+    fake.drain();
+    expect(shown(result.current, 'namespaces')).toBe(6);
+
+    // A namespace is created and no page holds Namespaces open to say so. The person opens two groups.
+    fake.script(NAMESPACES?.type ?? '', exact(7));
+    rerender(input({ open: ['workloads', 'config'] }));
+    fake.drain();
+    expect(types(fake.counts())).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS), ...typesOf(CONFIG)]);
+    expect(shown(result.current, 'namespaces')).toBe(6);
+
+    act(() => {
+      vi.advanceTimersByTime(INVALIDATION_WINDOW_MS);
+    });
+    expect(types(fake.pending(isCount))).toEqual(typesOf(CLUSTER));
+    expect(shown(result.current, 'namespaces')).toBe(6);
+    fake.drain();
+
+    expect(shown(result.current, 'namespaces')).toBe(7);
+    expect(types(fake.counts())).toEqual([...typesOf(CLUSTER), ...typesOf(WORKLOADS), ...typesOf(CONFIG), ...typesOf(CLUSTER)]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not read the top level again for a group that is collapsed, or when the host says again the groups that are open, however long it waits', () => {
+    const { rerender } = mount({ open: ['workloads'] });
+    fake.drain();
+    expect(fake.counts()).toHaveLength(9);
+
+    rerender(input({ open: ['workloads'] }));
+    rerender(input({ open: [] }));
+    act(() => {
+      vi.advanceTimersByTime(TEN_MINUTES);
+    });
+
+    expect(fake.counts()).toHaveLength(9);
+    expect(fake.pending()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('reads nothing when it renders again: not on every render, not while a read is on its way, not for an open list that is the same list', () => {

@@ -1,7 +1,7 @@
 import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type ResourceType } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { KINDS, kindsOnScreen } from '../kinds';
+import { CLUSTER, KINDS, kindsOnScreen } from '../kinds';
 import { kindFailure } from '../kinds/state';
 
 import { sidebarCount, type SidebarCounts } from './count';
@@ -23,8 +23,8 @@ import type { CountSnapshot, CountStore } from './store';
 //     changed: its list having been open and gone with no number to say, the connection having been lost and found again, an entry of the kind in the catalog that was edited, or a change event for the kind (`invalidateCounts`: the
 //     events of a burst are one read). A kind that has none of these keeps the number it has until its group is opened again, however long the sidebar stays. The runtime's curated entry has no hook that says a kind's membership
 //     changed (the only count it gives is that of a view the caller holds open, which is what an open list is), so the sources of change events are the plugin's own: the catalog (an entry that changed) and the live views that a
-//     page holds open (`useCountChanges`: the nine of the overview, whose complete set counts another number). A kind that is not one of those nine and whose list is not open has no event source. A group that is collapsed stops
-//     its reads (what is in flight is cancelled);
+//     page holds open (`useCountChanges`: the nine of the overview, whose complete set counts another number, when it is not the number the sidebar holds). A kind that is not one of those nine and whose list is not open has no event source.
+//     The kinds of the top level have no group to come back with, so a group that is opened says that they may have changed too: the person looks at the counts again. A group that is collapsed stops its reads (what is in flight is cancelled);
 //   - a kind the user may not list (the read was refused: a 403) is NOT read again by anything but its own coming back on screen: its group being opened again, the connection or the namespaces counted changing, or its list having
 //     been open (`store.ts`). A 403 asked again and again is noise in the audit log of a cluster, for exactly the users who get one;
 //   - a count of a choice of several namespaces is the sum of one read for each of them (the backend has no count for several), through the same four slots and the same cache, drawn only when every part is known and never
@@ -196,6 +196,19 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
       }
     }
   }, [catalog, plugin, route.connection]);
+
+  // The kinds of the top level are on screen whatever is open, so no group that comes back reads them, and nothing says they changed unless a page holds them open. A group that is opened is a person looking at the counts again: the top level may have
+  // changed as the kinds of the group may have, and it is said to have (`invalidateCounts`: the kinds are read once, a window later, however many groups are opened).
+  const groups = useRef(open);
+  useEffect(() => {
+    const before = groups.current;
+    groups.current = open;
+    if (open.some((group) => !before.includes(group))) {
+      for (const kind of CLUSTER) {
+        invalidateCounts(plugin, route.connection, kind.type);
+      }
+    }
+  }, [open, plugin, route.connection]);
 
   useEffect(() => {
     if (connected) {
