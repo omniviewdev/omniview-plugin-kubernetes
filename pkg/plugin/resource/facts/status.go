@@ -254,15 +254,12 @@ func daemonSetStatus(object map[string]any, facts map[string]resource.FactValue)
 	putStatus(facts, workloadState(false, desired, ready, available, updated))
 }
 
-// maxConditions bounds a condition list worth reading; a longer one says nothing.
-const maxConditions = 64
-
 // nodeStatus derives whether the Ready condition of a node is True. A node that
 // reports no Ready condition has no readiness to tell.
 func nodeStatus(object map[string]any, facts map[string]resource.FactValue) {
 	status, _ := object["status"].(map[string]any)
 	conditions, _ := status["conditions"].([]any)
-	if status == nil || len(conditions) > maxConditions {
+	if status == nil {
 		return
 	}
 	for _, value := range conditions {

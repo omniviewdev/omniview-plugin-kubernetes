@@ -103,7 +103,7 @@ func jobStatus(object map[string]any, facts map[string]resource.FactValue) {
 	_, hasSpec := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
 	conditions, _ := status["conditions"].([]any)
-	if !hasSpec || status == nil || len(conditions) > maxConditions {
+	if !hasSpec || status == nil {
 		return
 	}
 	metadata, _ := object["metadata"].(map[string]any)
@@ -149,9 +149,6 @@ func jobStatus(object map[string]any, facts map[string]resource.FactValue) {
 func autoscalerStatus(object map[string]any, facts map[string]resource.FactValue) {
 	status, _ := object["status"].(map[string]any)
 	conditions, _ := status["conditions"].([]any)
-	if len(conditions) > maxConditions {
-		return
-	}
 	var able, active, limited string
 	for i := len(conditions) - 1; i >= 0; i-- {
 		condition, _ := conditions[i].(map[string]any)

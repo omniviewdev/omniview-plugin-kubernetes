@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,6 +88,67 @@ func TestStatusTracking(t *testing.T) {
 	}
 }
 
+// Unlike a bounded list of parts, a single state word can depend on any
+// report. Run the same long-list examples through Go and the list rows.
+type statusBoundary struct {
+	key        groupResource
+	body       map[string]any
+	word, role string
+}
+
+func statusBoundaries() []statusBoundary {
+	conditions := func(last string) []any {
+		list := make([]any, 65)
+		for i := range list {
+			list[i] = condition("Gate"+strconv.Itoa(i), "True")
+		}
+		list[len(list)-1] = condition(last, "True")
+		return list
+	}
+	initSpec := make([]any, 257)
+	reports := make([]any, len(initSpec))
+	regular := make([]any, len(initSpec))
+	for i := range initSpec {
+		name := "step-" + strconv.Itoa(i)
+		initSpec[i] = map[string]any{"name": name}
+		reports[i] = map[string]any{"name": name, "state": map[string]any{"terminated": map[string]any{"exitCode": 0}}}
+		regular[i] = map[string]any{"name": name, "ready": true, "state": map[string]any{"running": map[string]any{}}}
+	}
+	waiting := func(name string) map[string]any {
+		return map[string]any{"name": name, "state": map[string]any{"waiting": map[string]any{"reason": "ErrImagePull"}}}
+	}
+	reports[len(reports)-1] = waiting("step-256")
+	regular[len(regular)-1] = waiting("step-256")
+	initializing := func(statuses []any) map[string]any {
+		pod := podWithStatus(map[string]any{"phase": "Pending", "initContainerStatuses": statuses}, "")
+		pod["spec"].(map[string]any)["initContainers"] = initSpec
+		return pod
+	}
+	return []statusBoundary{
+		{pods, podWithStatus(map[string]any{"phase": "Running", "conditions": conditions("Ready")}, ""), "Running", "running"},
+		{pods, initializing([]any{waiting("step-0")}), "Init:ErrImagePull", "error"},
+		{pods, initializing(reports), "Init:ErrImagePull", "error"},
+		{pods, podWithStatus(map[string]any{"phase": "Running", "containerStatuses": regular}, ""), "ErrImagePull", "error"},
+		{groupResource{"", "nodes"}, node(conditions("Ready")...), "Ready", "healthy"},
+		{groupResource{"batch", "jobs"}, map[string]any{
+			"apiVersion": "batch/v1", "kind": "Job", "metadata": map[string]any{"name": "batch"}, "spec": map[string]any{},
+			"status": map[string]any{"conditions": conditions("Failed")},
+		}, "Failed", "error"},
+		{groupResource{"autoscaling", "horizontalpodautoscalers"}, map[string]any{
+			"apiVersion": "autoscaling/v2", "kind": "HorizontalPodAutoscaler", "metadata": map[string]any{"name": "web"},
+			"status": map[string]any{"conditions": conditions("ScalingLimited")},
+		}, "Limited", "attention"},
+	}
+}
+
+func TestStatusBeyondListBounds(t *testing.T) {
+	for _, tc := range statusBoundaries() {
+		obj := object(t, tc.body)
+		got := derive(t, tc.key.group, tc.key.resource, obj.GetKind(), obj)
+		checkStatus(t, obj.GetKind()+" "+tc.word, got.Facts, tc.word, tc.role)
+	}
+}
+
 // Run by hand while both readers exist:
 // go test ./pkg/plugin/resource/facts -run '^TestStatusParity$' -args -status-parity
 func TestStatusParity(t *testing.T) {
@@ -100,20 +162,31 @@ func TestStatusParity(t *testing.T) {
 		Role   *string         `json:"role,omitempty"`
 	}
 	var cases []comparison
+	compare := func(key groupResource, raw json.RawMessage) {
+		t.Helper()
+		var obj unstructured.Unstructured
+		if err := obj.UnmarshalJSON(raw); err != nil {
+			t.Fatal(err)
+		}
+		facts := derive(t, key.group, key.resource, obj.GetKind(), &obj).Facts
+		cases = append(cases, comparison{"k8s:" + key.group + "/" + key.resource, raw, facts[Status].String, facts[StatusRole].String})
+	}
 	for _, key := range listKinds {
 		for _, capture := range statusCaptures(t, key.resource) {
 			if len(capture.Rows) == 0 {
 				t.Fatalf("empty %s capture", key.resource)
 			}
 			for _, row := range capture.Rows {
-				var obj unstructured.Unstructured
-				if err := obj.UnmarshalJSON(row.Object); err != nil {
-					t.Fatal(err)
-				}
-				facts := derive(t, key.group, key.resource, obj.GetKind(), &obj).Facts
-				cases = append(cases, comparison{"k8s:" + key.group + "/" + key.resource, row.Object, facts[Status].String, facts[StatusRole].String})
+				compare(key, row.Object)
 			}
 		}
+	}
+	for _, tc := range statusBoundaries() {
+		raw, err := json.Marshal(tc.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		compare(tc.key, raw)
 	}
 	var input bytes.Buffer
 	if err := json.NewEncoder(&input).Encode(cases); err != nil {

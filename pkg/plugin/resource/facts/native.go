@@ -52,7 +52,8 @@ const (
 
 const (
 	defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
-	// maxContainers bounds a container list worth reading; a longer one says nothing.
+	// maxContainers bounds lists for images, parts, readiness and restarts.
+	// The status word, like kubectl, must consider even the last report.
 	maxContainers = 256
 )
 

@@ -26,10 +26,8 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 	}
 	state := podStateOf(spec, status, phase, deleted != "")
 	containers, _ := status["containerStatuses"].([]any)
-	if len(containers) > maxContainers {
-		return
-	}
-	if len(containers) > 0 {
+	countContainers := len(containers) <= maxContainers
+	if len(containers) > 0 && (countContainers || state.readContainers) {
 		wanted, _ := spec["containers"].([]any)
 		allReady := len(containers) >= len(wanted)
 		var restarts int64
@@ -37,18 +35,22 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 		for i := len(containers) - 1; i >= 0; i-- {
 			container, _ := containers[i].(map[string]any)
 			ready, _ := container["ready"].(bool)
-			allReady = allReady && ready
-			n, _ := count(container, "restartCount")
-			restarts += n
+			if countContainers {
+				allReady = allReady && ready
+				n, _ := count(container, "restartCount")
+				restarts += n
+			}
 			if state.readContainers {
 				state.observe(container, ready)
 			}
 		}
-		facts[Restarts] = numberFact(restarts)
-		if allReady {
-			facts[Ready] = readyFact
-		} else {
-			facts[Ready] = notReadyFact
+		if countContainers {
+			facts[Restarts] = numberFact(restarts)
+			if allReady {
+				facts[Ready] = readyFact
+			} else {
+				facts[Ready] = notReadyFact
+			}
 		}
 	}
 	putStatus(facts, state.word())
@@ -70,9 +72,6 @@ func podStateOf(spec, status map[string]any, phase string, deleting bool) podSta
 		reason = phase
 	}
 	conditions, _ := status["conditions"].([]any)
-	if len(conditions) > maxConditions {
-		return podState{}
-	}
 	var ready, initialized bool
 	for i := len(conditions) - 1; i >= 0; i-- {
 		condition, _ := conditions[i].(map[string]any)
@@ -97,20 +96,11 @@ func podStateOf(spec, status map[string]any, phase string, deleting bool) podSta
 // name, not by the relative positions of the spec and the status.
 func initReason(spec, status map[string]any) string {
 	statuses, _ := status["initContainerStatuses"].([]any)
-	if len(statuses) == 0 || len(statuses) > maxContainers {
+	if len(statuses) == 0 {
 		return ""
 	}
 	containers, _ := spec["initContainers"].([]any)
-	if len(containers) > maxContainers {
-		return ""
-	}
-	restartable := make(map[string]bool)
-	for _, value := range containers {
-		container, _ := value.(map[string]any)
-		if name, ok := container["name"].(string); ok && container["restartPolicy"] == "Always" {
-			restartable[name] = true
-		}
-	}
+	var restartable map[string]bool
 	for i, value := range statuses {
 		container, _ := value.(map[string]any)
 		state, _ := container["state"].(map[string]any)
@@ -119,8 +109,14 @@ func initReason(spec, status map[string]any) string {
 		if terminated != nil && exit == 0 {
 			continue
 		}
-		if name, ok := container["name"].(string); ok && restartable[name] && container["started"] == true {
-			continue
+		if name, ok := container["name"].(string); ok && container["started"] == true {
+			// Only a started init container needs a lookup in the spec.
+			if restartable == nil {
+				restartable = restartableNames(containers)
+			}
+			if restartable[name] {
+				continue
+			}
 		}
 		if terminated != nil {
 			return "Init:" + stoppedReason(terminated, exit)
@@ -132,6 +128,17 @@ func initReason(spec, status map[string]any) string {
 		return "Init:" + strconv.Itoa(i) + "/" + strconv.Itoa(len(containers))
 	}
 	return ""
+}
+
+func restartableNames(containers []any) map[string]bool {
+	names := make(map[string]bool)
+	for _, value := range containers {
+		container, _ := value.(map[string]any)
+		if name, ok := container["name"].(string); ok && container["restartPolicy"] == "Always" {
+			names[name] = true
+		}
+	}
+	return names
 }
 
 func stoppedReason(terminated map[string]any, exit int64) string {
