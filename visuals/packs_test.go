@@ -43,6 +43,11 @@ const (
 	maxBucketRules     = 1024
 	maxUnanchoredRules = 16
 	maxBrandPixels     = 64
+	maxGraphTier       = 15
+	minGraphFold       = 2
+	maxGraphFold       = 50
+	maxGraphChips      = 4
+	maxGraphFacts      = 14
 )
 
 const (
@@ -81,6 +86,7 @@ type pack struct {
 	Types       []typeStyle       `json:"types"`
 	Connections []json.RawMessage `json:"connections"`
 	Rules       []rule            `json:"rules"`
+	Graph       *graphHints       `json:"graph,omitempty"`
 	Provenance  json.RawMessage   `json:"provenance"`
 }
 
@@ -105,6 +111,22 @@ type style struct {
 type typeStyle struct {
 	Target target `json:"target"`
 	Style  style  `json:"style"`
+}
+
+type graphHints struct {
+	Types []graphTypeHint `json:"types"`
+}
+
+type graphTypeHint struct {
+	Target target `json:"target"`
+	Tier   *int   `json:"tier,omitempty"`
+	Fold   *struct {
+		AtLeast int `json:"atLeast"`
+	} `json:"fold,omitempty"`
+	Chips []struct {
+		Fact           string   `json:"fact"`
+		AttentionAbove *float64 `json:"attentionAbove,omitempty"`
+	} `json:"chips,omitempty"`
 }
 
 type selector struct {
@@ -176,6 +198,9 @@ func TestManifestDeclaresEveryPack(t *testing.T) {
 
 func TestPacksLoad(t *testing.T) {
 	plugin := readManifest(t).ID
+	// Graph declarations and chips per type share a budget across the plugin's packs.
+	graphTypes := 0
+	chipsByType := map[string]int{}
 	for _, l := range loadPacks(t) {
 		p := l.pack
 		t.Run(l.file, func(t *testing.T) {
@@ -198,6 +223,11 @@ func TestPacksLoad(t *testing.T) {
 				checkStyle(t, entry.Target.Type, entry.Style, assets, used)
 			}
 			checkRules(t, p, assets, used)
+			if p.Graph != nil {
+				graphTypes += len(p.Graph.Types)
+				require.LessOrEqual(t, graphTypes, maxTypes)
+				checkGraph(t, p.Graph, seenTypes, chipsByType)
+			}
 			for id := range assets {
 				require.True(t, used[id], "asset %q is declared but no style uses it", id)
 			}
@@ -292,6 +322,45 @@ func checkStyle(t *testing.T, where string, s style, assets map[string]string, u
 		require.Contains(t, tones, s.Tone, where)
 	}
 	require.LessOrEqual(t, len(s.Identity), 256, where)
+}
+
+// A chip reads a recorded fact of the object, not a live-only fact or one of
+// its container parts. A threshold needs a number even when the threshold is zero.
+func checkGraph(t *testing.T, graph *graphHints, defaults map[string]bool, chipsByType map[string]int) {
+	t.Helper()
+	chipFacts := map[string]bool{}
+	for _, hint := range graph.Types {
+		typ := hint.Target.Type
+		require.Equal(t, pluginid.ResourceProvider, hint.Target.Provider, typ)
+		require.True(t, defaults[typ], "%s: graph target has no type default", typ)
+		require.True(t, hint.Tier != nil || hint.Fold != nil || len(hint.Chips) > 0, "%s: empty graph hint", typ)
+		if hint.Tier != nil {
+			require.GreaterOrEqual(t, *hint.Tier, 0, typ)
+			require.LessOrEqual(t, *hint.Tier, maxGraphTier, typ)
+		}
+		if hint.Fold != nil {
+			require.GreaterOrEqual(t, hint.Fold.AtLeast, minGraphFold, typ)
+			require.LessOrEqual(t, hint.Fold.AtLeast, maxGraphFold, typ)
+		}
+		if len(hint.Chips) == 0 {
+			continue
+		}
+		chipsByType[typ] += len(hint.Chips)
+		require.LessOrEqual(t, chipsByType[typ], maxGraphChips, typ)
+		group, name := splitType(t, typ)
+		descriptor := resource.ResourceType{Facts: facts.Fields(group, name), History: facts.History(group, name)}
+		for _, chip := range hint.Chips {
+			chipFacts[chip.Fact] = true
+			require.NotContains(t, partFacts, chip.Fact, "%s: %s belongs to a part", typ, chip.Fact)
+			require.NotEqual(t, resource.FactTrackNone, descriptor.FactTracking(chip.Fact), "%s: %s is not recorded", typ, chip.Fact)
+			if chip.AttentionAbove != nil {
+				require.True(t, slices.ContainsFunc(descriptor.Facts, func(field resource.FactField) bool {
+					return field.Name == chip.Fact && field.Kind == resource.FactKindNumber
+				}), "%s: %s is not a number", typ, chip.Fact)
+			}
+		}
+	}
+	require.LessOrEqual(t, len(chipFacts), maxGraphFacts)
 }
 
 func checkRules(t *testing.T, p pack, assets map[string]string, used map[string]bool) {
