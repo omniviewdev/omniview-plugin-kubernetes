@@ -1,4 +1,4 @@
-.PHONY: build build-ui update lint install package
+.PHONY: build build-ui update lint telemetry-lint telemetry-lint-baseline install package
 
 # Every Go subprocess uses this module, never an enclosing go.work or GOFLAGS.
 override export GOWORK := off
@@ -22,6 +22,21 @@ update:
 	
 lint:
 	golangci-lint run --fix
+
+# plugin-sdk's telemetrylint, pinned by tools/telemetrylint/go.mod. `telemetry-lint` fails only on findings that are not in
+# telemetry/telemetrylint.baseline (as CI's "Telemetry lint (baseline)" job does); after fixing baselined findings, run
+# `telemetry-lint-baseline` and commit the smaller baseline.
+TELEMETRYLINT := $(CURDIR)/.tools/telemetrylint
+TELEMETRYLINT_BASELINE := telemetry/telemetrylint.baseline
+
+$(TELEMETRYLINT): tools/telemetrylint/go.mod tools/telemetrylint/go.sum
+	go build -C tools/telemetrylint -o $(TELEMETRYLINT) github.com/omniviewdev/plugin-sdk/cmd/telemetrylint
+
+telemetry-lint: $(TELEMETRYLINT)
+	$(TELEMETRYLINT) -baseline $(TELEMETRYLINT_BASELINE) ./...
+
+telemetry-lint-baseline: $(TELEMETRYLINT)
+	$(TELEMETRYLINT) -write-baseline $(TELEMETRYLINT_BASELINE) ./...
 
 # The live host owns source validation, builds and transactional installation.
 install:
