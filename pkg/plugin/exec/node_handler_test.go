@@ -480,13 +480,23 @@ func TestAStartWaitsForTheHostToAttach(t *testing.T) {
 			tab <- exec.SessionResizeInput{Rows: 24, Cols: 80}
 		case "is closed":
 			cancel()
-			require.Eventually(t, func() bool { return len(done) == 1 }, 2*time.Second, 5*time.Millisecond, "a start that was closed went on")
+			waitDone(t, done, "a start that was closed went on")
 			assert.Empty(t, kube.Actions())
 			continue
 		}
 		require.Eventually(t, func() bool { return len(kube.Actions()) > 0 }, 2*time.Second, 10*time.Millisecond, mode)
 		cancel()
-		require.Eventually(t, func() bool { return len(done) == 1 }, 2*time.Second, 5*time.Millisecond)
+		waitDone(t, done, mode)
+	}
+}
+
+// waitDone receives the start's end, so what the start read happens before what the test changes next.
+func waitDone(t *testing.T, done <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal(msg)
 	}
 }
 

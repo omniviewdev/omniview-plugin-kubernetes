@@ -60,7 +60,13 @@ func nodeSessionHandler(borrow clients.Borrower) exec.TTYHandlerFunc {
 		case err := <-ready:
 			return err
 		case <-ctx.Context.Done():
-			return ctx.Context.Err()
+			// A start that was reported before the context ended still started: its end goes to stopCh.
+			select {
+			case err := <-ready:
+				return err
+			default:
+				return ctx.Context.Err()
+			}
 		}
 	}
 }
