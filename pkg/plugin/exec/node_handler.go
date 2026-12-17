@@ -162,8 +162,7 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 		defer cleanupCancel()
 		delErr := pods.Delete(cleanupCtx, debugPodName, metav1.DeleteOptions{GracePeriodSeconds: &zero})
 		class := diag.ClassifyError(delErr, false)
-		attrs := append([]attribute.KeyValue{attribute.String("resource.id", debugPodName)}, class.SpanAttrs()...)
-		span.AddEvent("debug_pod_cleanup", trace.WithAttributes(attrs...))
+		span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
 		switch {
 		case delErr == nil:
 			log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
@@ -171,8 +170,8 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 			// Already gone: nothing left to clean up.
 			log.Debugw(baseCtx, "node debug pod already deleted", "resource_id", debugPodName)
 		default:
-			log.Warnw(baseCtx, "node debug pod cleanup failed; pod may remain",
-				append([]any{"resource_id", debugPodName}, class.LogFields()...)...)
+			log.Debugw(baseCtx, "node debug pod cleanup failed", "resource_id", debugPodName)
+			log.Warnw(baseCtx, "node debug pod cleanup failed; pod may remain", class.LogFields()...)
 			left := "Pod left running · " + debugPodName + " · " + namespace
 			if tell(left) != nil { // the terminal is closed: the end of the session tells it
 				result = &exec.ExecError{Err: errors.New(left), Title: "Pod left running", Message: left}
@@ -188,14 +187,12 @@ func runNodeShell(leased context.Context, ctx *types.PluginContext, native *clie
 	if err != nil {
 		class := diag.ClassifyError(err, false)
 		span.AddEvent("debug_pod_create_failed", trace.WithAttributes(class.SpanAttrs()...))
-		log.Warnw(baseCtx, "node debug pod create failed",
-			append([]any{"resource_id", nodeName}, class.LogFields()...)...)
+		log.Debugw(baseCtx, "node debug pod create failed", "node", nodeName)
+		log.Warnw(baseCtx, "node debug pod create failed", class.LogFields()...)
 		return fail(createLabel(err, namespace, image))
 	}
 	liveShells.Store(debugPodName, struct{}{})
 	span.AddEvent("debug_pod_created", trace.WithAttributes(
-		attribute.String("resource.id", debugPodName),
-		attribute.String("node", nodeName),
 		attribute.Int64("create_ms", time.Since(createStarted).Milliseconds()),
 	))
 	log.Info(baseCtx, "node debug pod created",

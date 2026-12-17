@@ -71,8 +71,7 @@ func (h *HelmAncillary) Action(ctx context.Context, c *clients.ClientSet, r reso
 		}
 		attrs := []attribute.KeyValue{
 			attribute.String("action", actionName), attribute.String("plugin", "kubernetes"),
-			attribute.String("connection", r.Route.Connection), attribute.String("resource.type", resourceType),
-			attribute.String("resource.id", r.Reference.Address.ID), attribute.String("stage", stage),
+			attribute.String("resource.type", resourceType), attribute.String("stage", stage),
 			attribute.String("outcome", outcome),
 		}
 		fields := []interface{}{"action", actionName, "plugin", "kubernetes", "connection", r.Route.Connection,
@@ -166,8 +165,9 @@ func (h *HelmAncillary) Mutate(ctx context.Context, c *clients.ClientSet, r reso
 			return resource.Record{}, e
 		}
 		if rmErr := os.Remove(filepath.Join(cli.New().RepositoryCache, r.Reference.Address.ID+"-index.yaml")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			h.release.log.Debugw("Helm repository index cache removal failed", "repo", r.Reference.Address.ID)
 			h.release.log.Warnw("Helm repository index cache removal failed",
-				"repo", r.Reference.Address.ID, "error_class", diag.ClassifyError(rmErr, false).Class)
+				"error_class", diag.ClassifyError(rmErr, false).Class)
 		}
 		return helmRecord(r.Reference, map[string]interface{}{"name": r.Reference.Address.ID})
 	}

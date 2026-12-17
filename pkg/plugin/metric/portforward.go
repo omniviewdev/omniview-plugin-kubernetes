@@ -10,8 +10,6 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/utils"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -151,16 +149,14 @@ func (m *PortForwardManager) GetOrCreate(ctx context.Context, connectionID strin
 
 func (m *PortForwardManager) start(requestCtx context.Context, connectionID string, config *rest.Config, client *kubernetes.Clientset, session *pfSession) (url string, err error) {
 	startedAt := time.Now()
-	_, openSpan := diag.Tracer().Start(requestCtx, "kubernetes.metric.tunnel.open", trace.WithAttributes(
-		attribute.String("connection", connectionID),
-		attribute.String("resource.namespace", session.namespace),
-		attribute.String("resource.id", session.service),
-	))
+	_, openSpan := diag.Tracer().Start(requestCtx, "kubernetes.metric.tunnel.open")
 	defer func() {
 		class := diag.EndSpan(openSpan, err, false)
 		if err != nil {
+			promLog().Debugw(requestCtx, "metric tunnel open failed",
+				"connection", connectionID, "resource_namespace", session.namespace, "resource_id", session.service)
 			promLog().Warnw(requestCtx, "metric tunnel open failed",
-				append([]any{"connection", connectionID, "duration_ms", time.Since(startedAt).Milliseconds()}, class.LogFields()...)...)
+				append([]any{"duration_ms", time.Since(startedAt).Milliseconds()}, class.LogFields()...)...)
 		} else {
 			promLog().Infow(requestCtx, "metric tunnel opened",
 				"connection", connectionID, "resource_namespace", session.namespace, "resource_id", session.service,
@@ -214,13 +210,14 @@ func (m *PortForwardManager) start(requestCtx context.Context, connectionID stri
 		return "", fmt.Errorf("failed to create metric tunnel: %w", err)
 	}
 	started = true
+	logCtx := context.WithoutCancel(requestCtx) // outlives the request, keeps its trace correlation
 	go func() {
 		forwardErr := forwarder.ForwardPorts()
 		if forwardErr != nil && session.ctx.Err() == nil {
-			promLog().Warnw(context.Background(), "metric tunnel ended with error",
-				append([]any{"connection", connectionID, "resource_id", session.service}, diag.ClassifyError(forwardErr, false).LogFields()...)...)
+			promLog().Debugw(logCtx, "metric tunnel ended with error", "connection", connectionID, "resource_id", session.service)
+			promLog().Warnw(logCtx, "metric tunnel ended with error", diag.ClassifyError(forwardErr, false).LogFields()...)
 		} else {
-			promLog().Debugw(context.Background(), "metric tunnel ended", "connection", connectionID, "resource_id", session.service)
+			promLog().Debugw(logCtx, "metric tunnel ended", "connection", connectionID, "resource_id", session.service)
 		}
 		m.mu.Lock()
 		if forwardErr != nil {

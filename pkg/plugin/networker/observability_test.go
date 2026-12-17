@@ -82,7 +82,7 @@ func TestForwardSetupFailureIsClassifiedAndDoesNotLeakKubeconfigPath(t *testing.
 			}
 			assert.Equal(t, "failure", attrs["outcome"])
 			assert.Equal(t, "other", attrs["error.class"])
-			assert.Equal(t, "cluster", attrs["connection"])
+			assert.NotContains(t, attrs, "connection", "the connection id stays off spans")
 			assert.NotContains(t, spans[0].Status.Description, "/secret/kube")
 
 			var b strings.Builder

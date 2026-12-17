@@ -53,15 +53,21 @@ func TestTraceRepoIndexRecordsClassificationWithoutURLOrErrorText(t *testing.T) 
 	require.Len(t, spans, 1)
 	require.Equal(t, "kubernetes.helm.repo.index", spans[0].Name)
 	text := spanText(spans[0].Attributes) + spans[0].Status.Description
-	require.Contains(t, text, "repo=stable")
+	require.NotContains(t, text, "stable")
+	require.Contains(t, text, "kind=index")
 	require.Contains(t, text, "outcome=failure")
 	require.Contains(t, text, "error.class=other")
 	require.NotContains(t, text, "s3cr3t-token")
 
 	entries := logs.All()
-	require.Len(t, entries, 1)
-	require.Equal(t, zap.WarnLevel, entries[0].Level)
-	require.NotContains(t, fmt.Sprint(entries[0].Message, entries[0].ContextMap()), "s3cr3t-token")
+	require.Len(t, entries, 2)
+	require.Equal(t, zap.DebugLevel, entries[0].Level)
+	require.Equal(t, "stable", entries[0].ContextMap()["repo"])
+	require.Equal(t, zap.WarnLevel, entries[1].Level)
+	require.NotContains(t, entries[1].ContextMap(), "repo")
+	for _, entry := range entries {
+		require.NotContains(t, fmt.Sprint(entry.Message, entry.ContextMap()), "s3cr3t-token")
+	}
 }
 
 func TestLocateAndLoadChartRecordsFailureEventWithoutPaths(t *testing.T) {

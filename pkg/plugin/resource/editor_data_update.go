@@ -519,12 +519,7 @@ type dataCall struct {
 
 func startDataCall(ctx context.Context, span, message, connection, resourceType, namespace, id string) (context.Context, *dataCall) {
 	ctx, started := diag.Tracer().Start(ctx, span)
-	started.SetAttributes(
-		attribute.String("connection", connection),
-		attribute.String("resource.type", resourceType),
-		attribute.String("resource.namespace", namespace),
-		attribute.String("resource.id", id),
-	)
+	started.SetAttributes(attribute.String("resource.type", resourceType))
 	return ctx, &dataCall{
 		span:      started,
 		startedAt: time.Now(),

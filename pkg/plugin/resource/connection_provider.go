@@ -176,20 +176,19 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 	if conn != nil {
 		connectionID = conn.ID
 	}
-	span.SetAttributes(attribute.String("connection", connectionID))
-
 	result, cause, err := p.checkConnection(ctx, conn, client)
 	if err == nil {
 		diag.ConnectionChecked(result.Status)
 	}
 	span.SetAttributes(attribute.String("status", string(result.Status)), attribute.String("cause", cause))
 	c := diag.EndSpan(span, err, false)
-	fields := append([]any{"connection", connectionID, "status", string(result.Status), "cause", cause,
+	fields := append([]any{"status", string(result.Status), "cause", cause,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
 	if result.Status != types.ConnectionStatusConnected && err == nil {
+		connectionLogger().Debugw(ctx, "connection check did not succeed", "connection", connectionID)
 		connectionLogger().Warnw(ctx, "connection check did not succeed", fields...)
 	} else {
-		connectionLogger().Debugw(ctx, "connection checked", fields...)
+		connectionLogger().Debugw(ctx, "connection checked", append(fields, "connection", connectionID)...)
 	}
 	return result, err
 }

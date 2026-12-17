@@ -316,7 +316,7 @@ func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.Cat
 
 		var projected resourcev2.Catalog
 		var err error
-		diag.Do(ctx, diag.PhaseCatalog, request.Route.Connection, func(ctx context.Context) {
+		diag.Do(ctx, diag.PhaseCatalog, func(ctx context.Context) {
 			projected, err = p.Controller.Catalog(ctx, request)
 		})
 		p.mu.Lock()

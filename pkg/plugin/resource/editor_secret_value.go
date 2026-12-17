@@ -147,12 +147,7 @@ type secretRevealCall struct {
 
 func startSecretReveal(ctx context.Context, connection, resourceType, namespace, id string) (context.Context, *secretRevealCall) {
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.secret.reveal")
-	span.SetAttributes(
-		attribute.String("connection", connection),
-		attribute.String("resource.type", resourceType),
-		attribute.String("resource.namespace", namespace),
-		attribute.String("resource.id", id),
-	)
+	span.SetAttributes(attribute.String("resource.type", resourceType))
 	return ctx, &secretRevealCall{
 		span:      span,
 		startedAt: time.Now(),

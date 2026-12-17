@@ -395,8 +395,6 @@ func (r *ReleaseResourcer) Action(
 
 	opCtx, span := diag.Tracer().Start(ctx, releaseOpSpanName(input.Action), trace.WithAttributes(
 		attribute.String("action", input.Action),
-		attribute.String("resource.namespace", namespace),
-		attribute.String("resource.id", input.Reference.Address.ID),
 	))
 	start := time.Now()
 	value, runErr := run(opCtx)

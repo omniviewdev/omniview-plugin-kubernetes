@@ -46,8 +46,6 @@ func startNativeCRUD(ctx context.Context, verb, resourceType, namespace, id stri
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.resource."+verb)
 	span.SetAttributes(
 		attribute.String("resource.type", resourceType),
-		attribute.String("resource.namespace", namespace),
-		attribute.String("resource.id", id),
 	)
 	return ctx, &nativeCRUDCall{
 		span: span, verb: verb, resource: resourceType, namespace: namespace, id: id,
@@ -61,7 +59,9 @@ func (c *nativeCRUDCall) end(err error, extra ...attribute.KeyValue) {
 	c.span.SetAttributes(extra...)
 	c.span.SetAttributes(attribute.Int64("duration_ms", elapsed.Milliseconds()))
 	class := diag.EndSpan(c.span, err, false)
-	fields := []any{"operation", c.verb, "resource_type", c.resource, "namespace", c.namespace, "resource_id", c.id, "duration_ms", elapsed.Milliseconds()}
+	// The object's namespace and name stay on the local Debug lines; the Error line is shipped.
+	object := []any{"namespace", c.namespace, "resource_id", c.id}
+	fields := []any{"operation", c.verb, "resource_type", c.resource, "duration_ms", elapsed.Milliseconds()}
 	for _, kv := range extra {
 		fields = append(fields, string(kv.Key), kv.Value.AsInterface())
 	}
@@ -69,10 +69,11 @@ func (c *nativeCRUDCall) end(err error, extra ...attribute.KeyValue) {
 	log := zap.S().Named("native")
 	switch {
 	case class.Outcome == "failure" && c.isMutation:
+		log.Debugw("native resource mutation failed", object...)
 		log.Errorw("native resource mutation failed", fields...)
 	case class.Outcome == "failure":
-		log.Debugw("native resource read failed", fields...)
+		log.Debugw("native resource read failed", append(fields, object...)...)
 	default:
-		log.Debugw("native resource call", fields...)
+		log.Debugw("native resource call", append(fields, object...)...)
 	}
 }

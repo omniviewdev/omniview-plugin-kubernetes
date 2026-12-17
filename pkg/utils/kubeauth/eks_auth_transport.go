@@ -78,7 +78,7 @@ func (e *eksAuthTransport) getStsClient(ctx context.Context) (*sts.Client, error
 // refreshTokenLocked generates a fresh EKS token. e.mu must be held.
 func (e *eksAuthTransport) refreshTokenLocked(ctx context.Context) error {
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.auth.eks.token")
-	span.SetAttributes(attribute.String("connection", e.Connection), attribute.Bool("cached", false))
+	span.SetAttributes(attribute.Bool("cached", false))
 	started := time.Now()
 
 	err := func() error {
@@ -99,12 +99,13 @@ func (e *eksAuthTransport) refreshTokenLocked(ctx context.Context) error {
 
 	c := diag.EndSpan(span, err, false)
 	diag.TokenRefresh(c.Outcome)
-	fields := append([]any{"connection", e.Connection, "duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
+	fields := append([]any{"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
 	if err != nil {
+		authLogger().Debugw(ctx, "eks token refresh failed", "connection", e.Connection)
 		authLogger().Warnw(ctx, "eks token refresh failed", fields...)
 		return err
 	}
-	authLogger().Debugw(ctx, "eks token refreshed", fields...)
+	authLogger().Debugw(ctx, "eks token refreshed", append(fields, "connection", e.Connection)...)
 	return nil
 }
 

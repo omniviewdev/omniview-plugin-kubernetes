@@ -142,9 +142,9 @@ func TestRolloutDiagnosticSpanIdentity(t *testing.T) {
 	for _, attr := range spans[0].Attributes {
 		attrs[string(attr.Key)] = attr.Value.AsString()
 	}
-	require.Equal(t, "connection-a", attrs["connection"])
+	for _, key := range []string{"connection", "resource.id", "resource.namespace"} {
+		require.NotContains(t, attrs, key)
+	}
 	require.Equal(t, "k8s:apps/deployments", attrs["resource.type"])
-	require.Equal(t, "work", attrs["resource.id"])
-	require.Equal(t, "namespace-a", attrs["resource.namespace"])
 	require.Equal(t, "success", attrs["outcome"])
 }

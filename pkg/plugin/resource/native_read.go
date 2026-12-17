@@ -120,7 +120,7 @@ func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.I
 	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, "", "")
 	extractor := derive.For(request.Target.Provider, request.Target.Authority)
 	defer func() {
-		crud.end(retErr, attribute.Int("items", len(result.Records)), attribute.Bool("selector", selector != ""), attribute.Bool("continued", request.Cursor != nil), attribute.String("count", result.Count.Kind))
+		crud.end(retErr, attribute.Int("items", len(result.Records)), attribute.Bool("continued", request.Cursor != nil), attribute.String("count", result.Count.Kind))
 	}()
 	if err := ctx.Err(); err != nil {
 		return resourcev2.SourcePage{}, err

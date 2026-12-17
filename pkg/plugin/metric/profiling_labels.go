@@ -9,17 +9,13 @@ import (
 )
 
 // labelMetricsScan tags CPU profile samples of a native metrics query with the
-// metrics_scan phase and the connection ID.
+// metrics_scan phase.
 func labelMetricsScan(next func(*types.PluginContext, sdkmetric.ResourceMetricsQuery) (*sdkmetric.ResourceMetricsResponse, error)) func(*types.PluginContext, sdkmetric.ResourceMetricsQuery) (*sdkmetric.ResourceMetricsResponse, error) {
 	return func(pc *types.PluginContext, query sdkmetric.ResourceMetricsQuery) (response *sdkmetric.ResourceMetricsResponse, err error) {
 		if pc == nil || pc.Context == nil {
 			return next(pc, query)
 		}
-		connection := ""
-		if pc.Connection != nil {
-			connection = pc.Connection.ID
-		}
-		diag.Do(pc.Context, diag.PhaseMetricsScan, connection, func(context.Context) { response, err = next(pc, query) })
+		diag.Do(pc.Context, diag.PhaseMetricsScan, func(context.Context) { response, err = next(pc, query) })
 		return response, err
 	}
 }

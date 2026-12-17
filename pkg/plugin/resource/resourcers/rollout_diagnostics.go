@@ -64,7 +64,6 @@ func (d *rolloutDiagnostic) finish(err error) {
 		d.span.SetStatus(codes.Error, class)
 	}
 	attrs := []attribute.KeyValue{attribute.String("plugin", "kubernetes"), attribute.String("resource.type", d.resourceType),
-		attribute.String("connection", d.connection), attribute.String("resource.id", d.resourceID), attribute.String("resource.namespace", d.namespace),
 		attribute.String("action", d.action), attribute.String("stage", d.stage), attribute.String("operation", d.operation), attribute.String("outcome", outcome)}
 	fields := []interface{}{"plugin", "kubernetes", "resource_type", d.resourceType, "connection", d.connection, "resource_id", d.resourceID, "resource_namespace", d.namespace, "action", d.action, "stage", d.stage, "operation", d.operation, "outcome", outcome}
 	if err != nil {

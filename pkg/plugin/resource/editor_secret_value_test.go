@@ -483,11 +483,13 @@ func TestSecretValueTrailHasIdsAndOutcomeOnly(t *testing.T) {
 		assert.NotContains(t, text, planted, "the trail of a reveal")
 	}
 
-	// what it does say: which Secret, and how it ended
+	// what the span says: the kind of object and how it ended, never which Secret or connection (that stays on the local log line)
 	outcomes := []string{}
 	for _, attributes := range revealSpans {
-		assert.Equal(t, revealedNS, attributes["resource.namespace"])
-		assert.Equal(t, revealedSecret, attributes["resource.id"])
+		for _, key := range []string{"connection", "resource.id", "resource.namespace"} {
+			assert.NotContains(t, attributes, key)
+		}
+		assert.NotContains(t, fmt.Sprint(attributes), revealedSecret)
 		assert.Equal(t, "k8s:/secrets", attributes["resource.type"])
 		outcomes = append(outcomes, attributes["outcome"])
 	}

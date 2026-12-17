@@ -60,23 +60,20 @@ func TestEnableProfilingSetsRatesOnlyWhenOptedIn(t *testing.T) {
 
 func TestDoLabelsOnlyWhenEnabled(t *testing.T) {
 	t.Cleanup(func() { SetProfileLabels(false) })
-	read := func(connection string) (phase, conn string, hasConn bool) {
-		Do(context.Background(), PhaseSource, connection, func(ctx context.Context) {
+	read := func() (phase string, hasConn bool) {
+		Do(context.Background(), PhaseSource, func(ctx context.Context) {
 			phase, _ = pprof.Label(ctx, "phase")
-			conn, hasConn = pprof.Label(ctx, "connection")
+			_, hasConn = pprof.Label(ctx, "connection")
 		})
 		return
 	}
 	SetProfileLabels(false)
-	if phase, _, hasConn := read("c1"); phase != "" || hasConn {
+	if phase, hasConn := read(); phase != "" || hasConn {
 		t.Fatalf("labels applied while disabled: phase=%q connection=%v", phase, hasConn)
 	}
 	SetProfileLabels(true)
-	if phase, conn, _ := read("c1"); phase != PhaseSource || conn != "c1" {
-		t.Fatalf("phase=%q connection=%q", phase, conn)
-	}
-	if phase, _, hasConn := read(""); phase != PhaseSource || hasConn {
-		t.Fatalf("empty connection must be omitted: phase=%q connection=%v", phase, hasConn)
+	if phase, hasConn := read(); phase != PhaseSource || hasConn {
+		t.Fatalf("phase=%q, connection label present=%v; want only the phase", phase, hasConn)
 	}
 }
 
@@ -98,16 +95,16 @@ func TestLabelFuncLabelsEachCallAndNestedPhaseWins(t *testing.T) {
 	}
 	ctx := context.Background()
 	SetProfileLabels(false)
-	if got, _ := LabelFunc(ctx, PhaseConvert, "c1", probe)(1); strings.Contains(got, `"phase"`) {
+	if got, _ := LabelFunc(ctx, PhaseConvert, probe)(1); strings.Contains(got, `"phase"`) {
 		t.Fatal("labels applied while disabled")
 	}
 	SetProfileLabels(true)
-	got, err := LabelFunc(ctx, PhaseConvert, "c1", probe)(1)
-	if err != nil || !strings.Contains(got, `{"connection":"c1", "phase":"convert"}`) {
+	got, err := LabelFunc(ctx, PhaseConvert, probe)(1)
+	if err != nil || !strings.Contains(got, `{"phase":"convert"}`) {
 		t.Fatalf("convert call not labeled (err=%v):\n%s", err, got)
 	}
-	Do(ctx, PhaseSource, "c1", func(ctx context.Context) {
-		got, _ = LabelFunc(ctx, PhaseConvert, "c1", probe)(1)
+	Do(ctx, PhaseSource, func(ctx context.Context) {
+		got, _ = LabelFunc(ctx, PhaseConvert, probe)(1)
 	})
 	if strings.Contains(got, `"phase":"source"`) || !strings.Contains(got, `"phase":"convert"`) {
 		t.Fatalf("nested convert phase must replace source:\n%s", got)

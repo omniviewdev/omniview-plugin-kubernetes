@@ -141,10 +141,11 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			return nil // clean shutdown
 		}
 		if errors.Is(fwErr, portforward.ErrLostConnectionToPod) {
-			log.Warn(ctx, "workload port-forward: lost connection to pod, will reconnect",
+			log.Debug(ctx, "workload port-forward: lost connection to pod",
 				logging.String("pod", podName),
 				logging.String("namespace", l.namespace),
 			)
+			log.Warn(ctx, "workload port-forward: lost connection to pod, will reconnect")
 			if l.clock.Now().Sub(tunnelStarted) >= healthyTunnelThreshold {
 				// The tunnel was healthy for a while: this drop is a new incident, not
 				// a continuation of the previous one. The loop increment makes the
@@ -154,15 +155,18 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			continue
 		}
 		// Unrecoverable error.
+		log.Debugw(ctx, "workload port-forward: unrecoverable error", "resource_id", podName)
 		log.Errorw(ctx, "workload port-forward: unrecoverable error",
-			append([]any{"resource_id", podName, "duration_ms", time.Since(sessionStarted).Milliseconds()},
+			append([]any{"duration_ms", time.Since(sessionStarted).Milliseconds()},
 				diag.ClassifyError(fwErr, false).LogFields()...)...)
 		return remoteerr.Sanitize("port-forward tunnel", fwErr)
 	}
 
+	log.Debug(ctx, "workload port-forward: exceeded max reconnect attempts",
+		logging.String("resource_key", l.resourceKey),
+	)
 	log.Error(ctx, "workload port-forward: exceeded max reconnect attempts",
 		logging.Int("max_attempts", maxReconnectAttempts),
-		logging.String("resource_key", l.resourceKey),
 	)
 	return fmt.Errorf("exceeded %d reconnect attempts for %s", maxReconnectAttempts, l.resourceKey)
 }
