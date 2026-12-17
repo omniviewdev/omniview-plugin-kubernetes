@@ -50,7 +50,7 @@ func TestLoadResourceKubeClientsRecordsBuild(t *testing.T) {
 	if len(spans) != 1 || spans[0].Name != "kubernetes.client.build" {
 		t.Fatalf("unexpected spans %v", spans)
 	}
-	if spanAttr(spans[0].Attributes, "outcome") != "success" || spanAttr(spans[0].Attributes, "operation") != "complete" || spanAttr(spans[0].Attributes, "connection") != "test" {
+	if spanAttr(spans[0].Attributes, "outcome") != "success" || spanAttr(spans[0].Attributes, "operation") != "complete" || spanAttr(spans[0].Attributes, "connection") != "" {
 		t.Fatalf("attrs = %v", spans[0].Attributes)
 	}
 	if after := clientBuildCount(t, "complete", "success"); after != before+1 {

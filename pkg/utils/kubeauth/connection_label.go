@@ -5,8 +5,9 @@ import "context"
 type connectionIDKey struct{}
 
 // WithConnectionID returns ctx labelled with the ID of the connection whose clients are built
-// under it. The ID is only a label: it names the connection in the spans, logs and profiler
-// samples of the build, so that they line up with every other diagnostic of the connection.
+// under it. The ID is only a label: it names the connection in the local Debug log lines of the
+// build, so that they line up with every other local diagnostic of the connection. It is kept off
+// spans, shipped (Warn and above) log lines and profiler labels.
 // It never selects anything. The kube context that does is a separate argument of the
 // builders, and the ID of a connection is not the name of a context.
 //

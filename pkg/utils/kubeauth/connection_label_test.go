@@ -11,14 +11,16 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // The kube context that a client bundle is built for and the connection it is built
 // for are two things. The context selects the cluster in the kubeconfig; the
-// connection ID labels the spans, logs and profiler samples of the build, so that
-// they line up with every other diagnostic of the connection.
+// connection ID labels the local Debug log lines of the build, so that they line up
+// with every other local diagnostic of the connection. It is never put on a span, a
+// shipped (Warn and above) log line or a profiler label.
 const labelTestConnectionID = "prod-0123456789"
 
 func writeLabelTestKubeconfig(t *testing.T) string {
@@ -43,7 +45,7 @@ func TestClientBuildIsLabelledWithTheConnectionIDAndSelectsTheContext(t *testing
 
 			spans := exporter.GetSpans()
 			require.Len(t, spans, 1)
-			assert.Equal(t, labelTestConnectionID, spanAttr(spans[0].Attributes, "connection"))
+			assert.Empty(t, spanAttr(spans[0].Attributes, "connection"))
 			labelled := false
 			for _, record := range sink.Records() {
 				if record.Message == "kubernetes clients built" {
@@ -68,15 +70,23 @@ func TestClientBuildFailureIsLabelledWithTheConnectionID(t *testing.T) {
 
 			spans := exporter.GetSpans()
 			require.Len(t, spans, 1)
-			assert.Equal(t, labelTestConnectionID, spanAttr(spans[0].Attributes, "connection"))
-			warned := false
+			assert.Empty(t, spanAttr(spans[0].Attributes, "connection"))
+			warned, labelled := false, false
 			for _, record := range sink.Records() {
-				if record.Message == "kubernetes client build failed" {
+				if record.Message != "kubernetes client build failed" {
+					continue
+				}
+				switch record.Level {
+				case logging.LevelWarn:
 					warned = true
+					assert.NotContains(t, record.ToMap(), "connection", "the shipped line carries no connection")
+				case logging.LevelDebug:
+					labelled = true
 					assert.Equal(t, labelTestConnectionID, record.ToMap()["connection"])
 				}
 			}
 			assert.True(t, warned, "the failure log line is missing")
+			assert.True(t, labelled, "the local failure detail line is missing")
 		})
 	}
 }
@@ -86,17 +96,25 @@ func TestClientBuildWithoutAConnectionIDIsLabelledWithTheContext(t *testing.T) {
 	path := writeLabelTestKubeconfig(t)
 	for loaderName, load := range eksBundleLoaders {
 		t.Run(loaderName, func(t *testing.T) {
-			exporter, _ := captureObservability(t)
+			exporter, sink := captureObservability(t)
 			_, err := load(context.Background(), path, "prod")
 			require.NoError(t, err)
 			spans := exporter.GetSpans()
 			require.Len(t, spans, 1)
-			assert.Equal(t, "prod", spanAttr(spans[0].Attributes, "connection"))
+			assert.Empty(t, spanAttr(spans[0].Attributes, "connection"))
+			labelled := false
+			for _, record := range sink.Records() {
+				if record.Message == "kubernetes clients built" {
+					labelled = true
+					assert.Equal(t, "prod", record.ToMap()["connection"])
+				}
+			}
+			assert.True(t, labelled, "the build log line is missing")
 		})
 	}
 }
 
-// EKS token refreshes are logged and traced under the connection too.
+// EKS token refreshes are logged under the connection too, and traced without it.
 func TestEKSTokenRefreshIsLabelledWithTheConnectionID(t *testing.T) {
 	for loaderName, load := range eksBundleLoaders {
 		t.Run(loaderName, func(t *testing.T) {
@@ -118,7 +136,7 @@ func TestEKSTokenRefreshIsLabelledWithTheConnectionID(t *testing.T) {
 			for _, span := range exporter.GetSpans() {
 				if span.Name == "kubernetes.auth.eks.token" {
 					refreshed = true
-					assert.Equal(t, labelTestConnectionID, spanAttr(span.Attributes, "connection"))
+					assert.Empty(t, spanAttr(span.Attributes, "connection"))
 				}
 			}
 			require.True(t, refreshed, "no EKS token refresh was traced")
@@ -142,10 +160,10 @@ func TestWithConnectionIDKeepsANilContextNil(t *testing.T) {
 	require.ErrorContains(t, err, "requires a context")
 }
 
-// The profiler labels of a resource client build name the connection by its ID, like its spans and logs,
-// and not by the kube context. The build runs under diag.Do and hands the context it runs under to the
-// transport that it makes, as the lifetime of the clients, so that is where the labels can be read.
-func TestResourceClientBuildProfilerLabelsNameTheConnectionID(t *testing.T) {
+// The profiler labels of a resource client build name only the phase, never the connection or the kube
+// context. The build runs under diag.Do and hands the context it runs under to the transport that it
+// makes, as the lifetime of the clients, so that is where the labels can be read.
+func TestResourceClientBuildProfilerLabelsNameOnlyThePhase(t *testing.T) {
 	diag.SetProfileLabels(true)
 	t.Cleanup(func() { diag.SetProfileLabels(false) })
 	path := writeLabelTestKubeconfig(t)
@@ -155,9 +173,8 @@ func TestResourceClientBuildProfilerLabelsNameTheConnectionID(t *testing.T) {
 	require.NoError(t, err)
 	transport, ok := bundle.HTTPClient.Transport.(*resourceResponseTransport)
 	require.True(t, ok, "the resource bundle's client is the bounded one")
-	connection, labelled := pprof.Label(transport.lifetime, "connection")
-	require.True(t, labelled, "the build runs under a connection label")
-	assert.Equal(t, labelTestConnectionID, connection)
+	_, labelled := pprof.Label(transport.lifetime, "connection")
+	assert.False(t, labelled, "the build runs under no connection label")
 	phase, _ := pprof.Label(transport.lifetime, "phase")
 	assert.Equal(t, diag.PhaseClientBuild, phase)
 }

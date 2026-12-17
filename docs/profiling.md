@@ -20,7 +20,7 @@ With that variable set, the plugin:
 
 - starts the SDK profiling server on `127.0.0.1` with a random port,
 - samples contended mutexes (`runtime.SetMutexProfileFraction(10)`) and blocking events (`runtime.SetBlockProfileRate(100000)`, one sample per 100 µs blocked), so the `mutex` and `block` profiles are populated,
-- tags CPU profile samples with the `phase` and `connection` labels described below.
+- tags CPU profile samples with the `phase` label described below.
 
 Without the variable none of this is active: the mutex and block profiles stay empty, labels are not applied, and there is no listener.
 
@@ -85,13 +85,12 @@ Samples carry these labels while the plugin does the named work:
 | `convert` | Converting one informer object into the record the SDK emitter sends (nested in `source`, so it replaces the `source` label on those samples) |
 | `metrics_scan` | A native metrics query |
 
-`connection` is the connection ID and is bounded by the number of kubeconfig contexts. An ID is `<slug>-<hash>`: the context name made readable (lower-case, at most 48 characters), then 10 hex digits of the kubeconfig and the context it came from, so two kubeconfigs that define a context of the same name have two IDs (see `pkg/connid`). Resource names are never used as label values.
+`phase` is the only label. Connection IDs (which embed the kube context name), resource names and namespaces are never used as label values.
 
 ```bash
 go tool pprof -tags cpu.pprof                      # which labels and values exist
 go tool pprof -top -tagfocus=phase=convert cpu.pprof
 go tool pprof -top -tagfocus=phase=source cpu.pprof
-go tool pprof -top -tagfocus=connection=my-context cpu.pprof   # a regular expression: matches my-context-<hash>
 go tool pprof -top -tagignore=phase=source cpu.pprof
 ```
 

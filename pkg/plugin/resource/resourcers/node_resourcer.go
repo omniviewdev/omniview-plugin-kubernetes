@@ -330,8 +330,7 @@ func (n *NodeResourcer) executeDrain(
 		}
 		attrs := []attribute.KeyValue{
 			attribute.String("action", "drain"), attribute.String("plugin", "kubernetes"),
-			attribute.String("connection", input.Route.Connection), attribute.String("resource.type", "k8s:/nodes"),
-			attribute.String("resource.id", input.Reference.Address.ID), attribute.String("stage", stage),
+			attribute.String("resource.type", "k8s:/nodes"), attribute.String("stage", stage),
 			attribute.String("operation", operation), attribute.String("outcome", outcome),
 			attribute.Bool("selection.known", selectionKnown), attribute.Int("pods.selected", total),
 			attribute.Int("pods.skipped", skipped), attribute.Int("pods.removed", drained),
@@ -349,7 +348,6 @@ func (n *NodeResourcer) executeDrain(
 			attrs = append(attrs, attribute.String("error.class", classification))
 			fields = append(fields, "error_class", classification)
 			if failedPodName != "" {
-				attrs = append(attrs, attribute.String("pod.name", failedPodName), attribute.String("pod.namespace", failedPodNamespace))
 				fields = append(fields, "pod_name", failedPodName, "pod_namespace", failedPodNamespace)
 			}
 			if classification == "kubernetes" {

@@ -45,7 +45,6 @@ func releaseMetadata(ctx context.Context, c *clients.ClientSet, namespace string
 // kubernetes.helm.release.list span. Only counts and sizes are recorded.
 func namedReleaseMetadata(ctx context.Context, c *clients.ClientSet, namespace string, size int, cursor *string, name string) (metav1.PartialObjectMetadataList, error) {
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.helm.release.list", trace.WithAttributes(
-		attribute.String("resource.namespace", namespace),
 		attribute.Int("pages", 1),
 		attribute.Int("page_size", size),
 		attribute.Bool("named", name != ""),

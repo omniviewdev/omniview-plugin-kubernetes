@@ -128,8 +128,6 @@ func (k *logKind) open(ctx *types.PluginContext, req logsv2.OpenRequest) (io.Rea
 		attribute.Bool("follow", req.Follow),
 		attribute.Bool("include_previous", req.Previous),
 		attribute.Int64("tail_lines", req.TailLines),
-		attribute.String("resource.namespace", target.namespace),
-		attribute.String("resource.id", target.pod),
 	))
 	type opened struct {
 		reader io.ReadCloser
@@ -283,8 +281,6 @@ func (k *logKind) replayCount(ctx *types.PluginContext, req logsv2.OpenRequest) 
 	_, span := diag.Tracer().Start(base, "kubernetes.logs.replay.count", trace.WithAttributes(
 		attribute.Bool("include_previous", req.Previous),
 		attribute.Int64("tail_lines", req.TailLines),
-		attribute.String("resource.namespace", target.namespace),
-		attribute.String("resource.id", target.pod),
 	))
 	started := k.clock.Now()
 	var result replayResult

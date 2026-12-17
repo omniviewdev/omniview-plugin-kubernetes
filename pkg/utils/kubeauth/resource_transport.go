@@ -43,8 +43,8 @@ const ResourceRequestTimeout = 60 * time.Second
 // Finite resource writes do not follow redirects or retry a server response.
 // Nonpersistent built-in reviews keep client-go's response retries.
 // Like LoadKubeClients, each build records a span, a client.builds count and a
-// duration log line, labelled with the connection that WithConnectionID put in
-// ctx, and else with the kube context. kubeContext is the name of a context in
+// duration log line; only the local Debug lines are labelled with the connection
+// that WithConnectionID put in ctx, and else with the kube context. kubeContext is the name of a context in
 // the kubeconfig at path, never the ID of a connection.
 func LoadResourceKubeClients(ctx context.Context, path, kubeContext string) (*KubeClientBundle, error) {
 	if err := ctx.Err(); err != nil {
@@ -52,25 +52,25 @@ func LoadResourceKubeClients(ctx context.Context, path, kubeContext string) (*Ku
 	}
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.client.build")
 	connection := connectionLabel(ctx, kubeContext)
-	span.SetAttributes(attribute.String("connection", connection))
 	started := time.Now()
 	logger := authLogger()
 	progress := resourceBuildProgress{operation: "detect", strategy: "unknown", span: span}
 	var bundle *KubeClientBundle
 	var err error
-	diag.Do(ctx, diag.PhaseClientBuild, connection, func(ctx context.Context) {
+	diag.Do(ctx, diag.PhaseClientBuild, func(ctx context.Context) {
 		bundle, err = buildResourceKubeClients(ctx, path, kubeContext, &progress)
 	})
 	span.SetAttributes(attribute.String("operation", progress.operation))
 	c := diag.EndSpan(span, err, false)
 	diag.ClientBuild(progress.operation, c.Outcome)
-	fields := append([]any{"connection", connection, "operation", progress.operation, "auth_strategy", progress.strategy,
+	fields := append([]any{"operation", progress.operation, "auth_strategy", progress.strategy,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
 	if err != nil {
+		logger.Debugw(ctx, "kubernetes client build failed", "connection", connection)
 		logger.Warnw(ctx, "kubernetes client build failed", fields...)
 		return nil, err
 	}
-	logger.Debugw(ctx, "kubernetes clients built", fields...)
+	logger.Debugw(ctx, "kubernetes clients built", append(fields, "connection", connection)...)
 	return bundle, nil
 }
 

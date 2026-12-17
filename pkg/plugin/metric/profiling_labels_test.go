@@ -21,7 +21,7 @@ func goroutineProfile(t *testing.T) string {
 	return out.String()
 }
 
-func TestLabelMetricsScanTagsPhaseAndConnection(t *testing.T) {
+func TestLabelMetricsScanTagsPhaseOnly(t *testing.T) {
 	t.Cleanup(func() { diag.SetProfileLabels(false) })
 	sentinel := errors.New("scan failed")
 	want := &sdkmetric.ResourceMetricsResponse{}
@@ -40,8 +40,8 @@ func TestLabelMetricsScanTagsPhaseAndConnection(t *testing.T) {
 	if got, err := wrapped(pc, sdkmetric.ResourceMetricsQuery{}); got != want || err != sentinel {
 		t.Fatalf("enabled: got=%v err=%v", got, err)
 	}
-	if !strings.Contains(profile, `{"connection":"ctx-a", "phase":"metrics_scan"}`) {
-		t.Fatalf("scan not labeled:\n%s", profile)
+	if !strings.Contains(profile, `{"phase":"metrics_scan"}`) || strings.Contains(profile, "ctx-a") {
+		t.Fatalf("scan not labeled with the phase alone:\n%s", profile)
 	}
 	// A request without a plugin context is passed through for the callee to reject.
 	profile = ""

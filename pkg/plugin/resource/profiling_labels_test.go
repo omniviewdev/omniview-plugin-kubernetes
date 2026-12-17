@@ -12,7 +12,7 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
 
-func TestProfilingLabelWrappersTagPhaseAndConnection(t *testing.T) {
+func TestProfilingLabelWrappersTagPhaseOnly(t *testing.T) {
 	t.Cleanup(func() { diag.SetProfileLabels(false) })
 	sentinel := errors.New("next failed")
 	label := func(ctx context.Context, key string) string { value, _ := pprof.Label(ctx, key); return value }
@@ -33,10 +33,10 @@ func TestProfilingLabelWrappersTagPhaseAndConnection(t *testing.T) {
 		t.Fatalf("disabled: err=%v phase=%q connection=%q", err, phase, connection)
 	}
 	diag.SetProfileLabels(true)
-	if err := start(context.Background(), types.Connection{ID: "ctx-a"}, nil); err != sentinel || phase != diag.PhaseConnect || connection != "ctx-a" {
+	if err := start(context.Background(), types.Connection{ID: "ctx-a"}, nil); err != sentinel || phase != diag.PhaseConnect || connection != "" {
 		t.Fatalf("connect: err=%v phase=%q connection=%q", err, phase, connection)
 	}
-	if err := source(context.Background(), nil, request, nil); err != sentinel || phase != diag.PhaseSource || connection != "ctx-b" {
+	if err := source(context.Background(), nil, request, nil); err != sentinel || phase != diag.PhaseSource || connection != "" {
 		t.Fatalf("source: err=%v phase=%q connection=%q", err, phase, connection)
 	}
 }

@@ -230,12 +230,7 @@ type dataInspectCall struct {
 
 func startDataInspect(ctx context.Context, connection, resourceType, namespace, id string) (context.Context, *dataInspectCall) {
 	ctx, span := diag.Tracer().Start(ctx, dataInspectSpan)
-	span.SetAttributes(
-		attribute.String("connection", connection),
-		attribute.String("resource.type", resourceType),
-		attribute.String("resource.namespace", namespace),
-		attribute.String("resource.id", id),
-	)
+	span.SetAttributes(attribute.String("resource.type", resourceType))
 	return ctx, &dataInspectCall{
 		span:      span,
 		startedAt: time.Now(),

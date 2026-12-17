@@ -602,8 +602,11 @@ func TestDataInspectTrailHasIdsAndOutcomeOnly(t *testing.T) {
 	}
 	assert.Equal(t, "success", inspectSpans[0]["outcome"])
 	assert.Equal(t, "failure", inspectSpans[1]["outcome"])
-	assert.Equal(t, inspectedSecret, inspectSpans[0]["resource.id"])
-	assert.Equal(t, revealedNS, inspectSpans[0]["resource.namespace"])
+	for _, attributes := range inspectSpans {
+		for _, key := range []string{"connection", "resource.id", "resource.namespace"} {
+			assert.NotContains(t, attributes, key, "the span carries no connection, name or namespace")
+		}
+	}
 	var said []string
 	for _, entry := range logs.All() {
 		if strings.Contains(entry.Message, "inspected") {

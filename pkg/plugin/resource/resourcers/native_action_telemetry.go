@@ -53,7 +53,6 @@ func (t *nativeActionTelemetry) finish(err error) {
 	}
 	attrs := []attribute.KeyValue{attribute.String("action", t.action), attribute.String("plugin", "kubernetes"), attribute.String("resource.type", resourceType), attribute.String("stage", t.stage), attribute.String("operation", t.operation), attribute.String("outcome", outcome)}
 	fields := []interface{}{"action", t.action, "plugin", "kubernetes", "resource_type", resourceType, "stage", t.stage, "operation", t.operation, "outcome", outcome}
-	attrs = append(attrs, attribute.String("connection", t.connection), attribute.String("resource.id", t.id), attribute.String("resource.namespace", t.namespace))
 	fields = append(fields, "connection", t.connection, "resource_id", t.id, "namespace", t.namespace)
 	if err != nil {
 		attrs = append(attrs, attribute.String("error.class", class))

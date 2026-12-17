@@ -105,13 +105,18 @@ func informerLogFields(key informerKey, extra ...any) []any {
 	return append([]any{"resource_type", key.resource.Resource, "api_group", key.resource.Group, "namespace", key.namespace, "narrowed_to_object", key.name != ""}, extra...)
 }
 
+// informerWarn writes a shipped Warn line without the namespace, and a local Debug line that keeps it.
+func informerWarn(msg string, key informerKey, extra ...any) {
+	informerLog().Debugw(msg, "namespace", key.namespace)
+	informerLog().Warnw(msg, append([]any{"resource_type", key.resource.Resource, "api_group", key.resource.Group, "narrowed_to_object", key.name != ""}, extra...)...)
+}
+
 // retireSpan covers one wait for a native LIST/WATCH to stop. trigger is one of
 // last_lease, reacquire_wait or shutdown.
 func retireSpan(ctx context.Context, key informerKey, trigger string, leases int) (context.Context, func(error)) {
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.informer.retire")
 	span.SetAttributes(
 		attribute.String("resource.type", key.resource.Resource),
-		attribute.String("resource.namespace", key.namespace),
 		attribute.String("trigger", trigger),
 		attribute.Int("leases", leases),
 	)
@@ -152,7 +157,7 @@ func (l *InformerLease) Close() error {
 	l.once.Do(func() {
 		l.err = l.Informer.RemoveEventHandler(l.registration)
 		if l.err != nil {
-			informerLog().Warnw("informer handler removal failed", informerLogFields(l.key, diag.ClassifyError(l.err, false).LogFields()...)...)
+			informerWarn("informer handler removal failed", l.key, diag.ClassifyError(l.err, false).LogFields()...)
 		}
 		cs := l.client
 		cs.informersMu.Lock()
@@ -232,7 +237,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if cs.informersClosed || cs.DynamicClient == nil {
 			closed := cs.informersClosed
 			cs.informersMu.Unlock()
-			informerLog().Warnw("informer acquisition rejected", informerLogFields(key, "reason", map[bool]string{true: "shutdown", false: "no_dynamic_client"}[closed])...)
+			informerWarn("informer acquisition rejected", key, "reason", map[bool]string{true: "shutdown", false: "no_dynamic_client"}[closed])
 			return nil, fmt.Errorf("native informer client is unavailable")
 		}
 		if cs.informers == nil {
@@ -276,7 +281,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 			if unused {
 				source.stop()
 			}
-			informerLog().Warnw("informer handler registration failed", informerLogFields(key, diag.ClassifyError(err, false).LogFields()...)...)
+			informerWarn("informer handler registration failed", key, diag.ClassifyError(err, false).LogFields()...)
 			return nil, err
 		}
 		source.leases++

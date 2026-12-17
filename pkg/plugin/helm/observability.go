@@ -58,20 +58,22 @@ func locateAndLoadChart(ctx context.Context, opts *action.ChartPathOptions, char
 
 // traceRepoIndex wraps a repository index download or OCI registry operation in
 // a kubernetes.helm.repo.index span. The repository URL (which may carry
-// credentials) is never recorded; only the repository name and operation kind.
+// credentials) is never recorded, and the repository name stays on local Debug
+// lines only; the span carries just the operation kind.
 func traceRepoIndex(ctx context.Context, log *zap.SugaredLogger, repoName, kind string, run func() error) error {
 	_, span := diag.Tracer().Start(ctx, "kubernetes.helm.repo.index", trace.WithAttributes(
-		attribute.String("repo", repoName), attribute.String("kind", kind),
+		attribute.String("kind", kind),
 	))
 	start := time.Now()
 	err := run()
 	c := diag.EndSpan(span, err, false)
 	if log != nil {
-		fields := append([]interface{}{"repo", repoName, "kind", kind, "duration_ms", time.Since(start).Milliseconds()}, c.LogFields()...)
+		fields := append([]interface{}{"kind", kind, "duration_ms", time.Since(start).Milliseconds()}, c.LogFields()...)
 		if err != nil {
+			log.Debugw("Helm repository index operation failed", "repo", repoName, "kind", kind)
 			log.Warnw("Helm repository index operation failed", fields...)
 		} else {
-			log.Debugw("Helm repository index operation finished", fields...)
+			log.Debugw("Helm repository index operation finished", append(fields, "repo", repoName)...)
 		}
 	}
 	return err

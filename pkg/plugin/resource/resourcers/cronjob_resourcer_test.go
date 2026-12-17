@@ -304,9 +304,9 @@ func TestCronJobActionTelemetrySpan(t *testing.T) {
 	for _, attr := range spans[0].Attributes {
 		attributes[string(attr.Key)] = attr.Value.Emit()
 	}
-	assert.Equal(t, "nightly", attributes["resource.id"])
-	assert.Equal(t, "default", attributes["resource.namespace"])
-	assert.Equal(t, "cluster", attributes["connection"])
+	for _, key := range []string{"resource.id", "resource.namespace", "connection"} {
+		assert.NotContains(t, attributes, key)
+	}
 	assert.Equal(t, "k8s:batch/cronjobs", attributes["resource.type"])
 	for _, attr := range spans[0].Attributes {
 		assert.NotContains(t, attr.Value.Emit(), "secret-")
@@ -321,9 +321,9 @@ func TestCronJobActionTelemetrySpan(t *testing.T) {
 	for _, attr := range spans[1].Attributes {
 		attributes[string(attr.Key)] = attr.Value.Emit()
 	}
-	assert.Equal(t, "worker", attributes["resource.id"])
-	assert.Equal(t, "", attributes["resource.namespace"])
-	assert.Equal(t, "cluster", attributes["connection"])
+	for _, key := range []string{"resource.id", "resource.namespace", "connection"} {
+		assert.NotContains(t, attributes, key)
+	}
 	assert.Equal(t, "k8s:/nodes", attributes["resource.type"])
 	for _, attr := range spans[1].Attributes {
 		assert.NotContains(t, attr.Value.Emit(), "secret-")

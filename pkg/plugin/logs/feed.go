@@ -249,7 +249,7 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 
 		attempts++
 		started := e.clock.Now()
-		w, err := e.watch(ctx, f, namespace, version, attempts)
+		w, err := e.watch(ctx, f, version, attempts)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -258,7 +258,8 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 			if e.leave(ctx, f, namespace, err, changes) {
 				return
 			}
-			fields := []any{"feed", f.name, "resource_namespace", namespace, "backoff_ms", backoff.Milliseconds(), "attempt", attempts}
+			fields := []any{"feed", f.name, "backoff_ms", backoff.Milliseconds(), "attempt", attempts}
+			e.log.Debugw(ctx, "log source watch creation failed", "feed", f.name, "resource_namespace", namespace)
 			switch {
 			case apierrors.IsForbidden(err) && !refused:
 				// The role may list the pods and not watch them: they are listed again after each backoff.
@@ -314,11 +315,10 @@ func (e *engine) keep(ctx context.Context, f *feed, version, namespace string, c
 }
 
 // watch starts a watch of the feed, and traces it.
-func (e *engine) watch(ctx context.Context, f *feed, namespace, version string, attempt int) (watch.Interface, error) {
+func (e *engine) watch(ctx context.Context, f *feed, version string, attempt int) (watch.Interface, error) {
 	_, span := diag.Tracer().Start(ctx, "kubernetes.logs.watch", trace.WithAttributes(
 		attribute.String("phase", "watch"),
 		attribute.String("resource.kind", f.name),
-		attribute.String("resource.namespace", namespace),
 		attribute.Int("attempt", attempt),
 	))
 	w, err := f.watch(ctx, version)
@@ -331,7 +331,6 @@ func (e *engine) relist(ctx context.Context, f *feed, namespace string) (listing
 	listCtx, span := diag.Tracer().Start(ctx, "kubernetes.logs.watch", trace.WithAttributes(
 		attribute.String("phase", "relist"),
 		attribute.String("resource.kind", f.name),
-		attribute.String("resource.namespace", namespace),
 	))
 	l, err := f.list(listCtx)
 	if err == nil {
@@ -340,7 +339,8 @@ func (e *engine) relist(ctx context.Context, f *feed, namespace string) (listing
 	class := diag.EndSpan(span, err, false)
 	if err != nil {
 		if ctx.Err() == nil && (f.denied == nil || !apierrors.IsForbidden(err)) {
-			e.log.Warnw(ctx, "log source relist failed", append([]any{"feed", f.name, "resource_namespace", namespace}, class.LogFields()...)...)
+			e.log.Debugw(ctx, "log source relist failed", "feed", f.name, "resource_namespace", namespace)
+			e.log.Warnw(ctx, "log source relist failed", append([]any{"feed", f.name}, class.LogFields()...)...)
 		}
 		return listing{}, err
 	}
@@ -361,8 +361,9 @@ func (e *engine) leave(ctx context.Context, f *feed, namespace string, err error
 
 // giveUp says that a feed is denied by the API server and done without.
 func (e *engine) giveUp(ctx context.Context, f *feed, namespace string, err error) {
+	e.log.Debugw(ctx, "log source feed denied and given up", "feed", f.name, "resource_namespace", namespace)
 	e.log.Warnw(ctx, "log source feed denied and given up; the pods of the Deployment are told by the name of their ReplicaSet",
-		append([]any{"feed", f.name, "resource_namespace", namespace}, diag.ClassifyError(err, false).LogFields()...)...)
+		append([]any{"feed", f.name}, diag.ClassifyError(err, false).LogFields()...)...)
 }
 
 // consume hands what a watch says to changes until the watch ends or ctx does. It returns the

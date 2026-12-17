@@ -146,8 +146,9 @@ func (c *ClientCache) Get(ctx context.Context, connectionID string, conn *types.
 	clients, err := c.factory(buildCtx, conn)
 	cancel()
 	if err != nil {
+		promLog().Debugw(ctx, "metric client build failed", "connection", connectionID)
 		promLog().Warnw(ctx, "metric client build failed",
-			append([]any{"connection", connectionID, "duration_ms", time.Since(buildStarted).Milliseconds()}, diag.ClassifyError(err, false).LogFields()...)...)
+			append([]any{"duration_ms", time.Since(buildStarted).Milliseconds()}, diag.ClassifyError(err, false).LogFields()...)...)
 	} else {
 		promLog().Debugw(ctx, "metric client built", "connection", connectionID, "duration_ms", time.Since(buildStarted).Milliseconds())
 	}
