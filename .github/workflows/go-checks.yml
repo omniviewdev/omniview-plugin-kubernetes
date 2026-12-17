@@ -11,6 +11,9 @@ name: Go checks
 # Lint: only the lines the PR changes are reported (the plugin has no lint backlog to fix first), with golangci-lint's default linters (errcheck, govet, ineffassign, staticcheck, unused). The plugin's `.golangci.yml`
 # is a v1 file ("golden config", about 60 linters) that golangci-lint v2 cannot load (`unsupported version of the configuration`), and a v1 binary is built with a Go older than go.mod's, which it refuses; migrated to v2
 # it reports 16 style findings on a 700-line change (lll, testpackage, gochecknoglobals, gci, gocognit), so it is not used here. Adopting a config is the owner's decision; this job then only drops `--no-config`.
+#
+# Telemetry lint: plugin-sdk's telemetrylint (telemetry, privacy and hot-path rules) against telemetry/telemetrylint.baseline, so only findings that are not in the baseline fail. It is pinned by
+# tools/telemetrylint/go.mod, a separate module: `go run pkg@version` refuses plugin-sdk (its go.mod has a replace directive), and requiring it from this module's go.mod would move the SDK version the plugin builds against.
 
 on:
   pull_request:
@@ -20,6 +23,8 @@ on:
       - "go.mod"
       - "go.sum"
       - ".golangci.yml"
+      - "telemetry/**"
+      - "tools/**"
       - ".github/workflows/**"
 
 concurrency:
@@ -120,3 +125,28 @@ jobs:
       - name: Lint
         run: |
           "$RUNNER_TEMP/bin/golangci-lint" run --no-config --new=false --new-from-patch="$RUNNER_TEMP/changes.patch" --path-prefix= ./...
+
+  telemetry-lint:
+    name: Telemetry lint (baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/telemetrylint/go.sum
+
+      # Fails (exit 1) only on findings missing from the baseline; exit 2 is a load or usage error. After fixing baselined findings, shrink the baseline with `make telemetry-lint-baseline`
+      # and commit it; never regenerate it to accept a new finding without review.
+      - name: telemetrylint
+        run: |
+          set -euo pipefail
+          go build -C tools/telemetrylint -o "$RUNNER_TEMP/bin/telemetrylint" github.com/omniviewdev/plugin-sdk/cmd/telemetrylint
+          "$RUNNER_TEMP/bin/telemetrylint" -baseline telemetry/telemetrylint.baseline ./...
