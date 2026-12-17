@@ -1,4 +1,4 @@
-.PHONY: build build-ui update lint telemetry-lint telemetry-lint-baseline install package
+.PHONY: build build-ui update lint telemetry-lint telemetry-lint-baseline canary install package
 
 # Every Go subprocess uses this module, never an enclosing go.work or GOFLAGS.
 override export GOWORK := off
@@ -37,6 +37,13 @@ telemetry-lint: $(TELEMETRYLINT)
 
 telemetry-lint-baseline: $(TELEMETRYLINT)
 	$(TELEMETRYLINT) -write-baseline $(TELEMETRYLINT_BASELINE) ./...
+
+# Canary leak test (build tag `canary`): drives plugin code paths with canary connection, namespace and object
+# names and fails if any recorded span or any Warn/Error log record carries one.
+CANARY_PKGS := ./pkg/plugin/resource/... ./pkg/plugin/networker/... ./pkg/plugin/metric/... ./pkg/plugin/logs/...
+
+canary:
+	go test -tags canary -race -count=1 -run Canary $(CANARY_PKGS)
 
 # The live host owns source validation, builds and transactional installation.
 install:
