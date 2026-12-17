@@ -17,7 +17,6 @@ package canary
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -69,15 +68,7 @@ type Stats struct {
 	Shipped    int // log records at Warn or above, checked
 	LocalHits  int // Debug/Info records that carry a canary (allowed; proves the canaries reached the code)
 	LocalTotal int // Debug/Info records in all
-	Upstream   int // shipped records whose only canary is in a field the plugin SDK adds (see sdkOwnedFields)
 }
-
-// sdkOwnedFields are log fields that the plugin SDK (github.com/omniviewdev/plugin-sdk), not this plugin, adds to a
-// record: its PluginContext log enricher (pkg/types/context.go) puts connection_id on every line whose context carries a
-// PluginContext, and its resource controller logs connection_id on its own Warn/Error lines (controller_lifecycle.go,
-// controller_acquisition.go). The plugin never writes the key. A canary found only there is an upstream leak: it is
-// reported, and it fails the test only with CANARY_STRICT=1, so that this suite guards the plugin's own code.
-var sdkOwnedFields = map[string]bool{"connection_id": true}
 
 var installMu sync.Mutex
 
@@ -146,19 +137,10 @@ func (r *Recorder) Assert(t testing.TB) Stats {
 		if !Contains(text) {
 			continue
 		}
-		if Contains(RecordText(withoutSDKFields(record))) {
-			t.Errorf("canary leaked into a shipped %s log line: %s", record.Level, text)
-			continue
-		}
-		stats.Upstream++
-		if os.Getenv("CANARY_STRICT") != "" {
-			t.Errorf("canary leaked into a shipped %s log line through a plugin SDK field: %s", record.Level, text)
-		} else {
-			t.Logf("upstream (plugin SDK) leak, not failing without CANARY_STRICT=1: %s", text)
-		}
+		t.Errorf("canary leaked into a shipped %s log line: %s", record.Level, text)
 	}
-	t.Logf("canary: checked %d spans and %d shipped (>= Warn) log records (%d with an upstream SDK leak); %d of %d local Debug/Info records carry a canary",
-		stats.Spans, stats.Shipped, stats.Upstream, stats.LocalHits, stats.LocalTotal)
+	t.Logf("canary: checked %d spans and %d shipped (>= Warn) log records; %d of %d local Debug/Info records carry a canary",
+		stats.Spans, stats.Shipped, stats.LocalHits, stats.LocalTotal)
 	t.Logf("canary: spans checked: %s", summary(spanNames))
 	t.Logf("canary: shipped lines checked: %s", summary(shippedMessages))
 	addTotal(stats)
@@ -185,17 +167,6 @@ func summary(counts map[string]int) string {
 		parts[i] = fmt.Sprintf("%q x%d", key, counts[key])
 	}
 	return strings.Join(parts, "; ")
-}
-
-func withoutSDKFields(record logging.Record) logging.Record {
-	kept := record.Fields[:0:0]
-	for _, field := range record.Fields {
-		if !sdkOwnedFields[field.Key] {
-			kept = append(kept, field)
-		}
-	}
-	record.Fields = kept
-	return record
 }
 
 func spanLeak(span sdktrace.ReadOnlySpan) string {
@@ -257,7 +228,6 @@ func addTotal(s Stats) {
 	totals.Shipped += s.Shipped
 	totals.LocalHits += s.LocalHits
 	totals.LocalTotal += s.LocalTotal
-	totals.Upstream += s.Upstream
 }
 
 // Totals is the sum of every Assert in this test binary.

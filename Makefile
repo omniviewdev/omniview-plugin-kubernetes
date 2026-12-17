@@ -39,8 +39,7 @@ telemetry-lint-baseline: $(TELEMETRYLINT)
 	$(TELEMETRYLINT) -write-baseline $(TELEMETRYLINT_BASELINE) ./...
 
 # Canary leak test (build tag `canary`): drives plugin code paths with canary connection, namespace and object
-# names and fails if any recorded span or any Warn/Error log record carries one. Set CANARY_STRICT=1 to also fail
-# on connection_id fields that the plugin SDK adds itself.
+# names and fails if any recorded span or any Warn/Error log record carries one.
 CANARY_PKGS := ./pkg/plugin/resource/... ./pkg/plugin/networker/... ./pkg/plugin/metric/... ./pkg/plugin/logs/...
 
 canary:
