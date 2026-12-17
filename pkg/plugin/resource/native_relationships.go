@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -14,14 +15,7 @@ func (p *kubernetesProvider) GetRelationships(ctx context.Context, route resourc
 		if err != nil {
 			return err
 		}
-		exists := false
-		for _, descriptor := range snapshot.catalog.Types {
-			if descriptor.Type == token {
-				exists = true
-				break
-			}
-		}
-		if !exists {
+		if _, native := snapshot.bindings[token]; !native && !snapshot.catalogLists(token) {
 			return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 		}
 		relationships = p.relationships[token]
@@ -30,7 +24,19 @@ func (p *kubernetesProvider) GetRelationships(ctx context.Context, route resourc
 		}
 		return nil
 	})
+	diag.RelationshipDeclaration(err)
 	return relationships, err
+}
+
+// Static types (Helm and audit) have no native binding. They are appended
+// after the discovered types, so look from the end for those few requests.
+func (s *nativeCatalogSnapshot) catalogLists(token string) bool {
+	for i := len(s.catalog.Types) - 1; i >= 0; i-- {
+		if s.catalog.Types[i].Type == token {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveRelationships resolves nothing: the relationships of every type are declared (GetRelationships), which the host reads from the
@@ -89,10 +95,8 @@ func (s *nativeCatalogSnapshot) nativeEventKind(token string) (string, error) {
 		}
 		return binding.API.Kind, nil
 	}
-	for _, descriptor := range s.catalog.Types {
-		if descriptor.Type == token {
-			return "", resourcev2.NewError("UNSUPPORTED", "Resource type does not retrieve native events")
-		}
+	if s.catalogLists(token) {
+		return "", resourcev2.NewError("UNSUPPORTED", "Resource type does not retrieve native events")
 	}
 	return "", resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 }

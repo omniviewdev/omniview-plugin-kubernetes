@@ -68,7 +68,7 @@ func boundaryProvider(t *testing.T, client *dynamicfake.FakeDynamicClient) (*res
 	return controller, destroyed
 }
 
-func nativeBoundaryGRPCClient(t *testing.T, provider resourcev2.Provider) *resourceplugin.Client {
+func nativeBoundaryGRPCClient(t testing.TB, provider resourcev2.Provider) *resourceplugin.Client {
 	t.Helper()
 	server := grpc.NewServer(resourceplugin.ServerOptions()...)
 	resourceplugin.RegisterServer(server, provider)

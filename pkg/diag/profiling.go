@@ -23,6 +23,7 @@ const (
 const (
 	PhaseClientBuild   = "client_build"
 	PhaseConnect       = "connect"
+	PhaseCatalog       = "catalog"
 	PhaseSource        = "source"
 	PhaseConvert       = "convert"
 	PhaseMetricsScan   = "metrics_scan"

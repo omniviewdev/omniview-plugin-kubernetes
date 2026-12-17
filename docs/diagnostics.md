@@ -20,11 +20,19 @@ The plugin reports a fixed set of measurements through plugin-sdk diagnostics (`
 | `omniview.plugin.self.informer.sources` | gauge | none |
 | `omniview.plugin.self.source.sync.duration` | histogram (s) | `outcome` (success, failure, canceled, other) |
 | `omniview.plugin.self.catalog.refreshes` | counter | `outcome` (success, failure, canceled, other) |
+| `omniview.plugin.self.catalog.read.duration` | histogram (s) | `cache` (hit, miss), `outcome` (success, canceled, timeout, not_found, reset_required, unavailable, denied, failed) |
+| `omniview.plugin.self.relationships.declarations` | counter | `outcome` (same as catalog reads) |
 | `omniview.plugin.self.logs.watch.restarts` | counter | `reason` (watch_create_failed, watch_closed, watch_closed_empty, watch_error_event, other) |
 
 Attribute values come from these closed sets. Never record cluster, namespace, resource or path names, queries or error text. Resource sources use a bounded live-change queue; this metric set reports open watch streams, not queue occupancy. API calls are counted at the HTTP transport of the resource and legacy client bundles.
 
 For CPU, heap, goroutine, mutex and block profiles, and the deterministic benchmarks, see [profiling.md](profiling.md).
+
+## Relationship reads
+
+One graph walk can request declarations for every kind in the connection, including kinds with no edges. `relationships.declarations` counts calls that reached the provider, not edges or objects scanned. The SDK checks the catalog revision before and after each call. A stale revision can therefore fail before the declaration counter moves.
+
+`catalog.read.duration` includes those checks and other ordinary catalog reads. A hit reuses the current connection's validated catalog. A miss includes the first read after discovery changes or a reconnect, and attempts that could not reach the catalog. Explicit discovery refreshes are separate (`catalog.refreshes`). Repeated expensive misses on a stable connection warrant a CPU profile. If reads are fast and mostly hits, check `source.sync.duration` and API failures for delays listing objects.
 
 ## Initial resource inventory
 

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -24,6 +25,7 @@ const nativeRepresentationVersion = "kubernetes.object.v1"
 
 type nativeCatalogSnapshot struct {
 	catalog           resourcev2.Catalog
+	admitted          *resourcev2.Catalog // SDK projection of this snapshot, protected by kubernetesProvider.mu
 	bindings          map[string]nativeType
 	registrations     map[string]resourcev2.Registration[clients.ClientSet]
 	helmActions       map[string][]sdkaction.Descriptor
@@ -281,6 +283,61 @@ func (p *kubernetesProvider) nativeKinds(connection string) *facts.Kinds {
 		return nil
 	}
 	return snapshot.kinds
+}
+
+// Catalog serves the SDK's validated, capability-filtered catalog, including
+// its client-generation revision. The transport checks this revision before
+// and after every relationship call. Reprojecting every type for each check
+// would make reading declarations quadratic in the size of the catalog.
+//
+// Registrations and declarations are immutable for a snapshot. Refreshes and
+// reconnects install new snapshots; every read still takes a live SDK lease.
+func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.CatalogRequest) (resourcev2.Catalog, error) {
+	if request.Refresh {
+		return p.Controller.Catalog(ctx, request)
+	}
+	started := time.Now()
+	var admitted *resourcev2.Catalog
+	var cached bool
+	err := p.WithClient(ctx, request.Route, func(ctx context.Context, _ *clients.ClientSet) error {
+		p.mu.RLock()
+		snapshot := p.catalogs[request.Route.Connection]
+		if snapshot != nil {
+			admitted = snapshot.admitted
+		}
+		p.mu.RUnlock()
+		if snapshot == nil {
+			return resourcev2.NewError("UNAVAILABLE", "Connection catalog is not available")
+		}
+		if admitted != nil {
+			cached = true
+			return nil
+		}
+
+		var projected resourcev2.Catalog
+		var err error
+		diag.Do(ctx, diag.PhaseCatalog, request.Route.Connection, func(ctx context.Context) {
+			projected, err = p.Controller.Catalog(ctx, request)
+		})
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		// A refresh can replace the registrations while the SDK reads them.
+		// Never publish a projection assembled from two snapshots.
+		if p.catalogs[request.Route.Connection] != snapshot {
+			return resourcev2.NewError("RESET_REQUIRED", "The connection catalog changed during validation.")
+		}
+		if err != nil {
+			return err
+		}
+		admitted = &projected
+		snapshot.admitted = admitted
+		return nil
+	})
+	diag.CatalogRead(time.Since(started), cached, err)
+	if err != nil {
+		return resourcev2.Catalog{}, err
+	}
+	return *admitted, nil
 }
 
 func (p *kubernetesProvider) catalog(ctx context.Context, request resourcev2.CatalogRequest) (catalog resourcev2.Catalog, err error) {
