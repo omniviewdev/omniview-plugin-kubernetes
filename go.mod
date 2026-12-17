@@ -12,7 +12,7 @@ require (
 	github.com/fairwindsops/polaris v0.0.0-20261106180842-ff72eb2d3c01
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/lib/pq v1.12.3
-	github.com/omniviewdev/plugin-sdk v0.47.0
+	github.com/omniviewdev/plugin-sdk v0.47.1-0.20261217192623-e2e8fd9f29b2
 	github.com/stretchr/testify v1.12.1
 	github.com/tidwall/gjson v1.20.1
 	go.opentelemetry.io/otel v1.47.0
