@@ -79,7 +79,7 @@ var relationshipKinds = []struct {
 	{"elbv2.k8s.aws/v1beta1", "targetgroupbindings", "TargetGroupBinding", true}, {"vpcresources.k8s.aws/v1beta1", "securitygrouppolicies", "SecurityGroupPolicy", true},
 }
 
-func relationshipSnapshot(t *testing.T) (*kubernetesProvider, *nativeCatalogSnapshot) {
+func relationshipSnapshot(t testing.TB, extra ...*metav1.APIResourceList) (*kubernetesProvider, *nativeCatalogSnapshot) {
 	t.Helper()
 	t.Setenv("HELM_DRIVER", "secret")
 	verbs := metav1.Verbs{"get", "list", "watch"}
@@ -92,7 +92,7 @@ func relationshipSnapshot(t *testing.T) (*kubernetesProvider, *nativeCatalogSnap
 		}
 		lists[index].APIResources = append(lists[index].APIResources, metav1.APIResource{Name: kind.name, Kind: kind.kind, Namespaced: kind.namespaced, Verbs: verbs})
 	}
-	bindings, _, err := discoverNativeTypes(context.Background(), &fake.FakeDiscovery{Fake: &clienttesting.Fake{Resources: lists}})
+	bindings, _, err := discoverNativeTypes(context.Background(), &fake.FakeDiscovery{Fake: &clienttesting.Fake{Resources: append(lists, extra...)}})
 	require.NoError(t, err)
 	logger := zap.NewNop().Sugar()
 	provider := &kubernetesProvider{logger: logger, helpers: nativeSpecializedHelpers(logger), relationships: resourcers.RelationshipTable(), helmTypes: helm.HelmResourceTypes()}
