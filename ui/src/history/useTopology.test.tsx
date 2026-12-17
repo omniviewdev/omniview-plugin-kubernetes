@@ -178,6 +178,7 @@ describe('what the live graph is as of', () => {
 
     await answerWith(history, 0, first);
     expect(result.current.now).toBe(first);
+    const graph = result.current.graph;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10 * 60_000);
     });
@@ -189,6 +190,7 @@ describe('what the live graph is as of', () => {
     await answerWith(history, 1, second);
 
     expect(result.current.now).toBe(second);
+    expect(result.current.graph).toBe(graph);
   });
 
   it('is the clock at the answer when the host names no instant, and is not moved by the graph of a time in the past', async () => {

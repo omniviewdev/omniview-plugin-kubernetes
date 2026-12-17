@@ -1,11 +1,10 @@
-import { changeDensityOf, changeTimes, instantFromMillis, observedBandsOf, undatedChangeTimes, type RangePresetValue, type TimeBand, type TimeBucket, type TimeSpan, type TimeZoneMode } from '@omniviewdev/kit';
-import { coverageUnitsOf, isCancelledError, type GraphHistoryNeighbourhood, type HistoryHostV1, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { changeDensityOf, changeTimes, instantFromMillis, observedBandsOf, parseInstant, undatedChangeTimes, type RangePresetValue, type TimeBand, type TimeBucket, type TimeSpan, type TimeZoneMode } from '@omniviewdev/kit';
+import { coverageUnitsOf, isCancelledError, sameNeighbourhood, sceneOf, settledMillis, type GraphHistoryNeighbourhood, type GraphHistoryResource, type HistoryHostV1, type ResourceReference, type Scene } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { stripOf } from './axis';
 import { follow } from './follow';
-import { sameNeighbourhood, settledMillis } from './refresh';
-import { sceneOf, type Scene } from './topology';
+import { TOPOLOGY_SCENE } from './topology';
 import { isUnavailable } from './unavailable';
 
 /** How far around the object the tab reads, in relationships each way: the rings the canvas draws. */
@@ -17,10 +16,12 @@ const MAX_NODES = 60;
 /** The most changes the strip's bars are made from: one page. A range with more says so and draws no bars. */
 const CHANGES_LIMIT = 500;
 
+const KIT = { parseInstant };
+
 /** What a read is while the host answers that it is not reading the kind just now (`UNAVAILABLE`): it is read again by the next change the host tells of, and it is neither a failure nor an empty answer. */
 type Starting = { readonly kind: 'starting' };
 
-export type GraphRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly scene: Scene; readonly neighbourhood: GraphHistoryNeighbourhood };
+export type GraphRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly scene: Scene<GraphHistoryResource>; readonly neighbourhood: GraphHistoryNeighbourhood };
 
 type CoverageRead = { readonly kind: 'loading' } | Starting | { readonly kind: 'failed' } | { readonly kind: 'ready'; readonly bands: readonly TimeBand[] | undefined };
 type ChangesRead =
@@ -88,10 +89,10 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
             (neighbourhood) => {
               setGraphHeld((held) => {
                 const was = held.key === key && held.at === at && held.read.kind === 'ready' ? held.read : undefined;
-                return was !== undefined && sameNeighbourhood(was.neighbourhood, neighbourhood) ? held : { key, at, read: { kind: 'ready', scene: sceneOf(neighbourhood, kindName), neighbourhood } };
+                return was !== undefined && sameNeighbourhood(was.neighbourhood, neighbourhood) ? held : { key, at, read: { kind: 'ready', scene: sceneOf(neighbourhood, { ...TOPOLOGY_SCENE, kindName }), neighbourhood } };
               });
               if (at === 'live') {
-                setNowMs(settledMillis(neighbourhood) ?? Date.now());
+                setNowMs(settledMillis(neighbourhood, KIT) ?? Date.now());
                 setAnswers((count) => count + 1);
               }
             },
@@ -119,7 +120,7 @@ export function useTopology({ history, reference, historyStart, kindName }: { re
 
   const { presets, preset, range, bucketMinutes, start } = stripOf(chosen, now, historyStart);
   const { from, to } = range;
-  const units = useMemo(() => (graph.kind === 'ready' ? coverageUnitsOf(graph.neighbourhood.nodes.map((node) => node.resource.reference.address)).units : []), [graph]);
+  const units = useMemo(() => (graph.kind === 'ready' ? coverageUnitsOf(Array.from(graph.scene.byId.values(), (node) => node.resource.reference.address)).units : []), [graph]);
   // The strip is asked again when the range moves and for each live answer, and what it drew stays until the answer comes: only a new object, a new set of populations or a new preset starts it over.
   const axisKey = JSON.stringify([key, units, preset]);
 

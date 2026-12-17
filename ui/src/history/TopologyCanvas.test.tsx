@@ -62,6 +62,9 @@ describe('what the tab asks of the canvas', () => {
     const draws = ready();
     expect(draws.map(countOf)).toContain(2);
     expect(draws.map(countOf)).toContain(3);
+    expect(draws.find((props) => countOf(props) === 3)).toMatchObject({
+      nodes: [{ label: 'web-7d9', step: 0 }, { label: 'web-7d', step: 1 }, { label: 'web', step: 2 }],
+    });
     for (const props of draws) {
       expect(props).toMatchObject({ layout: 'rings', steps: 2, fit: draws[0]?.fit });
     }
