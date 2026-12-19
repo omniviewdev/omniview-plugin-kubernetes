@@ -211,7 +211,7 @@ func TestLogNativeStartFailureRecordsClassAndTypeNotText(t *testing.T) {
 		},
 		{
 			"acquisition deadline", fmt.Errorf("discover: %w", &url.Error{Op: "Get", URL: "https://secret-cluster.internal/api", Err: context.DeadlineExceeded}), logging.LevelWarn,
-			map[string]any{"outcome": "canceled", "error_class": "deadline_exceeded", "error_type": "context.deadlineExceededError"},
+			map[string]any{"outcome": "timeout", "error_class": "deadline_exceeded", "error_type": "context.deadlineExceededError"},
 		},
 		{
 			"status", k8serrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "secret-pod", errors.New(transportSecret)), logging.LevelWarn,
