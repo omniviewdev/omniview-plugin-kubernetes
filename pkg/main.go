@@ -11,6 +11,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
+	"github.com/omniview/kubernetes/pkg/plugin/logbridge"
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
 	pluginmetric "github.com/omniview/kubernetes/pkg/plugin/metric"
 	"github.com/omniview/kubernetes/pkg/plugin/networker"
@@ -51,7 +52,8 @@ func init() {
 		log.Printf("failed to parse klog flags: %v", err)
 	}
 
-	// 4) Redirect klog output through Go's standard log package. The std log
+	// 4) Until the SDK logger exists (logbridge.Install in main), send klog
+	// output through Go's standard log package. The std log
 	// package caches os.Stderr at init time (before go-plugin may replace it),
 	// so writes through log.Writer() are reliably captured by the engine.
 	klog.SetOutput(log.Writer())
@@ -132,6 +134,8 @@ func main() {
 	// sdk.NewPlugin has installed the SDK logger and its level. Route zap's
 	// global logger through it before any capability captures zap.S().
 	zapbridge.Install()
+	// Same for klog and std log, which init() pointed at stderr until now.
+	logbridge.Install()
 
 	warnClientLogLevel := func(err error) {
 		logging.Default().Named("klogconfig").Warnw(context.Background(), "failed to apply client log level setting",

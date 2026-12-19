@@ -43,7 +43,7 @@ func classifyError(err error, inValidation bool) Classification {
 		return Classification{Outcome: "canceled", Class: "canceled"}
 	}
 	if errors.Is(err, context.DeadlineExceeded) || resource.ErrorCode(err) == "TIMEOUT" {
-		return Classification{Outcome: "canceled", Class: "deadline_exceeded"}
+		return Classification{Outcome: "timeout", Class: "deadline_exceeded"}
 	}
 	if inValidation {
 		return Classification{Outcome: "failure", Class: "validation"}
@@ -100,7 +100,7 @@ func (c Classification) LogFields() []any {
 func EndSpan(span trace.Span, err error, inValidation bool) Classification {
 	c := ClassifyError(err, inValidation)
 	span.SetAttributes(c.SpanAttrs()...)
-	if c.Outcome == "failure" {
+	if c.Outcome == "failure" || c.Outcome == "timeout" {
 		span.SetStatus(codes.Error, c.Class)
 	}
 	span.End()

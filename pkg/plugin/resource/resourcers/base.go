@@ -602,7 +602,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		switch c.Outcome {
 		case "failure":
 			sourceLog.Warnw("source snapshot failed", append([]any{"sync_ms", elapsed.Milliseconds()}, c.LogFields()...)...)
-		case "canceled":
+		case "canceled", "timeout":
 			sourceLog.Debugw("source snapshot canceled", append([]any{"sync_ms", elapsed.Milliseconds()}, c.LogFields()...)...)
 		}
 	}

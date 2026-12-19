@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,7 +19,7 @@ func (p *kubernetesProvider) Action(ctx context.Context, request resourcev2.Acti
 	if !diagnosedNativeAction(request.Reference.Address.Type, request.Action) {
 		return p.Controller.Action(ctx, request)
 	}
-	ctx, span := otel.Tracer("omniview.plugin.kubernetes").Start(ctx, "kubernetes.action.preflight")
+	ctx, span := diag.Tracer().Start(ctx, "kubernetes.action.preflight")
 	defer span.End()
 	delegated := false
 	ctx = context.WithValue(ctx, actionAdmissionKey{}, &delegated)

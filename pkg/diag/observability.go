@@ -26,7 +26,7 @@ func safeAttr(key sdkdiag.Key, value string) sdkdiag.Attr {
 }
 func metricOutcome(value string) string {
 	switch value {
-	case "success", "failure", "canceled":
+	case "success", "failure", "canceled", "timeout":
 		return value
 	default:
 		return "other"

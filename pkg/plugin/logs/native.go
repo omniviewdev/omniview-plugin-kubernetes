@@ -49,7 +49,7 @@ func safeLogError(ctx context.Context, log logging.Logger, operation string, err
 		err = fmt.Errorf("%w: %w", context.Canceled, err)
 	}
 	class := diag.ClassifyError(err, false)
-	if class.Outcome == "canceled" {
+	if class.Outcome == "canceled" || class.Outcome == "timeout" {
 		log.Debugw(ctx, "native log operation canceled", append([]any{"operation", operation}, class.LogFields()...)...)
 	} else {
 		log.Warnw(ctx, "native log operation failed", append([]any{"operation", operation}, class.LogFields()...)...)
