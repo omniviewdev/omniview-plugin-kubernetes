@@ -12,7 +12,6 @@ import (
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -205,7 +204,7 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 	}
 	if name != "" {
 		var span trace.Span
-		ctx, span = otel.Tracer("omniview.plugin.kubernetes").Start(ctx, name)
+		ctx, span = diag.Tracer().Start(ctx, name)
 		defer span.End()
 		operation := "admit"
 		ctx = context.WithValue(ctx, streamActionPreflightKey{}, &operation)

@@ -260,7 +260,7 @@ func TestCronJobActionTelemetry(t *testing.T) {
 			if tc.success {
 				assert.Equal(t, "success", fields["outcome"])
 			} else if tc.cancel {
-				assert.Equal(t, "canceled", fields["outcome"])
+				assert.Equal(t, "timeout", fields["outcome"])
 				assert.Equal(t, "deadline_exceeded", fields["error_class"])
 			} else {
 				assert.Equal(t, "failure", fields["outcome"])
