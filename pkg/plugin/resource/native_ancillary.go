@@ -243,8 +243,8 @@ func (p *kubernetesProvider) StreamAction(ctx context.Context, request resourcev
 			if classification == "canceled" || classification == "deadline_exceeded" {
 				outcome = "canceled"
 			}
-			attrs := []attribute.KeyValue{attribute.String("action", request.Action), attribute.String("plugin", "kubernetes"),
-				attribute.String("resource.type", request.Reference.Address.Type), attribute.String("stage", "preflight"),
+			attrs := []attribute.KeyValue{diag.OpName(request.Action), attribute.String("plugin", "kubernetes"),
+				diag.KindClassOfType(request.Reference.Address.Type), attribute.String("stage", "preflight"),
 				attribute.String("operation", operation), attribute.String("outcome", outcome), attribute.String("error.class", classification)}
 			fields := []interface{}{"action", request.Action, "plugin", "kubernetes", "connection", request.Route.Connection,
 				"resource_type", request.Reference.Address.Type, "resource_id", request.Reference.Address.ID, "stage", "preflight",

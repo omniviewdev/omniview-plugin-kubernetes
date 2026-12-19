@@ -1,0 +1,903 @@
+{
+  "spans": [
+    {
+      "name": "kubernetes.action",
+      "files": [
+        "pkg/plugin/resource/resourcers/native_action_telemetry.go"
+      ],
+      "attributes": [
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.action.mode",
+        "omniview.op.name",
+        "omniview.resource.kind_class",
+        "operation",
+        "outcome",
+        "plugin",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.action.preflight",
+      "files": [
+        "pkg/plugin/resource/action_admission.go"
+      ],
+      "attributes": [
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.op.name",
+        "omniview.resource.kind_class",
+        "outcome",
+        "plugin",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.auth.eks.token",
+      "files": [
+        "pkg/utils/kubeauth/eks_auth_transport.go"
+      ],
+      "attributes": [
+        "cached",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.catalog.refresh",
+      "files": [
+        "pkg/plugin/resource/native_catalog_refresh.go"
+      ],
+      "attributes": [
+        "changed",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "served_types"
+      ]
+    },
+    {
+      "name": "kubernetes.client.build",
+      "files": [
+        "pkg/utils/kubeauth/provider.go",
+        "pkg/utils/kubeauth/resource_transport.go"
+      ],
+      "attributes": [
+        "auth.strategy",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "operation",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.connection.check",
+      "files": [
+        "pkg/plugin/resource/connection_provider.go"
+      ],
+      "attributes": [
+        "cause",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "status"
+      ]
+    },
+    {
+      "name": "kubernetes.data.access",
+      "files": [
+        "pkg/plugin/resource/editor_data_update.go"
+      ],
+      "attributes": [
+        "changes",
+        "conflicts",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "resource.type"
+      ]
+    },
+    {
+      "name": "kubernetes.data.inspect",
+      "files": [
+        "pkg/plugin/resource/editor_data_inspect.go"
+      ],
+      "attributes": [
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "resource.type"
+      ]
+    },
+    {
+      "name": "kubernetes.data.update",
+      "files": [
+        "pkg/plugin/resource/editor_data_update.go"
+      ],
+      "attributes": [
+        "changes",
+        "conflicts",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "resource.type"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.action",
+      "files": [
+        "pkg/plugin/helm/operations.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "plugin",
+        "resource.type",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.diff_revisions",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.dry_run_install",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.dry_run_upgrade",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.get_history",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.get_hooks",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.get_manifest",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.get_notes",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.get_values",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.install",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.list",
+      "files": [
+        "pkg/plugin/helm/storage.go"
+      ],
+      "attributes": [
+        "bytes",
+        "continued",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "latest",
+        "named",
+        "outcome",
+        "page_size",
+        "pages"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.other",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.rollback",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.test",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.uninstall",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.release.upgrade",
+      "files": [
+        "pkg/plugin/helm/release_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.helm.repo.index",
+      "files": [
+        "pkg/plugin/helm/observability.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "kind",
+        "outcome",
+        "stage",
+        "version_pinned"
+      ]
+    },
+    {
+      "name": "kubernetes.informer.retire",
+      "files": [
+        "pkg/plugin/resource/clients/clients.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "leases",
+        "omniview.resource.kind_class",
+        "outcome",
+        "trigger",
+        "wait_ms"
+      ]
+    },
+    {
+      "name": "kubernetes.logs.replay.count",
+      "files": [
+        "pkg/plugin/logs/kind.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "follow",
+        "include_previous",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "replay.bytes",
+        "replay.lines",
+        "replay.unknown",
+        "tail_lines"
+      ]
+    },
+    {
+      "name": "kubernetes.logs.stream.open",
+      "files": [
+        "pkg/plugin/logs/kind.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "follow",
+        "include_previous",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "replay.bytes",
+        "replay.lines",
+        "replay.unknown",
+        "tail_lines"
+      ]
+    },
+    {
+      "name": "kubernetes.logs.watch",
+      "files": [
+        "pkg/plugin/logs/feed.go"
+      ],
+      "attributes": [
+        "attempt",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "phase",
+        "resource.kind"
+      ]
+    },
+    {
+      "name": "kubernetes.metric.query",
+      "files": [
+        "pkg/plugin/metric/handler.go",
+        "pkg/plugin/metric/native.go"
+      ],
+      "attributes": [
+        "budget_exhausted",
+        "cache.hit",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "metric_ids",
+        "metrics",
+        "omniview.resource.kind_class",
+        "outcome",
+        "results",
+        "shape",
+        "source",
+        "status",
+        "targets"
+      ]
+    },
+    {
+      "name": "kubernetes.metric.tunnel.open",
+      "files": [
+        "pkg/plugin/metric/portforward.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.node.drain",
+      "files": [
+        "pkg/plugin/resource/resourcers/node_resourcer.go"
+      ],
+      "attributes": [
+        "action",
+        "cordon.known",
+        "cordon.succeeded",
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "operation",
+        "outcome",
+        "plugin",
+        "pods.removed",
+        "pods.selected",
+        "pods.skipped",
+        "resource.type",
+        "selection.known",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.node.drain.preflight",
+      "files": [
+        "pkg/plugin/resource/native_ancillary.go"
+      ],
+      "attributes": [
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.op.name",
+        "omniview.resource.kind_class",
+        "operation",
+        "outcome",
+        "plugin",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.pod.exec.admission",
+      "files": [
+        "pkg/plugin/exec/diagnostics.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "operation",
+        "outcome",
+        "plugin",
+        "resource.type",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.pod.exec.native",
+      "files": [
+        "pkg/plugin/exec/diagnostics.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "operation",
+        "outcome",
+        "plugin",
+        "resource.type",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.pod.exec.stream",
+      "files": [
+        "pkg/plugin/exec/register.go"
+      ],
+      "attributes": []
+    },
+    {
+      "name": "kubernetes.portforward.session.open",
+      "files": [
+        "pkg/plugin/networker/register.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "forward.kind",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.create",
+      "files": [
+        "pkg/plugin/resource/native_crud_telemetry.go"
+      ],
+      "attributes": [
+        "continued",
+        "count",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.delete",
+      "files": [
+        "pkg/plugin/resource/native_crud_telemetry.go"
+      ],
+      "attributes": [
+        "continued",
+        "count",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.get",
+      "files": [
+        "pkg/plugin/resource/native_crud_telemetry.go"
+      ],
+      "attributes": [
+        "continued",
+        "count",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.list",
+      "files": [
+        "pkg/plugin/resource/native_crud_telemetry.go"
+      ],
+      "attributes": [
+        "continued",
+        "count",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.mutate",
+      "files": [
+        "pkg/plugin/resource/native_crud_telemetry.go"
+      ],
+      "attributes": [
+        "continued",
+        "count",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.update",
+      "files": [
+        "pkg/plugin/resource/native_crud_telemetry.go"
+      ],
+      "attributes": [
+        "continued",
+        "count",
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "items",
+        "k8s.reason",
+        "k8s.status_code",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.rollout.preflight",
+      "files": [
+        "pkg/plugin/resource/native_ancillary.go"
+      ],
+      "attributes": [
+        "error.class",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.op.name",
+        "omniview.resource.kind_class",
+        "operation",
+        "outcome",
+        "plugin",
+        "stage"
+      ]
+    },
+    {
+      "name": "kubernetes.schema.fetch",
+      "files": [
+        "pkg/plugin/resource/native_schema.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.secret.reveal",
+      "files": [
+        "pkg/plugin/resource/editor_secret_value.go"
+      ],
+      "attributes": [
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.source.snapshot",
+      "files": [
+        "pkg/plugin/resource/resourcers/base.go"
+      ],
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.resource.kind_class",
+        "outcome",
+        "sync_ms",
+        "timeout_ms",
+        "watch.code"
+      ]
+    }
+  ],
+  "unscoped": [
+    {
+      "file": "pkg/plugin/exec/node_handler.go",
+      "attributes": [
+        "create_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "wait_ms"
+      ]
+    },
+    {
+      "file": "pkg/plugin/exec/observability.go",
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "transport"
+      ]
+    },
+    {
+      "file": "pkg/plugin/exec/pod_attach.go",
+      "attributes": [
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "wait_ms"
+      ]
+    },
+    {
+      "file": "pkg/plugin/metric/observability.go",
+      "attributes": [
+        "cache.hit",
+        "prometheus.found"
+      ]
+    },
+    {
+      "file": "pkg/plugin/networker/resolve.go",
+      "attributes": [
+        "candidates",
+        "pods_listed",
+        "selected_ready"
+      ]
+    },
+    {
+      "file": "pkg/plugin/resource/native_catalog.go",
+      "attributes": [
+        "budget_reason",
+        "discovered_lists",
+        "failed_groups"
+      ]
+    },
+    {
+      "file": "pkg/plugin/resource/native_retry.go",
+      "attributes": [
+        "attempt",
+        "reason"
+      ]
+    }
+  ]
+}

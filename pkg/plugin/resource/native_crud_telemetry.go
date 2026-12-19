@@ -9,10 +9,11 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // nativeCRUDCall traces one native Kubernetes get/list/create/update/delete.
-// It records identifiers and counts only; never bodies, selectors or API error text.
+// Its span carries the kind class, the scope class and counts; never a kind, namespace or object name, a body, a selector or API error text.
 type nativeCRUDCall struct {
 	span       trace.Span
 	verb       string
@@ -42,11 +43,27 @@ func nativeScopeNamespace(scope []resourcev2.ScopeEntry) string {
 	return ""
 }
 
-func startNativeCRUD(ctx context.Context, verb, resourceType, namespace, id string) (context.Context, *nativeCRUDCall) {
-	ctx, span := diag.Tracer().Start(ctx, "kubernetes.resource."+verb)
-	span.SetAttributes(
-		attribute.String("resource.type", resourceType),
-	)
+// nativeCRUDSpanName is the name of the span of a verb: one constant per verb of the closed set.
+func nativeCRUDSpanName(verb string) string {
+	switch verb {
+	case "get":
+		return "kubernetes.resource.get"
+	case "list":
+		return "kubernetes.resource.list"
+	case "create":
+		return "kubernetes.resource.create"
+	case "update":
+		return "kubernetes.resource.update"
+	case "delete":
+		return "kubernetes.resource.delete"
+	default:
+		return "kubernetes.resource.mutate"
+	}
+}
+
+func startNativeCRUD(ctx context.Context, verb, resourceType string, gvr schema.GroupVersionResource, namespaced bool, namespace, id string) (context.Context, *nativeCRUDCall) {
+	ctx, span := diag.Tracer().Start(ctx, nativeCRUDSpanName(verb))
+	span.SetAttributes(diag.KindClass(gvr.Group), diag.Scope(namespaced, namespace))
 	return ctx, &nativeCRUDCall{
 		span: span, verb: verb, resource: resourceType, namespace: namespace, id: id,
 		startedAt: time.Now(), isMutation: verb == "create" || verb == "update" || verb == "delete" || verb == "mutate",

@@ -145,6 +145,10 @@ func TestRolloutDiagnosticSpanIdentity(t *testing.T) {
 	for _, key := range []string{"connection", "resource.id", "resource.namespace"} {
 		require.NotContains(t, attrs, key)
 	}
-	require.Equal(t, "k8s:apps/deployments", attrs["resource.type"])
+	require.Equal(t, "kubernetes.action", spans[0].Name)
+	require.Equal(t, "restart", attrs["omniview.op.name"])
+	require.Equal(t, "apps", attrs["omniview.resource.kind_class"])
+	require.Equal(t, "run", attrs["omniview.action.mode"])
+	require.NotContains(t, attrs, "resource.type")
 	require.Equal(t, "success", attrs["outcome"])
 }

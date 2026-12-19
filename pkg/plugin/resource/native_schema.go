@@ -16,7 +16,6 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -285,7 +284,7 @@ func nativeSchemaBinding(gv schema.GroupVersion, kind string, entry *nativeSchem
 
 func (p *kubernetesProvider) acquireDemandedSchema(ctx context.Context, route resourcev2.AccessRoute, gv schema.GroupVersion, state *nativeSchemaState, entry *nativeSchemaEntry, fetch *nativeSchemaFetch) {
 	defer fetch.cancel()
-	ctx, span := diag.Tracer().Start(ctx, "kubernetes.schema.fetch", trace.WithAttributes(attribute.String("api_version", gv.String())))
+	ctx, span := diag.Tracer().Start(ctx, "kubernetes.schema.fetch", trace.WithAttributes(diag.KindClass(gv.Group)))
 	var document nativeSchemaDocument
 	var lease *nativeSchemaLease
 	err := p.WithClient(ctx, route, func(ctx context.Context, client *clients.ClientSet) error {

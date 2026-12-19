@@ -296,7 +296,7 @@ func TestCronJobActionTelemetrySpan(t *testing.T) {
 	require.Error(t, err)
 	spans := exporter.GetSpans()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "kubernetes.cronjob.trigger", spans[0].Name)
+	assert.Equal(t, "kubernetes.action", spans[0].Name)
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
 	assert.Equal(t, "kubernetes", spans[0].Status.Description)
 	assert.Equal(t, spans[0].SpanContext.TraceID().String(), logs.All()[0].ContextMap()["trace_id"])
@@ -307,7 +307,10 @@ func TestCronJobActionTelemetrySpan(t *testing.T) {
 	for _, key := range []string{"resource.id", "resource.namespace", "connection"} {
 		assert.NotContains(t, attributes, key)
 	}
-	assert.Equal(t, "k8s:batch/cronjobs", attributes["resource.type"])
+	assert.Equal(t, "trigger", attributes["omniview.op.name"])
+	assert.Equal(t, "batch", attributes["omniview.resource.kind_class"])
+	assert.Equal(t, "run", attributes["omniview.action.mode"])
+	assert.NotContains(t, attributes, "resource.type")
 	for _, attr := range spans[0].Attributes {
 		assert.NotContains(t, attr.Value.Emit(), "secret-")
 	}
@@ -324,7 +327,9 @@ func TestCronJobActionTelemetrySpan(t *testing.T) {
 	for _, key := range []string{"resource.id", "resource.namespace", "connection"} {
 		assert.NotContains(t, attributes, key)
 	}
-	assert.Equal(t, "k8s:/nodes", attributes["resource.type"])
+	assert.Equal(t, "cordon", attributes["omniview.op.name"])
+	assert.Equal(t, "core", attributes["omniview.resource.kind_class"])
+	assert.NotContains(t, attributes, "resource.type")
 	for _, attr := range spans[1].Attributes {
 		assert.NotContains(t, attr.Value.Emit(), "secret-")
 	}

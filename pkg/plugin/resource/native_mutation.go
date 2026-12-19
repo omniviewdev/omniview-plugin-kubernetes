@@ -18,7 +18,7 @@ import (
 // create does not thereby promise update or delete. derive, when not nil,
 // derives the facts of the object a create or update returns; a delete has none.
 func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, verbs []string, request resourcev2.MutationRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
-	ctx, crud := startNativeCRUD(ctx, nativeCRUDVerb(request.Operation), request.Reference.Address.Type, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
+	ctx, crud := startNativeCRUD(ctx, nativeCRUDVerb(request.Operation), request.Reference.Address.Type, gvr, namespaced, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
 	defer func() { crud.end(retErr) }()
 	if err := resourcev2.ValidateMutationRequest(request); err != nil {
 		return resourcev2.Record{}, err

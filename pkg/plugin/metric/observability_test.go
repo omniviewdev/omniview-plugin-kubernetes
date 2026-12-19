@@ -80,7 +80,8 @@ func TestCompositeQueryEmitsClassifiedSpan(t *testing.T) {
 		attrs[string(attr.Key)] = attr.Value.String()
 	}
 	assert.Equal(t, "prometheus", attrs["source"])
-	assert.Equal(t, "k8s:/nodes", attrs["resource.type"])
+	assert.Equal(t, "core", attrs["omniview.resource.kind_class"])
+	assert.NotContains(t, attrs, "resource.type")
 	assert.Equal(t, "current", attrs["shape"])
 	assert.Equal(t, "failure", attrs["outcome"])
 	assert.Equal(t, "other", attrs["error.class"])
