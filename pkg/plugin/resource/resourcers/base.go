@@ -242,12 +242,12 @@ func makeSourceHandler(ctx context.Context, events chan<- sourceEvent, overflow 
 		if !ok || u == nil {
 			tombstone, found := obj.(cache.DeletedFinalStateUnknown)
 			if !found {
-				zap.S().Named("source").Debugw("source event ignored", "reason", "unexpected_object_type", "kind", kind)
+				diag.SourceEventDropped(diag.DropUnexpectedType)
 				return
 			}
 			u, ok = tombstone.Obj.(*unstructured.Unstructured)
 			if !ok || u == nil {
-				zap.S().Named("source").Debugw("source event ignored", "reason", "unexpected_tombstone_type", "kind", kind)
+				diag.SourceEventDropped(diag.DropUnexpectedTomb)
 				return
 			}
 		}
@@ -255,7 +255,7 @@ func makeSourceHandler(ctx context.Context, events chan<- sourceEvent, overflow 
 		case events <- sourceEvent{kind: kind, object: u}:
 		default:
 			overflow.Store(true)
-			zap.S().Named("source").Debugw("source event queue full", "reason", "queue_overflow", "kind", kind)
+			diag.SourceEventDropped(diag.DropQueueOverflow)
 		}
 	}
 	return cache.ResourceEventHandlerFuncs{
@@ -263,7 +263,7 @@ func makeSourceHandler(ctx context.Context, events chan<- sourceEvent, overflow 
 		UpdateFunc: func(oldObj, newObj interface{}) {
 			u, ok := newObj.(*unstructured.Unstructured)
 			if !ok || u == nil {
-				zap.S().Named("source").Debugw("source update ignored", "reason", "unexpected_object_type")
+				diag.SourceEventDropped(diag.DropUnexpectedType)
 				return
 			}
 			// Informer resyncs can replay the same version without changing the object.
@@ -495,11 +495,12 @@ func runSourceHealth(ctx context.Context, client *clients.ClientSet, monitor *so
 		close(monitor.done)
 		sourceHealthMonitors.Unlock()
 	}()
+	log := zap.S().Named("source_health")
 	probe, setupErr := newSourceHealthProbe(client)
 	if setupErr != nil {
 		// Without a probe there is no evidence the API server is down, so the
 		// sources keep running; only their own watches can end them.
-		zap.S().Named("source_health").Warnw("source health probe unavailable; liveness resets are disabled for this connection", diag.ClassifyError(setupErr, false).LogFields()...)
+		log.Warnw("source health probe unavailable; liveness resets are disabled for this connection", diag.ClassifyError(setupErr, false).LogFields()...)
 		<-ctx.Done()
 		return
 	}
@@ -525,14 +526,14 @@ func runSourceHealth(ctx context.Context, client *clients.ClientSet, monitor *so
 		watched, progressed = monitor.observeWatches(watched)
 		if err == nil || progressed {
 			if err != nil {
-				zap.S().Named("source_health").Debugw("source health probe failed while informers still receive events", append([]any{"consecutive_failures", failures}, diag.ClassifyError(err, false).LogFields()...)...)
+				log.Debugw("source health probe failed while informers still receive events", append([]any{"consecutive_failures", failures}, diag.ClassifyError(err, false).LogFields()...)...)
 			}
 			failures = 0
 			continue
 		}
 		failures++
 		c := diag.ClassifyError(err, false)
-		zap.S().Named("source_health").Debugw("source health probe failed", append([]any{"consecutive_failures", failures}, c.LogFields()...)...)
+		log.Debugw("source health probe failed", append([]any{"consecutive_failures", failures}, c.LogFields()...)...)
 		if failures >= sourceLivenessFailures {
 			close(monitor.unhealthy)
 			// Keep the monitor until all subscribers have released it.
@@ -820,6 +821,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 			sourceLog.Warnw("source continuity lost; Kubernetes API health probes failed repeatedly", "reason", "health_probe_failed")
 			return emit.Reset(ctx, resource.SourceResetContinuityLost, "Kubernetes API is unreachable; informer events are not being delivered")
 		case first := <-events:
+			diag.WatchEvent(first.kind)
+			diag.SourceQueueDepth(len(events))
 			item, err := observation(first)
 			if errors.Is(err, errSourceBindingChanged) {
 				return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")

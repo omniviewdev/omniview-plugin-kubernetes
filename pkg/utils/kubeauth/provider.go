@@ -184,7 +184,7 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 
 	span.SetAttributes(attribute.String("operation", operation))
 	c := diag.EndSpan(span, err, false)
-	diag.ClientBuild(operation, c.Outcome)
+	diag.ClientBuild(c.Outcome)
 	fields := append([]any{"operation", operation, "auth_strategy", strategyName,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
 	if err != nil {

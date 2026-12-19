@@ -42,7 +42,7 @@ const ResourceRequestTimeout = 60 * time.Second
 // Native JSON watch streams instead receive a per-frame decoded byte budget.
 // Finite resource writes do not follow redirects or retry a server response.
 // Nonpersistent built-in reviews keep client-go's response retries.
-// Like LoadKubeClients, each build records a span, a client.builds count and a
+// Like LoadKubeClients, each build records a span, a connection.events{client_build} count and a
 // duration log line; only the local Debug lines are labelled with the connection
 // that WithConnectionID put in ctx, and else with the kube context. kubeContext is the name of a context in
 // the kubeconfig at path, never the ID of a connection.
@@ -62,7 +62,7 @@ func LoadResourceKubeClients(ctx context.Context, path, kubeContext string) (*Ku
 	})
 	span.SetAttributes(attribute.String("operation", progress.operation))
 	c := diag.EndSpan(span, err, false)
-	diag.ClientBuild(progress.operation, c.Outcome)
+	diag.ClientBuild(c.Outcome)
 	fields := append([]any{"operation", progress.operation, "auth_strategy", progress.strategy,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
 	if err != nil {

@@ -1,4 +1,4 @@
-# Registry fragment of the Kubernetes plugin (plan 03 section 2.6): the spans and span attributes
+# Registry fragment of the Kubernetes plugin (plan 03 section 2.6): the spans, span attributes and metrics
 # the plugin emits. Span names are under "kubernetes."; the plugin declares no omniview.* key
 # except the two that K5 names (omniview.k8s.scope, omniview.action.mode). The keys the core
 # registry owns (omniview.op.name, omniview.resource.kind_class, omniview.count_bucket) are
@@ -10,6 +10,9 @@
 # update, delete, mutate; kubernetes.helm.release.<action> is one of the declared Helm actions;
 # the action of kubernetes.action is the omniview.op.name attribute, never part of the name.
 version: 1
+
+# Metrics are the plugin's own diagnostics (sdkdiag registry); the SDK adds four sdk.* metrics to the same
+# registry, which holds 24 at most. pkg/diag.TestMetricInventoryIsDeclared holds this section to the code.
 
 attributes:
   action:
@@ -33,6 +36,11 @@ attributes:
     owner: kubernetes
   bytes:
     type: int
+    class: technical
+    owner: kubernetes
+  cache:
+    type: enum
+    values: [hit, miss]
     class: technical
     owner: kubernetes
   cache.hit:
@@ -99,6 +107,11 @@ attributes:
     class: technical
     owner: kubernetes
     max_len: 64
+  event:
+    type: enum
+    values: [added, api_call, cancellation, check, client_build, deleted, modified, object, page, scan, token_refresh]
+    class: technical
+    owner: kubernetes
   follow:
     type: bool
     class: technical
@@ -232,6 +245,11 @@ attributes:
     type: int
     class: technical
     owner: kubernetes
+  queue:
+    type: enum
+    values: [source_events]
+    class: technical
+    owner: kubernetes
   replay.bytes:
     type: int
     class: technical
@@ -283,6 +301,11 @@ attributes:
     class: technical
     owner: kubernetes
     max_len: 64
+  state:
+    type: enum
+    values: [ended, failed, open, started]
+    class: technical
+    owner: kubernetes
   status:
     type: string
     class: technical
@@ -655,3 +678,119 @@ spans:
     sampling: always_keep_errors
     sources: [plugin]
     attributes: [error.class, error.reason, error.type, k8s.reason, k8s.status_code, omniview.resource.kind_class, outcome, sync_ms, timeout_ms, watch.code]
+
+metrics:
+  omniview.plugin.self.api.duration:
+    instrument: histogram
+    unit: ms
+    buckets: [10, 50, 100, 500, 1000, 5000, 30000]
+    owner: kubernetes
+    expires: never
+    attributes: [operation, outcome]
+    note: "milliseconds, explicit buckets (the SDK diagnostics registry has no exponential histogram); its _count is the API call count; operation is read, write or delete; watches are not timed"
+  omniview.plugin.self.catalog.read.duration:
+    instrument: histogram
+    unit: ms
+    buckets: [0.01, 0.1, 1, 10, 100, 1000, 5000]
+    owner: kubernetes
+    expires: never
+    attributes: [cache, outcome]
+  omniview.plugin.self.catalog.refreshes:
+    instrument: counter
+    unit: "{refresh}"
+    owner: kubernetes
+    expires: never
+    attributes: [outcome]
+  omniview.plugin.self.connection.events:
+    instrument: counter
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [event, outcome]
+    note: "event is check, token_refresh or client_build; outcome is success, failure, canceled, timeout or other"
+  omniview.plugin.self.informer.relists:
+    instrument: counter
+    unit: "{relist}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason]
+    note: "reason is expired or too_large: the watch errors that force the informer to list again"
+  omniview.plugin.self.informer.sources:
+    instrument: gauge
+    unit: "{source}"
+    owner: kubernetes
+    expires: never
+    attributes: []
+  omniview.plugin.self.logs.watch.restarts:
+    instrument: counter
+    unit: "{restart}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason]
+  omniview.plugin.self.native_scan.bytes:
+    instrument: counter
+    unit: "{byte}"
+    owner: kubernetes
+    expires: never
+    attributes: [operation]
+    note: "{byte} and not By: the SDK diagnostics registry rejects upper-case units"
+  omniview.plugin.self.native_scan.ops:
+    instrument: counter
+    unit: "{op}"
+    owner: kubernetes
+    expires: never
+    attributes: [event, operation, outcome, reason]
+    note: "event api_call, page and object carry operation; scan carries outcome; cancellation carries reason; at most 15 series"
+  omniview.plugin.self.portforward.sessions:
+    instrument: counter
+    unit: "{session}"
+    owner: kubernetes
+    expires: never
+    attributes: [state]
+  omniview.plugin.self.relationships.declarations:
+    instrument: counter
+    unit: "{call}"
+    owner: kubernetes
+    expires: never
+    attributes: [outcome]
+  omniview.plugin.self.source.events_dropped:
+    instrument: counter
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason]
+    note: "reason is queue_overflow, unexpected_object_type or unexpected_tombstone_type"
+  omniview.plugin.self.source.queue.depth:
+    instrument: gauge
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [queue]
+    note: "the last depth any source wrote"
+  omniview.plugin.self.source.sync.duration:
+    instrument: histogram
+    unit: ms
+    buckets: [100, 500, 1000, 5000, 10000, 30000, 60000]
+    owner: kubernetes
+    expires: never
+    attributes: [outcome]
+  omniview.plugin.self.watch.errors:
+    instrument: counter
+    unit: "{error}"
+    owner: kubernetes
+    expires: never
+    attributes: [reason]
+    note: "reason is expired, too_large, eof, denied, unavailable, canceled or other"
+  omniview.plugin.self.watch.events:
+    instrument: counter
+    unit: "{event}"
+    owner: kubernetes
+    expires: never
+    attributes: [event]
+    note: "event is added, modified or deleted; informers do not surface bookmarks"
+  omniview.plugin.self.watch.streams:
+    instrument: gauge
+    unit: "{stream}"
+    owner: kubernetes
+    expires: never
+    attributes: [state]
