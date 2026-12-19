@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	sdkdiag "github.com/omniviewdev/plugin-sdk/pkg/diagnostics"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -29,12 +30,29 @@ func TestCatalogDiagnosticsKeepTypedOutcomesWithoutNativeText(t *testing.T) {
 }
 
 func TestClientBuildMetricRejectsIdentifierValues(t *testing.T) {
-	ClientBuild("secret_node", "secret_token")
-	p := point(t, "omniview.plugin.self.client.builds", map[string]string{"operation": "other", "outcome": "other"})
-	if p == nil || p.Value < 1 {
-		t.Fatal("invalid attributes were not classified as other")
+	before := connectionEventCounts(t, "client_build")
+	ClientBuild("secret_token")
+	if got := connectionEventCounts(t, "client_build")["other"] - before["other"]; got != 1 {
+		t.Fatalf("invalid outcome grew other by %v, want 1", got)
 	}
-	if point(t, "omniview.plugin.self.client.builds", map[string]string{"operation": "secret_node", "outcome": "secret_token"}) != nil {
-		t.Fatal("identifier was recorded in metric attributes")
+	metrics, _ := sdkdiag.Default().Snapshot()
+	for _, m := range metrics {
+		for _, p := range m.Points {
+			for _, a := range p.Attrs {
+				if a.Value == "secret_token" {
+					t.Fatal("identifier was recorded in metric attributes")
+				}
+			}
+		}
+	}
+}
+
+func TestTokenRefreshCountsAsConnectionEvent(t *testing.T) {
+	before := connectionEventCounts(t, "token_refresh")
+	TokenRefresh("success")
+	TokenRefresh("failure")
+	after := connectionEventCounts(t, "token_refresh")
+	if after["success"]-before["success"] != 1 || after["failure"]-before["failure"] != 1 {
+		t.Fatalf("token refreshes not counted: before %v after %v", before, after)
 	}
 }

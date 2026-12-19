@@ -13,11 +13,11 @@ import (
 	sdkdiag "github.com/omniviewdev/plugin-sdk/pkg/diagnostics"
 )
 
-func clientBuildCount(t *testing.T, operation, outcome string) float64 {
+func clientBuildCount(t *testing.T, outcome string) float64 {
 	t.Helper()
 	metrics, _ := sdkdiag.Default().Snapshot()
 	for _, metric := range metrics {
-		if metric.Name != "omniview.plugin.self.client.builds" {
+		if metric.Name != "omniview.plugin.self.connection.events" {
 			continue
 		}
 		for _, point := range metric.Points {
@@ -25,7 +25,7 @@ func clientBuildCount(t *testing.T, operation, outcome string) float64 {
 			for _, attr := range point.Attrs {
 				got[strings.ToLower(strings.TrimPrefix(attr.Key.String(), "DIAG_KEY_"))] = attr.Value
 			}
-			if got["operation"] == operation && got["outcome"] == outcome {
+			if got["event"] == "client_build" && got["outcome"] == outcome {
 				return point.Value
 			}
 		}
@@ -42,7 +42,7 @@ func TestLoadResourceKubeClientsRecordsBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	exporter, sink := captureObservability(t)
-	before := clientBuildCount(t, "complete", "success")
+	before := clientBuildCount(t, "success")
 	if _, err := LoadResourceKubeClients(context.Background(), path, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -53,8 +53,8 @@ func TestLoadResourceKubeClientsRecordsBuild(t *testing.T) {
 	if spanAttr(spans[0].Attributes, "outcome") != "success" || spanAttr(spans[0].Attributes, "operation") != "complete" || spanAttr(spans[0].Attributes, "connection") != "" {
 		t.Fatalf("attrs = %v", spans[0].Attributes)
 	}
-	if after := clientBuildCount(t, "complete", "success"); after != before+1 {
-		t.Fatalf("client.builds{complete,success} = %v, want %v", after, before+1)
+	if after := clientBuildCount(t, "success"); after != before+1 {
+		t.Fatalf("connection.events{client_build,success} = %v, want %v", after, before+1)
 	}
 	built := false
 	for _, record := range sink.Records() {
@@ -70,7 +70,7 @@ func TestLoadResourceKubeClientsRecordsBuild(t *testing.T) {
 
 func TestLoadResourceKubeClientsFailureIsRecorded(t *testing.T) {
 	exporter, sink := captureObservability(t)
-	before := clientBuildCount(t, "detect", "failure")
+	before := clientBuildCount(t, "failure")
 	if _, err := LoadResourceKubeClients(context.Background(), filepath.Join(t.TempDir(), "missing-secret-path"), "ctx"); err == nil {
 		t.Fatal("expected error")
 	}
@@ -81,8 +81,8 @@ func TestLoadResourceKubeClientsFailureIsRecorded(t *testing.T) {
 	if spanAttr(spans[0].Attributes, "outcome") != "failure" || spanAttr(spans[0].Attributes, "operation") != "detect" {
 		t.Fatalf("attrs = %v", spans[0].Attributes)
 	}
-	if after := clientBuildCount(t, "detect", "failure"); after != before+1 {
-		t.Fatalf("client.builds{detect,failure} = %v, want %v", after, before+1)
+	if after := clientBuildCount(t, "failure"); after != before+1 {
+		t.Fatalf("connection.events{client_build,failure} = %v, want %v", after, before+1)
 	}
 	warned := false
 	for _, record := range sink.Records() {

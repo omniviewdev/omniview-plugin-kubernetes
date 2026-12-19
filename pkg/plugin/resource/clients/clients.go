@@ -265,6 +265,13 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if source == nil {
 			factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(cs.DynamicClient, DefaultResyncPeriod, namespace, narrow)
 			source = &informerSource{key: key, factory: factory, informer: factory.ForResource(gvr).Informer(), stopCh: make(chan struct{}), done: make(chan struct{})}
+			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
+			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
+				diag.WatchError(err)
+				cache.DefaultWatchErrorHandler(ctx, r, err)
+			}); err != nil {
+				informerLog().Debugw("informer watch error handler not set", diag.ClassifyError(err, false).LogFields()...)
+			}
 			cs.informers[key] = source
 			diag.InformerSources(int(activeInformerSources.Add(1)))
 			informerLog().Debugw("informer source created", informerLogFields(key)...)
