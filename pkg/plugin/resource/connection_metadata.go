@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/sensitive"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"k8s.io/client-go/rest"
@@ -81,7 +82,7 @@ const (
 	FactCapabilities               = "kubernetes.capabilities"
 	FactUnavailableAPIGroups       = "kubernetes.unavailable_api_groups"
 	FactDiscoveryInventoryRevision = "kubernetes.discovery.inventory_revision"
-	FactWorkloadRBACRevision        = "kubernetes.rbac.workload_revision"
+	FactWorkloadRBACRevision       = "kubernetes.rbac.workload_revision"
 
 	FactUserName         = "kubernetes.user.name"
 	FactUserGroups       = "kubernetes.user.groups"
@@ -404,6 +405,7 @@ func sanitizedMetadataEndpoint(config *rest.Config) string {
 	if config == nil || config.Host == "" {
 		return ""
 	}
+	sensitive.Server(config.Host)
 	// Match the REST client's host normalization and configuration-based TLS default.
 	endpoint, _, err := rest.DefaultServerUrlFor(config)
 	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "https" && endpoint.Scheme != "http") {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/discovery"
@@ -118,4 +119,14 @@ func TestConnectionMetadataCanceledRequestKeepsEndpointSibling(t *testing.T) {
 	require.Equal(t, "kind", update.Set["kubernetes.platform"].Value)
 	require.Equal(t, "connection_config", update.Set["kubernetes.platform_source"].Value)
 	require.Contains(t, update.Remove, "cloud.account.id")
+}
+
+func TestSanitizedMetadataEndpointRegistersTheHostAsSensitive(t *testing.T) {
+	sanitizedMetadataEndpoint(&rest.Config{Host: "https://user:pw@meta.literal-host.example:8443/prefix"})
+	got, _ := telemetry.SensitiveLiterals()
+	require.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralServer, Value: "meta.literal-host.example"})
+	require.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralServer, Value: "meta.literal-host.example:8443"})
+	for _, literal := range got {
+		require.NotContains(t, literal.Value, "pw")
+	}
 }
