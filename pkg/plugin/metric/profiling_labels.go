@@ -3,7 +3,7 @@ package metric
 import (
 	"context"
 
-	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 )
@@ -15,7 +15,7 @@ func labelMetricsScan(next func(*types.PluginContext, sdkmetric.ResourceMetricsQ
 		if pc == nil || pc.Context == nil {
 			return next(pc, query)
 		}
-		diag.Do(pc.Context, diag.PhaseMetricsScan, func(context.Context) { response, err = next(pc, query) })
+		telemetry.Phase(pc.Context, telemetry.PhaseList, func(context.Context) { response, err = next(pc, query) })
 		return response, err
 	}
 }

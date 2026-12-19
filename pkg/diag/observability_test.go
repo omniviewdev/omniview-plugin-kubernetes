@@ -35,7 +35,7 @@ func TestClientBuildMetricRejectsIdentifierValues(t *testing.T) {
 	if got := connectionEventCounts(t, "client_build")["other"] - before["other"]; got != 1 {
 		t.Fatalf("invalid outcome grew other by %v, want 1", got)
 	}
-	metrics, _ := sdkdiag.Default().Snapshot()
+	metrics, _ := sdkdiag.Default().SnapshotFor(v2Host)
 	for _, m := range metrics {
 		for _, p := range m.Points {
 			for _, a := range p.Attrs {

@@ -12,9 +12,12 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
+// v2Host is a host that negotiated schema 2: the class keys and the exponential buckets reach it.
+var v2Host = sdkdiag.Options{Schema: sdkdiag.SchemaVersion}
+
 func point(t *testing.T, name string, attrs map[string]string) *lifecyclepb.DiagPoint {
 	t.Helper()
-	metrics, _ := sdkdiag.Default().Snapshot()
+	metrics, _ := sdkdiag.Default().SnapshotFor(v2Host)
 	for _, m := range metrics {
 		if m.Name != name {
 			continue
@@ -80,7 +83,7 @@ func TestTransportClassifiesCallsWithoutRecordingTheRequest(t *testing.T) {
 		t.Error("transport failure not counted")
 	}
 	// Whatever was requested must not appear in any value.
-	metrics, truncated := sdkdiag.Default().Snapshot()
+	metrics, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Error("instruments dropped observations")
 	}
@@ -139,10 +142,11 @@ func TestWatchStreamGaugeFollowsOpenStreams(t *testing.T) {
 
 func TestConnectionChecksFoldIntoClosedOutcomes(t *testing.T) {
 	before := connectionEventCounts(t, "check")
-	ConnectionChecked("CONNECTED")
-	ConnectionChecked("TIMEOUT")
-	ConnectionChecked("FORBIDDEN")
-	ConnectionChecked("some arbitrary error: pods/default/secret")
+	ConnectionChecked("conn-a", "CONNECTED")
+	ConnectionChecked("conn-a", "TIMEOUT")
+	ConnectionChecked("conn-a", "FORBIDDEN")
+	ConnectionChecked("conn-a", "some arbitrary error: pods/default/secret")
+	ConnectionRetired("conn-a")
 	after := connectionEventCounts(t, "check")
 	for _, outcome := range []string{"success", "timeout", "failure", "other"} {
 		if got := after[outcome] - before[outcome]; got != 1 {

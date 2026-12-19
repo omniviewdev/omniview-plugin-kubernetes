@@ -15,7 +15,7 @@ import (
 // instrument here: no namespace, Pod, node, token, URL or error text.
 var (
 	scanOps, _   = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.ops", "{op}")
-	scanBytes, _ = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.bytes", "{byte}")
+	scanBytes, _ = sdkdiag.Default().Counter("omniview.plugin.self.native_scan.bytes", "By")
 )
 
 // The values of the event attribute of native_scan.ops. api_call, page and object carry the scan kind as the operation attribute; scan carries the outcome and cancellation the reason.

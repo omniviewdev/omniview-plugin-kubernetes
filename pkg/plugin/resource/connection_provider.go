@@ -179,7 +179,7 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 	}
 	result, cause, err := p.checkConnection(ctx, conn, client)
 	if err == nil {
-		diag.ConnectionChecked(result.Status)
+		diag.ConnectionChecked(connectionID, result.Status)
 	}
 	span.SetAttributes(attribute.String("status", string(result.Status)), attribute.String("cause", cause))
 	c := diag.EndSpan(span, err, false)

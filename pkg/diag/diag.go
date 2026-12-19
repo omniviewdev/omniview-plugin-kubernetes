@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	// apiDuration also carries the call count (its _count), by operation and outcome. The SDK registry has no exponential histograms, so the buckets are explicit, in milliseconds.
-	apiDuration, _  = sdkdiag.Default().Histogram("omniview.plugin.self.api.duration", "ms", []float64{10, 50, 100, 500, 1000, 5000, 30000})
+	// apiDuration also carries the call count (its _count), by operation and outcome. It is an exponential histogram in milliseconds.
+	apiDuration, _  = sdkdiag.Default().ExpHistogram("omniview.plugin.self.api.duration", "ms")
 	watchStreams, _ = sdkdiag.Default().Gauge("omniview.plugin.self.watch.streams", "{stream}")
 	forwards, _     = sdkdiag.Default().Counter("omniview.plugin.self.portforward.sessions", "{session}")
 
@@ -129,8 +129,9 @@ func (b *watchBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// ConnectionChecked records the result of a connection check as a connection event. The state it resolved to stays on the span; the metric keeps the closed outcome set.
-func ConnectionChecked(code types.ConnectionStatusCode) {
+// ConnectionChecked records the result of a connection check as a connection event, and moves the plugin's health when the connection stops or starts answering. The state it resolved to stays on the span; the metric keeps the closed outcome set. The ID never leaves this package.
+func ConnectionChecked(id string, code types.ConnectionStatusCode) {
+	connectionHealth(id, types.ConnectionStatusCode(strings.ToUpper(string(code))))
 	switch strings.ToLower(string(code)) {
 	case "connected":
 		connectionEvent("check", "success")

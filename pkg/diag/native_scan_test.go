@@ -17,7 +17,7 @@ const nativeScanPrefix = "omniview.plugin.self.native_scan."
 // keyed "metric|key=value,key=value" without the metric prefix.
 func nativeScanSnapshot(t *testing.T) map[string]float64 {
 	t.Helper()
-	metrics, truncated := sdkdiag.Default().Snapshot()
+	metrics, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Fatal("diagnostics dropped an observation")
 	}
@@ -79,7 +79,7 @@ func TestDeclareNativeScanCreatesEverySeriesOnceAndStaysBounded(t *testing.T) {
 		t.Errorf("redeclaration changed state: before=%v after=%v", declared, after)
 	}
 
-	metrics, _ := sdkdiag.Default().Snapshot()
+	metrics, _ := sdkdiag.Default().SnapshotFor(v2Host)
 	if len(metrics) > sdkdiag.MaxMetrics {
 		t.Fatalf("%d metrics exceed the plugin cap of %d", len(metrics), sdkdiag.MaxMetrics)
 	}
@@ -181,7 +181,7 @@ func TestNativeScanRecordersRejectValuesOutsideTheClosedVocabulary(t *testing.T)
 	for _, event := range []string{scanEventAPICall, scanEventPage, scanEventObject, scanEventScan, scanEventCancellation} {
 		allowed[event] = true
 	}
-	metrics, truncated := sdkdiag.Default().Snapshot()
+	metrics, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Error("instruments dropped observations")
 	}
