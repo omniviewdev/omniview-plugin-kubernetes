@@ -11,14 +11,15 @@ import (
 
 	sdkdiag "github.com/omniviewdev/plugin-sdk/pkg/diagnostics"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 )
 
 var (
 	connectionEvents, _  = sdkdiag.Default().Counter("omniview.plugin.self.connection.events", "{event}")
 	informerSources, _   = sdkdiag.Default().Gauge("omniview.plugin.self.informer.sources", "{source}")
-	sourceSync, _        = sdkdiag.Default().Histogram("omniview.plugin.self.source.sync.duration", "ms", []float64{100, 500, 1000, 5000, 10000, 30000, 60000})
+	sourceSync, _        = sdkdiag.Default().ExpHistogram("omniview.plugin.self.source.sync.duration", "ms")
 	catalogRefreshes, _  = sdkdiag.Default().Counter("omniview.plugin.self.catalog.refreshes", "{refresh}")
-	catalogReads, _      = sdkdiag.Default().Histogram("omniview.plugin.self.catalog.read.duration", "ms", []float64{0.01, 0.1, 1, 10, 100, 1000, 5000})
+	catalogReads, _      = sdkdiag.Default().ExpHistogram("omniview.plugin.self.catalog.read.duration", "ms")
 	declarations, _      = sdkdiag.Default().Counter("omniview.plugin.self.relationships.declarations", "{call}")
 	logsWatchRestarts, _ = sdkdiag.Default().Counter("omniview.plugin.self.logs.watch.restarts", "{restart}")
 	watchEvents, _       = sdkdiag.Default().Counter("omniview.plugin.self.watch.events", "{event}")
@@ -58,7 +59,9 @@ func ClientBuild(outcome string) { connectionEvent("client_build", outcome) }
 
 func InformerSources(n int) { informerSources.Set(float64(n)) }
 func SourceSync(d time.Duration, outcome string) {
-	sourceSync.Observe(milliseconds(d), safeAttr(sdkdiag.KeyOutcome, metricOutcome(outcome)))
+	outcome = metricOutcome(outcome)
+	sourceSync.Observe(milliseconds(d), safeAttr(sdkdiag.KeyOutcome, outcome))
+	sourceSyncHealth(outcome)
 }
 func CatalogRefresh(outcome string) {
 	catalogRefreshes.Add(1, safeAttr(sdkdiag.KeyOutcome, metricOutcome(outcome)))
@@ -144,14 +147,17 @@ func SourceEventDropped(reason string) {
 		reason = "other"
 	}
 	sourceEventsDrop.Add(1, attr(sdkdiag.KeyReason, reason))
+	if reason == DropQueueOverflow {
+		telemetry.Health().Degrade(telemetry.HealthQueueOverflow, telemetry.HealthScopePlugin)
+	}
 }
 
 // WatchError counts one watch an informer lost, by closed reason, and a relist when the loss forces one (the resource version expired or is too large).
 func WatchError(err error) {
 	reason := watchErrorReason(err)
-	watchErrors.Add(1, attr(sdkdiag.KeyReason, reason))
+	watchErrors.Add(1, attr(sdkdiag.KeyReasonClass, reason))
 	if reason == "expired" || reason == "too_large" {
-		informerRelists.Add(1, attr(sdkdiag.KeyReason, reason))
+		informerRelists.Add(1, attr(sdkdiag.KeyReasonClass, reason))
 	}
 }
 

@@ -755,9 +755,9 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	if s.facts != nil {
 		extractor = s.facts.For(request.Target.Provider, request.Target.Authority)
 	}
-	observation := diag.LabelFunc(ctx, diag.PhaseConvert, func(event sourceEvent) (resource.SourceObservation, error) {
+	observation := func(event sourceEvent) (resource.SourceObservation, error) {
 		return sourceObservation(s.resourceType, request.Target, request.Representation, extractor, event)
-	})
+	}
 	batch := make([]resource.SourceObservation, 0, resource.MaxSourceBatchItems)
 	for _, u := range staging {
 		item, err := observation(sourceEvent{kind: "add", object: u})

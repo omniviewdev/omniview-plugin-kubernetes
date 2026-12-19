@@ -18,6 +18,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -57,7 +58,7 @@ func LoadResourceKubeClients(ctx context.Context, path, kubeContext string) (*Ku
 	progress := resourceBuildProgress{operation: "detect", strategy: "unknown", span: span}
 	var bundle *KubeClientBundle
 	var err error
-	diag.Do(ctx, diag.PhaseClientBuild, func(ctx context.Context) {
+	telemetry.Phase(ctx, telemetry.PhaseConnect, func(ctx context.Context) {
 		bundle, err = buildResourceKubeClients(ctx, path, kubeContext, &progress)
 	})
 	span.SetAttributes(attribute.String("operation", progress.operation))

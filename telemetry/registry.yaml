@@ -12,7 +12,7 @@
 version: 1
 
 # Metrics are the plugin's own diagnostics (sdkdiag registry); the SDK adds four sdk.* metrics to the same
-# registry, which holds 24 at most. pkg/diag.TestMetricInventoryIsDeclared holds this section to the code.
+# registry; a schema 2 host grants 32 by default (24 to a schema 1 host). pkg/diag.TestMetricInventoryIsDeclared holds this section to the code.
 
 attributes:
   action:
@@ -379,6 +379,11 @@ attributes:
     class: technical
     owner: kubernetes
     max_len: 64
+  reason_class:
+    type: enum
+    values: [canceled, denied, eof, expired, other, too_large, unavailable]
+    class: technical
+    owner: kubernetes
   selected_ready:
     type: bool
     class: technical
@@ -683,15 +688,15 @@ metrics:
   omniview.plugin.self.api.duration:
     instrument: histogram
     unit: ms
-    buckets: [10, 50, 100, 500, 1000, 5000, 30000]
+    aggregation: exponential
     owner: kubernetes
     expires: never
     attributes: [operation, outcome]
-    note: "milliseconds, explicit buckets (the SDK diagnostics registry has no exponential histogram); its _count is the API call count; operation is read, write or delete; watches are not timed"
+    note: "milliseconds, exponential buckets; its _count is the API call count; operation is read, write or delete; watches are not timed"
   omniview.plugin.self.catalog.read.duration:
     instrument: histogram
     unit: ms
-    buckets: [0.01, 0.1, 1, 10, 100, 1000, 5000]
+    aggregation: exponential
     owner: kubernetes
     expires: never
     attributes: [cache, outcome]
@@ -713,8 +718,8 @@ metrics:
     unit: "{relist}"
     owner: kubernetes
     expires: never
-    attributes: [reason]
-    note: "reason is expired or too_large: the watch errors that force the informer to list again"
+    attributes: [reason_class]
+    note: "reason_class is expired or too_large: the watch errors that force the informer to list again"
   omniview.plugin.self.informer.sources:
     instrument: gauge
     unit: "{source}"
@@ -729,11 +734,10 @@ metrics:
     attributes: [reason]
   omniview.plugin.self.native_scan.bytes:
     instrument: counter
-    unit: "{byte}"
+    unit: By
     owner: kubernetes
     expires: never
     attributes: [operation]
-    note: "{byte} and not By: the SDK diagnostics registry rejects upper-case units"
   omniview.plugin.self.native_scan.ops:
     instrument: counter
     unit: "{op}"
@@ -770,7 +774,7 @@ metrics:
   omniview.plugin.self.source.sync.duration:
     instrument: histogram
     unit: ms
-    buckets: [100, 500, 1000, 5000, 10000, 30000, 60000]
+    aggregation: exponential
     owner: kubernetes
     expires: never
     attributes: [outcome]
@@ -779,8 +783,8 @@ metrics:
     unit: "{error}"
     owner: kubernetes
     expires: never
-    attributes: [reason]
-    note: "reason is expired, too_large, eof, denied, unavailable, canceled or other"
+    attributes: [reason_class]
+    note: "reason_class is expired, too_large, eof, denied, unavailable, canceled or other"
   omniview.plugin.self.watch.events:
     instrument: counter
     unit: "{event}"

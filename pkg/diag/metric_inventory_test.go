@@ -20,19 +20,21 @@ import (
 
 	sdkdiag "github.com/omniviewdev/plugin-sdk/pkg/diagnostics"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry/registry"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry/telemetrytest"
 	lifecyclepb "github.com/omniviewdev/plugin-sdk/proto/v1/lifecycle"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// sdkMetrics is how many metrics plugin-sdk registers in the same registry (sdk.rejections, sdk.streams, sdk.connection.transitions, sdk.panics). They count against sdkdiag.MaxMetrics.
+// sdkMetrics is how many metrics plugin-sdk registers in the same registry (sdk.rejections, sdk.streams, sdk.connection.transitions, sdk.panics). They count against the metric budget of the host.
 const sdkMetrics = 4
 
 // metricsOfTheCode is one metric the plugin registers: where the code names it, its instrument, unit and explicit buckets.
 type codeMetric struct {
 	instrument string
 	unit       string
-	buckets    []float64
+	// exponential is set for a histogram registered with ExpHistogram.
+	exponential bool
 }
 
 // codeMetrics reads every sdkdiag.Default().Counter|Gauge|Histogram call of the plugin's source. A registration whose name or unit is not a literal fails the test: the inventory could not see it.
@@ -60,7 +62,7 @@ func codeMetrics(t *testing.T) map[string]codeMetric {
 			if !ok {
 				return true
 			}
-			instrument := map[string]string{"Counter": "counter", "Gauge": "gauge", "Histogram": "histogram"}[sel.Sel.Name]
+			instrument := map[string]string{"Counter": "counter", "Gauge": "gauge", "Histogram": "histogram", "ExpHistogram": "histogram"}[sel.Sel.Name]
 			def, isCall := sel.X.(*ast.CallExpr)
 			if instrument == "" || !isCall {
 				return true
@@ -84,20 +86,10 @@ func codeMetrics(t *testing.T) map[string]codeMetric {
 				v, _ := strconv.Unquote(lit.Value)
 				return v
 			}
-			m := codeMetric{instrument: instrument, unit: literal(1)}
-			if instrument == "histogram" && len(call.Args) == 3 {
-				if comp, ok := call.Args[2].(*ast.CompositeLit); ok {
-					for _, el := range comp.Elts {
-						lit, ok := el.(*ast.BasicLit)
-						if !ok {
-							t.Errorf("%s: bucket bounds must be literals", fset.Position(el.Pos()))
-							continue
-						}
-						v, _ := strconv.ParseFloat(lit.Value, 64)
-						m.buckets = append(m.buckets, v)
-					}
-				}
+			if sel.Sel.Name == "Histogram" {
+				t.Errorf("%s: histograms are exponential: use ExpHistogram", fset.Position(call.Pos()))
 			}
+			m := codeMetric{instrument: instrument, unit: literal(1), exponential: sel.Sel.Name == "ExpHistogram"}
 			name := literal(0)
 			if _, dup := found[name]; dup {
 				t.Errorf("%s: metric %q is registered twice", fset.Position(call.Pos()), name)
@@ -124,7 +116,7 @@ func driveEveryMetric(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	ConnectionChecked("CONNECTED")
+	ConnectionChecked("conn-a", "CONNECTED")
 	TokenRefresh("success")
 	ClientBuild("success")
 	PortForward("started")
@@ -165,16 +157,13 @@ func TestMetricInventoryIsDeclared(t *testing.T) {
 		if declared.Instrument != m.instrument || declared.Unit != m.unit {
 			t.Errorf("metric %q is a %s in %s in the code, a %s in %s in telemetry/registry.yaml", name, m.instrument, m.unit, declared.Instrument, declared.Unit)
 		}
-		if declared.Aggregation == registry.AggregationExponential {
-			t.Errorf("metric %q is declared exponential, but the SDK diagnostics registry only has explicit buckets", name)
-		}
-		if !slices.Equal(declared.Buckets, m.buckets) {
-			t.Errorf("metric %q has buckets %v in the code, %v in telemetry/registry.yaml", name, m.buckets, declared.Buckets)
+		if declared.Exponential() != m.exponential || len(declared.Buckets) != 0 {
+			t.Errorf("metric %q is exponential=%v in the code, exponential=%v with buckets %v in telemetry/registry.yaml", name, m.exponential, declared.Exponential(), declared.Buckets)
 		}
 		if m.instrument == "histogram" && m.unit != "ms" {
 			t.Errorf("histogram %q is in %q; durations are in ms", name, m.unit)
 		}
-		if strings.Contains(m.unit, "By") || m.unit == "1" || m.unit == "s" || m.unit == "bytes" {
+		if m.unit == "1" || m.unit == "s" || m.unit == "bytes" || m.unit == "{byte}" {
 			t.Errorf("metric %q has the legacy unit %q", name, m.unit)
 		}
 		if !sdkdiag.ValidName(name) || !sdkdiag.ValidUnit(m.unit) {
@@ -186,19 +175,17 @@ func TestMetricInventoryIsDeclared(t *testing.T) {
 			t.Errorf("metric %q is declared in telemetry/registry.yaml, and no code registers it", name)
 		}
 	}
-	if len(code)+sdkMetrics > sdkdiag.MaxMetrics {
-		t.Errorf("%d plugin metrics and %d SDK metrics exceed the cap of %d", len(code), sdkMetrics, sdkdiag.MaxMetrics)
-	}
 
 	driveEveryMetric(t)
-	snapshot, truncated := sdkdiag.Default().Snapshot()
+	snapshot, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Error("instruments dropped observations")
 	}
+	telemetrytest.AssertDiagnosticsBudget(t, snapshot, v2Host)
 	seen := map[string]map[string]bool{}
 	for _, metric := range snapshot {
 		name := metric.GetName()
-		if strings.HasPrefix(name, "omniview.plugin.self.sdk.") {
+		if strings.HasPrefix(name, "omniview.plugin.self.sdk.") || strings.HasPrefix(name, sdkdiag.RuntimePrefix) {
 			continue
 		}
 		declared, ok := reg.Metrics[name]
@@ -235,13 +222,17 @@ func TestMetricInventoryIsDeclared(t *testing.T) {
 	}
 }
 
+// TestMetricSlotBudget holds the plugin and the SDK's own metrics to the budget of every host: the 24 of a schema 1 host and the 32 of a schema 2 host that grants no more.
 func TestMetricSlotBudget(t *testing.T) {
 	reg, err := registry.LoadFile(inventoryFragment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(reg.Metrics); n+sdkMetrics > 24 {
-		t.Fatalf("%d metrics and %d SDK metrics exceed the 24 slots", n, sdkMetrics)
+	for _, opts := range []sdkdiag.Options{{}, v2Host} {
+		budget := telemetrytest.MetricBudget(opts)
+		if n := len(reg.Metrics); n+sdkMetrics > budget {
+			t.Errorf("schema %d: %d metrics and %d SDK metrics exceed the %d slots", opts.Schema, n, sdkMetrics, budget)
+		}
 	}
 	for _, dropped := range []string{"api.calls", "connection.checks", "auth.token_refreshes", "client.builds", "native_scan.api_calls", "native_scan.pages", "native_scan.objects", "native_scan.scans", "native_scan.cancellations"} {
 		if _, ok := reg.Metrics["omniview.plugin.self."+dropped]; ok {
@@ -376,7 +367,7 @@ func TestWatchErrorsAreClassifiedAndExpiryCountsARelist(t *testing.T) {
 		{context.Canceled, "canceled", false},
 		{errors.New("pods/default/secret-pod: boom"), "other", false},
 	} {
-		attrs := map[string]string{"reason": tc.reason}
+		attrs := map[string]string{"reason_class": tc.reason}
 		errs0, rel0 := counterValue(t, errorsName, attrs), counterValue(t, relists, attrs)
 		WatchError(tc.err)
 		if got := counterValue(t, errorsName, attrs) - errs0; got != 1 {

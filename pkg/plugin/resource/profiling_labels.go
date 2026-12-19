@@ -3,9 +3,9 @@ package resource
 import (
 	"context"
 
-	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
 
@@ -13,7 +13,7 @@ import (
 // acquisition with the connect phase.
 func labelConnectStart(next func(context.Context, types.Connection, *clients.ClientSet) error) func(context.Context, types.Connection, *clients.ClientSet) error {
 	return func(ctx context.Context, connection types.Connection, client *clients.ClientSet) (err error) {
-		diag.Do(ctx, diag.PhaseConnect, func(ctx context.Context) { err = next(ctx, connection, client) })
+		telemetry.Phase(ctx, telemetry.PhaseConnect, func(ctx context.Context) { err = next(ctx, connection, client) })
 		return err
 	}
 }
@@ -22,7 +22,7 @@ func labelConnectStart(next func(context.Context, types.Connection, *clients.Cli
 // snapshot delivery and the live loop) with the source phase.
 func labelSource(next func(context.Context, *clients.ClientSet, resourcev2.SourceRequest, resourcev2.SourceEmitter) error) func(context.Context, *clients.ClientSet, resourcev2.SourceRequest, resourcev2.SourceEmitter) error {
 	return func(ctx context.Context, client *clients.ClientSet, request resourcev2.SourceRequest, emit resourcev2.SourceEmitter) (err error) {
-		diag.Do(ctx, diag.PhaseSource, func(ctx context.Context) { err = next(ctx, client, request, emit) })
+		telemetry.Phase(ctx, telemetry.PhaseSync, func(ctx context.Context) { err = next(ctx, client, request, emit) })
 		return err
 	}
 }

@@ -17,6 +17,7 @@ import (
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"go.uber.org/zap"
 )
@@ -132,6 +133,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 			CheckConnection: provider.checkConnection,
 			OnStart:         labelConnectStart(provider.startNativeConnectionCatalogWatch),
 			OnStop: func(_ context.Context, connection types.Connection, client *clients.ClientSet) error {
+				diag.ConnectionRetired(connection.ID)
 				if provider.retireNativeCatalog(connection.ID, client) {
 					retireMetrics(connection.ID)
 				}
@@ -316,7 +318,7 @@ func (p *kubernetesProvider) Catalog(ctx context.Context, request resourcev2.Cat
 
 		var projected resourcev2.Catalog
 		var err error
-		diag.Do(ctx, diag.PhaseCatalog, func(ctx context.Context) {
+		telemetry.Phase(ctx, telemetry.PhaseList, func(ctx context.Context) {
 			projected, err = p.Controller.Catalog(ctx, request)
 		})
 		p.mu.Lock()
