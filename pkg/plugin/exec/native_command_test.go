@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/pluginid"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
 	"github.com/stretchr/testify/assert"
@@ -374,4 +376,16 @@ func TestDefaultClientProviderNeverReadsTheIDAsTheContext(t *testing.T) {
 	_, err := defaultClientProvider(f.ctx)
 
 	require.ErrorIs(t, err, connid.ErrNoContext)
+}
+
+// The API server host of the selected cluster is registered for redaction, with and without a port.
+func TestNativeKubeconfigRegistersTheServerHostAsSensitive(t *testing.T) {
+	f := newNativeFixture(t)
+	_, _, config, err := nativeKubeconfig(f.ctx.Connection)
+	require.NoError(t, err)
+	u, err := url.Parse(config.Host)
+	require.NoError(t, err)
+
+	got, _ := telemetry.SensitiveLiterals()
+	assert.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralServer, Value: u.Hostname()})
 }

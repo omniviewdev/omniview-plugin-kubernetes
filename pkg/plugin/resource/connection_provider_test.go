@@ -10,6 +10,7 @@ import (
 	"time"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	pkgsettings "github.com/omniviewdev/plugin-sdk/settings"
 	"github.com/omniviewdev/plugin-sdk/settings/settingstest"
 	"github.com/stretchr/testify/assert"
@@ -303,4 +304,15 @@ func TestGetNamespacesUsesNativeNames(t *testing.T) {
 	require.ElementsMatch(t, []string{"default", "team-a"}, namespaces)
 	_, err = p.GetNamespaces(context.Background(), nil)
 	require.ErrorContains(t, err, "client is required")
+}
+
+func TestGetNamespacesRegistersNamesAsSensitive(t *testing.T) {
+	p := &kubeConnectionProvider{logger: zap.NewNop().Sugar()}
+	client := &clients.ClientSet{KubeClient: k8sfake.NewClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "literal-namespace-a"}},
+	)}
+	_, err := p.GetNamespaces(context.Background(), client)
+	require.NoError(t, err)
+	got, _ := telemetry.SensitiveLiterals()
+	require.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralNamespace, Value: "literal-namespace-a"})
 }

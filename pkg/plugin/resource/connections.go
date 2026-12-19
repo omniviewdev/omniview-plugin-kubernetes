@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/omniview/kubernetes/pkg/connid"
+	"github.com/omniview/kubernetes/pkg/sensitive"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -96,7 +97,14 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 	keysOf := make(map[string][]link.ConnectionKey, len(config.Clusters))
 	left := 0
 
+	for _, cluster := range config.Clusters {
+		if cluster != nil {
+			sensitive.Server(cluster.Server)
+		}
+	}
+
 	for contextName, context := range config.Contexts {
+		sensitive.Context(contextName)
 		name, description := connectionDisplay(contextName)
 		labels := map[string]interface{}{
 			LabelKubeconfigPath:    utils.DeexpandTilde(kubeconfigPath),

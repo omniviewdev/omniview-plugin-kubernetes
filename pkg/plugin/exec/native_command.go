@@ -9,6 +9,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/sensitive"
 	pluginutils "github.com/omniview/kubernetes/pkg/utils"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -215,6 +216,7 @@ func nativeKubeconfig(connection *types.Connection) (string, string, *rest.Confi
 	} else {
 		return unsupported("auth_info_missing")
 	}
+	sensitive.Server(raw.Clusters[selected.Cluster].Server)
 	config, err := loader.ClientConfig()
 	if err != nil {
 		return unsupported("client_config_failed")

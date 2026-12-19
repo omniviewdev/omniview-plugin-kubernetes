@@ -19,6 +19,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/sensitive"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -316,6 +317,7 @@ func (p *kubeConnectionProvider) GetNamespaces(ctx context.Context, client *clie
 			if len(namespaces) >= resource.MaxValueNodes || bytes > resource.MaxDocumentBytes {
 				return nil, resource.NewError("RESOURCE_LIMIT", "Namespace discovery exceeds the finite output policy")
 			}
+			sensitive.Namespace(namespace.Name)
 			namespaces = append(namespaces, namespace.Name)
 		}
 		continuation = page.Continue

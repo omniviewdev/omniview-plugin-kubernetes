@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
 
+	"github.com/omniviewdev/plugin-sdk/pkg/telemetry"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
@@ -707,4 +708,31 @@ users:
 		assert.NotContains(t, strings.ToLower(string(all)), "hunter2", conn.Name)
 		assert.Equal(t, "https://10.0.0.1:6443/", conn.Labels[LabelKubernetesServer])
 	}
+}
+
+func TestConnectionsFromKubeconfig_RegistersContextsAndServersAsSensitive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://api.literal-cluster.example:6443
+  name: cluster-a
+contexts:
+- context:
+    cluster: cluster-a
+    user: user-a
+  name: literal-context-a
+users:
+- name: user-a
+  user: {}
+`), 0o600))
+
+	_, _, err := connectionsFromKubeconfig(path)
+	require.NoError(t, err)
+
+	got, _ := telemetry.SensitiveLiterals()
+	assert.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralContext, Value: "literal-context-a"})
+	assert.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralServer, Value: "api.literal-cluster.example"})
+	assert.Contains(t, got, telemetry.SensitiveLiteral{Kind: telemetry.LiteralServer, Value: "api.literal-cluster.example:6443"})
 }
