@@ -367,7 +367,8 @@ func TestLastLeaseCloseEmitsRetireSpan(t *testing.T) {
 			attributes[string(attr.Key)] = attr.Value.String()
 		}
 		require.Equal(t, "last_lease", attributes["trigger"])
-		require.Equal(t, "pods", attributes["resource.type"])
+		require.Equal(t, "core", attributes["omniview.resource.kind_class"])
+		require.NotContains(t, attributes, "resource.type")
 		require.Equal(t, "success", attributes["outcome"])
 	}
 	require.True(t, found, "last lease close must emit kubernetes.informer.retire")

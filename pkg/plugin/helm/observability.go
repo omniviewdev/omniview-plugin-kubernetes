@@ -3,7 +3,6 @@ package helm
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -79,7 +78,36 @@ func traceRepoIndex(ctx context.Context, log *zap.SugaredLogger, repoName, kind 
 	return err
 }
 
-// releaseOpSpanName maps a known Helm release action to its span name.
+// releaseOpSpanName maps a known Helm release action to its span name: one constant per action.
 func releaseOpSpanName(actionID string) string {
-	return "kubernetes.helm.release." + strings.ReplaceAll(actionID, "-", "_")
+	switch actionID {
+	case "upgrade":
+		return "kubernetes.helm.release.upgrade"
+	case "rollback":
+		return "kubernetes.helm.release.rollback"
+	case "uninstall":
+		return "kubernetes.helm.release.uninstall"
+	case "get-values":
+		return "kubernetes.helm.release.get_values"
+	case "get-manifest":
+		return "kubernetes.helm.release.get_manifest"
+	case "get-notes":
+		return "kubernetes.helm.release.get_notes"
+	case "get-hooks":
+		return "kubernetes.helm.release.get_hooks"
+	case "get-history":
+		return "kubernetes.helm.release.get_history"
+	case "install":
+		return "kubernetes.helm.release.install"
+	case "dry-run-install":
+		return "kubernetes.helm.release.dry_run_install"
+	case "dry-run-upgrade":
+		return "kubernetes.helm.release.dry_run_upgrade"
+	case "diff-revisions":
+		return "kubernetes.helm.release.diff_revisions"
+	case "test":
+		return "kubernetes.helm.release.test"
+	default:
+		return "kubernetes.helm.release.other"
+	}
 }

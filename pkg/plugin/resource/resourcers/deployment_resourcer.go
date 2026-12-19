@@ -146,7 +146,7 @@ func (d *DeploymentResourcer) PreviewAction(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (preview sdkaction.Preview, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", input.Action+".preview", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", input.Action, true, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -195,7 +195,7 @@ func (d *DeploymentResourcer) executeRestart(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (result resource.Value, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "restart", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "restart", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -220,7 +220,7 @@ func (d *DeploymentResourcer) streamRestart(
 	input resource.ActionRequest,
 	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "restart", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "restart", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -329,7 +329,7 @@ func (d *DeploymentResourcer) executeScale(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (result resource.Value, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "scale", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", "scale", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -364,7 +364,7 @@ func (d *DeploymentResourcer) executePauseResume(
 	if !paused {
 		action = "resume"
 	}
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", action, input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "deployment", action, false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {

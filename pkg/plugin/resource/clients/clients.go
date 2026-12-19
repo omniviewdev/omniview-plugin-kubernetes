@@ -116,7 +116,7 @@ func informerWarn(msg string, key informerKey, extra ...any) {
 func retireSpan(ctx context.Context, key informerKey, trigger string, leases int) (context.Context, func(error)) {
 	ctx, span := diag.Tracer().Start(ctx, "kubernetes.informer.retire")
 	span.SetAttributes(
-		attribute.String("resource.type", key.resource.Resource),
+		diag.KindClass(key.resource.Group),
 		attribute.String("trigger", trigger),
 		attribute.Int("leases", leases),
 	)

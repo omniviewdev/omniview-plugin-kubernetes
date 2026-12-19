@@ -19,10 +19,11 @@ type rolloutDiagnostic struct {
 	action, stage, operation                        string
 	connection, resourceType, resourceID, namespace string
 	observationErr                                  error
+	preview                                         bool
 }
 
-func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, action string, input resource.ActionRequest) (context.Context, *rolloutDiagnostic) {
-	ctx, span := diag.Tracer().Start(ctx, "kubernetes."+kind+"."+action)
+func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, action string, preview bool, input resource.ActionRequest) (context.Context, *rolloutDiagnostic) {
+	ctx, span := startActionSpan(ctx, kind, action, preview)
 	namespace, _ := nativeRequestNamespace(input.Reference.Address.Scope)
 	resourceType := ""
 	switch kind {
@@ -33,7 +34,7 @@ func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, a
 	case "daemonset":
 		resourceType = "k8s:apps/daemonsets"
 	}
-	return ctx, &rolloutDiagnostic{span: span, log: log, action: action, stage: "validation", operation: "validate",
+	return ctx, &rolloutDiagnostic{span: span, log: log, action: action, preview: preview, stage: "validation", operation: "validate",
 		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace}
 }
 
@@ -63,9 +64,9 @@ func (d *rolloutDiagnostic) finish(err error) {
 	if err != nil {
 		d.span.SetStatus(codes.Error, class)
 	}
-	attrs := []attribute.KeyValue{attribute.String("plugin", "kubernetes"), attribute.String("resource.type", d.resourceType),
-		attribute.String("action", d.action), attribute.String("stage", d.stage), attribute.String("operation", d.operation), attribute.String("outcome", outcome)}
-	fields := []interface{}{"plugin", "kubernetes", "resource_type", d.resourceType, "connection", d.connection, "resource_id", d.resourceID, "resource_namespace", d.namespace, "action", d.action, "stage", d.stage, "operation", d.operation, "outcome", outcome}
+	attrs := []attribute.KeyValue{attribute.String("plugin", "kubernetes"),
+		attribute.String("stage", d.stage), attribute.String("operation", d.operation), attribute.String("outcome", outcome)}
+	fields := []interface{}{"plugin", "kubernetes", "resource_type", d.resourceType, "mode", diag.ActionMode(d.preview).Value.AsString(), "connection", d.connection, "resource_id", d.resourceID, "resource_namespace", d.namespace, "action", d.action, "stage", d.stage, "operation", d.operation, "outcome", outcome}
 	if err != nil {
 		attrs = append(attrs, attribute.String("error.class", class))
 		fields = append(fields, "error_class", class)

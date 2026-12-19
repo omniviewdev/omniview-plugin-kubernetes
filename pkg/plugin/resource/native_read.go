@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -34,7 +35,7 @@ const (
 // resource type to a discovered GVR and supplies its catalog representation.
 // derive, when not nil, derives the object's facts into the record.
 func NativeGet(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.GetRequest, representation resourcev2.Representation) (result resourcev2.Record, retErr error) {
-	ctx, crud := startNativeCRUD(ctx, "get", request.Reference.Address.Type, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
+	ctx, crud := startNativeCRUD(ctx, "get", request.Reference.Address.Type, gvr, namespaced, nativeScopeNamespace(request.Reference.Address.Scope), request.Reference.Address.ID)
 	defer func() { crud.end(retErr) }()
 	if err := ctx.Err(); err != nil {
 		return resourcev2.Record{}, err
@@ -117,10 +118,10 @@ func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Inter
 // all join, because the wire budget ends the page or the transport refuses the
 // response as too large, the same position is requested again with fewer items.
 func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string) (result resourcev2.SourcePage, retErr error) {
-	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, "", "")
+	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, gvr, namespaced, "", "")
 	extractor := derive.For(request.Target.Provider, request.Target.Authority)
 	defer func() {
-		crud.end(retErr, attribute.Int("items", len(result.Records)), attribute.Bool("continued", request.Cursor != nil), attribute.String("count", result.Count.Kind))
+		crud.end(retErr, attribute.Int("items", len(result.Records)), diag.CountBucket(len(result.Records)), attribute.Bool("continued", request.Cursor != nil), attribute.String("count", result.Count.Kind))
 	}()
 	if err := ctx.Err(); err != nil {
 		return resourcev2.SourcePage{}, err
@@ -137,6 +138,7 @@ func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.I
 	}
 	slots := selection.slots()
 	crud.span.SetAttributes(attribute.Int("namespaces", len(selection.namespaces)), attribute.Int("names", len(selection.names)))
+	crud.span.SetAttributes(diag.Scope(namespaced, selectedNamespace(selection.namespaces)))
 	binding, err := nativeCursorBinding(request, gvr, namespaced, selection, selector)
 	if err != nil {
 		return resourcev2.SourcePage{}, err
@@ -620,4 +622,17 @@ func encodeNativeCursor(cursor nativeReadCursor) (string, error) {
 		return "", resourcev2.NewError("RESOURCE_LIMIT", "The native source cursor exceeded the adapter limit")
 	}
 	return token, nil
+}
+
+// selectedNamespace is "" when a read selects every namespace, else a namespace it selects; the span keeps only whether there is one.
+func selectedNamespace(namespaces []string) string {
+	for _, namespace := range namespaces {
+		if namespace == metav1.NamespaceAll {
+			return metav1.NamespaceAll
+		}
+	}
+	if len(namespaces) == 0 {
+		return metav1.NamespaceAll
+	}
+	return namespaces[0]
 }

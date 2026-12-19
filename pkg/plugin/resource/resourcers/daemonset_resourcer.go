@@ -95,7 +95,7 @@ func (d *DaemonSetResourcer) PreviewAction(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (preview sdkaction.Preview, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", input.Action+".preview", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", input.Action, true, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -130,7 +130,7 @@ func (d *DaemonSetResourcer) executeRestart(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (result resource.Value, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", "restart", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", "restart", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -154,7 +154,7 @@ func (d *DaemonSetResourcer) streamRestart(
 	input resource.ActionRequest,
 	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", "restart", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, d.log, "daemonset", "restart", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {

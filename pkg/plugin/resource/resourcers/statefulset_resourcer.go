@@ -115,7 +115,7 @@ func (s *StatefulSetResourcer) PreviewAction(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (preview sdkaction.Preview, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", input.Action+".preview", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", input.Action, true, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -159,7 +159,7 @@ func (s *StatefulSetResourcer) executeRestart(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (result resource.Value, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "restart", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "restart", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -183,7 +183,7 @@ func (s *StatefulSetResourcer) streamRestart(
 	input resource.ActionRequest,
 	stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation],
 ) (resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "restart", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "restart", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {
@@ -293,7 +293,7 @@ func (s *StatefulSetResourcer) executeScale(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (result resource.Value, resultErr error) {
-	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "scale", input)
+	ctx, diagnostic := startRolloutDiagnostic(ctx, s.log, "statefulset", "scale", false, input)
 	defer func() { diagnostic.finish(resultErr) }()
 	namespace, scopeErr := nativeRequestNamespace(input.Reference.Address.Scope)
 	if scopeErr != nil {

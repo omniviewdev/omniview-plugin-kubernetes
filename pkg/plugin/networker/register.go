@@ -438,7 +438,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 // tunnel itself outlives it and is described by logs.
 func startForwardSetupSpan(ctx context.Context, kind, resourceKey string) trace.Span {
 	_, span := diag.Tracer().Start(ctx, "kubernetes.portforward.session.open", trace.WithAttributes(
-		attribute.String("resource.type", resourceKey),
+		diag.KindClassOfType(resourceKey),
 		attribute.String("forward.kind", kind),
 	))
 	return span
