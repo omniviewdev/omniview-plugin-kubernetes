@@ -1323,19 +1323,20 @@ describe('the early first page of the binding', () => {
   });
 
   // The host adds other plugins' items to a row's menu from the point and the facts `rowOutlet` gives the row, without asking the page whether it can be acted on: the rows of the early first page are not rows to offer them for.
+  const located = (name: string): HostRecord => {
+    const made = hostRecord({
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name, namespace: 'checkout', uid: `uid-${name}` },
+      spec: { nodeName: 'node-a', containers: [{ name: 'web' }] },
+      status: { phase: 'Running' },
+    }, `row:checkout/${name}`);
+    made.route = target.route;
+    made.record.reference.address.authority = target.authority;
+    made.record.reference.incarnation = `uid-${name}`;
+    return made;
+  };
+
   it('withholds the extension point of a row\'s menu from the rows of the early first page, and gives it for the rows of the snapshot', async () => {
-    const located = (name: string): HostRecord => {
-      const made = hostRecord({
-        apiVersion: 'v1', kind: 'Pod',
-        metadata: { name, namespace: 'checkout', uid: `uid-${name}` },
-        spec: { nodeName: 'node-a', containers: [{ name: 'web' }] },
-        status: { phase: 'Running' },
-      }, `row:checkout/${name}`);
-      made.route = target.route;
-      made.record.reference.address.authority = target.authority;
-      made.record.reference.incarnation = `uid-${name}`;
-      return made;
-    };
     const { rowOutlet } = listDefinition(podDefinition, detailTarget);
     answer({ page: [located('alpha')], nextCursor: 'more' });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'outlet-gate', connectionID: 'kind-a', filterList: true }));
@@ -1348,6 +1349,29 @@ describe('the early first page of the binding', () => {
     // The row that stood for the page's is the snapshot's row: it is not withheld any longer.
     expect(result.current.rows[0]).toBe(row);
     expect(rowOutlet?.(row)).toMatchObject({ point: expect.any(String) });
+  });
+
+  // Readers of one binding share the rows of its records, so what is withheld of a row is withheld for as long as any reader holds it as a page row: a reader that goes gives up its own hold and no other's.
+  it('keeps the extension point withheld from the rows of the page while another reader of the binding holds them, and gives it once none does', async () => {
+    const { rowOutlet } = listDefinition(podDefinition, detailTarget);
+    answer({ page: [located('alpha')], nextCursor: 'more' });
+    const open = () => renderHook(() => useKindRows(podDefinition, { pluginID: 'outlet-readers', connectionID: 'kind-a', filterList: true }));
+    const first = open();
+    const second = open();
+    await waitFor(() => {
+      expect(first.result.current.rows).toHaveLength(1);
+      expect(second.result.current.rows).toHaveLength(1);
+    });
+    const [row] = second.result.current.rows;
+    expect(first.result.current.rows[0]).toBe(row);
+    expect(rowOutlet?.(row)).toBeUndefined();
+
+    first.unmount();
+    expect(rowOutlet?.(row)).toBeUndefined();
+
+    answer({ collection: [located('alpha')], enumeration: 'exhausted', live: true });
+    second.rerender();
+    expect(rowOutlet?.(second.result.current.rows[0]!)).toMatchObject({ point: expect.any(String) });
   });
 
   it('is told the snapshot alone when the host already holds it, or commits it first: the rows arrive complete and never as a page', () => {
