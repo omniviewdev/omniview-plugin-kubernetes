@@ -74,6 +74,7 @@ func TestNativeCatalogDeclaresWhatHistoryMayKeep(t *testing.T) {
 	for token, want := range map[string]map[string]resourcev2.FactTrack{
 		"k8s:/pods": {
 			"phase": resourcev2.FactTrackChanges, "restarts": resourcev2.FactTrackLatest, "images": resourcev2.FactTrackChanges,
+			"createdAt":    resourcev2.FactTrackLatest,
 			"primaryImage": resourcev2.FactTrackLatest, "image": resourcev2.FactTrackLatest, "group": resourcev2.FactTrackNone, "kind": resourcev2.FactTrackNone,
 		},
 		"k8s:apps/deployments": {"desiredReplicas": resourcev2.FactTrackChanges, "readyReplicas": resourcev2.FactTrackChanges, "images": resourcev2.FactTrackChanges},
