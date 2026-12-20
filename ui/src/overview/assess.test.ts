@@ -287,15 +287,14 @@ describe('observe: what one kind\'s read says', () => {
   it('counts the objects that are here and whether they are all of them', () => {
     const rows = [pod(), pod({ name: 'b' })];
 
-    expect(observePods(view(rows))).toMatchObject({ loaded: 2, complete: true, said: undefined, problem: undefined });
+    expect(observePods(view(rows))).toMatchObject({ loaded: 2, complete: true, problem: undefined });
   });
 
-  it('says what the first page says the kind holds while the set is not complete, and nothing once it is', () => {
+  it('says that the objects that are here are not all of them while only the early first page is held', () => {
     const rows = [pod()];
-    const first = { kind: 'estimate', value: '5000' } as const;
 
-    expect(observePods(view(rows, { complete: false, firstCount: first }))).toMatchObject({ loaded: 1, complete: false, said: first });
-    expect(observePods(view(rows, { complete: true, firstCount: first }))).toMatchObject({ complete: true, said: undefined });
+    expect(observePods(view(rows, { complete: false }))).toMatchObject({ loaded: 1, complete: false });
+    expect(observePods(view(rows, { complete: true }))).toMatchObject({ loaded: 1, complete: true });
   });
 
   it('is a kind that is not served when the cluster does not serve the type: there is nothing to say of it', () => {

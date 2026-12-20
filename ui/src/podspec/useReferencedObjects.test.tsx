@@ -4,13 +4,14 @@ import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
+import { dataStates } from '../sidebar/testing';
 
 import { envModel } from './env';
 import { podSpecOf } from './object';
 import { containerNamed, labConfigMap, labSecret, labTemplate } from './testing';
 import { useReferencedObjects, type ReferencedNames } from './useReferencedObjects';
 
-// The ConfigMaps and the Secrets the containers of a Pod or a template name, read for the Environment of the Containers tab: one read for each kind, narrowed to the namespace and to the names asked for, through the runtime's fenced hooks as the page
+// The ConfigMaps and the Secrets the containers of a Pod or a template name, read for the Environment of the Containers tab: one binding for each kind, narrowed to the namespace and to the names asked for, through the runtime's hooks as the page
 // of one object is. What is under test is what is asked of the runtime (and what is not), and what the objects come to: each ConfigMap as its keys and their text, each Secret as its keys and their sizes, and never a value of a Secret.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
@@ -18,15 +19,13 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
     ...actual,
     useConnectionReadiness: vi.fn(),
     useResourceTypes: vi.fn(),
-    useResolvedResourceTarget: vi.fn(),
-    useResources: vi.fn(),
+    useBinding: vi.fn(),
   };
 });
 
 const readiness = vi.mocked(runtime.useConnectionReadiness);
 const resourceTypes = vi.mocked(runtime.useResourceTypes);
-const resolvedTarget = vi.mocked(runtime.useResolvedResourceTarget);
-const resources = vi.mocked(runtime.useResources);
+const bindings = vi.mocked(runtime.useBinding);
 
 const CONFIG_MAPS = 'k8s:/configmaps';
 const SECRETS = 'k8s:/secrets';
@@ -40,7 +39,7 @@ const FORBIDDEN = { type: 'omniview:resource/forbidden', title: 'x', status: 403
 type Answers = {
   readonly phase?: string;
   readonly types?: readonly string[];
-  /** The records each type's collection holds once complete; absent: still on its way. */
+  /** The records each type's binding holds once its snapshot is ready; absent: still on its way. */
   readonly records?: Partial<Record<string, readonly HostRecord[]>>;
   readonly errors?: Partial<Record<string, unknown>>;
   readonly live?: boolean;
@@ -51,25 +50,14 @@ const answer = ({ phase = 'connected', types = [CONFIG_MAPS, SECRETS], records =
   resourceTypes.mockReturnValue({
     resourceTypes: { data: types.map((type) => ({ type, capabilities: live ? [{ operation: 'sourceUpdates', scope: [] }] : [] })), error: null, refetch: vi.fn() },
   } as never);
-  resolvedTarget.mockImplementation(((options: { readonly type: string; readonly scope: unknown; readonly enabled?: boolean }) => ({
-    data: options.enabled === false ? undefined : { targetId: `target:${options.type}`, target: { route: { connection: 'kind-a' }, provider: 'kubernetes', authority: 'local:a', type: options.type, scope: options.scope, representation: 'kubernetes.object.v1/v1' } },
-    error: null,
-    refetch: vi.fn(),
-  })) as never);
-  resources.mockImplementation(((options: { readonly request?: { readonly targetId: string } }) => {
-    const type = options.request?.targetId.slice('target:'.length);
-    const held = type === undefined ? undefined : records[type];
-    const error = type === undefined ? null : (errors[type] ?? null);
-    const data = held === undefined ? undefined : { records: held, view: { viewGeneration: 'g', readableGeneration: 'g' } };
-    return {
-      resources: { data, error, isFetching: false, isSuccess: data !== undefined, refetch: vi.fn() },
-      acquired: data === undefined ? undefined : { page: data },
-      source: undefined,
-      isLive: live,
-      isSynced: live,
-      isAcquiredRequestCurrent: true,
-      isSyncing: false,
-    };
+  bindings.mockImplementation(((binding: { readonly type: string } | undefined) => {
+    if (binding === undefined) return { data: undefined, state: dataStates.idle(), refresh: vi.fn() };
+    const held = records[binding.type];
+    const error = errors[binding.type] ?? null;
+    if (error !== null) return { data: [], state: runtime.parseAppError(error).status === 403 ? dataStates.denied() : dataStates.failed(), refresh: vi.fn() };
+    return held === undefined
+      ? { data: [], state: dataStates.loading(), refresh: vi.fn() }
+      : { data: held, state: dataStates.ready({ live }), refresh: vi.fn() };
   }) as never);
 };
 
@@ -87,40 +75,36 @@ const render = (names: ReferencedNames = NAMES, over: { readonly connectionID?: 
     initialProps: { names, ...over },
   });
 
-const scopeOf = (type: string) => {
-  const call = resolvedTarget.mock.calls.filter(([options]) => options.type === type).at(-1)?.[0];
-  return call === undefined ? undefined : { enabled: call.enabled, scope: call.scope };
-};
+/** The binding a kind was last read through: undefined for a kind that was not read. */
+const askedOf = (type: string) => bindings.mock.calls.filter(([binding]) => binding?.source === 'resources' && binding.type === type).at(-1)?.[0];
+const narrow = (names: readonly string[]) => [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }, { dimension: 'name', match: 'oneOf', values: names }];
 
 describe('what is asked of the runtime', () => {
-  it('is one read of each kind, narrowed to the namespace and to the names asked for, followed live where the cluster serves updates', () => {
+  it('is one binding of each kind, narrowed to the namespace and to the names asked for, which the host follows where the cluster serves updates, and no provider and no authority', () => {
     render();
-    const narrow = (names: readonly string[]) => [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }, { dimension: 'name', match: 'oneOf', values: names }];
-    expect(scopeOf(CONFIG_MAPS)).toEqual({ enabled: true, scope: narrow(['app-config', 'flags']) });
-    expect(scopeOf(SECRETS)).toEqual({ enabled: true, scope: narrow(['app-db']) });
-    const requests = resources.mock.calls.map(([options]) => options);
-    expect(requests.filter((options) => options.request !== undefined).every((options) => options.collection === true && options.live === true)).toBe(true);
+    expect(askedOf(CONFIG_MAPS)).toEqual({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: CONFIG_MAPS, scope: narrow(['app-config', 'flags']) });
+    expect(askedOf(SECRETS)).toEqual({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: SECRETS, scope: narrow(['app-db']) });
   });
 
   it('is nothing for a kind that no name asks for: a read with no name would not be narrowed to nothing', () => {
     render({ configMaps: ['app-config'], secrets: [] });
-    expect(scopeOf(SECRETS)?.enabled).toBe(false);
-    expect(resources.mock.calls.every(([options]) => options.request === undefined || options.request.targetId === `target:${CONFIG_MAPS}`)).toBe(true);
+    expect(askedOf(CONFIG_MAPS)).toBeDefined();
+    expect(askedOf(SECRETS)).toBeUndefined();
   });
 
   it('is nothing at all while the page has no connection, no namespace or no name: nothing is read for an object that is not located', () => {
     render(NAMES, { connectionID: undefined });
-    expect(scopeOf(CONFIG_MAPS)?.enabled).toBe(false);
+    expect(askedOf(CONFIG_MAPS)).toBeUndefined();
     cleanup();
     render(NAMES, { namespace: undefined });
-    expect(scopeOf(SECRETS)?.enabled).toBe(false);
+    expect(askedOf(SECRETS)).toBeUndefined();
     expect(readiness).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
   });
 
   it('is read again, and no more, for other names', () => {
     const { rerender } = render();
     rerender({ names: { configMaps: ['flags'], secrets: ['app-db'] } });
-    expect(scopeOf(CONFIG_MAPS)?.scope).toEqual([{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }, { dimension: 'name', match: 'oneOf', values: ['flags'] }]);
+    expect(askedOf(CONFIG_MAPS)?.scope).toEqual(narrow(['flags']));
   });
 });
 

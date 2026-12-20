@@ -1,10 +1,21 @@
 import type { ListFilterSource } from '@omniviewdev/runtime/ui/pages/v1';
-import type { ResourceView } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { KindRow } from './definition';
 
 export type FilterEvidence = ListFilterSource<KindRow>['filtering'];
+
+/**
+ * What a list holds of the host's reply, in the words the evidence needs: the rows are the early first page, or a committed snapshot.
+ */
+export type Reply = {
+  /** Which snapshot: the time the host last confirmed it (`DataState.asOf`), which changes with each snapshot that is committed. A page is no snapshot and has none. */
+  readonly generation: string | undefined;
+  /** The host vouches for the reply now: its binding is `ready`. A snapshot that is read again, and a page, are not. */
+  readonly readable: boolean;
+  /** What the reply says of the set it is a part of. */
+  readonly enumeration: 'unknown' | 'partial' | 'exhausted';
+};
 type ConnectionObservation = 'lost' | 'ready';
 type ConnectionFence = { readonly revision: number; readonly lost: boolean };
 const ALL_GENERATIONS = Symbol.for('omniview.kubernetes.filter-retired-target');
@@ -190,21 +201,20 @@ type EvidenceInput = {
   readonly misplaced: boolean;
   readonly connection: ConnectionObservation | undefined;
   readonly revoked: boolean;
-  readonly healthySource: boolean;
-  readonly snapshot: ResourceView | undefined;
-  readonly page: ResourceView | undefined;
+  readonly snapshot: Reply | undefined;
+  readonly page: Reply | undefined;
 };
 
 type Receipt = Pick<EvidenceInput, 'route' | 'kindType' | 'attempt' | 'binding' | 'targetId'> & { readonly generation: string | undefined };
 
 export function useKindFilterEvidence({
-  attempt, route, kindType, binding, targetId, supersededBinding, access: observed, misplaced, connection, revoked, healthySource, snapshot, page,
+  attempt, route, kindType, binding, targetId, supersededBinding, access: observed, misplaced, connection, revoked, snapshot, page,
 }: EvidenceInput) {
   const [previous, setReceipt] = useState<Receipt>();
   const before = previous?.route === route && previous?.kindType === kindType && previous?.attempt === attempt ? previous : undefined;
   const context = binding ?? before?.binding;
   const target = targetId ?? before?.targetId;
-  const generation = snapshot?.view?.viewGeneration;
+  const generation = snapshot?.generation;
   const lastGeneration = generation ?? (context === before?.binding && target === before?.targetId ? before?.generation : undefined);
   if (route !== undefined && (context !== before?.binding || target !== before?.targetId || lastGeneration !== before?.generation)) {
     setReceipt({ route, kindType, attempt, binding: context, targetId: target, generation: lastGeneration });
@@ -258,10 +268,10 @@ export function useKindFilterEvidence({
   }, [supersededBinding, targetId]);
 
   const receipts = targetId === undefined ? undefined : read?.targets.get(targetId);
-  // Both the active source and this exact publication must be readable. A following status alone can describe a newer read.
+  // The host must vouch for the snapshot now, and this exact one must not have been fenced.
   const targetRetired = receipts?.get(ALL_GENERATIONS) === true;
   const fresh = !targetRetired && (snapshot !== undefined
-    ? healthySource && generation !== undefined && snapshot.view?.readableGeneration === generation && !receipts?.has(generation)
+    ? snapshot.readable && generation !== undefined && !receipts?.has(generation)
     : receipts === undefined);
   const deniedReceipt = targetRetired || receipts?.get(generation) === true;
   const failedDigest = bindingHash === null || scopeHash === null;
@@ -290,8 +300,8 @@ export function useKindFilterEvidence({
   const showReceipt = bound && !deniedReceipt && !misplaced && ((access === 'readable' && fresh) || kept);
   const received = !showReceipt ? 'none' : snapshot !== undefined ? 'snapshot' : page !== undefined ? 'page' : 'none';
   const enumeration = access !== 'readable' ? 'unknown'
-    : received === 'snapshot' ? snapshot?.view?.coverage?.enumeration ?? 'unknown'
-      : received === 'page' && page?.sourcePage.nextCursor ? 'partial' : 'unknown';
+    : received === 'snapshot' ? snapshot?.enumeration ?? 'unknown'
+      : received === 'page' ? page?.enumeration ?? 'unknown' : 'unknown';
   return useMemo(() => ({
     filtering: {
       contextKey: bound ? `sha256-v1:${bindingHash}:${scopeHash}:${connectionRevision}:${readRevision}` : 'pending',

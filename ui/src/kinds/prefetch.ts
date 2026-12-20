@@ -1,5 +1,6 @@
-import { useChosenConnection } from '../connection';
 import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+
+import { useChosenConnection } from '../connection';
 import { lastCount } from '../sidebar/countStores';
 import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
@@ -20,7 +21,7 @@ import { wideAttemptOf, wideRefused } from './wideRefusals';
 export const PREFETCH_MAX_OBJECTS = 2_000;
 
 /**
- * The list of a kind, read ahead: its readiness, catalog, target, collection and first set, as `useKindRows` reads them for the same connection and namespaces; of a kind the sidebar knows to be large, the target alone; and nothing of a
+ * The list of a kind, read ahead: its readiness, catalog, target and the binding of its collection, as `useKindRows` reads them for the same connection and namespaces; of a kind the sidebar knows to be large, the target alone; and nothing of a
  * choice above the cap whose read of every namespace the cluster has refused to the person (`wideRefusals.ts`): that read would be refused again on every hover.
  */
 export function usePrefetchKind(kind: Pick<KindDefinition<KindRow>, 'type' | 'namespaced'>, { plugin, route, scope: selection }: ContextV1): void {

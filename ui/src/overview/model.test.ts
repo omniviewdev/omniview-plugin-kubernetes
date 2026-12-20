@@ -19,7 +19,7 @@ import { overviewModel, type Inputs, type OverviewModel } from './model';
 // are not here (no metrics are served to the UI, and the plugin has no Events kind), and the page says nothing of them.
 
 /** A kind's read that is whole and holds three objects, none failing. Each case says what differs. */
-const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, said: undefined, problem: undefined, failing: [], ...over });
+const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, problem: undefined, failing: [], ...over });
 
 const failingOf = (name: string, word: string, role: Severity, over: Partial<Failing> = {}): Failing => ({ name, namespace: 'shop', word, role, extra: undefined, ...over });
 
@@ -361,15 +361,8 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
       expect(total(observation(podDefinition, { loaded: 0 }))).toEqual({ kind: 'text', text: '0' });
     });
 
-    it('is the number the first page says while the set is not complete: exact, or `~N` for an estimate', () => {
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'exact', value: '5025' } }))).toEqual({ kind: 'text', text: '5,025' });
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'estimate', value: '1200' } }))).toEqual({ kind: 'text', text: '~1,200' });
-    });
-
-    it('is `N+` for a first set that says nothing of the rest: at least the objects that are here', () => {
+    it('is `N+` while only the early first page is held, which says nothing of the rest: at least the objects that are here, never an exact number', () => {
       expect(total(observation(podDefinition, { loaded: 256, complete: false }))).toEqual({ kind: 'text', text: '256+' });
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'unknown' } }))).toEqual({ kind: 'text', text: '256+' });
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'exact', value: '007' } }))).toEqual({ kind: 'text', text: '256+' });
     });
 
     it('is a dash that says it is not loaded yet while nothing is here, and never a zero', () => {
@@ -484,9 +477,9 @@ describe('Cluster: what the cluster is', () => {
     });
 
     it('says how many of the objects that are here are ready when the set is not complete, never the ready ones of the total', () => {
-      const nodes = observation(nodeDefinition, { loaded: 256, complete: false, said: { kind: 'estimate', value: '300' } });
+      const nodes = observation(nodeDefinition, { loaded: 256, complete: false });
 
-      expect(row('nodes', { nodes, nodesReady: 250 })?.value).toEqual({ kind: 'link', text: '~300 · 250 of the first 256 ready', to: { page: 'nodes' } });
+      expect(row('nodes', { nodes, nodesReady: 250 })?.value).toEqual({ kind: 'link', text: '256+ · 250 of the first 256 ready', to: { page: 'nodes' } });
     });
 
     // A read that failed after the set was held leaves the rows of the last good read: the row says what it last held and that it could not be refreshed, and is never drawn as current.
@@ -524,9 +517,8 @@ describe('Cluster: what the cluster is', () => {
       expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 12 }) })?.value).toEqual({ kind: 'link', text: '12', to: { page: 'namespaces' } });
     });
 
-    it('says `N+` for a first set that says nothing of the rest, and `~N` for an estimate', () => {
+    it('says `N+` while only the early first page is held, which says nothing of the rest', () => {
       expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 256, complete: false }) })?.value).toMatchObject({ text: '256+' });
-      expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 256, complete: false, said: { kind: 'estimate', value: '900' } }) })?.value).toMatchObject({ text: '~900' });
     });
 
     it('says what it last held and that it could not be refreshed when the read failed after the set was held: `8 · could not be refreshed`', () => {

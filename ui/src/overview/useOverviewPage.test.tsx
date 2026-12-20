@@ -162,24 +162,22 @@ describe('the reads the page opens, and when', () => {
     }
   });
 
-  it('opens, on a connected cluster, a collection and a first page of 256 for each of the nine kinds it reads, and nothing else: the cost of the page', () => {
+  it('opens, on a connected cluster, one binding of the collection of each of the nine kinds it reads, and nothing else: the early first page is told by the same read, never a second one', () => {
     mount();
 
-    const collections = fake.reads.filter((read) => read.collection);
-    const firsts = fake.reads.filter((read) => !read.collection);
-    expect(collections.map((read) => read.type).sort()).toEqual([...TYPES].sort());
-    expect(firsts.map((read) => read.type).sort()).toEqual([...TYPES].sort());
-    expect(fake.reads.every((read) => read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
-    expect(fake.reads).toHaveLength(18);
+    expect(fake.reads.map((read) => read.type).sort()).toEqual([...TYPES].sort());
+    expect(fake.reads.every((read) => read.collection && read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
+    expect(fake.reads).toHaveLength(9);
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', first: 'page' }));
     expect(fake.counts()).toEqual([]);
   });
 
-  it('keeps the nine collections and lets the first pages go once the collections have answered: a first page is read only until the whole set is here', () => {
+  it('keeps the nine reads once they have answered: the snapshot replaces the page and no read is dropped', () => {
     mount();
     answer();
 
     expect(fake.reads.filter((read) => read.observers > 0).map((read) => [read.collection, read.pageSize])).toEqual(Array.from({ length: 9 }, () => [true, 256]));
-    expect(fake.cancelled().every((read) => !read.collection)).toBe(true);
+    expect(fake.cancelled()).toEqual([]);
   });
 
   it('reads the connection\'s state, the catalog and the facts for the page, not for each kind: the arguments are the same for every kind', () => {
@@ -197,10 +195,12 @@ describe('the reads the page opens, and when', () => {
   it('reads through the plugin id the host installed the plugin under', () => {
     mount({ ...CONTEXT, plugin: 'kubernetes-qa' });
 
-    for (const hook of [hooks.useConnectionReadiness, hooks.useResourceTypes, hooks.useResolvedResourceTarget, hooks.useResources]) {
+    for (const hook of [hooks.useConnectionReadiness, hooks.useResourceTypes, hooks.useResolvedResourceTarget]) {
       expect(hook).toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes-qa' }));
       expect(hook).not.toHaveBeenCalledWith(expect.objectContaining({ pluginID: 'kubernetes' }));
     }
+    expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
+    expect(hooks.useBinding).not.toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes' }));
     expect(hooks.useConnectionMetadata).toHaveBeenCalledWith({ pluginID: 'kubernetes-qa', connectionID: 'kind-a', enabled: true });
   });
 
@@ -220,7 +220,7 @@ describe('the reads the page opens, and when', () => {
     act(() => {
       fake.set({ phase: 'connected' });
     });
-    expect(fake.reads).toHaveLength(18);
+    expect(fake.reads).toHaveLength(9);
     expect(hooks.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
   });
 
@@ -251,13 +251,13 @@ describe('the reads the page opens, and when', () => {
 
   it('drops every read when the page goes: what is in flight is cancelled, and nothing is left observed', () => {
     const { unmount } = mount();
-    expect(fake.pending()).toHaveLength(18);
+    expect(fake.pending()).toHaveLength(9);
 
     unmount();
 
     expect(fake.reads.every((read) => read.observers === 0)).toBe(true);
     expect(fake.pending()).toEqual([]);
-    expect(fake.cancelled()).toHaveLength(18);
+    expect(fake.cancelled()).toHaveLength(9);
   });
 
   // The host keeps the pages of the tabs that are not shown mounted and hidden, in React's `Activity` (`ui-next/shell/tabs/PageHost.tsx`): a hidden page keeps its state and its effects are stopped, which is what stops its reads.
@@ -268,14 +268,14 @@ describe('the reads the page opens, and when', () => {
       </Activity>
     );
     const { rerender } = render(page('visible'));
-    expect(fake.pending()).toHaveLength(18);
+    expect(fake.pending()).toHaveLength(9);
 
     rerender(page('hidden'));
     expect(fake.pending()).toEqual([]);
     expect(fake.reads.every((read) => read.observers === 0)).toBe(true);
 
     rerender(page('visible'));
-    expect(fake.pending()).toHaveLength(18);
+    expect(fake.pending()).toHaveLength(9);
   });
 });
 
@@ -460,16 +460,16 @@ describe('what the page says of a cluster', () => {
     facts();
     const healthy = { metadata: { name: 'db', namespace: 'shop' }, spec: { replicas: 1 }, status: { readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1 } };
     const firsts = { ...TROUBLE, [statefulSetDefinition.type]: records(statefulSetDefinition.type, [healthy]) };
-    // The first pages answer and the collections do not: the first set is on screen, and says how many the kind holds.
+    // The early first pages are told and the snapshots are not: the head of each list is on screen, and says no count of the kind.
     act(() => {
-      for (const read of fake.pending((candidate) => !candidate.collection)) {
-        fake.answer(read, { records: firsts[read.type] ?? [], count: { kind: 'exact', value: '5025' } });
+      for (const read of fake.pending()) {
+        fake.page(read, firsts[read.type] ?? []);
       }
     });
 
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('pods')).toMatchObject({ status: { role: 'error', label: 'Needs attention' }, total: { text: '5,025' }, failing: { kind: 'link', text: '2+' } });
-    expect(row('statefulsets')).toMatchObject({ status: { role: 'progress', label: 'Loading' }, total: { text: '5,025' }, failing: { kind: 'text', text: 'Not checked' } });
+    expect(row('pods')).toMatchObject({ status: { role: 'error', label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
+    expect(row('statefulsets')).toMatchObject({ status: { role: 'progress', label: 'Loading' }, total: { text: '1+' }, failing: { kind: 'text', text: 'Not checked' } });
   });
 
   it('does not mention a kind the cluster does not serve', () => {
@@ -580,8 +580,8 @@ describe('what the page gives the cards of other plugins', () => {
     const first = mount();
     facts();
     act(() => {
-      for (const read of fake.pending((candidate) => !candidate.collection)) {
-        fake.answer(read, { records: TROUBLE[read.type] ?? [], count: { kind: 'exact', value: '3' } });
+      for (const read of fake.pending()) {
+        fake.page(read, TROUBLE[read.type] ?? []);
       }
     });
     expect(cards(first.result.current)?.[0]?.context).not.toHaveProperty('nodeCount');
@@ -720,11 +720,11 @@ describe('the namespaces the host says are chosen', () => {
   it('reads the seven kinds that live in a namespace in the namespaces chosen, and Nodes and Namespaces in the cluster, the collections and the first pages alike', () => {
     mount(within(chosen('b', 'a')));
 
-    expect(readsOf(NAMESPACED)).toHaveLength(14);
+    expect(readsOf(NAMESPACED)).toHaveLength(7);
     for (const read of readsOf(NAMESPACED)) {
       expect(read.namespaces).toEqual(['a', 'b']);
     }
-    expect(readsOf(IN_NO_NAMESPACE)).toHaveLength(4);
+    expect(readsOf(IN_NO_NAMESPACE)).toHaveLength(2);
     for (const read of readsOf(IN_NO_NAMESPACE)) {
       expect(read.namespaces).toBeUndefined();
     }
@@ -774,7 +774,7 @@ describe('the namespaces the host says are chosen', () => {
     rerender(within(chosen('b')));
 
     const held = fake.reads.filter((read) => read.observers > 0 && NAMESPACED.includes(read.type));
-    expect(held).toHaveLength(14);
+    expect(held).toHaveLength(7);
     expect(held.every((read) => read.namespaces?.length === 1 && read.namespaces[0] === 'b')).toBe(true);
   });
 

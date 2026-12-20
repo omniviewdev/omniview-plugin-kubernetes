@@ -4,8 +4,10 @@
 
 import type {
   AccessRoute,
+  Binding,
   ConnectionReadinessPhase,
   Count,
+  DataState,
   HostRecord,
   HostSourceStatus,
   QueryScope,
@@ -48,6 +50,8 @@ export type FakeRead = {
   state: 'pending' | 'answered' | 'failed' | 'cancelled';
   page: ResourceView | undefined;
   error: unknown;
+  /** The early first page a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
+  early: readonly HostRecord[] | undefined;
 };
 
 const NAME = { name: 'name', allowEmpty: false };
@@ -171,24 +175,48 @@ function namespacesOf(scope: QueryScope): readonly string[] | undefined {
   return entry?.match === 'oneOf' ? entry.values : undefined;
 }
 
+/** What a binding's key says: the key is the JSON of the binding, which a read of the collection of one type is. */
+type BindingKey = { readonly binding: { readonly plugin: string; readonly connection: string; readonly type: string; readonly scope?: QueryScope }; readonly collection: true };
+
+/** The page that a binding's reader is told early is at most this many records (the host's own cap). */
+const BINDING_PAGE = 256;
+
 function start(key: string): FakeRead {
-  // The key is made by `useFakeResources` below from a request; parsing it back is how a read knows what it was asked.
-  const { request, collection } = JSON.parse(key) as ReadKey;
+  // The key is made by `useFakeResources` or `useFakeBinding` below; parsing it back is how a read knows what it was asked.
+  const parsed = JSON.parse(key) as ReadKey | BindingKey;
   sequence += 1;
-  const read: FakeRead = {
-    id: sequence,
-    key,
-    targetId: request.targetId,
-    type: request.request.target.type,
-    pageSize: request.request.pageSize,
-    collection,
-    connection: request.request.target.route.connection,
-    namespaces: namespacesOf(request.request.target.scope),
-    observers: 0,
-    state: 'pending',
-    page: undefined,
-    error: undefined,
-  };
+  const read: FakeRead = 'binding' in parsed
+    ? {
+      id: sequence,
+      key,
+      // The target the fake resolves for the same type and scope (`useFakeTarget`): its label is how the read stamps the rows it answers.
+      targetId: JSON.stringify([parsed.binding.connection, parsed.binding.type, parsed.binding.scope ?? null]),
+      type: parsed.binding.type,
+      pageSize: BINDING_PAGE,
+      collection: true,
+      connection: parsed.binding.connection,
+      namespaces: namespacesOf(parsed.binding.scope ?? []),
+      observers: 0,
+      state: 'pending',
+      page: undefined,
+      error: undefined,
+      early: undefined,
+    }
+    : {
+      id: sequence,
+      key,
+      targetId: parsed.request.targetId,
+      type: parsed.request.request.target.type,
+      pageSize: parsed.request.request.pageSize,
+      collection: parsed.collection,
+      connection: parsed.request.request.target.route.connection,
+      namespaces: namespacesOf(parsed.request.request.target.scope),
+      observers: 0,
+      state: 'pending',
+      page: undefined,
+      error: undefined,
+      early: undefined,
+    };
   reads.push(read);
   live.set(key, read);
   return read;
@@ -341,8 +369,76 @@ function useFakeResources({ request, collection = false }: UseResourcesOptions) 
   };
 }
 
+const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
+const REFUSED = { code: 'FORBIDDEN', message: 'Access to this data was refused.' } as const;
+
+/**
+ * The state a binding's reader has, in the words the host tells (`DataState`; docs/views/MIGRATING.md, "The early first page"): the shapes of one reader of a source session, by what the source says. A test says what the
+ * source says and reads what the reader holds; the plugin reads these and no other words.
+ */
+export const dataStates = {
+  /** The first answer is on its way: nothing is held. */
+  loading: (): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
+  /** The early first page is held, and the snapshot is still being read: some of the rows, never all of them (`truncated: 'limit'` when the source offered more). */
+  page: (truncated = true): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'partial', ...(truncated ? { truncated: 'limit' as const } : {}), asOf: '2026-12-20T10:00:00.000Z', source: SOURCE }),
+  /** The snapshot is read and the source follows its cluster (`live`) or finished. `asOf` is when the host confirmed it: it changes with each snapshot. */
+  ready: ({ coverage = 'complete', live = true, asOf = '2026-12-20T10:00:01.000Z' }: { readonly coverage?: DataState['coverage']; readonly live?: boolean; readonly asOf?: string } = {}): DataState => ({ phase: 'ready', freshness: live ? 'live' : 'stale', coverage, asOf, source: SOURCE }),
+  /** A snapshot that is awaited again, over the rows the view holds. */
+  resync: (asOf = '2026-12-20T10:00:01.000Z'): DataState => ({ phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf, source: SOURCE }),
+  denied: (code = 'FORBIDDEN'): DataState => ({ phase: 'denied', freshness: 'stale', coverage: 'unknown', source: SOURCE, error: { code, message: code === REFUSED.code ? REFUSED.message : 'Access to this data was refused.' } }),
+  unavailable: (asOf?: string): DataState => ({ phase: 'unavailable', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'UNAVAILABLE', message: 'This data cannot be reached right now.' } }),
+  failed: (asOf?: string): DataState => ({ phase: 'failed', freshness: 'stale', coverage: 'unknown', ...(asOf === undefined ? {} : { asOf }), source: SOURCE, error: { code: 'INTERNAL', message: 'This data could not be read.' } }),
+  /** The view was closed: the host's reset that says closed, or a binding that is not open. */
+  idle: (): DataState => ({ phase: 'idle', freshness: 'stale', coverage: 'unknown', source: SOURCE }),
+};
+
+/** What an error of a read says, filed as the runtime files the same codes (`failedState`): a denial, a source that cannot be reached, or a failure. */
+export function failureState(error: unknown, asOf?: string): DataState {
+  const { code, status } = error as { readonly code?: string; readonly status?: number };
+  if (status === 401 || code === 'UNAUTHORIZED') return dataStates.denied('UNAUTHORIZED');
+  if (code === 'FORBIDDEN' || status === 403) return dataStates.denied();
+  if (code === 'UNAVAILABLE' || status === 502 || status === 503 || status === 504) return dataStates.unavailable(asOf);
+  return dataStates.failed(asOf);
+}
+
+const NO_RECORDS: readonly HostRecord[] = [];
+
+/** What a binding's reader holds, by the read behind it: its rows and its state. */
+function heldBy(read: FakeRead | undefined): { readonly data: readonly HostRecord[]; readonly state: DataState } {
+  if (read === undefined || read.state === 'cancelled') return { data: NO_RECORDS, state: dataStates.loading() };
+  const asOf = new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + read.id * 1000).toISOString();
+  if (read.state === 'failed') return { data: NO_RECORDS, state: failureState(read.error) };
+  if (read.state === 'answered') {
+    const records = read.page?.records ?? NO_RECORDS;
+    return read.error === undefined || read.error === null
+      ? { data: records, state: dataStates.ready({ asOf, live: false }) }
+      : { data: records, state: failureState(read.error, asOf) };
+  }
+
+  return read.early === undefined ? { data: NO_RECORDS, state: dataStates.loading() } : { data: read.early, state: dataStates.page() };
+}
+
+/** The runtime's `useBinding`, for the one source the plugin's lists read: a `resources` binding. A read starts when a binding key appears, as a collection's does, and answers as the test says (`fake.page`, `fake.answer`). */
+function useFakeBinding(binding: Binding | undefined) {
+  useWorld();
+  const key = binding === undefined || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
+  useEffect(() => {
+    if (key === undefined) {
+      return undefined;
+    }
+
+    return observe(key);
+  }, [key]);
+
+  const read = key === undefined ? undefined : live.get(key);
+  // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
+  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: dataStates.idle() } : heldBy(read);
+  return { data, state, refresh: refetch };
+}
+
 /** The runtime's hooks, as fakes of one world. A test mocks `@omniviewdev/runtime/ui/v2` with them (`vi.mock`, spreading the actual module first) and reads their calls like any other mock's. */
 export const hooks = {
+  useBinding: vi.fn(useFakeBinding),
   useConnections: vi.fn(useFakeConnections),
   useConnectionReadiness: vi.fn(useFakeReadiness),
   useResourceTypes: vi.fn(useFakeResourceTypes),
@@ -353,18 +449,25 @@ export const hooks = {
 
 const DEFAULT_COUNT: Outcome = { count: { kind: 'exact', value: '1' } };
 
+/** The records a read answers, as the host's records of the target the read was resolved for. */
+function stamped(records: readonly HostRecord[], read: FakeRead): readonly HostRecord[] {
+  const target = targets.get(read.targetId)?.target;
+  if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
+  return records.map((row) => ({
+    ...row, targetId: read.targetId, route: target.route,
+    record: {
+      ...row.record,
+      reference: { ...row.record.reference, address: { ...row.record.reference.address, provider: target.provider, authority: target.authority, type: target.type } },
+      representation: { id: target.representation, revision: target.representation },
+    },
+  }));
+}
+
 function pageOf(outcome: Exclude<Outcome, { readonly error: unknown }>, read: FakeRead): ResourceView {
   const target = targets.get(read.targetId)?.target;
   if (target === undefined) throw new Error('The fixture received a page for a target it never resolved.');
   return {
-    records: (outcome.records ?? []).map((row) => ({
-      ...row, targetId: read.targetId, route: target.route,
-      record: {
-        ...row.record,
-        reference: { ...row.record.reference, address: { ...row.record.reference.address, provider: target.provider, authority: target.authority, type: target.type } },
-        representation: { id: target.representation, revision: target.representation },
-      },
-    })),
+    records: stamped(outcome.records ?? [], read),
     sourcePage: {
       ...(outcome.count === undefined ? {} : { count: outcome.count }),
       nextCursor: outcome.nextCursor,
@@ -492,6 +595,16 @@ export const fake = {
     }
 
     read.error = error;
+    notify();
+  },
+
+  /** Tells a binding's read the early first page of its snapshot (`first: 'page'`): some of the rows, while the snapshot is still being read. Call it inside `act`. */
+  page(read: FakeRead, records: readonly HostRecord[]): void {
+    if (read.state !== 'pending') {
+      throw new Error(`The read of ${read.type} is ${read.state}: it cannot be told a page`);
+    }
+
+    read.early = stamped(records.slice(0, BINDING_PAGE), read);
     notify();
   },
 

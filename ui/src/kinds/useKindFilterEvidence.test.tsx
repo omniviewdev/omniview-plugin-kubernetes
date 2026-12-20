@@ -14,12 +14,9 @@ const input: Input = {
   misplaced: false,
   connection: 'ready',
   revoked: false,
-  healthySource: false,
   snapshot: undefined,
-  page: {
-    records: [],
-    sourcePage: { count: { kind: 'unknown' }, coverage: { kind: 'complete', paths: [] }, consistency: 'bestEffort' },
-  },
+  // The early first page of a binding: some of the rows, never vouched for as the whole of them.
+  page: { generation: undefined, readable: false, enumeration: 'unknown' },
 };
 
 async function initialize(props: Input) {
@@ -169,78 +166,56 @@ it('retains no finite-page fence after a temporary failure and a successful rere
   expect(source.result.current.filtering).toMatchObject({ access: 'readable', contextKey: original, received: 'page' });
 });
 
-it('rejects a following replay until a new snapshot carries its own readable generation', async () => {
-  const replay = {
-    records: [],
-    sourcePage: { count: { kind: 'unknown' }, coverage: { kind: 'complete', paths: [] }, consistency: 'bestEffort' },
-    view: {
-      viewGeneration: 'retained',
-      continuity: 'gapFree',
-      coverage: { enumeration: 'exhausted', consistency: 'bestEffort', limitations: [] },
-      count: { kind: 'exact', value: '0' },
-    },
-  } satisfies NonNullable<Input['snapshot']>;
-  const props = { ...input, route: 'kubernetes/following-replay', binding: 'following-replay/pods',
-    healthySource: true, page: undefined, snapshot: replay };
+it('rejects a replayed snapshot until a new snapshot is ready under a generation of its own', async () => {
+  // The host does not vouch for it (its binding is not `ready`): a view that was opened again replays what it held.
+  const replay = { generation: 'retained', readable: false, enumeration: 'exhausted' } satisfies NonNullable<Input['snapshot']>;
+  const props = { ...input, route: 'kubernetes/following-replay', binding: 'following-replay/pods', page: undefined, snapshot: replay };
   const source = await initialize(props);
   // Nothing ever vouched for these rows: they are not kept on screen, however they are labelled.
   await waitFor(() => expect(source.result.current.filtering.contextKey).not.toBe('pending'));
   expect(source.result.current.filtering).toMatchObject({ access: 'stale', received: 'none', enumeration: 'unknown' });
 
-  const fresh = {
-    ...replay,
-    view: { ...replay.view, viewGeneration: 'fresh', readableGeneration: 'fresh' },
-  };
+  const fresh = { ...replay, generation: 'fresh', readable: true };
   source.rerender({ ...props, snapshot: fresh });
   expect(source.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot', enumeration: 'exhausted' });
 });
 
-const vouched = {
-  records: [],
-  sourcePage: { count: { kind: 'unknown' }, coverage: { kind: 'complete', paths: [] }, consistency: 'bestEffort' },
-  view: {
-    viewGeneration: 'g1',
-    readableGeneration: 'g1',
-    continuity: 'gapFree',
-    coverage: { enumeration: 'exhausted', consistency: 'bestEffort', limitations: [] },
-    count: { kind: 'exact', value: '0' },
-  },
-} satisfies NonNullable<Input['snapshot']>;
-/** The same rows once nothing vouches for them: the live feed is opening again, so the snapshot's receipt is retired. */
-const retired = (generation = 'g1') => ({ ...vouched, view: { ...vouched.view, viewGeneration: generation, readableGeneration: undefined } });
+const vouched = { generation: 'g1', readable: true, enumeration: 'exhausted' } satisfies NonNullable<Input['snapshot']>;
+/** The same rows once nothing vouches for them: the snapshot is awaited again, so the host does not say its binding is ready. */
+const retired = (generation = 'g1') => ({ ...vouched, generation, readable: false });
 
 it('keeps the rows a context held readable while they are stale, through a remount, and none that were never vouched for', async () => {
-  const props = { ...input, route: 'kubernetes/keeps-stale', binding: 'keeps-stale/pods', healthySource: true, page: undefined, snapshot: vouched };
+  const props = { ...input, route: 'kubernetes/keeps-stale', binding: 'keeps-stale/pods', page: undefined, snapshot: vouched };
   const first = await initialize(props);
   await waitFor(() => expect(first.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot' }));
   const original = first.result.current.filtering.contextKey;
 
   // A Refresh or a reconnect: the feed opens again and replays under a generation of its own.
-  first.rerender({ ...props, healthySource: false, snapshot: retired() });
+  first.rerender({ ...props, snapshot: retired() });
   expect(first.result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', enumeration: 'unknown', contextKey: original });
-  first.rerender({ ...props, healthySource: false, snapshot: retired('g2') });
+  first.rerender({ ...props, snapshot: retired('g2') });
   expect(first.result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', contextKey: original });
   first.unmount();
 
   // The proof is the context's, not the observer's: a page opened again meets the same rows while the source is not attached yet.
-  const again = await initialize({ ...props, healthySource: false, snapshot: retired() });
+  const again = await initialize({ ...props, snapshot: retired() });
   await waitFor(() => expect(again.result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', contextKey: original }));
   again.rerender({ ...props, snapshot: vouched });
   expect(again.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot', contextKey: original });
 
   // Another context that never held a readable reply keeps nothing.
-  const other = await initialize({ ...props, route: 'kubernetes/never-vouched', binding: 'never-vouched/pods', healthySource: false, snapshot: retired() });
+  const other = await initialize({ ...props, route: 'kubernetes/never-vouched', binding: 'never-vouched/pods', snapshot: retired() });
   await waitFor(() => expect(other.result.current.filtering).toMatchObject({ access: 'stale', received: 'none' }));
 });
 
 it('keeps no rows for a connection that was signed out and in while no list was mounted: the target is admitted again, under an ID of its own', async () => {
-  const props = { ...input, route: 'kubernetes/reconnected-unmounted', binding: 'reconnected-unmounted/pods', healthySource: true, page: undefined, snapshot: vouched };
+  const props = { ...input, route: 'kubernetes/reconnected-unmounted', binding: 'reconnected-unmounted/pods', page: undefined, snapshot: vouched };
   const first = await initialize(props);
   await waitFor(() => expect(first.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot' }));
   first.unmount();
 
   // Nothing observed the sign-out and the sign-in, so no epoch moved. The runtime admits the target again for the connection's new generation and always under a new ID (RTM-10), and a context is certified by its target.
-  const again = await initialize({ ...props, targetId: 'readmitted', healthySource: false, snapshot: retired() });
+  const again = await initialize({ ...props, targetId: 'readmitted', snapshot: retired() });
   await waitFor(() => expect(again.result.current.filtering.contextKey).not.toBe('pending'));
   expect(again.result.current.filtering).toMatchObject({ access: 'stale', received: 'none' });
   again.rerender({ ...props, targetId: 'readmitted' });
@@ -248,7 +223,7 @@ it('keeps no rows for a connection that was signed out and in while no list was 
 });
 
 it('keeps no stale rows after a refusal until the context holds a readable reply again', async () => {
-  const props = { ...input, route: 'kubernetes/refused-then-stale', binding: 'refused-then-stale/pods', healthySource: true, page: undefined, snapshot: vouched };
+  const props = { ...input, route: 'kubernetes/refused-then-stale', binding: 'refused-then-stale/pods', page: undefined, snapshot: vouched };
   const source = await initialize(props);
   await waitFor(() => expect(source.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot' }));
   const original = source.result.current.filtering.contextKey;
@@ -259,26 +234,26 @@ it('keeps no stale rows after a refusal until the context holds a readable reply
   expect(refused).not.toBe(original);
 
   // What is replayed after a refusal was received before it: never kept, stale or not.
-  source.rerender({ ...props, healthySource: false, snapshot: retired('replayed') });
+  source.rerender({ ...props, snapshot: retired('replayed') });
   expect(source.result.current.filtering).toMatchObject({ access: 'stale', received: 'none', contextKey: refused });
-  source.rerender({ ...props, healthySource: false, snapshot: retired('g1') });
+  source.rerender({ ...props, snapshot: retired('g1') });
   expect(source.result.current.filtering).toMatchObject({ access: 'stale', received: 'none', contextKey: refused });
 
   // A reply the source vouches for after it makes the context readable, and its rows are kept again from then on.
-  const regained = { ...vouched, view: { ...vouched.view, viewGeneration: 'g3', readableGeneration: 'g3' } };
+  const regained = { ...vouched, generation: 'g3' };
   source.rerender({ ...props, snapshot: regained });
   expect(source.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot', contextKey: refused });
-  source.rerender({ ...props, healthySource: false, snapshot: retired('g3') });
+  source.rerender({ ...props, snapshot: retired('g3') });
   expect(source.result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot', contextKey: refused });
 });
 
 it('never keeps rows received under another authority, however long the context held a readable reply', async () => {
-  const props = { ...input, route: 'kubernetes/misplaced', binding: 'misplaced/pods', healthySource: true, page: undefined, snapshot: vouched };
+  const props = { ...input, route: 'kubernetes/misplaced', binding: 'misplaced/pods', page: undefined, snapshot: vouched };
   const source = await initialize({ ...props, misplaced: false });
   await waitFor(() => expect(source.result.current.filtering).toMatchObject({ access: 'readable', received: 'snapshot' }));
-  source.rerender({ ...props, healthySource: false, snapshot: retired(), access: 'stale', misplaced: true });
+  source.rerender({ ...props, snapshot: retired(), access: 'stale', misplaced: true });
   expect(source.result.current.filtering).toMatchObject({ access: 'stale', received: 'none' });
-  source.rerender({ ...props, healthySource: false, snapshot: retired(), access: 'stale', misplaced: false });
+  source.rerender({ ...props, snapshot: retired(), access: 'stale', misplaced: false });
   expect(source.result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
 });
 

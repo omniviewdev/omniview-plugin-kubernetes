@@ -1,5 +1,4 @@
 import type { StatusRole } from '@omniviewdev/kit';
-import type { Count } from '@omniviewdev/runtime/ui/v2';
 
 import type { DaemonSetRow } from '../kinds/daemonsets/row';
 import type { KindDefinition, KindRow, Ratio } from '../kinds/definition';
@@ -128,12 +127,10 @@ export type Observation = {
   readonly kind: KindWords;
   /** The cluster serves the kind. A kind it does not serve is not mentioned. */
   readonly served: boolean;
-  /** How many objects are here: the first set, or the whole set. */
+  /** How many objects are here: the early first page, or the whole set. */
   readonly loaded: number;
   /** Whether `loaded` is every object of the kind. */
   readonly complete: boolean;
-  /** What the first page says the kind holds, until the whole set is here. */
-  readonly said: Count | undefined;
   /** The read that failed or was refused. The rows that were read stay beside it. */
   readonly problem: Problem | undefined;
   /** The objects that fail, in the order of the rows. */
@@ -172,5 +169,5 @@ export function observe<TRow extends KindRow>(kind: KindWords, view: KindView<TR
       : { denied: false, cause: listed.message ?? `${plural} could not be read.`, retry: listed.retry === undefined ? undefined : view.retry };
   }
 
-  return { kind, served, loaded: view.rows.length, complete: view.complete, said: view.complete ? undefined : view.firstCount, problem, failing };
+  return { kind, served, loaded: view.rows.length, complete: view.complete, problem, failing };
 }

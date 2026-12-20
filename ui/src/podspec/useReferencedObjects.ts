@@ -1,15 +1,14 @@
-import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, valueToJSON, type HostRecord, type QueryScope, type Value } from '@omniviewdev/runtime/ui/v2';
+import { useBinding, useConnectionReadiness, useResourceTypes, valueToJSON, type HostRecord, type QueryScope, type ResourcesBinding, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { configMapDefinition } from '../kinds/configmaps/definition';
 import { secretDefinition } from '../kinds/secrets/definition';
-import { readKindState, type KindState } from '../kinds/state';
-import { FIRST_SET } from '../kinds/useKindRows';
+import { readKindState, stateFailure, type KindState } from '../kinds/state';
 
 import type { ObjectFacts, ReferencedObjects } from './env';
 
 // The ConfigMaps and the Secrets the containers of a Pod or a template name, read for the Environment of the Containers tab. The page of one object reads it by its namespace and its name (`kinds/detail/useKindObject.ts`); this reads many of one kind by
-// their namespace and their names, `name oneOf [...]`, through the same fenced hooks of the runtime: the catalog, the target the catalog's dimensions resolve, then the collection of its source view, live where the cluster serves updates. A kind that no
+// their namespace and their names, `name oneOf [...]`, through the same fenced hooks of the runtime: the catalog, then a `resources` binding of the collection (the host resolves the target the catalog's dimensions name), live where the cluster serves updates. A kind that no
 // name asks for is not read at all (a read with no name is not a read of nothing), and the hook is mounted only with the tab, so a Pod whose tab is not shown reads nothing.
 //
 // The plugin's backend sends no value of a Secret (`pkg/plugin/resource/resourcers/projection.go`): its `data` is one `{ size }` for each key. What this reads of a Secret is each key and that size, and it reads no other member of an entry, so that what a
@@ -173,21 +172,18 @@ function useNamed(type: string, { pluginID, connectionID, namespace }: Omit<UseR
   const { resourceTypes } = useResourceTypes({ pluginID, route, enabled: reading });
   const served = resourceTypes.data?.find((entry) => entry.type === type);
   const scope = useMemo<QueryScope>(() => [{ dimension: 'namespace', match: 'oneOf', values: [namespace ?? ''] }, { dimension: 'name', match: 'oneOf', values: names }], [namespace, names]);
-  const target = useResolvedResourceTarget({ pluginID, route, type, scope, enabled: served !== undefined && reading });
-  const request = !reading || served === undefined || target.data === undefined ? undefined : { targetId: target.data.targetId, request: { target: target.data.target, pageSize: FIRST_SET } };
-  const live = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') ?? false;
-  const collection = useResources({ pluginID, request, collection: true, live });
-  const everything = collection.resources.data;
+  // The binding names the type and the names asked for, and no provider and no authority: the host resolves the target itself.
+  const binding: ResourcesBinding | undefined = !reading || served === undefined ? undefined : { source: 'resources', plugin: pluginID, connection: route.connection, type, scope };
+  const { data: everything, state: read } = useBinding(binding);
   const connected = readiness.phase === 'connected';
-  const records = connected ? everything?.records : undefined;
+  const records = connected ? everything : undefined;
   const { state } = readKindState({
     phase: readiness.phase,
     message: readiness.message,
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
-    target: { error: target.error },
-    read: { error: collection.resources.error, source: collection.source },
+    read: { failure: stateFailure(read) },
     rows: records?.length ?? 0,
-    complete: connected && everything !== undefined,
+    complete: connected && read.phase === 'ready',
   });
   const outcome = outcomeOf(state);
   const held = records ?? NO_RECORDS;

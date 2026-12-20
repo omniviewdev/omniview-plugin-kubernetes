@@ -2,7 +2,6 @@ import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole } from '@o
 
 import { detailTarget } from '../kinds';
 import { versionText } from '../kinds/fields';
-import { sidebarCount } from '../sidebar/count';
 
 import type { Failing, Observation, Severity } from './assess';
 import { distributionWords, groupsOf, platformWords, type Fact, type Facts } from './facts';
@@ -208,17 +207,11 @@ function retryOf(observations: readonly Observation[]): (() => void) | undefined
 // --- what runs in it ----------------------------------------------------------------------------------------------------------------------------------------------------
 
 /**
- * How many objects a kind holds, as a text: the number when the whole set is here, what the first page says while it is not (exact, or `~N` for an estimate), and `N+` when it says nothing of the rest: at least the
- * objects that are here. Nothing when none is.
+ * How many objects a kind holds, as a text: the number when the whole set is here, and `N+` while it is not (the early first page says no count): at least the objects that are here. Nothing when none is.
  */
 function totalOf(observation: Observation): string | undefined {
   if (observation.complete) {
     return grouped(observation.loaded);
-  }
-
-  const said = sidebarCount(observation.said);
-  if (said !== null) {
-    return typeof said === 'number' ? grouped(said) : `~${grouped(said.value)}`;
   }
 
   return observation.loaded > 0 ? `${grouped(observation.loaded)}+` : undefined;
