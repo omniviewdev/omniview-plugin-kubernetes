@@ -54,11 +54,11 @@ describe('list columns', () => {
   });
 
   it('keeps the sort, width and cell of a hidden column, so that showing it needs nothing more', () => {
-    const [node] = listDefinition(podDefinition, detailTarget).columns.filter(({ id }) => id === 'node');
+    const ip = listDefinition(podDefinition, detailTarget).columns.find(({ id }) => id === 'ip');
 
-    expect(node).toMatchObject({ header: 'Node', fit: 'fixed', width: 180, defaultHidden: true, sortKind: 'text' });
-    expect(typeof node?.sortKey).toBe('function');
-    expect(typeof node?.cell).toBe('function');
+    expect(ip).toMatchObject({ header: 'IP', fit: 'fixed', width: 144, defaultHidden: true, sortKind: 'text' });
+    expect(typeof ip?.sortKey).toBe('function');
+    expect(typeof ip?.cell).toBe('function');
   });
 });
 
@@ -73,9 +73,9 @@ describe('Pods list columns', () => {
       'status',
       'restarts',
       'age',
+      'node',
     ]);
     expect(list.columns.filter((c) => c.defaultHidden === true).map((c) => c.id)).toEqual([
-      'node',
       'ip',
       'containers',
       'controlledBy',
