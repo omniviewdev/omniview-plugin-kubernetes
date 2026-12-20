@@ -15,5 +15,5 @@ esac
 (
   cd "$stage"
   printf '%s\n' plugin.yaml README.md
-  find bin assets visuals -print | LC_ALL=C sort
+  find bin assets checks visuals -print | LC_ALL=C sort
 ) | COPYFILE_DISABLE=1 tar -c -f - --format=ustar --no-recursion "${owner[@]}" -C "$stage" -T - | gzip -n > "$archive"

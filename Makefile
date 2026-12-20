@@ -59,9 +59,11 @@ package:
 	cd ./ui && OMNIVIEW_BUILD_OUTPUT_DIRECTORY=dist pnpm run build && cd ..
 	cp -r ui/dist/assets/* ./.package/assets/
 
-	# Copy metadata and the visual packs with their artwork (shared)
+	# Copy metadata, check packs, visual packs and their artwork (shared)
 	cp plugin.yaml ./.package/
-	mkdir -p ./.package/visuals
+	mkdir -p ./.package/checks ./.package/visuals
+	test ! -L checks && test -f checks/workloads.yaml && test ! -L checks/workloads.yaml
+	cp checks/workloads.yaml ./.package/checks/
 	cp -R visuals/. ./.package/visuals/
 	rm -f ./.package/visuals/*_test.go
 
