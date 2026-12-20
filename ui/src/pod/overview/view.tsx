@@ -59,7 +59,7 @@ function tagsOf(models: readonly TagModel[]): readonly TagItem[] {
 }
 
 /**
- * The sections of the Overview that have something to say, in the order the design gives them (K59: the Details card, the containers, the volumes, the conditions; the aside after). The containers and the volumes are the tables of the
+ * Keep metadata below the tables so the aside does not push readiness and restarts out of view. The containers and the volumes are the tables of the
  * Pod's template, drawn as the template of every workload is (`../../podspec/sections.tsx`), with what the platform says of each container.
  */
 function sectionsOf(overview: PodOverview, resolve: PodViewInputs['resolve']): readonly DetailSection[] {
@@ -72,10 +72,10 @@ function sectionsOf(overview: PodOverview, resolve: PodViewInputs['resolve']): r
       : ({ id: 'conditions', kind: 'table', title: 'Conditions', priority: 90, columns: CONDITION_COLUMNS, rows: overview.conditions, getRowKey: (row) => row.key } satisfies DetailTableSection<ConditionRow>),
     overview.labels.length === 0
       ? undefined
-      : { id: 'labels', kind: 'tags', title: 'Labels', count: overview.labels.length, placement: 'aside', priority: 30, visible: 10, items: tagsOf(overview.labels) },
+      : { id: 'labels', kind: 'tags', title: 'Labels', count: overview.labels.length, priority: 91, visible: 10, items: tagsOf(overview.labels) },
     overview.annotations.length === 0
       ? undefined
-      : { id: 'annotations', kind: 'tags', title: 'Annotations', count: overview.annotations.length, placement: 'aside', priority: 40, visible: 6, items: tagsOf(overview.annotations) },
+      : { id: 'annotations', kind: 'tags', title: 'Annotations', count: overview.annotations.length, priority: 92, visible: 6, items: tagsOf(overview.annotations) },
   ];
   return sections.filter((section): section is DetailSection => section !== undefined);
 }

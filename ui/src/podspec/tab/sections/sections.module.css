@@ -366,6 +366,31 @@
 
 /* --- mounts ----------------------------------------------------------------------------------------------------------------------------------------------------------- */
 
+.mountTree {
+  max-inline-size: 72rem;
+  border-inline-start: 1px solid var(--ov-border-popup);
+}
+
+/* Keep type and source together when PathTree stacks facts below the path. */
+.mountFacts {
+  display: grid;
+  grid-template-columns: clamp(11rem, 28cqi, 19rem) clamp(9rem, 24cqi, 16rem);
+  align-items: baseline;
+  gap: var(--ov-spacing-8);
+}
+
+.mountFacts .mountType {
+  min-inline-size: 0;
+  align-items: center;
+}
+
+@container (max-inline-size: 36rem) {
+  .mountFacts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ov-spacing-2);
+  }
+}
+
 /* What stands after the name of a mount, in one line: the kind of volume, the path inside it that is mounted, the marks. */
 .mountType {
   display: inline-flex;
@@ -420,9 +445,12 @@
   font-variant-ligatures: none;
 }
 
-/* The path inside the volume that is mounted: quiet, in the code face, and whole. */
+/* Keep the source path on the same line as its type. The tooltip retains the full path. */
 .subPath {
-  flex: none;
+  max-inline-size: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ov-fg-muted);
   font-family: var(--ov-font-code);
   font-variant-ligatures: none;
