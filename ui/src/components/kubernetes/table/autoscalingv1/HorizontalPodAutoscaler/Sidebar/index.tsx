@@ -4,6 +4,7 @@ import { formatRelative } from 'date-fns';
 import type { HorizontalPodAutoscaler } from 'kubernetes-types/autoscaling/v2';
 import React from 'react';
 
+import { useToday } from '../../../../../../hooks/useToday';
 import LabeledEntry from '../../../../../shared/LabeledEntry';
 import ObjectMetaSection from '../../../../../shared/ObjectMetaSection';
 import ResourceLinkChip from '../../../../../shared/ResourceLinkChip';
@@ -17,6 +18,7 @@ interface Props {
 
 
 export const HorizontalPodAutoscalerSidebar: React.FC<Props> = ({ ctx }) => {
+  const now = useToday();
   if (!ctx.data) return null;
 
   const hpa = ctx.data;
@@ -79,7 +81,7 @@ export const HorizontalPodAutoscalerSidebar: React.FC<Props> = ({ ctx }) => {
             {status.lastScaleTime && (
               <LabeledEntry
                 label="Last Scale Time"
-                value={formatRelative(new Date(status.lastScaleTime), new Date())}
+                value={formatRelative(new Date(status.lastScaleTime), now)}
               />
             )}
           </SidebarSection>

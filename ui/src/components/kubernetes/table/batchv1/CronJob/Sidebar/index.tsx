@@ -4,6 +4,7 @@ import { formatRelative } from 'date-fns';
 import type { CronJob } from 'kubernetes-types/batch/v1';
 import React from 'react';
 
+import { useToday } from '../../../../../../hooks/useToday';
 import LabeledEntry from '../../../../../shared/LabeledEntry';
 import ObjectMetaSection from '../../../../../shared/ObjectMetaSection';
 import ResourceLinkChip from '../../../../../shared/ResourceLinkChip';
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export const CronJobSidebar: React.FC<Props> = ({ ctx }) => {
+  const now = useToday();
   if (!ctx.data) return null;
 
   const cj = ctx.data;
@@ -24,7 +26,6 @@ export const CronJobSidebar: React.FC<Props> = ({ ctx }) => {
   const status = cj.status;
   const connectionID = ctx.resource?.route.connection || '';
   const namespace = cj.metadata?.namespace;
-  const now = new Date();
 
   return (
     <Stack direction="column" spacing={4} style={fullWidthStyle}>

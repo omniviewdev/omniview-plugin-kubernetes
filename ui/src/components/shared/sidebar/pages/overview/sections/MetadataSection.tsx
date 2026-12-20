@@ -3,6 +3,7 @@ import { formatRelative } from 'date-fns';
 import { ObjectMeta } from 'kubernetes-types/meta/v1';
 import React from 'react';
 
+import { useToday } from '../../../../../../hooks/useToday';
 import KVCard from '../../../../KVCard';
 import ResourceLinkChip from '../../../../ResourceLinkChip';
 
@@ -54,6 +55,7 @@ const ObjectMetaEntry: React.FC<{
 );
 
 const MetadataSection: React.FC<Props> = ({ data, connectionID }) => {
+  const now = useToday();
   if (!data) {
     return null;
   }
@@ -73,13 +75,13 @@ const MetadataSection: React.FC<Props> = ({ data, connectionID }) => {
           {data.creationTimestamp && (
             <ObjectMetaEntry
               title="Created"
-              value={formatRelative(new Date(data.creationTimestamp), new Date())}
+              value={formatRelative(new Date(data.creationTimestamp), now)}
             />
           )}
           {data.deletionTimestamp && (
             <ObjectMetaEntry
               title="Deletion"
-              value={formatRelative(new Date(), new Date(data.deletionTimestamp))}
+              value={formatRelative(now, new Date(data.deletionTimestamp))}
             />
           )}
           {data.resourceVersion && <ObjectMetaEntry title="Version" value={data.resourceVersion} />}

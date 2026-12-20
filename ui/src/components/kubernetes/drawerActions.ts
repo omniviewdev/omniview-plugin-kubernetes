@@ -35,7 +35,7 @@ import { drawerActions as cSINodeActions } from './table/storagev1/CSINode/actio
 import { drawerActions as storageClassActions } from './table/storagev1/StorageClass/actions';
 import { drawerActions as volumeAttachmentActions } from './table/storagev1/VolumeAttachment/actions';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 type AnyAction = DrawerComponentAction<any>;
 
 export type ResourceDrawerActions = {

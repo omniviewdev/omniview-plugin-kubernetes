@@ -79,7 +79,7 @@ export function convertByteUnits({ from, to = 'MB', round }: ByteConversionOptio
 
   const [, valueStr, unit] = match;
 
-  /* eslint-disable prefer-const */
+  /* oxlint-disable prefer-const */
   let [integerPart, fractionalPart = ''] = valueStr.split('.');
   fractionalPart = fractionalPart.padEnd(6, '0');
 

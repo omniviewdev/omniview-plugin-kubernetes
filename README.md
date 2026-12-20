@@ -1235,12 +1235,12 @@ assertions do not race cold lazy-chunk loading.
 
 ### Frontend lint contract
 
-ESLint 10 retains type-aware typescript-eslint checks through the JavaScript
-TypeScript 6 API (`typescript` aliases `@typescript/typescript6`), while `tsc`
-uses the native TypeScript 7 compiler. Do not suppress unsupported-version warnings.
-React checks map explicitly to `@eslint-react`; import and accessibility checks
-use `import-x` and `jsx-a11y-x`. Current React Hooks/compiler diagnostics cover
-compiled sources without enabling a broader React preset.
+`pnpm lint` runs Oxlint with `oxlint-tsgolint` for type-aware checks, followed
+by ESLint for import ordering, Storybook, metrics controls, and remaining
+JavaScript, React and compiler rules without matching native checks. Tests
+and test setup still receive syntax checks but not type-aware lint. `pnpm
+lint:fix` applies fixes from both tools. `pnpm typecheck` remains a separate
+native TypeScript 7 check.
 
 React Compiler owns value and component memoization. The obsolete react-perf
 allocation heuristic is not retained; it would recommend manual memoization and

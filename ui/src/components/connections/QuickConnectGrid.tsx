@@ -118,7 +118,7 @@ const QuickConnectGrid: React.FC<Props> = ({ connections, onToggleFavorite, onCr
             placeholder="Search clusters..."
             value={search}
             onValueChange={setSearch}
-            // eslint-disable-next-line jsx-a11y-x/no-autofocus
+            // oxlint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
             style={searchFieldStyle}
           />

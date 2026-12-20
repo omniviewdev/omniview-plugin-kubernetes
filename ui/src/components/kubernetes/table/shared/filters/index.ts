@@ -5,7 +5,7 @@ import { FilterFn } from '@tanstack/react-table';
  * Inclusion filter for string-valued columns (namespace, node, strategy, etc.).
  * Pass a string[] of allowed values; empty array means "show all".
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 export const inclusionFilter: FilterFn<DataTableFeatures, any> = (row, columnId, value: string[]) => {
   if (!Array.isArray(value) || !value.length) {
     return true;
@@ -19,7 +19,7 @@ export const inclusionFilter: FilterFn<DataTableFeatures, any> = (row, columnId,
  * The column accessor returns the full OwnerReference[] array, so we need to
  * extract the first ref's name before matching against the filter value set.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 export const ownerRefFilter: FilterFn<DataTableFeatures, any> = (row, columnId, value: string[]) => {
   if (!Array.isArray(value) || !value.length) {
     return true;

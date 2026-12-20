@@ -3,14 +3,13 @@
  */
 export function findValueByKeys<T>(obj: T, keys: string[]): string {
   for (const key of keys) {
-    /* eslint-disable */
-    let currentObject: any = obj;
+    let currentObject: unknown = obj;
     const keyParts = key.split('.');
     let found = true;
 
-    for (let part of keyParts) {
+    for (const part of keyParts) {
       if (currentObject && typeof currentObject === 'object' && part in currentObject) {
-        currentObject = currentObject[part];
+        currentObject = (currentObject as Record<string, unknown>)[part];
       } else {
         found = false;
         break;
@@ -27,14 +26,12 @@ export function findValueByKeys<T>(obj: T, keys: string[]): string {
 }
 
 export function hasKey<T>(obj: T, key: string): boolean {
-  return key.split('.').every((x) => {
-    if (typeof obj !== 'object' || obj === null || !(x in obj)) {
-      return false;
-    }
-    // @ts-ignore
-    obj = obj[x];
-    return true;
-  });
+  let current: unknown = obj;
+  for (const part of key.split('.')) {
+    if (typeof current !== 'object' || current === null || !(part in current)) return false;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return true;
 }
 
 export function containsKey(obj: Record<string, string> | undefined, key: string): boolean {

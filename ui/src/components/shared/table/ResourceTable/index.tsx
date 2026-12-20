@@ -63,11 +63,11 @@ export type ToolbarFilterDef = {
   /** Placeholder shown when nothing is selected (e.g. "All Nodes"). */
   placeholder: string;
   /** Extracts the filterable string value from a raw data row for building dropdown options. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // oxlint-disable-next-line typescript/no-explicit-any
   accessor: (row: any) => string | undefined;
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Generic component that accepts multiple row data types (Pod, HelmChart, etc.)
+// oxlint-disable-next-line typescript/no-explicit-any -- Generic component that accepts multiple row data types (Pod, HelmChart, etc.)
 export type Props<T extends RowData = any> = {
   connectionID: string;
   resourceKey: string;

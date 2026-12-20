@@ -3,6 +3,8 @@ import { formatRelative } from 'date-fns';
 import { ObjectMeta } from 'kubernetes-types/meta/v1';
 import React from 'react';
 
+import { useToday } from '../../hooks/useToday';
+
 import ExpandableSections from './ExpandableSections';
 import ResourceLinkChip from './ResourceLinkChip';
 
@@ -112,6 +114,7 @@ const OwnersEntry: React.FC<{ data: ObjectMeta; connectionID?: string }> = ({
 };
 
 const ObjectMetaSection: React.FC<Props> = ({ data, connectionID }) => {
+  const now = useToday();
   if (!data) {
     return null;
   }
@@ -145,7 +148,7 @@ const ObjectMetaSection: React.FC<Props> = ({ data, connectionID }) => {
             title="Created"
             value={
               data.creationTimestamp
-                ? formatRelative(new Date(data.creationTimestamp), new Date())
+                ? formatRelative(new Date(data.creationTimestamp), now)
                 : undefined
             }
           />

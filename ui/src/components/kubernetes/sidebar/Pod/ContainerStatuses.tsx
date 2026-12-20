@@ -7,6 +7,7 @@ import {
 } from 'kubernetes-types/core/v1';
 import React from 'react';
 
+import { useToday } from '../../../../hooks/useToday';
 import Icon from '../../../shared/Icon';
 import SimpleTooltip from '../../../shared/SimpleTooltip';
 
@@ -24,12 +25,13 @@ const decoratorChipStyle: React.CSSProperties = {
 export const ContainerTerminatedStatusInfo: React.FC<{
   state: ContainerStateTerminated;
 }> = ({ state }) => {
+  const now = useToday();
   const info = {
     'Exit Code': state.exitCode,
     Signal: state.signal,
     Reason: state.reason,
-    Started: state.startedAt ? formatRelative(new Date(state.startedAt), new Date()) : undefined,
-    Finished: state.finishedAt ? formatRelative(new Date(state.finishedAt), new Date()) : undefined,
+    Started: state.startedAt ? formatRelative(new Date(state.startedAt), now) : undefined,
+    Finished: state.finishedAt ? formatRelative(new Date(state.finishedAt), now) : undefined,
   };
 
   return (

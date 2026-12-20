@@ -3,6 +3,8 @@ import { formatRelative } from 'date-fns';
 import type { Condition } from 'kubernetes-types/meta/v1';
 import React from 'react';
 
+import { useToday } from '../../hooks/useToday';
+
 import ConditionChip from './ConditionChip';
 import LabeledEntry from './LabeledEntry';
 import SidebarSection from './SidebarSection';
@@ -35,8 +37,8 @@ function getPhase(status?: JobStatusLike): {
 }
 
 const JobStatusSection: React.FC<Props> = ({ status, conditions }) => {
+  const now = useToday();
   const phase = getPhase(status);
-  const now = new Date();
 
   return (
     <SidebarSection

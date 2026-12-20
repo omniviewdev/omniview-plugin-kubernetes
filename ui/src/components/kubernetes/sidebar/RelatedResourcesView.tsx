@@ -35,7 +35,7 @@ type RelatedGroup = {
 
 
 /** Groups related resources by relationship type and direction, sorted for display. */
-// eslint-disable-next-line react-refresh/only-export-components
+// oxlint-disable-next-line react/only-export-components
 export function groupRelated(related: RelatedResource[], displayNames: ReadonlyMap<string, string> = new Map()): RelatedGroup[] {
   const groups = new Map<string, RelatedGroup>();
   const seen = new Set<string>();

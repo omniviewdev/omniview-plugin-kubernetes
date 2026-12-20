@@ -120,7 +120,7 @@ const ConnectionListItem: React.FC<Props> = ({
 
   return (
     <div id={`connection-${id}`} style={containerStyle}>
-      {/* eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div className={styles.clickableRow} onClick={handleClick}>
         <div style={avatarWrapperStyle}>
           <Badge

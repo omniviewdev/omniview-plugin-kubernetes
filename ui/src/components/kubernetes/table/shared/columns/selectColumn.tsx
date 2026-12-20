@@ -9,7 +9,7 @@ import { SelectBoxHeader } from '../headers/SelectHeader';
  * The cell subscribes to its own row's selection, so it needs no table-state render. Subscribe
  * explicitly because TanStack keeps row and table references stable.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 const SelectCellWrapper = ({ row, table }: CellContext<DataTableFeatures, any, unknown>) => {
   return (
     <Subscribe source={table.atoms.rowSelection} selector={(selection) => !!selection[row.id]}>
@@ -18,7 +18,7 @@ const SelectCellWrapper = ({ row, table }: CellContext<DataTableFeatures, any, u
   );
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 const SelectHeaderWrapper = ({ table }: HeaderContext<DataTableFeatures, any, unknown>) => {
   return (
     <Subscribe source={table.store} selector={(state) => [state.rowSelection, state.columnFilters, state.globalFilter as unknown, state.pagination]}>

@@ -5,7 +5,7 @@ import { ObjectMeta } from 'kubernetes-types/meta/v1';
  */
 export interface ResourceSidebarProps {
   /** The JSON data of the resource passed in */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // oxlint-disable-next-line typescript/no-explicit-any
   data?: any;
   ///** Handler to submit an update to the resource backend */
   //onSubmit: (data: Record<string, unknown>) => void;
