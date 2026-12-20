@@ -1,7 +1,7 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
 import { dataStates } from '../sidebar/testing';
@@ -43,9 +43,23 @@ type Answers = {
   readonly records?: Partial<Record<string, readonly HostRecord[]>>;
   readonly errors?: Partial<Record<string, unknown>>;
   readonly live?: boolean;
+  /** The kinds whose binding the host closed (a plugin that restarted, a panel that stayed hidden): it keeps the records it committed, and says `idle`. */
+  readonly closed?: readonly string[];
 };
 
-const answer = ({ phase = 'connected', types = [CONFIG_MAPS, SECRETS], records = {}, errors = {}, live = true }: Answers = {}) => {
+const refreshes = new Map<string, Mock<() => Promise<undefined>>>();
+/** The refresh of a kind's binding: one function for the life of the test, as the runtime's is for the life of its view. */
+function refreshOf(type: string) {
+  let refresh = refreshes.get(type);
+  if (refresh === undefined) {
+    refresh = vi.fn(async () => undefined);
+    refreshes.set(type, refresh);
+  }
+
+  return refresh;
+}
+
+const answer = ({ phase = 'connected', types = [CONFIG_MAPS, SECRETS], records = {}, errors = {}, live = true, closed = [] }: Answers = {}) => {
   readiness.mockReturnValue({ phase, message: undefined, connect: vi.fn(), retry: vi.fn() } as never);
   resourceTypes.mockReturnValue({
     resourceTypes: { data: types.map((type) => ({ type, capabilities: live ? [{ operation: 'sourceUpdates', scope: [] }] : [] })), error: null, refetch: vi.fn() },
@@ -53,6 +67,7 @@ const answer = ({ phase = 'connected', types = [CONFIG_MAPS, SECRETS], records =
   bindings.mockImplementation(((binding: { readonly type: string } | undefined) => {
     if (binding === undefined) return { data: undefined, state: dataStates.idle(), refresh: vi.fn() };
     const held = records[binding.type];
+    if (closed.includes(binding.type)) return { data: held ?? [], state: dataStates.idle(), refresh: refreshOf(binding.type) };
     const error = errors[binding.type] ?? null;
     if (error !== null) return { data: [], state: runtime.parseAppError(error).status === 403 ? dataStates.denied() : dataStates.failed(), refresh: vi.fn() };
     return held === undefined
@@ -117,6 +132,33 @@ describe('what the objects come to', () => {
     const { result } = render();
     expect(result.current.configMaps.state).toBe('ready');
     expect(result.current.secrets).toEqual({ state: 'loading' });
+  });
+
+  // A binding the host closed keeps the records it committed and says `idle`: they are no answer to be read, and nothing says that they are current. The page asks the binding to open again, which it does each time it is shown.
+  it('is failed for a kind whose binding the host closed, whatever records it kept, and opens the binding again', () => {
+    answer({
+      records: { [CONFIG_MAPS]: [configMap('app-config', { LOG: 'debug' })], [SECRETS]: [secret('app-db', { password: { size: 22 } })] },
+      closed: [CONFIG_MAPS],
+    });
+
+    const { result, rerender } = render();
+
+    expect(result.current.configMaps).toEqual({ state: 'failed' });
+    expect(result.current.secrets.state).toBe('ready');
+    expect(refreshOf(CONFIG_MAPS)).toHaveBeenCalledTimes(1);
+    expect(refreshOf(SECRETS)).not.toHaveBeenCalled();
+
+    // The host opens it again: the kind reads what it answers.
+    answer({ records: { [CONFIG_MAPS]: [configMap('app-config', { LOG: 'info' })], [SECRETS]: [secret('app-db', { password: { size: 22 } })] } });
+    rerender({ names: NAMES });
+    expect(result.current.configMaps.state).toBe('ready');
+    expect(refreshOf(CONFIG_MAPS)).toHaveBeenCalledTimes(1);
+
+    // And closed again, it is asked again.
+    answer({ records: { [CONFIG_MAPS]: [configMap('app-config', { LOG: 'info' })] }, closed: [CONFIG_MAPS] });
+    rerender({ names: NAMES });
+    expect(result.current.configMaps).toEqual({ state: 'failed' });
+    expect(refreshOf(CONFIG_MAPS)).toHaveBeenCalledTimes(2);
   });
 
   it('is each ConfigMap as its keys with their text and each Secret as its keys with their sizes, and not the objects that were not asked for', () => {

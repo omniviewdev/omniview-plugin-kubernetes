@@ -1,5 +1,5 @@
 import { useBinding, useConnectionReadiness, useResourceTypes, valueToJSON, type HostRecord, type QueryScope, type ResourcesBinding, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { configMapDefinition } from '../kinds/configmaps/definition';
 import { secretDefinition } from '../kinds/secrets/definition';
@@ -174,14 +174,22 @@ function useNamed(type: string, { pluginID, connectionID, namespace }: Omit<UseR
   const scope = useMemo<QueryScope>(() => [{ dimension: 'namespace', match: 'oneOf', values: [namespace ?? ''] }, { dimension: 'name', match: 'oneOf', values: names }], [namespace, names]);
   // The binding names the type and the names asked for, and no provider and no authority: the host resolves the target itself.
   const binding: ResourcesBinding | undefined = !reading || served === undefined ? undefined : { source: 'resources', plugin: pluginID, connection: route.connection, type, scope };
-  const { data: everything, state: read } = useBinding(binding);
+  const { data: everything, state: read, refresh } = useBinding(binding);
   const connected = readiness.phase === 'connected';
-  const records = connected ? everything : undefined;
+  // A binding the host closed (a plugin that restarted, a panel that stayed hidden) keeps the records it committed and says `idle`: they are not an answer, and nothing says that they are current. It is asked to open again, which it does each time the page
+  // is shown, so that what it reads is read again; what it says while it is closed is that the source cannot be reached.
+  const closed = binding !== undefined && connected && read.phase === 'idle';
+  useEffect(() => {
+    if (closed) {
+      refresh().catch(() => undefined);
+    }
+  }, [closed, refresh]);
+  const records = connected && !closed ? everything : undefined;
   const { state } = readKindState({
     phase: readiness.phase,
     message: readiness.message,
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
-    read: { failure: stateFailure(read) },
+    read: { failure: closed ? { kind: 'unreachable', message: undefined } : stateFailure(read) },
     rows: records?.length ?? 0,
     complete: connected && read.phase === 'ready',
   });
