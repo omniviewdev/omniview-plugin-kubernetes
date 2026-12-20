@@ -9,7 +9,10 @@ export type FilterEvidence = ListFilterSource<KindRow>['filtering'];
  * What a list holds of the host's reply, in the words the evidence needs: the rows are the early first page, or a committed snapshot.
  */
 export type Reply = {
-  /** Which snapshot: the time the host last confirmed it (`DataState.asOf`), which changes with each snapshot that is committed. A page is no snapshot and has none. */
+  /**
+   * Which snapshot: the time the host last confirmed it (`DataState.asOf`) and the publication it was told in (`publicationOf`). The time is the session's and does not move when a view is built again and told the same snapshot anew, so it is the
+   * publication that is new for each snapshot the host publishes, and for no change that follows it. A page is no snapshot and has none.
+   */
   readonly generation: string | undefined;
   /** The host vouches for the reply now: its binding is `ready`. A snapshot that is read again, and a page, are not. */
   readonly readable: boolean;

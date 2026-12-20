@@ -29,7 +29,7 @@ export type AttentionRow = {
 
 export type Attention = {
   readonly rows: readonly AttentionRow[];
-  /** How many objects fail. Nothing when none does: the rows are reads that failed, and no zero is made up. */
+  /** How many objects fail, when every read that can be counted is whole (`isWhole`). Nothing when none does (the rows are reads that failed, and no zero is made up) and nothing while a set is not whole: the rows say at least that many (`3+`), which a badge cannot. */
   readonly count: number | undefined;
   /** Asks again every read that failed and can be asked again. Absent when none can: a refusal is the same however often it is asked. */
   readonly retry: (() => void) | undefined;
@@ -127,6 +127,12 @@ function firstNames(names: readonly string[], total: number): string {
 
 type Group = { readonly observation: Observation; readonly word: string; readonly items: readonly Failing[] };
 
+/**
+ * Whether what is read of a kind is all there is of it: its set is whole, and the last read of it did not fail. Of a set that is not (the early first page, a snapshot of partial or unknown coverage, the rows of a last good read that could not be
+ * refreshed) the objects that were seen to fail are at least that many: the objects that were not seen, or that changed since, may fail too.
+ */
+const isWhole = ({ complete, problem }: Observation): boolean => complete && problem === undefined;
+
 /** The objects of a kind that fail, by the word that says how: one group each. The words of a kind keep the order they were first seen in. */
 function groupsOfKind(observation: Observation): readonly Group[] {
   const byWord = new Map<string, Failing[]>();
@@ -141,7 +147,8 @@ function groupRow({ observation, word, items }: Group): AttentionRow {
   const { kind } = observation;
   const [first] = items;
   const alone = items.length === 1 && first !== undefined;
-  const title = `${grouped(items.length)} ${items.length === 1 ? kind.nouns.one : kind.nouns.other} ${phrase(word)}`;
+  const whole = isWhole(observation);
+  const title = `${grouped(items.length)}${whole ? '' : '+'} ${items.length === 1 && whole ? kind.nouns.one : kind.nouns.other} ${phrase(word)}`;
   const detail = alone
     ? [first.name, first.namespace, first.extra].filter((part): part is string => part !== undefined && part !== '').join(' · ')
     : firstNames(items.map((item) => item.name), items.length);
@@ -187,7 +194,9 @@ function attentionOf(ranked: readonly Observation[], groups: Fact): Attention | 
   }
 
   const items = served.reduce((total, observation) => total + observation.failing.length, 0);
-  return { rows, count: items > 0 ? items : undefined, retry: retryOf(served) };
+  // A kind the person may not list has no objects to count: its row says so, and waits for nothing.
+  const counted = served.every((observation) => isWhole(observation) || observation.problem?.denied === true);
+  return { rows, count: items > 0 && counted ? items : undefined, retry: retryOf(served) };
 }
 
 /** Asks again every read of `observations` that failed and can be asked again; nothing when none can. */
@@ -229,10 +238,10 @@ function totalFigure(observation: Observation): Figure {
 }
 
 function failingFigure(observation: Observation): Figure {
-  const { failing, complete, loaded, problem } = observation;
+  const { failing, complete, loaded } = observation;
   // A claim that nothing fails needs a read that succeeded and is whole. A read that failed after the set was held leaves the rows of the last good read (the runtime's query keeps the data of a refetch that failed): they
   // say what was last seen and not what is, so what failed in them is a count of at least that many, and that nothing fails is not known.
-  const whole = complete && problem === undefined;
+  const whole = isWhole(observation);
   if (failing.length > 0) {
     // A count of an incomplete set, or of one that could not be refreshed, is at least that many: the objects that are not here, or that changed since, may fail too.
     return { kind: 'link', text: whole ? grouped(failing.length) : `${grouped(failing.length)}+`, to: { page: observation.kind.page } };

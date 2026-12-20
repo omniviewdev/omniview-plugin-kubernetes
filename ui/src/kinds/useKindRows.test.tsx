@@ -80,6 +80,7 @@ type Answer = {
   readonly viewGeneration?: string;
   /** False: the rows are held while the snapshot is awaited again (`loading`, over the rows). */
   readonly readableSnapshot?: boolean;
+  /** What the snapshot says of the set it is a part of. The plugin's lists enumerate to the end (`EnumerationExhausted`), and so does a snapshot here unless a test says otherwise. */
   readonly enumeration?: 'unknown' | 'partial' | 'exhausted';
   /** What the read failed with, beside the rows the view holds (a denial clears them, as the host does). */
   readonly collectionError?: unknown;
@@ -104,7 +105,7 @@ const dimension = (name: string) => ({ name, allowEmpty: false });
 function answer({
   phase = 'connected', message, types = [podType], catalogError = null,
   target: targetReady = true, targetError = null, targetAdmission = 'target-1', targetAuthority = target.authority, targetScope = target.scope, catalogRevision = 'epoch-a/catalog',
-  collection, viewGeneration = '2026-12-20T10:00:01.000Z', readableSnapshot = true, enumeration, collectionError = null,
+  collection, viewGeneration = '2026-12-20T10:00:01.000Z', readableSnapshot = true, enumeration = 'exhausted', collectionError = null,
   source, live = false, syncing = false, deleteScope = [],
   page, nextCursor, pageError = null,
 }: Answer = {}) {
@@ -137,7 +138,7 @@ function answer({
     state = dataStates.idle();
     held = [];
   } else if (collection !== undefined) {
-    state = resyncing ? dataStates.resync(viewGeneration) : dataStates.ready({ coverage: COVERAGE[enumeration ?? 'unknown'], live, asOf: viewGeneration });
+    state = resyncing ? dataStates.resync(viewGeneration) : dataStates.ready({ coverage: COVERAGE[enumeration], live, asOf: viewGeneration });
   } else if (page !== undefined) {
     // A reset that leaves the page in place tells `loading` with unknown coverage over its rows, which is what a snapshot that is read again says too.
     state = syncing ? dataStates.resync(viewGeneration) : dataStates.page(nextCursor !== undefined);
@@ -400,9 +401,9 @@ describe('live actions on a filtered Kubernetes list', () => {
     const checkout = pod('cart-api');
     checkout.record.reference.incarnation = 'first-uid';
     const root = Object.freeze({}) as runtime.ExtensionRootV1;
-    extensionRoot.mockReturnValue(root);
+    // A source that is not followed is finished, and has no witness to give.
     const baseline: Answer = {
-      types: [{ ...podType, operations: [...podType.operations, 'action', 'delete'] }],
+      types: [{ ...podType, operations: ['enumerate', 'action', 'delete'] }],
       collection: [checkout],
       viewGeneration: 'actions-finished',
       enumeration: 'exhausted',
@@ -419,7 +420,8 @@ describe('live actions on a filtered Kubernetes list', () => {
     expect(result.current.delete).toBeDefined();
     expect(result.current.delete === true || result.current.delete?.(shown)).toBe(true);
 
-    answer({ ...baseline, live: true });
+    extensionRoot.mockReturnValue(root);
+    answer({ ...baseline, types: [{ ...podType, operations: [...podType.operations, 'action', 'delete'] }], live: true });
     rerender();
     expect(result.current.typeTarget).toBeDefined();
     expect(result.current.record?.(shown)).toBe(checkout);
@@ -429,6 +431,10 @@ describe('live actions on a filtered Kubernetes list', () => {
 
 describe('Delete on the list', () => {
   const deletable = { ...podType, operations: [...podType.operations, 'delete'] };
+  // The host follows these Pods: it publishes a witness for each member it holds, which a test takes back where it says that a source stopped vouching for one.
+  beforeEach(() => {
+    extensionRoot.mockReturnValue(Object.freeze({}) as runtime.ExtensionRootV1);
+  });
   /** The record the host builds a row's Delete target from (`ListPageViewV1.record`), for a row the page accepts (`ListPageViewV1.delete`) and for no other. */
   function deleting<TRow>(
     view: { readonly record?: ((row: TRow) => HostRecord | undefined) | undefined; readonly delete?: true | ((row: TRow) => boolean) | undefined },
@@ -473,18 +479,28 @@ describe('Delete on the list', () => {
     expect(records()).toStrictEqual({ checkout: undefined, monitoring: undefined });
   });
 
-  it('does not resolve a row from an older snapshot even when its UID and key still match', () => {
+  it('resolves a row that outlives a snapshot to the record of that snapshot, and no row of an object that the snapshot replaced', () => {
     const first = observed('checkout', 'pod:checkout', 'native:91');
     const next = observed('checkout', 'pod:checkout', 'native:92');
+    const replacement = observed('checkout', 'pod:replacement', 'native:93');
     const types = [deletable];
     answer({ types, collection: [first] });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
     const [previous] = result.current.rows;
+    expect(deleting(result.current, previous)).toBe(first);
 
+    // The same object at another revision of its source says the same in the row: it is the row of the new snapshot, and the target of Delete is the record that snapshot holds.
     answer({ types, collection: [next], viewGeneration: '2026-12-20T10:00:02.000Z' });
     rerender();
+    expect(result.current.rows[0]).toBe(previous);
+    expect(deleting(result.current, previous)).toBe(next);
+
+    // Another object under the same name (and the same key) is another row, and the row that stood for the one that is gone resolves to nothing.
+    answer({ types, collection: [replacement], viewGeneration: '2026-12-20T10:00:03.000Z' });
+    rerender();
+    expect(result.current.rows[0]).not.toBe(previous);
     expect(deleting(result.current, previous)).toBeUndefined();
-    expect(deleting(result.current, result.current.rows[0])?.record.sourceRevision).toBe('native:92');
+    expect(deleting(result.current, result.current.rows[0])).toBe(replacement);
   });
 
   it('looks up 50 tail rows with at most one pass over the acquisition, never during render', () => {
@@ -539,6 +555,60 @@ describe('Delete on the list', () => {
     rerender();
     expect(result.current.rows).toEqual([]);
     expect(result.current.state).toMatchObject({ kind: 'denied' });
+  });
+
+  // A source that follows its cluster publishes a witness for each member it holds and takes it back when the member leaves, before it says anything else (`extensionRootOf`). What a binding says of freshness cannot tell a following source that
+  // degraded from one that finished: both are `ready` and stale. So for a type the host follows Delete asks for the witness whatever the freshness says.
+  it('asks a type the host follows for its live witness whatever its freshness says: a stream that degraded is ready and stale, and a member can leave it unannounced', () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockReturnValue(root);
+    answer({ types: [deletable], collection: [checkout], enumeration: 'exhausted', live: false });
+    const { result } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+    const [row] = result.current.rows;
+    expect(result.current.live).toBe(false);
+    expect(deleting(result.current, row)).toBe(checkout);
+
+    // The host took the member's witness back: the rows are held still, ready and stale.
+    extensionRoot.mockReturnValue(undefined);
+    expect(deleting(result.current, row)).toBeUndefined();
+  });
+
+  it('asks no witness of a type the host does not follow: a finished snapshot has none to give, and its rows are the last word', () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    answer({ types: [{ ...podType, operations: ['enumerate', 'delete'] }], collection: [checkout], enumeration: 'exhausted' });
+    const { result } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
+
+    expect(deleting(result.current, result.current.rows[0])).toBe(checkout);
+    expect(extensionRoot).not.toHaveBeenCalled();
+  });
+
+  // The host builds the bulk Delete command from `delete` being offered, and asks a row only when the command is pressed. A page that is not ready to be acted on offers neither that command nor a type for the host's extension commands.
+  it('offers neither bulk Delete nor a type to act on while the rows are the early first page or are read again', async () => {
+    const checkout = observed('checkout', 'pod:checkout', 'native:91');
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockReturnValue(root);
+    const types = [{ ...deletable, operations: [...deletable.operations, 'action'] }];
+    answer({ types, page: [checkout], nextCursor: 'more' });
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', filterList: true, allowActions: true, allowDelete: true }));
+    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    const [row] = result.current.rows;
+    // The row keeps the record its selection identity is read from, and nothing is offered on it.
+    expect(result.current.record?.(row)).toBe(checkout);
+    expect(result.current.delete).toBeUndefined();
+    expect(result.current.typeTarget).toBeUndefined();
+
+    const snapshot = { types, collection: [checkout], enumeration: 'exhausted', live: true } as const;
+    answer(snapshot);
+    rerender();
+    expect(result.current.delete).toBeTypeOf('function');
+    expect(result.current.typeTarget).toBeDefined();
+
+    answer({ ...snapshot, syncing: true });
+    rerender();
+    expect(result.current.rows[0]).toBe(row);
+    expect(result.current.delete).toBeUndefined();
+    expect(result.current.typeTarget).toBeUndefined();
   });
 
   it('allows Delete on a connectionless restored filter tab only for its one verified connection', async () => {
@@ -609,7 +679,8 @@ describe('Delete on the list', () => {
       answer({ ...baseline, ...state });
       rerender();
       expect(result.current.rows.map((row) => row.namespace).sort()).toEqual(['checkout', 'monitoring']);
-      expect(result.current.delete).toBeTypeOf('function');
+      // Rows that stay on screen are not acted on, and the host is offered no command to ask them of.
+      expect(result.current.delete).toBeUndefined();
       expect(hasTarget('checkout')).toBe(false);
     }
 
@@ -689,10 +760,10 @@ describe('filter-list source evidence', () => {
     const { contextKey } = result.current.filtering;
     expect(result.current.filtering).toEqual({ contextKey, received: 'page', access: 'readable', enumeration: 'partial' });
 
-    for (const enumeration of [undefined, 'partial', 'exhausted'] as const) {
+    for (const enumeration of ['unknown', 'partial', 'exhausted'] as const) {
       answer({ collection: first, viewGeneration: 'snapshot-1', enumeration });
       rerender();
-      expect(result.current.filtering).toEqual({ contextKey, received: 'snapshot', access: 'readable', enumeration: enumeration ?? 'unknown' });
+      expect(result.current.filtering).toEqual({ contextKey, received: 'snapshot', access: 'readable', enumeration });
       expect(result.current.complete).toBe(enumeration === 'exhausted');
     }
   });
@@ -882,7 +953,58 @@ describe('filter-list source evidence', () => {
     expect(names(result.current.rows)).toEqual(['current']);
   });
 
-  it('revokes retained rows on a refusal and waits for a fresh snapshot generation', async () => {
+  // The host's `asOf` is when the SESSION last read its source to the end: a view that is built again (a window that could not be reached, a panel shown after its pause) is told every member the session holds in a new snapshot, and the session
+  // confirmed nothing again, so the time did not move. What tells that a snapshot is new is that the host published it: a new array of records, ready after a time it was not.
+  it('recovers on the snapshot that a view built again is told, though the host confirmed it at the time of the one before', async () => {
+    const members = [pod('visible')];
+    const held = { collection: members, viewGeneration: 'confirmed-once', enumeration: 'exhausted', live: true } as const;
+    answer(held);
+    const { result, rerender } = read(podDefinition, 'resync-same-confirmation');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    const readable = result.current.filtering;
+
+    answer({ ...held, syncing: true });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
+
+    // The members are the same records in the array of the new publication.
+    answer({ ...held, collection: [...members] });
+    rerender();
+    expect(result.current.filtering).toEqual(readable);
+    expect(names(result.current.rows)).toEqual(['visible']);
+    expect(result.current).toMatchObject({ complete: true, state: { kind: 'ready' } });
+  });
+
+  it('does not recover on what the host says of the rows it already held: a state that is ready again, and the changes that follow it, publish no snapshot', async () => {
+    const members = [pod('visible')];
+    const held = { collection: members, viewGeneration: 'confirmed-once', enumeration: 'exhausted', live: true } as const;
+    answer(held);
+    const { result, rerender } = read(podDefinition, 'status-only-recovery');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    const readable = result.current.filtering;
+
+    answer({ ...held, syncing: true });
+    rerender();
+    // The host says `ready` again over the rows it held, which it published once: nothing vouches for them.
+    answer(held);
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
+    // The source then follows its cluster, and a change is a new array of records but not a new snapshot.
+    answer({ ...held, collection: [...members, pod('added')] });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
+    expect(result.current.complete).toBe(false);
+
+    // The next snapshot is a publication of its own, after a time that it was not ready.
+    answer({ ...held, collection: [...members, pod('added')], syncing: true });
+    rerender();
+    answer({ ...held, collection: [...members, pod('added'), pod('again')] });
+    rerender();
+    expect(result.current.filtering).toEqual(readable);
+    expect(names(result.current.rows)).toEqual(['added', 'again', 'visible']);
+  });
+
+  it('revokes retained rows on a refusal, and draws none until the host publishes a snapshot after it', async () => {
     const project = vi.fn(podDefinition.model.rows);
     const name = podDefinition.fields.find((field) => field.id === 'name')!;
     const sortValue = vi.fn(name.sortValue);
@@ -907,19 +1029,42 @@ describe('filter-list source evidence', () => {
     expect(result.current.filtering).toMatchObject({ access: 'denied', received: 'none', enumeration: 'unknown' });
     expect(result.current.filtering.contextKey).not.toBe(original);
     expect(result.current.rows).toEqual([]);
-
-    answer({ collection: [pod('late')], viewGeneration: 'snapshot-old', enumeration: 'exhausted', source: { state: 'following' } });
-    rerender();
-    expect(result.current.rows).toEqual([]);
-    expect(result.current.filtering.received).toBe('none');
     expect(project).not.toHaveBeenCalled();
     expect(sortValue).not.toHaveBeenCalled();
 
-    answer({ collection: [pod('fresh')], viewGeneration: 'snapshot-new', enumeration: 'exhausted', source: { state: 'following' } });
+    // The host admits the reader again and tells a snapshot. The session read nothing again, so the snapshot is confirmed at the time of the one that was refused: it is a publication of its own all the same.
+    answer({ collection: [pod('late')], viewGeneration: 'snapshot-old', enumeration: 'exhausted', source: { state: 'following' } });
+    rerender();
+    expect(names(result.current.rows)).toEqual(['late']);
+    expect(result.current.filtering.access).toBe('readable');
+    expect(result.current.filtering.contextKey).not.toBe(original);
+  });
+
+  // A refusal that the host's snapshot did not carry (the catalog or the target says it) retires the publication that was held, which the host says nothing new of when the refusal ends.
+  it('keeps the publication that a refusal retired retired while the host publishes nothing new, and draws the next one', async () => {
+    const held = { collection: [pod('visible')], viewGeneration: 'snapshot-old', enumeration: 'exhausted', live: true } as const;
+    answer(held);
+    const { result, rerender } = read(podDefinition, 'retired-publication');
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+    const original = result.current.filtering.contextKey;
+
+    answer({ ...held, target: false, targetError: { type: 'omniview:resource/forbidden', title: 'Forbidden', status: 403, detail: 'No access' } });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'denied', received: 'none' });
+    expect(result.current.filtering.contextKey).not.toBe(original);
+
+    // The refusal ends over the rows the host held, and nothing vouches for them.
+    answer(held);
+    rerender();
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.filtering.received).toBe('none');
+
+    answer({ ...held, syncing: true });
+    rerender();
+    answer({ ...held, collection: [pod('fresh')] });
     rerender();
     expect(names(result.current.rows)).toEqual(['fresh']);
     expect(result.current.filtering.access).toBe('readable');
-    expect(result.current.filtering.contextKey).not.toBe(original);
   });
 
   it('rejects status-only recovery on a replayed snapshot received while hidden', async () => {
@@ -1077,23 +1222,63 @@ describe('the early first page of the binding', () => {
   const read = (pluginID: string) => renderHook(() => kindFilterListSource(useKindRows(podDefinition, { pluginID, connectionID: 'kind-a', filterList: true }), 'Pods'));
   const FORBIDDEN = { code: 'FORBIDDEN', title: '', message: 'Source session failed.' };
 
-  it('draws the page as soon as the host tells it, as the head of a list that is not complete, and the snapshot replaces it whole with the rows it shares keeping their identity', async () => {
-    const shared = [pod('alpha'), pod('mid')];
-    answer({ page: shared, nextCursor: 'more' });
+  it('draws the page as soon as the host tells it, as the head of a list that is not complete, and the snapshot replaces it whole', async () => {
+    answer({ page: [pod('alpha'), pod('mid')], nextCursor: 'more' });
     const { result, rerender } = read('page-then-snapshot');
     await waitFor(() => expect(result.current.filtering.received).toBe('page'));
     expect(names(result.current.rows)).toEqual(['alpha', 'mid']);
     // The rows are some of the set: nothing says how many there are, and nothing may be counted or acted on.
     expect(result.current).toMatchObject({ complete: false, state: { kind: 'ready' }, filtering: { access: 'readable', received: 'page', enumeration: 'partial' } });
     const { contextKey } = result.current.filtering;
-    const held = result.current.rows;
 
-    // The snapshot replaces the page whole: a row that only the page held is let go, and one that both hold is the same object.
-    answer({ collection: [shared[0]!, pod('beta'), pod('zeta')], live: true, enumeration: 'exhausted' });
+    // The snapshot replaces the page whole: a row that only the page held is let go.
+    answer({ collection: [pod('alpha'), pod('beta'), pod('zeta')], live: true, enumeration: 'exhausted' });
     rerender();
     expect(names(result.current.rows)).toEqual(['alpha', 'beta', 'zeta']);
-    expect(result.current.rows.find((row) => row.name === 'alpha')).toBe(held.find((row) => row.name === 'alpha'));
     expect(result.current).toMatchObject({ complete: true, filtering: { contextKey, received: 'snapshot', access: 'readable', enumeration: 'exhausted' } });
+  });
+
+  // A following source makes a record of every member it publishes (`shareRecord`: a record that carries another receipt is another object though it says the same), so the records of the snapshot are not those of the page, whatever the rows they make.
+  // The host's list keeps what a person is doing to a row by the row: it dismisses the menu that is open on a row that is not among the rows it is given, and keeps a selection by what the row's record names (`record`).
+  it('keeps the row of a member whose snapshot record is another object that says the same, so that a menu open on it stays open, and makes a new row of what changed or is another object', async () => {
+    const incarnate = (record: HostRecord, uid: string, revision?: string): HostRecord => {
+      record.record.reference.incarnation = uid;
+      if (revision !== undefined) record.record.sourceRevision = revision;
+      return record;
+    };
+    const byName = (rows: ReadonlyArray<{ readonly name: string }>) => new Map(rows.map((row) => [row.name, row]));
+    const page = [incarnate(pod('alpha'), 'uid-alpha'), incarnate(pod('mid'), 'uid-mid'), incarnate(pod('crash', 'checkout', 'Running'), 'uid-crash')];
+    answer({ page, nextCursor: 'more' });
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'hand-over-identity', connectionID: 'kind-a', filterList: true, allowDelete: true }));
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    const before = byName(result.current.rows);
+
+    // Every record of the snapshot is a new object. `mid` is another object of the same name (another incarnation), and `crash` changed its phase.
+    const snapshot = [
+      incarnate(pod('alpha'), 'uid-alpha', 'native:1'),
+      incarnate(pod('mid'), 'uid-mid-2', 'native:2'),
+      incarnate(pod('crash', 'checkout', 'Failed'), 'uid-crash', 'native:3'),
+      incarnate(pod('zeta'), 'uid-zeta', 'native:4'),
+    ];
+    answer({ collection: snapshot, enumeration: 'exhausted', live: true });
+    rerender();
+    const after = byName(result.current.rows);
+    expect(after.get('alpha')).toBe(before.get('alpha'));
+    expect(result.current.record?.(after.get('alpha')!)).toBe(snapshot[0]);
+    expect(after.get('mid')).not.toBe(before.get('mid'));
+    expect(after.get('crash')).not.toBe(before.get('crash'));
+    // What the selection is kept by: the same address and incarnation, read off the record of the row that stands for it now.
+    const selected = result.current.record?.(after.get('crash')!);
+    expect(selected).toBe(snapshot[2]);
+    expect([selected?.addressKey, selected?.record.reference.incarnation]).toEqual([page[2]!.addressKey, page[2]!.record.reference.incarnation]);
+    // A row that another object took the place of stands for no record: it is not what the host holds under that name now.
+    expect(result.current.record?.(before.get('mid')!)).toBeUndefined();
+
+    // The rows stay the same objects while the source changes the members around them.
+    answer({ collection: [...snapshot, incarnate(pod('omega'), 'uid-omega', 'native:5')], enumeration: 'exhausted', live: true });
+    rerender();
+    expect(byName(result.current.rows).get('alpha')).toBe(before.get('alpha'));
+    expect(byName(result.current.rows).get('crash')).toBe(after.get('crash'));
   });
 
   it('is told the snapshot alone when the host already holds it, or commits it first: the rows arrive complete and never as a page', () => {
@@ -1266,6 +1451,52 @@ describe('the count of the early first page', () => {
   });
 });
 
+// Only a snapshot that the host vouches for now, and says is the whole of what the binding names, is the whole set: `ready` and coverage `complete` (docs/views/MIGRATING.md). A list that holds more rows than a page is not therefore one that holds
+// them all, and what it says of its total, its count and what it sorts is said of the rows it has.
+describe('what a list says of the whole set', () => {
+  const unavailable = { code: 'UNAVAILABLE', title: '', message: 'The cluster stopped responding.' };
+
+  it('says the set is whole for a snapshot that the host vouches for and says is the whole of it, with an exact count', () => {
+    answer({ collection: [pod('a'), pod('b')], enumeration: 'exhausted', live: true });
+
+    const { result } = render();
+
+    expect(result.current).toMatchObject({ complete: true, loaded: 2, refreshing: false, count: { kind: 'exact', value: '2' } });
+  });
+
+  it.each(['partial', 'unknown'] as const)('says no total for a ready snapshot whose enumeration is %s: the rows are the rows that arrived, never the count of the set', (enumeration) => {
+    answer({ collection: [pod('a'), pod('b')], enumeration, live: true });
+
+    const { result } = render();
+
+    expect(result.current).toMatchObject({ complete: false, loaded: 2, state: { kind: 'loaded' }, count: { kind: 'unknown', loaded: '2' } });
+  });
+
+  it('says no total for a snapshot that is read again or whose read failed: the last rows are not a count of what the set is now', () => {
+    const held = { collection: [pod('a'), pod('b')], enumeration: 'exhausted', viewGeneration: 'G0' } as const;
+    answer({ ...held, syncing: true });
+    const { result, rerender } = render();
+    // Read again over rows: a refresh, which says so.
+    expect(result.current).toMatchObject({ complete: false, refreshing: true, loaded: 2, count: { kind: 'unknown', loaded: '2' } });
+
+    answer({ ...held, collectionError: unavailable });
+    rerender({});
+    expect(result.current).toMatchObject({ complete: false, refreshing: false, loaded: 2, count: { kind: 'unknown', loaded: '2' }, failure: { kind: 'unreachable' } });
+
+    answer(held);
+    rerender({});
+    expect(result.current).toMatchObject({ complete: true, count: { kind: 'exact', value: '2' } });
+  });
+
+  it('is empty, not on its way, for a ready snapshot with no rows whatever its enumeration says: nothing is counted of it', () => {
+    answer({ collection: [], enumeration: 'unknown' });
+
+    const { result } = render();
+
+    expect(result.current).toMatchObject({ state: { kind: 'empty' }, complete: false, loaded: 0, count: { kind: 'unknown', loaded: '0' } });
+  });
+});
+
 // Whether the kind lives in a namespace is the catalog's word (the namespace is, or is not, among the type's query dimensions): the list's words for a refusal name the namespaces a read covers, or the cluster.
 describe('whether the kind is namespaced, from the catalog', () => {
   it('is true for a type that has the namespace among its query dimensions', () => {
@@ -1393,13 +1624,31 @@ describe('the commands: explicit, and each does one thing', () => {
     expect(refetchCollection).toHaveBeenCalledTimes(1);
   });
 
-  it('refresh refreshes the collection, and a failure is the state, not an exception', async () => {
-    refetchCollection.mockRejectedValueOnce(new Error('refresh failed'));
+  it('refresh refreshes the collection', async () => {
     answer({ collection: [pod('a')] });
     const { result } = render();
 
     await act(async () => result.current.refresh());
 
+    expect(refetchCollection).toHaveBeenCalledTimes(1);
+  });
+
+  // A refresh that the host could not take is in no state of the binding, so the page is told by the promise: it says the refresh did not finish, and does not announce an update.
+  it('refresh rejects when the host could not take the request, for the page to say that it did not finish', async () => {
+    refetchCollection.mockRejectedValueOnce(new Error('the host could not take the request'));
+    answer({ collection: [pod('a')], enumeration: 'exhausted' });
+    const { result } = render();
+
+    await expect(result.current.refresh()).rejects.toThrow('the host could not take the request');
+    expect(refetchCollection).toHaveBeenCalledTimes(1);
+  });
+
+  it('retry, which no page waits on, does not reject', async () => {
+    refetchCollection.mockRejectedValueOnce(new Error('the host could not take the request'));
+    answer({ collection: [pod('a')], enumeration: 'exhausted' });
+    const { result } = render();
+
+    await expect(result.current.retry()).resolves.toBeUndefined();
     expect(refetchCollection).toHaveBeenCalledTimes(1);
   });
 });

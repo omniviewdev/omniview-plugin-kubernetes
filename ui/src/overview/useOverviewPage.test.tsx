@@ -595,8 +595,8 @@ describe('what the page gives the cards of other plugins', () => {
   });
 });
 
-// What the runtime does with a refresh that fails: its query keeps the data of the last good read and says the failure beside it (`useResources`), so a page that is open when its control plane stops answering still holds
-// every row it had, each kind with a failure beside it. Those rows are what was last seen and never what is: the page says so, and says nothing is checked that was not read.
+// What the runtime does with a read that fails: its binding keeps the rows of the last good read and says the failure beside them, so a page that is open when its control plane stops answering still holds every row it had, each kind with a failure
+// beside it. Those rows are what was last seen and never what is, and the host vouches for none of them: the page says at least that many, says they could not be refreshed, and says nothing is checked that was not read.
 describe('a cluster that stops answering under the open page', () => {
   it('draws what the Nodes and the Namespaces last held as not refreshed, and checks no kind whose read failed', () => {
     const { result } = mount();
@@ -608,11 +608,11 @@ describe('a cluster that stops answering under the open page', () => {
       }
     });
 
-    expect(clusterRow(result.current, 'nodes')).toBe('3 · 2 ready · could not be refreshed');
-    expect(clusterRow(result.current, 'namespaces')).toBe('12 · could not be refreshed');
+    expect(clusterRow(result.current, 'nodes')).toBe('3+ · 2 of the first 3 ready · could not be refreshed');
+    expect(clusterRow(result.current, 'namespaces')).toBe('12+ · could not be refreshed');
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { text: '0' }, failing: { kind: 'text', text: 'Not checked' } });
-    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4' }, failing: { kind: 'link', text: '2+' } });
+    expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' }, failing: { kind: 'text', text: 'Not available' } });
+    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
   });
 
   it('draws them as the facts of the cluster they are while every read is whole: no note, and None failing', () => {
@@ -661,16 +661,29 @@ describe('Refresh', () => {
     expect(fake.metadataRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('never rejects, whatever the reads do: a failure is the source\'s state', async () => {
+  it('does not reject for the facts of the connection that could not be refreshed: they say so themselves', async () => {
     const { result } = mount();
     facts();
     answer(TROUBLE);
-    fake.refetch.mockRejectedValueOnce(new Error('boom'));
     fake.metadataRefresh.mockRejectedValueOnce(new Error('boom'));
 
     await expect(act(async () => {
       await result.current.source.refresh();
     })).resolves.toBeUndefined();
+  });
+
+  // A request that the host could not take is in no state of the binding: the page is told by the promise, once every read has answered, and says that the refresh did not finish.
+  it('rejects when the host could not take the request of a read, after it has asked every one', async () => {
+    const { result } = mount();
+    facts();
+    answer(TROUBLE);
+    fake.refetch.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(act(async () => {
+      await result.current.source.refresh();
+    })).rejects.toThrow('boom');
+    expect(fake.refetch).toHaveBeenCalledTimes(9);
+    expect(fake.metadataRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('says it refreshes while the facts of the connection are refreshed on a snapshot that is on screen, and not while the first observation runs', () => {

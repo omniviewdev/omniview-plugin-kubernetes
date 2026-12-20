@@ -7,7 +7,9 @@ import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKe
 import type { KindRow, KindSort, KindDefinition } from './definition';
 import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
+import { publicationOf } from './publication';
 import { sortRows } from './sort';
+import { sameData, stableRows } from './stable';
 import { kindReadFailure, readKindState, stateFailure, type KindFailure, type KindFailureKind, type KindState } from './state';
 import { useKindFilterEvidence, type FilterEvidence, type Reply } from './useKindFilterEvidence';
 import { allowWide, refuseWide, wideAttemptOf } from './wideRefusals';
@@ -39,7 +41,10 @@ export type KindView<TRow extends KindRow> = {
   readonly rows: readonly TRow[];
   /** `rows.length`: how many objects are loaded. */
   readonly loaded: number;
-  /** The whole set has arrived. Until then the rows are the early first page, and the count and the sort order are provisional. */
+  /**
+   * The rows are the whole set: the host vouches for the snapshot now (`ready`) and says it is all of what the binding names (coverage `complete`). Until then the rows are the early first page, or a snapshot that is partial, of unknown coverage, read again or
+   * whose read failed, and the count and the sort order are provisional.
+   */
   readonly complete: boolean;
   readonly count: KindCount;
   /** Whether the kind lives in a namespace, as the catalog says (the namespace is among the type's query dimensions). Not known until the catalog has answered, or for a cluster that does not serve the type. */
@@ -154,6 +159,20 @@ function publicationAddress(records: readonly HostRecord[], { target }: Resolved
   return address;
 }
 
+/**
+ * What a list remembers of the binding it reads from one render to the next, which only the render can tell: whether it was told a page, whether the host vouched for the rows, the records it did not vouch for (what a snapshot that arrives is told
+ * from) and the publication the snapshot it holds is of (`publicationOf`).
+ */
+type Told = {
+  readonly key: string | undefined;
+  readonly paged: boolean;
+  readonly ready: boolean;
+  readonly records: readonly HostRecord[] | undefined;
+  readonly publication: string | undefined;
+};
+
+const UNTOLD: Told = { key: undefined, paged: false, ready: false, records: undefined, publication: undefined };
+
 type SnapshotWitness = {
   readonly admissionBinding: string;
   readonly targetId: string;
@@ -245,15 +264,27 @@ export function useKindRows<TRow extends KindRow>(
   const admitted = connected && served !== undefined ? admission : undefined;
   // What the reader holds: nothing, the early first page, or a snapshot. The rows of a binding are never of another binding than the one asked for, so only the admission of the target is awaited.
   const bindingKey = binding === undefined ? undefined : JSON.stringify(binding);
-  const [told, setTold] = useState<{ readonly key: string | undefined; readonly paged: boolean }>({ key: undefined, paged: false });
-  const held = admitted === undefined ? 'none' : heldBy(read, everything.length, told.key === bindingKey && told.paged);
-  // A page is told once, before the first snapshot: it is remembered until a snapshot is ready, or the binding is another.
-  const paged = held === 'page' || (told.key === bindingKey && told.paged && read.phase !== 'ready');
-  if (told.key !== bindingKey || told.paged !== paged) setTold({ key: bindingKey, paged });
-  const snapshotHeld = held === 'snapshot';
+  const [told, setTold] = useState<Told>(UNTOLD);
+  // What the last render was told of the binding that is asked for now.
+  const lineage = told.key === bindingKey ? told : undefined;
+  const held = admitted === undefined ? 'none' : heldBy(read, everything.length, lineage?.paged === true);
   // The host vouches for the rows now: the source follows its cluster or finished reading it, and no resynchronisation is under way.
   const readable = read.phase === 'ready';
-  const snapshot: Reply | undefined = snapshotHeld ? { generation: read.asOf, readable, enumeration: ENUMERATION[read.coverage] } : undefined;
+  // A page is told once, before the first snapshot: it is remembered until a snapshot is ready, or the binding is another.
+  const paged = held === 'page' || (lineage?.paged === true && !readable);
+  const snapshotHeld = held === 'snapshot';
+  // Which snapshot the rows are of is not the time the host confirmed it: that is the session's, and a view that is built again is told a snapshot at the time of the one before. A snapshot is published when the host vouches for rows it did not vouch for in the
+  // last render, and they are not the records of that render (the host makes an array of records for each publication, and says `ready` again over the one it held when only a status moved); the changes that follow it are of the same publication.
+  const published = readable && (lineage === undefined || (!lineage.ready && lineage.records !== everything));
+  const publication = snapshotHeld ? publicationOf(everything, published ? undefined : lineage?.publication) : undefined;
+  const unvouched = readable ? undefined : everything;
+  if (told.key !== bindingKey || told.paged !== paged || told.ready !== readable || told.records !== unvouched || told.publication !== publication) {
+    setTold({ key: bindingKey, paged, ready: readable, records: unvouched, publication });
+  }
+
+  const snapshot: Reply | undefined = snapshotHeld
+    ? { generation: read.asOf === undefined || publication === undefined ? undefined : `${read.asOf}|${publication}`, readable, enumeration: ENUMERATION[read.coverage] }
+    : undefined;
   const page: Reply | undefined = held === 'page' ? { generation: undefined, readable: false, enumeration: 'partial' } : undefined;
   const sourceClosed = binding !== undefined && connected && read.phase === 'idle';
   const classify = filterList && connected;
@@ -344,13 +375,20 @@ export function useKindRows<TRow extends KindRow>(
   // The rows of a stale reply are the last ones received: a page keeps them on screen and acts on none of them. A refused reply, and rows that cannot be placed in the admitted context, have none.
   const canProject = !filterList || (filtering.received !== 'none' && (filtering.access === 'readable' || filtering.access === 'stale'));
   const records = canProject && held !== 'none' ? everything : undefined;
-  const complete = canProject && snapshotHeld;
-  const unordered = records === undefined ? NO_ROWS : kind.model.rows(records);
+  // The read has answered: a snapshot is held, ready or not. An empty one is an empty set that is read again, never one that is awaited for the first time.
+  const arrived = canProject && snapshotHeld;
+  // A stale list is on screen to be read, not acted on.
+  const settledSnapshot = arrived && readable;
+  // The whole set is here only when the host vouches for the snapshot now and says that it is all of what the binding names: a snapshot of partial or unknown coverage, one that is read again and one whose read failed are rows, and no count.
+  const exact = settledSnapshot && read.coverage === 'complete';
+  // The row of a member that did not change keeps its object through a publication that made a new record of it, so that what the host holds of the row (an open menu, a selection) holds.
+  const fresh = records === undefined ? NO_ROWS : kind.model.rows(records);
+  const unordered = bindingKey === undefined ? fresh : stableRows(bindingKey, fresh);
   const { keep } = plan;
   const kept = useMemo(() => keep === undefined || unordered.length === 0 ? unordered : unordered.filter((row) => keep.has(row.namespace)), [unordered, keep]);
   const { id, direction } = sort;
   const rows = useMemo(() => canProject ? sortRows(kind.fields, kept, { id, direction }) : NO_ROWS, [canProject, kind, kept, id, direction]);
-  const { state, failure } = readKindState({ ...reads, rows: rows.length, complete });
+  const { state, failure } = readKindState({ ...reads, rows: rows.length, complete: arrived });
   const fallBack = connected && widened && !narrowed && (denied || state.kind === 'denied' || failure?.kind === 'denied');
   // The evidence hook publishes the refusal in layout. Only switch reads after that commit still owns the attempt.
   useLayoutEffect(() => {
@@ -398,11 +436,12 @@ export function useKindRows<TRow extends KindRow>(
     }),
     [connected, catalogFailed, targetFailed, retryIdentity, retryConnection, refetchCatalog, refetchTarget, refreshCollection],
   );
-  const refresh = useCallback(async () => settled(async () => refreshCollection()), [refreshCollection]);
+  // A refresh that the host could not take is in no state of the binding: the page is told by the promise, and says that the refresh did not finish.
+  const refresh = refreshCollection;
 
   const live = snapshotHeld && readable && read.freshness === 'live';
   // The snapshot is read again behind the rows that are shown: a resynchronisation, or a refresh.
-  const refreshing = complete && read.phase === 'loading';
+  const refreshing = arrived && read.phase === 'loading';
   const capabilities = served?.capabilities;
   // The rows of one view share the label the host opened it with (`HostRecord.targetId`): a reader of a binding holds no label of its own for the target it resolved, so that is the label of its acquisition.
   const label = everything[0]?.targetId;
@@ -410,10 +449,10 @@ export function useKindRows<TRow extends KindRow>(
     () => target.data === undefined || label === undefined ? undefined : { ...target.data, targetId: label },
     [target.data, label],
   );
-  // A stale list is on screen to be read, not acted on.
-  const settledSnapshot = complete && readable;
   const current = state.kind === 'loaded' && failure === undefined && (!filterList || filtering.access === 'readable') && settledSnapshot;
-  const needsWitness = complete && live;
+  // A type the host follows publishes a witness for each member it holds, and takes it back when the member leaves, before it says anything else. The state cannot tell a following source that degraded from one that finished (both are `ready` and stale), so a
+  // type that is followed is asked for the witness whatever the freshness says: where there is none the member is not known to be there.
+  const watchBacked = capabilities?.some((capability) => capability.operation === 'sourceUpdates') === true;
   const resolveRows = allowDelete || allowActions;
   const recordOf = useMemo(() => {
     if (!resolveRows || records === undefined) {
@@ -457,30 +496,31 @@ export function useKindRows<TRow extends KindRow>(
     return (row: TRow) => {
       if (selected?.match === 'oneOf' && !(keep?.has(row.namespace) ?? selected.values.includes(row.namespace))) return undefined;
       const host = recordOf(row);
-      return host !== undefined && host.key === row.key && host.record.reference === row.resourceReference && matchesAcquisition(host, acquired)
+      return host !== undefined && host.key === row.key && (host.record.reference === row.resourceReference || sameData(host.record.reference, row.resourceReference)) && matchesAcquisition(host, acquired)
         ? liveActionRecord(host, acquired.target.representation, row.name, namespaced ? row.namespace : undefined)
         : undefined;
     };
   }, [recordOf, typeTarget, acquired, selectedScope, keep, namespaced]);
 
-  // The rows the host offers Delete for. The host builds the target from the row's `record`; this says what the record cannot: that the page is current and that this row can be deleted now.
+  // The rows the host offers Delete for. The host builds the target from the row's `record`; this says what the record cannot: that the page is current and that this row can be deleted now. The host builds its bulk Delete command from `delete` being offered and
+  // asks a row only when the command is pressed, so a page that is not current (the early first page, a snapshot that is read again, a read that failed) offers none.
   const deletable = useMemo(() => {
-    if (!allowDelete || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
+    if (!allowDelete || !current || capabilities === undefined || !capabilities.some((capability) => capability.operation === 'delete')) {
       return undefined;
     }
 
     return (row: TRow): boolean => {
-      if (!current || recordOf === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
+      if (recordOf === undefined || acquired === undefined || acquired.target.route.connection !== connectionID ||
         acquired.target.type !== kind.type || (keep !== undefined && !keep.has(row.namespace))) {
         return false;
       }
 
       const host = recordOf(row);
       // A live source can revoke membership before it publishes new rows or status.
-      return host !== undefined && (!needsWitness || extensionRootOf(host) !== undefined) &&
+      return host !== undefined && (!watchBacked || extensionRootOf(host) !== undefined) &&
         canDelete(host, acquired, capabilities, row.name, kind.namespaced ? row.namespace : undefined);
     };
-  }, [allowDelete, capabilities, current, recordOf, acquired, connectionID, kind, keep, needsWitness]);
+  }, [allowDelete, capabilities, current, recordOf, acquired, connectionID, kind, keep, watchBacked]);
 
   return {
     filtering,
@@ -489,9 +529,9 @@ export function useKindRows<TRow extends KindRow>(
     failure,
     rows,
     loaded: rows.length,
-    complete,
-    // The count of the source view is not kept live (an object added after the snapshot left it one short), so a complete set is counted by its records. The early first page says no count: the rows it holds are some of the set.
-    count: complete ? { kind: 'exact', value: String(rows.length) } : { kind: 'unknown', loaded: String(rows.length) },
+    complete: exact,
+    // The count of the source view is not kept live (an object added after the snapshot left it one short), so a complete set is counted by its records. Rows that are not the whole set say no count: they are some of it.
+    count: exact ? { kind: 'exact', value: String(rows.length) } : { kind: 'unknown', loaded: String(rows.length) },
     namespaced,
     read: plan.read,
     live,
