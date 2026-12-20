@@ -1,16 +1,24 @@
-import type { GraphHistoryResource, Scene, SceneOptions } from '@omniviewdev/runtime/ui/v2';
+import type { GraphHistoryResource, GraphLens, Scene, SceneOptions } from '@omniviewdev/runtime/ui/v2';
 
 import { TOPOLOGY, relationshipWord } from './words';
 
 const HIDDEN: ReadonlySet<string> = new Set();
 
-/** The tab shows every kind and relationship, including removed resources. Without a lens the scene uses rings. */
+/** Keep the whole neighbourhood, including removed resources. A lens chooses which lines to draw, not which resources to keep. */
 export const TOPOLOGY_SCENE: Omit<SceneOptions, 'kindName'> = {
   hiddenKinds: HIDDEN,
   hiddenRelationships: HIDDEN,
   showRemoved: true,
   words: { relationship: relationshipWord, stateLabel: TOPOLOGY.state.label },
 };
+
+/** Group only by what is already in the read. An explicit empty list turns off even the lens's own frames. */
+export const TOPOLOGY_GROUPS: readonly { readonly value: string; readonly label: string; readonly groupBy?: GraphLens['groupBy'] }[] = [
+  { value: 'default', label: TOPOLOGY.grouping.default },
+  { value: 'none', label: TOPOLOGY.grouping.none, groupBy: [] },
+  { value: 'scope', label: TOPOLOGY.grouping.scope, groupBy: [{ by: 'scope', dimension: '' }] },
+  { value: 'kind', label: TOPOLOGY.grouping.kind, groupBy: [{ by: 'kind' }] },
+];
 
 /**
  * The scene at a time nobody observed, and at one before the history starts: the last state that was recorded, and the canvas says so itself. What stands is drawn as last seen (hatched, with a clock) and its connections dotted, as those of a kind

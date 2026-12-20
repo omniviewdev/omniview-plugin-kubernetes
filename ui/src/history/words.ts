@@ -185,6 +185,8 @@ export const relationshipWord = (type: string): string => LINES[type] ?? type.re
 export const TOPOLOGY = {
   canvas: (name: string) => `Resources around ${name}`,
   canvasPast: (name: string, moment: string) => `Resources around ${name} as of ${moment}`,
+  view: 'View',
+  grouping: { default: 'Lens default', none: 'None', scope: 'Scope', kind: 'Kind' },
   nodes: { noun: 'resource', plural: 'resources' },
   edges: { noun: 'relationship', plural: 'relationships' },
   key: 'Key',

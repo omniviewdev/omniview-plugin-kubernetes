@@ -1,4 +1,4 @@
-import { hueOf, sceneOf } from '@omniviewdev/runtime/ui/v2';
+import { graphLenses, hueOf, sceneOf } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import { COVERAGE, DEPLOYMENT, POD, REPLICA_SET, at, neighbourhoodOf, referenceOf } from './testing';
@@ -111,6 +111,32 @@ describe('the scene at a time nobody observed', () => {
     const base = read();
     const unresolved = lastKnown(sceneOf({ ...base, nodes: base.nodes.map((node, index) => (index === 2 ? { ...node, unresolved: true } : node)) }, options));
     expect(unresolved.nodes[2]).toMatchObject({ state: 'unknown', stateLabel: 'Not recorded' });
+  });
+
+  it('preserves both identities and the original sense of a placement even when its two ends have the same name', () => {
+    const host = { address: { ...referenceOf('k8s:/nodes', 'web-7d9').address, scope: [] } };
+    const neighbourhood = neighbourhoodOf(
+      [{ reference: POD_REF, depth: 0 }, { reference: host, depth: 1, state: 'historical' }],
+      [{ source: 0, target: 1, type: 'runs_on', to: at('2026-12-03T00:00:00Z') }],
+    );
+    const rings = sceneOf(neighbourhood, options);
+    const flow = sceneOf(neighbourhood, { ...options, lens: graphLenses.placement });
+    const gap = lastKnown(flow);
+    const podId = keyOf(POD_REF);
+    const hostId = keyOf(host);
+    const edgeId = rings.edges[0]!.id;
+
+    expect(gap.centreId).toBe(podId);
+    expect(gap.nodes.map(({ id }) => id).sort()).toEqual([podId, hostId].sort());
+    expect(gap.nodes.find(({ id }) => id === podId)).toMatchObject({ state: 'last-seen', stateLabel: 'Not observed', groupId: flow.groups[0]!.id });
+    expect(gap.nodes.find(({ id }) => id === hostId)).toMatchObject({ state: 'removed', stateLabel: 'Replaced' });
+    expect(gap.groups).toMatchObject([{ label: 'web-7d9' }]);
+    expect(gap.edges).toMatchObject([{ id: edgeId, role: 'placement', from: hostId, to: podId, label: 'runs on', state: 'removed' }]);
+    expect(gap.edgeById.get(edgeId)).toMatchObject({ source: podId, target: hostId });
+    expect(gap.byId.get(podId)?.resource).toBe(neighbourhood.nodes[0]?.resource);
+    expect(gap.byId.get(hostId)?.resource).toBe(neighbourhood.nodes[1]?.resource);
+    expect(flow.nodes.find(({ id }) => id === podId)?.state).toBe('present');
+    expect(rings.edges).toMatchObject([{ id: edgeId, from: podId, to: hostId }]);
   });
 
   it('keeps the centre and the kinds of the scene', () => {

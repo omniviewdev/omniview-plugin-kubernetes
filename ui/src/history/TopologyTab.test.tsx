@@ -1,10 +1,10 @@
 import { expectNoProse } from '@omniviewdev/runtime/ui/testing';
 import { createHistoryDouble, type GraphHistoryNeighbourhood, type HistoryDouble } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Followed } from './recording';
-import { COVERAGE, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, REPLICA_SET, coverageOf, neighbourhoodOf, referenceOf } from './testing';
+import { COMPLETE, CONFIG_MAP, COVERAGE, DEPLOYMENT, DEPLOYMENT_REFERENCE, POD, POD_REFERENCE, REPLICA_SET, at, coverageOf, neighbourhoodOf, referenceOf } from './testing';
 import { TopologyTab } from './TopologyTab';
 import { HISTORY, MARKS, TOPOLOGY } from './words';
 
@@ -54,6 +54,25 @@ async function answer(history: HistoryDouble, read: GraphHistoryNeighbourhood = 
     await Promise.resolve();
   });
 }
+
+async function answerStrip(history: HistoryDouble, gaps: Parameters<typeof coverageOf>[0] = []) {
+  await act(async () => {
+    history.readsOf('coverage').at(-1)?.answer(coverageOf(gaps));
+    history.readsOf('changes').at(-1)?.answer({ nodes: [], edges: [], next: '', coverage: COVERAGE, truncation: COMPLETE });
+    await Promise.resolve();
+  });
+}
+
+const radio = (name: string) => screen.getByRole('radio', { name });
+
+function choose(control: 'Lens' | 'Group by', name: string) {
+  const select = screen.getByRole('combobox', { name: control });
+  const option = within(select).getByRole<HTMLOptionElement>('option', { name });
+  fireEvent.change(select, { target: { value: option.value } });
+  expect(select).toHaveDisplayValue(name);
+}
+
+const members = () => within(screen.getByRole('table')).getAllByRole('rowheader').map((header) => within(header).getByRole('button').textContent).sort();
 
 /** The banners that are on the page. */
 const banners = () => document.querySelectorAll('[data-ov-part="notice"]');
@@ -152,6 +171,15 @@ describe('what the tab draws', () => {
     expect(screen.getByRole('img', { name: MARKS.partial.label }).getAttribute('data-ov-tone')).toBe('warning');
   });
 
+  it('does not say that an object has no relationships when the object itself was not observed', async () => {
+    const { history } = mount();
+    await answer(history, neighbourhoodOf([{ reference: POD_REFERENCE, depth: 0 }], [], { coverage: { ...COVERAGE, partial: true, unobserved: [{ type: POD, scope: '' }], unobservedTotal: 1 } }));
+
+    expect(screen.getByText(MARKS.notObserved.label)).toBeInTheDocument();
+    expect(screen.queryByText(TOPOLOGY.empty)).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Structure' })).toBeNull();
+  });
+
   it('marks what makes the graph less than the whole truth: part of it not observed and a kind listed scope by scope as one partial mark with both sentences, and the plus of a count that a bound cut', async () => {
     const { history } = mount({ followed: { ...FOLLOWED, partial: true } });
     await answer(history, AROUND({ coverage: { ...COVERAGE, partial: true }, truncation: { truncated: true, causes: ['nodes'] } }));
@@ -197,6 +225,181 @@ describe('what the tab draws', () => {
     fireEvent.click(screen.getByRole('button', { name: TOPOLOGY.banners.retry }));
 
     expect(history.readsOf('changes')).toHaveLength(2);
+  });
+});
+
+describe('the same neighbourhood in Rings and Structure', () => {
+  it('keeps every original and the chosen Service across directions, role lanes, grouping and a return to Rings', async () => {
+    const { history } = mount();
+    await answer(history, neighbourhoodOf(
+      [
+        { reference: POD_REFERENCE, depth: 0 },
+        { reference: referenceOf('k8s:/services', 'frontend'), depth: -1 },
+        { reference: referenceOf('k8s:networking.k8s.io/ingresses', 'edge'), depth: -2 },
+        { reference: referenceOf(CONFIG_MAP, 'settings'), depth: 1 },
+      ],
+      [
+        { source: 2, target: 1, type: 'exposes' },
+        { source: 1, target: 0, type: 'selects' },
+        { source: 0, target: 3, type: 'uses' },
+      ],
+    ));
+
+    expect(radio('Rings')).toBeChecked();
+    expect(screen.queryByRole('combobox', { name: 'Lens' })).toBeNull();
+    fireEvent.click(radio('List'));
+    const originals = members();
+    expect(originals).toEqual(['edge', 'frontend', 'settings', 'web-7d9']);
+    fireEvent.click(screen.getByRole('button', { name: 'frontend' }));
+    fireEvent.click(radio('Graph'));
+    fireEvent.click(radio('Structure'));
+    expect(screen.getByRole('combobox', { name: 'Lens' })).toHaveDisplayValue('Ownership');
+    expect(radio('Right')).toBeChecked();
+
+    choose('Lens', 'Traffic');
+    choose('Group by', 'None');
+    fireEvent.click(radio('Down'));
+    expect(radio('Down')).toBeChecked();
+    fireEvent.keyDown(screen.getByRole('group', { name: TOPOLOGY.canvas('web-7d9') }), { key: 'l' });
+    expect(radio('List')).toBeChecked();
+    expect(members()).toEqual(originals);
+    expect(screen.getByRole('button', { name: 'frontend', pressed: true })).toHaveFocus();
+    expect(screen.queryByRole('columnheader', { name: 'Group' })).toBeNull();
+    expect(screen.getByRole('rowheader', { name: /^edge\b/ })).toHaveTextContent('Lane: Ingress');
+    expect(screen.getByRole('rowheader', { name: /^frontend\b/ })).toHaveTextContent('Lane: Service');
+    expect(screen.getByRole('rowheader', { name: /^web-7d9\b/ })).toHaveTextContent('Lane: Pod');
+    expect(screen.getByText(/Selects Pod web-7d9/)).toBeInTheDocument();
+    expect(screen.queryByText(/Uses ConfigMap settings/)).toBeNull();
+
+    fireEvent.click(radio('Graph'));
+    choose('Lens', 'Dependencies');
+    expect(radio('Down')).toBeChecked();
+    fireEvent.click(radio('Right'));
+    expect(radio('Right')).toBeChecked();
+    choose('Group by', 'Scope');
+    fireEvent.click(radio('List'));
+    expect(members()).toEqual(originals);
+    expect(screen.getAllByRole('cell', { name: 'shop' })).toHaveLength(originals.length);
+    expect(screen.getByText(/Uses ConfigMap settings/)).toBeInTheDocument();
+    expect(screen.queryByText(/Lane:/)).toBeNull();
+
+    fireEvent.click(radio('Graph'));
+    fireEvent.click(radio('Rings'));
+    expect(screen.queryByRole('radiogroup', { name: 'Direction' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull();
+    fireEvent.click(radio('List'));
+    expect(members()).toEqual(originals);
+    expect(screen.getByRole('button', { name: 'frontend', pressed: true })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Group' })).toBeNull();
+    expect(history.reads()).toHaveLength(3);
+  });
+
+  it('keeps a closed frame closed through a read made again, and opens every frame of another grouping', async () => {
+    const { history } = mount();
+    await answer(history);
+    fireEvent.click(radio('Structure'));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse shop' }));
+    expect(screen.getByRole('button', { name: 'Expand shop' })).toBeInTheDocument();
+
+    act(() => {
+      history.change({ data: true });
+    });
+    await answer(history, neighbourhoodOf(
+      [{ reference: POD_REFERENCE, depth: 0 }, { reference: SET_REFERENCE, depth: -1 }, { reference: DEPLOYMENT_REFERENCE, depth: -2 }, { reference: referenceOf(CONFIG_MAP, 'settings'), depth: 1 }],
+      [{ source: 1, target: 0, type: 'owns' }, { source: 2, target: 1, type: 'owns' }, { source: 0, target: 3, type: 'uses' }],
+    ), 1);
+    expect(screen.getByRole('button', { name: 'Expand shop' })).toBeInTheDocument();
+
+    choose('Group by', 'Kind');
+    expect(screen.queryByRole('button', { name: 'Expand shop' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Collapse Pod' })).toBeInTheDocument();
+  });
+
+  it('offers Traffic and Dependencies only when a line of that kind reaches the object', async () => {
+    const { history } = mount();
+    await answer(history);
+    fireEvent.click(radio('Structure'));
+    const lenses = () => within(screen.getByRole('combobox', { name: 'Lens' })).getAllByRole('option').map((option) => option.textContent);
+
+    expect(lenses()).toContain('Ownership');
+    expect(lenses()).not.toContain('Traffic');
+    expect(lenses()).not.toContain('Dependencies');
+
+    act(() => {
+      history.change({ data: true });
+    });
+    await answer(history, neighbourhoodOf(
+      [{ reference: POD_REFERENCE, depth: 0 }, { reference: referenceOf('k8s:/services', 'frontend'), depth: -1 }, { reference: referenceOf(CONFIG_MAP, 'settings'), depth: 1 }],
+      [{ source: 1, target: 0, type: 'selects' }, { source: 0, target: 2, type: 'uses' }],
+    ), 1);
+
+    expect(radio('Structure')).toBeChecked();
+    expect(lenses()).toEqual(expect.arrayContaining(['Ownership', 'Traffic', 'Dependencies']));
+  });
+
+  it('uses the recorded placement while inactive without requesting facts, another read or another subscription', async () => {
+    const { history } = mount();
+    const worker = { address: { ...referenceOf('k8s:/nodes', 'worker-a').address, scope: [] } };
+    await answer(history, neighbourhoodOf([{ reference: POD_REFERENCE, depth: 0 }, { reference: worker, depth: 1 }], [{ source: 0, target: 1, type: 'runs_on' }]));
+    await answerStrip(history);
+    act(() => {
+      history.live(false);
+      history.change({ data: true });
+    });
+    const subscriptions = history.listening();
+    fireEvent.click(radio('Structure'));
+    choose('Lens', 'Placement');
+    fireEvent.click(radio('List'));
+    expect(members()).toEqual(['web-7d9', 'worker-a']);
+    expect(screen.getByRole('cell', { name: 'worker-a' })).toBeInTheDocument();
+    expect(history.reads()).toHaveLength(3);
+    expect(history.listening()).toEqual(subscriptions);
+
+    act(() => {
+      history.live(true);
+    });
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+    expect(history.readsOf('neighbourhood')[1]?.request).toEqual({ reference: POD_REFERENCE, up: 2, down: 2, maxNodes: 60 });
+  });
+
+  it.each([
+    { when: 'an observed time', gaps: [], pod: 'Exists' },
+    { when: 'a gap', gaps: [{ from: at('2026-12-04T23:30:00Z'), to: at('2026-12-04T23:55:00Z') }], pod: 'Not observed' },
+  ])('keeps replacements and removals distinct in Structure at $when, then returns to live', async ({ gaps, pod }) => {
+    const { history } = mount();
+    await answer(history);
+    await answerStrip(history, gaps);
+    fireEvent.click(radio('Structure'));
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const instant = at('2026-12-04T23:45:00Z');
+    expect(history.readsOf('neighbourhood')[1]?.request).toEqual({ reference: POD_REFERENCE, up: 2, down: 2, maxNodes: 60, at: instant });
+    await answer(history, neighbourhoodOf(
+      [
+        { reference: POD_REFERENCE, depth: 0 },
+        { reference: SET_REFERENCE, depth: -1, state: 'historical' },
+        { reference: DEPLOYMENT_REFERENCE, depth: -2, state: 'removed' },
+      ],
+      AROUND().edges,
+    ), 1);
+    await answerStrip(history, gaps);
+    fireEvent.click(radio('List'));
+    expect(screen.getByRole('row', { name: /^web-7d9\s/ })).toHaveTextContent(pod);
+    expect(screen.getByRole('row', { name: /^web-7d\s/ })).toHaveTextContent('Replaced');
+    expect(screen.getByRole('row', { name: /^web\s/ })).toHaveTextContent('Removed');
+    fireEvent.click(screen.getByRole('button', { name: HISTORY.openInGraph }));
+    expect(history.shown()).toEqual([{ reference: POD_REFERENCE, at: instant }]);
+
+    act(() => {
+      history.change({ data: true });
+    });
+    expect(history.readsOf('neighbourhood')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: TOPOLOGY.banners.live }));
+    await answer(history, AROUND(), 2);
+    expect(radio('Structure')).toBeChecked();
+    expect(screen.getAllByRole('cell', { name: 'Exists' })).toHaveLength(3);
   });
 });
 
