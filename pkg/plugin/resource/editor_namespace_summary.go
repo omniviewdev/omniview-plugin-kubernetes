@@ -37,6 +37,8 @@ const namespaceSummaryAction = "kubernetes.namespace-summary.v1"
 
 const (
 	namespaceType = "k8s:/namespaces"
+	// namespaceDimension is the dimension of a namespaced kind's scope that the name of a Namespace is the value of.
+	namespaceDimension = "namespace"
 	// namespaceListLimit is how many objects one read of a kind takes: the page of a count, and the page of a workload kind.
 	namespaceListLimit = 500
 	// namespaceCountPages is how many pages a count follows when the server does not say how many remain.
@@ -68,6 +70,33 @@ var namespaceCounted = []struct {
 	{"k8s:rbac.authorization.k8s.io/rolebindings", "RoleBinding", schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"}},
 	{"k8s:networking.k8s.io/networkpolicies", "NetworkPolicy", schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}},
 	{"k8s:autoscaling/horizontalpodautoscalers", "HorizontalPodAutoscaler", schema.GroupVersionResource{Group: "autoscaling", Version: "v2", Resource: "horizontalpodautoscalers"}},
+}
+
+// namespaceSummaryIntervalMs is the least time between two runs of the summary that a change causes (`Descriptor.MinIntervalMs`): the summary is several reads of the API server, and a busy
+// cluster changes many times a second.
+const namespaceSummaryIntervalMs = 2000
+
+// followNamespaceSummary declares what the summary of a Namespace follows, for the connection whose types are served: the kinds it counts that the connection has, in the Namespace the
+// summary is for (`FollowNamed` by the dimension `namespace`), so that a host runs it again when an object of one of them is added, changed or removed there, and never on a timer. The
+// declaration is the connection's because a type that the connection does not serve is refused by the host, and the summary leaves such a kind out. A Namespace is not followed itself: the
+// answer does not say what its record says. The quotas and the limit ranges are not followed (the declaration names at most 16 types, and the kinds counted already are 16): they are read when
+// the summary is opened and when a person asks again.
+func followNamespaceSummary(descriptors []sdkaction.Descriptor, served map[string]nativeType) {
+	types := make([]string, 0, len(namespaceCounted))
+	for _, counted := range namespaceCounted {
+		if binding, ok := served[counted.Type]; ok && slices.ContainsFunc(binding.Descriptor.QueryDimensions, func(dimension resourcev2.Dimension) bool { return dimension.Name == namespaceDimension }) {
+			types = append(types, counted.Type)
+		}
+	}
+	if len(types) == 0 {
+		return
+	}
+	for i := range descriptors {
+		if descriptors[i].ID == namespaceSummaryAction {
+			descriptors[i].Follows = &sdkaction.Follows{Types: types, Where: sdkaction.FollowNamed, Dimension: namespaceDimension}
+			descriptors[i].MinIntervalMs = namespaceSummaryIntervalMs
+		}
+	}
 }
 
 func namespaceSummaryDescriptor() sdkaction.Descriptor {

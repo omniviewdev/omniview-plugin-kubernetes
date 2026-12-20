@@ -107,10 +107,11 @@ var (
 		{Name: Image, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Repository of a container part's image of the Pod template, normalized and without tag or digest."},
 	}
 	// Secrets are sensitive (see History), so nothing but their identity and
-	// relationships is kept; the type is shown.
-	secretFields = []resource.FactField{
+	// relationships is kept; the type is shown, and what the certificate of a
+	// TLS Secret says of itself (certificate.go), none of it recorded.
+	secretFields = slices.Concat([]resource.FactField{
 		{Name: SecretType, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Type of the Secret."},
-	}
+	}, certificateFields)
 	// An upgrade or a rollback is the event worth a timeline. The icon and the
 	// source URLs are only shown, and the repository of a dependency is part of
 	// the chart that history already keeps.
@@ -233,6 +234,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	case n.secret:
 		if secretType, ok := object.Object["type"].(string); ok && len(secretType) <= resource.MaxFactTextBytes {
 			facts[SecretType] = resource.StringFact(secretType)
+			if secretType == tlsSecretType {
+				certificateFacts(object.Object, facts)
+			}
 		}
 	case n.workload:
 		template := object.Object
