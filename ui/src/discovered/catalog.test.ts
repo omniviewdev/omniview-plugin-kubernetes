@@ -15,13 +15,17 @@ function type(type: string, displayName: string, listed = true): ResourceType {
 it('routes two discovered kinds with the same name to their distinct admitted catalog types', () => {
   const items = discoveredGroup([
     type('k8s:apps/deployments', 'Deployment'),
-    type('k8s:custom.example/prometheusresources', 'Prometheus'),
     type('k8s:monitoring.coreos.com/prometheuses', 'Prometheus'),
+    type('k8s:custom.example/prometheusresources', 'Prometheus'),
+    type('k8s:monitoring.coreos.com/alertmanagers', 'Alertmanager'),
     type('k8s:custom.example/other', 'Other', false),
   ])?.children;
-  expect(items?.map(({ label, params }) => [label, params?.type])).toEqual([
-    ['Prometheus · custom.example', 'k8s:custom.example/prometheusresources'],
-    ['Prometheus · monitoring.coreos.com', 'k8s:monitoring.coreos.com/prometheuses'],
+  expect(items?.map(({ label, children }) => [label, children?.map(item => [item.label, item.params?.type])])).toEqual([
+    ['custom.example', [['Prometheus', 'k8s:custom.example/prometheusresources']]],
+    ['monitoring.coreos.com', [
+      ['Alertmanager', 'k8s:monitoring.coreos.com/alertmanagers'],
+      ['Prometheus', 'k8s:monitoring.coreos.com/prometheuses'],
+    ]],
   ]);
 });
 
@@ -61,8 +65,8 @@ it('draws each discovered kind as its type is drawn by the packs and the rules: 
     type('k8s:custom.example/widgets', 'Widget'),
     type('k8s:monitoring.coreos.com/prometheuses', 'Prometheus'),
   ])?.children;
-  expect(items?.map(({ params, visual }) => [params?.type, visual])).toEqual([
-    ['k8s:monitoring.coreos.com/prometheuses', 'type:kubernetes/k8s:monitoring.coreos.com/prometheuses'],
+  expect(items?.flatMap(group => group.children ?? []).map(({ params, visual }) => [params?.type, visual])).toEqual([
     ['k8s:custom.example/widgets', 'type:kubernetes/k8s:custom.example/widgets'],
+    ['k8s:monitoring.coreos.com/prometheuses', 'type:kubernetes/k8s:monitoring.coreos.com/prometheuses'],
   ]);
 });
