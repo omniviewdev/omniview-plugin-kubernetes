@@ -199,6 +199,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
     const held = heldFocus.current;
     if (!node || !held || held.isConnected) return;
     const { activeElement, body } = node.ownerDocument;
+    heldFocus.current = null;
     if (!activeElement || activeElement === body) node.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
   }, [shownResources?.snapshotKey, shownURLs?.snapshotKey]);
   const compact = showResources && showURLs && resourceView ? !resourceView.nextCursor && resourceView.rows.length < resourceView.urlCount ? 'resources' : 'urls' : undefined;

@@ -360,7 +360,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
           {data.immutable ? <Chip size="small" tone="info" icon="lock" tip="Cannot change">Immutable</Chip> : null}
         </div>
         <div className={styles.tools}>
-          {entries.length >= FILTER_FROM ? <SearchField label="Filter keys" size="standard" value={filter} onValueChange={setFilter} /> : null}
+          {entries.length >= FILTER_FROM ? <SearchField data-page-entry label="Filter keys" size="standard" value={filter} onValueChange={setFilter} /> : null}
           <Button icon="plus" variant="secondary" disabledReason={locked} onClick={() => {
             const added = addKey(begin());
             store.write(added.draft);
