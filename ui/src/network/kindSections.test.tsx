@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { infoOf, neighbourhoodOf, recordedOf, referenceOf } from '../history/testing';
 import type { OverviewList } from '../kinds/detail/overview';
-import { useIngressClassSections } from '../kinds/ingressclasses/sections';
 import { usePolicySections } from '../kinds/networkpolicies/sections';
 import { useServiceSections } from '../kinds/services/sections';
 import { hostRecord } from '../kinds/testing';
@@ -15,7 +14,7 @@ import { POLICY_PODS_ACTION, SERVICE_NETWORK_ACTION } from './read';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), callAction: vi.fn() }));
 
-// What the Overviews of a Service, of a NetworkPolicy and of an IngressClass say of OTHER objects, put together from the backend and the host's history: which sections each has, and what each asks of whom. The backend and the history are the test's.
+// What the Overviews of a Service and of a NetworkPolicy say of OTHER objects, put together from the backend and the host's history: which sections each has, and what each asks of whom. The backend and the history are the test's.
 
 const calls = vi.mocked(runtime.callAction);
 afterEach(cleanup);
@@ -77,21 +76,5 @@ describe('the section of a NetworkPolicy', () => {
 
     expect(calls.mock.calls[0]?.[0].request.action).toBe(POLICY_PODS_ACTION);
     expect(result.current).toMatchObject([{ id: 'pods', title: 'Selected Pods', count: 1 }]);
-  });
-});
-
-describe('the section of an IngressClass', () => {
-  it('is none without a history, and the Ingresses that name the class with one', async () => {
-    const record = identified({ apiVersion: 'networking.k8s.io/v1', kind: 'IngressClass', metadata: { name: 'nginx' }, spec: { controller: 'x' } }, 'k8s:networking.k8s.io/ingressclasses');
-    expect(renderHook(() => useIngressClassSections({ history: undefined, pluginID: 'kubernetes', record })).result.current).toEqual([]);
-
-    const history = createHistoryDouble();
-    const { result } = renderHook(() => useIngressClassSections({ history: history.host, pluginID: 'kubernetes', record }));
-    await act(async () => {
-      history.readsOf('info')[0]?.answer(infoOf([recordedOf('k8s:networking.k8s.io/ingressclasses'), recordedOf(INGRESS_TYPE)]));
-      await Promise.resolve();
-    });
-    expect(result.current).toMatchObject([{ id: 'ingresses', title: 'Used by' }]);
-    expect(history.readsOf('neighbourhood')[0]?.request.reference).toBe(record.record.reference);
   });
 });

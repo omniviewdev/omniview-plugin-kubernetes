@@ -3,7 +3,7 @@ import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 
 import type { ObjectRef } from '../kinds/detail/overview';
 
-import type { UserWords } from './plan';
+import { POD_USERS } from './plan';
 import type { User } from './usedBy';
 import type { UsedByRead } from './useUsedBy';
 
@@ -32,11 +32,9 @@ export type UsedByCard = {
   /** What the object is called in the card's sentences (`this ConfigMap`, `claim shop/data`) and where its users are (`shop`, `this cluster`). */
   readonly subject: string;
   readonly scope: string;
-  /** What uses it, in the words of the sentences. */
-  readonly users: UserWords;
   /** A user of an object that lives in no namespace is named with its own. */
   readonly qualified: boolean;
-  /** The host follows every kind of user in this connection. Without it nothing that uses the object is known. */
+  /** The host follows Pods in this connection. Without it nothing that uses the object is known. */
   readonly usersFollowed: boolean;
   /** The host is clearing the history of the connection: nothing is read from it until it has finished. */
   readonly clearing: boolean;
@@ -71,7 +69,8 @@ function rowOf(user: User, { kindName, resolve, qualified }: Pick<UsedByCard, 'k
 
 /** The card for what the page holds. It is always a card: the page that offers it has the history and the host follows the object's kind. */
 export function usedBySection(card: UsedByCard): DetailListSection {
-  const { read, subject, scope, users: words, expanded } = card;
+  const { read, subject, scope, expanded } = card;
+  const words = POD_USERS;
   const base = { id: 'usedby', kind: 'list', title: 'Used by', ...PLACEMENT } as const;
   if (card.clearing) {
     return { ...base, rows: [say('clearing', 'The history is being cleared', 'What uses this comes back when it has finished.')] };

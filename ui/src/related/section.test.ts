@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ObjectRef } from '../kinds/detail/overview';
 
-import { POD_USERS, STORAGE_USERS } from './plan';
 import { SHOWN, usedBySection, type UsedByCard } from './section';
 import type { User } from './usedBy';
 import type { UsedByRead } from './useUsedBy';
@@ -23,7 +22,6 @@ function card(read: UsedByRead, over: Partial<UsedByCard> = {}): UsedByCard {
     read,
     subject: 'this ConfigMap',
     scope: 'shop',
-    users: POD_USERS,
     qualified: false,
     usersFollowed: true,
     clearing: false,
@@ -132,24 +130,23 @@ describe('what the card cannot say', () => {
   });
 });
 
-describe('what uses an object that is used by claims and volumes, and lives in no namespace', () => {
-  const storage = (read: UsedByRead, over: Partial<UsedByCard> = {}): UsedByCard => card(read, { subject: 'this StorageClass', scope: 'this cluster', users: STORAGE_USERS, qualified: true, ...over });
-  const claim = (name: string, namespace: string) => user({ name, namespace, type: 'k8s:/persistentvolumeclaims', own: true });
+describe('what uses an object that lives in no namespace', () => {
+  const cluster = (read: UsedByRead, over: Partial<UsedByCard> = {}): UsedByCard => card(read, { subject: 'this PriorityClass', scope: 'this cluster', qualified: true, ...over });
+  const pod = (name: string, namespace: string) => user({ name, namespace, type: 'k8s:/pods' });
 
   it('names each user with its namespace, since two of them can have one name', () => {
-    const section = usedBySection(storage(ready([claim('data', 'shop'), claim('data', 'blog')]), { kindName: () => 'PersistentVolumeClaim' }));
+    const section = usedBySection(cluster(ready([pod('web', 'shop'), pod('web', 'blog')]), { kindName: () => 'Pod' }));
     expect(section.count).toBe(2);
-    expect(section.rows.map((row) => row.title)).toEqual(['PersistentVolumeClaim shop/data', 'PersistentVolumeClaim blog/data']);
+    expect(section.rows.map((row) => row.title)).toEqual(['Pod shop/web', 'Pod blog/web']);
   });
 
-  it('says what it knows in the words of claims and volumes, not of Pods', () => {
-    expect(usedBySection(storage(ready([]))).rows).toEqual([{ id: 'none', title: 'Not used by any claim or volume in this cluster', detail: 'No claim or volume in this cluster refers to this StorageClass.' }]);
-    expect(usedBySection(storage({ kind: 'loading' })).rows).toMatchObject([{ detail: 'Looking at the claims and volumes in this cluster.' }]);
-    expect(usedBySection(storage(ready([]), { usersFollowed: false })).rows).toMatchObject([
-      { title: "Can't tell what uses this StorageClass", detail: 'Claims and volumes in this cluster are not being read in this connection (it may not be allowed to list them), so a claim or volume that uses it would not show here.' },
-    ]);
+  it('says what it knows of the cluster, not of a namespace', () => {
+    expect(usedBySection(cluster(ready([]))).rows).toEqual([{ id: 'none', title: 'Not used by any Pod in this cluster', detail: 'No Pod or workload in this cluster refers to this PriorityClass.' }]);
+    expect(usedBySection(cluster(ready([]), { usersFollowed: false })).rows).toMatchObject([{ title: "Can't tell what uses this PriorityClass" }]);
   });
+});
 
+describe('what uses the claim a volume is bound to', () => {
   it('names a user of a volume\'s claim in the words of the claim, and the namespace the claim is in', () => {
     const section = usedBySection(card(ready([]), { subject: 'claim shop/data' }));
     expect(section.rows).toMatchObject([{ title: 'Not used by any Pod in shop', detail: 'No Pod or workload in shop refers to claim shop/data.' }]);
