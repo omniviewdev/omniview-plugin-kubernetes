@@ -81,7 +81,7 @@ const MetadataSection: React.FC<Props> = ({ data, connectionID }) => {
           {data.deletionTimestamp && (
             <ObjectMetaEntry
               title="Deletion"
-              value={formatRelative(now, new Date(data.deletionTimestamp))}
+              value={formatRelative(new Date(data.deletionTimestamp), now)}
             />
           )}
           {data.resourceVersion && <ObjectMetaEntry title="Version" value={data.resourceVersion} />}

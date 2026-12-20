@@ -1,5 +1,4 @@
 import tseslint from "typescript-eslint";
-import reactHooks from "eslint-plugin-react-hooks";
 import importX from "eslint-plugin-import-x";
 import storybook from "eslint-plugin-storybook";
 import { reactWithPropAllowance } from "./scripts/eslint/react-prop-allowance.mjs";
@@ -13,7 +12,6 @@ export default [
     languageOptions: { parser: tseslint.parser },
     plugins: {
       "@eslint-react": reactWithPropAllowance,
-      "react-hooks": reactHooks,
       "import-x": importX,
     },
     settings: {
@@ -22,8 +20,8 @@ export default [
     },
     rules: {
       "no-octal": "error",
-      "react-hooks/config": "error",
-      "react-hooks/gating": "error",
+      // Oxlint uses fixed compiler defaults. No custom compiler or gating
+      // options need a second compilation by eslint-plugin-react-hooks.
       "@eslint-react/jsx-no-children-prop-with-children": "error",
       "@eslint-react/no-component-will-mount": "error",
       "@eslint-react/no-component-will-receive-props": "error",
