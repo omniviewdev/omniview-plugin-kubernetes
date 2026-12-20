@@ -109,6 +109,18 @@ describe('when the card is drawn', () => {
     expect(unshown.readsOf('neighbourhood')).toHaveLength(0);
   });
 
+  it('reads nothing of the history for a kind that has no such card: not what it records, not what uses the object, and it listens to nothing', async () => {
+    const history = createHistoryDouble();
+    const { result } = mount({ history: history.host, usedBy: false });
+
+    await act(async () => Promise.resolve());
+
+    expect(card(result.current)).toBeUndefined();
+    expect(history.readsOf('info')).toHaveLength(0);
+    expect(history.readsOf('neighbourhood')).toHaveLength(0);
+    expect(history.listening()).toEqual({ changes: 0, live: 0 });
+  });
+
   it('is a can\'t tell, and nothing is read, when the host does not read Pods: it is never a zero', async () => {
     const history = createHistoryDouble();
     const { result } = mount({ history: history.host });

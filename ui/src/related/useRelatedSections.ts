@@ -31,8 +31,8 @@ export type RelatedInput = {
 /** The page's source with the cards the history gives it added to its Overview, and the source as it was when there is none to add. */
 export function useRelatedSections(source: DetailSource, { context, reference: renewed, usedBy: plan, resolve }: RelatedInput): DetailSource {
   const { history: handle } = context;
-  // The cards follow the history by the calls that tell a page it changed and by no other: a handle that has none is one that offers nothing.
-  const history = followsChanges(handle) ? handle : undefined;
+  // The cards follow the history by the calls that tell a page it changed and by no other: a handle that has none is one that offers nothing. A kind with no card (no plan) holds no handle: it reads nothing of the history, not even what it records.
+  const history = plan !== undefined && followsChanges(handle) ? handle : undefined;
   const recording = useRecording(history);
   // What the history is read for: the page's own object, or the one it is bound to, held for as long as it names the same object.
   const reference = useNamed(plan?.reference ?? renewed);

@@ -18,7 +18,7 @@ const LOADING = { kind: 'loading' } as const satisfies UsedByRead;
 const STARTING = { kind: 'starting' } as const satisfies UsedByRead;
 const FAILED = { kind: 'failed' } as const satisfies UsedByRead;
 
-/** What uses an object, as the card of a ConfigMap, a Secret, an account, a claim or a class reads it: a Pod or a workload that reads it, and what makes a Pod. */
+/** What uses an object, as the card of a ConfigMap, a Secret, an account or a claim reads it: a Pod or a workload that reads it, and what makes a Pod. */
 const USERS: readonly string[] = [USES, OWNS];
 
 type Held = { readonly key: string; readonly read: UsedByRead; readonly neighbourhood?: GraphHistoryNeighbourhood };
@@ -27,9 +27,9 @@ type Held = { readonly key: string; readonly read: UsedByRead; readonly neighbou
  * Reads what uses an object from the host's history of the connection, and follows it: the read is made once when the object is shown and again when the host says that the history changed, and on no other cause. No timer reads it, one read is
  * in flight and any number of changes that come meanwhile are one more, and none is made while the host says the page is not told of changes (`follow`). The host answers `UNAVAILABLE` for a kind it is not reading just now: that is `starting`, and
  * the next change reads it again; what is already drawn stays drawn meanwhile. A read that fails is `failed`, made again by the next change or by `retry`, and a read that says what the last said keeps the last, so that nothing that is drawn is made
- * again for it. With `enabled` false (no history, a kind it does not follow) nothing is read and the read is `loading`, which the page does not draw. `reference` is the one `useNamed` holds for as long as it names the same object.
+ * again for it. `relationships` and `up` say what is read around the object (a caller that reads less passes a constant array: a new one each render would read again each render). With `enabled` false (no history, a kind it does not follow) nothing is read and the read is `loading`, which the page does not draw. `reference` is the one `useNamed` holds for as long as it names the same object.
  */
-export function useUsedBy({ history, reference, enabled }: { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly enabled: boolean }): { readonly read: UsedByRead; readonly retry: () => void } {
+export function useUsedBy({ history, reference, enabled, relationships = USERS, up = UP }: { readonly history: HistoryHostV1 | undefined; readonly reference: ResourceReference | undefined; readonly enabled: boolean; readonly relationships?: readonly string[]; readonly up?: number }): { readonly read: UsedByRead; readonly retry: () => void } {
   const key = reference === undefined ? '' : JSON.stringify([reference.address, reference.incarnation]);
   const [held, setHeld] = useState<Held>({ key, read: LOADING });
   const [attempt, setAttempt] = useState(0);
@@ -40,7 +40,7 @@ export function useUsedBy({ history, reference, enabled }: { readonly history: H
     }
 
     return follow(history, async (signal) =>
-      history.neighbourhood({ reference, up: UP, down: 0, relationships: USERS, maxNodes: MAX_NODES }, { signal }).then(
+      history.neighbourhood({ reference, up, down: 0, relationships, maxNodes: MAX_NODES }, { signal }).then(
         (neighbourhood) => {
           if (signal.aborted) {
             return;
@@ -67,7 +67,7 @@ export function useUsedBy({ history, reference, enabled }: { readonly history: H
         },
       ),
     );
-  }, [history, reference, key, enabled, attempt]);
+  }, [history, reference, key, enabled, attempt, relationships, up]);
 
   const retry = useCallback(() => {
     setHeld({ key, read: LOADING });
