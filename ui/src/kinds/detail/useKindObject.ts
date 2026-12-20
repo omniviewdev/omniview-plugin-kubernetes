@@ -5,7 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 import type { KindDetail } from '../definition';
 import { resourceDeleteTarget } from '../delete';
 import { liveActionRecord, matchesAcquisition } from '../evidence';
-import { readKindState, type KindFailure, type KindState } from '../state';
+import { readFailure, readKindState, type KindFailure, type KindState } from '../state';
 import { FIRST_SET, PLUGIN_ID, settled } from '../useKindRows';
 
 // How the page of one object reads it, for every kind, behind this one file: by its namespace (a kind that lives in one) and its name. It is the Pod page's read (`pod/data/usePod.ts`), generalised.
@@ -128,7 +128,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     message: readiness.message,
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
     target: { error: target.error },
-    read: { error: collection.resources.error, source: collection.source },
+    read: { failure: readFailure(collection.resources.error, collection.source) },
     rows: record === undefined ? 0 : 1,
     complete,
   });

@@ -10,6 +10,8 @@ import { hostRecord } from '../testing';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof runtime>(),
+  // The page reads no list in this test (the namespace directory of the scope control is not asked for): a binding that is not open.
+  useBinding: vi.fn(() => ({ data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: '' } }, refresh: async () => undefined })),
   callAction: vi.fn(),
   useConnectionMetadata: vi.fn(),
   useConnectionReadiness: vi.fn(),

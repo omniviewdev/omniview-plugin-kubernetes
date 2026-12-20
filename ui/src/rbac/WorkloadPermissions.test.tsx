@@ -304,6 +304,22 @@ it('refuses evidence for a different namespace set than the one selected', async
   expect(screen.queryByRole('rowheader', { name: 'pods' })).toBeNull();
 });
 
+// A directory counts as the whole list of namespaces only when the host says it is (`complete`): one that answered without saying so is neither a list to call a name missing by nor one that is on its way.
+it.each([
+  { refreshing: false, note: 'Namespace directory unavailable. Showing only known namespaces.' },
+  { refreshing: true, note: 'Loading available namespaces…' },
+])('says of a namespace directory that is not the whole list that it is $note (refreshing: $refreshing)', async ({ refreshing, note }) => {
+  call.mockResolvedValueOnce(grid());
+  vi.mocked(kindRows.useKindRows).mockReturnValue({ state: { kind: 'loaded' }, rows: [{ name: 'monitoring' }, { name: 'shop' }], complete: false, refreshing } as never);
+  render(subject());
+  await screen.findByRole('rowheader', { name: 'pods' });
+
+  const picker = openNamespaces();
+
+  expect(picker.getByRole('option', { name: /^monitoring\b/u })).toBeInTheDocument();
+  expect(screen.getByText(note)).toBeInTheDocument();
+});
+
 it('keeps grant scope and name restrictions distinct when several roles apply', async () => {
   const extra = { ...local, id: 'source-api', binding: { ...local.binding, name: 'api-reader' } };
   const third = { ...local, id: 'source-auditor', roleID: 'role-auditor', role: { ...local.role, name: 'auditor' },

@@ -342,26 +342,27 @@ describe('the sidebar and the list of a kind, together', () => {
   const podRecord = (name: string) => hostRecord({ metadata: { name, namespace: 'checkout' }, status: { phase: 'Running' } }, `row:checkout/${name}`);
   const listReads = () => fake.pending((read) => read.type === PODS?.type && read.pageSize > 1);
 
-  it('draws the count of the open list from the list\'s own reads, the estimate of its first page and then the whole of it, and reads no page of one of that kind', async () => {
+  it('draws the count of the open list from the list\'s own read, nothing while only its early first page is held and then the whole of it, and reads no page of one of that kind', async () => {
     const list = renderHook((props: ContextV1) => pods.usePage(props), { initialProps: page });
     const { result } = mount(context(['workloads']));
     expect(fake.pending(isCount).map((read) => read.type)).toEqual(KINDS.filter((kind) => kind.page !== 'pods').slice(0, 4).map((kind) => kind.type));
 
-    const [collection, first] = [listReads().find((read) => read.collection), listReads().find((read) => !read.collection)];
+    // One read opens the list: the early first page is told by the read of the collection, and no second read is made for it.
+    const collection = listReads().find((read) => read.collection);
     expect(collection).toBeDefined();
-    expect(first).toBeDefined();
+    expect(listReads()).toHaveLength(1);
 
-    // The first page answers before the collection does: its count is what the source says, here an estimate.
+    // The early first page is told before the snapshot: the rows are some of the set and say no count, so the list says none to the sidebar.
     act(() => {
-      fake.answer(first as NonNullable<typeof first>, { count: { kind: 'estimate', value: '5025' }, records: [podRecord('a'), podRecord('b')] });
+      fake.page(collection as NonNullable<typeof collection>, [podRecord('a'), podRecord('b')]);
     });
-    await waitFor(() => expect(countOf(result.current, 'pods')).toEqual({ value: 5025, approximate: true }));
+    expect(countOf(result.current, 'pods')).toBeNull();
 
     // The collection completes: the count is the number of its rows, exact.
     act(() => {
       fake.answer(collection as NonNullable<typeof collection>, { count: { kind: 'exact', value: '3' }, records: [podRecord('a'), podRecord('b'), podRecord('c')] });
     });
-    expect(countOf(result.current, 'pods')).toBe(3);
+    await waitFor(() => expect(countOf(result.current, 'pods')).toBe(3));
 
     fake.drain();
     expect(fake.counts().map((read) => read.type)).not.toContain(PODS?.type);
@@ -424,11 +425,10 @@ describe('the sidebar and the list of a kind, together', () => {
       renderHook((props: ContextV1) => pods.usePage(props), { initialProps: { ...page, scope: chosen(...above) } });
       const { result } = mount({ ...context(['workloads']), scope: chosen(...above) });
       const collection = listReads().find((read) => read.collection);
-      const first = listReads().find((read) => !read.collection);
       expect(collection?.namespaces).toBeUndefined();
 
       act(() => {
-        fake.answer(first as NonNullable<typeof first>, { count: { kind: 'estimate', value: '5025' }, records: [podIn('x', above[0] ?? ''), podIn('y', 'elsewhere')] });
+        fake.page(collection as NonNullable<typeof collection>, [podIn('x', above[0] ?? ''), podIn('y', 'elsewhere')]);
       });
       expect(countOf(result.current, 'pods')).toBeNull();
 

@@ -1,8 +1,8 @@
-import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
+import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type DataState, type HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
 
 // What a kind's list says about the connection and the read, mapped from what the runtime hooks return (docs/ui-next/status/1a.2.md has the capture from the real host). It is the
 // same for every kind: the type the list reads is the one thing the catalog is asked for. The runtime reports a connection through `useConnectionReadiness`, and a read through the
-// errors of the catalog, the target and the collection, and the status of the collection's source.
+// errors of the catalog and the target, and through what the read itself says: the state of a binding (`stateFailure`), or the error and the source status of a collection that is read through `useResources` (`readFailure`).
 
 export type KindFailureKind = 'needs-sign-in' | 'denied' | 'unreachable' | 'unsupported' | 'failed';
 
@@ -40,10 +40,11 @@ export type KindReads = {
   /** `useConnectionReadiness().message`. */
   readonly message: string | undefined;
   readonly catalog: { readonly loaded: boolean; readonly offersType: boolean; readonly error: unknown };
-  readonly target: { readonly error: unknown };
-  /** The collection: its query error, and the status of its source. */
-  readonly read: { readonly error: unknown; readonly source: HostSourceStatus | undefined };
-  /** Rows available to show: the first set, or the complete set. */
+  /** The resolved target of the read, for a chain that resolves one itself; a binding's chain has none, because the host resolves the target when it opens the view. */
+  readonly target?: { readonly error: unknown } | undefined;
+  /** What the read itself says went wrong, already filed: `stateFailure` of a binding's state, or `readFailure` of a collection's error and source status. */
+  readonly read: { readonly failure: KindFailure | undefined };
+  /** Rows available to show: the first page, or the complete set. */
   readonly rows: number;
   readonly complete: boolean;
 };
@@ -71,12 +72,37 @@ export function kindFailure(error: unknown): KindFailure | undefined {
   return { kind, message: detail };
 }
 
-/** A source that fails after it opened says so in its status, not in the error of the query. */
-const sourceError = (source: HostSourceStatus | undefined): unknown => (source?.state === 'failed' ? source.error : undefined);
+/**
+ * What a collection read through `useResources` says went wrong: the error of its query, or the error its source status holds (a source that fails after it opened says so in its status, not in the error of the query).
+ */
+export function readFailure(error: unknown, source: HostSourceStatus | undefined): KindFailure | undefined {
+  return kindFailure(error) ?? kindFailure(source?.state === 'failed' ? source.error : undefined);
+}
+
+/**
+ * What the state of a binding says went wrong, in the words the host tells it (`DataState`): the code and the host's own sentence, never a plugin's text. A denial is a refusal, except a code that says the person must sign in; a source that cannot be reached
+ * is unreachable; a binding the host refuses for a type that no catalog holds is unsupported; every other failure is a failure. A phase that is no failure says nothing.
+ */
+export function stateFailure({ phase, error }: DataState): KindFailure | undefined {
+  switch (phase) {
+    case 'denied':
+      return { kind: error?.code === 'UNAUTHORIZED' ? 'needs-sign-in' : 'denied', message: error?.message };
+    case 'unavailable':
+      return { kind: 'unreachable', message: error?.message };
+    case 'failed':
+    case 'not-found':
+    case 'replaced':
+      return { kind: error?.code === 'UNSUPPORTED' ? 'unsupported' : 'failed', message: error?.message };
+    case 'idle':
+    case 'loading':
+    case 'ready':
+      return undefined;
+  }
+}
 
 /** The runtime's first read failure, before any row projection. */
 export function kindReadFailure({ catalog, target, read }: Pick<KindReads, 'catalog' | 'target' | 'read'>): KindFailure | undefined {
-  return kindFailure(catalog.error) ?? kindFailure(target.error) ?? kindFailure(read.error) ?? kindFailure(sourceError(read.source));
+  return kindFailure(catalog.error) ?? kindFailure(target?.error) ?? read.failure;
 }
 
 /** The states a connection that is not ready can be in: what its phase says. */

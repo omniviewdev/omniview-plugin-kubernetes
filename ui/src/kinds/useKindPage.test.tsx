@@ -593,37 +593,26 @@ describe('usePodsPage: the count it says to the sidebar', () => {
 
     usePods.mockReturnValue(view({
       complete: false,
-      firstCount: { kind: 'exact', value: '500' },
       filtering: { contextKey, access: 'readable', received: 'none', enumeration: 'unknown' },
     }));
     rerender(context('kind-a'));
     expect(getOpenCounts().get(pods)).toBeUndefined();
   });
 
-  it.each<[string, PodsView['firstCount'], unknown]>([
-    ['an exact count', { kind: 'exact', value: '40' }, 40],
-    ['an estimate', { kind: 'estimate', value: '5025' }, { value: 5025, approximate: true }],
-    ['an unknown count', { kind: 'unknown' }, undefined],
-    ['no count: the first page has not arrived', undefined, undefined],
-  ])(
-    'says what the first page says it holds while the set is not complete: %s',
-    (_name, firstCount, expected) => {
-      know('kind-a');
-      usePods.mockReturnValue(
-        view({ rows: someRows(256), loaded: 256, complete: false, firstCount }),
-      );
+  it('says no count while only the early first page is held, and says it is pending: the rows it holds are some of the objects, never how many there are', () => {
+    know('kind-a');
+    usePods.mockReturnValue(view({ rows: someRows(256), loaded: 256, complete: false }));
 
-      mount('kind-a');
+    mount('kind-a');
 
-      expect(getOpenCounts().get(pods)).toEqual(expected);
-      expect(getOpenCounts().has(pods)).toBe(true);
-    },
-  );
+    expect(getOpenCounts().get(pods)).toBeUndefined();
+    expect(getOpenCounts().has(pods)).toBe(true);
+  });
 
   it('does not say the number of the rows it has loaded while the set is not complete: a first page is not how many objects there are', () => {
     know('kind-a');
     usePods.mockReturnValue(
-      view({ rows: someRows(256), loaded: 256, complete: false, firstCount: { kind: 'unknown' } }),
+      view({ rows: someRows(256), loaded: 256, complete: false }),
     );
 
     mount('kind-a');
@@ -631,17 +620,16 @@ describe('usePodsPage: the count it says to the sidebar', () => {
     expect(getOpenCounts().get(pods)).toBeUndefined();
   });
 
-  it('follows the list: the count of the first page, then the number of rows of the whole set, then every change of it', () => {
+  it('follows the list: no count of the early first page, then the number of rows of the whole set, then every change of it', () => {
     know('kind-a');
     usePods.mockReturnValue(
       view({
         rows: someRows(256),
         complete: false,
-        firstCount: { kind: 'estimate', value: '5025' },
       }),
     );
     const { rerender } = mount('kind-a');
-    expect(getOpenCounts().get(pods)).toEqual({ value: 5025, approximate: true });
+    expect(getOpenCounts().get(pods)).toBeUndefined();
     const updates: unknown[] = [];
     onTestFinished(subscribeOpenCounts(() => {
       updates.push(getOpenCounts().get(pods));
@@ -693,9 +681,9 @@ describe('usePodsPage: the count it says to the sidebar', () => {
   });
 
   it.each<[string, Partial<PodsView>]>([
-    ['it is loading', { state: { kind: 'loading' }, complete: false, firstCount: undefined, filtering: { contextKey: 'kind-a:pods', access: 'readable', received: 'none', enumeration: 'unknown' } }],
-    ['its rows are not yet usable (access is stale for a frame)', { complete: false, firstCount: undefined, filtering: { contextKey: 'kind-a:pods', access: 'stale', received: 'snapshot', enumeration: 'unknown' } }],
-    ['its connection is not usable', { state: { kind: 'connecting' }, complete: false, firstCount: undefined, filtering: { contextKey: 'kind-a:pods', access: 'unavailable', received: 'none', enumeration: 'unknown' } }],
+    ['it is loading', { state: { kind: 'loading' }, complete: false, filtering: { contextKey: 'kind-a:pods', access: 'readable', received: 'none', enumeration: 'unknown' } }],
+    ['its rows are not yet usable (access is stale for a frame)', { complete: false, filtering: { contextKey: 'kind-a:pods', access: 'stale', received: 'snapshot', enumeration: 'unknown' } }],
+    ['its connection is not usable', { state: { kind: 'connecting' }, complete: false, filtering: { contextKey: 'kind-a:pods', access: 'unavailable', received: 'none', enumeration: 'unknown' } }],
   ])('is pending while %s: it claims the kind with no number, and not with the nothing of a source that cannot count', (_name, over) => {
     know('kind-a');
     usePods.mockReturnValue(view(over));
@@ -860,7 +848,7 @@ describe('usePodsPage: a list the user may not read', () => {
   it('says nothing to the sidebar that is a count: the list that is refused has none to say', () => {
     know('kind-a');
     usePods.mockReturnValue(
-      view({ state: denied, rows: [], complete: false, firstCount: undefined, namespaced: true }),
+      view({ state: denied, rows: [], complete: false, namespaced: true }),
     );
 
     mount('kind-a');

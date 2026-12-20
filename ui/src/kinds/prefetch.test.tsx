@@ -26,6 +26,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
     useResourceTypes: vi.fn(),
     useResolvedResourceTarget: vi.fn(),
     useResources: vi.fn(),
+    useBinding: vi.fn(),
   };
 });
 
@@ -33,6 +34,7 @@ const readiness = vi.mocked(runtime.useConnectionReadiness);
 const resourceTypes = vi.mocked(runtime.useResourceTypes);
 const resolvedTarget = vi.mocked(runtime.useResolvedResourceTarget);
 const resources = vi.mocked(runtime.useResources);
+const bindings = vi.mocked(runtime.useBinding);
 const connections = vi.mocked(runtime.useConnections);
 
 const connect = vi.fn(async () => undefined);
@@ -43,6 +45,8 @@ const catalog = ['k8s:/pods', 'k8s:apps/deployments', 'k8s:/nodes'].map((type) =
   queryDimensions: type === 'k8s:/nodes' ? [dimension('name')] : [dimension('namespace'), dimension('name')],
   capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }],
 }));
+/** A binding whose answer has not come: nothing held, and the first answer on its way. */
+const waiting = { data: [], state: { phase: 'loading', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'k' } }, refresh: vi.fn(async () => undefined) };
 const idle = {
   resources: { data: undefined, error: null, isFetching: false, isSuccess: false, refetch: vi.fn(async () => undefined) },
   source: undefined,
@@ -60,6 +64,7 @@ beforeEach(() => {
   resourceTypes.mockReturnValue({ resourceTypes: { data: catalog, error: null, refetch: vi.fn() } } as never);
   resolvedTarget.mockReturnValue({ data: { targetId: 'target-1', target, catalogRevision: 'epoch/catalog' }, error: null, refetch: vi.fn() } as never);
   resources.mockReturnValue(idle as never);
+  bindings.mockReturnValue(waiting as never);
   connections.mockReturnValue({ connections: { data: [{ id: 'kind-a', name: 'kind-a' }], isPending: false } } as never);
 });
 
@@ -74,8 +79,8 @@ const asked = () => ({
   readiness: readiness.mock.lastCall?.[0],
   catalog: resourceTypes.mock.lastCall?.[0],
   target: resolvedTarget.mock.lastCall?.[0],
+  binding: bindings.mock.lastCall?.[0],
   collection: resources.mock.calls.filter(([options]) => options.collection === true).at(-1)?.[0],
-  firstSet: resources.mock.calls.filter(([options]) => options.collection === false).at(-1)?.[0],
 });
 
 describe('the list read ahead', () => {
@@ -87,7 +92,7 @@ describe('the list read ahead', () => {
 
     renderHook(() => useKindRows(podDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', scope: { kind: 'oneOf', namespaces: ['checkout', 'shop'] } }));
 
-    expect(prefetched.collection).toBeDefined();
+    expect(prefetched.binding).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', first: 'page', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['checkout', 'shop'] }] });
     expect(prefetched.target).toMatchObject({ type: 'k8s:/pods' });
     expect(prefetched).toEqual(asked());
   });
@@ -122,6 +127,9 @@ describe('the list read ahead', () => {
     for (const [options] of resources.mock.calls) {
       expect(options.request).toBeUndefined();
     }
+    for (const [binding] of bindings.mock.calls) {
+      expect(binding).toBeUndefined();
+    }
   });
 
   describe('the size gate', () => {
@@ -129,25 +137,25 @@ describe('the list read ahead', () => {
       publishOpenCount(openKey('kubernetes', 'kind-a', podDefinition.type, ALL_NAMESPACES), count);
     };
 
-    it('resolves the target and reads no collection and no first set of a kind the sidebar knows to have more than the limit', () => {
+    it('resolves the target and opens no binding of a kind the sidebar knows to have more than the limit', () => {
       listOpen(PREFETCH_MAX_OBJECTS + 1);
 
       renderHook(() => { usePrefetchKind(podDefinition, context()); });
 
       expect(asked().target).toMatchObject({ type: 'k8s:/pods', enabled: true });
-      expect(asked().collection).toMatchObject({ request: undefined });
-      expect(asked().firstSet).toMatchObject({ request: undefined });
+      expect(asked().binding).toBeUndefined();
     });
 
     it('reads a kind that has exactly the limit, and one whose number is not known', () => {
       listOpen(PREFETCH_MAX_OBJECTS);
       renderHook(() => { usePrefetchKind(podDefinition, context()); });
-      expect(asked().collection).toMatchObject({ request: { targetId: 'target-1' } });
+      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
 
       resetOpenCounts();
       vi.clearAllMocks();
+      bindings.mockReturnValue(waiting as never);
       renderHook(() => { usePrefetchKind(podDefinition, context()); });
-      expect(asked().collection).toMatchObject({ request: { targetId: 'target-1' } });
+      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', first: 'page' });
     });
 
     it('goes by the namespaces the page would read: a big kind in every namespace is no reason to skip a small choice of them', () => {
@@ -155,7 +163,7 @@ describe('the list read ahead', () => {
 
       renderHook(() => { usePrefetchKind(podDefinition, context('pods', {}, [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }])); });
 
-      expect(asked().collection).toMatchObject({ request: { targetId: 'target-1' } });
+      expect(asked().binding).toMatchObject({ source: 'resources', type: 'k8s:/pods', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['checkout'] }] });
     });
   });
 });
@@ -173,7 +181,7 @@ describe('the page of one object read ahead', () => {
       { dimension: 'namespace', match: 'oneOf', values: ['checkout'] },
       { dimension: 'name', match: 'oneOf', values: ['cart-api'] },
     ]);
-    expect(prefetched).toEqual({ ...asked(), firstSet: undefined });
+    expect(prefetched).toEqual(asked());
   });
 
   it('reads a kind that lives in no namespace by its name alone, and nothing while the route names nothing', () => {
