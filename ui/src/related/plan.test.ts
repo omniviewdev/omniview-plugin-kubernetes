@@ -2,24 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
 
-import { POD_USERS, STORAGE_USERS, usedByPlan, type KindUsedBy } from './plan';
-import { POD_TYPE, UP } from './usedBy';
+import { usedByPlan, type KindUsedBy } from './plan';
 
-// What a kind's Used by card is for one object: whose users it shows, how far up the history is read, which kinds of user the host must follow and the words it says it in. Pure.
+// What a kind's Used by card is for one object: whose users it shows, and the place and the words it names the object with. Pure.
 
 const config = hostRecord({ metadata: { name: 'app', namespace: 'shop', uid: 'cm-uid' } }, 'cm', 'k8s:/configmaps');
+const priority = hostRecord({ metadata: { name: 'high' } }, 'pc', 'k8s:scheduling.k8s.io/priorityclasses');
 const volume = hostRecord({ metadata: { name: 'pv-1' } }, 'pv', 'k8s:/persistentvolumes');
 
 describe('the card of an object that is its own', () => {
-  it('reads what makes a Pod, from Pods, and names the object and its namespace', () => {
+  it('names the object and its namespace, and reads the history for the page\'s own object', () => {
     const plan = usedByPlan(true, config, { kind: 'ConfigMap', namespace: 'shop' });
-    expect(plan).toMatchObject({ up: UP, follows: [POD_TYPE], users: POD_USERS, scope: 'shop', subject: 'this ConfigMap', qualified: false });
+    expect(plan).toMatchObject({ scope: 'shop', subject: 'this ConfigMap', qualified: false });
     expect(plan?.reference).toBe(config.record.reference);
   });
 
   it('names its users with their namespace when the object lives in none, and says the cluster is where they are', () => {
-    const plan = usedByPlan({ up: 1, follows: ['k8s:/persistentvolumeclaims', 'k8s:/persistentvolumes'], users: STORAGE_USERS }, volume, { kind: 'StorageClass', namespace: undefined });
-    expect(plan).toMatchObject({ up: 1, follows: ['k8s:/persistentvolumeclaims', 'k8s:/persistentvolumes'], users: STORAGE_USERS, scope: 'this cluster', subject: 'this StorageClass', qualified: true });
+    const plan = usedByPlan(true, priority, { kind: 'PriorityClass', namespace: undefined });
+    expect(plan).toMatchObject({ scope: 'this cluster', subject: 'this PriorityClass', qualified: true });
   });
 
   it('is nothing for a kind that has no card, and for an object the page has not read', () => {

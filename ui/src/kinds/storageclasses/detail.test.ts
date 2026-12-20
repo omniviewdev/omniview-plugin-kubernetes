@@ -40,10 +40,6 @@ describe('the page of a StorageClass', () => {
     expect(storageClassOverview(record({ metadata, provisioner: 'x' })).sections).toEqual([]);
   });
 
-  it('is used by the claims and volumes one step up the history, which the host must follow, and by no Pod', () => {
-    expect(storageClassDefinition.detail.usedBy).toMatchObject({ up: 1, follows: ['k8s:/persistentvolumeclaims', 'k8s:/persistentvolumes'] });
-  });
-
   it('reads an object of another shape as an empty class, never an error', () => {
     expect(() => storageClassOverview(record('not an object'))).not.toThrow();
   });

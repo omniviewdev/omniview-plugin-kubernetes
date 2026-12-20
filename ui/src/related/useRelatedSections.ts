@@ -12,6 +12,7 @@ import type { ObjectRef } from '../kinds/detail/overview';
 
 import type { UsedByPlan } from './plan';
 import { usedBySection } from './section';
+import { POD_TYPE } from './usedBy';
 import { useUsedBy } from './useUsedBy';
 
 // What the page of an object adds to its Overview from the host's history of the connection: the cards that follow the OTHER objects of the connection, which the page's own object does not hold. Today the one card is "Used by". The history is the host's
@@ -39,10 +40,9 @@ export function useRelatedSections(source: DetailSource, { context, reference: r
   const [shown, setShown] = useState({ key, all: false });
   const followed = recording.kind === 'ready' && reference !== undefined ? followedOf(recording.info, reference.address.type) : undefined;
   const clearing = followed?.state === 'clearing';
-  const follows = plan?.follows;
-  const usersFollowed = recording.kind === 'ready' && follows !== undefined && follows.every((type) => followedOf(recording.info, type) !== undefined);
+  const usersFollowed = recording.kind === 'ready' && followedOf(recording.info, POD_TYPE) !== undefined;
   const offered = plan !== undefined && history !== undefined && source.view !== undefined && followed !== undefined;
-  const { read, retry } = useUsedBy({ history, reference, up: plan?.up ?? 0, enabled: offered && usersFollowed && !clearing });
+  const { read, retry } = useUsedBy({ history, reference, enabled: offered && usersFollowed && !clearing });
   const overview = source.view?.tabs.overview;
   if (!offered || overview?.kind !== 'overview' || source.view === undefined) {
     return source;
@@ -52,7 +52,6 @@ export function useRelatedSections(source: DetailSource, { context, reference: r
     read,
     subject: plan.subject,
     scope: plan.scope,
-    users: plan.users,
     qualified: plan.qualified,
     usersFollowed,
     clearing,
