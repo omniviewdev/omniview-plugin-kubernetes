@@ -26,10 +26,14 @@ export function discoveredApiGroup(type: string): string | undefined {
   return group !== undefined && !Object.hasOwn(BUILT_IN_GROUPS, group) ? group : undefined;
 }
 
+function listedGroup(type: ResourceType): string | undefined {
+  const group = discoveredApiGroup(type.type);
+  if (group === undefined || !type.capabilities.some(({ operation }) => operation === 'enumerate')) return undefined;
+  return type.queryDimensions.some(({ name }) => name === 'name') ? group : undefined;
+}
+
 export function isDiscovered(type: ResourceType): boolean {
-  return discoveredApiGroup(type.type) !== undefined &&
-    type.capabilities.some(({ operation }) => operation === 'enumerate') &&
-    type.queryDimensions.some(({ name }) => name === 'name');
+  return listedGroup(type) !== undefined;
 }
 
 export const discoveredListTarget = (type: string) => ({ page: DISCOVERED_PAGE, params: { type } });
@@ -39,21 +43,32 @@ export function discoveredDetail(type: string, namespaced: boolean): KindDetail 
 }
 
 export function discoveredGroup(types: readonly ResourceType[] | undefined): SidebarNodeV1 | undefined {
-  const discovered = types?.filter(isDiscovered);
-  if (!discovered?.length) return undefined;
-  const duplicates = new Set<string>();
-  const seen = new Set<string>();
-  for (const { displayName } of discovered) {
-    if (seen.has(displayName)) duplicates.add(displayName);
-    else seen.add(displayName);
+  if (!types?.length) return undefined;
+  const groups = new Map<string, SidebarNodeV1[]>();
+  for (const resource of types) {
+    const group = listedGroup(resource);
+    if (group === undefined) continue;
+    let entries = groups.get(group);
+    if (!entries) {
+      entries = [];
+      groups.set(group, entries);
+    }
+    const { type, displayName } = resource;
+    entries.push({
+      id: `custom:${type}`,
+      ...discoveredListTarget(type),
+      label: displayName,
+      keywords: [group],
+      icon: GENERIC_TILE.icon,
+      visual: typeVisualKey(PROVIDER, type),
+    });
   }
-  const children = discovered.map(({ type, displayName }) => ({
-    id: `custom:${type}`,
-    ...discoveredListTarget(type),
-    label: duplicates.has(displayName) ? `${displayName} · ${discoveredApiGroup(type)}` : displayName,
-    icon: GENERIC_TILE.icon,
-    // What the packs and the user's rules say of this type (a group's glyph, the official one for a custom resource), which the sidebar draws over the generic glyph.
-    visual: typeVisualKey(PROVIDER, type),
+  if (!groups.size) return undefined;
+  const children = Array.from(groups, ([label, entries]) => ({
+    id: `custom-group:${label}`,
+    label,
+    icon: 'layers' as const,
+    children: entries.sort((left, right) => left.label.localeCompare(right.label)),
   }));
   children.sort((left, right) => left.label.localeCompare(right.label));
   return { id: DISCOVERED_GROUP, label: DISCOVERED_TITLE, icon: 'blocks', children };
