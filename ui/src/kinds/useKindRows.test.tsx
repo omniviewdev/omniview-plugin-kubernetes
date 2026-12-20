@@ -10,6 +10,7 @@ import { dataStates, failureState } from '../sidebar/testing';
 import type { KindSort } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import type { DeploymentRow } from './deployments/row';
+import { listDefinition } from './list';
 import { nodeDefinition } from './nodes/definition';
 import { podDefinition } from './pods/definition';
 import type { PodRow } from './pods/row';
@@ -17,6 +18,8 @@ import { kindFilterListSource } from './source';
 import { hostRecord } from './testing';
 import { useKindPage } from './useKindPage';
 import { useKindRows, useKindSource, type KindView } from './useKindRows';
+
+import { detailTarget } from './index';
 
 // `useKindRows` is the seam: it must drive the same fenced read chain the old screens use (catalog -> resolved target), and read the collection through one `resources` binding that asks the host for the early first page
 // (`first: 'page'`) of the snapshot it is reading: the runtime's `useBinding` is the fake, and tells what the host tells (docs/views/MIGRATING.md, "The early first page").
@@ -479,28 +482,19 @@ describe('Delete on the list', () => {
     expect(records()).toStrictEqual({ checkout: undefined, monitoring: undefined });
   });
 
-  it('resolves a row that outlives a snapshot to the record of that snapshot, and no row of an object that the snapshot replaced', () => {
+  it('does not resolve a row from an older snapshot even when its UID and key still match', () => {
     const first = observed('checkout', 'pod:checkout', 'native:91');
     const next = observed('checkout', 'pod:checkout', 'native:92');
-    const replacement = observed('checkout', 'pod:replacement', 'native:93');
     const types = [deletable];
     answer({ types, collection: [first] });
     const { result, rerender } = renderHook(() => useKindRows(podDefinition, { connectionID: 'kind-a', allowDelete: true }));
     const [previous] = result.current.rows;
-    expect(deleting(result.current, previous)).toBe(first);
 
-    // The same object at another revision of its source says the same in the row: it is the row of the new snapshot, and the target of Delete is the record that snapshot holds.
+    // Another revision of the object is other evidence: the row that was made of the older record is not the row of the newer one.
     answer({ types, collection: [next], viewGeneration: '2026-12-20T10:00:02.000Z' });
     rerender();
-    expect(result.current.rows[0]).toBe(previous);
-    expect(deleting(result.current, previous)).toBe(next);
-
-    // Another object under the same name (and the same key) is another row, and the row that stood for the one that is gone resolves to nothing.
-    answer({ types, collection: [replacement], viewGeneration: '2026-12-20T10:00:03.000Z' });
-    rerender();
-    expect(result.current.rows[0]).not.toBe(previous);
     expect(deleting(result.current, previous)).toBeUndefined();
-    expect(deleting(result.current, result.current.rows[0])).toBe(replacement);
+    expect(deleting(result.current, result.current.rows[0])?.record.sourceRevision).toBe('native:92');
   });
 
   it('looks up 50 tail rows with at most one pass over the acquisition, never during render', () => {
@@ -1279,6 +1273,81 @@ describe('the early first page of the binding', () => {
     rerender();
     expect(byName(result.current.rows).get('alpha')).toBe(before.get('alpha'));
     expect(byName(result.current.rows).get('crash')).toBe(after.get('crash'));
+  });
+
+  // What the filters and a row's extension facts read is the record the row was made from (`model.record`), and a row that is kept keeps it: a member whose record changed in what the row does not say (its labels) is another row, which reads its own.
+  it('makes a new row of a member whose record changed in what the row does not say, so that what reads the row\'s record reads the record it was made from', async () => {
+    const labelled = (name: string, labels: Record<string, string>, revision?: string): HostRecord => {
+      const made = hostRecord({ apiVersion: 'v1', kind: 'Pod', metadata: { name, namespace: 'checkout', uid: `uid-${name}`, labels }, status: { phase: 'Running' } }, `row:checkout/${name}`);
+      made.route = target.route;
+      made.record.reference.address.authority = target.authority;
+      made.record.reference.incarnation = `uid-${name}`;
+      if (revision !== undefined) made.record.sourceRevision = revision;
+      return made;
+    };
+    answer({ page: [labelled('alpha', { app: 'one' }), labelled('beta', { app: 'one' })], nextCursor: 'more' });
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'hand-over-evidence', connectionID: 'kind-a', filterList: true }));
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    const before = new Map(result.current.rows.map((row) => [row.name, row]));
+
+    const snapshot = [labelled('alpha', { app: 'two' }, 'native:2'), labelled('beta', { app: 'one' }, 'native:3')];
+    answer({ collection: snapshot, enumeration: 'exhausted', live: true });
+    rerender();
+    const after = new Map(result.current.rows.map((row) => [row.name, row]));
+
+    // `beta` says the same in its row and in its record. `alpha` says the same in its row, and its record says other labels.
+    expect(after.get('beta')).toBe(before.get('beta'));
+    expect(after.get('alpha')).not.toBe(before.get('alpha'));
+    expect(podDefinition.model.record?.(after.get('alpha')!)).toBe(snapshot[0]);
+  });
+
+  // The host can tell a state that is `ready` and a change in one frame, which is a new array of records and no snapshot: the plugin reads no publication marker of the host (`DataState` and `BindingResult` carry none), so it takes only a snapshot that
+  // it saw awaited, or that it held none before, for one that is published.
+  it('does not read a status and a change that arrive together after a failure as a new snapshot', async () => {
+    const members = [pod('visible')];
+    const held = { collection: members, viewGeneration: 'confirmed-once', enumeration: 'exhausted', live: true } as const;
+    answer(held);
+    const { result, rerender } = renderHook(() => kindFilterListSource(useKindRows(podDefinition, { pluginID: 'status-and-change-together', connectionID: 'kind-a', filterList: true }), 'Pods'));
+    await waitFor(() => expect(names(result.current.rows)).toEqual(['visible']));
+
+    // The source cannot be reached, over the rows it held.
+    answer({ ...held, collectionError: { code: 'UNAVAILABLE', title: '', message: 'The cluster stopped responding.' } });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
+
+    // The host says `ready` and tells a change in one frame.
+    answer({ ...held, collection: [...members, pod('added')] });
+    rerender();
+    expect(result.current.filtering).toMatchObject({ access: 'stale', received: 'snapshot' });
+    expect(result.current.complete).toBe(false);
+  });
+
+  // The host adds other plugins' items to a row's menu from the point and the facts `rowOutlet` gives the row, without asking the page whether it can be acted on: the rows of the early first page are not rows to offer them for.
+  it('withholds the extension point of a row\'s menu from the rows of the early first page, and gives it for the rows of the snapshot', async () => {
+    const located = (name: string): HostRecord => {
+      const made = hostRecord({
+        apiVersion: 'v1', kind: 'Pod',
+        metadata: { name, namespace: 'checkout', uid: `uid-${name}` },
+        spec: { nodeName: 'node-a', containers: [{ name: 'web' }] },
+        status: { phase: 'Running' },
+      }, `row:checkout/${name}`);
+      made.route = target.route;
+      made.record.reference.address.authority = target.authority;
+      made.record.reference.incarnation = `uid-${name}`;
+      return made;
+    };
+    const { rowOutlet } = listDefinition(podDefinition, detailTarget);
+    answer({ page: [located('alpha')], nextCursor: 'more' });
+    const { result, rerender } = renderHook(() => useKindRows(podDefinition, { pluginID: 'outlet-gate', connectionID: 'kind-a', filterList: true }));
+    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    const [row] = result.current.rows;
+    expect(rowOutlet?.(row)).toBeUndefined();
+
+    answer({ collection: [located('alpha')], enumeration: 'exhausted', live: true });
+    rerender();
+    // The row that stood for the page's is the snapshot's row: it is not withheld any longer.
+    expect(result.current.rows[0]).toBe(row);
+    expect(rowOutlet?.(row)).toMatchObject({ point: expect.any(String) });
   });
 
   it('is told the snapshot alone when the host already holds it, or commits it first: the rows arrive complete and never as a page', () => {

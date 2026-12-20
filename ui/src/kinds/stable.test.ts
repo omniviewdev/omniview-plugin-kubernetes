@@ -1,13 +1,11 @@
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
 import type { KindRow } from './definition';
-import { sameData, stableRows } from './stable';
+import { sameData, sameEvidence, stableRows } from './stable';
+import { hostRecord } from './testing';
 
 type Row = KindRow & { readonly phase: string; readonly containers: ReadonlyArray<{ readonly name: string; readonly ready: boolean }> };
-
-let owners = 0;
-/** An owner of its own, so that no test meets the rows another handed over. */
-const owner = () => `stable-rows-${String(++owners)}`;
 
 const row = (name: string, uid: string, phase = 'Running', ready = true): Row => ({
   key: `row:${name}`,
@@ -19,6 +17,17 @@ const row = (name: string, uid: string, phase = 'Running', ready = true): Row =>
   phase,
   containers: [{ name: 'main', ready }],
 });
+
+/** The record a row is made from: what the row says, and the labels it does not. */
+const record = (name: string, uid: string, labels: Record<string, string> = {}, revision?: string): HostRecord => {
+  const made = hostRecord({ metadata: { name, namespace: 'checkout', labels }, status: { phase: 'Running' } }, `row:${name}`);
+  made.record.reference.incarnation = uid;
+  if (revision !== undefined) made.record.sourceRevision = revision;
+  return made;
+};
+
+/** A publication: the rows and the records they are made from, in the same order. */
+const publication = (members: ReadonlyArray<readonly [Row, HostRecord]>) => ({ rows: members.map(([made]) => made), records: members.map(([, source]) => source) });
 
 describe('sameData', () => {
   it('says that plain data is the same when every field is, to any depth', () => {
@@ -52,80 +61,98 @@ describe('sameData', () => {
   });
 });
 
+describe('sameEvidence', () => {
+  it('says that a record is the evidence of itself, and of another that says the same', () => {
+    const first = record('a', 'u1', { app: 'one' });
+
+    expect(sameEvidence(first, first)).toBe(true);
+    expect(sameEvidence(first, record('a', 'u1', { app: 'one' }))).toBe(true);
+  });
+
+  it('says that a record that changed in what a row does not say, or is another object, is other evidence', () => {
+    const first = record('a', 'u1', { app: 'one' });
+
+    expect(sameEvidence(first, record('a', 'u1', { app: 'two' }))).toBe(false);
+    expect(sameEvidence(first, record('a', 'u2', { app: 'one' }))).toBe(false);
+    expect(sameEvidence(first, { ...record('a', 'u1', { app: 'one' }), targetId: 'another-target' })).toBe(false);
+  });
+
+  it('takes the source revision for the version of the object: the same revision is the same evidence, and another revision is not', () => {
+    // Revisions that are said are not compared with the bodies: a version of an object is one.
+    expect(sameEvidence(record('a', 'u1', { app: 'one' }, 'native:1'), record('a', 'u1', { app: 'one' }, 'native:1'))).toBe(true);
+    expect(sameEvidence(record('a', 'u1', { app: 'one' }, 'native:1'), record('a', 'u1', { app: 'one' }, 'native:2'))).toBe(false);
+    // A record that says none is compared by what it holds.
+    expect(sameEvidence(record('a', 'u1', { app: 'one' }), record('a', 'u1', { app: 'one' }, 'native:2'))).toBe(true);
+    expect(sameEvidence(record('a', 'u1', { app: 'one' }), record('a', 'u1', { app: 'two' }, 'native:2'))).toBe(false);
+  });
+});
+
 describe('stableRows', () => {
-  it('hands over the rows of the first publication as they are', () => {
-    const first = [row('a', 'u1'), row('b', 'u2')];
+  it('hands over the rows of a publication that follows no other as they are, and the same array for the same array', () => {
+    const first = publication([[row('a', 'u1'), record('a', 'u1')], [row('b', 'u2'), record('b', 'u2')]]);
 
-    expect(stableRows(owner(), first)).toBe(first);
+    const stable = stableRows(first.rows, first.records);
+
+    expect(stable).toBe(first.rows);
+    expect(stableRows(first.rows, first.records)).toBe(stable);
   });
 
-  it('keeps the row of an earlier publication for a row that says the same, and takes a new row for one that changed or is another object', () => {
-    const name = owner();
-    const first = [row('a', 'u1'), row('b', 'u2'), row('c', 'u3')];
-    stableRows(name, first);
+  it('keeps the row of the publication before for a member whose row and record say the same, and takes a new row for one that changed in either, or is another object', () => {
+    const before = publication([
+      [row('a', 'u1'), record('a', 'u1', { app: 'one' })],
+      [row('b', 'u2'), record('b', 'u2')],
+      [row('c', 'u3'), record('c', 'u3')],
+      [row('d', 'u4'), record('d', 'u4', { app: 'one' })],
+    ]);
 
-    const next = [row('a', 'u1'), row('b', 'u2-other'), row('c', 'u3', 'Failed'), row('d', 'u4')];
-    const stable = stableRows(name, next);
+    const next = publication([
+      [row('a', 'u1'), record('a', 'u1', { app: 'one' }, 'native:1')],
+      [row('b', 'u2-other'), record('b', 'u2-other')],
+      [row('c', 'u3', 'Failed'), record('c', 'u3')],
+      [row('d', 'u4'), record('d', 'u4', { app: 'two' }, 'native:2')],
+      [row('e', 'u5'), record('e', 'u5')],
+    ]);
+    const stable = stableRows(next.rows, next.records, before);
 
-    expect(stable[0]).toBe(first[0]);
-    expect(stable[1]).toBe(next[1]);
-    expect(stable[2]).toBe(next[2]);
-    expect(stable[3]).toBe(next[3]);
-    expect(stable.map((member) => member.name)).toEqual(['a', 'b', 'c', 'd']);
+    expect(stable[0]).toBe(before.rows[0]);
+    expect(stable.slice(1)).toEqual(next.rows.slice(1));
+    expect(stable[1]).toBe(next.rows[1]);
+    expect(stable[2]).toBe(next.rows[2]);
+    // The row says the same and the record does not: the labels are what a filter and the facts of the row read, and the row that stands for the member reads the record it was made from.
+    expect(stable[3]).toBe(next.rows[3]);
+    expect(stable[4]).toBe(next.rows[4]);
   });
 
-  it('gives the rows it was given when none of them stood for an earlier one, and the same array for the same array', () => {
-    const name = owner();
-    stableRows(name, [row('a', 'u1')]);
-    const changed = [row('a', 'u1', 'Failed')];
+  it('compares nothing when no publication goes before it: a change is no hand-over, and the rows it carries are the rows of the records that changed', () => {
+    const before = publication([[row('a', 'u1'), record('a', 'u1')]]);
+    stableRows(before.rows, before.records);
+    const change = publication([[row('a', 'u1'), record('a', 'u1')]]);
 
-    const stable = stableRows(name, changed);
-
-    expect(stable).toBe(changed);
-    expect(stableRows(name, changed)).toBe(stable);
+    expect(stableRows(change.rows, change.records)).toBe(change.rows);
   });
 
-  it('keeps the row of the first publication through the ones that follow, as the rows they carry are the same objects', () => {
-    const name = owner();
-    const first = [row('a', 'u1'), row('b', 'u2')];
-    stableRows(name, first);
-    const second = [row('a', 'u1'), row('b', 'u2')];
-    stableRows(name, second);
+  it('keeps the row of the hand-over through the publications that follow it, as the rows they carry are the rows it stood for', () => {
+    const before = publication([[row('a', 'u1'), record('a', 'u1')], [row('b', 'u2'), record('b', 'u2')]]);
+    const snapshot = publication([[row('a', 'u1'), record('a', 'u1')], [row('b', 'u2'), record('b', 'u2')]]);
+    stableRows(snapshot.rows, snapshot.records, before);
 
-    // A member changes, and the rows of the others are those of the second publication, which stood for the first.
-    const third = [second[0]!, row('b', 'u2', 'Failed')];
-    const stable = stableRows(name, third);
+    // A member changes: the rows of the others are those the snapshot made, which stood for the rows before it.
+    const change = publication([[snapshot.rows[0]!, snapshot.records[0]!], [row('b', 'u2', 'Failed'), record('b', 'u2')]]);
+    const stable = stableRows(change.rows, change.records);
 
-    expect(stable[0]).toBe(first[0]);
-    expect(stable[1]).toBe(third[1]);
-    // And a publication of rows that all stand for the first still gives its objects.
-    const fourth = [second[0]!, third[1]!];
-    expect(stableRows(name, fourth)[0]).toBe(first[0]);
+    expect(stable[0]).toBe(before.rows[0]);
+    expect(stable[1]).toBe(change.rows[1]);
   });
 
-  it('compares a list with its own earlier publication and no other: another list is no earlier publication', () => {
-    const one = owner();
-    const other = owner();
-    const first = [row('a', 'u1')];
-    stableRows(one, first);
+  it('lets a row go when its member is no more, and finds it again as a new row at the next hand-over', () => {
+    const before = publication([[row('a', 'u1'), record('a', 'u1')], [row('b', 'u2'), record('b', 'u2')]]);
+    const without = publication([[row('b', 'u2'), record('b', 'u2')]]);
+    const second = stableRows(without.rows, without.records, before);
 
-    const second = [row('a', 'u1')];
+    const returned = publication([[row('a', 'u1'), record('a', 'u1')], [row('b', 'u2'), record('b', 'u2')]]);
+    const stable = stableRows(returned.rows, returned.records, { rows: second, records: without.records });
 
-    expect(stableRows(other, second)).toBe(second);
-    expect(stableRows(one, [row('a', 'u1')])[0]).toBe(first[0]);
-  });
-
-  it('lets a row go when its member is no more, and finds it again as a new row', () => {
-    const name = owner();
-    const first = [row('a', 'u1'), row('b', 'u2')];
-    stableRows(name, first);
-    const second = [row('b', 'u2')];
-    stableRows(name, second);
-
-    const returned = [row('a', 'u1'), row('b', 'u2')];
-    const stable = stableRows(name, returned);
-
-    expect(stable[0]).toBe(returned[0]);
-    expect(stable[1]).toBe(first[1]);
+    expect(stable[0]).toBe(returned.rows[0]);
+    expect(stable[1]).toBe(before.rows[1]);
   });
 });

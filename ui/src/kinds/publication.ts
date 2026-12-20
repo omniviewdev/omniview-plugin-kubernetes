@@ -3,6 +3,10 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 // The host's `asOf` is when its SESSION last read its source to the end. A view that is built again (a window that could not be reached, a panel that was shown after its pause) is told every member the session holds in a new snapshot, and the
 // session confirmed nothing again, so the time did not move: it cannot say that a snapshot is new. What the host does give a snapshot of its own is the array of records: one array for each publication, whatever reader asks, and another for the next.
 // A publication is a snapshot, and the changes that follow it while the host keeps vouching for it; the next snapshot is a publication of its own.
+//
+// What the host would have to expose to say it outright: a `resources` binding's `useBinding` result (or its `DataState`) carries no marker of the publication, and the store has one that it keeps for exactly this, `SourceViewSnapshot.readableGeneration`
+// ("the generation whose current records were settled at a readable boundary": set at an accepted snapshot, cleared by a reset, a resync, a lapse of access and a status that is not following). Exposed as `BindingResult.generation` it would replace
+// the array and the rule that reads a snapshot off the states around it (`useKindRows`: a new array that is ready after the plugin saw the host await a snapshot, or hold none).
 
 /** The publication each array of records belongs to. An array is held only for as long as the host holds it. */
 const named = new WeakMap<readonly HostRecord[], string>();

@@ -7,6 +7,7 @@ import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKe
 import type { KindRow, KindSort, KindDefinition } from './definition';
 import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
+import { withhold } from './provisional';
 import { publicationOf } from './publication';
 import { sortRows } from './sort';
 import { sameData, stableRows } from './stable';
@@ -160,18 +161,20 @@ function publicationAddress(records: readonly HostRecord[], { target }: Resolved
 }
 
 /**
- * What a list remembers of the binding it reads from one render to the next, which only the render can tell: whether it was told a page, whether the host vouched for the rows, the records it did not vouch for (what a snapshot that arrives is told
- * from) and the publication the snapshot it holds is of (`publicationOf`).
+ * What a list remembers of the binding it reads from one render to the next, which only the render can tell: whether it was told a page, what it held and what the host said of it, the records it did not vouch for (what a snapshot that arrives is told
+ * from, and what it replaces) and the publication the snapshot it holds is of (`publicationOf`).
  */
 type Told = {
   readonly key: string | undefined;
   readonly paged: boolean;
+  readonly held: Held;
+  readonly phase: DataState['phase'];
   readonly ready: boolean;
   readonly records: readonly HostRecord[] | undefined;
   readonly publication: string | undefined;
 };
 
-const UNTOLD: Told = { key: undefined, paged: false, ready: false, records: undefined, publication: undefined };
+const UNTOLD: Told = { key: undefined, paged: false, held: 'none', phase: 'idle', ready: false, records: undefined, publication: undefined };
 
 type SnapshotWitness = {
   readonly admissionBinding: string;
@@ -273,13 +276,15 @@ export function useKindRows<TRow extends KindRow>(
   // A page is told once, before the first snapshot: it is remembered until a snapshot is ready, or the binding is another.
   const paged = held === 'page' || (lineage?.paged === true && !readable);
   const snapshotHeld = held === 'snapshot';
-  // Which snapshot the rows are of is not the time the host confirmed it: that is the session's, and a view that is built again is told a snapshot at the time of the one before. A snapshot is published when the host vouches for rows it did not vouch for in the
-  // last render, and they are not the records of that render (the host makes an array of records for each publication, and says `ready` again over the one it held when only a status moved); the changes that follow it are of the same publication.
-  const published = readable && (lineage === undefined || (!lineage.ready && lineage.records !== everything));
+  // Which snapshot the rows are of is not the time the host confirmed it: that is the session's, and a view that is built again is told a snapshot at the time of the one before. The host tells no marker of its own publication (`DataState` and
+  // `BindingResult` carry none: it would be the view's `readableGeneration`, which the store sets at an accepted snapshot and nothing else sets), so a snapshot is taken for published only where the host cannot have told it with a status: the host vouches
+  // for records that are not the ones of the last render, and either held no snapshot in it or was awaiting one (`loading` is the state of a view that waits for the snapshot of a new generation, and drops the status and the changes until it comes).
+  // A status that is `ready` again after a failure, with a change in the same frame, is a new array of records and no snapshot. The changes that follow a snapshot are of its publication.
+  const published = readable && (lineage === undefined || (!lineage.ready && lineage.records !== everything && (lineage.held !== 'snapshot' || lineage.phase === 'loading')));
   const publication = snapshotHeld ? publicationOf(everything, published ? undefined : lineage?.publication) : undefined;
   const unvouched = readable ? undefined : everything;
-  if (told.key !== bindingKey || told.paged !== paged || told.ready !== readable || told.records !== unvouched || told.publication !== publication) {
-    setTold({ key: bindingKey, paged, ready: readable, records: unvouched, publication });
+  if (told.key !== bindingKey || told.paged !== paged || told.held !== held || told.phase !== read.phase || told.ready !== readable || told.records !== unvouched || told.publication !== publication) {
+    setTold({ key: bindingKey, paged, held, phase: read.phase, ready: readable, records: unvouched, publication });
   }
 
   const snapshot: Reply | undefined = snapshotHeld
@@ -381,13 +386,19 @@ export function useKindRows<TRow extends KindRow>(
   const settledSnapshot = arrived && readable;
   // The whole set is here only when the host vouches for the snapshot now and says that it is all of what the binding names: a snapshot of partial or unknown coverage, one that is read again and one whose read failed are rows, and no count.
   const exact = settledSnapshot && read.coverage === 'complete';
-  // The row of a member that did not change keeps its object through a publication that made a new record of it, so that what the host holds of the row (an open menu, a selection) holds.
-  const fresh = records === undefined ? NO_ROWS : kind.model.rows(records);
-  const unordered = bindingKey === undefined ? fresh : stableRows(bindingKey, fresh);
+  // The row of a member that did not change keeps its object through the publication that made a new record of it, so that what the host holds of the row (an open menu, a selection) holds: the snapshot that replaces the page or the one before it is
+  // compared with the rows that were shown, and a change is compared with nothing.
+  const earlier = published && records !== undefined && lineage?.records !== undefined
+    ? { rows: stableRows(kind.model.rows(lineage.records), lineage.records), records: lineage.records } : undefined;
+  const unordered = records === undefined ? NO_ROWS : stableRows(kind.model.rows(records), records, earlier);
   const { keep } = plan;
   const kept = useMemo(() => keep === undefined || unordered.length === 0 ? unordered : unordered.filter((row) => keep.has(row.namespace)), [unordered, keep]);
   const { id, direction } = sort;
   const rows = useMemo(() => canProject ? sortRows(kind.fields, kept, { id, direction }) : NO_ROWS, [canProject, kind, kept, id, direction]);
+  // The rows of the early first page are some of the set. The host's own commands need a type to act on (`typeTarget`), which the page does not have; the host also adds other plugins' items to a row's menu from `rowOutlet`, and does not ask for one: the
+  // outlet is withheld from these rows until the snapshot replaces them.
+  const provisional = held === 'page' ? rows : undefined;
+  useLayoutEffect(() => (provisional === undefined ? undefined : withhold(provisional)), [provisional]);
   const { state, failure } = readKindState({ ...reads, rows: rows.length, complete: arrived });
   const fallBack = connected && widened && !narrowed && (denied || state.kind === 'denied' || failure?.kind === 'denied');
   // The evidence hook publishes the refusal in layout. Only switch reads after that commit still owns the attempt.
