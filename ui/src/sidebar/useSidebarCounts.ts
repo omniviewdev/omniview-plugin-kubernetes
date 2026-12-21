@@ -1,34 +1,26 @@
-import { useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, useResources, type AccessRoute, type ResourceType } from '@omniviewdev/runtime/ui/v2';
+import type { ShellCount } from '@omniviewdev/runtime/ui/pages/v1';
+import { useBinding, useConnectionReadiness, useResourceTypes, type AccessRoute, type DataState, type GraphAnswers, type GraphRequests, type PluginGraphBinding, type ResourceType } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { CLUSTER, KINDS, kindsOnScreen } from '../kinds';
-import { kindFailure } from '../kinds/state';
+import { KINDS, kindsOnScreen } from '../kinds';
 
-import { sidebarCount, type SidebarCounts } from './count';
-import { answerOf, countScopes, invalidateCounts, storeOf, type CountJob } from './countStores';
-import { getOpenCounts, openKey, openKeyParts, subscribeOpenCounts, type OpenCounts } from './openCounts';
-import { ALL_NAMESPACES, isNamespaced, scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
-import type { CountSnapshot, CountStore } from './store';
+import { sumCounts, type SidebarCounts } from './count';
+import { forgetConnectionCounts, recalledCount, rememberCount } from './countMemory';
+import { getOpenCounts, openKey, subscribeOpenCounts, type OpenCounts } from './openCounts';
+import { ALL_NAMESPACES, countScopes, isNamespaced, MAX_NAMESPACE_READS, namespacesOf, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 
-// The counts of the sidebar's entries, read through the runtime's own hooks: a count is a page of one of the kind (`useResources` with `pageSize: 1`, no collection), which the plugin's backend answers with
-// the page's count (`sourcePage.count`: exact, an estimate, or unknown) and keeps 30 s, at most four at a time. The runtime has no hook that reads a number of kinds, and a hook cannot run in a loop (the number
-// of kinds on screen changes with the groups that are open), so the reads go through FOUR SLOTS, the backend's own limit, written out below as four calls of one hook. A store with no React in it (`store.ts`)
-// says which kind each slot reads; the slot's hook reads it and says what it answered.
+// The counts of the sidebar's entries, read from the graph the host keeps (`useBinding({ source: 'graph', read: 'find' })` with the find's count mode): ONE binding counts every kind that is on screen in one namespace of the connection (or in every namespace), so
+// a sidebar of every namespace holds one binding, and a choice of N namespaces holds N + 1: the one that counts the kinds that live in no namespace, and one for each namespace for the kinds that do. The host holds one upstream, and so one watch, for each, in a
+// window that may hold 64 watches (`graphquery.MaxWatchesWindow`) and 256 views (`viewdata.MaxWindowViews`); the choice is capped at `MAX_NAMESPACE_READS` namespaces, so a sidebar holds at most 9 of each. A hook cannot run in a loop, so the bindings go through
+// NINE SLOTS written out below as nine calls of one hook: the first is the one that is not of a namespace.
 //
-// What costs a read is held to what is on screen:
-//   - only the kinds of the top level (Nodes, Namespaces), which are always on screen, and of the groups the host says are open (`open`);
-//   - only while the connection is connected (a read never connects, plan D4), and only for the kinds the catalog serves;
-//   - never for a kind whose list is open in the scope counted (`openCounts.ts`): the list owns the count, even when it is unknown. What is in flight for it is cancelled, and the number the sidebar has is kept and drawn until the list has one;
-//   - NOTHING POLLS. A count is read when its kind comes on screen (its group is opened, the sidebar is mounted, the connection is connected, the namespaces counted change), and it is read again only when something says it
-//     changed: its list having been open and gone with no number to say, the connection having been lost and found again, an entry of the kind in the catalog that was edited, or a change event for the kind (`invalidateCounts`: the
-//     events of a burst are one read). A kind that has none of these keeps the number it has until its group is opened again, however long the sidebar stays. The runtime's curated entry has no hook that says a kind's membership
-//     changed (the only count it gives is that of a view the caller holds open, which is what an open list is), so the sources of change events are the plugin's own: the catalog (an entry that changed) and the live views that a
-//     page holds open (`useCountChanges`: the nine of the overview, whose complete set counts another number, when it is not the number the sidebar holds). A kind that is not one of those nine and whose list is not open has no event source.
-//     The kinds of the top level have no group to come back with, so a group that is opened says that they may have changed too: the person looks at the counts again. A group that is collapsed stops its reads (what is in flight is cancelled);
-//   - a kind the user may not list (the read was refused: a 403) is NOT read again by anything but its own coming back on screen: its group being opened again, the connection or the namespaces counted changing, or its list having
-//     been open (`store.ts`). A 403 asked again and again is noise in the audit log of a cluster, for exactly the users who get one;
-//   - a count of a choice of several namespaces is the sum of one read for each of them (the backend has no count for several), through the same four slots and the same cache, drawn only when every part is known and never
-//     read above MAX_NAMESPACE_READS namespaces (`scope.ts`).
+// What a count says is what the host says, and nothing the plugin adds:
+//   - a number is drawn only for a count that the host says is exact. A count that a bound stopped (`atLeast`: the sidebar has no "N+") and one that the host has no count for (a type the history does not count, one that is still being read, one the person may not
+//     list) draw nothing: the slot is held, and no zero stands for a number that is not known. A kind with no object is counted, and is a zero.
+//   - THE HOST FOLLOWS. No timer asks and the plugin names no change event: a count changes when the host tells the binding a new answer, which it does when a population changes, for a recorded population in every window and, for one the history does not record, in the
+//     person's own native window. A window that is not followed (a browser window: the state is not `live`) draws what was read; the plugin reads it again when a group is opened, which is a person looking at the counts again (the host reads an upstream again at most once in 5 s).
+//   - only the kinds on screen are counted: the top level (Nodes, Namespaces), which always is, and the groups the host says are open (`open`). A group that is opened changes the request of the bindings, and the numbers that were drawn stay drawn while the host answers.
+//   - an open list of a kind says its own count (`openCounts.ts`: it is the very source the list shows, and the same number the person sees in its footer), whatever the graph says.
 
 export type SidebarCountsInput = {
   /** The id the plugin is installed under, which the host tells a contribution. */
@@ -41,32 +33,42 @@ export type SidebarCountsInput = {
   readonly scope: NamespaceScope;
 };
 
-/** What one entry of the sidebar draws the count of: the kind, the open list that can say it, and the reads it is made of. */
+/** What one entry of the sidebar draws the count of: the kind, the open list that can say it, and the parts the count is the sum of. */
 type CountEntry = {
   /** The id of the entry the count is drawn on: the page of the kind. */
   readonly page: string;
+  readonly type: string;
   /** Where an open list of the kind says how many (`openCounts`): the key of a list that reads the scope this count is of, and no other. */
   readonly live: string;
-  /** The reads the count is the sum of: one for every namespace chosen, up to the cap; one for a choice of every namespace and for a kind that lives in none; none above the cap. */
-  readonly jobs: readonly CountJob[];
+  /** The parts the count is the sum of: one for every namespace chosen, up to the cap; one for a choice of every namespace and for a kind that lives in no namespace; none above the cap. Each is an `openKey` of the part. */
+  readonly parts: readonly { readonly key: string; readonly scope: NamespaceScope }[];
+};
+
+/** One binding: the kinds that it counts in one namespace (or in none: every namespace, and the kinds that live in no namespace). */
+type CountBinding = { readonly namespace: string | undefined; readonly types: readonly string[] };
+
+/** What a slot's binding says of the kinds it counts, by the `openKey` of each; `undefined` while nothing is said (the binding is on its way, or not open). */
+type SlotRead = {
+  readonly counts: ReadonlyMap<string, ShellCount | null> | undefined;
+  /** The host answered and does not keep the answer current (a window that does not follow): it is read again when a group is opened. */
+  readonly behind: (() => Promise<void>) | undefined;
 };
 
 const NO_ENTRIES: readonly CountEntry[] = [];
 const NO_COUNTS: SidebarCounts = new Map();
-/** The route of a slot that reads nothing. */
-const IDLE: AccessRoute = { connection: '' };
+const NO_ANSWERS: ReadonlyMap<string, ShellCount | null> = new Map();
+const NO_BINDINGS: readonly CountBinding[] = [];
 
-/** No jobs: the same array, so that a wish of nothing is not a new wish. */
-const NO_JOBS: readonly CountJob[] = [];
+/** The most bindings a sidebar holds: the one that is of no namespace, and one for each namespace of a choice (`MAX_NAMESPACE_READS`). */
+export const MAX_COUNT_BINDINGS = MAX_NAMESPACE_READS + 1;
 
 /**
- * One entry for each kind the catalog serves, in the order of the sidebar. A kind that lives in no namespace is read in none, whatever is chosen (it counts the same in any scope, so a change of scope does not read it again). A namespaced kind is read in
- * the namespaces chosen: one read for every namespace, the same read whether it is counted alone or as a part of a sum, so a part that is known is known for every choice that has it. The backend has no count for several namespaces (it answers unknown), so a choice
- * of several is the sum of its parts, and above the cap it is not counted at all.
+ * One entry for each kind the catalog serves, in the order of the sidebar. A kind that lives in no namespace is counted in none, whatever is chosen (it counts the same in any scope, so a change of scope does not read it again). A namespaced kind is counted in
+ * the namespaces chosen: one part for every namespace, the same part whether it is counted alone or as a piece of a sum. The graph has no count for several namespaces, so a choice of several is the sum of its parts, and above the cap it is not counted at all.
  *
  * An open list says how many its kind has in the scope it reads, and that answers this count only when this count is of that scope: a list of every namespace is not the count of a few, nor a list of a few the count of every namespace or of other ones.
  */
-function entriesOf(plugin: string, route: AccessRoute, catalog: readonly ResourceType[], scope: NamespaceScope): readonly CountEntry[] {
+function entriesOf(plugin: string, connection: string, catalog: readonly ResourceType[], scope: NamespaceScope): readonly CountEntry[] {
   return KINDS.flatMap((kind) => {
     const served = catalog.find((candidate) => candidate.type === kind.type);
     if (served === undefined) {
@@ -76,18 +78,95 @@ function entriesOf(plugin: string, route: AccessRoute, catalog: readonly Resourc
     const counted = isNamespaced(served) ? scope : ALL_NAMESPACES;
     return [{
       page: kind.page,
-      live: openKey(plugin, route.connection, kind.type, counted),
-      jobs: countScopes(counted).map((part) => ({ key: openKey(plugin, route.connection, kind.type, part), route, type: kind.type, scope: scopeConstraint(part) })),
+      type: kind.type,
+      live: openKey(plugin, connection, kind.type, counted),
+      parts: countScopes(counted).map((part) => ({ key: openKey(plugin, connection, kind.type, part), scope: part })),
     }];
   });
 }
 
+/** The bindings that count the entries that are on screen: the kinds of one namespace (or of none) in one binding, the namespaces in order and the one of none first. At most `MAX_COUNT_BINDINGS`. */
+function bindingsOf(entries: readonly CountEntry[], onScreen: ReadonlySet<string>): readonly CountBinding[] {
+  const byNamespace = new Map<string, string[]>();
+  for (const entry of entries) {
+    if (!onScreen.has(entry.page)) {
+      continue;
+    }
+
+    for (const part of entry.parts) {
+      const namespace = namespacesOf(part.scope)[0] ?? '';
+      byNamespace.set(namespace, [...(byNamespace.get(namespace) ?? []), entry.type]);
+    }
+  }
+
+  if (byNamespace.size === 0) {
+    return NO_BINDINGS;
+  }
+
+  return [...byNamespace.entries()]
+    .sort(([a], [b]) => (a === b ? 0 : a === '' ? -1 : b === '' ? 1 : a < b ? -1 : 1))
+    .map(([namespace, types]) => ({ namespace: namespace === '' ? undefined : namespace, types: types.toSorted() }));
+}
+
+type FindCounts = NonNullable<GraphAnswers['find']['counts']>;
+
 /**
- * What an entry draws: the open list's count when it has one (`null` too: a source that cannot count), and otherwise the sidebar's own answer. A list that is open and pending says nothing, so the answer the sidebar had stays on screen.
- * The answer is the sum of its parts when every one is read. While one is not (a choice of several namespaces whose parts were never read), or when a list of that very choice went after some part was read, it is the number
- * that list said when it went, if there is one: it is kept under the list's own key (`seed`), and the parts are read in the meantime (`answerOf`).
+ * What the host's row of one kind says: its count when it is exact, and nothing for any other word. A count that a bound stopped is a lower bound, which the sidebar cannot draw; a row with no count says why it has none (a type the history never recorded
+ * and cannot count, a read that is still on its way, a refusal) and no zero stands for it.
  */
-function countsOf(entries: readonly CountEntry[], lists: OpenCounts, snapshot: Pick<CountSnapshot<CountJob>, 'answers' | 'at'>): SidebarCounts {
+function countOf(row: FindCounts[number] | undefined): ShellCount | null {
+  const count = row?.count;
+  if (count === undefined || count.atLeast || !Number.isSafeInteger(count.n) || count.n < 0) {
+    return null;
+  }
+
+  return count.n;
+}
+
+function readOf(plugin: string, connection: string, part: CountBinding, answer: GraphAnswers['find'] | undefined, { phase, freshness }: DataState, retry: () => Promise<void>): SlotRead {
+  const scope: NamespaceScope = part.namespace === undefined ? ALL_NAMESPACES : { kind: 'oneOf', namespaces: [part.namespace] };
+  const said = (count: (type: string) => ShellCount | null): ReadonlyMap<string, ShellCount | null> => new Map(part.types.map((type) => [openKey(plugin, connection, type, scope), count(type)] as const));
+  switch (phase) {
+    case 'ready': {
+      const rows = answer?.counts;
+      return { counts: said((type) => countOf(rows?.find((row) => row.type === type))), behind: freshness === 'live' ? undefined : retry };
+    }
+    // A kind the person may not list, and a read that failed, draw no number. They are not held: what the host cannot confirm is not drawn as a count.
+    case 'denied':
+    case 'failed':
+    case 'unavailable':
+    case 'not-found':
+    case 'replaced':
+      return { counts: said(() => null), behind: undefined };
+    case 'idle':
+    case 'loading':
+      return { counts: undefined, behind: undefined };
+  }
+}
+
+/** One slot: the binding that counts one namespace's kinds (or the kinds of none), or nothing for a slot with no part. */
+function useCountSlot(plugin: string, connection: string | undefined, part: CountBinding | undefined): SlotRead {
+  const binding = useMemo<Extract<PluginGraphBinding, { readonly read: 'find' }> | undefined>(() => {
+    if (connection === undefined || part === undefined) {
+      return undefined;
+    }
+
+    const request: GraphRequests['find'] = {
+      target: { pluginID: plugin, route: { connection } },
+      ...(part.namespace === undefined ? {} : { scope: [{ dimension: 'namespace', value: part.namespace }] }),
+      count: { types: part.types },
+    };
+    return { source: 'graph', read: 'find', request };
+  }, [plugin, connection, part]);
+  const { data, state, refresh } = useBinding(binding);
+  return useMemo(() => (part === undefined || connection === undefined ? { counts: undefined, behind: undefined } : readOf(plugin, connection, part, data, state, refresh)), [plugin, connection, part, data, state, refresh]);
+}
+
+/**
+ * What an entry draws: the open list's count when it has one (`null` too: a source that cannot count), and otherwise the sum of the parts the host counted. A part that was not answered yet draws the number the sidebar had for it, and none if it never had one; a
+ * sum is drawn only when every part is known (a partial sum is a wrong count).
+ */
+function countsOf(entries: readonly CountEntry[], lists: OpenCounts, answers: ReadonlyMap<string, ShellCount | null>): SidebarCounts {
   if (entries.length === 0) {
     return NO_COUNTS;
   }
@@ -98,50 +177,18 @@ function countsOf(entries: readonly CountEntry[], lists: OpenCounts, snapshot: P
       return [entry.page, listed];
     }
 
-    return [entry.page, answerOf(snapshot, entry.live, entry.jobs.map((job) => job.key)) ?? null];
+    // A part the host answered with no number is `null` and stays so: only a part that was not answered at all is what the sidebar had.
+    return [entry.page, sumCounts(entry.parts.map((part) => (answers.has(part.key) ? answers.get(part.key) : recalledCount(part.key))))];
   }));
 }
 
 /**
- * One slot of the pool: reads the kind the store hands it, and says what it answered. The runtime drops a read when nobody observes its request any more, so a slot that is handed on or freed cancels what
- * it was reading, and a free slot reads nothing. A read that answered or failed settles the slot (a count that failed, or was cancelled, draws nothing), and one that was refused (a 403) refuses it, which
- * the store keeps from reading again by the clock: the store records it and hands the slot to the next kind that is due. Called as written below, four times: a hook cannot be called in a loop.
- */
-function useCountSlot(store: CountStore<CountJob>, slot: number, pluginID: string): void {
-  const job = useSyncExternalStore(store.subscribe, () => store.getSnapshot().slots[slot]);
-  const target = useResolvedResourceTarget({ pluginID, route: job?.route ?? IDLE, type: job?.type ?? '', scope: job?.scope, enabled: job !== undefined });
-  const request = job === undefined || target.data === undefined ? undefined : { targetId: target.data.targetId, request: { target: target.data.target, pageSize: 1 } };
-  const { resources } = useResources({ pluginID, request, collection: false });
-  // A target that failed stays in the runtime's cache with its error while it is resolved again, and the attempt on its way may succeed: its old error is not an answer until the attempt ends.
-  const error = (target.isFetching ? null : target.error) ?? resources.error;
-  const page = resources.data;
-
-  useEffect(() => {
-    if (job === undefined) {
-      return;
-    }
-
-    if (error !== null && error !== undefined) {
-      if (kindFailure(error)?.kind === 'denied') {
-        store.refuse(slot, job.key);
-      } else {
-        store.settle(slot, job.key, null);
-      }
-    } else if (page !== undefined) {
-      store.settle(slot, job.key, sidebarCount(page.sourcePage.count));
-    }
-  }, [store, slot, job, error, page]);
-}
-
-/**
- * The counts of the sidebar's entries, by the id of the page each entry opens: a number, an approximate number, or `null` (nothing to draw: not read yet, unknown, refused). The same map until a count
- * changes. A number that is drawn is not blanked by anything that is not a change of that number: a list that opens and has none yet, a list that goes, a catalog that is read again, and a sidebar that is mounted
- * again (`MAX_ANSWER_AGE_MS`): the kinds that come back on screen are read again and draw the number they had meanwhile. It is forgotten when the connection is no longer there (`reset`, of that connection), and not when it is
- * being checked.
+ * The counts of the sidebar's entries, by the id of the page each entry opens: a number, an approximate number, or `null` (nothing to draw: not read yet, not exact, refused). The same map until a count changes. A number that is drawn is not blanked by anything that
+ * is not a change of that number: a group that is opened (the bindings are asked again), a catalog that is read again and a sidebar that is mounted again (`countMemory.ts`). It is forgotten when the connection is no longer there, and not when it is being checked.
  */
 export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCountsInput): SidebarCounts {
   const reading = connection !== undefined;
-  const route = useMemo(() => ({ connection: connection ?? '' }), [connection]);
+  const route = useMemo<AccessRoute>(() => ({ connection: connection ?? '' }), [connection]);
   const readiness = useConnectionReadiness({ pluginID: plugin, connectionID: route.connection, enabled: reading });
   const { resourceTypes } = useResourceTypes({ pluginID: plugin, route, enabled: reading });
   const connected = reading && readiness.phase === 'connected';
@@ -155,84 +202,75 @@ export function useSidebarCounts({ plugin, connection, open, scope }: SidebarCou
 
   const retained = held?.plugin === plugin && held.connection === route.connection ? held.catalog : undefined;
   const drawn = reading && (connected || readiness.phase === 'checking') ? (catalog ?? retained) : undefined;
-  const store = useMemo(() => storeOf(plugin), [plugin]);
   const lists = useSyncExternalStore(subscribeOpenCounts, getOpenCounts);
 
   // The scope is held by its key: a new object that says the same choice reads nothing again.
   const choice = scopeKey(scope);
-  const entries = useMemo(() => (drawn === undefined ? NO_ENTRIES : entriesOf(plugin, route, drawn, scopeOfKey(choice))), [plugin, route, drawn, choice]);
-  const wanted = useMemo(() => {
-    if (catalog === undefined) {
-      return NO_JOBS;
+  const entries = useMemo(() => (drawn === undefined ? NO_ENTRIES : entriesOf(plugin, route.connection, drawn, scopeOfKey(choice))), [plugin, route.connection, drawn, choice]);
+  // The kinds on screen, as the same list for as long as the groups that are open are the same.
+  const groupsKey = JSON.stringify(open);
+  const bindings = useMemo(() => {
+    if (!connected || catalog === undefined) {
+      return NO_BINDINGS;
     }
 
-    const onScreen = kindsOnScreen(open).map((kind) => kind.page);
-    return entries.filter((entry) => onScreen.includes(entry.page) && !lists.has(entry.live)).flatMap((entry) => entry.jobs);
-  }, [catalog, entries, open, lists]);
+    const groups = JSON.parse(groupsKey) as string[];
+    return bindingsOf(entries, new Set(kindsOnScreen(groups).map((kind) => kind.page)));
+  }, [connected, catalog, entries, groupsKey]);
 
-  // What the catalog said of each kind counted, as of the last catalog of this connection. A kind whose entry changed (a custom resource that was edited, a version that came to be served) is said to have changed: its count is read again
-  // once, however many catalogs came (`invalidateCounts` gathers them). A kind that is new is read when it is wanted, as every kind is, and one that is gone is not wanted.
-  const served = useRef<{ readonly owner: string; readonly entries: ReadonlyMap<string, string> } | undefined>(undefined);
-  useEffect(() => {
-    if (catalog === undefined) {
-      return;
-    }
-
-    const owner = JSON.stringify([plugin, route.connection]);
-    const entries = new Map(KINDS.flatMap((kind) => {
-      const entry = catalog.find((candidate) => candidate.type === kind.type);
-      return entry === undefined ? [] : [[kind.type, JSON.stringify(entry)] as const];
-    }));
-    const before = served.current;
-    served.current = { owner, entries };
-    if (before?.owner !== owner) {
-      return;
-    }
-
-    for (const [type, entry] of entries) {
-      const earlier = before.entries.get(type);
-      if (earlier !== undefined && earlier !== entry) {
-        invalidateCounts(plugin, route.connection, type);
+  // Written out as nine calls: a tenth would be a binding the cap does not allow.
+  const [r0, r1, r2, r3, r4, r5, r6, r7, r8] = [
+    useCountSlot(plugin, connection, bindings[0]),
+    useCountSlot(plugin, connection, bindings[1]),
+    useCountSlot(plugin, connection, bindings[2]),
+    useCountSlot(plugin, connection, bindings[3]),
+    useCountSlot(plugin, connection, bindings[4]),
+    useCountSlot(plugin, connection, bindings[5]),
+    useCountSlot(plugin, connection, bindings[6]),
+    useCountSlot(plugin, connection, bindings[7]),
+    useCountSlot(plugin, connection, bindings[8]),
+  ];
+  const answers = useMemo(() => {
+    const merged = new Map<string, ShellCount | null>();
+    for (const read of [r0, r1, r2, r3, r4, r5, r6, r7, r8]) {
+      for (const [key, count] of read.counts ?? NO_ANSWERS) {
+        merged.set(key, count);
       }
     }
-  }, [catalog, plugin, route.connection]);
 
-  // The kinds of the top level are on screen whatever is open, so no group that comes back reads them, and nothing says they changed unless a page holds them open. A group that is opened is a person looking at the counts again: the top level may have
-  // changed as the kinds of the group may have, and it is said to have (`invalidateCounts`: the kinds are read once, a window later, however many groups are opened).
+    return merged;
+  }, [r0, r1, r2, r3, r4, r5, r6, r7, r8]);
+  const behind = useMemo(() => [r0, r1, r2, r3, r4, r5, r6, r7, r8].flatMap((read) => (read.behind === undefined ? [] : [read.behind])), [r0, r1, r2, r3, r4, r5, r6, r7, r8]);
+
+  // What the host last said is what the sidebar keeps when it is mounted again, and what a prefetch asks (`countMemory.ts`).
+  useEffect(() => {
+    for (const [key, count] of answers) {
+      rememberCount(key, count);
+    }
+  }, [answers]);
+
+  // A window that does not follow its connection is told no change: a group that is opened is a person looking at the counts again, so what is not followed is read again (the host reads an upstream at most once in 5 s, and says so when it declines).
   const groups = useRef(open);
+  const stale = useRef(behind);
+  useEffect(() => {
+    stale.current = behind;
+  }, [behind]);
   useEffect(() => {
     const before = groups.current;
     groups.current = open;
     if (open.some((group) => !before.includes(group))) {
-      for (const kind of CLUSTER) {
-        invalidateCounts(plugin, route.connection, kind.type);
+      for (const read of stale.current) {
+        read().catch(() => undefined);
       }
     }
-  }, [open, plugin, route.connection]);
+  }, [open]);
 
+  // The connection is not there any more: nothing it said is true. A connection that is being checked keeps its numbers.
   useEffect(() => {
-    if (connected) {
-      store.want(wanted);
-      return;
+    if (reading && !connected && readiness.phase !== 'checking') {
+      forgetConnectionCounts(plugin, route.connection);
     }
+  }, [reading, connected, readiness.phase, plugin, route.connection]);
 
-    store.want([]);
-    if (reading && readiness.phase !== 'checking') {
-      store.reset((key) => {
-        const owner = openKeyParts(key);
-        return owner.plugin === plugin && owner.connection === route.connection;
-      });
-    }
-  }, [store, connected, reading, readiness.phase, plugin, route, wanted]);
-  useEffect(() => () => {
-    store.want([]);
-  }, [store]);
-
-  useCountSlot(store, 0, plugin);
-  useCountSlot(store, 1, plugin);
-  useCountSlot(store, 2, plugin);
-  useCountSlot(store, 3, plugin);
-
-  const answers = useSyncExternalStore(store.subscribe, () => store.getSnapshot().answers);
-  return useMemo(() => countsOf(entries, lists, { answers, at: store.getSnapshot().at }), [entries, lists, answers, store]);
+  return useMemo(() => countsOf(entries, lists, answers), [entries, lists, answers]);
 }

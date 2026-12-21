@@ -72,6 +72,16 @@ export function scopeOfKey(key: string): NamespaceScope {
   return namespaces.length === 0 ? ALL_NAMESPACES : { kind: 'oneOf', namespaces };
 }
 
+/**
+ * The independent reads that make up the count of a scope: one for every namespace chosen, up to the cap; one for every namespace; none above the cap (a choice of so many is counted by an open list alone). The graph's count has no scope of
+ * several namespaces, so a choice of several is the sum of its parts.
+ */
+export function countScopes(scope: NamespaceScope): readonly NamespaceScope[] {
+  const namespaces = namespacesOf(scope);
+  return namespaces.length === 0 ? [ALL_NAMESPACES] : namespaces.length > MAX_NAMESPACE_READS ? []
+    : namespaces.map<NamespaceScope>((namespace) => ({ kind: 'oneOf', namespaces: [namespace] }));
+}
+
 /** How a kind is read in a scope, from what it asks of the runtime to what its page keeps. */
 export type ReadPlan = {
   /** What the read asks the runtime for: the constraint on the namespace dimension, or none for every namespace, and for a kind that lives in no namespace. */

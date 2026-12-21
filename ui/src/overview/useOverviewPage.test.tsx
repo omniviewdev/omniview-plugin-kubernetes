@@ -169,7 +169,7 @@ describe('the reads the page opens, and when', () => {
     expect(fake.reads.every((read) => read.collection && read.pageSize === 256 && read.connection === 'kind-a')).toBe(true);
     expect(fake.reads).toHaveLength(9);
     expect(hooks.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', first: 'page' }));
-    expect(fake.counts()).toEqual([]);
+    expect(fake.graphs).toEqual([]);
   });
 
   it('keeps the nine reads once they have answered: the snapshot replaces the page and no read is dropped', () => {
