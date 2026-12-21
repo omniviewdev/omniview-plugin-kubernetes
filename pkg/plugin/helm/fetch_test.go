@@ -1,6 +1,7 @@
 package helm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,13 +96,23 @@ func TestParsedIndexCacheIsBounded(t *testing.T) {
 	require.Len(t, parsedIndexes.entries, maxParsedIndexes)
 }
 
+// Helm accepts JSON indexes. Pad with whitespace so the real file and transfer
+// limits see every byte without turning the padding into chart metadata.
+func sizedIndex(size int) []byte {
+	const index = `{"apiVersion":"v1","entries":{"chart":[{"name":"chart","version":"1.0.0","urls":["chart-1.0.0.tgz"]}]}}`
+	body := bytes.Repeat([]byte(" "), size)
+	copy(body, index)
+	return body
+}
+
 func TestIndexLimitAppliesPerRepositoryNotToTheirSum(t *testing.T) {
 	cache := helmCacheFixture(t)
 	parsedIndexes = parsedIndexCache{}
 	file := repo.NewFile()
+	index := sizedIndex(maxIndexBytes/2 + 1)
 	for _, name := range []string{"a", "b"} {
 		file.Add(&repo.Entry{Name: name, URL: "https://unused.invalid/" + name})
-		writeIndex(t, filepath.Join(cache, name+"-index.yaml"), "chart", strings.Repeat("x", 9<<20))
+		require.NoError(t, os.WriteFile(filepath.Join(cache, name+"-index.yaml"), index, 0o600))
 	}
 	require.NoError(t, file.WriteFile(repoFile(), 0o600))
 
@@ -198,9 +209,7 @@ func TestDownloadRepoIndexStagesChecksSizeAndKeepsPreviousIndex(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	body = func(w http.ResponseWriter) {
-		w.Write([]byte("apiVersion: v1\nentries:\n  big:\n  - name: big\n    version: 1.0.0\n    description: "))
-		w.Write([]byte(strings.Repeat("x", maxIndexBytes)))
-		w.Write([]byte("\n"))
+		w.Write(sizedIndex(maxIndexBytes + 1))
 	}
 	_, err = downloadRepoIndex(context.Background(), entry, settings)
 	require.ErrorContains(t, err, "exceeds 16 MiB")

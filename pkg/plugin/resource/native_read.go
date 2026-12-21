@@ -85,7 +85,7 @@ func NativeGet(ctx context.Context, derive *facts.Native, client dynamic.Interfa
 // Separate namespace lists do not establish a shared point-in-time snapshot.
 // derive, when not nil, derives each object's facts into its record.
 func NativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation) (resourcev2.SourcePage, error) {
-	return nativeEnumerate(ctx, derive, client, gvr, namespaced, request, representation, "")
+	return nativeEnumerate(ctx, derive, client, gvr, namespaced, request, representation, "", resourcev2.MaxValueNodes)
 }
 
 // NativeQuery executes Kubernetes label selection without adding a second query
@@ -107,7 +107,7 @@ func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Inter
 	}
 	return nativeEnumerate(ctx, derive, client, gvr, namespaced, resourcev2.EnumerateRequest{
 		Target: request.Target, PageSize: request.PageSize, Cursor: request.Cursor,
-	}, representation, selector.String())
+	}, representation, selector.String(), resourcev2.MaxValueNodes)
 }
 
 // nativeEnumerate fills one source page from native Lists.
@@ -117,7 +117,8 @@ func NativeQuery(ctx context.Context, derive *facts.Native, client dynamic.Inter
 // item, is the exact cursor. A List is never truncated: when its items cannot
 // all join, because the wire budget ends the page or the transport refuses the
 // response as too large, the same position is requested again with fewer items.
-func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string) (result resourcev2.SourcePage, retErr error) {
+func nativeEnumerate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, namespaced bool, request resourcev2.EnumerateRequest, representation resourcev2.Representation, selector string, maxPageNodes int) (result resourcev2.SourcePage, retErr error) {
+	maxPageNodes = min(maxPageNodes, resourcev2.MaxValueNodes)
 	ctx, crud := startNativeCRUD(ctx, "list", request.Target.Type, gvr, namespaced, "", "")
 	extractor := derive.For(request.Target.Provider, request.Target.Authority)
 	defer func() {
@@ -300,7 +301,7 @@ acquire:
 			addedFields += fields
 			if addedBodyBytes > resourcev2.MaxPageBodyBytes-bodyBytes ||
 				resourcev2.SourcePageResponseWireSize(baseBytes+recordBytes+addedBytes) > resourcev2.MaxMessageBytes ||
-				baseNodes+recordNodes+addedNodes > resourcev2.MaxValueNodes ||
+				baseNodes+recordNodes+addedNodes > maxPageNodes ||
 				baseFields+recordFields+addedFields > resourcev2.MaxWireFields {
 				unfit = resourcev2.NewError("RESOURCE_LIMIT", "The complete native source page exceeds the resource wire budget")
 				break stage
@@ -321,7 +322,7 @@ acquire:
 			return resourcev2.SourcePage{}, unfit
 		}
 		if resourcev2.SourcePageResponseWireSize(baseBytes+recordBytes) > resourcev2.MaxMessageBytes ||
-			baseNodes+recordNodes > resourcev2.MaxValueNodes || baseFields+recordFields > resourcev2.MaxWireFields {
+			baseNodes+recordNodes > maxPageNodes || baseFields+recordFields > resourcev2.MaxWireFields {
 			if len(page.Records) > 0 {
 				break
 			}

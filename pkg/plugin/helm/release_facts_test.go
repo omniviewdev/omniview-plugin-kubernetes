@@ -210,7 +210,11 @@ func TestEnumerateReleasesReusesUnchangedStorage(t *testing.T) {
 // the frame's node limit are split across pages, never refused.
 func TestEnumerateReleasesBudgetsPagesByWireNodes(t *testing.T) {
 	t.Setenv("HELM_DRIVER", "secrets")
-	const releases, members = 14, 4000
+	// Fill most of the node budget with cheap list values. The derived
+	// member links must still be what tips the records over the limit.
+	const releases, members = 14, 128
+	// A null list entry costs two wire nodes; leave room for 512 nodes per release.
+	config := map[string]any{"values": make([]any, (resource.MaxValueNodes/releases-512)/2)}
 	var manifest strings.Builder
 	for i := range members {
 		fmt.Fprintf(&manifest, "---\n# Source: wide/templates/config.yaml\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config-%d\n", i)
@@ -219,6 +223,7 @@ func TestEnumerateReleasesBudgetsPagesByWireNodes(t *testing.T) {
 	for i := range releases {
 		fake.add(t, &release.Release{
 			Name: fmt.Sprintf("wide-%02d", i), Namespace: "selected", Version: 1,
+			Config:   config,
 			Info:     &release.Info{Status: release.StatusDeployed},
 			Chart:    &chart.Chart{Metadata: &chart.Metadata{Name: "wide", Version: "1.0.0"}},
 			Manifest: manifest.String(),
@@ -239,6 +244,17 @@ func TestEnumerateReleasesBudgetsPagesByWireNodes(t *testing.T) {
 		require.LessOrEqual(t, fields, resource.MaxWireFields)
 		for _, record := range page.Records {
 			require.Len(t, record.Derived.Links, members)
+		}
+		if pages == 0 {
+			// Every release has the same shape, so measure one without links.
+			require.NotEmpty(t, page.Records)
+			record := page.Records[0]
+			derived := *record.Derived
+			derived.Links = nil
+			record.Derived = &derived
+			_, recordNodes, _, err := resource.SourceRecordWireCost(record)
+			require.NoError(t, err)
+			require.Less(t, releases*recordNodes, resource.MaxValueNodes, "without member links the records must fit")
 		}
 		pages++
 		total += len(page.Records)

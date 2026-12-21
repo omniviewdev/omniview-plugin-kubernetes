@@ -974,6 +974,10 @@ func TestNodeResourcer_Drain_WaitsForTermination(t *testing.T) {
 }
 
 func TestNodeResourcer_Drain_DoesNotRepeatUnchangedProgress(t *testing.T) {
+	synctest.Test(t, checkDrainProgress)
+}
+
+func checkDrainProgress(t *testing.T) {
 	pod := testPodOnNode("app", "default", "worker")
 	pod.UID = "selected"
 	cs := newNodeClientSet(testNode("worker"), pod)

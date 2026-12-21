@@ -149,8 +149,7 @@ func TestRolloutPresentationZeroAndSurge(t *testing.T) {
 func TestRolloutReportsUnknownAfterObservationFailure(t *testing.T) {
 	for _, tc := range restartStreamCases() {
 		for _, failure := range []string{"watch expired", "pods inaccessible", "refresh not found"} {
-			t.Run(tc.name+"/"+failure, func(t *testing.T) {
-				t.Parallel()
+			runRestartCase(t, tc.name+"/"+failure, func(t *testing.T) {
 				client, _ := tc.cluster()
 				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 				defer cancel()
