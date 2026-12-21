@@ -1,7 +1,7 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { followsWalk, useSnapshotRefresh } from '../graphRefresh';
+import { followsWalk, useSnapshotRefresh, useWithdrawn, WITHDRAWN } from '../graphRefresh';
 
 import type { Subject } from './accessRead';
 import type { BackendRead } from './useBackendRead';
@@ -110,9 +110,6 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): BackendRea
   }
 }
 
-/** The host took the answer back: the person may not read it, or it holds no such object. Nothing it gave before is kept. */
-const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 'replaced'];
-
 type Held = { readonly identity: string; readonly value: RoleBindings };
 
 /**
@@ -135,7 +132,10 @@ export function useBoundTo(
   const live = followsWalk(state);
   const { run, rejected } = useSnapshotRefresh({ refresh, followed: live || binding === undefined, revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
-  const fresh = useMemo(() => readOf(data, state), [data, state]);
+  // What the binding still carries after the host took its answer back is no answer.
+  const withdrawn = useWithdrawn(identity, state);
+  const answer = withdrawn ? undefined : data;
+  const fresh = useMemo(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
     setHeld({ identity, value: fresh.value });

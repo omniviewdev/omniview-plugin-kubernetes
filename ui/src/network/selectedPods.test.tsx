@@ -201,6 +201,52 @@ describe('the Pods an object selects, read through the graph', () => {
     expect(result.current.read).toEqual({ kind: 'failed' });
   });
 
+  it.each(['denied', 'not-found', 'replaced'] as const)('ignores the data the binding still carries after %s, through loading and a later failure, until a fresh answer is ready', (phase) => {
+    const old = answer([{ name: 'a', podReady: true }]);
+    held(old, {});
+    const record = service();
+    const { result, rerender } = renderHook(() => useSelectedPods('kubernetes', record, true));
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
+
+    held(old, { phase, freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(JSON.stringify(result.current.read)).not.toContain('"items":[{');
+
+    held(old, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'loading' });
+
+    held(old, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'failed' });
+
+    held(old, {});
+    rerender();
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1 } });
+  });
+
+  it('is not told a refresh failed by a late rejection of an earlier refresh that a newer one has outlived', async () => {
+    held(answer([{ name: 'a', podReady: true }]), {});
+    const first = Promise.withResolvers<undefined>();
+    refresh.mockImplementationOnce(() => first.promise);
+    const record = service();
+    const { result } = renderHook(() => useSelectedPods('kubernetes', record, true));
+
+    act(() => {
+      result.current.retry();
+    });
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      first.reject(new Error('late'));
+      await Promise.resolve();
+    });
+
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { refreshFailed: false } });
+  });
+
   it('keeps the last answer for a transient failure, whichever it is: failed or unavailable', () => {
     held(answer([{ name: 'a', podReady: true }]), {});
     const record = service();

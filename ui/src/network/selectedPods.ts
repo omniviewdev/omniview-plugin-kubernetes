@@ -1,7 +1,7 @@
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { followsWalk, useSnapshotRefresh } from '../graphRefresh';
+import { followsWalk, TRANSIENT, useSnapshotRefresh, useWithdrawn, WITHDRAWN } from '../graphRefresh';
 
 import type { NetworkRead } from './useNetworkRead';
 
@@ -126,11 +126,6 @@ function readOf(answer: Neighbourhood | undefined, state: DataState): NetworkRea
   }
 }
 
-/** The host took the answer back: the person may not read it, or it holds no such object. */
-const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 'replaced'];
-/** The host could not read again what the page may read: it may work next time. */
-const TRANSIENT: readonly DataState['phase'][] = ['failed', 'unavailable'];
-
 type Held = { readonly identity: string; readonly value: Extract<SelectedPods, { state: 'ok' }> };
 
 /**
@@ -154,7 +149,10 @@ export function useSelectedPods(
   const { data, state, refresh } = useBinding(binding);
   const { run, rejected } = useSnapshotRefresh({ refresh, followed: binding === undefined || followsWalk(state), revision: record?.record.sourceRevision, onRefresh, answer: data });
   const identity = JSON.stringify([reference?.address, reference?.incarnation]);
-  const fresh = useMemo<NetworkRead<SelectedPods>>(() => readOf(data, state), [data, state]);
+  // What the binding still carries after the host took its answer back is no answer.
+  const withdrawn = useWithdrawn(identity, state);
+  const answer = withdrawn ? undefined : data;
+  const fresh = useMemo<NetworkRead<SelectedPods>>(() => readOf(answer, state), [answer, state]);
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (fresh.kind === 'ready' && fresh.value.state === 'ok' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
     setHeld({ identity, value: fresh.value });

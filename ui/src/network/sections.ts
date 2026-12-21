@@ -51,6 +51,7 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
 
   // What is not whole about the answer is a row of its own, visible whatever else the list says, and never a Pod.
   const notes = [
+    ...(pods.cut ? [say('cap', `The host stopped reading at ${pods.read.toLocaleString('en-US')} Pods`, 'There may be more Pods than are listed: the list is the first of what the host read, in name order, and not the first of all of them.')] : []),
     ...(pods.incomplete ? [say('incomplete', 'Not every Pod could be read', `The host's answer may not hold every Pod in ${words.namespace}: what is said here is of what it read.`)] : []),
     ...(pods.followed ? [] : [say('snapshot', 'Not kept current', 'Live updates are unavailable. This is a snapshot.')]),
     ...(pods.refreshFailed ? [say('refresh', "Couldn't read it again", 'This is the last answer the host gave. Asking again may help.')] : []),

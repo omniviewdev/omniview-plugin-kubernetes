@@ -135,6 +135,31 @@ describe('the bindings of a role, read through the graph', () => {
     expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
   });
 
+  // The vendored runtime keeps the data of a graph view through `replaced`, a reset (loading) and a failure, and clears it only for a denial or a `not-found` status; its `data` is the same object until a new answer differs.
+  it.each(['denied', 'not-found', 'replaced'] as const)('ignores the data the binding still carries after %s, through loading and a later failure, until a fresh answer is ready', (phase) => {
+    const old = answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]);
+    held(old, {});
+    const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
+
+    held(old, { phase, freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).not.toHaveProperty('value');
+
+    held(old, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'loading' });
+
+    held(old, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    rerender();
+    expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
+
+    // A fresh answer, even one equal to the old, is drawn.
+    held(old, {});
+    rerender();
+    expect(result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
+  });
+
   it('keeps the last answer for a transient failure: failed or unavailable', () => {
     held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
     const { result, rerender } = renderHook(() => useBoundTo('kubernetes', role));
@@ -206,6 +231,27 @@ describe('the bindings of a role, read through the graph', () => {
     rerender();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(listeners.size).toBe(1);
+  });
+
+  it('is not told a refresh failed by a late rejection of an earlier refresh that a newer one has outlived', async () => {
+    held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
+    const first = Promise.withResolvers<undefined>();
+    refresh.mockImplementationOnce(() => first.promise);
+    const { result } = renderHook(() => useBoundTo('kubernetes', role));
+
+    act(() => {
+      result.current.retry();
+    });
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      first.reject(new Error('late'));
+      await Promise.resolve();
+    });
+
+    expect(result.current.read.kind).toBe('ready');
   });
 
   it('asks the host again on Retry', async () => {

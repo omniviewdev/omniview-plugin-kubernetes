@@ -8,6 +8,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // `NEIGHBOUR_WATCHES_GUARANTEED` (and the snapshot note it implies) when a vendored host says in its release notes or its docs/views/MIGRATING.md that a graph binding's watch names the neighbours it reads, and a test of that host shows a neighbour's change reaching a live binding.
 export const NEIGHBOUR_WATCHES_GUARANTEED = false;
 
+/** The host took the answer back: the person may not read it, or it holds no such object (`replaced`: another has the address). Nothing it gave before is kept. */
+export const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 'replaced'];
+/** The host could not read again what the page may read: it may work next time. */
+export const TRANSIENT: readonly DataState['phase'][] = ['failed', 'unavailable'];
+
+/**
+ * Whether the data a binding carries is withdrawn. The vendored runtime keeps the data of a graph view through `replaced`, through a reset (`loading`) and through a failure, and clears it only for a denial and a `not-found` status, so a page that drew it
+ * would draw rows the host took back. Once a withdrawal is seen, the data is ignored until the state is `ready` again: the host's `ready` after a withdrawal is a new view's first answer, which starts from no data. (The data's identity cannot say it: an equal
+ * answer is the same object.) The latch is of one object: another identity starts clean.
+ */
+export function useWithdrawn(identity: string, { phase }: Pick<DataState, 'phase'>): boolean {
+  const [latched, setLatched] = useState<string | undefined>(undefined);
+  const now = WITHDRAWN.includes(phase);
+  if (now && latched !== identity) {
+    setLatched(identity);
+  } else if (phase === 'ready' && latched !== undefined) {
+    setLatched(undefined);
+  }
+
+  return phase !== 'ready' && (now || latched === identity);
+}
+
 /** Whether the host keeps the answer of a neighbourhood walk current. Only the host's word AND the guarantee above say yes. */
 export function followsWalk({ freshness }: Pick<DataState, 'freshness'>): boolean {
   return NEIGHBOUR_WATCHES_GUARANTEED && freshness === 'live';
@@ -38,13 +60,21 @@ export function useSnapshotRefresh({ refresh, followed, revision, onRefresh, ans
     latest.current = answer;
   }, [answer]);
   const [rejectedFor, setRejectedFor] = useState<unknown>(NONE);
+  // Each read is told by its own completion, and only the latest read's completion counts: a rejection that comes late, after a newer read, says nothing of the answer the newer read gave.
+  const issued = useRef(0);
   const run = useCallback(() => {
+    issued.current += 1;
+    const mine = issued.current;
     refresh().then(
       () => {
-        setRejectedFor(NONE);
+        if (mine === issued.current) {
+          setRejectedFor(NONE);
+        }
       },
       () => {
-        setRejectedFor(latest.current);
+        if (mine === issued.current) {
+          setRejectedFor(latest.current);
+        }
       },
     );
   }, [refresh]);

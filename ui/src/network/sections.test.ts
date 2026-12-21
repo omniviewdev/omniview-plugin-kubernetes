@@ -56,6 +56,16 @@ describe('the Pods a selector finds', () => {
     expect(more?.detail).toContain('not the first of all of them');
   });
 
+  it('say the cap of a short truncated answer too, in a row of its own: with 50 Pods or fewer and no total there is no "more" row to say it in', () => {
+    const section = list(ready(pods({ total: 2, read: 2, truncated: true, incomplete: true, cut: true, ready: undefined })));
+
+    expect(section.rows.find((row) => row.id === 'more')).toBeUndefined();
+    const cap = section.rows.find((row) => row.id === 'cap');
+    expect(cap?.title).toMatchObject({ text: 'The host stopped reading at 2 Pods' });
+    expect(cap?.detail).toContain('first of what the host read');
+    expect(section.count).toBeNull();
+  });
+
   it('say how many rows are listed from the rows there are, whatever the limit of the delivery was', () => {
     const items = Array.from({ length: 20 }, (_, index) => ({ name: `p${String(index)}`, phase: 'Running', ready: true }));
     const section = list(ready(pods({ total: 30, read: 30, ready: undefined, items })));
