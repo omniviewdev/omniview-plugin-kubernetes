@@ -59,7 +59,8 @@ func TestNativeCatalogDeclaresTheNameOfEveryNativeKindAsAQueryDimension(t *testi
 	for token, binding := range snapshot.bindings {
 		t.Run(token, func(t *testing.T) {
 			descriptor := binding.Descriptor
-			name := resourcev2.Dimension{Name: "name", AllowEmpty: false}
+			// The name holds the id of every kind that serves get: a page of one object reads that object alone (a point read).
+			name := resourcev2.Dimension{Name: "name", AllowEmpty: false, SelectsID: true}
 			if binding.API.Namespaced {
 				require.Equal(t, []resourcev2.Dimension{{Name: "namespace"}}, descriptor.IdentityDimensions)
 				require.Equal(t, []resourcev2.Dimension{{Name: "namespace"}, name}, descriptor.QueryDimensions)

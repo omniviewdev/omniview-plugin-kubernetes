@@ -52,7 +52,7 @@ func TestNativeCatalogIndependentOperations(t *testing.T) {
 	inCluster := resourcev2.QueryScope{{Dimension: "name", Match: resourcev2.ScopeAny}}
 	pod := bindings["k8s:/pods"]
 	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}}, pod.Descriptor.IdentityDimensions)
-	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}, {Name: "name", AllowEmpty: false}}, pod.Descriptor.QueryDimensions)
+	require.Equal(t, []resourcev2.Dimension{{Name: "namespace", AllowEmpty: false}, {Name: "name", AllowEmpty: false, SelectsID: true}}, pod.Descriptor.QueryDimensions)
 	require.Equal(t, []resourcev2.Capability{
 		{Operation: resourcev2.OperationGet, Scope: inNamespace},
 		{Operation: resourcev2.OperationEnumerate, Scope: inNamespace},
@@ -67,7 +67,7 @@ func TestNativeCatalogIndependentOperations(t *testing.T) {
 	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false}}, review.Descriptor.QueryDimensions)
 	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationCreate, Scope: inCluster}}, review.Descriptor.Capabilities)
 	component := bindings["k8s:/componentstatuses"]
-	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false}}, component.Descriptor.QueryDimensions)
+	require.Equal(t, []resourcev2.Dimension{{Name: "name", AllowEmpty: false, SelectsID: true}}, component.Descriptor.QueryDimensions, "a kind read by name alone is read by point")
 	require.Equal(t, []resourcev2.Capability{{Operation: resourcev2.OperationGet, Scope: inCluster}}, component.Descriptor.Capabilities)
 	report, ok := bindings["k8s:example.k8s.io/reports"]
 	require.True(t, ok, "custom groups must not be collapsed to a guessed short group")

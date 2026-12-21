@@ -85,6 +85,8 @@ type informerKey struct {
 	// name is empty for the objects of the namespace and otherwise the one object the source lists and watches.
 	name     string
 	resource schema.GroupVersionResource
+	// point says the informer reads its object by point (Point): a GET and a WATCH, which recovers by reading again, never a LIST.
+	point bool
 }
 
 type informerSource struct {
@@ -96,6 +98,13 @@ type informerSource struct {
 	stopOnce sync.Once
 	leases   int
 	retiring bool
+	// release, when set, frees what the informer's ListerWatcher holds once the informer has stopped.
+	release func()
+	// starting, while not nil, says that an acquisition reserved the key and is starting its informer; it is closed when it has, or gave up.
+	starting chan struct{}
+	// failed is closed, with failure, when the informer met a refusal it does not retry (a point informer's); every lease is told.
+	failed  chan struct{}
+	failure error
 }
 
 // activeInformerSources counts native sources across every ClientSet in the
@@ -135,6 +144,9 @@ func (s *informerSource) stop() {
 	s.stopOnce.Do(func() {
 		// The caller closes stopCh under informersMu before waiting here.
 		s.running.Wait()
+		if s.release != nil {
+			s.release()
+		}
 		close(s.done)
 		diag.InformerSources(int(activeInformerSources.Add(-1)))
 		informerLog().Debugw("informer source stopped", informerLogFields(s.key)...)
@@ -164,7 +176,19 @@ func (l *InformerLease) WaitForSync(ctx context.Context) bool {
 		return true
 	case <-ctx.Done():
 		return false
+	case <-l.source.failed:
+		return false
 	}
+}
+
+// Failed is closed when the informer met a refusal it does not retry; Failure is that refusal.
+func (l *InformerLease) Failed() <-chan struct{} { return l.source.failed }
+
+// Failure is the refusal that closed Failed, or nil.
+func (l *InformerLease) Failure() error {
+	l.client.informersMu.Lock()
+	defer l.client.informersMu.Unlock()
+	return l.source.failure
 }
 
 func (l *InformerLease) Close() error {
@@ -221,6 +245,7 @@ func (cs *ClientSet) InformerShutdown() <-chan struct{} {
 type informerOptions struct {
 	informerKey
 	probeError func(error) error
+	point      bool
 }
 
 // InformerOption configures one acquisition. Only the selection determines sharing.
@@ -230,6 +255,15 @@ type InformerOption func(*informerOptions)
 // A failed probe goes to classify rather than the reflector's retry loop.
 func WithListProbe(classify func(error) error) InformerOption {
 	return func(o *informerOptions) { o.probeError = classify }
+}
+
+// Point reads the object of ObjectName as a point read (object_point.go): a GET, then a WATCH of its name from the revision the GET answered, and
+// never a LIST. Without a revision to start from (absent, empty, expired, or a watch that lost its place) the state and the stream come from one
+// WATCH with the API server's initial events, or, from a server without them, from a WATCH from now and GETs until one comes back with no event in
+// between. The probe (WithListProbe, which classifies its failures) is that read when the acquisition starts the informer, and a GET alone, which
+// only checks authorization, when it joins one that runs. A refused WATCH ends the acquisition in a WatchRefusedError that holds what the GET read.
+func Point() InformerOption {
+	return func(o *informerOptions) { o.point = true }
 }
 
 // ObjectName narrows the source to the one object of that name, and the API server does the narrowing (NameSelector): it lists and watches that object, not
@@ -252,6 +286,13 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if selector, err = NameSelector(key.name); err != nil {
 			return nil, err
 		}
+	}
+	if opts.point {
+		if key.name == "" || opts.probeError == nil {
+			return nil, fmt.Errorf("a point read needs an object name and a probe")
+		}
+		key.point = true
+		return cs.acquirePoint(ctx, key, selector, handler, opts.probeError)
 	}
 	var initial *unstructured.UnstructuredList
 	if opts.probeError != nil {
@@ -301,7 +342,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		}
 		if source == nil {
 			informer := newSourceInformer(cs.DynamicClient, key, selector, initial, trace.SpanContextFromContext(ctx))
-			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{})}
+			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
