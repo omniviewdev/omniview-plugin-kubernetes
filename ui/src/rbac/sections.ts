@@ -1,6 +1,7 @@
 import type { DetailValue, OverviewCard, OverviewList, OverviewListRow, OverviewSection, SectionAction } from '../kinds/detail/overview';
 
-import type { Access, AccountBinding, BoundBinding, CoverageIssue, RbacObject, RoleBindings, Subject } from './accessRead';
+import type { Access, AccountBinding, CoverageIssue, RbacObject, Subject } from './accessRead';
+import type { BoundBinding, RoleBindings } from './boundTo';
 import type { BackendRead, ReadFailure } from './useBackendRead';
 
 // The Overview cards that say who is bound to what: "Access" on a ServiceAccount (the bindings that name it and the role each grants) and "Bound to" on a Role or a ClusterRole (the subjects of the bindings that grant it). Pure: the page's hook gives
@@ -32,6 +33,8 @@ function failureWords(failure: ReadFailure, what: string): { readonly title: str
       return { title: 'The object was deleted', detail: 'It no longer exists in the cluster.', retry: false };
     case 'changed':
       return { title: 'The object changed', detail: 'It is read again when the page shows its new version.', retry: true };
+    case 'unavailable':
+      return { title: `The ${what} are not available`, detail: 'The host has no answer for this object right now (it may not record it, may not be allowed to show part of it, or may hold another version). Asking again may help.', retry: true };
     case 'failed':
       return { title: `Couldn't read ${what}`, detail: 'Asking again may help.', retry: true };
   }
@@ -158,14 +161,18 @@ function subjectTitle(subject: Subject, binding: RbacObject): DetailValue {
   return { kind: 'text', text: `${subject.kind} ${subject.name}` };
 }
 
-/** One row for each subject of each binding, a subject that two bindings name once for each, with its binding a link at the end. */
-function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly OverviewListRow[]; readonly whole: boolean } {
+/**
+ * One row for each subject of each binding, a subject that two bindings name once for each, with its binding a link at the end; and, apart from them, the one warning that says which bindings name subjects that are not listed. A warning is no row of the list: it is
+ * never counted as an item, and a collapsed list never hides it.
+ */
+function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly OverviewListRow[]; readonly warnings: readonly OverviewListRow[]; readonly whole: boolean } {
   const rows: OverviewListRow[] = [];
+  const cut: string[] = [];
   let whole = true;
   for (const binding of bindings) {
     const meta = refOf(binding);
     const place = scopeWords(binding);
-    if (binding.subjectCount === 0) {
+    if (binding.subjects.length === 0 && !binding.cut) {
       rows.push({ id: `${binding.kind}/${qualified(binding)}`, title: { kind: 'text', text: 'No subjects' }, detail: place, meta });
     }
 
@@ -174,18 +181,20 @@ function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly
       rows.push({ id: `${binding.kind}/${qualified(binding)}/${subject.kind}/${subject.namespace}/${subject.name}`, title: subjectTitle(subject, binding), detail: place, meta });
     }
 
-    if (binding.subjectCount > binding.subjects.length) {
+    // The plugin records a prefix of a binding's subjects and says, in a flag of its own, whether any was left out: a binding with the flag (or without a word of it) is no whole list.
+    if (binding.cut) {
       whole = false;
-      const more = binding.subjectCount - binding.subjects.length;
-      rows.push({ id: `${binding.kind}/${qualified(binding)}/more`, title: { kind: 'text', text: `${group(more)} more ${more === 1 ? 'subject' : 'subjects'}` }, detail: place, meta });
+      const missing = binding.count === undefined ? undefined : binding.count - binding.subjects.length;
+      cut.push(`${qualified(binding)}: ${missing !== undefined && missing > 0 ? `${group(missing)} more` : 'more than listed'}`);
     }
   }
 
-  return { rows, whole };
+  const warnings = cut.length === 0 ? [] : [say('cut', 'Some subjects are not listed', `The host records only part of the subjects of a binding. ${cut.join('; ')}.`)];
+  return { rows, warnings, whole };
 }
 
 /** The card of a Role or a ClusterRole: who the bindings that grant it bind it to. */
-export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, toggle, retry }: SectionState): OverviewSection {
+export function boundSection(read: BackendRead<RoleBindings>, { expanded, toggle, retry }: Pick<SectionState, 'expanded' | 'toggle' | 'retry'>): OverviewSection {
   const ID = 'boundTo';
   const TITLE = 'Bound to';
   const PRIORITY = 24;
@@ -199,15 +208,29 @@ export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, 
     return stated(ID, TITLE, PRIORITY, say('failed', words.title, words.detail), words.retry ? { label: 'Retry', onSelect: retry } : undefined);
   }
 
-  const { rows, whole: untruncated } = boundRows(value.bindings);
-  const whole = untruncated && value.issues.length === 0;
+  const { rows, warnings, whole: untruncated } = boundRows(value.bindings);
+  const whole = untruncated && value.whole;
   const refreshFailed = read.kind === 'failed' ? [say('refresh', "Couldn't read it again", failureWords(read.failure, 'bindings').detail)] : [];
-  const extra = [...notes(value.issues, live && !value.watchIncomplete), ...refreshFailed];
-  if (rows.length === 0) {
-    return stated(ID, TITLE, PRIORITY, say('none', whole ? 'No binding grants this role' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding names it.' : issueNote(value.issues)), read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined);
+  // Every warning is a row of its own, outside the rows that collapse and never an item: coverage, subjects left out, a snapshot, a refresh that failed.
+  const extra = [
+    ...(value.whole ? [] : [say('incomplete', 'Some bindings could not be read', 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster: what is said here is of what it read.')]),
+    ...warnings,
+    ...refreshFailed,
+  ];
+  const retryAction = read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
+  // A binding whose subjects are all cut has no row and is still a binding: the conclusion "nothing grants the role" is of the bindings there are.
+  if (value.bindings.length === 0) {
+    if (whole && extra.length === 0) {
+      return stated(ID, TITLE, PRIORITY, say('none', 'No binding grants this role', 'No RoleBinding or ClusterRoleBinding names it.'));
+    }
+
+    // Nothing found is a conclusion of what was read: it is qualified, and what is not whole stays in view beside it.
+    const none = say('none', whole ? 'No binding grants this role' : 'No binding found in what was read', whole ? 'No RoleBinding or ClusterRoleBinding names it.' : 'This is not shown to be every binding there is.');
+    return listing(ID, TITLE, PRIORITY, [none, ...extra], null, retryAction);
   }
 
   const shown = expanded ? rows : rows.slice(0, SHOWN);
-  const action = rows.length > SHOWN ? { label: expanded ? 'Show fewer' : `View all ${group(rows.length)}`, onSelect: toggle } : read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
+  // A number on the action is a claim of the whole: an answer that is not whole says "View all" and no number.
+  const action = rows.length > SHOWN ? { label: expanded ? 'Show fewer' : whole ? `View all ${group(rows.length)}` : 'View all', onSelect: toggle } : retryAction;
   return listing(ID, TITLE, PRIORITY, [...shown, ...extra], whole ? rows.length : null, action);
 }

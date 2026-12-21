@@ -3,7 +3,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { forgetSidebarCounts } from '../sidebar/countStores';
+import { forgetSidebarCounts } from '../sidebar/countMemory';
 import { getOpenCounts, openKey, publishOpenCount, resetOpenCounts } from '../sidebar/openCounts';
 import { ALL_NAMESPACES } from '../sidebar/scope';
 

@@ -3,13 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { supersedes, usePermissionMetadata } from './usePermissionFrame';
 
-// A read of the plugin's backend about ONE object, kept current by the backend's own word that RBAC changed: the Overview cards of a ServiceAccount (the bindings that name it) and of a Role (the bindings that grant it) are such reads. The backend watches
+// A read of the plugin's backend about ONE object, kept current by the backend's own word that RBAC changed: the Overview card of a ServiceAccount (the bindings that name it) is such a read. The backend watches
 // the Roles, ClusterRoles, RoleBindings and ClusterRoleBindings the answer covers and publishes the connection fact `kubernetes.rbac.workload_revision` when any of them changes (`pkg/plugin/resource/editor_workload_rbac_watch.go`); the answer
 // carries the revision it covers. This hook asks again when the fact is newer than the answer, and on no other cause: no timer, and no list of anything is read by the page. What was drawn stays drawn while the next answer is on its way, and an
 // answer that says what the last said keeps the last. The metadata is read with the page's own, so a connection whose facts are not delivered says so (`live: false`) and the page shows a snapshot, never a claim that it follows.
 
 /** Why a read gave nothing: the viewer may not read it (`denied`), the session ended (`sign-in`), the object is gone (`removed`) or changed under the read (`changed`), or the read failed (`failed`). */
-export type ReadFailure = 'denied' | 'sign-in' | 'removed' | 'changed' | 'failed';
+export type ReadFailure = 'denied' | 'sign-in' | 'removed' | 'changed' | 'unavailable' | 'failed';
 
 export type BackendRead<T> =
   | { readonly kind: 'loading' }

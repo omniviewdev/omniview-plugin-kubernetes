@@ -1,7 +1,7 @@
 import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { useChosenConnection } from '../connection';
-import { lastCount } from '../sidebar/countStores';
+import { lastCount } from '../sidebar/countMemory';
 import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 

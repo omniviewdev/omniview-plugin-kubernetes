@@ -24,6 +24,14 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 	if ms, ok := timestamp(status["startTime"]); ok {
 		facts[StartedAt] = numberFact(ms)
 	}
+	// The Ready CONDITION, which readiness gates can hold false while every container is ready. A Pod that reports none has no fact: unknown, never false.
+	conditions, _ := status["conditions"].([]any)
+	for _, value := range conditions {
+		if condition, _ := value.(map[string]any); condition["type"] == "Ready" {
+			facts[PodReady] = resource.BoolFact(condition["status"] == "True")
+			break
+		}
+	}
 	state := podStateOf(spec, status, phase, deleted != "")
 	containers, _ := status["containerStatuses"].([]any)
 	countContainers := len(containers) <= maxContainers

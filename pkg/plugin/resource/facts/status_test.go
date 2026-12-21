@@ -131,6 +131,33 @@ func TestPodReadyAndStartedAt(t *testing.T) {
 	}
 }
 
+// The fact `podReady` is the Pod's Ready CONDITION: a readiness gate holds it false while every container is ready, and a Pod that reports no condition has no fact (unknown, never false).
+func TestPodReadyIsTheReadyCondition(t *testing.T) {
+	condition := func(status string) []any {
+		return []any{map[string]any{"type": "PodScheduled", "status": "True"}, map[string]any{"type": "Ready", "status": status}}
+	}
+	for _, tc := range []struct {
+		name       string
+		status     map[string]any
+		known, got bool
+	}{
+		{"condition true", map[string]any{"containerStatuses": containerStatuses(1), "conditions": condition("True")}, true, true},
+		{"gated: containers ready, condition false", map[string]any{"containerStatuses": containerStatuses(1), "conditions": condition("False")}, true, false},
+		{"condition unknown status", map[string]any{"conditions": condition("Unknown")}, true, false},
+		{"no condition, containers ready", map[string]any{"containerStatuses": containerStatuses(1)}, false, false},
+		{"other conditions only", map[string]any{"conditions": []any{map[string]any{"type": "PodScheduled", "status": "True"}}}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := mixedPod()
+			pod["status"] = tc.status
+			facts := derive(t, "", "pods", "Pod", object(t, pod)).Facts
+			if got, ok := factBool(t, facts, PodReady); ok != tc.known || got != tc.got {
+				t.Errorf("podReady = %t, %t; want %t, %t", got, ok, tc.got, tc.known)
+			}
+		})
+	}
+}
+
 func TestConfigMapDataTimeIsNotHistory(t *testing.T) {
 	entry := func(field, stamp string) map[string]any {
 		return map[string]any{"time": stamp, "fieldsV1": map[string]any{field: map[string]any{}}}
@@ -168,9 +195,9 @@ func TestConfigMapDataTimeIsNotHistory(t *testing.T) {
 
 func TestHistoryTracksGraphAttributes(t *testing.T) {
 	for key, names := range map[groupResource][]string{
-		pods:                          {Ready, StartedAt},
-		{rbac, "rolebindings"}:        {Subjects},
-		{rbac, "clusterrolebindings"}: {Subjects},
+		pods:                          {Ready, PodReady, StartedAt},
+		{rbac, "rolebindings"}:        {Subjects, SubjectCount, SubjectsCut},
+		{rbac, "clusterrolebindings"}: {Subjects, SubjectCount, SubjectsCut},
 	} {
 		descriptor := resource.ResourceType{History: History(key.group, key.resource), Facts: Fields(key.group, key.resource)}
 		for _, name := range names {

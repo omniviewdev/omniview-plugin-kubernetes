@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
 
-import { decodeServiceNetwork, SERVICE_NETWORK_ACTION } from './read';
+import { decodeServiceEndpoints, SERVICE_ENDPOINTS_ACTION } from './read';
 import { useNetworkRead } from './useNetworkRead';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), callAction: vi.fn() }));
@@ -48,7 +48,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function mount(record: HostRecord | undefined, history: runtime.HistoryHostV1 | undefined, enabled = true) {
-  return renderHook((input: { record: HostRecord | undefined }) => useNetworkRead({ pluginID: 'kubernetes', record: input.record, action: SERVICE_NETWORK_ACTION, decode: decodeServiceNetwork, enabled, history }), { initialProps: { record } });
+  return renderHook((input: { record: HostRecord | undefined }) => useNetworkRead({ pluginID: 'kubernetes', record: input.record, action: SERVICE_ENDPOINTS_ACTION, decode: decodeServiceEndpoints, enabled, history }), { initialProps: { record } });
 }
 
 const readyCount = (value: ReturnType<typeof mount>['result']['current']['read']) => (value.kind === 'ready' && value.value.endpoints.state === 'ok' ? value.value.endpoints.ready : undefined);
@@ -65,7 +65,7 @@ describe('what the page asks', () => {
     const { result } = mount(record, undefined);
     expect(result.current.read.kind).toBe('loading');
     expect(calls).toHaveBeenCalledTimes(1);
-    expect(pending[0]?.request).toMatchObject({ pluginID: 'kubernetes', request: { route: record.route, reference: record.record.reference, action: SERVICE_NETWORK_ACTION, input: jsonToValue({}) } });
+    expect(pending[0]?.request).toMatchObject({ pluginID: 'kubernetes', request: { route: record.route, reference: record.record.reference, action: SERVICE_ENDPOINTS_ACTION, input: jsonToValue({}) } });
     await pending[0]?.answer(2);
     expect(readyCount(result.current.read)).toBe(2);
   });

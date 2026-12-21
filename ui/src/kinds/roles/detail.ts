@@ -21,7 +21,7 @@ const rulesOfBody = (host: Parameters<typeof bodyOf>[0]): unknown => {
   return isObject(body) ? body.rules : undefined;
 };
 
-/** The rules of the role the page draws, as the matrix of the Overview, and the card of who it is bound to: the first is a way of reading the record, and the second is read from the backend and kept current. */
+/** The rules of the role the page draws, as the matrix of the Overview, and the card of who it is bound to: the first is a way of reading the record, and the second is the graph's, a snapshot read again on the page's Refresh. */
 function useRoleSections(input: KindSectionsInput): readonly OverviewSection[] {
   const bound = useBoundSections(input);
   const { shown } = input;

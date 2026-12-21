@@ -17,7 +17,6 @@ import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
 import { ALL_NAMESPACES } from '../sidebar/scope';
-import { useCountChanges } from '../sidebar/useCountChanges';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import { claimRule, daemonSetRule, failingOf, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule, type KindWords, type Observation, type Rule } from './assess';
@@ -81,16 +80,6 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const claims = useKindRows(persistentVolumeClaimDefinition, options);
   const nodes = useKindRows(nodeDefinition, options);
   const namespaces = useKindRows(namespaceDefinition, options);
-  // The nine views follow the cluster. When one of them counts a number of objects that is not the sidebar's, the kind changed (also while no page held it open), and the sidebar, which reads its own count of a kind once and never by the clock, is told and reads it again (`sidebar/useCountChanges.ts`).
-  useCountChanges(plugin, connectionID, podDefinition, narrowed, pods);
-  useCountChanges(plugin, connectionID, deploymentDefinition, narrowed, deployments);
-  useCountChanges(plugin, connectionID, statefulSetDefinition, narrowed, statefulSets);
-  useCountChanges(plugin, connectionID, daemonSetDefinition, narrowed, daemonSets);
-  useCountChanges(plugin, connectionID, jobDefinition, narrowed, jobs);
-  useCountChanges(plugin, connectionID, cronJobDefinition, narrowed, cronJobs);
-  useCountChanges(plugin, connectionID, persistentVolumeClaimDefinition, narrowed, claims);
-  useCountChanges(plugin, connectionID, nodeDefinition, narrowed, nodes);
-  useCountChanges(plugin, connectionID, namespaceDefinition, narrowed, namespaces);
   // The facts of a connection are read for one that is connected: a stopped connection has none to say, and a read of them never starts it.
   const metadata = useConnectionMetadata({ pluginID: plugin, connectionID, enabled: connected });
 
