@@ -10,7 +10,7 @@ import (
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
-	"github.com/omniviewdev/plugin-sdk/pkg/types"
+	"github.com/omniviewdev/plugin-sdk/pkg/types/capability"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
 	logsv2 "github.com/omniviewdev/plugin-sdk/pkg/v2/logs"
 	"github.com/stretchr/testify/assert"
@@ -48,8 +48,8 @@ func TestThePluginRegistersLogsV2AndNoLongerV1(t *testing.T) {
 	require.NoError(t, Register(p, borrow))
 
 	capabilities := slices.Sorted(maps.Keys(p.GetPluginMap()))
-	assert.Equal(t, []string{string(types.CapabilityLogV2), "settings"}, capabilities, "log.v2 and not log")
-	assert.NotContains(t, p.GetPluginMap(), string(types.CapabilityLog))
+	assert.Equal(t, []string{string(capability.LogV2), "settings"}, capabilities, "log.v2 and not log")
+	assert.NotContains(t, p.GetPluginMap(), string(capability.Log))
 }
 
 func TestTheRegistrationIsWhatTheSDKAcceptsAndDescribesTheSixResources(t *testing.T) {

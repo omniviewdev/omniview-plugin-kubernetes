@@ -110,10 +110,14 @@ func TestActionCatalogScopesThroughGRPC(t *testing.T) {
 			}
 		}
 	})
-	t.Run("missing or stale pin on the connection", func(t *testing.T) {
+	t.Run("connection declarations need no pin, a type needs one", func(t *testing.T) {
 		staleRoute := resourcev2.WithCatalogRevisionForRoute(pinnedDefault, catalog.Provider, route, "stale")
 		for _, observation := range []context.Context{ctx, staleDefault, staleRoute} {
-			_, err := client.GetActions(observation, route, "")
+			// The route of connection scope may belong to another plugin, so no catalog of this plugin fences it.
+			actions, err := client.GetActions(observation, route, "")
+			require.NoError(t, err)
+			require.Len(t, actions, 4)
+			_, err = client.GetActions(observation, route, "k8s:apps/deployments")
 			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
 		}
 	})
