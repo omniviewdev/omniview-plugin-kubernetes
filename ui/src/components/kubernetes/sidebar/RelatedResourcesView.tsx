@@ -1,11 +1,12 @@
 import { EmptyState, Spinner, Stack, Text } from '@omniviewdev/base-ui';
-import type { DrawerContext, RelatedResource } from '@omniviewdev/runtime';
-import { relationshipLabel, useRelatedResources } from '@omniviewdev/runtime';
+import type { DrawerContext } from '@omniviewdev/runtime';
 import React from 'react';
 import { LuWaypoints } from 'react-icons/lu';
 
 import ResourceLinkChip from '../../shared/ResourceLinkChip';
 import SidebarSection from '../../shared/SidebarSection';
+
+import { drawerGraph, type RelatedResource } from './drawerGraph';
 import { graphKind, useGraphDisplayNames } from './resourceGraphLayout';
 
 
@@ -49,7 +50,7 @@ export function groupRelated(related: RelatedResource[], displayNames: ReadonlyM
 
     let group = groups.get(key);
     if (!group) {
-      group = { key, title: relationshipLabel(item.type, item.direction), items: [] };
+      group = { key, title: drawerGraph!.relationshipLabel(item.type, item.direction), items: [] };
       groups.set(key, group);
     }
     group.items.push(item);
@@ -115,7 +116,7 @@ const RelatedResourcesList: React.FC<{ ctx: DrawerContext }> = ({ ctx }) => {
   const data = (ctx.data ?? {}) as { metadata?: { name?: string; namespace?: string } };
   const namespace = data.metadata?.namespace ?? '';
   const catalog = useGraphDisplayNames(ctx);
-  const { related, isLoading, error } = useRelatedResources({
+  const { related, isLoading, error } = drawerGraph!.useRelatedResources({
     pluginID: ctx.resource!.pluginID,
     reference: ctx.resource!.reference,
     route: ctx.resource!.route,

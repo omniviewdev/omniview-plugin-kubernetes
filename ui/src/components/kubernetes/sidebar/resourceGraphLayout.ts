@@ -1,7 +1,8 @@
-import type { GraphEdge, GraphNode, Subgraph } from '@omniviewdev/runtime/models';
 import type { DrawerContext } from '@omniviewdev/runtime';
 import { ResourceClient } from '@omniviewdev/runtime/api';
 import { useQuery } from '@tanstack/react-query';
+
+import type { DrawerEdge, DrawerGraph, DrawerNode } from './drawerGraph';
 
 /** Catalog labels are presentation metadata; resource types remain opaque. */
 export function useGraphDisplayNames(ctx: DrawerContext) {
@@ -45,7 +46,7 @@ const kindOrder = [
 
 export type LayoutNode = {
   key: string;
-  node: GraphNode;
+  node: DrawerNode;
   kind: string;
   depth: number;
   column: number;
@@ -56,7 +57,7 @@ export type LayoutNode = {
 
 export type LayoutEdge = {
   key: string;
-  edge: GraphEdge;
+  edge: DrawerEdge;
   from: LayoutNode;
   to: LayoutNode;
   /** SVG path data from the source node to the target node. */
@@ -71,7 +72,7 @@ export type GraphLayout = {
 };
 
 
-export function graphKind(node: GraphNode, displayNames: ReadonlyMap<string, string>): string {
+export function graphKind(node: DrawerNode, displayNames: ReadonlyMap<string, string>): string {
   return displayNames.get(node.reference.address.type) ?? 'Resource';
 }
 
@@ -117,7 +118,7 @@ function edgePath(from: LayoutNode, to: LayoutNode): string {
  * (upstream on the left, the root, then downstream). Each column is sorted by
  * kind, namespace and name, and centred vertically against the tallest one.
  */
-export function layoutGraph(sg: Subgraph, displayNames: ReadonlyMap<string, string> = new Map()): GraphLayout {
+export function layoutGraph(sg: DrawerGraph, displayNames: ReadonlyMap<string, string> = new Map()): GraphLayout {
   const rootKey = sg.root.key;
   const depths = [...new Set(sg.nodes.map((n) => n.depth))].sort((a, b) => a - b);
   const columnOf = new Map(depths.map((d, i) => [d, i]));

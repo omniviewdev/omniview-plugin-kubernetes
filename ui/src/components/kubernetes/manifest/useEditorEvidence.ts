@@ -28,7 +28,7 @@ export function useEditorEvidence(context: ResourceEditorContext, fixture: boole
           features['networking.k8s.io/ServiceCIDR/append-dual-stack'] = major > 1 || major === 1 && minor >= 35 ? 'available' : 'unknown';
         }
       }
-      const descriptors = actionResult.status === 'fulfilled' ? actionResult.value : [];
+      const descriptors = actionResult.status === 'fulfilled' ? actionResult.value ?? [] : [];
       setEvidence({ key, actions: Object.fromEntries(descriptors.map((descriptor) => [descriptor.id, 'available' as const])), features });
     }).catch(() => { /* Missing evidence stays unknown, not denied or available. */ });
     return () => { abort.abort(); void cancelActions?.(); };

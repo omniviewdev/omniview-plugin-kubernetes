@@ -1,17 +1,17 @@
 import { Chip, type ComponentColor } from '@omniviewdev/base-ui';
 import { parseAppError, useResourceType } from '@omniviewdev/runtime';
 import { ResourceClient } from '@omniviewdev/runtime/api';
-import type { GraphNode } from '@omniviewdev/runtime/models';
 import type { OwnerReference } from 'kubernetes-types/meta/v1';
 import React from 'react';
 import { LuCopy, LuLayers, LuDatabase, LuPlay, LuClock, LuServer, LuUser } from 'react-icons/lu';
 
-import { PLUGIN_ID } from '@/pluginId';
-
 import { resolveKubernetesReference } from '../../utils/kubernetesReference';
+import type { DrawerNode } from '../kubernetes/sidebar/drawerGraph';
 
 import { TableActionsContext, useTableActions } from './table/TableActionsContext';
 import { TableActionsScope } from './table/TableActionsScope';
+
+import { PLUGIN_ID } from '@/pluginId';
 
 type KindConfig = {
   color: ComponentColor;
@@ -60,7 +60,7 @@ type Props =
         Partial<Pick<OwnerReference, 'uid'>>;
       resourceName?: string;
     }
-  | { target: GraphNode; resourceName?: string };
+  | { target: DrawerNode; resourceName?: string };
 
 /** The chip itself. It reaches the host only from its click handler, through the table's actions. */
 const ResourceLinkView: React.FC<Props> = (props) => {

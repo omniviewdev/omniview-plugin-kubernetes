@@ -13,6 +13,7 @@ vi.mock('@omniviewdev/runtime', async (importOriginal) => {
   return {
     ...actual,
     useResourceGraph: (...args: unknown[]) => mocks.useResourceGraph(...args),
+    useRelatedResources: vi.fn(),
     relationshipLabel: (type: string) => ({ owns: 'Owns', runs_on: 'Runs on' })[type] ?? type,
     useRightDrawer: () => ({ showResourceSidebar: mocks.showResourceSidebar }),
   };

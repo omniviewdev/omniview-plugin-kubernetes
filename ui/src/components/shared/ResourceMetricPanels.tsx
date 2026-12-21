@@ -1,7 +1,6 @@
 import { Avatar, Button, Chip, IconButton, Popover, SearchInput, Stack, Text } from '@omniviewdev/base-ui';
 import { CapacityBar, MetricDetails, MetricDisplayPicker, MetricPanel, MetricValue, TimeRangeControl, TimeSeriesChart, type CapacityBound, type MetricReference, type MetricDetailsProps, type MetricPanelState, type TimeSelection } from '@omniviewdev/base-ui/metrics';
-import { parseAppError, useMetricBindings, useMetricCatalog, useMetricObservation, useMetricSourcePresentation, useMetricViewPreferences, useMetricViewSourceSelection, type PreparedMetricResult, type UseMetricObservationOptions, type ResourceMetricTarget, type ResourceMetricsCatalog, type ResourceReference, type AccessRoute } from '@omniviewdev/runtime';
-import type { UseQueryResult } from '@tanstack/react-query';
+import { parseAppError, useMetricBindings, useMetricCatalog, useMetricObservation, useMetricSourcePresentation, useMetricViewPreferences, useMetricViewSourceSelection, type PreparedMetricResult, type UseMetricObservationOptions, type ResourceMetricTarget, type ResourceReference, type AccessRoute } from '@omniviewdev/runtime';
 import { useMemo, useState, type ReactNode } from 'react';
 import { LuLayoutGrid, LuPlus, LuRefreshCw, LuRows2, LuX } from 'react-icons/lu';
 
@@ -62,19 +61,28 @@ export default function ResourceMetricPanels(props: ResourceMetricPanelsProps) {
   if (!ready || !catalog.data) return <Stack direction="column" spacing={2}>{sourceControl}
     <Text role={selection.error || catalog.error ? 'alert' : 'status'} tone={selection.error || catalog.error ? 'danger' : 'muted'}>{selection.error || catalog.error ? metricError(selection.error ?? catalog.error).label : 'Loading metrics…'}</Text>
   </Stack>;
-  return <SelectedMetricPanels {...props} source={source} catalog={catalog} sourceControl={sourceControl} />;
+  return <SelectedMetricPanels {...props} source={source} catalog={catalog.data} catalogError={catalog.error} sourceControl={sourceControl} />;
 }
 
-function SelectedMetricPanels({ catalog, sourceControl, ...props }: ResourceMetricPanelsProps & { catalog: UseQueryResult<ResourceMetricsCatalog | null, Error>; sourceControl: ReactNode }) {
+type SelectedMetricPanelsProps = ResourceMetricPanelsProps & {
+  catalog: {
+    source: UseMetricObservationOptions['source'];
+    metrics: readonly { id: string; name: string; description: string; shapes: readonly string[] }[];
+  };
+  catalogError: Error | null;
+  sourceControl: ReactNode;
+};
+
+function SelectedMetricPanels({ catalog, catalogError, sourceControl, ...props }: SelectedMetricPanelsProps) {
   const scope = { ownerPluginID: PLUGIN_ID, ownerConnectionID: props.connectionID, resourceKey: props.resourceKey, bindingID: props.bindingID, source: props.source };
   const bindings = useMetricBindings(PLUGIN_ID, props.connectionID);
   // Match the host's owner binding admission order; source connection never supplies owner identity.
   const binding = bindings.data?.find(candidate => candidate.resource_plugin_id === PLUGIN_ID
     && candidate.resource_connection_id === props.connectionID && (!props.bindingID || candidate.id === props.bindingID));
-  const admittedSource = catalog.data?.source;
+  const admittedSource = catalog.source;
   const publicScope = binding?.signal === 'metrics' && admittedSource && !admittedSource.native
     ? binding.public_scope : {};
-  const initial = { metric_ids: (props.defaultMetricIDs ?? []).filter(id => catalog.data?.metrics.some(metric => metric.id === id)) };
+  const initial = { metric_ids: (props.defaultMetricIDs ?? []).filter(id => catalog.metrics.some(metric => metric.id === id)) };
   const view = useMetricViewPreferences(PLUGIN_ID, props.resourceKey, initial);
   const { preferences } = view;
   const update = (patch: Parameters<typeof view.update>[0]) => view.update(patch).catch(() => undefined);
@@ -82,7 +90,7 @@ function SelectedMetricPanels({ catalog, sourceControl, ...props }: ResourceMetr
   const [search, setSearch] = useState('');
   const targets = props.targets ?? (props.reference && props.route && props.resourceID
     ? [{ token: props.resourceID, reference: props.reference, route: props.route }] : []);
-  const descriptors = catalog.data?.metrics ?? [];
+  const descriptors = catalog.metrics;
   const ordered = preferences.metric_ids.flatMap(id => descriptors.filter(metric => metric.id === id));
   const colors = useMemo(() => new Map(preferences.metric_ids.map((id, index) =>
     [id, METRIC_COLORS[index % METRIC_COLORS.length]] as const)), [preferences.metric_ids]);
@@ -92,7 +100,7 @@ function SelectedMetricPanels({ catalog, sourceControl, ...props }: ResourceMetr
   const time: TimeSelection = preferences.time_mode === 'absolute'
     ? { mode: 'absolute', domain: { startMs: preferences.start_ms, endMs: preferences.end_ms } }
     : { mode: 'relative', durationMs: preferences.duration_ms };
-  const enabled = !catalog.isLoading && !catalog.error && !view.isLoading;
+  const enabled = !catalogError && !view.isLoading;
   const currentObservation = useMetricObservation({ ...scope, targets, metricIDs: currentIDs,
     shape: 'current', intervalMs: 15000, enabled: enabled && currentIDs.length > 0 });
   const requestedStepMs = rangeStepMs(time.mode === 'relative' ? time.durationMs : time.domain.endMs - time.domain.startMs);
@@ -149,7 +157,7 @@ function SelectedMetricPanels({ catalog, sourceControl, ...props }: ResourceMetr
           </Popover.Positioner></Popover.Portal>
         </Popover.Root>
       </div>
-    {(catalog.error || view.error) && <Text role="alert" tone="danger">{metricError(catalog.error ?? view.error).label}</Text>}
+    {(catalogError || view.error) && <Text role="alert" tone="danger">{metricError(catalogError ?? view.error).label}</Text>}
     <div style={{ display: 'grid', alignItems: 'start', gap: 8, gridTemplateColumns: preferences.layout === 'stack' ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))' }}>
       {ordered.map(metric => {
         const color = colors.get(metric.id);
@@ -206,7 +214,7 @@ function SelectedMetricPanels({ catalog, sourceControl, ...props }: ResourceMetr
               onChange={value => { void update({ displays: { [metric.id]: value === 'stat' ? 'value' : value } }); }} />}
           </Stack>}
           details={{ color, open: preferences.details[metric.id] ?? false, onOpenChange: open => { void update({ details: { [metric.id]: open } }); },
-            content: <MetricProvenanceDetails source={result?.source ?? catalog.data?.source} labels={{ ...result?.dimensions, ...props.identityLabels?.(result, publicScope) }}
+            content: <MetricProvenanceDetails source={result?.source ?? catalog.source} labels={{ ...result?.dimensions, ...props.identityLabels?.(result, publicScope) }}
               samples={[...currentResults.map(sample => ({ sample, history: false })), ...historyResults.map(sample => ({ sample, history: true }))].map(({ sample, history: historical }) => ({
                 id: `${historical ? 'history' : 'current'}:${sample.id}`, label: `${props.targets ? `${sample.resourceToken} · ` : ''}${historical ? 'History' : 'Current'}`,
                 status: sample.status !== 'ok' ? 'error' : historical ? 'ok' : sample.freshness === 'delayed' ? 'delayed' : sample.observedAt == null ? 'unknown' : 'ok',

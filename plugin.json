@@ -24,7 +24,7 @@
     "exec",
     "networker"
   ],
-  "theme": {
+  "accent": {
     "colors": {
       "primary": "#326CE5"
     }
