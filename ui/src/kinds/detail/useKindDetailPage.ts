@@ -68,19 +68,22 @@ function sentence(kind: Exclude<KindFailureKind | 'not-found', 'denied'>, { kind
 const whereOf = ({ namespace }: ObjectWords): string => (namespace === undefined ? 'this cluster' : `namespace ${namespace}`);
 
 function failed(kind: KindFailureKind | 'not-found', message: string | undefined, view: KindObjectView, words: ObjectWords): DetailState {
+  const traceId = view.state.kind === 'loaded' ? view.failure?.traceId : view.state.traceId;
+  const trace = traceId ? { traceId } : undefined;
   if (kind === 'denied') {
-    return { kind: 'failed', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.` };
+    return { kind: 'failed', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.`, ...trace };
   }
 
-  const said = kind === 'failed' && message !== undefined && message !== '' ? message : sentence(kind, words);
+  const said = (kind === 'failed' || traceId !== undefined) && message ? message : sentence(kind, words);
   // Where asking again cannot help (a cluster that serves no such kind, a connection that is gone) a Retry would be a button that does nothing.
   if (kind === 'unsupported' || kind === 'not-found') {
-    return { kind: 'failed', message: said };
+    return { kind: 'failed', message: said, ...trace };
   }
 
   return {
     kind: 'failed',
     message: said,
+    ...trace,
     retry: () => {
       void view.retry();
     },
@@ -106,7 +109,7 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
       // A failure that came after the object is kept beside it: the page keeps showing it and says so in the header.
       return failure === undefined ? { kind: 'ready' } : failed(failure.kind, failure.message, view, words);
     case 'denied':
-      return { kind: 'denied', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.` };
+      return { kind: 'denied', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.`, ...(state.traceId && { traceId: state.traceId }) };
     case 'unsupported':
       return failed('unsupported', undefined, view, words);
     case 'needs-sign-in':

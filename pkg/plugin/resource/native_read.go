@@ -53,7 +53,7 @@ func NativeGet(ctx context.Context, derive *facts.Native, client dynamic.Interfa
 	if request.Reference.Incarnation != nil && *request.Reference.Incarnation == "" {
 		return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "An incarnation must be absent or nonempty")
 	}
-	object, err := nativeResourceClient(client, gvr, namespaced, namespace).Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})
+	object, err := nativeResourceClient(client, gvr, namespaced, namespace).Get(diag.ResourceRead(ctx, gvr, "get"), request.Reference.Address.ID, metav1.GetOptions{})
 	if err != nil {
 		return resourcev2.Record{}, err
 	}
@@ -194,7 +194,7 @@ acquire:
 		// each List to the room left in the page lets every returned item join
 		// the page, so the token is always an exact cursor.
 		limit := min(remaining, ceiling)
-		list, err := nativeResourceClient(client, gvr, namespaced, namespace).List(ctx, metav1.ListOptions{
+		list, err := nativeResourceClient(client, gvr, namespaced, namespace).List(diag.ResourceRead(ctx, gvr, "list"), metav1.ListOptions{
 			Limit: int64(limit), Continue: cursor.Continue, LabelSelector: selector, FieldSelector: slot.fieldSelector(),
 		})
 		if err != nil {

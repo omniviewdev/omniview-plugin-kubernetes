@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -85,6 +88,74 @@ func syncLease(t *testing.T, lease *InformerLease) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.True(t, cache.WaitForCacheSync(ctx.Done(), lease.HasSynced))
+}
+
+func TestInformerRequestSpansFollowOpenerThroughRetryAndWatchHeaders(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+	defer otel.SetTracerProvider(previous)
+	defer func() { require.NoError(t, provider.Shutdown(context.Background())) }()
+	ctx, parent := provider.Tracer("test").Start(t.Context(), "snapshot")
+	defer parent.End()
+
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("watch") == "true" {
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			return
+		}
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"canary-provider","code":429}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"kind":"PodList","apiVersion":"v1","metadata":{"resourceVersion":"41"},"items":[]}`))
+	}))
+	defer server.Close()
+	dyn, err := dynamic.NewForConfig(&rest.Config{Host: server.URL, WrapTransport: diag.Transport})
+	require.NoError(t, err)
+	client := &ClientSet{DynamicClient: dyn}
+	lease, err := client.AcquireInformer(ctx, "canary-namespace", podsGVR, cache.ResourceEventHandlerFuncs{},
+		ObjectName("canary-name"), WithListProbe(func(err error) error { return err }))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, lease.Close()) }()
+
+	// No body bytes have arrived and the lease is still active.
+	require.Eventually(t, func() bool { return len(exporter.GetSpans()) >= 3 }, 5*time.Second, 10*time.Millisecond)
+	spans := exporter.GetSpans()
+	require.Len(t, spans, 3)
+	for i, span := range spans {
+		require.Equal(t, "kubernetes.resource.request", span.Name)
+		require.Equal(t, parent.SpanContext().TraceID(), span.SpanContext.TraceID())
+		require.Equal(t, parent.SpanContext().SpanID(), span.Parent.SpanID())
+		attrs := map[string]any{}
+		for _, attr := range span.Attributes {
+			attrs[string(attr.Key)] = attr.Value.AsInterface()
+		}
+		require.Equal(t, []string{"list", "list", "watch"}[i], attrs["omniview.op.name"])
+		require.Equal(t, []int64{1, 2, 1}[i], attrs["attempt"])
+		require.Equal(t, []int64{429, 200, 200}[i], attrs["http.response.status_code"])
+		require.Equal(t, "pod", attrs["omniview.resource.kind"])
+		require.Equal(t, "GET", attrs["http.request.method"])
+		require.Equal(t, "kubernetes", attrs["plugin_id"])
+		if i == 0 {
+			require.Equal(t, codes.Error, span.Status.Code)
+			require.Equal(t, "UNAVAILABLE", attrs["omniview.error.code"])
+			require.Equal(t, "unavailable", attrs["error.type"])
+			require.Equal(t, "error", attrs["omniview.outcome"])
+			require.Len(t, attrs, 9)
+		} else {
+			require.Equal(t, "success", attrs["omniview.outcome"])
+			require.Len(t, attrs, 7)
+		}
+		require.Empty(t, span.Events)
+		require.NotContains(t, span.Status.Description, "canary")
+	}
 }
 
 func TestNamedProbeStartsWatchAtCompleteListRevision(t *testing.T) {

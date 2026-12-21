@@ -41,21 +41,24 @@ function sentence(kind: Exclude<KindFailureKind | 'not-found', 'denied'>, plural
 function failed<TRow extends KindRow>(
   kind: KindFailureKind | 'not-found', message: string | undefined, view: KindView<TRow>, { plural, refusal }: Words, canRetry = true,
 ): ListSourceState {
+  const failure = view.state.kind === 'loaded' ? view.failure : view.state;
+  const trace = failure?.kind === kind && failure.traceId ? { traceId: failure.traceId } : undefined;
   // A list the user may not read: asking again cannot change that, so the page offers no Retry (the contract draws one only when the source gives it), and the words are the plugin's own. The runtime's
   // text for a refusal is a fixed one that says nothing, and what a server wrote is not put on the screen, so `message` is not shown.
   if (kind === 'denied') {
-    return { kind: 'failed', message: refusal };
+    return { kind: 'failed', message: refusal, ...trace };
   }
 
   const said = message ?? sentence(kind, plural);
   // Where asking again cannot help (a cluster that serves no such type, a connection that is gone) a Retry would be a button that does nothing.
   if (!canRetry || kind === 'unsupported' || kind === 'not-found') {
-    return { kind: 'failed', message: said };
+    return { kind: 'failed', message: said, ...trace };
   }
 
   return {
     kind: 'failed',
     message: said,
+    ...trace,
     retry: () => { void view.retry(); },
   };
 }

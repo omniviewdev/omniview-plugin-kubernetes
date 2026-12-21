@@ -595,7 +595,7 @@ func newSourceHealthProbe(client *clients.ClientSet) (func(context.Context) erro
 // Source leases informer handlers for one source session. The namespace and name constraints of its scope select what it follows: a name is narrowed by the API server
 // (one native LIST and WATCH of that object, shared by every session of it), not read from the namespace and filtered here.
 func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients.ClientSet, request resource.SourceRequest, emit resource.SourceEmitter) (retErr error) {
-	_, snapshotSpan := diag.Tracer().Start(ctx, "kubernetes.source.snapshot")
+	ctx, snapshotSpan := diag.Tracer().Start(ctx, "kubernetes.source.snapshot")
 	snapshotSpan.SetAttributes(diag.KindClass(s.resourceType.Group))
 	sourceLog := s.log.With("resource_type", s.resourceType.Resource)
 	snapshotStart := time.Now()

@@ -102,7 +102,13 @@ func outcome(status int, err error) string {
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	op := operation(req)
 	start := time.Now()
-	resp, err := t.base.RoundTrip(req)
+	var resp *http.Response
+	var err error
+	if read, _ := req.Context().Value(readKey{}).(*resourceRead); read != nil && req.Method == http.MethodGet {
+		resp, err = read.roundTrip(t.base, req)
+	} else {
+		resp, err = t.base.RoundTrip(req)
+	}
 	status := 0
 	if resp != nil {
 		status = resp.StatusCode
