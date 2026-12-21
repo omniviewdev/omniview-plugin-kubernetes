@@ -218,13 +218,16 @@ func TestPointFollowReadsItsObjectAgainWhenItsWatchEndsWithNoRevision(t *testing
 	opened := openSourceRequest(t, newBaseResourcer(), cs, pointRequest("checkout", "cart-api"))
 	require.Equal(t, []string{"checkout/cart-api"}, opened.names())
 
-	// The first watch starts as a watch from no revision does: with the object as it is (a synthetic ADDED, which moves no revision forward).
-	first.Add(withRevision(newTestPod("cart-api", "checkout"), "cart-api-uid", "1"))
+	// The first watch says what a watch from no revision says: the object as it is (an ADDED, which moves no revision forward), here a change made
+	// after the GET.
+	first.Add(withRevision(newTestPod("cart-api", "checkout"), "cart-api-uid", "2"))
+	event := nextSourceTestEvent(t, opened.emitter)
+	require.Equal(t, "2", *event.changes[0].Observation.Record.SourceRevision)
 	// Deleted while the first watch is closing: no watch sees it.
 	require.NoError(t, cs.DynamicClient.Resource(testGVR).Namespace("checkout").Delete(context.Background(), "cart-api", metav1.DeleteOptions{}))
 	first.Stop()
 
-	event := nextSourceTestEvent(t, opened.emitter)
+	event = nextSourceTestEvent(t, opened.emitter)
 	require.Len(t, event.changes, 1)
 	require.Equal(t, resource.SourceChangeRemove, event.changes[0].Kind)
 	require.Equal(t, "cart-api-uid", *event.changes[0].Reference.Incarnation)
