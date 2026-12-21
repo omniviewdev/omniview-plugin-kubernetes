@@ -87,6 +87,56 @@ func syncLease(t *testing.T, lease *InformerLease) {
 	require.True(t, cache.WaitForCacheSync(ctx.Done(), lease.HasSynced))
 }
 
+func TestNamedProbeStartsWatchAtCompleteListRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name, revision, continuation, wantRevision string
+		wantLists                                  int
+	}{
+		{"complete", "41", "", "41", 1},
+		{"partial", "41", "next", "52", 2},
+		{"unversioned", "", "", "52", 2},
+		{"unspecified", "0", "", "52", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, started := nativeLeaseClient(t)
+			native := client.DynamicClient.(*dynamicfake.FakeDynamicClient)
+			lists := 0
+			native.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				lists++
+				list := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
+				list.SetAPIVersion("v1")
+				list.SetKind("PodList")
+				list.SetResourceVersion("52")
+				if lists == 1 {
+					list.SetResourceVersion(tc.revision)
+					list.SetContinue(tc.continuation)
+				}
+				return true, list, nil
+			})
+			options := []InformerOption{ObjectName("api"), WithListProbe(func(err error) error { return err })}
+			lease, err := client.AcquireInformer(t.Context(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{}, options...)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, lease.Close()) })
+			w := receiveNativeWatch(t, started)
+			require.Equal(t, "metadata.name=api", w.selector)
+			actions := native.Actions()
+			require.Len(t, actions, tc.wantLists+1)
+			for _, action := range actions[:tc.wantLists] {
+				require.Equal(t, "metadata.name=api", action.(k8stesting.ListAction).GetListRestrictions().Fields.String())
+			}
+			require.Equal(t, tc.wantRevision, actions[tc.wantLists].(k8stesting.WatchAction).GetWatchRestrictions().ResourceVersion)
+
+			// Sharing a synced source must not bypass a second reader's probe.
+			native.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, context.Canceled
+			})
+			other, err := client.AcquireInformer(t.Context(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{}, options...)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Nil(t, other)
+		})
+	}
+}
+
 func TestInformerLeaseFinalConsumerStopsNativeSourceAndReacquires(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

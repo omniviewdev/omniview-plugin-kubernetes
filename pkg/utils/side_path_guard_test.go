@@ -110,7 +110,6 @@ var allowed = map[string]map[string]string{
 		"plugin/resource/resourcers/base.go":   generationOf,
 		"plugin/helm/service.go":               "Helm " + generationOf,
 		"plugin/metric/handler.go":             "builds from the configuration of KubeClientsFromContext, which is tied",
-		"plugin/resource/clients/clients.go":   "the informers of the connection's generation: " + generationOf,
 		"plugin/helm/release_resourcer.go":     helmSettings,
 		"plugin/helm/read.go":                  helmSettings,
 		"plugin/helm/chart_resourcer.go":       helmSettings,

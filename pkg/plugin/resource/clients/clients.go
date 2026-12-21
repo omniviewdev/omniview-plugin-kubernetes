@@ -14,7 +14,10 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.uber.org/zap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
@@ -86,7 +89,7 @@ type informerKey struct {
 
 type informerSource struct {
 	key      informerKey
-	factory  dynamicinformer.DynamicSharedInformerFactory
+	running  sync.WaitGroup
 	informer cache.SharedIndexInformer
 	stopCh   chan struct{}
 	done     chan struct{}
@@ -131,7 +134,7 @@ func retireSpan(ctx context.Context, key informerKey, trigger string, leases int
 func (s *informerSource) stop() {
 	s.stopOnce.Do(func() {
 		// The caller closes stopCh under informersMu before waiting here.
-		s.factory.Shutdown()
+		s.running.Wait()
 		close(s.done)
 		diag.InformerSources(int(activeInformerSources.Add(-1)))
 		informerLog().Debugw("informer source stopped", informerLogFields(s.key)...)
@@ -152,6 +155,17 @@ type InformerLease struct {
 
 // HasSynced includes this handler's initial delivery, not just the shared cache.
 func (l *InformerLease) HasSynced() bool { return l.registration.HasSynced() }
+
+// WaitForSync waits for this handler's initial adds, including on an already
+// running informer. Waiting on the registration avoids client-go's 100 ms poll.
+func (l *InformerLease) WaitForSync(ctx context.Context) bool {
+	select {
+	case <-l.registration.HasSyncedChecker().Done():
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
 
 func (l *InformerLease) Close() error {
 	l.once.Do(func() {
@@ -204,29 +218,50 @@ func (cs *ClientSet) InformerShutdown() <-chan struct{} {
 	return cs.informerStop
 }
 
-// InformerOption narrows a native source beyond its namespace and resource. Sources share a native LIST/WATCH only when they are narrowed alike.
-type InformerOption func(*informerKey)
+type informerOptions struct {
+	informerKey
+	probeError func(error) error
+}
+
+// InformerOption configures one acquisition. Only the selection determines sharing.
+type InformerOption func(*informerOptions)
+
+// WithListProbe checks list access before attaching, even on a shared informer.
+// A failed probe goes to classify rather than the reflector's retry loop.
+func WithListProbe(classify func(error) error) InformerOption {
+	return func(o *informerOptions) { o.probeError = classify }
+}
 
 // ObjectName narrows the source to the one object of that name, and the API server does the narrowing (NameSelector): it lists and watches that object, not
 // the namespace. The empty name does not narrow. Two interests in one object share one native watch; another object is another watch.
 func ObjectName(name string) InformerOption {
-	return func(key *informerKey) { key.name = name }
+	return func(o *informerOptions) { o.name = name }
 }
 
 // AcquireInformer shares only an exact namespace, object name and GVR source. A retiring source
 // cannot be reused: acquisition waits for its native LIST/WATCH to stop first.
 func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr schema.GroupVersionResource, handler cache.ResourceEventHandler, options ...InformerOption) (*InformerLease, error) {
-	key := informerKey{namespace: namespace, resource: gvr}
+	opts := informerOptions{informerKey: informerKey{namespace: namespace, resource: gvr}}
 	for _, option := range options {
-		option(&key)
+		option(&opts)
 	}
-	var narrow func(*metav1.ListOptions)
+	key := opts.informerKey
+	var selector string
+	var err error
 	if key.name != "" {
-		selector, err := NameSelector(key.name)
-		if err != nil {
+		if selector, err = NameSelector(key.name); err != nil {
 			return nil, err
 		}
-		narrow = func(options *metav1.ListOptions) { options.FieldSelector = selector }
+	}
+	var initial *unstructured.UnstructuredList
+	if opts.probeError != nil {
+		if cs.DynamicClient == nil {
+			return nil, fmt.Errorf("native informer client is unavailable")
+		}
+		initial, err = cs.DynamicClient.Resource(gvr).Namespace(namespace).List(ctx, metav1.ListOptions{Limit: 1, FieldSelector: selector})
+		if err != nil {
+			return nil, opts.probeError(err)
+		}
 	}
 	for {
 		cs.informersMu.Lock()
@@ -245,6 +280,8 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		}
 		source := cs.informers[key]
 		if source != nil && source.retiring {
+			// A replacement must not start with data from before retirement.
+			initial = nil
 			done := source.done
 			cs.informersMu.Unlock()
 			_, end := retireSpan(ctx, key, "reacquire_wait", 0)
@@ -263,8 +300,8 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 			continue
 		}
 		if source == nil {
-			factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(cs.DynamicClient, DefaultResyncPeriod, namespace, narrow)
-			source = &informerSource{key: key, factory: factory, informer: factory.ForResource(gvr).Informer(), stopCh: make(chan struct{}), done: make(chan struct{})}
+			informer := newSourceInformer(cs.DynamicClient, key, selector, initial)
+			source = &informerSource{key: key, informer: informer, stopCh: make(chan struct{}), done: make(chan struct{})}
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
@@ -293,11 +330,48 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		}
 		source.leases++
 		leases := source.leases
-		source.factory.Start(source.stopCh)
+		if leases == 1 {
+			source.running.Go(func() { source.informer.Run(source.stopCh) })
+		}
 		cs.informersMu.Unlock()
 		informerLog().Debugw("informer lease acquired", informerLogFields(key, "leases", leases)...)
 		return &InformerLease{Informer: source.informer, registration: registration, client: cs, key: key, source: source}, nil
 	}
+}
+
+// A complete, versioned probe is already the LIST for this exact selector.
+// Start a regular WATCH at the list revision, not a streaming list that sends
+// the initial objects again. Relists always go back to Kubernetes.
+type probedListWatch struct{ *cache.ListWatch }
+
+func (*probedListWatch) IsWatchListSemanticsUnSupported() bool { return true }
+
+func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList) cache.SharedIndexInformer {
+	indexers := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
+	if selector == "" || initial == nil || initial.GetContinue() != "" || initial.GetResourceVersion() == "" || initial.GetResourceVersion() == "0" {
+		narrow := func(options *metav1.ListOptions) { options.FieldSelector = selector }
+		return dynamicinformer.NewFilteredDynamicInformer(client, key.resource, key.namespace, DefaultResyncPeriod, indexers, narrow).Informer()
+	}
+
+	native := client.Resource(key.resource).Namespace(key.namespace)
+	lw := &probedListWatch{&cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			if initial != nil {
+				list := initial
+				initial = nil
+				return list, nil
+			}
+			options.FieldSelector = selector
+			return native.List(ctx, options)
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			options.FieldSelector = selector
+			return native.Watch(ctx, options)
+		},
+	}}
+	return cache.NewSharedIndexInformerWithOptions(lw, &unstructured.Unstructured{}, cache.SharedIndexInformerOptions{
+		ResyncPeriod: DefaultResyncPeriod, Indexers: indexers, ObjectDescription: key.resource.String(),
+	})
 }
 
 // ShutdownInformers rejects new leases and waits for every native source,

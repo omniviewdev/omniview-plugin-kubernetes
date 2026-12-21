@@ -220,7 +220,7 @@ func BenchmarkBase_ListRepresentativePods(b *testing.B) {
 						}
 					})
 					syncCtx, syncCancel := context.WithTimeout(ctx, 10*time.Second)
-					ok := cache.WaitForCacheSync(syncCtx.Done(), lease.HasSynced)
+					ok := lease.WaitForSync(syncCtx)
 					syncCancel()
 					if !ok {
 						b.Fatal("pod informer did not sync")
