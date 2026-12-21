@@ -151,6 +151,7 @@ func TestSourceNarrowedToAnObjectAsksTheServerForOnlyThatObject(t *testing.T) {
 	require.Equal(t, []string{"checkout/cart-api"}, opened.names(), "the snapshot holds exactly the named object, not its namesake of another namespace and not the namespace")
 	require.Equal(t, "cart-api-uid", *opened.snapshot[0].Record.Reference.Incarnation)
 
+	traffic.awaitWatches(t, 1)
 	lists, watches := traffic.asked()
 	require.NotEmpty(t, lists)
 	require.NotEmpty(t, watches)
@@ -165,6 +166,7 @@ func TestSourceNarrowedToAnObjectFollowsItAndNoOtherObject(t *testing.T) {
 	pods := checkoutPods()
 	cs, traffic := podsClient(t, pods...)
 	opened := openSource(t, newBaseResourcer(), cs, selection(oneOf("checkout"), oneOf("cart-api")))
+	traffic.awaitWatches(t, 1)
 	require.Equal(t, []string{"checkout/cart-api"}, opened.names())
 
 	// What happens to the namespace's other Pods, and to the namesake of another namespace, is not this source's business.
@@ -205,9 +207,11 @@ func TestSourceNarrowedToAnObjectFollowsItAndNoOtherObject(t *testing.T) {
 }
 
 func TestSourceNarrowedToAnObjectThatIsNotThereYetStartsEmptyAndFollowsItsCreation(t *testing.T) {
-	cs, _ := podsClient(t, checkoutPods()...)
+	cs, traffic := podsClient(t, checkoutPods()...)
 	opened := openSource(t, newBaseResourcer(), cs, selection(oneOf("checkout"), oneOf("ghost")))
 	require.Empty(t, opened.snapshot, "a complete, empty snapshot is how the page learns the object is not there")
+	// The snapshot is complete when the list has answered; the object is created once the watch that follows it is established.
+	traffic.awaitWatches(t, 1)
 
 	_, err := cs.DynamicClient.Resource(testGVR).Namespace("checkout").Create(context.Background(), withRevision(newTestPod("ghost", "checkout"), "ghost-uid", "1"), metav1.CreateOptions{})
 	require.NoError(t, err)
@@ -231,6 +235,7 @@ func TestSourceNarrowedToSeveralNamesWatchesEachOfThem(t *testing.T) {
 	cs, traffic := podsClient(t, pods...)
 	opened := openSource(t, newBaseResourcer(), cs, selection(oneOf("checkout"), oneOf("cart-api", "payment")))
 	require.ElementsMatch(t, []string{"checkout/cart-api", "checkout/payment"}, opened.names())
+	traffic.awaitWatches(t, 2)
 	_, watches := traffic.asked()
 	require.ElementsMatch(t, []string{"metadata.name=cart-api", "metadata.name=payment"}, watches, "one narrowed watch for each name")
 
@@ -246,11 +251,13 @@ func TestSourcesOfOneObjectShareOneNativeWatch(t *testing.T) {
 	first := openSource(t, newBaseResourcer(), cs, selection(oneOf("checkout"), oneOf("cart-api")))
 	second := openSource(t, newBaseResourcer(), cs, selection(oneOf("checkout"), oneOf("cart-api")))
 	require.Equal(t, []string{"checkout/cart-api"}, second.names())
+	traffic.awaitWatches(t, 1)
 	_, watches := traffic.asked()
 	require.Len(t, watches, 1, "two tabs on one Pod are one watch on the API server")
 
 	other := openSource(t, newBaseResourcer(), cs, selection(oneOf("checkout"), oneOf("payment")))
 	require.Equal(t, []string{"checkout/payment"}, other.names())
+	traffic.awaitWatches(t, 1)
 	_, watches = traffic.asked()
 	require.Len(t, watches, 2, "another Pod is another narrowed watch")
 
