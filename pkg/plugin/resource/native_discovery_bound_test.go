@@ -39,21 +39,22 @@ func startOn(t *testing.T, p *kubernetesProvider, id string, client *clients.Cli
 }
 
 // One extension group whose read hangs: the start proceeds, names it (reason timeout), serves everything else and reads it again. The bound here is the real one, half of what is
-// left of the acquisition deadline: 2 s stands for the 10 s default, and the start takes about a second.
+// left of the acquisition deadline. Scale the fixture deadline, not the production calculation.
 func TestNativeStartNamesAnExtensionGroupThatDoesNotAnswerWithinTheBoundAndProceeds(t *testing.T) {
 	recordRetries(t, 3)
 	heals := recordHeals(t)
 	f, client := newRefreshHTTPFixture(t)
 	f.setSlow("/apis/refresh.example/v2", 0)
 	p := refreshTestProvider()
-	took, err := startOn(t, p, "hung", client, 2*time.Second)
+	const deadline = 300 * time.Millisecond
+	took, err := startOn(t, p, "hung", client, deadline)
 	require.NoError(t, err, "only this extension group hangs; the cluster is readable")
 	require.Equal(t, []nativeUnavailable{{GroupVersion: "refresh.example/v2", Reason: "timeout"}}, unavailableWithReasons(p, "hung"))
 	require.Contains(t, p.catalogs["hung"].bindings, "k8s:/pods")
 	require.Contains(t, p.catalogs["hung"].bindings, "k8s:refresh.example/widgets", "the version of the group that answers is served")
 	require.Equal(t, 1, heals.armed(), "the group is read again")
-	require.GreaterOrEqual(t, took, 800*time.Millisecond, "the group had its bound, half of the acquisition deadline")
-	require.Less(t, took, 1800*time.Millisecond, "and the start did not wait for the deadline")
+	require.GreaterOrEqual(t, took, 4*deadline/10, "the group had its bound, half of the acquisition deadline")
+	require.Less(t, took, 9*deadline/10, "and the start did not wait for the deadline")
 }
 
 // The index and a built-in group version have no bound of their own: a read of them that does not answer is the cluster not answering, and fails the start at the acquisition
@@ -77,9 +78,12 @@ func TestNativeStartFailsWhenTheIndexOrABuiltInGroupVersionDoesNotAnswerBeforeTh
 			}
 			f.setSlow(tc.path, 0)
 			p := refreshTestProvider()
-			took, err := startOn(t, p, "hung", client, 800*time.Millisecond)
+			const deadline = 150 * time.Millisecond
+			took, err := startOn(t, p, "hung", client, deadline)
 			require.ErrorIs(t, err, context.DeadlineExceeded)
-			require.GreaterOrEqual(t, took, 700*time.Millisecond, "it failed at the acquisition deadline, not at the bound of an extension group (400 ms here)")
+			_, peak := f.waitingNow()
+			require.Equal(t, 1, peak, "the hung request reached the server before the deadline")
+			require.GreaterOrEqual(t, took, 7*deadline/8, "it failed at the acquisition deadline, not at the bound of an extension group")
 			require.NotContains(t, p.catalogs, "hung", "nothing is published for a cluster that did not answer in time")
 			require.Zero(t, heals.armed())
 		})
@@ -91,7 +95,7 @@ func TestNativeStartFailsWhenTheIndexOrABuiltInGroupVersionDoesNotAnswerBeforeTh
 func TestNativeHungExtensionGroupsCostOneBoundInTotal(t *testing.T) {
 	recordRetries(t, 3)
 	heals := recordHeals(t)
-	const bound = time.Second
+	const bound = 200 * time.Millisecond
 	setGroupReadBound(t, bound)
 	f, client := newRefreshHTTPFixture(t)
 	hung := []string{"refresh.example/v2"}
@@ -121,12 +125,13 @@ func TestNativeHungExtensionGroupsCostOneBoundInTotal(t *testing.T) {
 func TestNativeExtensionGroupThatAnswersInsideTheBoundIsNotNamed(t *testing.T) {
 	recordRetries(t, 3)
 	recordHeals(t)
-	setGroupReadBound(t, 2*time.Second)
+	const bound = 400 * time.Millisecond
+	setGroupReadBound(t, bound)
 	f, client := newRefreshHTTPFixture(t)
 	f.serveGroup(t, "close.example", "gizmos")
 	f.serveGroup(t, "late.example", "gadgets")
-	f.setSlow("/apis/close.example/v1", 1600*time.Millisecond) // 80% of the bound
-	f.setSlow("/apis/late.example/v1", 3*time.Second)          // the client gives up at 2 s
+	f.setSlow("/apis/close.example/v1", 4*bound/5)
+	f.setSlow("/apis/late.example/v1", 3*bound/2)
 	p := refreshTestProvider()
 	_, err := startOn(t, p, "bound", client, 8*time.Second)
 	require.NoError(t, err)
@@ -153,7 +158,8 @@ func TestNativeGroupReadBoundIsHalfWhatIsLeftOfTheDeadlineAtMostFiveSeconds(t *t
 // left waiting on the group after the attempt (CI runs this with -race), and its kinds appear when it answers.
 func TestNativeHealOfAGroupThatHangsCostsOneBoundAndKeepsTheLoop(t *testing.T) {
 	c := newHealCase(t) // b.example/v1 and refresh.example/v2 answer 503
-	setGroupReadBound(t, 400*time.Millisecond)
+	const bound = 150 * time.Millisecond
+	setGroupReadBound(t, bound)
 	c.attempt() // one cycle first, so that what a connection keeps open (idle HTTP connections) is part of the baseline
 	base := stableGoroutines(t)
 
@@ -163,8 +169,8 @@ func TestNativeHealOfAGroupThatHangsCostsOneBoundAndKeepsTheLoop(t *testing.T) {
 		began := time.Now()
 		c.attempt()
 		took := time.Since(began)
-		require.GreaterOrEqual(t, took, 400*time.Millisecond, "the group had its bound")
-		require.Less(t, took, 1500*time.Millisecond, "an attempt costs one bound, not the acquisition deadline (10 s)")
+		require.GreaterOrEqual(t, took, bound, "the group had its bound")
+		require.Less(t, took, 15*bound/4, "an attempt costs one bound, not the acquisition deadline (10 s)")
 		require.Equal(t, 1, c.heals.armed(), "the loop goes on")
 		require.Equal(t, []nativeUnavailable{{"b.example/v1", "timeout"}, {"refresh.example/v2", "unavailable"}}, unavailableWithReasons(c.p, c.route.Connection))
 	}
@@ -217,7 +223,7 @@ func TestNativeStoppingTheConnectionEndsAHealAttemptWaitingOnAHungGroup(t *testi
 // A group the catalog knows that now hangs is "listed and does not answer" like any other: its kinds stay, it is named with the reason timeout, and what answers is added.
 func TestNativeHealKeepsTheKindsOfAGroupThatNowHangs(t *testing.T) {
 	c := newHealCase(t) // other.example answers (things); b.example/v1 and refresh.example/v2 answer 503
-	setGroupReadBound(t, 300*time.Millisecond)
+	setGroupReadBound(t, 150*time.Millisecond)
 	require.Contains(t, c.tokens(), "k8s:other.example/things")
 	c.f.setSlow("/apis/other.example/v1", 0)
 	c.f.serveGroup(t, "new.example", "gizmos") // and a group appears meanwhile
