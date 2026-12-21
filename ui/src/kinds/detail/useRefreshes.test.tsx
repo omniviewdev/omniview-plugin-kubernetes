@@ -44,7 +44,7 @@ describe('the page\'s Refresh', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('announces the refresh done only when every listener\'s own read is done: a pending card keeps it pending', async () => {
+  it('settles only when the host has taken every card\'s request: a request still being made keeps the refresh pending', async () => {
     const card = Promise.withResolvers<void>();
     const { result } = renderHook(() => useRefreshes(() => Promise.resolve()));
     result.current.onRefresh(() => card.promise);
@@ -66,7 +66,7 @@ describe('the page\'s Refresh', () => {
     expect(done).toBe(true);
   });
 
-  it('announces a refresh whose card failed as a failure, after the page and the other cards were read', async () => {
+  it('announces a refresh whose card request the host could not take as a failure, after the page and the other cards were asked', async () => {
     const other = vi.fn();
     const refresh = vi.fn(() => Promise.resolve());
     const { result } = renderHook(() => useRefreshes(refresh));

@@ -22,10 +22,10 @@ const text = (text: string): DetailValue => ({ kind: 'text', text });
 const PLACE = { main: { placement: 'main', priority: 24 }, pods: { placement: 'main', priority: 28 } } as const;
 
 /** What a part that is not an answer says: the credential may not list the objects, or the read failed. */
-const refusal = (state: 'forbidden' | 'failed', cannotTell: string, listed: string, { namespace }: NetworkWords): { readonly title: string; readonly detail: string } =>
+const refusal = (state: 'forbidden' | 'failed', cannotTell: string, listed: string, { namespace }: NetworkWords, again: string): { readonly title: string; readonly detail: string } =>
   state === 'forbidden'
     ? { title: `Can't tell ${cannotTell}`, detail: `This connection may not list ${listed} in ${namespace}.` }
-    : { title: `Couldn't read ${cannotTell}`, detail: 'The cluster did not answer. Press Retry, or Refresh the page.' };
+    : { title: `Couldn't read ${cannotTell}`, detail: `The cluster did not answer. ${again}` };
 
 const podWord = ({ phase, ready }: { readonly phase: string; readonly ready: boolean | undefined }): string => (phase === 'Terminating' ? 'Terminating' : ready === true ? 'Ready' : ready === false && phase === 'Running' ? 'Not ready' : phase === '' ? 'Unknown' : phase);
 
@@ -45,7 +45,7 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
   }
 
   if (pods.state !== 'ok') {
-    const { title: said, detail } = refusal(pods.state, 'which Pods', 'Pods', words);
+    const { title: said, detail } = refusal(pods.state, 'which Pods', 'Pods', words, 'Press Retry, or Refresh the page.');
     return { ...base, count: null, rows: [say(pods.state, said, detail)], ...(pods.state === 'failed' ? { action: { label: 'Retry', onSelect: retry } } : {}) };
   }
 
@@ -97,7 +97,7 @@ export function endpointsSection(read: NetworkRead<EndpointCounts>, words: Netwo
 
   const counts = read.kind === 'failed' ? ({ state: 'failed' } as const) : read.value;
   if (counts.state !== 'ok') {
-    const { title, detail } = refusal(counts.state, 'its endpoints', 'EndpointSlices', words);
+    const { title, detail } = refusal(counts.state, 'its endpoints', 'EndpointSlices', words, 'Press Retry.');
     return { kind: 'list', id: 'endpoints', title: 'Endpoints', ...PLACE.main, count: null, rows: [say(counts.state, title, detail)], ...(counts.state === 'failed' ? { action: { label: 'Retry', onSelect: retry } } : {}) };
   }
 

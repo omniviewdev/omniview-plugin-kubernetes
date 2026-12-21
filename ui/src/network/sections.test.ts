@@ -182,6 +182,12 @@ describe('the endpoints of a Service', () => {
     const forbidden = endpointsSection(ready({ state: 'forbidden' }), words, retry);
     expect(forbidden).toMatchObject({ kind: 'list', count: null, rows: [{ title: { text: "Can't tell its endpoints" }, detail: 'This connection may not list EndpointSlices in shop.' }] });
     const failed = endpointsSection({ kind: 'failed' }, words, retry);
-    expect(failed).toMatchObject({ kind: 'list', rows: [{ title: { text: "Couldn't read its endpoints" } }], action: { label: 'Retry' } });
+    expect(failed).toMatchObject({ kind: 'list', rows: [{ title: { text: "Couldn't read its endpoints" }, detail: 'The cluster did not answer. Press Retry.' }], action: { label: 'Retry' } });
+  });
+
+  it('offers the page\'s Refresh only where the card reads again on it: Selected Pods do, Endpoints are not subscribed to it', () => {
+    const pods = list({ kind: 'failed' });
+    expect(pods.rows[0]).toMatchObject({ detail: 'The cluster did not answer. Press Retry, or Refresh the page.' });
+    expect(JSON.stringify(endpointsSection({ kind: 'failed' }, words, retry))).not.toContain('Refresh');
   });
 });

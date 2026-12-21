@@ -309,7 +309,7 @@ describe('the bindings of a role, read through the graph', () => {
     expect(result.current.read).toEqual({ kind: 'failed', failure: 'failed' });
   });
 
-  it('hands the page\'s Refresh the outcome of its own read: a failure is a rejection, so the page does not announce a success', async () => {
+  it('hands the page\'s Refresh whether the host took the request: a refusal is a rejection, so the page does not announce a success', async () => {
     const listeners = new Set<() => Promise<void> | void>();
     const onRefresh = (listener: () => Promise<void> | void) => {
       listeners.add(listener);

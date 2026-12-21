@@ -13,7 +13,8 @@ export function useRefreshes(refresh: () => Promise<void>): { readonly onRefresh
       held.delete(listener);
     };
   }, []);
-  // Every listener is told, then the page reads what it holds, and the refresh is done only when each card's own read is: a card whose read is pending keeps it pending, and one that failed makes it a failure (the page's own refusal first).
+  // Every listener is told, then the page reads what it holds. The refresh settles when the host has taken each request (a card's `refresh()` resolves then, and rejects when the host could not take it): a request refused is a failure, the page's own refusal first. Completion of a card's read is not
+  // observable (an equal answer changes nothing the page can see), so nothing here claims it, and a card whose read fails later shows its failure in its own rows.
   const refreshAll = useCallback(async () => {
     const cards = [...listeners.current].map((listener) => {
       try {

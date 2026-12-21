@@ -51,7 +51,7 @@ export type SnapshotRefresh = {
   readonly refresh: () => Promise<void>;
   /** The revision of the object the binding is rooted at, which changes when the object does under one identity. */
   readonly revision: string | undefined;
-  /** The page's subscription to its Refresh (`KindSectionsInput.onRefresh`): the listener hands back the outcome of the read, which the page waits for. */
+  /** The page's subscription to its Refresh (`KindSectionsInput.onRefresh`): the listener hands back whether the host took the request, which the page waits for. */
   readonly onRefresh: ((listener: () => void | Promise<void>) => () => void) | undefined;
   /** The answer the binding holds: a rejection is of the read made over this answer, and a new answer is a new word of the host. */
   readonly answer: unknown;
@@ -85,7 +85,8 @@ export function useSnapshotRefresh({ refresh, revision, onRefresh, answer }: Sna
 
 /**
  * The reads a card makes, each told by its own completion, and only the latest read's completion counts for what the card says: a rejection that comes late, after a newer read, says nothing of the answer the newer read gave. `runForPage` is the same read
- * handing back its outcome, for the page's Refresh to wait for: it rejects when this read was rejected, so the page does not announce a success while a card's read failed.
+ * handing back whether the host took the request, for the page's Refresh to wait for: it rejects when the host could not take it. The host reads asynchronously and an equal answer is no event, so completion of the read is not observable and is never claimed: a read that fails
+ * later is the card's own failure row.
  */
 function useReads(refresh: () => Promise<void>, answer: unknown): { readonly run: () => void; readonly runForPage: () => Promise<void>; readonly rejected: boolean } {
   const latest = useRef<unknown>(answer);
