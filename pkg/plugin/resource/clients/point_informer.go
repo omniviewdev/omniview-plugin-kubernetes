@@ -83,7 +83,7 @@ func (cs *ClientSet) startPoint(ctx context.Context, source *informerSource, key
 	// A refusal while the informer recovers is final: retrying would keep the follow live in name and stale in fact.
 	if err := informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 		diag.WatchError(err)
-		if authorizationFailure(err) {
+		if authorizationFailure(err) || errors.Is(err, errPointUnsettled) {
 			cs.failPoint(source, err)
 			return
 		}
@@ -151,7 +151,7 @@ func (cs *ClientSet) failPoint(source *informerSource, err error) {
 	if cs.informers[source.key] == source {
 		delete(cs.informers, source.key)
 	}
-	informerWarn("point informer refused while it recovered", source.key, diag.ClassifyError(err, false).LogFields()...)
+	informerWarn("point informer could not recover", source.key, diag.ClassifyError(err, false).LogFields()...)
 }
 
 // joinPoint joins a running point informer. Its GET is the acquisition's own authorization check and nothing else: what the lease is shown is the

@@ -257,9 +257,11 @@ func WithListProbe(classify func(error) error) InformerOption {
 	return func(o *informerOptions) { o.probeError = classify }
 }
 
-// Point reads the object of ObjectName as a point read (object_point.go): a GET and a WATCH of its name, and never a LIST. The probe (WithListProbe,
-// which classifies its failures) is then that read: the WATCH before the GET when the acquisition starts the informer, the GET alone when it joins
-// one that runs. A refused WATCH ends the acquisition in a WatchRefusedError that holds the object the GET read.
+// Point reads the object of ObjectName as a point read (object_point.go): a GET, then a WATCH of its name from the revision the GET answered, and
+// never a LIST. Without a revision to start from (absent, empty, expired, or a watch that lost its place) the state and the stream come from one
+// WATCH with the API server's initial events, or, from a server without them, from a WATCH from now and GETs until one comes back with no event in
+// between. The probe (WithListProbe, which classifies its failures) is that read when the acquisition starts the informer, and a GET alone, which
+// only checks authorization, when it joins one that runs. A refused WATCH ends the acquisition in a WatchRefusedError that holds what the GET read.
 func Point() InformerOption {
 	return func(o *informerOptions) { o.point = true }
 }
