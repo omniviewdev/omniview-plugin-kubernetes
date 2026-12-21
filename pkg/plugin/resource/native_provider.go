@@ -59,6 +59,20 @@ type nativeCatalogLoad struct {
 type nativeCatalogGeneration struct {
 	client   *clients.ClientSet
 	metadata nativeCatalogMetadata // protected by kubernetesProvider.mu
+
+	reviewsOnce sync.Once
+	reviews     chan struct{} // one slot for each review reading the connection's RBAC
+}
+
+// admitReview waits for one of the connection's workloadRBACMaxReviews slots and returns what gives it back. A caller that is cancelled while it waits gives up and reads nothing.
+func (g *nativeCatalogGeneration) admitReview(ctx context.Context) (func(), error) {
+	g.reviewsOnce.Do(func() { g.reviews = make(chan struct{}, workloadRBACMaxReviews) })
+	select {
+	case g.reviews <- struct{}{}:
+		return func() { <-g.reviews }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 type kubernetesProvider struct {

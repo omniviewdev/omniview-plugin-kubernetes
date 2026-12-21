@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -373,6 +374,88 @@ func TestWorkloadRBACEveryCallReadsTheRulesAsTheyAre(t *testing.T) {
 	cells := changed.Map["rows"].List[0].Map["cells"].Map
 	require.Contains(t, cells, "list", "the verb the role grants now")
 	require.NotContains(t, cells, "get", "the verb it no longer grants")
+}
+
+// The answer says whether the host can follow every kind the review read. The review reads the Roles, RoleBindings, ClusterRoles and ClusterRoleBindings whatever discovery found, but it follows
+// only the kinds the connection serves: a kind that is read and not followed would look current for ever, so the page says snapshot unless every kind is followed.
+func TestWorkloadRBACAnswerSaysWhetherEveryKindItReadIsFollowed(t *testing.T) {
+	role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}})
+	f := newWorkloadRBACFixture(t, binding, role)
+	setServed := func(types ...string) {
+		f.provider.mu.Lock()
+		defer f.provider.mu.Unlock()
+		snapshot := *f.provider.catalogs[f.request.Route.Connection]
+		snapshot.bindings = map[string]nativeType{}
+		for _, typ := range types {
+			snapshot.bindings[typ] = nativeType{}
+		}
+		f.provider.catalogs[f.request.Route.Connection] = &snapshot
+	}
+	followed := func() bool {
+		window, err := f.read(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, resourcev2.ValidateActionOutput(workloadRBACDescriptor(), window))
+		return window.Map["followsAll"].Bool
+	}
+	setServed()
+	require.False(t, followed(), "no kind is served")
+	setServed(workloadRBACFollowed[:]...)
+	require.True(t, followed(), "all four are served, so all four are followed")
+	setServed(workloadRBACFollowed[0], workloadRBACFollowed[1], workloadRBACFollowed[2])
+	require.False(t, followed(), "ClusterRoleBindings are read and not followed")
+}
+
+// A review holds at most workloadRBACMaxReviews reads of a connection's RBAC at once, and the next waits for one to end: it reads nothing while it waits, and gives up when its call is cancelled.
+func TestWorkloadRBACReviewsOfOneConnectionAreBoundedAndWaitersHonourCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		role, binding := workloadRBACFixtureRole("team", rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}})
+		f := newWorkloadRBACFixture(t, binding, role)
+		generation := f.provider.catalogs[f.request.Route.Connection].generation
+		// The reviews that are reading hold every slot.
+		releases := make([]func(), 0, workloadRBACMaxReviews)
+		for range workloadRBACMaxReviews {
+			release, err := generation.admitReview(t.Context())
+			require.NoError(t, err)
+			releases = append(releases, release)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		waiter, stop := context.WithCancel(ctx)
+		waited := make(chan error, 1)
+		next := make(chan error, 1)
+		go func() {
+			_, err := f.read(waiter)
+			waited <- err
+		}()
+		go func() {
+			_, err := f.read(ctx)
+			next <- err
+		}()
+		synctest.Wait()
+		require.Empty(t, f.kube.Actions(), "a review beyond the bound read nothing while the others held their slots")
+		require.Empty(t, next)
+		require.Empty(t, waited)
+
+		stop()
+		synctest.Wait()
+		require.ErrorIs(t, <-waited, context.Canceled)
+		require.Empty(t, f.kube.Actions(), "a review that gave up read nothing")
+		require.Empty(t, next)
+
+		releases[0]()
+		synctest.Wait()
+		require.NoError(t, <-next, "a review that waited reads when a slot is free")
+		require.NotEmpty(t, f.kube.Actions())
+		for _, release := range releases[1:] {
+			release()
+		}
+		// Every slot is back: as many reviews as the bound are admitted at once.
+		for range workloadRBACMaxReviews {
+			release, err := generation.admitReview(t.Context())
+			require.NoError(t, err)
+			defer release()
+		}
+	})
 }
 
 // The review carries no watch: the answer says which rules it was read from, and nothing of how they are kept current.

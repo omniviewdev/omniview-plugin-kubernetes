@@ -96,6 +96,10 @@ func supportsWorkloadRBAC(binding nativeType) bool {
 // cluster changes them rarely but in bursts (a rollout of an operator applies many at once).
 const workloadRBACIntervalMs = 1000
 
+// workloadRBACMaxReviews is how many reviews of one connection read its RBAC at once. A review reads up to 64 pages of bindings and 128 roles, a follow runs it twice, and a page may hold many: without a bound,
+// reviews that start together take the API server's capacity from everything else the connection does. The next review waits for one to end.
+const workloadRBACMaxReviews = 4
+
 // workloadRBACFollowed are the kinds of object the review's answer is made of, in a fixed order.
 var workloadRBACFollowed = [...]string{
 	rbacRoleType, "k8s:rbac.authorization.k8s.io/rolebindings", rbacClusterRoleType, "k8s:rbac.authorization.k8s.io/clusterrolebindings",
@@ -105,12 +109,7 @@ var workloadRBACFollowed = [...]string{
 // ClusterRoleBindings, wherever they are, so that a host runs it again when one is added, changed or removed, and never on a timer. The declaration is the connection's because a host refuses to
 // open a binding whose action follows a type the connection does not serve. The review is not declared to follow its own object: it is bound to one version of it, and a new version is a new read.
 func followWorkloadRBAC(descriptors []sdkaction.Descriptor, served map[string]nativeType) {
-	types := make([]string, 0, len(workloadRBACFollowed))
-	for _, typ := range workloadRBACFollowed {
-		if _, ok := served[typ]; ok {
-			types = append(types, typ)
-		}
-	}
+	types := workloadRBACFollowedTypes(served)
 	if len(types) == 0 {
 		return
 	}
@@ -120,6 +119,17 @@ func followWorkloadRBAC(descriptors []sdkaction.Descriptor, served map[string]na
 			descriptors[i].MinIntervalMs = workloadRBACIntervalMs
 		}
 	}
+}
+
+// workloadRBACFollowedTypes are the kinds of `workloadRBACFollowed` that the connection serves: the ones its declaration follows. The review reads all four whatever discovery found.
+func workloadRBACFollowedTypes(served map[string]nativeType) []string {
+	types := make([]string, 0, len(workloadRBACFollowed))
+	for _, typ := range workloadRBACFollowed {
+		if _, ok := served[typ]; ok {
+			types = append(types, typ)
+		}
+	}
+	return types
 }
 
 func workloadRBACDescriptor() sdkaction.Descriptor {
@@ -140,11 +150,11 @@ func workloadRBACDescriptor() sdkaction.Descriptor {
 		"serviceAccount": sdkaction.SchemaObject, "scope": sdkaction.SchemaString, "namespace": sdkaction.SchemaString,
 		"namespaces": sdkaction.SchemaArray,
 		"sources":    sdkaction.SchemaArray, "issues": sdkaction.SchemaArray, "rulesRevision": sdkaction.SchemaString,
-		"nameSets": sdkaction.SchemaArray, "roleSources": sdkaction.SchemaObject,
+		"nameSets": sdkaction.SchemaArray, "roleSources": sdkaction.SchemaObject, "followsAll": sdkaction.SchemaBoolean,
 	} {
 		output.Properties[key] = sdkaction.SchemaProperty{Type: kind}
 	}
-	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "nameSets", "roleSources", "namespaceBounds")
+	output.Required = append(output.Required, "serviceAccount", "scope", "namespace", "namespaces", "sources", "issues", "rulesRevision", "nameSets", "roleSources", "namespaceBounds", "followsAll")
 	return d
 }
 
@@ -288,7 +298,12 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 	generation := snapshot.generation
 	// Every call reads the rules as they are: a host that follows the RBAC kinds runs this action again when one changes, and nothing here may answer for it from an earlier read. A cursor names the
 	// rules its window was cut from (`resolved.revision`), so a window asked for after they changed is refused as a reset.
+	release, err := generation.admitReview(ctx)
+	if err != nil {
+		return resourcev2.Value{}, err
+	}
 	resolved, err := resolveWorkloadRBAC(ctx, client.KubeClient.RbacV1(), subject, selection)
+	release()
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
@@ -321,6 +336,7 @@ func (p *kubernetesProvider) workloadRBACAction(ctx context.Context, client *cli
 	if err := ctx.Err(); err != nil {
 		return resourcev2.Value{}, err
 	}
+	value.Map["followsAll"] = resourcev2.Value{Kind: "bool", Bool: len(workloadRBACFollowedTypes(snapshot.bindings)) == len(workloadRBACFollowed)}
 	return resolved.value(value, subject, selection, evidence), nil
 }
 
