@@ -22,7 +22,6 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
   useConnectionMetadata: vi.fn(),
   useConnections: vi.fn(),
   useResolvedResourceTarget: vi.fn(),
-  useResources: vi.fn(),
   useResourceTypes: vi.fn(),
 }));
 vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
@@ -178,14 +177,21 @@ const listenToSchema = (reader: () => void) => {
   return () => { schemaReaders.delete(reader); };
 };
 
-function useScriptedBinding(binding: runtime.Binding | undefined): SchemaTold {
+// What the host tells of the object binding of the page (`following`): the record, in the state the test says, on the delivery the test is at.
+let objectTold: runtime.BindingResult<runtime.HostRecord | undefined> | undefined;
+let objectDelivery = 0;
+
+function useScriptedBinding(binding: runtime.Binding | undefined): SchemaTold | runtime.BindingResult<runtime.HostRecord | undefined> {
   const key = binding === undefined ? undefined : JSON.stringify(binding);
   const told = useSyncExternalStore(listenToSchema, () => schemaTold);
+  // The object binding is no schema: it is not one of the bindings that a test counts as held.
+  const schema = binding?.source === 'schema' ? key : undefined;
   useEffect(() => {
-    if (key === undefined) return undefined;
-    schemaHeld.set(key, (schemaHeld.get(key) ?? 0) + 1);
-    return () => { schemaHeld.set(key, (schemaHeld.get(key) ?? 1) - 1); };
-  }, [key]);
+    if (schema === undefined) return undefined;
+    schemaHeld.set(schema, (schemaHeld.get(schema) ?? 0) + 1);
+    return () => { schemaHeld.set(schema, (schemaHeld.get(schema) ?? 1) - 1); };
+  }, [schema]);
+  if (binding?.source === 'object' && objectTold !== undefined) return objectTold;
   // A binding that names nothing reads nothing.
   return key === undefined ? schemaAnswer(undefined, 'idle') : told;
 }
@@ -259,6 +265,7 @@ beforeEach(() => {
   schemaHeld.clear();
   schemaRefresh.mockClear();
   schemaTold = schemaAnswer(admittedSchema());
+  objectTold = undefined;
   vi.mocked(runtime.useBinding).mockReset().mockImplementation(useScriptedBinding as never);
   present(initial);
 });
@@ -732,15 +739,18 @@ function following(host: runtime.HostRecord, {
     data: [{ type: address.type, capabilities: [{ operation: 'enumerate' }, ...(capability ? [{ operation: 'sourceUpdates' }] : [])] }],
   } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: exact } as never);
-  const data = { records: [host], view: { viewGeneration: 'snapshot', readableGeneration: readable && !denied ? 'snapshot' : undefined } };
-  vi.mocked(runtime.useResources).mockImplementation(({ live: watch }) => ({
-    resources: { data, isSuccess: true, refetch: settle },
-    acquired: { page: data },
-    source: denied ? { state: 'failed', error: { code: 'FORBIDDEN', title: 'Denied', message: 'Access refused' } } : undefined,
-    isLive: !denied && watch && live,
-    isSynced: !denied,
-    isAcquiredRequestCurrent: acquired,
-  } as never));
+  // The host follows the object when the plugin can follow the collection that holds it; the runtime keeps the record through a denial.
+  objectDelivery += 1;
+  const phase: runtime.DataPhase = denied ? 'denied' : readable && acquired ? 'ready' : 'loading';
+  objectTold = {
+    data: host,
+    state: {
+      phase, freshness: !denied && capability && live ? 'live' : 'stale', coverage: 'complete', source: { owner: 'sessions', key: 'audience:digest' },
+      ...(denied ? { error: { code: 'FORBIDDEN', message: 'Access refused' } } : {}),
+    },
+    generation: objectDelivery,
+    refresh: settle,
+  };
   return exact;
 }
 
@@ -761,14 +771,15 @@ it('keeps a shared revoked source hidden in a new visit until a readable snapsho
 
   following(host, { denied: true });
   page.rerender(visits(false));
-  expect(first.getByText('Access to the Deployment is denied')).toBeVisible();
+  // The host took the object back with the denial, though the runtime keeps its record: the visit holds nothing of the manifest.
+  expect(first.queryByRole('textbox', { name: yamlName })).not.toBeInTheDocument();
 
   following(host, { readable: false });
   page.rerender(visits(true));
   await settleEditorMount();
   const second = within(screen.getByRole('region', { name: 'New visit' }));
+  // A delivery that is not `ready` does not release the denial: both visits hold nothing of the manifest until the host vouches for it.
   for (const visit of [first, second]) {
-    expect(visit.getByText('Manifest unavailable')).toBeVisible();
     expect(visit.queryByRole('textbox', { name: yamlName })).not.toBeInTheDocument();
   }
 

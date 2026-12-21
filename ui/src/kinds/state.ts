@@ -1,8 +1,8 @@
-import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type DataState, type HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
+import { ErrorTypes, isCancelledError, parseAppError, type ConnectionReadinessPhase, type DataState } from '@omniviewdev/runtime/ui/v2';
 
 // What a kind's list says about the connection and the read, mapped from what the runtime hooks return (docs/ui-next/status/1a.2.md has the capture from the real host). It is the
 // same for every kind: the type the list reads is the one thing the catalog is asked for. The runtime reports a connection through `useConnectionReadiness`, and a read through the
-// errors of the catalog and the target, and through what the read itself says: the state of a binding (`stateFailure`), or the error and the source status of a collection that is read through `useResources` (`readFailure`).
+// errors of the catalog and the target, and through what the read itself says: the state of a binding (`stateFailure`).
 
 export type KindFailureKind = 'needs-sign-in' | 'denied' | 'unreachable' | 'unsupported' | 'failed';
 
@@ -42,7 +42,7 @@ export type KindReads = {
   readonly catalog: { readonly loaded: boolean; readonly offersType: boolean; readonly error: unknown };
   /** The resolved target of the read, for a chain that resolves one itself; a binding's chain has none, because the host resolves the target when it opens the view. */
   readonly target?: { readonly error: unknown } | undefined;
-  /** What the read itself says went wrong, already filed: `stateFailure` of a binding's state, or `readFailure` of a collection's error and source status. */
+  /** What the read itself says went wrong, already filed: `stateFailure` of a binding's state. */
   readonly read: { readonly failure: KindFailure | undefined };
   /** Rows available to show: the first page, or the complete set. */
   readonly rows: number;
@@ -70,13 +70,6 @@ export function kindFailure(error: unknown): KindFailure | undefined {
           : unanswered ? 'unreachable'
             : 'failed';
   return { kind, message: detail };
-}
-
-/**
- * What a collection read through `useResources` says went wrong: the error of its query, or the error its source status holds (a source that fails after it opened says so in its status, not in the error of the query).
- */
-export function readFailure(error: unknown, source: HostSourceStatus | undefined): KindFailure | undefined {
-  return kindFailure(error) ?? kindFailure(source?.state === 'failed' ? source.error : undefined);
 }
 
 /**

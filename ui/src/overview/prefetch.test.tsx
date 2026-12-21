@@ -17,7 +17,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
     useConnections: vi.fn(),
     useResourceTypes: vi.fn(),
     useResolvedResourceTarget: vi.fn(),
-    useResources: vi.fn(),
+    useBinding: vi.fn(),
   };
 });
 
@@ -25,7 +25,7 @@ const readiness = vi.mocked(runtime.useConnectionReadiness);
 const metadata = vi.mocked(runtime.useConnectionMetadata);
 const resourceTypes = vi.mocked(runtime.useResourceTypes);
 const resolvedTarget = vi.mocked(runtime.useResolvedResourceTarget);
-const resources = vi.mocked(runtime.useResources);
+const bindings = vi.mocked(runtime.useBinding);
 const connections = vi.mocked(runtime.useConnections);
 const connect = vi.fn(async () => undefined);
 
@@ -46,7 +46,7 @@ describe('the Overview read ahead', () => {
     expect(readiness).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
     expect(resourceTypes).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, enabled: true });
     expect(metadata).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
-    expect(resources).not.toHaveBeenCalled();
+    expect(bindings).not.toHaveBeenCalled();
     expect(resolvedTarget).not.toHaveBeenCalled();
   });
 

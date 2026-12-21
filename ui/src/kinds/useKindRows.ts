@@ -18,12 +18,6 @@ import { allowWide, refuseWide, wideAttemptOf } from './wideRefusals';
 export const PLUGIN_ID = 'kubernetes';
 
 /**
- * The page size of the collection that a detail page reads through `useResources` (the one object of its page): 256 is the largest page the plugin serves and the runtime's batch size. A list reads none: its binding asks the host for
- * `first: 'page'`, which is at most 256 records of the snapshot it is reading anyway.
- */
-export const FIRST_SET = 256;
-
-/**
  * The descriptor the footer takes (MOCK core.js `count`). While the set loads the total is unknown and `loaded` says how many are here
  * (`N Pods loaded`); a complete set is counted by its records.
  */

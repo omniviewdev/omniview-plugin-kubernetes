@@ -1,7 +1,7 @@
 import type { DataState, HostSourceStatus } from '@omniviewdev/runtime/ui/v2';
 import { describe, expect, it } from 'vitest';
 
-import { connectionState, readFailure, readKindState, stateFailure, type KindReads } from './state';
+import { connectionState, kindFailure, readKindState, stateFailure, type KindReads } from './state';
 
 // What the runtime hooks return for each state of a connection, captured on 2026-11-16 from the real host (server mode, the Kubernetes
 // plugin 0.21.2, kind v1.35) through a kubeconfig with four contexts: a good one, a bogus token, a service account with no rights, and
@@ -19,7 +19,9 @@ const connected: KindReads = {
   rows: 0,
   complete: false,
 };
-/** What a test changes. A collection that is read through `useResources` says what went wrong in its query error and the status of its source, which `readFailure` files. */
+/** What the error of a read and the status of its source say went wrong: the error, or the error its source status holds (a source that fails after it opened says so in its status, not in the error of the read). */
+const readFailure = (error: unknown, source: HostSourceStatus | undefined) => kindFailure(error) ?? kindFailure(source?.state === 'failed' ? source.error : undefined);
+/** What a test changes. */
 type Change = Partial<Omit<KindReads, 'read'>> & { readonly read?: { readonly error: unknown; readonly source: HostSourceStatus | undefined } };
 const reads = ({ read, ...change }: Change): KindReads => ({ ...connected, ...change, ...(read === undefined ? {} : { read: { failure: readFailure(read.error, read.source) } }) });
 

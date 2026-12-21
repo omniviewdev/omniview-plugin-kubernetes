@@ -11,12 +11,10 @@ import type {
   DataState,
   GraphAnswers,
   HostRecord,
-  HostSourceStatus,
   QueryScope,
   ResolvedResourceTarget,
   ResourceType,
   ResourceView,
-  UseResourcesOptions,
 } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -24,9 +22,9 @@ import { vi } from 'vitest';
 // Test support only: nothing in the data layer imports this file. It imports nothing of the plugin's own, so that a test can mock the runtime's module with it (`vi.mock`'s factory imports it while that
 // module is being replaced: an import of the plugin's code here would import the runtime's module back).
 //
-// A fake of the runtime's hooks, for the tests that count REAL reads. The runtime's `useResources` reads a page when a request key appears and drops the read when the last observer of the key goes
-// (`gcTime: 0`: a read that is still in flight is cancelled with it, and the data of one that is not is gone). Here the same: a read STARTS when a component observes a request key nobody observes, it
-// stays in flight until the test answers it, and it is DROPPED when its last observer leaves. Every read is kept, so a test can say how many were made, of what, and how many were in flight at once.
+// A fake of the runtime's hooks, for the tests that count REAL reads. A binding's view reads when a binding key appears and drops the read when the last observer of the key goes (a read that is still in flight is cancelled
+// with it, and the data of one that is not is gone). Here the same: a read STARTS when a component observes a binding key nobody observes, it stays in flight until the test answers it, and it is DROPPED when its
+// last observer leaves. Every read is kept, so a test can say how many were made, of what, and how many were in flight at once.
 
 /** What a read answers: the page's count and records, or the error it failed with. The count is left out for a page that carries none. */
 export type Outcome =
@@ -151,18 +149,6 @@ function notify(): void {
 const inFlight = (): readonly FakeRead[] =>
   reads.filter((read) => read.state === 'pending' && read.observers > 0);
 
-/** What a request key says: the key is the JSON of the request and whether it is a collection (a read of the same key is one read). */
-type ReadKey = {
-  readonly request: {
-    readonly targetId: string;
-    readonly request: {
-      readonly pageSize: number;
-      readonly target: { readonly type: string; readonly route: { readonly connection: string }; readonly scope: QueryScope };
-    };
-  };
-  readonly collection: boolean;
-};
-
 /** The namespaces a target was resolved for: the values of a oneOf constraint on the namespace dimension, none for any. */
 function namespacesOf(scope: QueryScope): readonly string[] | undefined {
   const entry = scope.find((constraint) => constraint.dimension === 'namespace');
@@ -176,41 +162,25 @@ type BindingKey = { readonly binding: { readonly plugin: string; readonly connec
 const BINDING_PAGE = 256;
 
 function start(key: string): FakeRead {
-  // The key is made by `useFakeResources` or `useFakeBinding` below; parsing it back is how a read knows what it was asked.
-  const parsed = JSON.parse(key) as ReadKey | BindingKey;
+  // The key is made by `useFakeBinding` below; parsing it back is how a read knows what it was asked.
+  const parsed = JSON.parse(key) as BindingKey;
   sequence += 1;
-  const read: FakeRead = 'binding' in parsed
-    ? {
-      id: sequence,
-      key,
-      // The target the fake resolves for the same type and scope (`useFakeTarget`): its label is how the read stamps the rows it answers.
-      targetId: JSON.stringify([parsed.binding.connection, parsed.binding.type, parsed.binding.scope ?? null]),
-      type: parsed.binding.type,
-      pageSize: BINDING_PAGE,
-      collection: true,
-      connection: parsed.binding.connection,
-      namespaces: namespacesOf(parsed.binding.scope ?? []),
-      observers: 0,
-      state: 'pending',
-      page: undefined,
-      error: undefined,
-      early: undefined,
-    }
-    : {
-      id: sequence,
-      key,
-      targetId: parsed.request.targetId,
-      type: parsed.request.request.target.type,
-      pageSize: parsed.request.request.pageSize,
-      collection: parsed.collection,
-      connection: parsed.request.request.target.route.connection,
-      namespaces: namespacesOf(parsed.request.request.target.scope),
-      observers: 0,
-      state: 'pending',
-      page: undefined,
-      error: undefined,
-      early: undefined,
-    };
+  const read: FakeRead = {
+    id: sequence,
+    key,
+    // The target the fake resolves for the same type and scope (`useFakeTarget`): its label is how the read stamps the rows it answers.
+    targetId: JSON.stringify([parsed.binding.connection, parsed.binding.type, parsed.binding.scope ?? null]),
+    type: parsed.binding.type,
+    pageSize: BINDING_PAGE,
+    collection: true,
+    connection: parsed.binding.connection,
+    namespaces: namespacesOf(parsed.binding.scope ?? []),
+    observers: 0,
+    state: 'pending',
+    page: undefined,
+    error: undefined,
+    early: undefined,
+  };
   reads.push(read);
   live.set(key, read);
   return read;
@@ -323,41 +293,6 @@ function useFakeTarget({
   };
   targets.set(targetId, target);
   return { data: target, error, isFetching, refetch };
-}
-
-function useFakeResources({ request, collection = false }: UseResourcesOptions) {
-  useWorld();
-  const key = request === undefined ? undefined : JSON.stringify({ request, collection });
-  useEffect(() => {
-    if (key === undefined) {
-      return undefined;
-    }
-
-    return observe(key);
-  }, [key]);
-
-  const read = key === undefined ? undefined : live.get(key);
-  const view = read?.state === 'answered' ? read.page?.view : undefined;
-  const source: HostSourceStatus | undefined = view === undefined ? undefined : {
-    state: 'finished',
-    mode: 'snapshot',
-    count: view.count,
-    coverage: view.coverage,
-    continuity: view.continuity,
-  };
-  return {
-    resources: {
-      data: read?.state === 'answered' ? read.page : undefined,
-      error: read?.error ?? null,
-      isPending: read === undefined || read.state === 'pending',
-      isFetching: false,
-      refetch,
-    },
-    view: undefined,
-    source,
-    isLive: false,
-    isSyncing: false,
-  };
 }
 
 const SOURCE = { owner: 'sessions', key: 'audience:digest' } as const;
@@ -479,6 +414,7 @@ function findAnswer(key: string, binding: GraphFind): GraphAnswers['find'] {
  */
 function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
   useWorld();
+  // An object binding reads one record of the object's own page, which no test of the fake world counts: it holds nothing.
   const graph = binding?.source === 'graph' ? (binding as GraphFind) : undefined;
   const graphKey = graph === undefined || world.phase !== 'connected' ? undefined : JSON.stringify(graph);
   useEffect(() => {
@@ -490,7 +426,7 @@ function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
     // The key names the binding: a new object that says the same is no new binding.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphKey]);
-  const key = binding === undefined || binding.source === 'graph' || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
+  const key = binding === undefined || binding.source === 'graph' || binding.source === 'object' || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
   useEffect(() => {
     if (key === undefined) {
       return undefined;
@@ -509,7 +445,7 @@ function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
 
   const read = key === undefined ? undefined : live.get(key);
   // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
-  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
+  const { data, state } = key === undefined ? { data: binding === undefined || binding.source === 'object' ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
   return { data, state, refresh: refetch };
 }
 
@@ -520,7 +456,6 @@ export const hooks = {
   useConnectionReadiness: vi.fn(useFakeReadiness),
   useResourceTypes: vi.fn(useFakeResourceTypes),
   useResolvedResourceTarget: vi.fn(useFakeTarget),
-  useResources: vi.fn(useFakeResources),
   useConnectionMetadata: vi.fn(useFakeMetadata),
 };
 
