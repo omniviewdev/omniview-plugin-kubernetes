@@ -16,6 +16,7 @@ const labels: Record<string, Record<string, string>> = {
 
 vi.mock('@omniviewdev/runtime', () => ({
   useRelatedResources: (...args: unknown[]) => mocks.useRelatedResources(...args),
+  useResourceGraph: vi.fn(),
   relationshipLabel: (type: string, direction: string) => labels[type]?.[direction] ?? type,
 }));
 

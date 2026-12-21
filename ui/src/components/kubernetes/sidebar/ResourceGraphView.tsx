@@ -1,10 +1,11 @@
 import { EmptyState, Spinner, Text } from '@omniviewdev/base-ui';
 import type { DrawerContext } from '@omniviewdev/runtime';
-import { parseAppError, relationshipLabel, useResourceGraph, useRightDrawer } from '@omniviewdev/runtime';
+import { parseAppError, useRightDrawer } from '@omniviewdev/runtime';
 import { ResourceClient } from '@omniviewdev/runtime/api';
 import React, { useMemo, useState } from 'react';
 import { LuNetwork } from 'react-icons/lu';
 
+import { drawerGraph } from './drawerGraph';
 import type { LayoutEdge, LayoutNode } from './resourceGraphLayout';
 import { NODE_HEIGHT, NODE_WIDTH, layoutGraph, truncateMiddle, useGraphDisplayNames } from './resourceGraphLayout';
 
@@ -118,7 +119,7 @@ const GraphEdgePath: React.FC<{ edge: LayoutEdge; state: 'normal' | 'active' | '
     strokeOpacity={state === 'dimmed' ? 0.15 : state === 'active' ? 1 : 0.6}
     markerEnd={`url(#ov-graph-arrow-${edge.edge.type})`}
   >
-    <title>{`${edge.from.node.reference.address.id} → ${edge.to.node.reference.address.id}: ${relationshipLabel(edge.edge.type, 'outgoing')}`}</title>
+    <title>{`${edge.from.node.reference.address.id} → ${edge.to.node.reference.address.id}: ${drawerGraph!.relationshipLabel(edge.edge.type, 'outgoing')}`}</title>
   </path>
 );
 
@@ -128,7 +129,7 @@ const ResourceGraph: React.FC<{ ctx: DrawerContext }> = ({ ctx }) => {
   const [pivotError, setPivotError] = useState<string | null>(null);
   const catalog = useGraphDisplayNames(ctx);
 
-  const { graph, isLoading, error } = useResourceGraph({
+  const { graph, isLoading, error } = drawerGraph!.useResourceGraph({
     pluginID: ctx.resource?.pluginID,
     reference: ctx.resource!.reference,
     route: ctx.resource!.route,
@@ -216,7 +217,7 @@ const ResourceGraph: React.FC<{ ctx: DrawerContext }> = ({ ctx }) => {
               <line x1={0} y1={3} x2={18} y2={3} stroke={edgeColor(type)} strokeWidth={2} />
             </svg>
             <Text size="xs" tone="muted">
-              {relationshipLabel(type, 'outgoing')}
+              {drawerGraph!.relationshipLabel(type, 'outgoing')}
             </Text>
           </span>
         ))}
