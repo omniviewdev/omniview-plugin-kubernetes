@@ -39,9 +39,11 @@ function EndpointSliceSession(form: ResourceEditorFormProps) {
   // Source-mode replacement can change collection lengths between mounted revisions.
   // Explicit form insert/remove updates these identities in the originating event.
   if (rowKeys.endpoints.length !== endpoints.length || rowKeys.ports.length !== ports.length) {
+    const endpointKeys = rowKeys.endpoints.slice(0, endpoints.length);
+    const portKeys = rowKeys.ports.slice(0, ports.length);
     let next = rowKeys.next;
-    const endpointKeys = Array.from({ length: endpoints.length }, (_, position) => rowKeys.endpoints[position] ?? `row-${next++}`);
-    const portKeys = Array.from({ length: ports.length }, (_, position) => rowKeys.ports[position] ?? `row-${next++}`);
+    while (endpointKeys.length < endpoints.length) endpointKeys.push(`row-${next++}`);
+    while (portKeys.length < ports.length) portKeys.push(`row-${next++}`);
     setRowKeys({ endpoints: endpointKeys, ports: portKeys, next });
   }
   const fieldIssues = validate(draft, context);

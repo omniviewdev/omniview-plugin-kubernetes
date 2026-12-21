@@ -4,6 +4,7 @@ import type { Pod } from 'kubernetes-types/core/v1';
 import { Condition } from 'kubernetes-types/meta/v1';
 import React from 'react';
 
+import { useToday } from '../../../../hooks/useToday';
 import ConditionChip from '../../../shared/ConditionChip';
 import ResourceLinkChip from '../../../shared/ResourceLinkChip';
 import {
@@ -60,6 +61,7 @@ const StatusEntry: React.FC<{
 };
 
 const PodStatusSection: React.FC<Props> = ({ pod, connectionID }) => {
+  const now = useToday();
   const phase = pod.status?.phase;
   const qosClass = pod.status?.qosClass;
   const podIP = pod.status?.podIP;
@@ -132,7 +134,7 @@ const PodStatusSection: React.FC<Props> = ({ pod, connectionID }) => {
           />
         )}
         {startTime && (
-          <StatusEntry label="Started" value={formatRelative(new Date(startTime), new Date())} />
+          <StatusEntry label="Started" value={formatRelative(new Date(startTime), now)} />
         )}
       </div>
     </div>

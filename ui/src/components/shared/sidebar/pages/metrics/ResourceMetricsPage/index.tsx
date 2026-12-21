@@ -10,7 +10,7 @@ function ResourceMetricsPage({ ctx }: { ctx: DrawerContext<Record<string, unknow
     reference={ctx.resource?.reference} route={ctx.resource?.route} />;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
+// oxlint-disable-next-line react/only-export-components
 export function createMetricsView(): DrawerComponentView<Record<string, unknown>> {
   return { title: 'Metrics', icon: <LuActivity />, component: ctx => <ResourceMetricsPage ctx={ctx} /> };
 }

@@ -463,7 +463,7 @@ const EventsTable: React.FC<Props> = ({ events, loading, connectionID, namespace
           size="sm"
           placeholder="Search events..."
           aria-label="Search events"
-          // eslint-disable-next-line jsx-a11y-x/no-autofocus
+          // oxlint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
           value={search}
           onValueChange={setSearch}
@@ -478,7 +478,7 @@ const EventsTable: React.FC<Props> = ({ events, loading, connectionID, namespace
         style={eventListStyle}
         role="region"
         aria-label="Scrollable events"
-        // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
       >
         {filtered.length === 0 ? (

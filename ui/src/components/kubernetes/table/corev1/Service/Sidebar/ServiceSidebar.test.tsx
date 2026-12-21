@@ -29,7 +29,7 @@ vi.mock('@omniviewdev/base-ui', async (importOriginal) => {
 
 // Port-forward mock — mutable so individual tests can override sessions
 let mockPortForwarder = {
-  sessions: { data: [] as any[] },
+  sessions: { data: [] },
   forward: vi.fn(),
   close: vi.fn(),
 };

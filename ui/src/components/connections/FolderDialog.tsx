@@ -236,7 +236,7 @@ const FolderDialog: React.FC<Props> = ({
             >
               <Input.Control
                 id="folder-dialog-name"
-                // eslint-disable-next-line jsx-a11y-x/no-autofocus
+                // oxlint-disable-next-line jsx-a11y/no-autofocus
                 autoFocus
                 size="sm"
                 placeholder="e.g. Production Suite"

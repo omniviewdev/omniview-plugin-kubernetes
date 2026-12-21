@@ -56,7 +56,7 @@ export function DebouncedInput({
       }}
       placeholder={placeholder}
       startDecorator={<LuSearch size={14} />}
-      // eslint-disable-next-line jsx-a11y-x/no-autofocus
+      // oxlint-disable-next-line jsx-a11y/no-autofocus
       autoFocus={autoFocus}
       autoComplete="off"
       aria-label={placeholder}

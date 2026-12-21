@@ -36,7 +36,7 @@ const DefaultTable: React.FC = () => {
         resourceKey: key,
         getCacheKey: () => JSON.stringify({ pluginId: PLUGIN_ID, resourceKey: key }),
       })[0] ?? GenericResourceSidebar,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
     [sidebarEP, sidebarEP?.version, key],
   );
 

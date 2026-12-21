@@ -3,6 +3,7 @@ import { formatRelative } from 'date-fns';
 import { ContainerStatus } from 'kubernetes-types/core/v1';
 import * as React from 'react';
 
+import { useToday } from '../../../../hooks/useToday';
 import Icon from '../../../shared/Icon';
 
 import { ContainerTerminatedStatusInfo, ContainerWaitingStatusInfo } from './ContainerStatuses';
@@ -31,6 +32,7 @@ const ContainerStatusCard: React.FC<Props> = ({
   showContainerName = true,
   showStartedAt = true,
 }) => {
+  const now = useToday();
   const statusInfo = getStatus(status);
 
   const getVariant = (): 'outline' | 'soft' | 'solid' => {
@@ -78,7 +80,7 @@ const ContainerStatusCard: React.FC<Props> = ({
         </Stack>
         {showStartedAt && status.state?.running && status.state.running.startedAt && (
           <Text size="sm">
-            Started {formatRelative(new Date(status.state.running.startedAt), new Date())}
+            Started {formatRelative(new Date(status.state.running.startedAt), now)}
           </Text>
         )}
       </Stack>

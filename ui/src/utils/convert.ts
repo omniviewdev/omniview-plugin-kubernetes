@@ -110,7 +110,7 @@ export function convertKubernetesByteUnits({ from, to, round }: ByteConversionOp
   const [, valueStr, unit] = match;
   // Convert float to bigint accurately by handling the part after the decimal
 
-  /* eslint-disable prefer-const */
+  /* oxlint-disable prefer-const */
   let [integerPart, fractionalPart = ''] = valueStr.split('.');
   fractionalPart = fractionalPart.padEnd(6, '0'); // Ensure the fractional part is 6 digits for precision
   const value = BigInt(integerPart) * 10n ** 6n + BigInt(fractionalPart); // Convert to bigint equivalent with precision

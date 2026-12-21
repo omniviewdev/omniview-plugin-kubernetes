@@ -105,10 +105,10 @@ const ClusterEditForm: React.FC<{ connectionId: string }> = ({ connectionId }) =
       entry.connectionID === connectionId && entry.readiness === 'CONNECTED',
   );
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- conn.last_refresh is time.Time (Go wrapper), Date constructor accepts it at runtime
+  // oxlint-disable-next-line typescript/no-explicit-any -- conn.last_refresh is time.Time (Go wrapper), Date constructor accepts it at runtime
   const formatTime = React.useCallback((timestamp: any): string => {
     if (!timestamp) return 'Never';
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument -- time.Time is opaque but Date() handles it at runtime
+    // oxlint-disable-next-line typescript/no-unsafe-argument -- time.Time is opaque but Date() handles it at runtime
     const date = new Date(timestamp);
     if (date.toString() === 'Invalid Date') return 'Never';
     const diff = Date.now() - date.getTime();
