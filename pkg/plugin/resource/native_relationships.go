@@ -39,12 +39,6 @@ func (s *nativeCatalogSnapshot) catalogLists(token string) bool {
 	return false
 }
 
-// ResolveRelationships resolves nothing: the relationships of every type are declared (GetRelationships), which the host reads from the
-// bodies of the objects, and the ones a declaration cannot say are derived links of the facts of the kind.
-func (p *kubernetesProvider) ResolveRelationships(context.Context, resourcev2.RelationshipResolutionRequest) ([]resourcev2.ResolvedRelationship, error) {
-	return nil, resourcev2.NewError("UNSUPPORTED", "Relationships are declared and read by the host, not resolved by the provider")
-}
-
 func (p *kubernetesProvider) GetHealth(ctx context.Context, request resourcev2.GetRequest, body resourcev2.Value) (health *resourcev2.ResourceHealth, err error) {
 	if _, err := p.Get(ctx, request); err != nil {
 		return nil, err
