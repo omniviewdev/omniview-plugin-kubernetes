@@ -9,7 +9,7 @@ import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
 import { withhold } from './provisional';
 import { publicationOf } from './publication';
-import { sortRows } from './sort';
+import { createRowSorter } from './sort';
 import { sameData, stableRows } from './stable';
 import { kindReadFailure, readKindState, stateFailure, type KindFailure, type KindFailureKind, type KindState } from './state';
 import { useKindFilterEvidence, type FilterEvidence, type Reply } from './useKindFilterEvidence';
@@ -394,7 +394,8 @@ export function useKindRows<TRow extends KindRow>(
   const { keep } = plan;
   const kept = useMemo(() => keep === undefined || unordered.length === 0 ? unordered : unordered.filter((row) => keep.has(row.namespace)), [unordered, keep]);
   const { id, direction } = sort;
-  const rows = useMemo(() => canProject ? sortRows(kind.fields, kept, { id, direction }) : NO_ROWS, [canProject, kind, kept, id, direction]);
+  const sortRows = useMemo(() => createRowSorter(kind.fields, { id, direction }), [kind.fields, id, direction]);
+  const rows = useMemo(() => sortRows(canProject ? kept : NO_ROWS), [canProject, kept, sortRows]);
   // The rows of the early first page are some of the set. The host's own commands need a type to act on (`typeTarget`), which the page does not have; the host also adds other plugins' items to a row's menu from `rowOutlet`, and does not ask for one: the
   // outlet is withheld from these rows until the snapshot replaces them.
   const provisional = held === 'page' ? rows : undefined;
