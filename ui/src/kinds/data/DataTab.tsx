@@ -328,15 +328,25 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
         (result) => {
           // Unlock in the same update that exposes the conflict actions.
           setSaving(false);
-          if (result.status === 'saved') {
-            store.write(undefined);
-            setEditing(new Set());
-            setReviewing(false);
-            setOutcome({ kind: 'saved' });
-          } else {
-            store.write(markConflicts(draft, result.keys, result.version));
-            setReviewing(false);
-            setOutcome({ kind: 'conflict', keys: result.keys.length });
+          switch (result.status) {
+            case 'saved':
+              store.write(undefined);
+              setEditing(new Set());
+              setReviewing(false);
+              setOutcome({ kind: 'saved' });
+              break;
+            case 'conflict':
+              store.write(markConflicts(draft, result.keys, result.version));
+              setReviewing(false);
+              setOutcome({ kind: 'conflict', keys: result.keys.length });
+              break;
+            case 'failed':
+              // Not approved, refused or failed: the draft is kept, and nothing here asks again.
+              setOutcome({ kind: 'failed', failure: result.failure });
+              break;
+            case 'cancelled':
+              // The host stopped the call: nothing changed, the draft is kept and the person may save again.
+              break;
           }
         },
         (error: unknown) => {
