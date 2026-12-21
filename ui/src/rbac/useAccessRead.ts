@@ -1,7 +1,7 @@
 import { useBinding, valueToJSON, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import { TRANSIENT, useFreshAnswer, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
+import { mayBeRefusal, TRANSIENT, useFreshRead, useSnapshotRefresh, WITHDRAWN } from '../graphRefresh';
 
 import { accessInput, decodeAccess, type Access, type BackendRead, type ReadFailure } from './accessRead';
 import { WORKLOAD_RBAC_ACTION } from './workloadRead';
@@ -65,7 +65,7 @@ export function useAccessRead(
   const { data, state: bound, generation, refresh } = useBinding(binding);
   const identity = shown === undefined ? '' : JSON.stringify([shown.addressKey, shown.record.reference.incarnation]);
   // What the binding still carries after the host took its answer back is no answer until a fresh delivery.
-  const { answer, state } = useFreshAnswer(JSON.stringify([record?.addressKey, reference?.incarnation, version]), data, bound, generation);
+  const { answer, state } = useFreshRead(JSON.stringify([record?.addressKey, reference?.incarnation, version]), data, bound, generation);
   const decoded = useMemo<Access | null | undefined>(() => {
     if (answer === undefined) {
       return undefined;
@@ -83,8 +83,8 @@ export function useAccessRead(
   const [held, setHeld] = useState<Held | undefined>(undefined);
   if (binding !== undefined && fresh.kind === 'ready' && state.phase === 'ready' && (held?.identity !== identity || held.value !== fresh.value)) {
     setHeld({ identity, value: fresh.value });
-  } else if (held !== undefined && (binding === undefined || held.identity !== identity || WITHDRAWN.includes(state.phase))) {
-    // The binding went away, is another object's or the host withdrew the answer: the card draws nothing of what it held, and no later failure brings it back.
+  } else if (held !== undefined && (binding === undefined || held.identity !== identity || WITHDRAWN.includes(state.phase) || mayBeRefusal(state))) {
+    // The binding went away, is another object's, the host withdrew the answer, or a run failed in a way that may be the person's refusal (the host reports a refused action as a failed run): the card draws nothing of what it held, and no later failure brings it back.
     setHeld(undefined);
   }
 
@@ -96,7 +96,7 @@ export function useAccessRead(
     }
 
     // Only a failure of the read, not a refusal, keeps the last answer beside it.
-    if (fresh.kind === 'failed' && TRANSIENT.includes(state.phase) && kept !== undefined) {
+    if (fresh.kind === 'failed' && TRANSIENT.includes(state.phase) && !mayBeRefusal(state) && kept !== undefined) {
       return { ...fresh, value: kept };
     }
 

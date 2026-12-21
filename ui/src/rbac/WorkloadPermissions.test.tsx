@@ -46,9 +46,11 @@ function observation(generation = 'g') {
 
 // What the host tells of the review the Permissions tab follows (`useRulesRevision`): the revision of the rules its answer was made from, and whether it keeps that current. Each call is a delivery of the host.
 let deliveries = 0;
-function rules(revision: string | undefined, { phase = 'ready', freshness = 'live' }: { readonly phase?: runtime.DataPhase; readonly freshness?: runtime.DataFreshness } = {}) {
-  deliveries += 1;
-  rulesBinding.mockReturnValue({ data: revision === undefined ? undefined : runtime.jsonToValue({ rulesRevision: revision }), state: dataState(phase, { freshness }), generation: deliveries, refresh: refreshRules } as never);
+function rules(revision: string | undefined, { phase = 'ready', freshness = 'live', generation, followsAll = true }: {
+  readonly phase?: runtime.DataPhase; readonly freshness?: runtime.DataFreshness; readonly generation?: number; readonly followsAll?: boolean;
+} = {}) {
+  if (generation === undefined) deliveries += 1;
+  rulesBinding.mockReturnValue({ data: revision === undefined ? undefined : runtime.jsonToValue({ rulesRevision: revision, followsAll }), state: dataState(phase, { freshness }), generation: generation ?? deliveries, refresh: refreshRules } as never);
 }
 
 /** The scope the review was last named in. */
@@ -175,6 +177,87 @@ it('does not read the grants again for a window that was read after the rules th
   expect(call).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ['denied', 'Permission to read RBAC data denied'],
+  ['not-found', 'Resource no longer found'],
+  ['replaced', 'Workload changed'],
+] as const)('withdraws both windows when the host says %s, and reads nothing until it delivers again', async (phase, words) => {
+  const clusterGrid = { ...clusterScope, urlCount: 1 };
+  call.mockResolvedValueOnce(grid()).mockResolvedValueOnce(grid({ ...clusterGrid, rows: [clusterResource('pods')] }))
+    .mockResolvedValueOnce(grid({ ...clusterGrid, urlColumns: ['get'], urlRows: [clusterURL('/healthz')] }))
+    .mockResolvedValueOnce(grid({ ...clusterGrid, rows: [clusterResource('pods')] }))
+    .mockResolvedValueOnce(grid({ ...clusterGrid, urlColumns: ['get'], urlRows: [clusterURL('/healthz')] }));
+  const view = render(subject());
+  await screen.findByRole('rowheader', { name: 'pods' });
+  fireEvent.click(screen.getByRole('button', { name: 'Cluster' }));
+  await screen.findByRole('rowheader', { name: '/healthz' });
+  const reads = call.mock.calls.length;
+
+  rules('rbac-a', { phase, generation: 1 });
+  view.rerender(subject());
+  expect(screen.queryAllByRole('rowheader')).toEqual([]);
+  expect(screen.queryByText('shop/worker')).toBeNull();
+  expect(screen.getByText(words)).toBeInTheDocument();
+  // The runtime keeps its data through a withdrawal: a ready state that brought no delivery is not an answer.
+  rules('rbac-a', { generation: 1 });
+  view.rerender(subject());
+  await act(async () => {});
+  expect(screen.queryAllByRole('rowheader')).toEqual([]);
+  expect(call).toHaveBeenCalledTimes(reads);
+
+  rules('rbac-a', { generation: 5 });
+  view.rerender(subject());
+  expect(await screen.findByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
+  expect(await screen.findByRole('rowheader', { name: '/healthz' })).toBeInTheDocument();
+  expect(call).toHaveBeenCalledTimes(reads + 2);
+});
+
+it('withdraws the grants for a failed run that is not provably only a failed read, and keeps them as a snapshot for one that is', async () => {
+  call.mockResolvedValue(grid());
+  const view = render(subject());
+  await screen.findByRole('rowheader', { name: 'pods' });
+  rulesBinding.mockReturnValue({ data: undefined, state: dataState('failed', { freshness: 'stale', error: { code: 'UNAVAILABLE', message: 'x' } }), generation: 1, refresh: refreshRules } as never);
+  view.rerender(subject());
+  expect(screen.getByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
+  expect(screen.getByText('Live permission updates are unavailable. Showing a snapshot.')).toBeInTheDocument();
+
+  rulesBinding.mockReturnValue({ data: undefined, state: dataState('failed', { freshness: 'stale', error: { code: 'PROVIDER_ERROR', message: 'x' } }), generation: 1, refresh: refreshRules } as never);
+  view.rerender(subject());
+  expect(screen.queryByRole('rowheader', { name: 'pods' })).toBeNull();
+  expect(screen.getByText('RBAC data unavailable')).toBeInTheDocument();
+});
+
+it('reads again when the host answers other rules than the window and then the first rules again: the delivery counts, not the revision', async () => {
+  call.mockResolvedValueOnce(grid({ rulesRevision: 'rbac-b', rows: [resourceRow('temporary')] })).mockResolvedValueOnce(grid({ rulesRevision: 'rbac-a' }));
+  const view = render(subject());
+  await screen.findByRole('rowheader', { name: 'temporary' });
+
+  rules('rbac-b');
+  view.rerender(subject());
+  expect(screen.queryByText(/could not be confirmed/u)).toBeNull();
+  expect(call).toHaveBeenCalledTimes(1);
+
+  rules('rbac-a');
+  view.rerender(subject());
+  expect(await screen.findByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
+  expect(screen.queryByRole('rowheader', { name: 'temporary' })).toBeNull();
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it('says the grants could not be confirmed when a window read other rules than the host last told, and offers a Refresh that reads them again', async () => {
+  // A grant that was there for a moment between two answers that are the same: the host never tells another delivery, so the window is not confirmed by one.
+  call.mockResolvedValueOnce(grid({ rulesRevision: 'rbac-b', rows: [resourceRow('temporary')] })).mockResolvedValueOnce(grid());
+  render(subject());
+  await screen.findByRole('rowheader', { name: 'temporary' });
+  expect(screen.getByText('These grants could not be confirmed against the current rules. Refresh to read them again.')).toBeInTheDocument();
+  expect(call).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grants' }));
+  expect(await screen.findByRole('rowheader', { name: 'pods' })).toBeInTheDocument();
+  expect(screen.queryByText(/could not be confirmed/u)).toBeNull();
+  expect(screen.queryByRole('rowheader', { name: 'temporary' })).toBeNull();
+});
+
 it('reads the review in the scope the tab shows, for the object at its version', async () => {
   rules(undefined, { phase: 'loading' });
   call.mockResolvedValue(grid());
@@ -190,7 +273,7 @@ it('reads the review in the scope the tab shows, for the object at its version',
 it.each([
   ['follows', { freshness: 'live' as const }, false],
   ['does not follow', { freshness: 'stale' as const }, true],
-  ['failed', { phase: 'failed' as const, freshness: 'stale' as const }, true],
+  ['reads a kind it does not follow', { followsAll: false }, true],
 ])('says the grants are a snapshot, with a Refresh, only when the host %s the review', async (_, state, snapshot) => {
   rules('rbac-a', state);
   call.mockResolvedValue(grid());

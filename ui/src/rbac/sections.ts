@@ -141,7 +141,11 @@ export function accessSection(read: BackendRead<Access>, { live, expanded, toggl
   const refreshFailed = read.kind === 'failed' ? [say('refresh', "Couldn't read it again", failureWords(read.failure, 'access').detail)] : [];
   const extra = [...notes(value.issues, live), ...refreshFailed];
   if (rows.length === 0) {
-    return stated(ID, TITLE, PRIORITY, say('none', whole ? 'No binding names this account' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding gives it a role.' : issueNote(value.issues)), read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined);
+    const none = say('none', whole ? 'No binding names this account' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding gives it a role.' : issueNote(value.issues));
+    const retryAction = read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
+    // An empty answer that is a snapshot, or that could not be read again, says so beside the conclusion: the person would otherwise take "no binding" for what is true now.
+    const kept = [...notes([], live), ...refreshFailed];
+    return kept.length === 0 ? stated(ID, TITLE, PRIORITY, none, retryAction) : listing(ID, TITLE, PRIORITY, [none, ...kept], null, retryAction);
   }
 
   const shown = expanded ? rows : rows.slice(0, SHOWN);

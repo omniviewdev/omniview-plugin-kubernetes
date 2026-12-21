@@ -9,6 +9,17 @@ export const WITHDRAWN: readonly DataState['phase'][] = ['denied', 'not-found', 
 /** The host could not read again what the page may read: it may work next time. */
 export const TRANSIENT: readonly DataState['phase'][] = ['failed', 'unavailable'];
 
+/** The codes of a failed run that prove it only a failed read: the cluster or the host could not be reached in time, or was too busy. */
+const TRANSIENT_CODES: readonly string[] = ['UNAVAILABLE', 'TIMEOUT', 'RESOURCE_LIMIT', 'CANCELLED'];
+
+/**
+ * Whether a failed run may be the person's refusal. The host reports the refusal of a read action as a failed run (`PROVIDER_ERROR`) and not as a denial, so a failure that no code proves transient is treated as one: what the binding gave before is not drawn, and
+ * the runtime's data (which it keeps through a failure) is not drawn again until the host delivers again.
+ */
+export function mayBeRefusal({ phase, error }: DataState): boolean {
+  return phase === 'failed' && !TRANSIENT_CODES.includes(error?.code ?? '');
+}
+
 type Latch = {
   readonly identity: string;
   /** The delivery the binding's data came from when the withdrawal was seen (`BindingResult.generation`). */
@@ -58,6 +69,15 @@ export type SnapshotRefresh = {
 };
 
 const NONE = Symbol('no rejection');
+
+/**
+ * `useFreshAnswer` for a read whose failure may be a refusal (`mayBeRefusal`): such a failure latches like a withdrawal, so that nothing the runtime kept is drawn after it until a delivery follows, and the state it tells is the failure itself.
+ */
+export function useFreshRead<T>(identity: string, data: T | undefined, state: DataState, generation: number): { readonly answer: T | undefined; readonly state: DataState } {
+  const refusal = mayBeRefusal(state);
+  const { answer, state: latched } = useFreshAnswer(identity, data, refusal ? { ...state, phase: 'denied' } : state, generation);
+  return { answer, state: refusal ? state : latched };
+}
 
 /** Reads again, and says whether the last read of this answer was rejected. `run` is what Retry calls. */
 export function useSnapshotRefresh({ refresh, revision, onRefresh, answer }: SnapshotRefresh): { readonly run: () => void; readonly rejected: boolean } {

@@ -69,6 +69,16 @@ describe('the Access card of a ServiceAccount', () => {
     expect(section.rows.at(-1)).toMatchObject({ id: 'issues', detail: 'RoleBindings: access denied; ClusterRole view: not found' });
   });
 
+  it('keeps the snapshot note and the failed re-read beside an empty conclusion', () => {
+    const none = access([]);
+    expect(list(accessSection(ready(none), state({ live: false }))).rows.map((row) => row.id)).toEqual(['none', 'snapshot']);
+    const failed: BackendRead<Access> = { kind: 'failed', failure: 'failed', value: none };
+    expect(list(accessSection(failed, state())).rows.map((row) => row.id)).toEqual(['none', 'refresh']);
+    expect(list(accessSection(failed, state({ live: false }))).rows.map((row) => row.id)).toEqual(['none', 'snapshot', 'refresh']);
+    // With nothing to add the card is the one sentence it was.
+    expect(accessSection(ready(none), state()).kind).toBe('card');
+  });
+
   it('says that the answer is a snapshot when the host does not keep it current', () => {
     expect(list(accessSection(ready(access([grant(obj('ClusterRoleBinding', 'b'), obj('ClusterRole', 'view'))])), state({ live: false }))).rows.at(-1)).toMatchObject({ id: 'snapshot' });
 

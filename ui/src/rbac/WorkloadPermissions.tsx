@@ -141,7 +141,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
     setAttempt(count => count + 1);
     rules.refresh();
   };
-  const frame = usePermissionFrame({ authority, query, urlQuery, generation, inventory, rules: rules.revision, attempt, read, collapsed });
+  const frame = usePermissionFrame({ authority, query, urlQuery, generation, inventory, rules: rules.revision, ruleDelivery: rules.generation, withdrawn: rules.withdrawn, attempt, read, collapsed });
   const { query: shown, resourceView, urlView, failure } = frame;
   const { scope, sources: shownRoles } = shown;
   const blocking = failure && !resourceView?.rows.length && !urlView?.rows.length ? failure : undefined;
@@ -209,6 +209,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
   const narrowed = shownRoles.length > 0 || !!shown.groups?.length || shown.filters.length > 0 || shown.search !== '';
   const clear = () => { setRoleIDs(noSelection); setGroups(noSelection); setFilters(noSelection); setDraft(''); setSearch(''); };
   const snapshot = !blocking && context && !rules.following && !rules.pending;
+  const unconfirmed = !blocking && !failure && frame.unconfirmed;
 
   return <div className={styles.workspace} ref={workspace} onFocusCapture={event => {
     heldFocus.current = event.target instanceof HTMLElement ? event.target : null;
@@ -222,7 +223,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
         <WorkloadScopeControls pluginID={pluginID} connectionID={connectionID} ownNamespace={ownNamespace} namespaceBounds={namespaceBounds}
           unavailable={!!blocking} chosen={namespaces} cluster={cluster} onChange={changeNamespaces} onCluster={toggleCluster} />
         <SegmentedControl label="Permission targets" value={mode} options={modes} onValueChange={setMode} />
-        {snapshot && !failure && <IconButton icon="refresh" label="Refresh grants" onClick={refresh} />}
+        {(snapshot || unconfirmed) && !failure && <IconButton icon="refresh" label="Refresh grants" onClick={refresh} />}
       </WorkspaceToolbar>
     </div>
     <div className={styles.toolbar}>
@@ -245,12 +246,13 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
           next={frame.urlNext} />
       </div>}
     </div>
-    {((failure && !blocking) || (!blocking && (incomplete || resourceView?.discoveryIncomplete || snapshot))) && <div className={styles.feedback}>
+    {((failure && !blocking) || (!blocking && (incomplete || resourceView?.discoveryIncomplete || snapshot || unconfirmed))) && <div className={styles.feedback}>
       {failure && !blocking && <PermissionProblem problem={failure} partial retry={refresh} workload />}
       {!blocking && issues && incomplete && <Notice tone="warning" live="status" title="RBAC data is incomplete"
         details={{ label: 'Unread RBAC data', text: issues.map(issueText).join('; ') }}>Some bindings or roles could not be read. Missing grants are unknown.</Notice>}
       {!blocking && resourceView?.discoveryIncomplete && <Notice tone="warning" live="status">API discovery is incomplete. Some resources and operations may be missing.</Notice>}
       {snapshot && <Text variant="caption" tone="muted">Live permission updates are unavailable. Showing a snapshot.</Text>}
+      {unconfirmed && <Notice tone="warning" live="status">These grants could not be confirmed against the current rules. Refresh to read them again.</Notice>}
     </div>}
   </div>;
 }

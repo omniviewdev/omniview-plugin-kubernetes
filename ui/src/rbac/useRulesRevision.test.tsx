@@ -21,7 +21,7 @@ const shop: WorkloadSelection = { scope: 'namespace', namespace: 'shop' };
 
 type Delivery = { readonly data?: unknown; readonly state: runtime.DataState; readonly generation?: number };
 const deliver = ({ data, state, generation = 1 }: Delivery) => binding.mockReturnValue({ data: data === undefined ? undefined : runtime.jsonToValue(data as never), state, generation, refresh } as never);
-const answer = (rulesRevision = 'rbac-a') => ({ rulesRevision, scope: 'namespace', rows: [] });
+const answer = (rulesRevision = 'rbac-a', followsAll = true) => ({ rulesRevision, followsAll, scope: 'namespace', rows: [] });
 const mount = (over: { readonly record?: runtime.HostRecord | undefined; readonly selection?: WorkloadSelection } = {}) =>
   renderHook((props: { readonly record: runtime.HostRecord | undefined; readonly selection: WorkloadSelection }) => useRulesRevision({ pluginID: 'kubernetes', record: props.record, version: '27', selection: props.selection }),
     { initialProps: { record: 'record' in over ? over.record : record, selection: over.selection ?? shop } });
@@ -77,6 +77,61 @@ describe('the rules the review was read from', () => {
     const { result } = mount();
 
     expect(result.current).toMatchObject({ revision: undefined, following: false, pending: phase === 'loading' });
+    expect(result.current.withdrawn !== undefined).toBe(phase !== 'loading' && phase !== 'unavailable');
+  });
+
+  it('says the answer is a snapshot when the review reads kinds that the host does not follow, and still tells its revision', () => {
+    deliver({ data: answer('rbac-a', false), state: dataState('ready') });
+    const { result } = mount();
+
+    expect(result.current).toMatchObject({ revision: 'rbac-a', following: false, pending: false });
+    deliver({ data: { rulesRevision: 'rbac-a', rows: [] }, state: dataState('ready') });
+    expect(mount().result.current.following).toBe(false);
+  });
+
+  it('tells the delivery the revision came from', () => {
+    deliver({ data: answer('rbac-a'), state: dataState('ready'), generation: 7 });
+    expect(mount().result.current.generation).toBe(7);
+    deliver({ state: dataState('loading') });
+    expect(mount().result.current.generation).toBeUndefined();
+  });
+
+  it.each([
+    ['denied', {}, 'denied'],
+    ['not-found', {}, 'removed'],
+    ['replaced', {}, 'changed'],
+    // The host reports an action's refusal as a failed run (`PROVIDER_ERROR`), so a failure that is not provably a failed read may be one.
+    ['failed', { error: { code: 'PROVIDER_ERROR', message: 'x' } }, 'failed'],
+    ['failed', { error: { code: 'FORBIDDEN', message: 'x' } }, 'failed'],
+    ['failed', {}, 'failed'],
+  ] as const)('says the grants must be withdrawn when the host says %s %j', (phase, over, why) => {
+    deliver({ data: answer('rbac-a'), state: dataState(phase, over as Partial<runtime.DataState>) });
+    expect(mount().result.current).toMatchObject({ withdrawn: why, revision: undefined, following: false });
+  });
+
+  it.each([['UNAVAILABLE'], ['TIMEOUT'], ['RESOURCE_LIMIT']])('does not withdraw them for a failed read that is only that (%s): they are a snapshot', (code) => {
+    deliver({ data: answer('rbac-a'), state: dataState('failed', { error: { code, message: 'x' } }) });
+    expect(mount().result.current).toMatchObject({ withdrawn: undefined, following: false });
+    deliver({ data: answer('rbac-a'), state: dataState('unavailable') });
+    expect(mount().result.current.withdrawn).toBeUndefined();
+  });
+
+  it('keeps the grants withdrawn until the host delivers again, whatever state the runtime holds in between', () => {
+    deliver({ data: answer('rbac-a'), state: dataState('ready'), generation: 1 });
+    const { result, rerender } = mount();
+    expect(result.current.withdrawn).toBeUndefined();
+
+    deliver({ data: answer('rbac-a'), state: dataState('denied'), generation: 1 });
+    rerender({ record, selection: shop });
+    expect(result.current.withdrawn).toBe('denied');
+
+    deliver({ data: answer('rbac-a'), state: dataState('ready'), generation: 1 });
+    rerender({ record, selection: shop });
+    expect(result.current).toMatchObject({ withdrawn: 'denied', revision: undefined });
+
+    deliver({ data: answer('rbac-a'), state: dataState('ready'), generation: 2 });
+    rerender({ record, selection: shop });
+    expect(result.current).toMatchObject({ withdrawn: undefined, revision: 'rbac-a', following: true });
   });
 
   it('tells no revision for an answer that does not say one', () => {

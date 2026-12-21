@@ -118,6 +118,27 @@ describe('the Access card of a ServiceAccount, read through the host', () => {
     expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [expect.objectContaining({ id: 'RoleBinding/team/reader' })] } });
   });
 
+  it.each(['PROVIDER_ERROR', 'FORBIDDEN', 'INTERNAL', ''])('draws nothing of what it held for a failed run coded %j, which may be a refusal the host reports as a failure, and not again until the host delivers', (code) => {
+    delivered(answer('reader'));
+    const host = account();
+    const { result, rerender } = mount(bound(host));
+    expect(roles(result.current.read)).toEqual(['reader']);
+
+    hold(wire(answer('reader')), dataState('failed', code === '' ? {} : { error: { code, message: 'x' } }));
+    rerender(bound(host));
+    expect(result.current.read).toMatchObject({ kind: 'failed' });
+    expect(result.current.read).not.toHaveProperty('value');
+
+    // The runtime keeps the data through a failure; a ready state on the same delivery is not an answer.
+    hold(wire(answer('reader')), dataState('ready'));
+    rerender(bound(host));
+    expect(result.current.read).toEqual({ kind: 'loading' });
+
+    delivered(answer('writer'));
+    rerender(bound(host));
+    expect(roles(result.current.read)).toEqual(['writer']);
+  });
+
   it.each([
     ['denied', 'denied'],
     ['not-found', 'removed'],
