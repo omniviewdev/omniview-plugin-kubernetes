@@ -311,21 +311,31 @@ func TestResourceFiniteHTTPBoundary(t *testing.T) {
 					return
 				}
 				if mode == "gzip-oversize" {
-					writeOversizeGzip(w, "", "")
+					if err := writeOversizeGzip(w, "", ""); err != nil {
+						t.Errorf("serve compressed response: %v", err)
+					}
 					return
 				}
 				if mode == "oversize" {
-					io.CopyN(w, endlessResourceBytes{}, ResourceResponseLimit+1)
+					if _, err := io.CopyN(w, endlessResourceBytes{}, ResourceResponseLimit+1); err != nil {
+						t.Errorf("serve oversized response: %v", err)
+					}
 					return
 				}
 				if mode == "gzip" {
 					w.Header().Set("Content-Encoding", "gzip")
 					gz := gzip.NewWriter(w)
-					io.WriteString(gz, "finite")
-					gz.Close()
+					if _, err := io.WriteString(gz, "finite"); err != nil {
+						t.Errorf("write gzip response: %v", err)
+					}
+					if err := gz.Close(); err != nil {
+						t.Errorf("finish gzip response: %v", err)
+					}
 					return
 				}
-				io.WriteString(w, "finite")
+				if _, err := io.WriteString(w, "finite"); err != nil {
+					t.Errorf("write response: %v", err)
+				}
 			}))
 			defer server.Close()
 			req, err := http.NewRequestWithContext(context.Background(), "GET", server.URL, nil)
@@ -361,27 +371,39 @@ func TestResourceFiniteHTTPBoundary(t *testing.T) {
 
 // Repeat a gzip member instead of compressing 32 MiB of identical data for
 // each request. The decoded payload still exceeds the real limit by one byte.
-func writeOversizeGzip(w http.ResponseWriter, prefix, suffix string) {
+func writeOversizeGzip(w http.ResponseWriter, prefix, suffix string) error {
 	w.Header().Set("Content-Encoding", "gzip")
 	const chunk = 256 << 10
 	var member bytes.Buffer
 	gz := gzip.NewWriter(&member)
-	io.CopyN(gz, endlessResourceBytes{}, chunk)
-	gz.Close()
+	if _, err := io.CopyN(gz, endlessResourceBytes{}, chunk); err != nil {
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
 	if prefix != "" {
 		gz.Reset(w)
-		io.WriteString(gz, prefix)
-		gz.Close()
+		if _, err := io.WriteString(gz, prefix); err != nil {
+			return err
+		}
+		if err := gz.Close(); err != nil {
+			return err
+		}
 	}
 	for range ResourceResponseLimit / chunk {
 		if _, err := w.Write(member.Bytes()); err != nil {
-			return
+			return err
 		}
 	}
 	gz.Reset(w)
-	io.CopyN(gz, endlessResourceBytes{}, ResourceResponseLimit%chunk+1)
-	io.WriteString(gz, suffix)
-	gz.Close()
+	if _, err := io.CopyN(gz, endlessResourceBytes{}, ResourceResponseLimit%chunk+1); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(gz, suffix); err != nil {
+		return err
+	}
+	return gz.Close()
 }
 
 type endlessResourceBytes struct{}
@@ -427,7 +449,10 @@ func TestResourceWatchFrameBoundary(t *testing.T) {
 				}
 				const prefix = `{"type":"ADDED","object":{"data":"`
 				if mode == "gzip-oversize" {
-					writeOversizeGzip(w, prefix, `"}}`)
+					// The client can close as soon as it detects an oversized frame.
+					if err := writeOversizeGzip(w, prefix, `"}}`); err != nil && r.Context().Err() == nil {
+						t.Errorf("serve compressed watch: %v", err)
+					}
 					return
 				}
 				if mode == "many" {

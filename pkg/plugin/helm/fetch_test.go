@@ -209,7 +209,9 @@ func TestDownloadRepoIndexStagesChecksSizeAndKeepsPreviousIndex(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	body = func(w http.ResponseWriter) {
-		w.Write(sizedIndex(maxIndexBytes + 1))
+		if _, err := w.Write(sizedIndex(maxIndexBytes + 1)); err != nil {
+			t.Errorf("serve oversized Helm index: %v", err)
+		}
 	}
 	_, err = downloadRepoIndex(context.Background(), entry, settings)
 	require.ErrorContains(t, err, "exceeds 16 MiB")
