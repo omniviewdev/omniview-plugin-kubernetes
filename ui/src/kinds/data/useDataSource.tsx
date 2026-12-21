@@ -1,5 +1,5 @@
 import { ErrorBody, LoadingBody } from '@omniviewdev/kit';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import type { useDetailEditor } from '../detail/editor/useDetailEditor';
 
@@ -25,14 +25,24 @@ export function dataSourceOf(spec: DataSpec): typeof useDetailEditor {
     const key = JSON.stringify([plugin, route.page, route.connection, namespace, name]);
     const store = useDraftStore(key);
     const unsaved = useSyncExternalStore(store.subscribe, store.dirty);
-    const { readableRecord: readable, readableTarget: target, refreshing, failure } = view;
+    const { readableRecord: readable, readableTarget: target, refreshing, failure, withdrawn } = view;
     const data = useMemo(() => (readable === undefined ? undefined : spec.dataOf(readable)), [readable]);
+    // What a person revealed of a Secret is in its draft (`base` and `value`), and the draft is held above the tab. It does not outlive what the host vouched for: when the host takes the object back (a denial, an object that is gone) it is
+    // retired, and so is the draft of another incarnation than the object now read (an object made again under its name), which is not drawn over for the one commit before this effect runs. A read that fails or is on its way again retires nothing.
+    const incarnation = readable?.record.reference.incarnation;
+    const held = store.read();
+    const replaced = held !== undefined && incarnation !== undefined && held.incarnation !== incarnation;
+    useEffect(() => {
+      if (withdrawn || replaced) {
+        store.write(undefined);
+      }
+    }, [withdrawn, replaced, store]);
     const presented = source.view;
     if (presented === undefined) {
       return { source, unsaved };
     }
 
-    const content = exact && readable !== undefined && target !== undefined
+    const content = exact && readable !== undefined && target !== undefined && !withdrawn && !replaced
       ? <DataTab key={key} pluginID={plugin} spec={spec} record={readable} store={store} />
       : refreshing && exact
         ? <LoadingBody label={DATA_TAB.label} columns={3} />

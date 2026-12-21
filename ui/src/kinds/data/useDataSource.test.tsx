@@ -2,12 +2,16 @@ import type * as kit from '@omniviewdev/kit';
 import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook, screen, within } from '@testing-library/react';
+import { isValidElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KindObjectView } from '../detail/useKindObject';
 
+import { textContent } from './content';
+import { beginDraft, openKey, setValue } from './draft';
 import { configMapData } from './entries';
 import { configMapRecord } from './records';
+import type { DraftStore } from './store';
 import type { DataSpec } from './spec';
 import { dataSourceOf } from './useDataSource';
 
@@ -92,6 +96,61 @@ describe('dataSourceOf', () => {
     const stale = run(readable({ readableRecord: undefined, readableTarget: undefined }), true);
     render(<>{stale.source.view?.tabs.data?.content as never}</>);
     expect(screen.getByText('Refresh the resource to read its current version.')).toBeInTheDocument();
+  });
+
+  // What a person has revealed of a Secret is in its draft (`base` and `value`). The draft of a visit is held above the tab, so it must not outlive what the host vouched for.
+  // The tab's element carries the store it was given: the test reaches the visit's draft through it.
+  const draftOf = (content: unknown): DraftStore => {
+    if (!isValidElement<{ readonly store: DraftStore }>(content)) throw new Error('The Data tab is not drawn.');
+    return content.props.store;
+  };
+  const withDraft = (incarnation: string) => setValue(openKey(beginDraft('7', incarnation), 'greeting', textContent('revealed plaintext')), 'greeting', textContent('changed'));
+
+  it('retires the draft when the host takes the object back, and does not bring it back with the delivery that follows', () => {
+    const hook = dataSourceOf(spec);
+    let view = readable();
+    const { result, rerender } = renderHook(() => hook(source, view, undefined as never, context('settings'), 'kind-a', true));
+    const store = draftOf((result.current as Run).source.view?.tabs.data?.content);
+    store.write(withDraft('uid-settings'));
+    rerender();
+    expect(result.current.unsaved).toBe(true);
+
+    view = readable({ readableRecord: undefined, readableTarget: undefined, withdrawn: true });
+    rerender();
+    expect(store.read()).toBeUndefined();
+    expect(result.current.unsaved).toBe(false);
+
+    view = readable();
+    rerender();
+    expect(store.read()).toBeUndefined();
+    expect(result.current.unsaved).toBe(false);
+  });
+
+  it('retires the draft of another incarnation before it is drawn: an object made again under its name is not the one the draft was made for', () => {
+    const hook = dataSourceOf(spec);
+    let view = readable();
+    const { result, rerender } = renderHook(() => hook(source, view, undefined as never, context('settings'), 'kind-a', true));
+    const store = draftOf((result.current as Run).source.view?.tabs.data?.content);
+    store.write(withDraft('uid-settings'));
+
+    view = readable({ readableRecord: configMapRecord({ data: { greeting: 'hello' }, uid: 'uid-replacement' }) });
+    rerender();
+    // The old draft is gone, and the tab is not drawn over it.
+    expect(store.read()).toBeUndefined();
+    expect(result.current.unsaved).toBe(false);
+  });
+
+  it('keeps a draft through a read that fails or is on its way again: only a withdrawal retires it', () => {
+    const hook = dataSourceOf(spec);
+    let view = readable();
+    const { result, rerender } = renderHook(() => hook(source, view, undefined as never, context('settings'), 'kind-a', true));
+    const store = draftOf((result.current as Run).source.view?.tabs.data?.content);
+    store.write(withDraft('uid-settings'));
+
+    view = readable({ refreshing: true, failure: { kind: 'unreachable', message: 'x' } });
+    rerender();
+    expect(store.read()).toBeDefined();
+    expect(result.current.unsaved).toBe(true);
   });
 
   it('keeps the draft of one object apart from the draft of another', () => {

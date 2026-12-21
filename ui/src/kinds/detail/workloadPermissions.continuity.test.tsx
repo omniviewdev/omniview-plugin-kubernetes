@@ -69,12 +69,13 @@ function publishWorkload({ fetching = false, denied = false, sameDelivery = fals
   if (!sameDelivery) delivery += 1;
   const phase = denied ? 'denied' : fetching ? 'loading' : 'ready';
   const told = {
-    data: record,
+    data: [record],
     state: { phase, freshness: denied ? 'stale' : 'live', coverage: 'complete', source, ...(denied ? { error: { code: 'FORBIDDEN', message: 'Access refused' } } : {}) },
     generation: delivery, refresh: settle,
   };
   const idle = { data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown', source }, generation: 0, refresh: settle };
-  vi.mocked(runtime.useBinding).mockImplementation(((asked: runtime.Binding | undefined) => (asked?.source === 'object' ? told : idle)) as never);
+  // The object's collection is the one whose scope names the object; any other binding is not open.
+  vi.mocked(runtime.useBinding).mockImplementation(((asked: runtime.Binding | undefined) => (asked?.source === 'resources' && asked.scope?.some((constraint) => constraint.dimension === 'name') ? told : idle)) as never);
 }
 
 const binding = {

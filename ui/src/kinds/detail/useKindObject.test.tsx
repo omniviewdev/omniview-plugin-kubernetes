@@ -1,6 +1,6 @@
-import type { DataPhase, HostRecord, ObjectBinding } from '@omniviewdev/runtime/ui/v2';
+import type { DataPhase, HostRecord, ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dataState } from '../../certs/testing';
@@ -71,6 +71,8 @@ type Answer = {
   readonly error?: { readonly code: string; readonly message: string };
   /** The host keeps the answer current. */
   readonly live?: boolean;
+  /** The catalog keeps its last answer beside the error of a read again (`catalogError`). */
+  readonly catalogKept?: boolean;
   /** The delivery the data came from. Each answer is a new delivery unless a test says which one. */
   readonly generation?: number;
 };
@@ -87,6 +89,7 @@ function answer({
   message,
   types = BOTH,
   catalogError = null,
+  catalogKept = false,
   target: ready,
   targetError = null,
   object,
@@ -99,14 +102,15 @@ function answer({
   readiness.mockReturnValue({ phase, message, connect, retry: retryConnection } as never);
   resourceTypes.mockReturnValue({
     resourceTypes: {
-      data: catalogError === null ? types.map(({ type, operations = [] }) => ({ type, capabilities: operations.map((operation) => ({ operation, scope: [] })) })) : undefined,
+      data: catalogError === null || catalogKept ? types.map(({ type, operations = [] }) => ({ type, capabilities: operations.map((operation) => ({ operation, scope: [] })) })) : undefined,
       error: catalogError,
       refetch: refetchCatalog,
     },
   } as never);
-  resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'target-1', target: target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')) }, error: targetError, refetch: refetchTarget } as never);
+  // The id the resolution issued is not the label of the view the host opened (the records' `targetId`, which `hostRecord` gives 'target-1'): the host issues a fresh one for each resolution.
+  resolvedTarget.mockReturnValue({ data: ready === false ? undefined : { targetId: 'resolved-uuid', target: target(ready?.type ?? DEPLOYMENTS.type, ready?.scope ?? namespaced('checkout', 'cart-api')) }, error: targetError, refetch: refetchTarget } as never);
   binding.mockImplementation(((asked: unknown) => ({
-    data: asked === undefined ? undefined : object,
+    data: asked === undefined ? undefined : object === undefined ? [] : [object],
     state: asked === undefined ? dataState('idle') : dataState(read, { freshness: live ? 'live' : 'stale', ...(error === undefined ? {} : { error }) }),
     generation: generation ?? deliveries,
     refresh: refreshObject,
@@ -136,11 +140,9 @@ const render = (props: Props = {}) =>
     { initialProps: props },
   );
 
-const objectBinding = (type: string, scope: readonly { readonly dimension: string; readonly value: string }[], id: string): ObjectBinding => ({
-  source: 'object',
-  plugin: 'kubernetes',
-  subject: { route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'local:a', type, scope, id } } },
-});
+// The object is named by the collection of that one name, as the old read narrowed it: a `name` selector that the host hands to the provider, which has the API server do the narrowing. An `object` binding cannot say it: the host
+// admits the whole collection that holds an object (`objectScope`), so it is no read for a person who may get one object and not list.
+const resourcesBinding = (type: string, scope: unknown): ResourcesBinding => ({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type, scope } as ResourcesBinding);
 
 const FORBIDDEN = { code: 'FORBIDDEN', message: 'no access' };
 const UNAVAILABLE = { code: 'UNAVAILABLE', message: 'the cluster did not answer' };
@@ -155,7 +157,7 @@ describe('the read chain: the catalog, the resolved target of the object, then t
     expect(readiness).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
     expect(resourceTypes).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, enabled: true });
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: DEPLOYMENTS.type, scope: namespaced('checkout', 'cart-api'), enabled: true });
-    expect(binding).toHaveBeenLastCalledWith(objectBinding(DEPLOYMENTS.type, [{ dimension: 'namespace', value: 'checkout' }], 'cart-api'));
+    expect(binding).toHaveBeenLastCalledWith(resourcesBinding(DEPLOYMENTS.type, namespaced('checkout', 'cart-api')));
   });
 
   it('for a kind that lives in no namespace: resolves the type narrowed to the name alone, and puts no namespace in the scope or the address', () => {
@@ -164,7 +166,7 @@ describe('the read chain: the catalog, the resolved target of the object, then t
     render({ kind: NODES, namespace: undefined, name: 'kind-control-plane' });
 
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: NODES.type, scope: clusterScoped('kind-control-plane'), enabled: true });
-    expect(binding).toHaveBeenLastCalledWith(objectBinding(NODES.type, [], 'kind-control-plane'));
+    expect(binding).toHaveBeenLastCalledWith(resourcesBinding(NODES.type, clusterScoped('kind-control-plane')));
   });
 
   it('ignores a namespace it is given for a kind that lives in none', () => {
@@ -173,19 +175,31 @@ describe('the read chain: the catalog, the resolved target of the object, then t
     render({ kind: NODES, namespace: 'checkout', name: 'kind-control-plane' });
 
     expect(resolvedTarget).toHaveBeenCalledWith(expect.objectContaining({ scope: clusterScoped('kind-control-plane') }));
-    expect(binding).toHaveBeenLastCalledWith(objectBinding(NODES.type, [], 'kind-control-plane'));
+    expect(binding).toHaveBeenLastCalledWith(resourcesBinding(NODES.type, clusterScoped('kind-control-plane')));
   });
 
-  it('opens one binding, which names the object and no other: no part, no incarnation it does not know, and no projection', () => {
+  it('opens one binding, which names the object by its name and its namespace and no other, with no projection and no early page', () => {
     answer();
 
     render();
 
     expect(binding).toHaveBeenCalledTimes(1);
-    const [asked, ...rest] = binding.mock.calls[0] as [ObjectBinding, ...unknown[]];
-    expect(asked.subject).not.toHaveProperty('part');
-    expect(asked.subject.reference).not.toHaveProperty('incarnation');
+    const [asked, ...rest] = binding.mock.calls[0] as [ResourcesBinding, ...unknown[]];
+    expect(asked.scope).toEqual(namespaced('checkout', 'cart-api'));
+    expect(asked).not.toHaveProperty('first');
     expect(rest).toEqual([]);
+  });
+
+  it('never names a binding that leaves the name out, so the provider is asked for the one object and never lists the namespace', () => {
+    answer();
+
+    render({ namespace: 'bulk', name: 'bulk-0300' });
+    render({ kind: NODES, namespace: undefined, name: 'kind-worker' });
+
+    for (const [asked] of binding.mock.calls) {
+      if (asked === undefined || asked.source !== 'resources') continue;
+      expect(asked.scope?.some((constraint) => constraint.dimension === 'name' && constraint.match === 'oneOf')).toBe(true);
+    }
   });
 
   it('says whether the host follows it by the binding\'s freshness, and does not claim it for a binding that is not kept current', () => {
@@ -206,9 +220,9 @@ describe('the read chain: the catalog, the resolved target of the object, then t
 
     rerender({ namespace: 'checkout', name: 'payment-gateway' });
     expect(resolvedTarget).toHaveBeenLastCalledWith(expect.objectContaining({ scope: namespaced('checkout', 'payment-gateway') }));
-    expect(binding).toHaveBeenLastCalledWith(objectBinding(DEPLOYMENTS.type, [{ dimension: 'namespace', value: 'checkout' }], 'payment-gateway'));
+    expect(binding).toHaveBeenLastCalledWith(resourcesBinding(DEPLOYMENTS.type, namespaced('checkout', 'payment-gateway')));
     rerender({ namespace: 'monitoring', name: 'alertmanager' });
-    expect(binding).toHaveBeenLastCalledWith(objectBinding(DEPLOYMENTS.type, [{ dimension: 'namespace', value: 'monitoring' }], 'alertmanager'));
+    expect(binding).toHaveBeenLastCalledWith(resourcesBinding(DEPLOYMENTS.type, namespaced('monitoring', 'alertmanager')));
   });
 
   it('never asks for the namespace\'s other objects: no scope of the read leaves the name out', () => {
@@ -283,6 +297,10 @@ describe('the original record that may establish a placement or resource operati
     answer(baseline);
     const mounted = render();
     expect(mounted.result.current.currentRecord).toBe(wanted);
+    // The label of the view the host opened (the record's `targetId`) is not the id of the resolution (`resolved-uuid`): the host issues a fresh one for each, so the evidence is of the label the host delivered.
+    expect(wanted.targetId).not.toBe('resolved-uuid');
+    expect(mounted.result.current.currentTarget?.targetId).toBe(wanted.targetId);
+    expect(mounted.result.current.readableTarget?.targetId).toBe(wanted.targetId);
     for (const changed of [
       { live: false },
       { read: 'loading' },
@@ -298,9 +316,6 @@ describe('the original record that may establish a placement or resource operati
       expect(mounted.result.current.currentTarget).toBeUndefined();
     }
     for (const change of [
-      (r: HostRecord) => {
-        r.targetId = 'retired';
-      },
       (r: HostRecord) => {
         r.route.connection = 'kind-b';
       },
@@ -369,6 +384,28 @@ describe('the original record that may establish a placement or resource operati
     }
   });
 
+  it('requires the live witness for Delete of a kind the host follows, whatever the freshness says: a watch degraded by the host\'s budget is not a finished snapshot', () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    wanted.record.reference.incarnation = 'deployment:original';
+    wanted.record.sourceRevision = 'native:7';
+    const baseline: Answer = { types: [{ type: DEPLOYMENTS.type, operations: ['enumerate', 'sourceUpdates', 'delete'] }], object: wanted, live: false };
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    extensionRoot.mockReturnValue(undefined);
+    answer(baseline);
+    const { result, rerender } = render();
+    // Ready and not followed, with no witness: the member is not known to be there.
+    expect(result.current.deleteTarget).toBeUndefined();
+
+    extensionRoot.mockImplementation((host) => host === wanted ? root : undefined);
+    answer({ ...baseline, generation: 9 });
+    rerender({});
+    expect(result.current.deleteTarget?.()?.expectedRevision).toBe('native:7');
+    extensionRoot.mockReturnValue(undefined);
+    expect(result.current.deleteTarget?.()).toBeUndefined();
+  });
+
   it('accepts a binding that is ready and not followed for Delete without treating it as a live launch witness', () => {
     const wanted = node('kind-control-plane');
     wanted.route.connection = 'kind-a';
@@ -418,6 +455,58 @@ describe('the original record that may establish a placement or resource operati
     expect(result.current.deleteTarget?.()).toMatchObject(target);
     expect(result.current.deleteGeneration).toBe('8');
     expect(result.current.displayedRecord?.()).toBeUndefined();
+  });
+
+  it('does not leave a Refresh armed when the host rejects it: a later reset on the same delivery is not the page\'s', async () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    const baseline: Answer = { object: wanted, live: true, generation: 3 };
+    answer(baseline);
+    const { result, rerender } = render();
+    refreshObject.mockRejectedValueOnce(new Error('too soon'));
+    await result.current.refresh();
+
+    answer({ ...baseline, read: 'loading' });
+    rerender({});
+    expect(result.current.readableRecord).toBeUndefined();
+  });
+
+  it('waits for the host to take the Refresh before a `loading` is the page\'s own: a request that is not taken yet is no correlation', async () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    const baseline: Answer = { object: wanted, live: true, generation: 3 };
+    answer(baseline);
+    const { result, rerender } = render();
+    const taken = Promise.withResolvers<undefined>();
+    refreshObject.mockReturnValueOnce(taken.promise);
+    const asked = result.current.refresh();
+
+    answer({ ...baseline, read: 'loading' });
+    rerender({});
+    expect(result.current.readableRecord).toBeUndefined();
+
+    await act(async () => { taken.resolve(undefined); await asked; });
+    expect(result.current.readableRecord).toBe(wanted);
+  });
+
+  it('holds the Refresh to the binding it was made for: the route that moves to another object starts unarmed', async () => {
+    const first = deployment('cart-api');
+    first.route.connection = 'kind-a';
+    first.record.reference.address.authority = 'local:a';
+    answer({ object: first, live: true, generation: 3 });
+    const { result, rerender } = render();
+    await result.current.refresh();
+
+    const other = deployment('other');
+    other.route.connection = 'kind-a';
+    other.record.reference.address.authority = 'local:a';
+    answer({ object: other, live: true, generation: 3, target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
+    rerender({ name: 'other' });
+    answer({ object: other, live: true, generation: 3, read: 'loading', target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
+    rerender({ name: 'other' });
+    expect(result.current.readableRecord).toBeUndefined();
   });
 
   it('keeps the record readable while the host reads again for the page\'s own Refresh, and not for a `loading` the page did not ask for', async () => {
@@ -534,8 +623,8 @@ describe('which record is the object: the one whose address says so, whatever el
 });
 
 describe('when the object is not there', () => {
-  it('says empty, which is not found, when the host says there is no such object', () => {
-    answer({ read: 'not-found' });
+  it('says empty, which is not found, when the host\'s complete read has no such object', () => {
+    answer({ read: 'ready' });
 
     const { result } = render();
 
@@ -562,7 +651,8 @@ describe('when the object is not there', () => {
     expect(result.current.deleted).toBe(false);
 
     // The runtime keeps the data through the status that says the object is gone.
-    answer({ object: deployment('cart-api'), read: 'not-found', live: true });
+    // The object leaves the snapshot the host follows.
+    answer({ read: 'ready', live: true });
     rerender({});
 
     expect(result.current.record).toBeUndefined();
@@ -572,7 +662,7 @@ describe('when the object is not there', () => {
   });
 
   it('finds the object again when it is created again, from the delivery that follows the withdrawal', () => {
-    answer({ read: 'not-found' });
+    answer({ read: 'ready' });
     const { result, rerender } = render();
     expect(result.current.state).toEqual({ kind: 'empty' });
 
@@ -588,7 +678,7 @@ describe('when the object is not there', () => {
     const { result, rerender } = render();
     expect(result.current.record).toBeDefined();
 
-    answer({ read: 'not-found', target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
+    answer({ read: 'ready', target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
     rerender({ name: 'other' });
 
     expect(result.current.state).toEqual({ kind: 'empty' });
@@ -600,12 +690,12 @@ describe('when the object is not there', () => {
     const { result, rerender } = render();
     expect(result.current.record).toBeDefined();
 
-    answer({ read: 'not-found', target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
+    answer({ read: 'ready', target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
     rerender({ name: 'other' });
     expect(result.current.state).toEqual({ kind: 'empty' });
     expect(result.current.deleted).toBe(false);
 
-    answer({ read: 'not-found' });
+    answer({ read: 'ready' });
     rerender({ name: 'cart-api' });
     expect(result.current.state).toEqual({ kind: 'empty' });
     expect(result.current.deleted).toBe(false);
@@ -618,7 +708,7 @@ describe('when the object is not there', () => {
     expect(result.current.record).toBeDefined();
     expect(result.current.deleted).toBe(false);
 
-    answer({ read: 'not-found', target: { type: NODES.type, scope: clusterScoped('kind-control-plane') } });
+    answer({ read: 'ready', target: { type: NODES.type, scope: clusterScoped('kind-control-plane') } });
     rerender(props);
 
     expect(result.current.state).toEqual({ kind: 'empty' });
@@ -706,6 +796,55 @@ describe('what the host took back is never drawn again without a new delivery', 
     answer({ object: other, generation: 4, target: { type: DEPLOYMENTS.type, scope: namespaced('checkout', 'other') } });
     rerender({ name: 'other' });
     expect(result.current.record).toBe(other);
+  });
+});
+
+describe('a denial anywhere in the admission chain withdraws the object', () => {
+  const FORBIDDEN_ENVELOPE = { type: 'omniview:resource/forbidden', title: 'x', status: 403, detail: 'no access', code: 'FORBIDDEN' };
+
+  it.each(['catalog', 'target'] as const)('withdraws the record when the %s is refused while the runtime keeps its last answer and the binding stays ready, until the binding delivers again', (where) => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    const baseline: Answer = { object: wanted, live: true, generation: 3 };
+    answer(baseline);
+    const { result, rerender } = render();
+    expect(result.current.record).toBe(wanted);
+
+    answer({ ...baseline, ...(where === 'catalog' ? { catalogError: FORBIDDEN_ENVELOPE, catalogKept: true } : { targetError: FORBIDDEN_ENVELOPE }) });
+    rerender({});
+    expect(result.current.record).toBeUndefined();
+    expect(result.current.readableRecord).toBeUndefined();
+    expect(result.current.currentRecord).toBeUndefined();
+    expect(result.current.deleteTarget).toBeUndefined();
+    expect(result.current.withdrawn).toBe(true);
+    expect(result.current.state.kind).toBe('denied');
+
+    // The chain recovers, and the binding has said nothing new: the object waits for a delivery.
+    answer(baseline);
+    rerender({});
+    expect(result.current.record).toBeUndefined();
+    expect(result.current.withdrawn).toBe(true);
+
+    answer({ ...baseline, generation: 4 });
+    rerender({});
+    expect(result.current.record).toBe(wanted);
+    expect(result.current.withdrawn).toBe(false);
+  });
+
+  it('says it is withdrawn for a denial, an object that is gone and one made again, and not for a failure that is only a failed read', () => {
+    const wanted = deployment('cart-api');
+    answer({ object: wanted, generation: 1 });
+    const { result, rerender } = render();
+    expect(result.current.withdrawn).toBe(false);
+
+    answer({ object: wanted, read: 'unavailable', error: UNAVAILABLE, generation: 1 });
+    rerender({});
+    expect(result.current.withdrawn).toBe(false);
+
+    answer({ object: wanted, read: 'denied', error: FORBIDDEN, generation: 1 });
+    rerender({});
+    expect(result.current.withdrawn).toBe(true);
   });
 });
 
@@ -820,7 +959,7 @@ describe('useKindObjectSource: the read chain on its own', () => {
     const { result } = renderHook(() => useKindObjectSource(DEPLOYMENTS, { connectionID: 'kind-a', namespace: 'checkout', name: 'cart-api' }));
 
     expect([readiness.mock.calls, resourceTypes.mock.calls, resolvedTarget.mock.calls, binding.mock.calls]).toEqual(pageCalls);
-    expect(result.current.admission?.targetId).toBe('target-1');
+    expect(result.current.admission?.targetId).toBe('resolved-uuid');
     expect(connect).not.toHaveBeenCalled();
   });
 });

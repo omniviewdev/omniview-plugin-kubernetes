@@ -414,7 +414,6 @@ function findAnswer(key: string, binding: GraphFind): GraphAnswers['find'] {
  */
 function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
   useWorld();
-  // An object binding reads one record of the object's own page, which no test of the fake world counts: it holds nothing.
   const graph = binding?.source === 'graph' ? (binding as GraphFind) : undefined;
   const graphKey = graph === undefined || world.phase !== 'connected' ? undefined : JSON.stringify(graph);
   useEffect(() => {
@@ -426,7 +425,7 @@ function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
     // The key names the binding: a new object that says the same is no new binding.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graphKey]);
-  const key = binding === undefined || binding.source === 'graph' || binding.source === 'object' || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
+  const key = binding === undefined || binding.source === 'graph' || world.phase !== 'connected' ? undefined : JSON.stringify({ binding, collection: true });
   useEffect(() => {
     if (key === undefined) {
       return undefined;
@@ -445,7 +444,7 @@ function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
 
   const read = key === undefined ? undefined : live.get(key);
   // A binding that is not open holds nothing: no data for no binding, and no rows for one that waits for its connection.
-  const { data, state } = key === undefined ? { data: binding === undefined || binding.source === 'object' ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
+  const { data, state } = key === undefined ? { data: binding === undefined ? undefined : NO_RECORDS, state: IDLE_GRAPH } : heldBy(read);
   return { data, state, refresh: refetch };
 }
 

@@ -99,7 +99,7 @@ const NO_RECORDS: readonly HostRecord[] = [];
 type AuthorityIssue = 'denied' | 'sign-in';
 
 /** What an error of the catalog or the target says of the read's authority. */
-function authorityIssue(error: unknown): AuthorityIssue | undefined {
+export function authorityIssue(error: unknown): AuthorityIssue | undefined {
   if (error === null || error === undefined) return undefined;
   const { status, code } = parseAppError(error);
   if (status === 403 || code === 'FORBIDDEN') return 'denied';

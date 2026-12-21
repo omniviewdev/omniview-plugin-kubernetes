@@ -1,5 +1,5 @@
 import type { ResourceDeleteTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { extensionRootOf, useBinding, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, type HostRecord, type ObjectBinding, type QueryScope, type ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
+import { extensionRootOf, useBinding, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, type DataState, type HostRecord, type QueryScope, type ResolvedResourceTarget, type ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useMemo, useState } from 'react';
 
 import { useFreshAnswer } from '../../graphRefresh';
@@ -7,16 +7,17 @@ import type { KindDetail } from '../definition';
 import { resourceDeleteTarget } from '../delete';
 import { liveActionRecord, matchesAcquisition } from '../evidence';
 import { readKindState, stateFailure, type KindFailure, type KindState } from '../state';
-import { PLUGIN_ID, settled } from '../useKindRows';
+import { authorityIssue, PLUGIN_ID, settled } from '../useKindRows';
 
 // How the page of one object reads it, for every kind, behind this one file: by its namespace (a kind that lives in one) and its name. It is the Pod page's read (`pod/data/usePod.ts`), generalised.
 //
-// The page names the object by an `object` binding: its address (the provider and authority of the target the catalog resolves for the object, the type, the namespace of a kind that lives in one, and the name).
-// The host reads the collection that holds the one object (the plugin has the API server do the narrowing: a `metadata.name` field selector on the LIST and on the WATCH, or a list that is already open in the
-// same window), and answers the one record or none. The host follows it when the plugin can follow the collection (`updates: ifSupported` is what an object binding always reads), so an object deleted while its page
-// is open is told `not-found` and the page says so; `freshness` says whether it is followed, and a binding that is not is the cluster's word as of its last read. The page names no incarnation: it does not know one.
+// The page names the object by a `resources` binding of the collection of that one name: the type, the namespace of a kind that lives in one, and the `name` selector, which the host hands to the provider and the plugin has the
+// API server narrow (a `metadata.name` field selector on the LIST and on the WATCH). An `object` binding is not used: the host admits the whole collection that holds an object (`objectScope` makes the selection-only `name`
+// dimension unrestricted), so it would list the namespace, and it is no read for a person who may get one object and not list. The host follows the collection when the plugin can (`freshness` says whether it does), so an object
+// deleted while its page is open leaves the snapshot and the page says so.
 //
-// What the host took back (a denial, or the object gone) is never drawn again until the host delivers again (`useFreshAnswer`: the runtime keeps a binding's data through those states).
+// What the host took back (a denial) is never drawn again until the host delivers again (`useFreshAnswer`: the runtime keeps a binding's data through those states), and neither is what a denial of the catalog or of the target
+// withdrew. The records of the view carry the label the host opened it with (`HostRecord.targetId`), which is the label of the acquisition: the id of the resolution that admitted the target is another one.
 
 export type KindObjectView = {
   /** The connection and the read, as the lists word them (`readKindState`): `empty` is the object's own complete snapshot, which has no such object. */
@@ -41,6 +42,8 @@ export type KindObjectView = {
   readonly deleteGeneration?: string | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
   readonly deleted: boolean;
+  /** The host took the object back (a denial of the read, of the catalog or of the target), and has not delivered since: nothing of it is held, and a draft made of it is not to be kept. */
+  readonly withdrawn: boolean;
   /** The host keeps the object current: the binding is ready and says it is followed. */
   readonly live: boolean;
   /** A refresh or a resynchronisation is running on an object that is shown. */
@@ -92,24 +95,22 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
     enabled: served !== undefined && reading,
   });
   const admission = target.data;
-  // The address names the object by what the resolved target says of its provider and authority, which the host checks against the route's own when it opens the binding. It is held by what it says, not by the object of the admission.
-  const provider = admission?.target.provider;
-  const authority = admission?.target.authority;
-  const objectBinding = useMemo<ObjectBinding | undefined>(
-    () => (!reading || !served || provider === undefined || authority === undefined
-      ? undefined
-      : {
-        source: 'object',
-        plugin: pluginID,
-        subject: {
-          route,
-          reference: { address: { provider, authority, type: kind.type, scope: inNamespace ? [{ dimension: 'namespace', value: namespace ?? '' }] : [], id: name } },
-        },
-      }),
-    [reading, served, provider, authority, pluginID, route, kind.type, inNamespace, namespace, name],
+  const connection = route.connection;
+  // The binding names no provider and no authority: the host resolves the target itself, and the name is part of its scope.
+  const objectBinding = useMemo<ResourcesBinding | undefined>(
+    () => (!reading || !served ? undefined : { source: 'resources', plugin: pluginID, connection, type: kind.type, scope }),
+    [reading, served, pluginID, connection, kind.type, scope],
   );
   const object = useBinding(objectBinding);
   return { inNamespace, reading, readiness, resourceTypes, served, target, admission, binding: objectBinding, object };
+}
+
+const NO_RECORDS: readonly HostRecord[] = [];
+
+/** A refusal anywhere in the chain that admitted the read is a denial of the object, whatever the binding still says: the runtime keeps the last catalog and target beside the error of a read again. */
+function refusedState(state: DataState, ...errors: readonly unknown[]): DataState {
+  const refused = errors.find((error) => authorityIssue(error) !== undefined);
+  return refused === undefined ? state : { ...state, phase: 'denied', error: { code: authorityIssue(refused) === 'sign-in' ? 'UNAUTHORIZED' : 'FORBIDDEN', message: '' } };
 }
 
 /**
@@ -121,9 +122,10 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const { inNamespace, reading, readiness, resourceTypes, served, target, binding, object } = useKindObjectSource(kind, { pluginID, connectionID, namespace, name });
   const connected = readiness.phase === 'connected';
   // The runtime keeps a binding's data through a denial, an object that is gone and an object made again, so what the host took back is drawn again only by a delivery that follows it.
-  const bindingKey = binding === undefined ? '' : JSON.stringify(binding.subject);
-  const { answer, state: bound } = useFreshAnswer(bindingKey, object.data, object.state, object.generation);
-  const record = connected && answer !== undefined && isTheObject(answer, inNamespace, namespace, name) ? answer : undefined;
+  const bindingKey = binding === undefined ? '' : JSON.stringify(binding);
+  const { answer, state: bound, withdrawn } = useFreshAnswer(bindingKey, object.data, refusedState(object.state, resourceTypes.error, target.error), object.generation);
+  const records = answer ?? NO_RECORDS;
+  const record = useMemo(() => (connected ? records.find((host) => isTheObject(host, inNamespace, namespace, name)) : undefined), [connected, records, inNamespace, namespace, name]);
   // What the page has shown: an object that leaves its source view after it was on this page was deleted, and one that never was there was never found. The memory is of this object alone: a route that moves to another starts it again.
   const identity = `${connectionID ?? ''}\n${namespace ?? ''}\n${name}`;
   const [shown, setShown] = useState<string | undefined>(undefined);
@@ -138,7 +140,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     message: readiness.message,
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
     target: { error: target.error },
-    // An object that is gone is no failure: it is `empty`, or `deleted` once the page has shown it.
+    // An object that is gone is no failure: it is `empty`, or `deleted` once the page has shown it. The refusal of the catalog or of the target is already in `bound`, whatever the runtime kept beside it.
     read: { failure: bound.phase === 'not-found' ? undefined : stateFailure(bound) },
     rows: record === undefined ? 0 : 1,
     complete,
@@ -167,24 +169,36 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   );
   // The page's own Refresh asks the host to read the object again, which the host tells as `loading` over the record it holds. A `loading` the page did not ask for is a reset or a resynchronisation, which the state alone cannot tell
   // from it, so only the one the page asked for (on the delivery it asked at) leaves the record readable: the answer it keeps is the one the host last vouched for.
-  const [rereading, setRereading] = useState<{ readonly generation: number; readonly loading: boolean } | undefined>(undefined);
+  // The mark is of one binding, on one delivery, and only of a Refresh that the host took (`refresh()` resolves then): one it rejected or throttled leaves nothing armed, and a `loading` that comes with no such Refresh waits for a delivery.
+  const [rereading, setRereading] = useState<{ readonly binding: string; readonly generation: number; readonly taken: boolean; readonly loading: boolean } | undefined>(undefined);
   if (rereading !== undefined) {
-    if (rereading.generation !== object.generation || (rereading.loading && bound.phase !== 'loading')) {
+    if (rereading.binding !== bindingKey || rereading.generation !== object.generation || (rereading.loading && bound.phase !== 'loading')) {
       setRereading(undefined);
-    } else if (!rereading.loading && bound.phase === 'loading') {
-      setRereading({ generation: rereading.generation, loading: true });
+    } else if (rereading.taken && !rereading.loading && bound.phase === 'loading') {
+      setRereading({ ...rereading, loading: true });
     }
   }
 
-  const quiet = rereading !== undefined && rereading.generation === object.generation && bound.phase === 'loading' && record !== undefined;
+  const quiet = rereading !== undefined && rereading.taken && rereading.binding === bindingKey && rereading.generation === object.generation && bound.phase === 'loading' && record !== undefined;
   const generation = object.generation;
   const refresh = useCallback(async () => settled(async () => {
-    setRereading({ generation, loading: false });
-    return refetchObject();
-  }), [refetchObject, generation]);
+    const mark = { binding: bindingKey, generation, taken: false, loading: false };
+    setRereading(mark);
+    try {
+      await refetchObject();
+    } catch (error: unknown) {
+      setRereading((held) => (held === undefined || held.binding !== bindingKey || held.generation !== generation ? held : undefined));
+      throw error;
+    }
+
+    setRereading((held) => (held === undefined || held.binding !== bindingKey || held.generation !== generation ? held : { ...held, taken: true }));
+  }), [refetchObject, generation, bindingKey]);
   // The host reads the object again behind the one that is shown.
   const refreshing = complete && record !== undefined && bound.phase === 'loading';
-  const acquired = target.data;
+  // The acquisition is the resolved target, with the label of the view the host opened (the records' `targetId`): the id of the resolution is another one, and what the evidence is checked against is the label that the host delivered.
+  const resolved = target.data;
+  const label = record?.targetId;
+  const acquired = useMemo<ResolvedResourceTarget | undefined>(() => (resolved === undefined || label === undefined ? undefined : { ...resolved, targetId: label }), [resolved, label]);
   // The host vouches for the record now: the binding is `ready` on a delivery that is not one it took back. The delivery is what the evidence of a Delete is of.
   const delivery = bound.phase === 'ready' ? String(object.generation) : undefined;
   const followed = bound.phase === 'ready' && bound.freshness === 'live';
@@ -211,10 +225,13 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     return () => liveActionRecord(currentRecord, acquired.target.representation, name, inNamespace ? namespace : undefined);
   }, [currentRecord, acquired, served, name, inNamespace, namespace]);
   let deleteTarget: KindObjectView['deleteTarget'];
+  // A type the host follows publishes a witness for each member it holds and takes it back when the member leaves. The state cannot tell a following source that the host degraded (its byte budget) from one that finished, so such a type is asked
+  // for the witness whatever the freshness says: where there is none the member is not known to be there.
+  const watchBacked = served?.capabilities.some((capability) => capability.operation === 'sourceUpdates') === true;
   if (observed !== undefined && acquired !== undefined && served !== undefined) {
     const target = resourceDeleteTarget(observed, acquired, served.capabilities, kind.kind, name, inNamespace ? namespace : undefined);
     if (target !== undefined) {
-      if (!followed) {
+      if (!watchBacked) {
         deleteTarget = () => target;
       } else {
         const root = extensionRootOf(observed);
@@ -241,6 +258,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     deleteTarget,
     deleteGeneration: deleteTarget === undefined ? undefined : delivery,
     deleted: state.kind === 'empty' && shown === identity,
+    withdrawn,
     live: followed,
     refreshing,
     connect,

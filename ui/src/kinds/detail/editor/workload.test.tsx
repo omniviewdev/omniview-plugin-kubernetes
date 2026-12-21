@@ -178,10 +178,11 @@ const listenToSchema = (reader: () => void) => {
 };
 
 // What the host tells of the object binding of the page (`following`): the record, in the state the test says, on the delivery the test is at.
-let objectTold: runtime.BindingResult<runtime.HostRecord | undefined> | undefined;
+let objectTold: runtime.BindingResult<readonly runtime.HostRecord[]> | undefined;
 let objectDelivery = 0;
+const namesObject = (binding: runtime.Binding | undefined) => binding?.source === 'resources' && binding.scope?.some((constraint) => constraint.dimension === 'name') === true;
 
-function useScriptedBinding(binding: runtime.Binding | undefined): SchemaTold | runtime.BindingResult<runtime.HostRecord | undefined> {
+function useScriptedBinding(binding: runtime.Binding | undefined): SchemaTold | runtime.BindingResult<readonly runtime.HostRecord[]> {
   const key = binding === undefined ? undefined : JSON.stringify(binding);
   const told = useSyncExternalStore(listenToSchema, () => schemaTold);
   // The object binding is no schema: it is not one of the bindings that a test counts as held.
@@ -191,7 +192,7 @@ function useScriptedBinding(binding: runtime.Binding | undefined): SchemaTold | 
     schemaHeld.set(schema, (schemaHeld.get(schema) ?? 0) + 1);
     return () => { schemaHeld.set(schema, (schemaHeld.get(schema) ?? 1) - 1); };
   }, [schema]);
-  if (binding?.source === 'object' && objectTold !== undefined) return objectTold;
+  if (namesObject(binding) && objectTold !== undefined) return objectTold;
   // A binding that names nothing reads nothing.
   return key === undefined ? schemaAnswer(undefined, 'idle') : told;
 }
@@ -743,7 +744,7 @@ function following(host: runtime.HostRecord, {
   objectDelivery += 1;
   const phase: runtime.DataPhase = denied ? 'denied' : readable && acquired ? 'ready' : 'loading';
   objectTold = {
-    data: host,
+    data: [host],
     state: {
       phase, freshness: !denied && capability && live ? 'live' : 'stale', coverage: 'complete', source: { owner: 'sessions', key: 'audience:digest' },
       ...(denied ? { error: { code: 'FORBIDDEN', message: 'Access refused' } } : {}),

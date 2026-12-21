@@ -37,8 +37,9 @@ function record(kind: typeof roleDefinition | typeof clusterRoleDefinition, uid 
   return host;
 }
 
-// What the host tells of the object binding, one delivery for each publication; the runtime keeps the record through a status that takes it back (a denial, an object that is gone).
+// What the host tells of the binding of the object's collection (one name), one delivery for each publication; the runtime keeps the records through a status that takes the object back (a denial).
 let delivery = 0;
+const ofObject = (asked: runtime.Binding | undefined): asked is runtime.ResourcesBinding => asked?.source === 'resources' && asked.scope?.some((constraint) => constraint.dimension === 'name') === true;
 
 function publish(host: runtime.HostRecord, { live = true, readable = true, deleted = false, denied = false, epoch = 'one' } = {}) {
   const { address } = host.record.reference;
@@ -51,19 +52,19 @@ function publish(host: runtime.HostRecord, { live = true, readable = true, delet
   vi.mocked(runtime.useResourceTypes).mockReturnValue({ resourceTypes: { data: [{ type: address.type, capabilities }] } } as never);
   vi.mocked(runtime.useResolvedResourceTarget).mockReturnValue({ data: target } as never);
   delivery += 1;
-  // A record the host cannot vouch for (`readable: false`) is one it cannot read again right now: `unavailable`, which keeps the record beside the failure.
-  const phase = denied ? 'denied' : deleted ? 'not-found' : readable ? 'ready' : 'unavailable';
+  // A record the host cannot vouch for (`readable: false`) is one it cannot read again right now: `unavailable`, which keeps the record beside the failure. A deleted object has left the snapshot.
+  const phase = denied ? 'denied' : readable ? 'ready' : 'unavailable';
   const state = {
     phase, freshness: live ? 'live' : 'stale', coverage: 'complete', source: { owner: 'test', key: 'key' },
     ...(denied ? { error: { code: 'FORBIDDEN', message: 'Access denied.' } } : readable ? {} : { error: { code: 'UNAVAILABLE', message: 'The cluster did not answer.' } }),
   };
   const idle = { phase: 'idle', freshness: 'stale', coverage: 'unknown', source: { owner: 'test', key: 'key' } };
-  vi.mocked(runtime.useBinding).mockImplementation(((asked: runtime.Binding | undefined) => (asked?.source === 'object'
-    ? { data: host, state, generation: delivery, refresh: async () => undefined }
+  vi.mocked(runtime.useBinding).mockImplementation(((asked: runtime.Binding | undefined) => (ofObject(asked)
+    ? { data: deleted ? [] : [host], state, generation: delivery, refresh: async () => undefined }
     : { data: undefined, state: idle, generation: 0, refresh: async () => undefined })) as never);
 }
 
-const objectBindings = () => vi.mocked(runtime.useBinding).mock.calls.filter(([asked]) => asked?.source === 'object');
+const objectBindings = () => vi.mocked(runtime.useBinding).mock.calls.filter(([asked]) => ofObject(asked));
 
 function grid(resourceVersion: string, resource: string, names: readonly string[] | null = null) {
   return runtime.jsonToValue({ resourceVersion, catalogRevision: 'inventory', discoveryIncomplete: false, nextCursor: '', groups: [''], urlCount: 0, columns: ['get'], rows: [{ id: resource, group: '', resource, nonResourceURL: '', cells: { get: names }, operations: { get: 'served' } }], urlColumns: [], urlRows: [] });
@@ -127,7 +128,7 @@ it.each([roleDefinition, clusterRoleDefinition])('opens $kind grants from its ac
     { dimension: 'name', match: 'oneOf', values: [name] },
   ];
   expect(runtime.useResolvedResourceTarget).toHaveBeenCalledWith(expect.objectContaining({ type: kind.type, scope, enabled: true }));
-  expect(runtime.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'object', plugin, subject: expect.objectContaining({ route: host.route }) }));
+  expect(runtime.useBinding).toHaveBeenCalledWith(expect.objectContaining({ source: 'resources', plugin, connection: host.route.connection, type: kind.type, scope }));
   expect(call).toHaveBeenCalledWith(expect.objectContaining({ pluginID: plugin, request: {
     route: host.route, reference: host.record.reference, action: 'kubernetes.rbac-permissions.v1', input: runtime.jsonToValue({ resourceVersion: '17', pageSize: 32 }),
   } }));

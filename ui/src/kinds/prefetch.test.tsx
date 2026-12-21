@@ -43,10 +43,9 @@ const catalog = ['k8s:/pods', 'k8s:apps/deployments', 'k8s:/nodes'].map((type) =
   queryDimensions: type === 'k8s:/nodes' ? [dimension('name')] : [dimension('namespace'), dimension('name')],
   capabilities: [{ operation: 'enumerate', scope: [] }, { operation: 'sourceUpdates', scope: [] }],
 }));
-/** A binding whose answer has not come: nothing held (no records of a list, no record of an object), and the first answer on its way. */
+/** A binding whose answer has not come: nothing held, and the first answer on its way. */
+const waiting = () => waitingList;
 const waitingList = { data: [], state: { phase: 'loading', freshness: 'stale', coverage: 'unknown', source: { owner: 'sessions', key: 'k' } }, generation: 0, refresh: vi.fn(async () => undefined) };
-const waitingObject = { ...waitingList, data: undefined };
-const waiting = (binding?: runtime.Binding) => (binding?.source === 'object' ? waitingObject : waitingList);
 
 const context = (page = 'pods', params: Record<string, string> = {}, scope?: ContextV1['scope']): ContextV1 => ({ plugin: 'kubernetes', route: { page, connection: 'kind-a', params }, scope });
 
@@ -164,11 +163,12 @@ describe('the page of one object read ahead', () => {
 
     renderHook(() => useKindObject(deploymentDefinition, { pluginID: 'kubernetes', connectionID: 'kind-a', namespace: 'checkout', name: 'cart-api' }));
 
-    expect(prefetched.target?.scope).toEqual([
+    const scope = [
       { dimension: 'namespace', match: 'oneOf', values: ['checkout'] },
       { dimension: 'name', match: 'oneOf', values: ['cart-api'] },
-    ]);
-    expect(prefetched.binding).toMatchObject({ source: 'object', plugin: 'kubernetes', subject: { route: { connection: 'kind-a' }, reference: { address: { type: 'k8s:apps/deployments', id: 'cart-api', scope: [{ dimension: 'namespace', value: 'checkout' }] } } } });
+    ];
+    expect(prefetched.target?.scope).toEqual(scope);
+    expect(prefetched.binding).toMatchObject({ source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:apps/deployments', scope });
     expect(prefetched).toEqual(asked());
   });
 

@@ -1,4 +1,4 @@
-import type { DataPhase, HostRecord, ObjectBinding } from '@omniviewdev/runtime/ui/v2';
+import type { DataPhase, HostRecord, ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -68,9 +68,9 @@ function answer({ phase = 'connected', message, types = [podType], catalogError 
       refetch: refetchCatalog,
     },
   } as never);
-  resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: 'target-1', target } : undefined, error: targetError, refetch: refetchTarget } as never);
+  resolvedTarget.mockReturnValue({ data: targetReady ? { targetId: 'resolved-uuid', target } : undefined, error: targetError, refetch: refetchTarget } as never);
   binding.mockImplementation(((asked: unknown) => ({
-    data: asked === undefined ? undefined : object,
+    data: asked === undefined ? undefined : object === undefined ? [] : [object],
     state: asked === undefined ? dataState('idle') : dataState(read, { freshness: live ? 'live' : 'stale', ...(error === undefined ? {} : { error }) }),
     generation: generation ?? deliveries,
     refresh: refreshObject,
@@ -107,11 +107,7 @@ describe('the read chain: the catalog, the resolved target of the Pod, then the 
     expect(readiness).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
     expect(resourceTypes).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, enabled: true });
     expect(resolvedTarget).toHaveBeenCalledWith({ pluginID: 'kubernetes', route: { connection: 'kind-a' }, type: 'k8s:/pods', scope: podScope('checkout', 'cart-api'), enabled: true });
-    const expected: ObjectBinding = {
-      source: 'object',
-      plugin: 'kubernetes',
-      subject: { route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'local:a', type: 'k8s:/pods', scope: [{ dimension: 'namespace', value: 'checkout' }], id: 'cart-api' } } },
-    };
+    const expected: ResourcesBinding = { source: 'resources', plugin: 'kubernetes', connection: 'kind-a', type: 'k8s:/pods', scope: podScope('checkout', 'cart-api') } as ResourcesBinding;
     expect(binding).toHaveBeenLastCalledWith(expected);
     expect(binding).toHaveBeenCalledTimes(1);
   });
@@ -131,7 +127,7 @@ describe('the read chain: the catalog, the resolved target of the Pod, then the 
 
     rerender({ namespace: 'monitoring', name: 'alertmanager' });
     expect(resolvedTarget).toHaveBeenLastCalledWith(expect.objectContaining({ scope: podScope('monitoring', 'alertmanager') }));
-    expect(binding).toHaveBeenLastCalledWith(expect.objectContaining({ subject: expect.objectContaining({ reference: { address: expect.objectContaining({ id: 'alertmanager', scope: [{ dimension: 'namespace', value: 'monitoring' }] }) } }) }));
+    expect(binding).toHaveBeenLastCalledWith(expect.objectContaining({ scope: podScope('monitoring', 'alertmanager') }));
 
     rerender({ namespace: 'checkout', name: 'payment-gateway' });
     expect(resolvedTarget).toHaveBeenLastCalledWith(expect.objectContaining({ scope: podScope('checkout', 'payment-gateway') }));
@@ -227,8 +223,8 @@ describe('which record is the Pod: the one whose address says so', () => {
 });
 
 describe('when the Pod is not there', () => {
-  it('says empty, which is not found, when the host says there is no such Pod', () => {
-    answer({ read: 'not-found' });
+  it('says empty, which is not found, when the host\'s complete read has no such Pod', () => {
+    answer({ read: 'ready' });
 
     const { result } = render();
 
@@ -253,7 +249,8 @@ describe('when the Pod is not there', () => {
     expect(result.current.live).toBe(true);
     expect(result.current.deleted).toBe(false);
 
-    answer({ object: pod('cart-api'), read: 'not-found', live: true });
+    // The Pod leaves the snapshot the host follows.
+    answer({ read: 'ready', live: true });
     rerender({});
 
     expect(result.current.pod).toBeUndefined();
@@ -272,14 +269,14 @@ describe('when the Pod is not there', () => {
     expect(result.current.state.kind).toBe('disconnected');
     expect(result.current.deleted).toBe(false);
 
-    answer({ read: 'not-found' });
+    answer({ read: 'ready' });
     rerender({ name: 'other' });
     expect(result.current.state).toEqual({ kind: 'empty' });
     expect(result.current.deleted).toBe(false);
   });
 
-  it('finds the Pod again when it is created again, from the delivery that follows the withdrawal', () => {
-    answer({ read: 'not-found' });
+  it('finds the Pod again when it is created again', () => {
+    answer({ read: 'ready' });
     const { result, rerender } = render();
     expect(result.current.state).toEqual({ kind: 'empty' });
 

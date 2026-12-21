@@ -31,7 +31,7 @@ type Latch = {
  * back. After a withdrawal, the data is fresh exactly when the binding's `generation` is greater than the one seen at the withdrawal (`BindingResult.generation`: it goes up on each delivered answer after a non-ready state, equal to the old or not, and never for a
  * status alone). Until then `answer` is undefined and a `ready` state says `loading`: the page draws nothing of what was withdrawn, and the host's delivery (or the page's Refresh) is what ends it. The latch is of one object: another identity starts clean.
  */
-export function useFreshAnswer<T>(identity: string, data: T | undefined, state: DataState, generation: number): { readonly answer: T | undefined; readonly state: DataState } {
+export function useFreshAnswer<T>(identity: string, data: T | undefined, state: DataState, generation: number): { readonly answer: T | undefined; readonly state: DataState; readonly withdrawn: boolean } {
   const [latch, setLatch] = useState<Latch | undefined>(undefined);
   const { phase } = state;
   const withdrawnNow = WITHDRAWN.includes(phase);
@@ -52,7 +52,7 @@ export function useFreshAnswer<T>(identity: string, data: T | undefined, state: 
   const released = mine !== undefined && next === undefined;
   const blocked = withdrawnNow || (mine !== undefined && !released);
   const shown: DataState = blocked && phase === 'ready' ? { ...state, phase: 'loading' } : state;
-  return { answer: blocked ? undefined : data, state: shown };
+  return { answer: blocked ? undefined : data, state: shown, withdrawn: blocked };
 }
 
 // A page's read again asks the host (which declines a read of the same upstream more than once in 5 s). A read that the host rejects is said (`rejected`), whatever the binding's state says.
