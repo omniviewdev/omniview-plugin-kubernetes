@@ -1475,9 +1475,10 @@ Node versions that also expose process-global Web Storage.
 
 ### Frontend lint contract
 
-ESLint 10 retains type-aware typescript-eslint checks through the JavaScript
-TypeScript 6 API (`typescript` aliases `@typescript/typescript6`), while `tsc`
-uses the native TypeScript 7 compiler. Do not suppress unsupported-version warnings.
+Run `pnpm lint` from `ui/` to check both rule sets in parallel. Oxlint runs
+JavaScript and TypeScript checks, including type-aware checks on production
+sources. ESLint runs the React, import, accessibility and view rules with a
+content cache. `pnpm lint:fix` runs both fixers in sequence.
 React checks map explicitly to `@eslint-react`; import and accessibility checks
 use `import-x` and `jsx-a11y-x`. Current React Hooks/compiler diagnostics cover
 compiled sources without enabling a broader React preset.
@@ -1498,7 +1499,7 @@ node --test ui/scripts/eslint/*.test.mjs
 ```
 
 For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
-The full CI config and this syntax-only config both use `@omniviewdev/vite-plugin/eslint`.
+The full ESLint config and the view-only config both use `@omniviewdev/vite-plugin/eslint`.
 Both check `src/**/*.{ts,tsx}` except `*.test.ts` / `*.test.tsx` files.
 The guards flag native `<select>` elements and background-fetch checks that hide readable content.
 The fast command does not load a TypeScript project, run tests, or start a browser.
