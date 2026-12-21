@@ -302,7 +302,10 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 				dimensions = append(dimensions, resourcev2.Dimension{Name: "namespace", AllowEmpty: false})
 			}
 			// The name selects within the namespaces a read covers: a page can narrow its read to one object. It is a query dimension only: an object is its namespace and its id.
-			queryDimensions := append(slices.Clone(dimensions), nativeNameDimension)
+			// An object's id is its name, so for a kind that serves get the name selects the id (a point read: one GET, or a GET and a WATCH of that name, never a LIST).
+			name := nativeNameDimension
+			name.SelectsID = verbSliceContains(api.Verbs, "get")
+			queryDimensions := append(slices.Clone(dimensions), name)
 			scope := nativeServedScope(api.Namespaced, resourcev2.QueryScope{{Dimension: "namespace", Match: resourcev2.ScopeAny}})
 			capabilities := []resourcev2.Capability{}
 			if verbSliceContains(api.Verbs, "get") {

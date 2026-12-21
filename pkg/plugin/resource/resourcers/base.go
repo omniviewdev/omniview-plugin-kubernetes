@@ -592,8 +592,36 @@ func newSourceHealthProbe(client *clients.ClientSet) (func(context.Context) erro
 	}, nil
 }
 
+// refusedPoint ends the follow of a point whose object could be read and whose watch the API server refused: the object the GET read (or none) is the
+// complete snapshot, which the reader may have, and the refusal ends the source, which cannot follow it. Nothing is opened again: the host is told
+// the denial once.
+func (s *KubernetesResourcerBase[T]) refusedPoint(ctx context.Context, request resource.SourceRequest, emit resource.SourceEmitter, refused *clients.WatchRefusedError) error {
+	if refused.Object != nil {
+		var extractor *facts.Extractor
+		if s.facts != nil {
+			extractor = s.facts.For(request.Target.Provider, request.Target.Authority)
+		}
+		item, err := sourceObservation(s.resourceType, request.Target, request.Representation, extractor, refused.Object)
+		if errors.Is(err, errSourceBindingChanged) {
+			return emit.Reset(ctx, resource.SourceResetBindingChanged, "Source binding changed.")
+		}
+		if err != nil {
+			return err
+		}
+		if err := emit.Snapshot(ctx, []resource.SourceObservation{item}); err != nil {
+			return err
+		}
+	}
+	coverage := resource.SourceCoverage{Enumeration: resource.EnumerationExhausted, Consistency: resource.ConsistencyPointInTime, Limitations: []string{}}
+	if err := emit.EndSnapshot(ctx, coverage, resource.ContinuityBestEffort); err != nil {
+		return err
+	}
+	return refused.Err
+}
+
 // Source leases informer handlers for one source session. The namespace and name constraints of its scope select what it follows: a name is narrowed by the API server
-// (one native LIST and WATCH of that object, shared by every session of it), not read from the namespace and filtered here.
+// (one native LIST and WATCH of that object, shared by every session of it), not read from the namespace and filtered here. A point read (SourceRequest.Point) is
+// read by GET and followed by a WATCH of its name (clients.Point), so it needs get and watch on that one object and never list.
 func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients.ClientSet, request resource.SourceRequest, emit resource.SourceEmitter) (retErr error) {
 	ctx, snapshotSpan := diag.Tracer().Start(ctx, "kubernetes.source.snapshot")
 	snapshotSpan.SetAttributes(diag.KindClass(s.resourceType.Group))
@@ -704,9 +732,18 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		sourceLog.Warnw("source probe failed", append([]any{"watch_code", classified.code}, c.LogFields()...)...)
 		return resource.NewError(classified.code, classified.message)
 	})
+	options := []clients.InformerOption{probe}
+	if request.Point != nil {
+		// The scope names the point (the SDK checks it): one namespace, or none, and its name. It is read by GET and followed by a WATCH of its name, never listed.
+		options = append(options, clients.Point())
+	}
 	for _, namespace := range namespaces {
 		for _, name := range names {
-			lease, err := client.AcquireInformer(ctx, namespace, s.resourceType, registered, clients.ObjectName(name), probe)
+			lease, err := client.AcquireInformer(ctx, namespace, s.resourceType, registered, append(options, clients.ObjectName(name))...)
+			var refused *clients.WatchRefusedError
+			if errors.As(err, &refused) {
+				return s.refusedPoint(ctx, request, emit, refused)
+			}
 			if err != nil {
 				if failureCause == nil {
 					failureCause = err
