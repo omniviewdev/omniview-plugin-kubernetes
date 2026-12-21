@@ -17,7 +17,8 @@ const clone = (name: string): Json => structuredClone(wireOf(name)) as Json;
 function blockOf(answer: Json, key: string, index: number): Json {
   const sources = answer.sources as Json[];
   const source = sources.find((candidate) => candidate.key === key);
-  return ((source?.bundle as Json).blocks as Json[])[index] as Json;
+  if (!source) throw new Error(`Missing certificate source: ${key}`);
+  return ((source.bundle as Json).blocks as Json[])[index] as Json;
 }
 
 it('holds a golden for every file the backend wrote', () => {

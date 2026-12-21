@@ -47,7 +47,7 @@ import { storageClassDefinition } from './storageclasses/definition';
 // The registry of the kinds the plugin lists, in the order of the mock's sidebar (ch17 K61.2): the sidebar and the pages are made from it, so a kind is added by a definition and a line here, and the
 // order of the sidebar is the order of these lists. The row type is erased in this one place (`any`), as the contribution contract erases it in its own record of pages (`PageV1`): each definition is typed
 // together with its row where it is written.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 type AnyKind = KindDefinition<any>;
 
 /** The mock's top level, below the Overview and above the groups: Nodes, then Namespaces (it has Events between them, which is not built; the Overview is a page of the plugin and not a kind: `overview/`). Both live in no namespace. */

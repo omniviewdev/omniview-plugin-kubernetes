@@ -13,7 +13,7 @@ import { statefulSetDefinition } from '../statefulsets/definition';
 // What a workload says of the Pods it makes, as the Containers tab reads it: the template of its spec (a CronJob's one level down, in its Job's), the labels and annotations the Pods are made with, and the namespace they are made in. The
 // capability is the kind's own (`KindDetail.podTemplate`), so the generic page never names a kind: a kind that makes Pods has it, every other has none.
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// oxlint-disable-next-line typescript/no-explicit-any
 const CONTROLLERS: ReadonlyArray<readonly [LabController, KindDefinition<any>]> = [
   ['Deployment', deploymentDefinition],
   ['StatefulSet', statefulSetDefinition],

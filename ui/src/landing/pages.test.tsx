@@ -4,7 +4,7 @@ import { inspect } from 'node:util';
 import { InspectorPanel, LinkProvider, MenuHost, type LinkHandler } from '@omniviewdev/kit';
 import { connectionActions } from '@omniviewdev/kubernetes-extension-points';
 import type * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, isInaccessible, render, screen, within } from '@testing-library/react';
 import { Profiler, useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -123,8 +123,8 @@ function Region() {
   return record === null ? null : <InspectorPanel title={record.title} menu={record.menu} onClose={() => { put(null); record.onClose?.(); }} />;
 }
 
-/** How many times the page was drawn since the count was last cleared (the commits of its own tree), and the headers of its table as each commit left them. */
-const commits = { count: 0, headers: [] as string[][] };
+/** How many times the page was drawn since the count was last cleared (the commits of its own tree). */
+const commits = { count: 0 };
 
 /**
  * A page as the window mounts it. `setParams` is the window's call to change the page's own parameters: a stand-in that records what was asked and how the tab's history is to take it, and, as the window does, gives the SAME page the new route at once. `moveTo` is what the window does when the
@@ -141,7 +141,7 @@ function mount(Body: typeof Home | typeof ConnectionsList, view: ConnectionsView
     return (
       <LinkProvider handler={links}>
         <MenuHost>
-          <Profiler id="page" onRender={() => { commits.count += 1; commits.headers.push([...document.querySelectorAll('th')].map((head) => head.textContent ?? '')); }}>
+          <Profiler id="page" onRender={() => { commits.count += 1; }}>
             <Body context={context} />
           </Profiler>
           <Region />
@@ -165,9 +165,18 @@ const footer = () => document.querySelector('[data-ov-part="footer"]');
 /** The names of the connections in the rows of the table on screen, in order. */
 const names = () => rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent);
 
+/** Find the labelled icon first so we only compute the accessible name of one button, not every button in every table. */
+const actionButton = (label: string) => {
+  const button = screen.getByLabelText(label);
+  expect(button).toHaveRole('button');
+  expect(button).toHaveAccessibleName(label);
+  expect(isInaccessible(button)).toBe(false);
+  return button;
+};
+
 /** A connection's menu, opened by the button of its row or card, and the items in it. */
 const openMenu = (name: string) => {
-  fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }), { detail: 1 });
+  fireEvent.click(actionButton(`More actions for ${name}`), { detail: 1 });
   return within(screen.getByRole('menu')).getAllByRole('menuitem');
 };
 
@@ -192,7 +201,6 @@ function mountCards(view: ConnectionsViewV1, params: Params = {}) {
 
 beforeEach(() => {
   commits.count = 0;
-  commits.headers = [];
   vi.mocked(FactValue).mockClear();
   world.facts = {};
   held.record = null;
@@ -331,8 +339,7 @@ describe('the way to the plugin\'s settings', () => {
 describe('the menu of a connection', () => {
   /** The items of a connection's menu, by name: whether each is offered and, when it is not, the reason it says. */
   const menuOf = (name: string) => {
-    fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }), { detail: 1 });
-    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
+    const items = openMenu(name);
     return { items, byName: (label: string) => items.find((item) => item.textContent === label) as HTMLElement };
   };
   const pick = async (name: string, label: string) => {
@@ -474,9 +481,10 @@ describe('what other plugins add to the menu of a connection', () => {
       { kind: 'action', id: 'tell', label: 'Tell the facts', onSelect: vi.fn() },
     ]);
   const openMenu = (name: string) => {
-    fireEvent.click(screen.getByRole('button', { name: `More actions for ${name}` }), { detail: 1 });
-    const labels = within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent);
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(actionButton(`More actions for ${name}`), { detail: 1 });
+    const menu = screen.getByRole('menu');
+    const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
+    fireEvent.keyDown(menu, { key: 'Escape' });
     return labels;
   };
 
@@ -609,16 +617,18 @@ describe('the page of all the connections', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: 'Connected 1' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Needs attention 1' })).toBeInTheDocument();
+    const attention = screen.getByRole('button', { name: 'Needs attention 1' });
+    expect(attention).toBeInTheDocument();
     expect(footer()).toHaveTextContent('3 connections');
     expect(rowsOf()).toHaveLength(3);
 
     // What the person chooses in the strip is a place of the page, a step of the tab's history (Back returns to the filter it left): the page asks the window for it, and the route the window gives is what narrows.
-    fireEvent.click(screen.getByRole('button', { name: 'Needs attention 1' }));
+    fireEvent.click(attention);
     expect(setParams.mock.calls).toEqual([[{ state: 'attention' }, { history: 'push' }]]);
     expect(screen.getByRole('button', { name: 'Needs attention 1' })).toHaveAttribute('aria-pressed', 'true');
-    expect(rowsOf()).toHaveLength(1);
-    expect(within(rowsOf()[0]).getByText('Needs sign-in')).toBeInTheDocument();
+    const needingAttention = rowsOf();
+    expect(needingAttention).toHaveLength(1);
+    expect(within(needingAttention[0]).getByText('Needs sign-in')).toBeInTheDocument();
     expect(footer()).toHaveTextContent('1 of 3 connections');
 
     // All is the place with no state.
@@ -628,8 +638,9 @@ describe('the page of all the connections', () => {
 
     const search = screen.getByRole('searchbox', { name: 'Search connections' });
     fireEvent.change(search, { target: { value: 'FIXTURE west' } });
-    expect(rowsOf()).toHaveLength(1);
-    expect(within(rowsOf()[0]).getByText('Fixture · west')).toBeInTheDocument();
+    const matches = rowsOf();
+    expect(matches).toHaveLength(1);
+    expect(within(matches[0]).getByText('Fixture · west')).toBeInTheDocument();
     fireEvent.change(search, { target: { value: 'nowhere' } });
     expect(screen.getByText('No Connections match')).toBeInTheDocument();
     expect(footer()).toHaveTextContent('0 of 3 connections');
@@ -2203,7 +2214,7 @@ describe('the cards of the home page', () => {
 
   /** Opens the `…` of a card or a row and chooses an item of its menu; what the host answers is let in. */
   const pickAt = async (label: string, entry: string) => {
-    fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
+    fireEvent.click(actionButton(label), { detail: 1 });
     fireEvent.click(screen.getByRole('menuitem', { name: entry }));
     await settle();
   };
@@ -2211,7 +2222,7 @@ describe('the cards of the home page', () => {
   const ids = (disk: Disk, key: 'folders' | 'views') => (disk.stored() as Record<typeof key, Array<{ id: string }>>)[key].map((entry) => entry.id);
   /** The items of the menu of a card or a row in order, each that is unavailable with its reason (the kit's `aria-description`), and its separators as `|`; the menu is closed again. */
   const shapeOf = (label: string) => {
-    fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
+    fireEvent.click(actionButton(label), { detail: 1 });
     const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.getAttribute('aria-disabled') === 'true' ? `${entry.textContent ?? ''} (${entry.getAttribute('aria-description') ?? ''})` : entry.textContent));
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     return shape;
@@ -2228,7 +2239,7 @@ describe('the cards of the home page', () => {
     expect(shapeOf('Actions for folder Empty')).toEqual(['Open', 'Edit folder…', '|', 'Move up', 'Move down (Already last)', '|', 'Delete folder…']);
     expect(shapeOf('Actions for view EKS attention')).toEqual(['Open', 'Rename…', '|', 'Move up (Already first)', 'Move down', '|', 'Delete…']);
     expect(shapeOf('Actions for view Sorted')).toEqual(['Open', 'Rename…', '|', 'Move up', 'Move down', '|', 'Delete…']);
-    fireEvent.click(screen.getByRole('button', { name: 'Actions for folder Fleet' }), { detail: 1 });
+    fireEvent.click(actionButton('Actions for folder Fleet'), { detail: 1 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
     await settle();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
@@ -2248,7 +2259,7 @@ describe('the cards of the home page', () => {
     const disks = hostHolds();
     mount(Home, twelve());
     await settle();
-    const moved = (button: string) => expect(screen.getByRole('button', { name: button })).toHaveFocus();
+    const moved = (button: string) => expect(actionButton(button)).toHaveFocus();
 
     await pickAt('Actions for folder Fleet', 'Move down');
     expect([headings(), ids(disks.folders, 'folders'), said()]).toEqual([['Connections', 'EKS', 'Fleet', 'Empty', 'Saved views'], ['f2', 'f1', 'f3'], 'Fleet moved to position 2 of 3']);
@@ -2282,7 +2293,7 @@ describe('the cards of the home page', () => {
     await settle();
     const meanwhile = (operation: FolderOperation) => act(async () => { await changeFolders(disks.folders.window(), operation); });
     const press = async (label: string, entry: string, operation: FolderOperation) => {
-      fireEvent.click(screen.getByRole('button', { name: label }), { detail: 1 });
+      fireEvent.click(actionButton(label), { detail: 1 });
       await meanwhile(operation);
       fireEvent.click(screen.getByRole('menuitem', { name: entry }));
       await settle();
@@ -2544,8 +2555,15 @@ describe('the columns of the table of all the connections', () => {
   const DEFAULT = ['Connection', 'Status', 'Kubernetes', 'Region', 'Actions'];
   const CHOOSABLE = ['status', 'version', 'region', 'platform', 'environment', 'pinned', 'tags', 'folders', 'opened'];
   const headers = () => screen.getAllByRole('columnheader').map((head) => head.textContent);
-  /** The cells of one column, a row each. */
-  const column = (label: string) => rowsOf().map((row) => within(row).getAllByRole('cell')[headers().indexOf(label)] as HTMLElement);
+  /** Read the accessible cells once per table state, then look up columns by their headers. */
+  const readColumns = () => {
+    const labels = headers();
+    const rows = rowsOf().map((row) => within(row).getAllByRole('cell'));
+    return (label: string) => {
+      const index = labels.indexOf(label);
+      return rows.map((row) => row[index] as HTMLElement);
+    };
+  };
   const trigger = () => screen.getByRole('button', { name: 'Columns' });
   const panel = () => screen.getByRole('dialog', { name: 'Columns' });
   const box = (name: string) => within(panel()).getByRole('checkbox', { name });
@@ -2583,14 +2601,14 @@ describe('the columns of the table of all the connections', () => {
     const store = fakeColumns();
     mount(ConnectionsList, three(), {}, { columns: store.host });
     expect([factCells('version'), factCells('region'), factCells('platform')]).toEqual([3, 3, 0]);
-    expect(column('Kubernetes')).toHaveLength(3);
+    expect(readColumns()('Kubernetes')).toHaveLength(3);
     expect(screen.queryByRole('columnheader', { name: 'Platform' })).toBeNull();
 
     fireEvent.click(trigger());
     fireEvent.click(box('Platform'));
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Actions']);
     expect(factCells('platform')).toBeGreaterThanOrEqual(3);
-    expect(column('Platform').map((cell) => cell.textContent)).toEqual(['EKS', 'GKE', '—']);
+    expect(readColumns()('Platform').map((cell) => cell.textContent)).toEqual(['EKS', 'GKE', '—']);
   });
 
   it('draws the columns the host holds for the table, in the person\'s order, from its first draw', () => {
@@ -2609,6 +2627,7 @@ describe('the columns of the table of all the connections', () => {
     await settle();
 
     expect(headers()).toEqual(['Connection', 'Status', 'Kubernetes', 'Region', 'Platform', 'Environment', 'Pinned', 'Tags', 'Folders', 'Last opened', 'Actions']);
+    const column = readColumns();
     expect(column('Platform').map((cell) => cell.textContent)).toEqual(['EKS', 'GKE', '—']);
     expect(column('Environment').map((cell) => cell.textContent)).toEqual(['Production', 'Unavailable environment', '—']);
     expect(column('Pinned')[0]).toHaveTextContent('Pinned');

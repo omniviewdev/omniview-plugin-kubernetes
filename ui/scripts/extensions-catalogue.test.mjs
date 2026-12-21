@@ -1,17 +1,39 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
+import { promisify } from 'node:util';
 import { decodeExtensionManifest } from '@omniviewdev/runtime/internal/extensions-v1';
 
-// The catalogue of the points this plugin offers is what the host's compiler writes beside the bundle (`assets/extensions.v1.json`), so these tests run the project's own
-// build (`vite.config.ts`, as `pnpm run build` does) into a directory of their own and read what it wrote with the host's own decoder, the one the window refuses a catalogue with.
 const ui = fileURLToPath(new URL('..', import.meta.url));
 const vite = join(ui, 'node_modules', 'vite', 'bin', 'vite.js');
+const run = promisify(execFile);
+
+async function snapshot(output, stdout) {
+  const assets = join(output, 'assets');
+  const files = await readdir(assets);
+  const text = files.includes('extensions.v1.json') ? await readFile(join(assets, 'extensions.v1.json'), 'utf8') : undefined;
+  return { files, text, stdout };
+}
+
+// Only CI explicitly supplies stdout from the preceding `pnpm run build`. Never infer freshness from an existing dist directory.
+function canonicalBuild() {
+  const log = process.env.OMNIVIEW_TEST_BUILD_LOG;
+  if (!log) return build();
+  return readFile(log, 'utf8').then((stdout) => snapshot(process.env.OMNIVIEW_BUILD_OUTPUT_DIRECTORY || join(ui, 'dist'), stdout));
+}
+
+let owner;
+function testWithOwner(name, check) {
+  test(name, async () => {
+    owner ??= canonicalBuild();
+    await check(await owner);
+  });
+}
 
 /** One build of the project for the plugin ID `pluginId` (the canonical one when none is given) into a directory of its own, and the files its `assets/` holds. */
 async function build(pluginId) {
@@ -20,12 +42,10 @@ async function build(pluginId) {
   if (pluginId === undefined) delete env.OMNIVIEW_PLUGIN_ID;
   else env.OMNIVIEW_PLUGIN_ID = pluginId;
   try {
-    const result = spawnSync(process.execPath, [vite, 'build'], { cwd: ui, env, encoding: 'utf8' });
-    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-    return { output, files: await readdir(join(output, 'assets')), stdout: result.stdout };
-  } catch (error) {
+    const { stdout } = await run(process.execPath, [vite, 'build'], { cwd: ui, env });
+    return await snapshot(output, stdout);
+  } finally {
     await rm(output, { recursive: true, force: true });
-    throw error;
   }
 }
 
@@ -87,11 +107,9 @@ const CONNECTION_FACTS = { state: 'string', ...CLUSTER_FACTS };
 // The card in the Overview of a connected cluster: the cluster's facts and the count of its Nodes, every one optional (a connected cluster has no fact that is always known), and a section's schema.
 const CLUSTER_OVERVIEW_FACTS = { ...CLUSTER_FACTS, nodeCount: 'number' };
 
-test("the host's decoder accepts the catalogue of the canonical build, which declares exactly the eleven points of the owner", async () => {
-  const { output, files, stdout } = await build();
-  try {
+testWithOwner("the host's decoder accepts the catalogue of the canonical build, which declares exactly the eleven points of the owner",
+  ({ files, stdout, text }) => {
     assert.ok(files.includes('extensions.v1.json'), files.join(', '));
-    const text = await readFile(join(output, 'assets', 'extensions.v1.json'), 'utf8');
     const manifest = decodeExtensionManifest('kubernetes', text);
     assert.equal(manifest.id, 'kubernetes');
     assert.deepEqual(
@@ -164,20 +182,14 @@ test("the host's decoder accepts the catalogue of the canonical build, which dec
       () => decodeExtensionManifest('kubernetes-qa', text),
       /id: expected the non-reserved installed source ID/,
     );
-  } finally {
-    await rm(output, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 test('a build for another plugin ID packages the page, claims none of the canonical points and says so once', async () => {
-  const { output, files, stdout } = await build('kubernetes-qa');
-  try {
-    assert.ok(files.includes('entry.js'), files.join(', '));
-    assert.ok(!files.includes('extensions.v1.json'), files.join(', '));
-    assert.equal(stdout.match(/extension points are declared only for plugin id kubernetes; this build has none/g)?.length, 1, stdout);
-  } finally {
-    await rm(output, { recursive: true, force: true });
-  }
+  const { files, stdout } = await build('kubernetes-qa');
+  assert.ok(files.includes('entry.js'), files.join(', '));
+  assert.ok(!files.includes('extensions.v1.json'), files.join(', '));
+  assert.equal(stdout.match(/extension points are declared only for plugin id kubernetes; this build has none/g)?.length, 1, stdout);
 });
 
 // What a contributor writes against the owner's published package: the test-only contributors of the Pod points (`fixtures/pod-contributor` and `fixtures/pod-gates`) and of the Deployment and Service points (`fixtures/workload-contributor`), each
@@ -189,12 +201,10 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 async function contributor(directory, id) {
   const output = await mkdtemp(join(tmpdir(), 'kubernetes-contributor-'));
   try {
-    const built = spawnSync(process.execPath, [vite, 'build'], {
+    await run(process.execPath, [vite, 'build'], {
       cwd: join(fixtures, directory, 'ui'),
       env: { ...process.env, OMNIVIEW_BUILD_OUTPUT_DIRECTORY: output },
-      encoding: 'utf8',
     });
-    assert.equal(built.status, 0, `${built.stdout}\n${built.stderr}`);
     const { offers, bindings } = plain(decodeExtensionManifest(id, await readFile(join(output, 'assets', 'extensions.v1.json'), 'utf8')));
     return { offers, bindings };
   } finally {
@@ -202,14 +212,15 @@ async function contributor(directory, id) {
   }
 }
 
-test('the test contributors bind an offer of every kind to the Pod, Deployment, Service, connection, cluster and sidebar points, each within the three the host shows, and each binding finds a point of the owner with the same definition', async () => {
-  const owner = await build();
-  try {
-    const { points } = plain(decodeExtensionManifest('kubernetes', await readFile(join(owner.output, 'assets', 'extensions.v1.json'), 'utf8')));
-    const actions = await contributor('pod-contributor', 'k2a-pod-fixture');
-    const gates = await contributor('pod-gates', 'k2a-pod-gates');
-    const workloads = await contributor('workload-contributor', 'k2b1-workload-fixture');
-    const landing = await contributor('landing-contributor', 'k2b2-landing-fixture');
+testWithOwner('the test contributors bind an offer of every kind to the Pod, Deployment, Service, connection, cluster and sidebar points, each within the three the host shows, and each binding finds a point of the owner with the same definition',
+  async ({ text }) => {
+    const { points } = plain(decodeExtensionManifest('kubernetes', text));
+    const [actions, gates, workloads, landing] = await Promise.all([
+      contributor('pod-contributor', 'k2a-pod-fixture'),
+      contributor('pod-gates', 'k2a-pod-gates'),
+      contributor('workload-contributor', 'k2b1-workload-fixture'),
+      contributor('landing-contributor', 'k2b2-landing-fixture'),
+    ]);
     const shape = ({ offers }) => offers.map(({ id, kind, action }) => [id, kind, action?.kind]).sort();
     // One offer of every kind the Pod points take, between the two: two tabs, two cards, and a menu item of each action (the command asks first) beside the two that depend on a fact that may not be known and on the connection's capabilities.
     assert.deepEqual(shape(actions), [
@@ -280,10 +291,8 @@ test('the test contributors bind an offer of every kind to the Pod, Deployment, 
     assert.deepEqual(requestsOf(landing, 'record'), factsOf('connection-actions'));
     assert.deepEqual(requestsOf(landing, 'card'), factsOf('cluster-overview'));
     assert.deepEqual(requestsOf(landing, 'tool'), factsOf('sidebar-tools'));
-  } finally {
-    await rm(owner.output, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 /** Runs a command and returns what it wrote; a failure says what the command said. */
 function capture(command, args, cwd) {

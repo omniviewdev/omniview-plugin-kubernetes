@@ -15,9 +15,13 @@ permissions:
 # old UI, which this branch no longer builds, so the checks here are the plugin's own. They need nothing from the host but the packages vendored in
 # ui/vendor (hack/vendor-host.sh), so no npm dist-tag is a prerequisite of this job.
 jobs:
-  ui-checks:
-    name: UI checks
+  ui:
+    name: UI / ${{ matrix.task }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [lint, build, 1, 2, 3]
     defaults:
       run:
         working-directory: ui
@@ -42,14 +46,53 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      - name: Restore syntax lint cache
+        if: matrix.task == 'lint'
+        uses: actions/cache@v4
+        with:
+          path: ui/node_modules/.cache/ui-lint
+          key: ${{ runner.os }}-kube-lint-${{ hashFiles('ui/pnpm-lock.yaml', 'ui/eslint.config.mjs', 'ui/scripts/eslint/*.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-kube-lint-${{ hashFiles('ui/pnpm-lock.yaml', 'ui/eslint.config.mjs', 'ui/scripts/eslint/*.mjs') }}-
+
       - name: Lint
+        if: matrix.task == 'lint'
         run: pnpm run lint
 
-      - name: Tests
-        run: pnpm test
+      - name: Restore compiled test modules
+        if: matrix.task != 'lint' && matrix.task != 'build'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vitest/transforms
+            ${{ runner.temp }}/node-compile
+          key: ${{ runner.os }}-kube-tests-${{ matrix.task }}-${{ hashFiles('ui/pnpm-lock.yaml', 'ui/vite*.ts', 'ui/tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-kube-tests-${{ matrix.task }}-${{ hashFiles('ui/pnpm-lock.yaml', 'ui/vite*.ts', 'ui/tsconfig*.json') }}-
 
-      - name: Script tests (the bundle check and the lint rules)
-        run: pnpm run test:scripts
+      - name: Component tests
+        if: matrix.task != 'lint' && matrix.task != 'build'
+        run: pnpm test --maxWorkers=100% --shard=${{ matrix.task }}/3
+        env:
+          OMNIVIEW_TEST_CACHE_DIRECTORY: ${{ runner.temp }}/vitest
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
 
       - name: Type-check, build, and read the bundle as the host's loader does
-        run: pnpm run build
+        if: matrix.task == 'build'
+        shell: bash
+        run: pnpm run build | tee "$RUNNER_TEMP/kubernetes-build.log"
+
+      - name: Script tests (the bundle check and the lint rules)
+        if: matrix.task == 'build'
+        run: pnpm run test:scripts
+        env:
+          OMNIVIEW_TEST_BUILD_LOG: ${{ runner.temp }}/kubernetes-build.log
+
+  ui-checks:
+    name: UI checks
+    needs: ui
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every UI job to succeed
+        run: test "${{ needs.ui.result }}" = success
