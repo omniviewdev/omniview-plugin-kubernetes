@@ -56,12 +56,12 @@ export function createRowSorter<TRow extends KindRow>(fields: ReadonlyArray<Kind
     }
 
     if (order.length !== rows.length || !order.every(({ index, key, value }) => {
-      const row = rows[index]!;
+      const row = rows[index];
       return row.key === key && Object.is(field.sortValue(row), value);
     })) {
       order = rows.map((row, index) => ({ index, key: row.key, value: field.sortValue(row) })).sort(compareEntries);
     }
 
-    return order.map(({ index }) => rows[index]!);
+    return order.map(({ index }) => rows[index]);
   };
 }
