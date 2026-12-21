@@ -1756,6 +1756,30 @@ describe('must not regress: the data layer (optimisations.md MNR-D1, D3, D5, D6)
     expect(new Set(bindings.mock.calls.map(([asked]) => JSON.stringify(asked)))).toEqual(new Set([JSON.stringify(binding)]));
   });
 
+  it('keeps the default order without comparing unchanged ties on a status update', () => {
+    const last = pod('api', 'z');
+    const first = pod('api', 'a');
+    answer({ collection: [last, first] });
+    const { result, rerender } = render();
+    const before = result.current.rows;
+    expect(before.map((row) => row.namespace)).toEqual(['a', 'z']);
+
+    answer({ collection: [pod('api', 'z', 'Pending'), first] });
+    const compare = vi.spyOn(String.prototype, 'localeCompare');
+    try {
+      rerender({});
+      expect(result.current.rows[0]).toBe(before[0]);
+      expect(result.current.rows[1]?.status?.word).toBe('Pending');
+      expect(compare.mock.calls.filter(([other]) => other === before[1]?.key || other === before[0]?.key)).toHaveLength(0);
+    } finally {
+      compare.mockRestore();
+    }
+
+    answer({ collection: [pod('api', 'z'), pod('zulu', 'a')] });
+    rerender({});
+    expect(names(result.current.rows)).toEqual(['api', 'zulu']);
+  });
+
   it('MNR-D3: the order of the rows does not depend on the order the host delivers them in', () => {
     const names = ['pod-10', 'pod-2', 'alpha', 'pod-1', 'Zeta', 'mid'];
     const records = names.map((name) => pod(name));
