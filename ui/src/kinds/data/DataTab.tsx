@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 
 import { CertificateSheet } from '../../certs/CertificateSheet';
 import type { Source } from '../../certs/model';
-import { useInspection } from '../../certs/useInspection';
+import { useInspectionRead } from '../../certs/useInspectionRead';
 import { secretReader } from '../../podspec/reveal';
 import { bytesText } from '../fields';
 
@@ -119,7 +119,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   // The backend describes the keys of the object that hold certificates, requests or keys: asked only for an object that has a key that reads as PEM, from its name or from the value the record holds, and asked again as the object changes. What a key holds is
   // never read by this page: a Secret's record holds no value.
   const pem = useMemo(() => data?.entries.some((entry) => detect(entry.key, storedContent(entry.stored)).type === 'pem') ?? false, [data]);
-  const inspection = useInspection({ pluginID, record, enabled: pem });
+  const inspection = useInspectionRead({ pluginID, record, enabled: pem });
   const [viewing, setViewing] = useState<string>();
   // What is out when the tab goes: a read or a save that has not come back is cancelled, and delivers nothing to a tab that is gone.
   const lifetime = useRef(new AbortController());

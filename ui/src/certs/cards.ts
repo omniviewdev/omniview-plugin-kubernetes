@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { card, listOf, textFact, type DetailFact, type OverviewCard, type OverviewListRow, type OverviewSection } from '../kinds/detail/overview';
 
 import { chainEntries, keyWords, nameTitle } from './describe';
+import type { CertificateFacts, KeyMatch } from './facts';
 import { alternativeNames } from './general';
 import type { Block, Certificate, Inspection, PullSecret, Registry, Source, TokenClaims } from './model';
 import { instantWords, validityLine, validityOf, VALIDITY_ROLES, VALIDITY_WORDS, worstState, type ValidityState } from './validity';
@@ -111,6 +112,47 @@ export function certificateSection(inspection: Inspection, now: number, viewer: 
       textFact('public-key', 'Public key', keyWords(certificate.publicKey)),
       chain.length > 1 ? textFact('chain', 'Chain', `${plural(chain.length, 'certificate')} in ${source.key}`) : undefined,
       keyFact(inspection, source, leaf.block),
+    ],
+    { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open }, layer: viewer.layer },
+  );
+}
+
+/** The key of a TLS Secret that holds its certificate and the key that holds its private key: the card says which it read. */
+const TLS_CERTIFICATE = 'tls.crt';
+const TLS_PRIVATE_KEY = 'tls.key';
+
+const KEY_WORDS: Readonly<Record<KeyMatch, { readonly word: string; readonly role: 'healthy' | 'attention' | 'error'; readonly tip: string }>> = {
+  matches: { word: 'Matches', role: 'healthy', tip: `${TLS_PRIVATE_KEY} holds the private key of this certificate.` },
+  unchecked: { word: 'Not checked', role: 'attention', tip: `${TLS_PRIVATE_KEY} is protected by a passphrase: whose key it is cannot be told.` },
+  mismatch: { word: 'Does not match', role: 'error', tip: `${TLS_PRIVATE_KEY} is not the private key of this certificate.` },
+};
+
+/**
+ * The certificate of a TLS Secret as its record's facts say it (`facts.ts`): who it was issued to and by, whether it is valid and until when, how many certificates the key holds, and whether the private key belongs to it. The names it is valid for and
+ * its public key are the viewer's. `certificate` is absent for a Secret whose record holds no certificate that could be read, and the card says so, with the control that opens the viewer, which says why.
+ */
+export function certificateFactsSection(certificate: CertificateFacts | undefined, now: number, viewer: Viewer): OverviewCard | undefined {
+  if (certificate === undefined) {
+    return card('certificate', 'Certificate', [textFact('unread', 'Certificate', `${TLS_CERTIFICATE} holds no certificate that could be read`)], {
+      placement: 'main',
+      priority: 15,
+      action: { label: 'View details', onSelect: viewer.open },
+      layer: viewer.layer,
+    });
+  }
+
+  const validity = validityOf(certificate.notBefore, certificate.notAfter, now);
+  const key = certificate.keyMatch === undefined ? undefined : KEY_WORDS[certificate.keyMatch];
+  return card(
+    'certificate',
+    certificate.chainLength > 1 ? 'Certificate chain' : 'Certificate',
+    [
+      textFact('issued-to', 'Issued to', certificate.subject),
+      textFact('issued-by', 'Issued by', certificate.issuer),
+      stateFact('status', 'Status', validity.state, validityLine(validity, certificate.notBefore, now)),
+      textFact('expires', 'Valid until', instantWords(certificate.notAfter)),
+      certificate.chainLength > 1 ? textFact('chain', 'Chain', `${plural(certificate.chainLength, 'certificate')} in ${TLS_CERTIFICATE}`) : undefined,
+      key === undefined ? undefined : { id: 'key', label: 'Private key', value: { kind: 'status', word: key.word, role: key.role, tip: key.tip } },
     ],
     { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open }, layer: viewer.layer },
   );

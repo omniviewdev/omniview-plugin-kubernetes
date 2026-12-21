@@ -3,6 +3,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { fakeBindings } from '../../certs/testing';
 import { isObject } from '../object';
 
 import { DataTab } from './DataTab';
@@ -14,7 +15,11 @@ import { createDraftStore, type DraftStore } from './store';
 // The Data tab of a Secret: the page holds the name and the size of each key and no value (the plugin's backend sends no more), so every key is covered until a press of Reveal reads that one key, a key is edited
 // after it was read (and replaced, without being read, in the kit's masked field), and a save names only the keys the person changed, each against the value they saw. What these tests hold the page to: no value on it
 // before a press, none after the tab is left, no value of a key nobody asked for in anything it sends, and the words of each refusal.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), useBinding: vi.fn() }));
+// The tab names what the backend says of its keys through `useBinding`. These tests are not about that (`DataTab.certificate.test.tsx` is), so every such read is on its way.
+beforeEach(() => {
+  vi.mocked(runtime.useBinding).mockImplementation(fakeBindings().use as never);
+});
 vi.mock('@omniviewdev/kit', async (importOriginal) => {
   // A mock factory runs while the imports of this file are still being bound, so the stand-ins cannot be imported statically.
   const { SourceStandIn, DiffStandIn } = await import('./testing');

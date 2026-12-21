@@ -1,27 +1,33 @@
-import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { jsonToValue, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { isValidElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { wireOf } from '../../certs/testing';
+import { CERTIFICATE_FACTS } from '../../certs/facts';
+import { dataState, fakeBindings, wireOf, type FakeBindings } from '../../certs/testing';
 import type { OverviewSection } from '../detail/overview';
 import { hostRecord } from '../testing';
 
 import { useSecretSections } from './sections';
 
-vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), useBinding: vi.fn() }));
 
-// What a Secret's Overview asks of the backend and what it draws of the answer: the certificate of a TLS Secret, the registries of a pull Secret and the claims of a token are asked for; a Secret of any other type is not read at all.
+// What a Secret's Overview asks of the host and what it draws of the answer. The certificate of a TLS Secret is facts of its record: the card asks for them through an `object` binding and for nothing else, and the viewer it opens reads the Secret only while
+// it is open. The registries of a pull Secret and the claims of a token are the backend's description of the keys, asked for through a `read` binding of the action that follows its object. A Secret of any other type is not asked about.
 
-const call = vi.mocked(runtime.callAction);
+const useBinding = vi.mocked(runtime.useBinding);
+let fake: FakeBindings;
 
-const secret = (type: string | undefined, uid = 'u1', version = '1'): HostRecord => {
-  const record = hostRecord({ apiVersion: 'v1', kind: 'Secret', ...(type === undefined ? {} : { type }), metadata: { name: 'web', namespace: 'shop', uid, resourceVersion: version }, data: { 'tls.crt': 'x' } }, 'row:web', 'k8s:/secrets');
-  return { ...record, record: { ...record.record, sourceRevision: version, reference: { ...record.record.reference, incarnation: uid } } };
+const FACTS = { certSubject: 'shop.example.com', certIssuer: 'Acme Root CA', certNotBefore: Date.UTC(2026, 2, 1), certNotAfter: Date.UTC(2125, 0, 1), certChainLength: 2, certKeyMatch: 'matches' } as const;
+
+const secret = (type: string | undefined, uid = 'u1', version = '1', facts?: HostRecord['facts']): HostRecord => {
+  const record = hostRecord({ apiVersion: 'v1', kind: 'Secret', ...(type === undefined ? {} : { type }), metadata: { name: 'web', namespace: 'shop', uid, resourceVersion: version }, data: { 'tls.crt': 'x' } }, `row:web:${uid}`, 'k8s:/secrets');
+  return { ...record, ...(facts === undefined ? {} : { facts }), record: { ...record.record, sourceRevision: version, reference: { ...record.record.reference, incarnation: uid } } };
 };
 
-const answer = (golden: string) => jsonToValue(wireOf(golden));
+/** The TLS Secret the host tells, with the facts that the card's reader named. */
+const tls = (facts: HostRecord['facts'] = FACTS, uid = 'u1'): HostRecord => secret('kubernetes.io/tls', uid, '1', facts);
 
 function mount(record: HostRecord | undefined) {
   return renderHook((input: { record: HostRecord | undefined }) => useSecretSections({ history: undefined, pluginID: 'kubernetes', record: input.record, target: undefined }), { initialProps: { record } });
@@ -29,6 +35,8 @@ function mount(record: HostRecord | undefined) {
 
 const sectionIds = (sections: readonly OverviewSection[]) => sections.map(({ id }) => id);
 const find = (sections: readonly OverviewSection[], id: string) => sections.find((section) => section.id === id);
+const reads = () => fake.asked.filter(({ binding }) => binding.source === 'read');
+const objects = () => fake.asked.filter(({ binding }) => binding.source === 'object');
 /** Presses the control in the heading of a card. */
 const select = (section: OverviewSection | undefined): void => {
   if (section?.kind === 'card') {
@@ -40,55 +48,128 @@ const layerOf = (sections: readonly OverviewSection[], id: string) => {
   const section = find(sections, id);
   return section?.kind === 'card' ? section.layer : undefined;
 };
+const rowOf = (sections: readonly OverviewSection[], card: string, row: string) => {
+  const section = find(sections, card);
+  return section?.kind === 'card' ? section.rows.find(({ id }) => id === row)?.value : undefined;
+};
 
 beforeEach(() => {
-  call.mockReset();
+  fake = fakeBindings();
+  useBinding.mockReset();
+  useBinding.mockImplementation(fake.use as never);
 });
 
 afterEach(cleanup);
 
-describe('which Secrets are asked about', () => {
+describe('which Secrets are asked about, and how', () => {
+  it('a TLS Secret: one object binding of that Secret whose reader names the six facts and one field, and nothing is read for the viewer', () => {
+    fake.serve('object', { data: tls(), state: dataState('ready') });
+    const record = tls();
+    const { result } = mount(record);
+    expect(objects()[0]?.binding).toEqual({ source: 'object', plugin: 'kubernetes', subject: { route: record.route, reference: record.record.reference } });
+    expect(objects()[0]?.projection).toEqual({ fields: ['/type'], facts: [...CERTIFICATE_FACTS] });
+    expect(reads()).toEqual([]);
+    expect(sectionIds(result.current)).toEqual(['certificate']);
+  });
+
   it.each([
-    ['kubernetes.io/tls', 'tls-pair', ['certificate']],
     ['kubernetes.io/dockerconfigjson', 'pull', ['registries']],
     ['kubernetes.io/dockercfg', 'pull', ['registries']],
     ['kubernetes.io/service-account-token', 'token-bound', ['token']],
-  ])('%s: asks, and draws what the backend answered', async (type, golden, ids) => {
-    call.mockResolvedValue(answer(golden));
-    const { result } = mount(secret(type));
-    expect(call).toHaveBeenCalledTimes(1);
-    expect(call.mock.calls[0]?.[0].request).toMatchObject({ action: 'kubernetes.data-inspect.v1', input: jsonToValue({}) });
-    await act(async () => Promise.resolve());
+  ])('%s: one read binding of the backend\'s description of the keys, and draws what it answered', (type, golden, ids) => {
+    fake.serve('read', { data: jsonToValue(wireOf(golden) as never), state: dataState('ready') });
+    const record = secret(type);
+    const { result } = mount(record);
+    expect(reads()[0]?.binding).toEqual({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: record.route, reference: record.record.reference } });
+    expect(objects()).toEqual([]);
     expect(sectionIds(result.current)).toEqual(ids);
   });
 
-  it.each(['Opaque', 'kubernetes.io/basic-auth', 'kubernetes.io/ssh-auth', undefined])('%s: is not read', (type) => {
+  it.each(['Opaque', 'kubernetes.io/basic-auth', 'kubernetes.io/ssh-auth', undefined])('%s: is not asked about', (type) => {
     const { result } = mount(secret(type));
-    expect(call).not.toHaveBeenCalled();
+    expect(fake.asked).toEqual([]);
     expect(result.current).toEqual([]);
   });
 
   it('asks nothing until the page holds the Secret', () => {
     const { result } = mount(undefined);
-    expect(call).not.toHaveBeenCalled();
+    expect(fake.asked).toEqual([]);
     expect(result.current).toEqual([]);
   });
 
   it('draws nothing while the answer is on its way', () => {
-    call.mockReturnValue(new Promise(() => undefined));
-    const { result } = mount(secret('kubernetes.io/tls'));
-    expect(result.current).toEqual([]);
+    expect(mount(tls()).result.current).toEqual([]);
+    expect(mount(secret('kubernetes.io/dockerconfigjson')).result.current).toEqual([]);
+  });
+});
+
+describe('the certificate of a TLS Secret, from the facts of its record', () => {
+  const card = (facts: HostRecord['facts']) => {
+    fake.serve('object', { data: tls(facts), state: dataState('ready') });
+    return find(mount(tls(facts)).result.current, 'certificate');
+  };
+
+  it('says who it was issued to and by, whether it is valid and until when, the chain, and whether the private key belongs to it', () => {
+    expect(card(FACTS)).toMatchObject({ kind: 'card', title: 'Certificate chain', action: { label: 'View certificate' } });
+    const sections = mount(tls()).result.current;
+    expect(rowOf(sections, 'certificate', 'issued-to')).toMatchObject({ kind: 'text', text: 'shop.example.com' });
+    expect(rowOf(sections, 'certificate', 'issued-by')).toMatchObject({ kind: 'text', text: 'Acme Root CA' });
+    expect(rowOf(sections, 'certificate', 'status')).toMatchObject({ kind: 'status', word: 'Valid' });
+    expect(rowOf(sections, 'certificate', 'chain')).toMatchObject({ kind: 'text', text: '2 certificates in tls.crt' });
+    expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', word: 'Matches', role: 'healthy' });
+  });
+
+  it.each([
+    ['mismatch', 'Does not match', 'error'],
+    ['unchecked', 'Not checked', 'attention'],
+  ])('says a private key that is %s in words, and never calls it a match', (keyMatch, word, role) => {
+    fake.serve('object', { data: tls({ ...FACTS, certKeyMatch: keyMatch }), state: dataState('ready') });
+    expect(rowOf(mount(tls({ ...FACTS, certKeyMatch: keyMatch })).result.current, 'certificate', 'key')).toMatchObject({ kind: 'status', word, role });
+  });
+
+  it('changes with the facts the host tells when the certificate is rotated, and draws nothing of what it was: no read is made for it', () => {
+    fake.serve('object', { data: tls(), state: dataState('ready') });
+    const { result, rerender } = mount(tls());
+    expect(rowOf(result.current, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.com' });
+
+    const rotated = { ...FACTS, certSubject: 'shop.example.org', certIssuer: 'Acme Issuing CA', certChainLength: 1, certKeyMatch: 'mismatch' } as const;
+    fake.serve('object', { data: tls(rotated), state: dataState('ready') });
+    rerender({ record: tls(rotated) });
+    expect(find(result.current, 'certificate')).toMatchObject({ title: 'Certificate' });
+    expect(rowOf(result.current, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.org' });
+    expect(rowOf(result.current, 'certificate', 'issued-by')).toMatchObject({ text: 'Acme Issuing CA' });
+    expect(rowOf(result.current, 'certificate', 'key')).toMatchObject({ word: 'Does not match' });
+    expect(reads()).toEqual([]);
+  });
+
+  it('is one certificate, with no chain row, and no key row for a Secret that holds none', () => {
+    const facts = { ...FACTS, certChainLength: 1, certKeyMatch: undefined } as unknown as HostRecord['facts'];
+    fake.serve('object', { data: tls(facts), state: dataState('ready') });
+    const sections = mount(tls(facts)).result.current;
+    expect(find(sections, 'certificate')).toMatchObject({ title: 'Certificate' });
+    expect(rowOf(sections, 'certificate', 'chain')).toBeUndefined();
+    expect(rowOf(sections, 'certificate', 'key')).toBeUndefined();
+  });
+
+  it.each([
+    ['facts the plugin did not derive', {}],
+    ['a subject that is no text', { ...FACTS, certSubject: 7 }],
+    ['an instant that is no number', { ...FACTS, certNotAfter: 'tomorrow' }],
+    ['a chain of no certificates', { ...FACTS, certChainLength: 0 }],
+  ])('says that tls.crt holds no certificate that could be read, for %s, and opens the viewer, which says why', (_what, facts) => {
+    const sections = (fake.serve('object', { data: tls(facts as HostRecord['facts']), state: dataState('ready') }), mount(tls(facts as HostRecord['facts'])).result.current);
+    expect(find(sections, 'certificate')).toMatchObject({ kind: 'card', rows: [{ id: 'unread', value: { kind: 'text', text: 'tls.crt holds no certificate that could be read' } }], action: { label: 'View details' } });
   });
 });
 
 describe('the viewer a card opens', () => {
-  it('is mounted with the card once the heading control is pressed, and gone when the viewer is closed', async () => {
-    call.mockResolvedValue(answer('tls-pair'));
-    const { result } = mount(secret('kubernetes.io/tls'));
-    await act(async () => Promise.resolve());
+  it('is mounted with the card once the heading control is pressed, reads the Secret only while it is open, and is gone when it is closed', async () => {
+    fake.serve('object', { data: tls(), state: dataState('ready') });
+    fake.serve('read', { data: jsonToValue(wireOf('tls-pair') as never), state: dataState('ready') });
+    const { result } = mount(tls());
     const card = find(result.current, 'certificate');
     expect(layerOf(result.current, 'certificate')).toBeUndefined();
-    expect(card?.kind === 'card' && card.action?.label).toBe('View certificate');
+    expect(reads()).toEqual([]);
 
     act(() => { select(card); });
     const layer = layerOf(result.current, 'certificate');
@@ -96,49 +177,63 @@ describe('the viewer a card opens', () => {
       throw new Error('The card holds no viewer.');
     }
 
+    // The viewer asks when it is mounted: one read binding of the action, for the Secret the card is of, that follows it.
+    render(layer);
+    expect(screen.getByRole('dialog', { name: 'Certificate' })).toBeInTheDocument();
+    expect(reads().map(({ binding }) => binding)).toEqual(expect.arrayContaining([expect.objectContaining({ source: 'read', action: 'kubernetes.data-inspect.v1', target: expect.objectContaining({ reference: tls().record.reference }) })]));
+
     act(() => { layer.props.onClose(); });
     expect(layerOf(result.current, 'certificate')).toBeUndefined();
   });
 
-  it('is not open for the object that took its name: an object made again is another object', async () => {
-    call.mockResolvedValue(answer('tls-pair'));
-    const { result, rerender } = mount(secret('kubernetes.io/tls', 'u1'));
-    await act(async () => Promise.resolve());
-    const card = find(result.current, 'certificate');
-    act(() => { select(card); });
+  it('is not open for the object that took its name: an object made again is another object', () => {
+    fake.serve('object', { data: tls(), state: dataState('ready') });
+    const { result, rerender } = mount(tls(FACTS, 'u1'));
+    act(() => { select(find(result.current, 'certificate')); });
     expect(layerOf(result.current, 'certificate')).toBeDefined();
 
-    rerender({ record: secret('kubernetes.io/tls', 'u2') });
-    await act(async () => Promise.resolve());
+    rerender({ record: tls(FACTS, 'u2') });
     expect(find(result.current, 'certificate')).toBeDefined();
     expect(layerOf(result.current, 'certificate')).toBeUndefined();
   });
 });
 
 describe('when the answer does not come', () => {
-  const refusal = Object.assign(new Error('x'), { type: 'omniview:resource/error', code: 'FORBIDDEN', status: 403, title: 'Forbidden', detail: 'x' });
+  it.each([
+    ['denied', 'The cluster refused the read', 'Retry'],
+    ['failed', 'Could not be read', 'Retry'],
+    ['unavailable', 'Could not be read', 'Retry'],
+    ['replaced', 'The object changed', undefined],
+    ['not-found', 'The object changed', undefined],
+  ] as const)('a TLS Secret that is %s says so in the card of what it would have said, and offers Retry only where asking again can help', (phase, words, action) => {
+    fake.serve('object', { data: undefined, state: dataState(phase, { freshness: 'stale', coverage: 'unknown' }) });
+    const card = find(mount(tls()).result.current, 'certificate');
+    expect(card).toMatchObject({ kind: 'card', title: 'Certificate', rows: [{ label: 'Certificate', value: { kind: 'text', text: words } }] });
+    expect(card?.kind === 'card' && card.action?.label).toBe(action);
+  });
 
-  it('says so in the card of what it would have said, with Retry that asks again', async () => {
-    call.mockRejectedValueOnce(refusal).mockResolvedValueOnce(answer('tls-pair'));
-    const { result } = mount(secret('kubernetes.io/tls'));
-    await act(async () => Promise.resolve());
-    const card = find(result.current, 'certificate');
-    expect(card).toMatchObject({ kind: 'card', title: 'Certificate', rows: [{ label: 'Certificate', value: { kind: 'text', text: 'The cluster refused the read' } }] });
+  it('asks the host to read again when the person presses Retry, and the host\'s answer is what is drawn', () => {
+    fake.serve('object', { data: undefined, state: dataState('failed', { freshness: 'stale', coverage: 'unknown' }) });
+    const { result, rerender } = mount(tls());
+    act(() => { select(find(result.current, 'certificate')); });
+    expect(fake.refresh).toHaveBeenCalledTimes(1);
 
-    act(() => { select(card); });
-    await act(async () => Promise.resolve());
-    expect(call).toHaveBeenCalledTimes(2);
+    fake.serve('object', { data: tls(), state: dataState('ready') });
+    rerender({ record: tls() });
     expect(find(result.current, 'certificate')).toMatchObject({ title: 'Certificate chain' });
+  });
+
+  it('keeps the card of the facts the host still holds when a later read fails: what was drawn stays drawn', () => {
+    fake.serve('object', { data: tls(), state: dataState('failed', { freshness: 'stale', coverage: 'unknown' }) });
+    expect(find(mount(tls()).result.current, 'certificate')).toMatchObject({ title: 'Certificate chain' });
   });
 
   it.each([
     ['kubernetes.io/dockerconfigjson', 'registries', 'Registries'],
     ['kubernetes.io/service-account-token', 'token', 'Token'],
-  ])('%s says it under the title %s', async (type, id, title) => {
-    call.mockRejectedValue(refusal);
-    const { result } = mount(secret(type));
-    await act(async () => Promise.resolve());
-    expect(find(result.current, id)).toMatchObject({ kind: 'card', title });
+  ])('%s says it under the title %s', (type, id, title) => {
+    fake.serve('read', { data: undefined, state: dataState('denied', { freshness: 'stale', coverage: 'unknown' }) });
+    expect(find(mount(secret(type)).result.current, id)).toMatchObject({ kind: 'card', title });
   });
 });
 
@@ -146,15 +241,12 @@ describe('the clock', () => {
   it('judges the certificate by the instant the page holds, and again when it turns', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     try {
-      // The certificate of the golden ends at the start of 2125; the page is looked at 90 seconds before.
+      // The certificate of the facts ends at the start of 2125; the page is looked at 90 seconds before.
       vi.setSystemTime(Date.UTC(2125, 0, 1) - 90_000);
-      call.mockResolvedValue(answer('tls-pair'));
-      const { result } = mount(secret('kubernetes.io/tls'));
+      fake.serve('object', { data: tls(), state: dataState('ready') });
+      const { result } = mount(tls());
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      const status = () => {
-        const card = find(result.current, 'certificate');
-        return card?.kind === 'card' ? card.rows.find(({ id }) => id === 'status')?.value : undefined;
-      };
+      const status = () => rowOf(result.current, 'certificate', 'status');
       expect(status()).toMatchObject({ word: 'Expires soon', tip: 'Expires in 1 minute' });
       // One look for each of the page's own timers: it sets the next when it has drawn.
       await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });

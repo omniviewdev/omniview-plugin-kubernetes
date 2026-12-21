@@ -4,7 +4,7 @@ import type { OverviewCard, OverviewList, OverviewTable, OverviewSection } from 
 
 import { namespaceSections, pluralOf } from './sections';
 import type { FailingWorkload, KindCount, NamespaceSummary } from './summary';
-import type { SummaryRead } from './useNamespaceSummary';
+import type { SummaryRead, SummaryStanding } from './useNamespaceSummary';
 
 // What the page of a Namespace says of what it holds: the contents by kind, the workloads that need a look, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and is never a zero.
 
@@ -25,7 +25,8 @@ function summary(over: Partial<NamespaceSummary> = {}): NamespaceSummary {
 
 const retry = vi.fn();
 const sections = (read: SummaryRead): readonly OverviewSection[] => namespaceSections({ read, namespace: 'shop', retry });
-const ready = (over: Partial<NamespaceSummary> = {}): readonly OverviewSection[] => sections({ kind: 'ready', summary: summary(over) });
+const FOLLOWED: SummaryStanding = { following: true, asOf: Date.UTC(2026, 11, 20, 10), exhaustive: true };
+const ready = (over: Partial<NamespaceSummary> = {}, standing: SummaryStanding = FOLLOWED): readonly OverviewSection[] => sections({ kind: 'ready', summary: summary(over), standing });
 const byId = <T extends OverviewSection>(list: readonly OverviewSection[], id: string): T | undefined => list.find((section): section is T => section.id === id);
 const textOf = (cell: { readonly kind: string; readonly text?: string } | undefined): string | undefined => (cell?.kind === 'text' ? cell.text : undefined);
 
@@ -59,6 +60,12 @@ describe('the contents', () => {
   it('says that a count is at least what was read, and says a kind that was not read in words and never as a zero', () => {
     const card = byId<OverviewCard>(ready({ counts: [count('Pod', 5000, { atLeast: true }), unread('Secret', 'forbidden'), unread('Ingress', 'unavailable')] }), 'contents');
     expect(card?.rows.map((row) => [row.label, textOf(row.value)])).toEqual([['Pods', '5,000+'], ['Secrets', 'Not allowed'], ['Ingresses', "Couldn't read"]]);
+  });
+
+  it('says a count is exact only for an answer that is whole: otherwise it is a floor, as one the backend stopped reading is', () => {
+    const rows = (standing: SummaryStanding) => byId<OverviewCard>(ready({ counts: [count('Pod', 12), count('Service', 3)] }, standing), 'contents')?.rows.map((row) => textOf(row.value));
+    expect(rows(FOLLOWED)).toEqual(['12', '3']);
+    expect(rows({ ...FOLLOWED, exhaustive: false })).toEqual(['12+', '3+']);
   });
 
   it('says that a Namespace holds nothing when every kind was read and none has an object', () => {
@@ -163,11 +170,45 @@ describe('the limit ranges', () => {
   });
 });
 
-it('draws the sections in the order of the design: the contents, what needs attention, the quotas and the limit ranges', () => {
+describe('what is kept current', () => {
+  const freshness = (standing: SummaryStanding) => byId<OverviewList>(ready({}, standing), 'freshness');
+
+  it('says which of the answer follows the Namespace and which is read once: the counts and the workloads follow, the quotas and the limit ranges are read when the page opens', () => {
+    expect(freshness(FOLLOWED)).toMatchObject({
+      kind: 'list',
+      title: 'Last read',
+      count: null,
+      rows: [
+        { id: 'followed', title: { text: 'Counts and workloads' }, detail: 'Kept current as objects in this Namespace change.', meta: { kind: 'moment', at: FOLLOWED.asOf } },
+        { id: 'read', title: { text: 'Quotas and limit ranges' }, detail: 'Read when this page opened. Refresh to read them again.' },
+      ],
+    });
+  });
+
+  it('says that an answer the host does not keep current is the cluster\'s word as of its last read, and is never drawn as current', () => {
+    const [followed, read] = freshness({ ...FOLLOWED, following: false })?.rows ?? [];
+    expect(followed?.detail).toBe('Not kept current: this is what the cluster said at the last read. Refresh to read again.');
+    expect(read?.detail).toBe('Read when this page opened. Refresh to read them again.');
+  });
+
+  it('dates the read only when the host says when it last confirmed the answer', () => {
+    const [followed, read] = freshness({ ...FOLLOWED, asOf: undefined })?.rows ?? [];
+    expect(followed).not.toHaveProperty('meta');
+    expect(read).not.toHaveProperty('meta');
+  });
+
+  it('is drawn for an answer and for no placeholder: while the read is on its way, refused or failed, nothing is said to be current', () => {
+    for (const read of [{ kind: 'loading' }, { kind: 'denied' }, { kind: 'failed' }] as const) {
+      expect(byId(sections(read), 'freshness')).toBeUndefined();
+    }
+  });
+});
+
+it('draws the sections in the order of the design: the contents, what needs attention, the quotas, the limit ranges and what was kept current', () => {
   const list = ready({
     workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] },
     quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
     limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
   });
-  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18]]);
+  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18], ['freshness', 19]]);
 });
