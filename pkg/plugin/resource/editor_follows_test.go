@@ -12,6 +12,12 @@ import (
 // followedSummary assembles the catalog of a connection that serves the given resources of the core and apps groups, and returns the summary action that its Namespace type offers.
 func followedSummary(t *testing.T, core []metav1.APIResource, apps ...metav1.APIResource) sdkaction.Descriptor {
 	t.Helper()
+	return namespaceAction(t, namespaceSummaryAction, core, apps...)
+}
+
+// namespaceAction assembles the catalog of a connection that serves the given resources, and returns the action of that id that its Namespace type offers.
+func namespaceAction(t *testing.T, id string, core []metav1.APIResource, apps ...metav1.APIResource) sdkaction.Descriptor {
+	t.Helper()
 	lists := []*metav1.APIResourceList{{GroupVersion: "v1", APIResources: core}}
 	if len(apps) != 0 {
 		lists = append(lists, &metav1.APIResourceList{GroupVersion: "apps/v1", APIResources: apps})
@@ -20,9 +26,20 @@ func followedSummary(t *testing.T, core []metav1.APIResource, apps ...metav1.API
 	require.NoError(t, err)
 	namespaces, ok := snapshot.bindings[namespaceType]
 	require.True(t, ok, "the connection serves Namespaces")
-	index := slices.IndexFunc(namespaces.Actions, func(descriptor sdkaction.Descriptor) bool { return descriptor.ID == namespaceSummaryAction })
-	require.GreaterOrEqual(t, index, 0, "a Namespace offers its summary")
+	index := slices.IndexFunc(namespaces.Actions, func(descriptor sdkaction.Descriptor) bool { return descriptor.ID == id })
+	require.GreaterOrEqual(t, index, 0, "a Namespace offers %s", id)
 	return namespaces.Actions[index]
+}
+
+// What a Namespace's quotas and limit ranges say is a read that nothing follows: a change of the kinds the summary follows does not read it again, and a person's Refresh does.
+func TestNamespaceLimitsFollowNothing(t *testing.T) {
+	limits := namespaceAction(t, namespaceLimitsAction, []metav1.APIResource{resourceOf("namespaces", "Namespace", false), resourceOf("pods", "Pod", true)})
+	require.Nil(t, limits.Follows)
+	require.Zero(t, limits.MinIntervalMs)
+	require.Equal(t, sdkaction.EffectRead, limits.Effect)
+	require.Equal(t, sdkaction.ScopeInstance, limits.Scope)
+	require.Nil(t, limits.Confirmation)
+	require.NoError(t, sdkaction.Validate(limits))
 }
 
 func resourceOf(name, kind string, namespaced bool) metav1.APIResource {

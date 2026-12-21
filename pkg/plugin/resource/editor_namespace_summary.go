@@ -24,16 +24,22 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// namespaceSummaryAction is the read that says what a Namespace holds: how many objects of each kind, which workloads are not running as they should, how much of each ResourceQuota is used and what the LimitRanges
-// bound. It answers for ONE Namespace, from the API server as of now, and nothing it answers is derived anywhere else: the page of a Namespace draws it as it is.
+// namespaceSummaryAction is the read that says what a Namespace holds: how many objects of each kind and which workloads are not running as they should. It answers for ONE Namespace, from the API server as of now, and
+// nothing it answers is derived anywhere else: the page of a Namespace draws it as it is. It follows the kinds it counts (followNamespaceSummary), so a host runs it again when one of them changes in the Namespace. What a Namespace's
+// ResourceQuotas and LimitRanges say is another read (namespaceLimitsAction), which nothing follows, so that a change in the Namespace does not read them again.
 //
 // What it holds to:
-//   - Counts read no object body. A kind is counted from the metadata of its objects (never a Secret's data, never a Pod's spec), at most namespaceCountPages pages of namespaceListLimit; a kind with more says it is `atLeast`.
+//   - Counts read no object body. A kind is counted from the metadata of its objects (never a Secret's data, never a Pod's spec), by the pages that follow each other until the server says there is no other, at most namespaceCountPages pages of
+//     namespaceListLimit. A count is whole only when the pages ended: the server's estimate of what remains (`RemainingItemCount`) is an estimate and is never added, so a kind with more says it is `atLeast` what was read.
 //   - Each part is read on its own, as the person asking: a kind that the user may not list is `forbidden`, one the cluster does not serve is left out, and one that could not be read is `unavailable`. One refused part loses no other, and none is ever drawn as a zero.
 //   - Workloads are read in full from the API server (Deployments, StatefulSets, DaemonSets, Jobs and the Pods that no workload owns), at most one page of namespaceListLimit of each, and the answer says when a kind had more (`truncated`).
 //   - Only for the Namespace the person was shown: a request that names an incarnation is refused for another one.
 //   - Errors that say nothing the cluster said (`editorSafeError`).
 const namespaceSummaryAction = "kubernetes.namespace-summary.v1"
+
+// namespaceLimitsAction is the read that says what a Namespace's ResourceQuotas and LimitRanges hold: what is used of each quota and what each range bounds. It declares nothing to follow: a host reads it when a page opens it and when a person
+// asks again, and a change of the objects the summary follows does not read it again. It holds to what the summary holds to: one Namespace, the one the person was shown, each part read on its own, and no error that says what the cluster said.
+const namespaceLimitsAction = "kubernetes.namespace-limits.v1"
 
 const (
 	namespaceType = "k8s:/namespaces"
@@ -79,8 +85,7 @@ const namespaceSummaryIntervalMs = 2000
 // followNamespaceSummary declares what the summary of a Namespace follows, for the connection whose types are served: the kinds it counts that the connection has, in the Namespace the
 // summary is for (`FollowNamed` by the dimension `namespace`), so that a host runs it again when an object of one of them is added, changed or removed there, and never on a timer. The
 // declaration is the connection's because a type that the connection does not serve is refused by the host, and the summary leaves such a kind out. A Namespace is not followed itself: the
-// answer does not say what its record says. The quotas and the limit ranges are not followed (the declaration names at most 16 types, and the kinds counted already are 16): they are read when
-// the summary is opened and when a person asks again.
+// answer does not say what its record says. The quotas and the limit ranges are not part of this read (namespaceLimitsAction), so that a change in the Namespace does not read them again.
 func followNamespaceSummary(descriptors []sdkaction.Descriptor, served map[string]nativeType) {
 	types := make([]string, 0, len(namespaceCounted))
 	for _, counted := range namespaceCounted {
@@ -99,12 +104,40 @@ func followNamespaceSummary(descriptors []sdkaction.Descriptor, served map[strin
 	}
 }
 
+func namespaceLimitsDescriptor() sdkaction.Descriptor {
+	state := sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Enum: []string{"ok", "forbidden", "unavailable"}, Description: "Whether the part was read: `forbidden` when the user may not read it, `unavailable` when the read failed."}
+	return sdkaction.Descriptor{
+		ID:          namespaceLimitsAction,
+		Label:       "Namespace quotas and limit ranges",
+		Description: "Reads what this Namespace's ResourceQuotas and LimitRanges hold: what is used of each quota and what each range bounds.",
+		Icon:        "layout-dashboard",
+		Group:       "inspection",
+		Order:       31,
+		Hidden:      true,
+		Scope:       sdkaction.ScopeInstance,
+		Effect:      sdkaction.EffectRead,
+		ParamsSchema: &sdkaction.Schema{
+			AdditionalProperties: ptr.To(false),
+		},
+		OutputSchema: &sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{
+				"namespace":   {Type: sdkaction.SchemaString},
+				"quotas":      {Type: sdkaction.SchemaObject, Description: "ResourceQuotas: `{ state, items: [{ name, scopes, resources: [{ name, hard, used, ratio }] }] }`."},
+				"limitRanges": {Type: sdkaction.SchemaObject, Description: "LimitRanges: `{ state, items: [{ name, limits: [{ type, min, max, default, defaultRequest, maxLimitRequestRatio }] }] }`."},
+				"state":       state,
+			},
+			Required:             []string{"namespace", "quotas", "limitRanges"},
+			AdditionalProperties: ptr.To(false),
+		},
+	}
+}
+
 func namespaceSummaryDescriptor() sdkaction.Descriptor {
 	state := sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Enum: []string{"ok", "forbidden", "unavailable"}, Description: "Whether the part was read: `forbidden` when the user may not read it, `unavailable` when the read failed."}
 	return sdkaction.Descriptor{
 		ID:          namespaceSummaryAction,
 		Label:       "Namespace summary",
-		Description: "Reads what this Namespace holds: counts by kind, the workloads that are not running as they should, ResourceQuota usage and LimitRanges.",
+		Description: "Reads what this Namespace holds: counts by kind and the workloads that are not running as they should.",
 		Icon:        "layout-dashboard",
 		Group:       "inspection",
 		Order:       30,
@@ -116,45 +149,68 @@ func namespaceSummaryDescriptor() sdkaction.Descriptor {
 		},
 		OutputSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
-				"namespace":   {Type: sdkaction.SchemaString},
-				"counts":      {Type: sdkaction.SchemaArray, Description: "Objects by kind: `{ type, kind, state, count, atLeast }`. A kind that is not read has no `count`."},
-				"workloads":   {Type: sdkaction.SchemaObject, Description: "Workloads read, and those not running as they should: `{ state, evaluated, truncated, omitted, failing: [{ type, kind, name, severity, reason, message }] }`."},
-				"quotas":      {Type: sdkaction.SchemaObject, Description: "ResourceQuotas: `{ state, items: [{ name, scopes, resources: [{ name, hard, used, ratio }] }] }`."},
-				"limitRanges": {Type: sdkaction.SchemaObject, Description: "LimitRanges: `{ state, items: [{ name, limits: [{ type, min, max, default, defaultRequest, maxLimitRequestRatio }] }] }`."},
-				"state":       state,
+				"namespace": {Type: sdkaction.SchemaString},
+				"counts":    {Type: sdkaction.SchemaArray, Description: "Objects by kind: `{ type, kind, state, count, atLeast }`. A kind that is not read has no `count`; a count is whole only when `atLeast` is false."},
+				"workloads": {Type: sdkaction.SchemaObject, Description: "Workloads read, and those not running as they should: `{ state, evaluated, truncated, omitted, failing: [{ type, kind, name, severity, reason, message }] }`."},
+				"state":     state,
 			},
-			Required:             []string{"namespace", "counts", "workloads", "quotas", "limitRanges"},
+			Required:             []string{"namespace", "counts", "workloads"},
 			AdditionalProperties: ptr.To(false),
 		},
 	}
 }
 
-func (p *kubernetesProvider) namespaceSummaryAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
-	defer func() { err = editorSafeError(err) }()
-	if err = ctx.Err(); err != nil {
-		return
+// namespaceTarget checks a read of one Namespace and says which: an exact object target of the Namespace type, named by its name, with no input.
+func namespaceTarget(ctx context.Context, binding nativeType, request resourcev2.ActionRequest) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	if binding.Descriptor.Type != namespaceType {
-		return result, resourcev2.NewError("UNSUPPORTED", "A summary is read for a Namespace")
+		return "", resourcev2.NewError("UNSUPPORTED", "A summary is read for a Namespace")
 	}
 	if request.TypeTarget != nil {
-		return result, resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
+		return "", resourcev2.NewError("INVALID_REQUEST", "Action requires an exact object target")
 	}
 	if request.Input.Kind != "" && request.Input.Kind != "null" && (request.Input.Kind != "map" || len(request.Input.Map) != 0) {
-		return result, resourcev2.NewError("INVALID_REQUEST", "A Namespace summary takes no input")
-	}
-	if client == nil || client.KubeClient == nil || client.MetadataClient == nil {
-		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes clients are unavailable")
+		return "", resourcev2.NewError("INVALID_REQUEST", "A Namespace summary takes no input")
 	}
 	name := request.Reference.Address.ID
 	if len(request.Reference.Address.Scope) != 0 || name == "" || len(validation.IsDNS1123Label(name)) != 0 {
-		return result, resourcev2.NewError("INVALID_REQUEST", "A summary is read for one Namespace, named by its name")
+		return "", resourcev2.NewError("INVALID_REQUEST", "A summary is read for one Namespace, named by its name")
+	}
+	return name, nil
+}
+
+func (p *kubernetesProvider) namespaceSummaryAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
+	defer func() { err = editorSafeError(err) }()
+	name, err := namespaceTarget(ctx, binding, request)
+	if err != nil {
+		return result, err
+	}
+	if client == nil || client.KubeClient == nil || client.MetadataClient == nil {
+		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes clients are unavailable")
 	}
 	summary, err := namespaceSummary(ctx, client.KubeClient, client.MetadataClient, name, request.Reference.Incarnation)
 	if err != nil {
 		return result, err
 	}
 	return resourcev2.ValueFromNative(summary)
+}
+
+func (p *kubernetesProvider) namespaceLimitsAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
+	defer func() { err = editorSafeError(err) }()
+	name, err := namespaceTarget(ctx, binding, request)
+	if err != nil {
+		return result, err
+	}
+	if client == nil || client.KubeClient == nil {
+		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes clients are unavailable")
+	}
+	limits, err := namespaceLimits(ctx, client.KubeClient, name, request.Reference.Incarnation)
+	if err != nil {
+		return result, err
+	}
+	return resourcev2.ValueFromNative(limits)
 }
 
 // namespaceReadState says how a read of one part ended: nothing the user may not read and nothing the cluster does not serve is an error of the whole answer. An error of the call itself is returned as it is.
@@ -175,14 +231,41 @@ func namespaceReadState(ctx context.Context, err error) (state string, fatal err
 	}
 }
 
-// namespaceSummary reads the Namespace and everything the page says of it. `incarnation`, when given, is the UID of the Namespace the person was shown.
-func namespaceSummary(ctx context.Context, kube kubernetes.Interface, meta metadata.Interface, name string, incarnation *string) (map[string]any, error) {
+// readNamespace reads the Namespace a page was shown, and refuses another. `incarnation`, when given, is the UID of the Namespace the person was shown.
+func readNamespace(ctx context.Context, kube kubernetes.Interface, name string, incarnation *string) error {
 	namespace, err := kube.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if incarnation != nil && *incarnation != "" && string(namespace.UID) != *incarnation {
+		return resourcev2.NewError("CONFLICT", "Namespace changed")
+	}
+	return nil
+}
+
+// namespaceLimits reads what a Namespace's ResourceQuotas and LimitRanges say. Each is read on its own: one that the user may not list says so and loses no other.
+func namespaceLimits(ctx context.Context, kube kubernetes.Interface, name string, incarnation *string) (map[string]any, error) {
+	if err := readNamespace(ctx, kube, name, incarnation); err != nil {
+		return nil, err
+	}
+	quotas, err := namespaceQuotas(ctx, kube, name)
 	if err != nil {
 		return nil, err
 	}
-	if incarnation != nil && *incarnation != "" && string(namespace.UID) != *incarnation {
-		return nil, resourcev2.NewError("CONFLICT", "Namespace changed")
+	limitRanges, err := namespaceLimitRanges(ctx, kube, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return map[string]any{"namespace": name, "quotas": quotas, "limitRanges": limitRanges}, nil
+}
+
+// namespaceSummary reads the Namespace and what the page says of what it holds: the objects by kind and the workloads. `incarnation`, when given, is the UID of the Namespace the person was shown.
+func namespaceSummary(ctx context.Context, kube kubernetes.Interface, meta metadata.Interface, name string, incarnation *string) (map[string]any, error) {
+	if err := readNamespace(ctx, kube, name, incarnation); err != nil {
+		return nil, err
 	}
 
 	var (
@@ -236,17 +319,9 @@ func namespaceSummary(ctx context.Context, kube kubernetes.Interface, meta metad
 		})
 	}
 
-	var workloads, quotas, limitRanges map[string]any
+	var workloads map[string]any
 	run(func() (err error) {
 		workloads, err = namespaceWorkloads(ctx, kube, name)
-		return
-	})
-	run(func() (err error) {
-		quotas, err = namespaceQuotas(ctx, kube, name)
-		return
-	})
-	run(func() (err error) {
-		limitRanges, err = namespaceLimitRanges(ctx, kube, name)
 		return
 	})
 	wait.Wait()
@@ -263,11 +338,12 @@ func namespaceSummary(ctx context.Context, kube kubernetes.Interface, meta metad
 			listed = append(listed, entry)
 		}
 	}
-	return map[string]any{"namespace": name, "counts": listed, "workloads": workloads, "quotas": quotas, "limitRanges": limitRanges}, nil
+	return map[string]any{"namespace": name, "counts": listed, "workloads": workloads}, nil
 }
 
-// namespaceCount counts the objects of a resource in a Namespace from their metadata. The server says how many remain after a page when it can, and that is the count; when it cannot, the pages are followed up to
-// namespaceCountPages and a count that is not whole is `atLeast`.
+// namespaceCount counts the objects of a resource in a Namespace from their metadata, by the pages that follow each other until the server says there is no other. The count is whole only then. The server's own estimate of what remains
+// after a page (`RemainingItemCount`) is an estimate, as the API says, and is not added: a count that the pages did not reach the end of is `atLeast` what they held, and may be the count of none (a page can hold no object and still have a
+// continuation), which the page says as a floor and not as a zero.
 func namespaceCount(ctx context.Context, meta metadata.Interface, resource schema.GroupVersionResource, namespace string) (count int64, atLeast bool, err error) {
 	options := metav1.ListOptions{Limit: namespaceListLimit}
 	for range namespaceCountPages {
@@ -276,9 +352,6 @@ func namespaceCount(ctx context.Context, meta metadata.Interface, resource schem
 			return 0, false, err
 		}
 		count += int64(len(list.Items))
-		if remaining := list.RemainingItemCount; remaining != nil {
-			return count + *remaining, false, nil
-		}
 		if list.Continue == "" {
 			return count, false, nil
 		}

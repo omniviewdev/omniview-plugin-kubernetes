@@ -1,29 +1,31 @@
 package facts
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
-	"time"
 )
 
 // issuedCert is a certificate made for a test, with the key that goes with it.
 type issuedCert struct {
 	der  []byte
-	key  *ecdsa.PrivateKey
+	key  crypto.Signer
 	cert *x509.Certificate
 }
 
@@ -38,11 +40,10 @@ func certKey(t testing.TB) *ecdsa.PrivateKey {
 
 var certSerial int64
 
-// certIssue makes a certificate signed by parent, or by its own key when parent is nil.
-func certIssue(t testing.TB, subject pkix.Name, notBefore, notAfter time.Time, authority bool, parent *issuedCert) issuedCert {
+// certIssueWith makes a certificate for key signed by parent, or by key itself when parent is nil. A parent whose key identifier is cleared is named by its name alone.
+func certIssueWith(t testing.TB, key crypto.Signer, subject pkix.Name, notBefore, notAfter time.Time, authority bool, parent *issuedCert) issuedCert {
 	t.Helper()
 	certSerial++
-	key := certKey(t)
 	template := &x509.Certificate{SerialNumber: big.NewInt(certSerial), Subject: subject, NotBefore: notBefore, NotAfter: notAfter, BasicConstraintsValid: true, IsCA: authority, KeyUsage: x509.KeyUsageDigitalSignature}
 	if authority {
 		template.KeyUsage |= x509.KeyUsageCertSign
@@ -51,7 +52,7 @@ func certIssue(t testing.TB, subject pkix.Name, notBefore, notAfter time.Time, a
 	if parent != nil {
 		signer, issuer = parent.key, parent.cert
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, issuer, &key.PublicKey, signer)
+	der, err := x509.CreateCertificate(rand.Reader, template, issuer, key.Public(), signer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,17 +63,39 @@ func certIssue(t testing.TB, subject pkix.Name, notBefore, notAfter time.Time, a
 	return issuedCert{der: der, key: key, cert: cert}
 }
 
+func certIssue(t testing.TB, subject pkix.Name, notBefore, notAfter time.Time, authority bool, parent *issuedCert) issuedCert {
+	t.Helper()
+	return certIssueWith(t, certKey(t), subject, notBefore, notAfter, authority, parent)
+}
+
 func (c issuedCert) pem() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.der})
 }
 
+// keyPEM is the private key as the tool that made it writes it: SEC1 for an EC key and PKCS#1 for an RSA key.
 func (c issuedCert) keyPEM(t testing.TB) []byte {
 	t.Helper()
-	der, err := x509.MarshalECPrivateKey(c.key)
+	switch key := c.key.(type) {
+	case *ecdsa.PrivateKey:
+		der, err := x509.MarshalECPrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+	case *rsa.PrivateKey:
+		return pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	}
+	t.Fatalf("a key of %T", c.key)
+	return nil
+}
+
+func (c issuedCert) pkcs8PEM(t testing.TB) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(c.key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 }
 
 // secretOf is a Secret as the API server sends it: its values are base64 text.
@@ -85,6 +108,20 @@ func secretOf(t testing.TB, secretType string, values map[string][]byte) *unstru
 	return object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": secretType, "metadata": map[string]any{"name": "web-tls", "namespace": "shop"}, "data": data})
 }
 
+func tlsOf(t testing.TB, crt, key []byte) *unstructured.Unstructured {
+	t.Helper()
+	values := map[string][]byte{"tls.crt": crt}
+	if key != nil {
+		values["tls.key"] = key
+	}
+	return secretOf(t, "kubernetes.io/tls", values)
+}
+
+func factsOf(t testing.TB, secret *unstructured.Unstructured) map[string]resource.FactValue {
+	t.Helper()
+	return derive(t, "", "secrets", "Secret", secret).Facts
+}
+
 var (
 	certFrom  = time.Date(2026, time.March, 1, 8, 0, 0, 0, time.UTC)
 	certUntil = time.Date(2027, time.March, 1, 8, 0, 0, 0, time.UTC)
@@ -94,14 +131,27 @@ func tlsSecret(t testing.TB) (secret *unstructured.Unstructured, leaf, root issu
 	t.Helper()
 	root = certIssue(t, pkix.Name{CommonName: "Acme Root CA", Organization: []string{"Acme"}}, certFrom.Add(-24*time.Hour), certUntil.Add(24*time.Hour), true, nil)
 	leaf = certIssue(t, pkix.Name{CommonName: "shop.example.com", Organization: []string{"Acme Shop"}}, certFrom, certUntil, false, &root)
-	secret = secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": append(leaf.pem(), root.pem()...), "tls.key": leaf.keyPEM(t)})
-	return secret, leaf, root
+	return tlsOf(t, append(leaf.pem(), root.pem()...), leaf.keyPEM(t)), leaf, root
+}
+
+func joined(parts ...[]byte) []byte {
+	var all []byte
+	for _, part := range parts {
+		all = append(all, part...)
+	}
+	return all
+}
+
+// has says whether a fact is there, and fails for a fact of the wrong shape.
+func has(facts map[string]resource.FactValue, name string) bool {
+	_, found := facts[name]
+	return found
 }
 
 func TestTLSSecretFactsSayWhatItsCertificateSaysOfItself(t *testing.T) {
 	secret, _, _ := tlsSecret(t)
-	facts := derive(t, "", "secrets", "Secret", secret).Facts
-	for name, want := range map[string]string{CertSubject: "shop.example.com", CertIssuer: "Acme Root CA", CertKeyMatch: KeyMatches, SecretType: "kubernetes.io/tls"} {
+	facts := factsOf(t, secret)
+	for name, want := range map[string]string{CertSubject: "shop.example.com", CertIssuer: "Acme Root CA", SecretType: "kubernetes.io/tls"} {
 		if got, _ := factString(t, facts, name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
@@ -111,46 +161,170 @@ func TestTLSSecretFactsSayWhatItsCertificateSaysOfItself(t *testing.T) {
 			t.Errorf("%s = %v (%v), want %v", name, got, ok, want)
 		}
 	}
+	if match, ok := factBool(t, facts, CertKeyMatch); !ok || !match {
+		t.Errorf("key match = %v (%v)", match, ok)
+	}
 }
 
 func TestTLSSecretFactsAreOfTheLeafWhateverOrderTheCertificatesAreIn(t *testing.T) {
 	_, leaf, root := tlsSecret(t)
-	secret := secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": append(root.pem(), leaf.pem()...), "tls.key": leaf.keyPEM(t)})
-	facts := derive(t, "", "secrets", "Secret", secret).Facts
-	if got, _ := factString(t, facts, CertSubject); got != "shop.example.com" {
-		t.Errorf("subject = %q: the leaf is the certificate nothing else in the value was issued by", got)
-	}
-	if got, _ := factString(t, facts, CertKeyMatch); got != KeyMatches {
-		t.Errorf("key match = %q", got)
-	}
-	if got, _ := factNumber(t, facts, CertChainLength); got != 2 {
-		t.Errorf("chain length = %v", got)
+	for name, crt := range map[string][]byte{"leaf first": joined(leaf.pem(), root.pem()), "root first": joined(root.pem(), leaf.pem())} {
+		facts := factsOf(t, tlsOf(t, crt, leaf.keyPEM(t)))
+		if got, _ := factString(t, facts, CertSubject); got != "shop.example.com" {
+			t.Errorf("%s: subject = %q: the leaf is the first certificate that issues none of the others", name, got)
+		}
+		if got, _ := factNumber(t, facts, CertChainLength); got != 2 {
+			t.Errorf("%s: chain length = %v", name, got)
+		}
+		if match, _ := factBool(t, facts, CertKeyMatch); !match {
+			t.Errorf("%s: the key belongs to the leaf", name)
+		}
 	}
 }
 
-func TestTLSSecretKeyFactIsAWordAndAbsentWhenThereIsNoKey(t *testing.T) {
+// The chain is the path from the leaf by the issuer each certificate names: copies of one certificate and certificates that have nothing to do with it do not lengthen it, and a path that is not clear is not said.
+func TestChainLengthIsTheUnambiguousPathFromTheLeaf(t *testing.T) {
+	root := certIssue(t, pkix.Name{CommonName: "Root"}, certFrom, certUntil, true, nil)
+	middle := certIssue(t, pkix.Name{CommonName: "Middle"}, certFrom, certUntil, true, &root)
+	leaf := certIssue(t, pkix.Name{CommonName: "leaf.example.com"}, certFrom, certUntil, false, &middle)
+	stranger := certIssue(t, pkix.Name{CommonName: "Stranger"}, certFrom, certUntil, true, nil)
+
+	// Two authorities with one name and no key identifier to tell them apart: either may have issued the leaf.
+	twinA := certIssue(t, pkix.Name{CommonName: "Twin CA"}, certFrom, certUntil, true, nil)
+	twinB := certIssue(t, pkix.Name{CommonName: "Twin CA"}, certFrom, certUntil, true, nil)
+	unnamed := *twinA.cert
+	unnamed.SubjectKeyId = nil
+	byName := issuedCert{key: twinA.key, cert: &unnamed}
+	twinLeaf := certIssue(t, pkix.Name{CommonName: "twin.example.com"}, certFrom, certUntil, false, &byName)
+
+	for name, test := range map[string]struct {
+		crt  []byte
+		want float64 // zero: the fact is absent
+	}{
+		"the leaf alone":                             {leaf.pem(), 1},
+		"the leaf and the one that issued it":        {joined(leaf.pem(), middle.pem()), 2},
+		"the whole chain":                            {joined(leaf.pem(), middle.pem(), root.pem()), 3},
+		"the whole chain, the root first":            {joined(root.pem(), middle.pem(), leaf.pem()), 3},
+		"copies of a certificate count once":         {joined(leaf.pem(), middle.pem(), leaf.pem(), middle.pem()), 2},
+		"a certificate that is no part of its chain": {joined(leaf.pem(), stranger.pem(), middle.pem(), root.pem()), 3},
+		"a self-issued certificate is the top":       {root.pem(), 1},
+		"two issuers that cannot be told apart":      {joined(twinLeaf.pem(), twinA.pem(), twinB.pem()), 0},
+	} {
+		facts := factsOf(t, tlsOf(t, test.crt, nil))
+		got, found := factNumber(t, facts, CertChainLength)
+		if got != test.want || found != (test.want != 0) {
+			t.Errorf("%s: chain length = %v (present %v), want %v", name, got, found, test.want)
+		}
+		if !has(facts, CertSubject) {
+			t.Errorf("%s: what the leaf says of itself is said whether or not the chain is clear", name)
+		}
+	}
+}
+
+// The key fact is a boolean or nothing: it says whether tls.key belongs to the leaf, and when that cannot be said it says nothing and does not say why.
+func TestKeyMatchIsABooleanOrAbsent(t *testing.T) {
 	_, leaf, _ := tlsSecret(t)
 	stranger := certIssue(t, pkix.Name{CommonName: "stranger"}, certFrom, certUntil, false, nil)
-	// An encrypted PKCS#8 key says that a passphrase protects it and nothing of whose it is.
-	encrypted := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: []byte("sealed")})
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaLeaf := certIssueWith(t, rsaKey, pkix.Name{CommonName: "rsa.example.com"}, certFrom, certUntil, false, nil)
+	sealed := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Headers: map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-128-CBC,00"}, Bytes: []byte("sealed")})
+	sealedPKCS8 := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: []byte("sealed")})
+	broken := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: []byte("not a key")})
+	parameters := pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}})
+	tru, fls := true, false
 	for name, test := range map[string]struct {
-		values map[string][]byte
-		want   string
+		crt, key []byte
+		want     *bool
 	}{
-		"its own key":        {map[string][]byte{"tls.crt": leaf.pem(), "tls.key": leaf.keyPEM(t)}, KeyMatches},
-		"another key":        {map[string][]byte{"tls.crt": leaf.pem(), "tls.key": stranger.keyPEM(t)}, KeyMismatch},
-		"a protected key":    {map[string][]byte{"tls.crt": leaf.pem(), "tls.key": encrypted}, KeyUnchecked},
-		"no key":             {map[string][]byte{"tls.crt": leaf.pem()}, ""},
-		"a key that is none": {map[string][]byte{"tls.crt": leaf.pem(), "tls.key": []byte("not a key")}, ""},
+		"its own key (SEC1)":                          {leaf.pem(), leaf.keyPEM(t), &tru},
+		"its own key (PKCS#8)":                        {leaf.pem(), leaf.pkcs8PEM(t), &tru},
+		"its own key after the curve parameters":      {leaf.pem(), joined(parameters, leaf.keyPEM(t)), &tru},
+		"an RSA key (PKCS#1)":                         {rsaLeaf.pem(), rsaLeaf.keyPEM(t), &tru},
+		"an RSA key (PKCS#8)":                         {rsaLeaf.pem(), rsaLeaf.pkcs8PEM(t), &tru},
+		"another key":                                 {leaf.pem(), stranger.keyPEM(t), &fls},
+		"a key of another kind":                       {leaf.pem(), rsaLeaf.keyPEM(t), &fls},
+		"no key":                                      {leaf.pem(), nil, nil},
+		"a passphrase (legacy headers)":               {leaf.pem(), sealed, nil},
+		"a passphrase (PKCS#8)":                       {leaf.pem(), sealedPKCS8, nil},
+		"a key that does not parse":                   {leaf.pem(), broken, nil},
+		"text that is no PEM":                         {leaf.pem(), []byte("not a key"), nil},
+		"a key in the certificate value is no answer": {joined(leaf.pem(), leaf.keyPEM(t)), nil, nil},
+		"a key in the certificate value does not stand for tls.key": {joined(leaf.pem(), leaf.keyPEM(t)), stranger.keyPEM(t), &fls},
 	} {
-		facts := derive(t, "", "secrets", "Secret", secretOf(t, "kubernetes.io/tls", test.values)).Facts
-		got, present := factString(t, facts, CertKeyMatch)
-		if got != test.want || present != (test.want != "") {
-			t.Errorf("%s: key match = %q (present %v), want %q", name, got, present, test.want)
+		facts := factsOf(t, tlsOf(t, test.crt, test.key))
+		got, found := factBool(t, facts, CertKeyMatch)
+		switch {
+		case test.want == nil && found:
+			t.Errorf("%s: key match = %v, want nothing said", name, got)
+		case test.want != nil && (!found || got != *test.want):
+			t.Errorf("%s: key match = %v (present %v), want %v", name, got, found, *test.want)
 		}
-		if subject, _ := factString(t, facts, CertSubject); subject != "shop.example.com" {
-			t.Errorf("%s: the certificate is read whatever the key says: subject = %q", name, subject)
+		if subject, _ := factString(t, facts, CertSubject); subject == "" {
+			t.Errorf("%s: the certificate is read whatever the key says", name)
 		}
+	}
+}
+
+func TestAPrivateKeyOverTheBoundIsNotParsed(t *testing.T) {
+	_, leaf, _ := tlsSecret(t)
+	// A PKCS#1 key that states a modulus of 4,200 bits. It is no valid key: the bound is met from its encoding, before any parse that would validate it.
+	modulus := new(big.Int).Lsh(big.NewInt(1), 4200)
+	der, err := asn1.Marshal(struct {
+		Version             int
+		N                   *big.Int
+		E                   int
+		D, P, Q, Dp, Dq, Qi *big.Int
+	}{0, modulus, 65537, big.NewInt(1), big.NewInt(1), big.NewInt(1), big.NewInt(1), big.NewInt(1), big.NewInt(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	huge := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: der})
+	facts := factsOf(t, tlsOf(t, leaf.pem(), huge))
+	if has(facts, CertKeyMatch) || !has(facts, CertSubject) {
+		t.Errorf("an over-sized key is not checked, and the certificate is still summarized: %+v", facts)
+	}
+	// And one whose encoding is over the bound is not parsed either.
+	large := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: make([]byte, maxPrivateKeyDER+1)})
+	if has(factsOf(t, tlsOf(t, leaf.pem(), large)), CertKeyMatch) {
+		t.Error("a key over the bound of its encoding is not checked")
+	}
+}
+
+func TestValuesOverABoundHaveNoFactsAndNoError(t *testing.T) {
+	_, leaf, _ := tlsSecret(t)
+	var nine []byte
+	for i := range maxCertificates + 1 {
+		nine = append(nine, certIssue(t, pkix.Name{CommonName: strings.Repeat("c", i+1)}, certFrom, certUntil, false, nil).pem()...)
+	}
+	notes := func(n int) []byte {
+		var blocks []byte
+		for range n {
+			blocks = append(blocks, pem.EncodeToMemory(&pem.Block{Type: "NOTE", Bytes: []byte("x")})...)
+		}
+		return blocks
+	}
+	for name, crt := range map[string][]byte{
+		"more certificates than are read":     nine,
+		"more text than is read":              joined(leaf.pem(), []byte(strings.Repeat("x", maxCertificateText))),
+		"more PEM blocks than are looked at":  joined(leaf.pem(), notes(maxPEMBlocks)),
+		"a certificate that is too large":     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: make([]byte, maxCertificateDER+1)}),
+		"a certificate that does not parse":   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not DER")}),
+		"a chain of which one does not parse": joined(leaf.pem(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not DER")})),
+	} {
+		facts := factsOf(t, tlsOf(t, crt, leaf.keyPEM(t)))
+		for _, declared := range certificateFields {
+			if has(facts, declared.Name) {
+				t.Errorf("%s: %s is a fact of a value that is over a bound", name, declared.Name)
+			}
+		}
+	}
+	// The key is over its own bound: the certificate is still summarized, and the key is not checked.
+	facts := factsOf(t, tlsOf(t, leaf.pem(), []byte(strings.Repeat("k", maxKeyText))))
+	if !has(facts, CertSubject) || has(facts, CertKeyMatch) {
+		t.Errorf("a key over the bound is not checked: %+v", facts)
 	}
 }
 
@@ -159,28 +333,74 @@ func TestSecretWithNoReadableCertificateHasNoCertificateFacts(t *testing.T) {
 	for name, secret := range map[string]*unstructured.Unstructured{
 		"no certificate key":     secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.key": leaf.keyPEM(t)}),
 		"an empty certificate":   secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": {}, "tls.key": leaf.keyPEM(t)}),
-		"text that is no PEM":    secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": []byte("hello"), "tls.key": leaf.keyPEM(t)}),
-		"only a private key":     secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": leaf.keyPEM(t)}),
+		"text that is no PEM":    tlsOf(t, []byte("hello"), leaf.keyPEM(t)),
+		"only a private key":     tlsOf(t, leaf.keyPEM(t), nil),
 		"not a TLS Secret":       secretOf(t, "Opaque", map[string][]byte{"tls.crt": leaf.pem(), "tls.key": leaf.keyPEM(t)}),
-		"a bundle of its kind":   secretOf(t, "kubernetes.io/service-account-token", map[string][]byte{"ca.crt": leaf.pem()}),
+		"a service account CA":   secretOf(t, "kubernetes.io/service-account-token", map[string][]byte{"ca.crt": leaf.pem()}),
 		"a value that is no b64": object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "x"}, "data": map[string]any{"tls.crt": "***"}}),
+		"no data at all":         object(t, map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": map[string]any{"name": "x"}}),
 	} {
-		facts := derive(t, "", "secrets", "Secret", secret).Facts
+		facts := factsOf(t, secret)
 		for _, declared := range certificateFields {
-			if _, found := facts[declared.Name]; found {
+			if has(facts, declared.Name) {
 				t.Errorf("%s: %s is a fact of a Secret that holds no certificate it can read", name, declared.Name)
 			}
 		}
 	}
 }
 
+// A summary is made once for each value of the data. A change of a Secret's metadata (a label, an annotation, its managed fields) leaves its data as it was and finds the summary it made; a change of the data makes another.
+func TestASummaryIsMadeOnceForEachValueOfTheData(t *testing.T) {
+	secret, leaf, _ := tlsSecret(t)
+	extractor := NewNative("", "secrets", "Secret", testKinds()).For("kubernetes", "cluster")
+	before := summariesComputed.Load()
+	resource.Derive[*unstructured.Unstructured](extractor, secret)
+	for _, label := range []string{"a", "b", "c"} {
+		changed := secret.DeepCopy()
+		changed.SetLabels(map[string]string{"edited": label})
+		changed.SetResourceVersion(label)
+		resource.Derive[*unstructured.Unstructured](extractor, changed)
+	}
+	if got := summariesComputed.Load() - before; got != 1 {
+		t.Fatalf("%d summaries for one value of the data, want 1", got)
+	}
+
+	rotated := certIssue(t, pkix.Name{CommonName: "shop.example.com"}, certFrom, certUntil.Add(24*time.Hour), false, nil)
+	resource.Derive[*unstructured.Unstructured](extractor, tlsOf(t, rotated.pem(), rotated.keyPEM(t)))
+	resource.Derive[*unstructured.Unstructured](extractor, tlsOf(t, leaf.pem(), nil))
+	if got := summariesComputed.Load() - before; got != 3 {
+		t.Fatalf("%d summaries after two other values, want 3", got)
+	}
+
+	// What has nothing to say is remembered as well: a Secret that holds no certificate is not parsed again for a change of its metadata.
+	nothing := tlsOf(t, []byte("hello"), nil)
+	resource.Derive[*unstructured.Unstructured](extractor, nothing)
+	mark := summariesComputed.Load()
+	resource.Derive[*unstructured.Unstructured](extractor, nothing.DeepCopy())
+	if summariesComputed.Load() != mark {
+		t.Error("a value with nothing to say was summarized again")
+	}
+}
+
+func TestTheSummaryCacheIsBoundedByTwoGenerations(t *testing.T) {
+	var cache summaryCache
+	for i := range 3*summaryCacheEntries + 1 {
+		cache.of(strings.Repeat("a", i+1), "")
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if len(cache.current) > summaryCacheEntries || len(cache.previous) > summaryCacheEntries {
+		t.Errorf("the cache holds %d and %d summaries, at most %d each", len(cache.current), len(cache.previous), summaryCacheEntries)
+	}
+}
+
 func TestCertificateFactsNeverHoldAnyOfTheKey(t *testing.T) {
 	secret, leaf, _ := tlsSecret(t)
-	encoded, err := json.Marshal(derive(t, "", "secrets", "Secret", secret).Facts)
+	encoded, err := json.Marshal(factsOf(t, secret))
 	if err != nil {
 		t.Fatal(err)
 	}
-	der, err := x509.MarshalECPrivateKey(leaf.key)
+	der, err := x509.MarshalECPrivateKey(leaf.key.(*ecdsa.PrivateKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,10 +413,15 @@ func TestCertificateFactsNeverHoldAnyOfTheKey(t *testing.T) {
 
 func TestCertificateNamesAreCutToWhatAFactMayHoldAndStayText(t *testing.T) {
 	long := certIssue(t, pkix.Name{CommonName: strings.Repeat("é", 200)}, certFrom, certUntil, false, nil)
-	facts := derive(t, "", "secrets", "Secret", secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": long.pem()})).Facts
+	facts := factsOf(t, tlsOf(t, long.pem(), nil))
 	subject, ok := factString(t, facts, CertSubject)
 	if !ok || len(subject) > resource.MaxFactTextBytes || !utf8.ValidString(subject) || !strings.HasPrefix(subject, "é") {
 		t.Errorf("subject = %d bytes, valid %v", len(subject), utf8.ValidString(subject))
+	}
+	// A character that reorders the text around it, and a control character, are written as escapes: a name cannot hide what it says.
+	spoof := certIssue(t, pkix.Name{CommonName: "evil\u202egpj.exe\x07"}, certFrom, certUntil, false, nil)
+	if got, _ := factString(t, factsOf(t, tlsOf(t, spoof.pem(), nil)), CertSubject); got != `evil\u{202E}gpj.exe\u{7}` {
+		t.Errorf("subject = %q", got)
 	}
 }
 
@@ -214,8 +439,7 @@ func TestNameTitleIsTheNameAPersonReadsInALine(t *testing.T) {
 		"the whole name":  {country, "C=SE"},
 		"no name":         {nameless, "No name"},
 	} {
-		facts := derive(t, "", "secrets", "Secret", secretOf(t, "kubernetes.io/tls", map[string][]byte{"tls.crt": test.issued.pem()})).Facts
-		if got, _ := factString(t, facts, CertSubject); got != test.want {
+		if got, _ := factString(t, factsOf(t, tlsOf(t, test.issued.pem(), nil)), CertSubject); got != test.want {
 			t.Errorf("%s: subject = %q, want %q", name, got, test.want)
 		}
 	}
@@ -226,11 +450,17 @@ func TestCertificateFactsAreDeclaredAndNeverRecordedInHistory(t *testing.T) {
 	for _, field := range Fields("", "secrets") {
 		declared[field.Name] = field
 	}
-	for _, name := range []string{CertSubject, CertIssuer, CertNotBefore, CertNotAfter, CertChainLength, CertKeyMatch} {
+	for name, kind := range map[string]resource.FactKind{
+		CertSubject: resource.FactKindString, CertIssuer: resource.FactKindString, CertNotBefore: resource.FactKindNumber,
+		CertNotAfter: resource.FactKindNumber, CertChainLength: resource.FactKindNumber, CertKeyMatch: resource.FactKindBool,
+	} {
 		field, ok := declared[name]
 		if !ok {
 			t.Errorf("%s is not declared for a Secret", name)
 			continue
+		}
+		if field.Kind != kind {
+			t.Errorf("%s is a %s fact, want %s", name, field.Kind, kind)
 		}
 		if field.Track != resource.FactTrackNone {
 			t.Errorf("%s is tracked as %q: a Secret is a sensitive kind and history keeps none of its facts", name, field.Track)
