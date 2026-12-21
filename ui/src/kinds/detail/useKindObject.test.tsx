@@ -754,7 +754,7 @@ describe('what the host took back is never drawn again without a new delivery', 
   it.each([
     ['denied', FORBIDDEN, 'denied'],
     ['not-found', undefined, 'empty'],
-  ] as const)('draws nothing of the object when the host says %s, though the runtime keeps its data, until a delivery follows', (read, error, state) => {
+  ] as const)('draws nothing of the object when the host says %s, though the runtime keeps its data, until a delivery follows', async (read, error, state) => {
     const wanted = deployment('cart-api');
     answer({ object: wanted, generation: 1 });
     const { result, rerender } = render();
@@ -771,6 +771,11 @@ describe('what the host took back is never drawn again without a new delivery', 
     // The host says ready again over data that is the very same object, on the same delivery: that is no answer.
     answer({ object: wanted, generation: 1 });
     rerender({});
+    expect(result.current.record).toBeUndefined();
+    expect(result.current.state).toEqual({ kind: 'loading' });
+
+    // The host answers a Refresh it throttled without reading: a resolved request is no delivery.
+    await act(async () => { await result.current.refresh(); });
     expect(result.current.record).toBeUndefined();
     expect(result.current.state).toEqual({ kind: 'loading' });
 
@@ -850,7 +855,9 @@ describe('a denial anywhere in the admission chain withdraws the object', () => 
     expect(refreshObject).not.toHaveBeenCalled();
   });
 
-  // The binding stays `ready` at the same delivery beside a refusal of the catalog or of the target, and an equal answer may deliver nothing: the withdrawal ends on the host's word, which the page asks for when the chain recovers.
+  // The binding stays `ready` at the same delivery beside a refusal of the catalog or of the target, and an equal answer delivers nothing while it is steadily `ready`. The withdrawal ends on a delivery of the binding and on nothing else: when
+  // the chain recovers the page asks the host to read again, which tells `loading` and then a fresh answer, equal or not. An answer to the request alone (the host throttles a read of an upstream it read a moment ago, and answers without reading)
+  // ends nothing: the page then says it is stalled, and Retry asks again.
   describe('when the catalog or the target recovers and the binding delivers nothing new', () => {
     const FORBIDDEN_REPLY = { type: 'omniview:resource/forbidden', title: 'x', status: 403, detail: 'no access', code: 'FORBIDDEN' };
     const wantedRecord = () => {
@@ -861,7 +868,7 @@ describe('a denial anywhere in the admission chain withdraws the object', () => 
     };
     const refused = (where: 'catalog' | 'target'): Partial<Answer> => (where === 'catalog' ? { catalogError: FORBIDDEN_REPLY, catalogKept: true } : { targetError: FORBIDDEN_REPLY });
 
-    it.each(['catalog', 'target'] as const)('reads the object again when the %s recovers, and draws it when that read is taken', async (where) => {
+    it.each(['catalog', 'target'] as const)('reads the object again when the %s recovers, and draws it on the delivery of that read', async (where) => {
       const wanted = wantedRecord();
       const baseline: Answer = { object: wanted, live: true, generation: 3 };
       answer(baseline);
@@ -871,11 +878,60 @@ describe('a denial anywhere in the admission chain withdraws the object', () => 
       expect(result.current.record).toBeUndefined();
       expect(refreshObject).not.toHaveBeenCalled();
 
+      const taken = Promise.withResolvers<undefined>();
+      refreshObject.mockReturnValueOnce(taken.promise);
       answer(baseline);
       await act(async () => { rerender({}); });
       expect(refreshObject).toHaveBeenCalledTimes(1);
+      expect(result.current.record).toBeUndefined();
+
+      // The host reads, tells `loading`, answers the request, and delivers: an equal answer is fresh after a `loading`.
+      answer({ ...baseline, read: 'loading' });
+      rerender({});
+      await act(async () => { taken.resolve(undefined); await taken.promise; });
+      expect(result.current.record).toBeUndefined();
+      expect(result.current.withdrawn).toBe(true);
+      expect(result.current.state.kind).not.toBe('failed');
+
+      answer({ ...baseline, generation: 4 });
+      rerender({});
       expect(result.current.record).toBe(wanted);
       expect(result.current.withdrawn).toBe(false);
+    });
+
+    it.each(['catalog', 'target'] as const)('stays withdrawn, and says it is stalled, when the host answers the read after the %s recovered without reading it (it throttles one): a resolved request releases nothing, and Retry asks again', async (where) => {
+      const wanted = wantedRecord();
+      const baseline: Answer = { object: wanted, live: true, generation: 3 };
+      answer(baseline);
+      const { result, rerender } = render();
+      answer({ ...baseline, ...refused(where) });
+      rerender({});
+
+      // Resolved, and the binding never left `ready`: nothing was read.
+      answer(baseline);
+      await act(async () => { rerender({}); });
+      expect(refreshObject).toHaveBeenCalledTimes(1);
+      expect(result.current.record).toBeUndefined();
+      expect(result.current.readableRecord).toBeUndefined();
+      expect(result.current.withdrawn).toBe(true);
+      expect(result.current.state.kind).toBe('failed');
+
+      await act(async () => { await result.current.retry(); });
+      expect(refreshObject).toHaveBeenCalledTimes(2);
+      expect(result.current.record).toBeUndefined();
+      expect(result.current.state.kind).toBe('failed');
+
+      // The host reads this time.
+      const taken = Promise.withResolvers<undefined>();
+      refreshObject.mockReturnValueOnce(taken.promise);
+      const retried = result.current.retry();
+      answer({ ...baseline, read: 'loading' });
+      rerender({});
+      await act(async () => { taken.resolve(undefined); await retried; });
+      answer({ ...baseline, generation: 4 });
+      rerender({});
+      expect(result.current.record).toBe(wanted);
+      expect(result.current.state.kind).toBe('loaded');
     });
 
     it.each(['catalog', 'target'] as const)('keeps the object withdrawn, and says why, when the read after the %s recovered is rejected, and reads again when the person retries', async (where) => {
@@ -893,7 +949,14 @@ describe('a denial anywhere in the admission chain withdraws the object', () => 
       expect(result.current.withdrawn).toBe(true);
       expect(result.current.state.kind).toBe('failed');
 
-      await act(async () => { await result.current.retry(); });
+      const taken = Promise.withResolvers<undefined>();
+      refreshObject.mockReturnValueOnce(taken.promise);
+      const retried = result.current.retry();
+      answer({ ...baseline, read: 'loading' });
+      rerender({});
+      await act(async () => { taken.resolve(undefined); await retried; });
+      answer({ ...baseline, generation: 4 });
+      rerender({});
       expect(refreshObject).toHaveBeenCalledTimes(2);
       expect(result.current.record).toBe(wanted);
       expect(result.current.state.kind).toBe('loaded');
@@ -918,6 +981,11 @@ describe('a denial anywhere in the admission chain withdraws the object', () => 
       await act(async () => { taken.resolve(undefined); await taken.promise; });
       expect(result.current.record).toBeUndefined();
       expect(result.current.withdrawn).toBe(true);
+
+      // The delivery that follows the recovery of the second refusal is what ends it.
+      answer({ ...baseline, generation: 4 });
+      rerender({});
+      expect(result.current.record).toBe(wanted);
     });
   });
 

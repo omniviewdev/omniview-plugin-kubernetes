@@ -109,15 +109,22 @@ const NO_RECORDS: readonly HostRecord[] = [];
 
 /**
  * What a refusal of the catalog or of the target took back (a denial of the chain that admitted the read, whatever the binding still says: the runtime keeps the last catalog and target beside the error of a read again, and the binding
- * stays `ready` on the delivery it had). It ends on a delivery of the binding that follows, or, when the chain recovers and the binding says nothing new (an equal answer may deliver nothing), on the host's answer to the read the page then asks
- * of it. The latch is of one latch object, not a number: an answer to a read that began under an earlier refusal ends nothing of a later one.
+ * stays `ready` on the delivery it had). It ends on a delivery of the binding (`generation` past the one the refusal saw, on a `ready` binding) and on nothing else: an answer to a request to read again says only that the host took the request,
+ * and the host answers one it throttled without reading. An equal answer delivers nothing while the binding is steadily `ready`, so when the chain recovers the page asks the host to read again, which tells `loading` and then a fresh answer,
+ * equal or not (`BindingResult.generation`). A request that resolves with the binding not seen to leave `ready` read nothing, and one the host rejects failed: the page then says it is stalled, and Retry asks again.
  */
 type ChainLatch = {
   readonly binding: string;
+  /** Which refusal this is: a read that began under an earlier one ends nothing of a later one. */
+  readonly id: number;
+  /** Which request of the refusal's recovery this is. */
+  readonly attempt: number;
   /** The delivery the binding was at when the chain was refused. */
   readonly generation: number;
-  /** `refused`: the chain still is. `recovered`: it is not, and the page asks the host to read the object again. `failed`: the host rejected that read, which the page says and the person can retry. */
-  readonly step: 'refused' | 'recovered' | 'failed';
+  /** `refused`: the chain still is. `asking`: it is not, and the page has asked the host to read the object again. `stalled`: that request read nothing or was rejected. */
+  readonly step: 'refused' | 'asking' | 'stalled';
+  /** The binding was seen to leave `ready` since the request: the host is reading, and a delivery follows. */
+  readonly left: boolean;
 };
 
 /**
@@ -133,16 +140,20 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const { answer: delivered, state: freshState, withdrawn: bindingWithdrawn } = useFreshAnswer(bindingKey, object.data, object.state, object.generation);
   const chainRefused = authorityIssue(resourceTypes.error) !== undefined || authorityIssue(target.error) !== undefined;
   const [chain, setChain] = useState<ChainLatch | undefined>(undefined);
+  const [refusals, setRefusals] = useState(0);
   const latch = chain?.binding === bindingKey ? chain : undefined;
   if (chainRefused) {
     if (latch === undefined || latch.step !== 'refused') {
-      setChain({ binding: bindingKey, generation: object.generation, step: 'refused' });
+      setChain({ binding: bindingKey, id: refusals + 1, attempt: 0, generation: latch?.generation ?? object.generation, step: 'refused', left: false });
+      setRefusals(refusals + 1);
     }
   } else if (latch !== undefined) {
     if (object.state.phase === 'ready' && object.generation > latch.generation) {
       setChain(undefined);
     } else if (latch.step === 'refused') {
-      setChain({ ...latch, step: 'recovered' });
+      setChain({ ...latch, attempt: latch.attempt + 1, step: 'asking', left: false });
+    } else if (latch.step === 'asking' && !latch.left && object.state.phase !== 'ready') {
+      setChain({ ...latch, left: true });
     }
   } else if (chain !== undefined) {
     setChain(undefined);
@@ -168,7 +179,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
     target: { error: target.error },
     // An object that is gone is no failure: it is `empty`, or `deleted` once the page has shown it. The refusal of the catalog or of the target is already in `bound`, whatever the runtime kept beside it.
-    read: { failure: latch?.step === 'failed' ? { kind: 'failed' } : bound.phase === 'not-found' ? undefined : stateFailure(bound) },
+    read: { failure: latch?.step === 'stalled' ? { kind: 'failed' } : bound.phase === 'not-found' ? undefined : stateFailure(bound) },
     rows: record === undefined ? 0 : 1,
     complete,
   });
@@ -180,24 +191,29 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const catalogFailed = resourceTypes.error !== null && resourceTypes.error !== undefined;
   const targetFailed = target.error !== null && target.error !== undefined;
 
-  // The chain has recovered and the binding has said nothing new: the host is asked to read the object again, and its answer to that ends the withdrawal. A read it rejects leaves it, with the failure said.
-  const readAgain = useCallback(async (asked: ChainLatch) => {
+  // The chain has recovered and the binding has said nothing new: the host is asked to read the object again. Its answer to the request ends nothing (a delivery does); one that came with the binding not seen to leave `ready`, or a rejection, says the page is stalled.
+  const readAgain = useCallback(async (id: number, attempt: number) => {
+    const ofRequest = (held: ChainLatch | undefined) => held?.id === id && held.attempt === attempt;
     try {
       await refetchObject();
     } catch {
-      setChain((held) => (held === asked ? { ...asked, step: 'failed' } : held));
+      setChain((held) => (held !== undefined && ofRequest(held) ? { ...held, step: 'stalled' } : held));
       return;
     }
 
-    setChain((held) => (held === asked ? undefined : held));
+    setChain((held) => (held !== undefined && ofRequest(held) && held.step === 'asking' && !held.left ? { ...held, step: 'stalled' } : held));
   }, [refetchObject]);
-  const asking = useRef<ChainLatch | undefined>(undefined);
+  const asking = useRef('');
+  const requestKey = latch === undefined ? '' : `${latch.id}.${latch.attempt}`;
+  const requested = latch?.step === 'asking';
+  const requestID = latch?.id;
+  const requestAttempt = latch?.attempt;
   useEffect(() => {
-    if (latch?.step === 'recovered' && asking.current !== latch) {
-      asking.current = latch;
-      void readAgain(latch);
+    if (requested && requestID !== undefined && requestAttempt !== undefined && asking.current !== requestKey) {
+      asking.current = requestKey;
+      void readAgain(requestID, requestAttempt);
     }
-  }, [latch, readAgain]);
+  }, [requested, requestKey, requestID, requestAttempt, readAgain]);
 
   const retry = useCallback(
     async () => settled(async () => {
@@ -213,7 +229,14 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
         return refetchTarget();
       }
 
-      return latch?.step === 'failed' ? readAgain(latch) : refetchObject();
+      if (latch?.step === 'stalled') {
+        const next: ChainLatch = { ...latch, attempt: latch.attempt + 1, step: 'asking', left: false };
+        asking.current = `${next.id}.${next.attempt}`;
+        setChain(next);
+        return readAgain(next.id, next.attempt);
+      }
+
+      return refetchObject();
     }),
     [connected, catalogFailed, targetFailed, latch, retryConnection, refetchCatalog, refetchTarget, refetchObject, readAgain],
   );
