@@ -108,6 +108,18 @@ describe('Node shell: the confirmation, every time', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('does not reclaim focus after the user moves on from Cancel', async () => {
+    render(<><Page {...input()} /><Button>Next command</Button></>);
+    press('Node shell');
+    press('Cancel');
+    const next = screen.getByRole('button', { name: 'Next command' });
+    next.focus();
+    const tick = Promise.withResolvers<void>();
+    setTimeout(tick.resolve, 0);
+    await tick.promise;
+    expect(next).toHaveFocus();
+  });
+
   it('opens nothing when the host has retired its witness of the Node since the confirmation was drawn', () => {
     mount();
     press('Node shell');

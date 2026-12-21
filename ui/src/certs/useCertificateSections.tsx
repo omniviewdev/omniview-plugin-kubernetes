@@ -7,10 +7,10 @@ import { useNow } from '../overview/useNow';
 import { periodsOf, type Viewer } from './cards';
 import { CertificateSheet } from './CertificateSheet';
 import type { Inspection } from './model';
-import { useInspection, type InspectionFailure } from './useInspection';
+import { useInspectionRead, type InspectionFailure } from './useInspectionRead';
 import { nextChange } from './validity';
 
-// What an Overview adds from the backend's description of the keys of an object (`useInspection`): the sections its owner builds from the answer, the viewer they open, and what is said when the answer did not come. The owner (a kind) decides
+// What an Overview adds from the backend's description of the keys of an object (`useInspectionRead`): the sections its owner builds from the answer, the viewer they open, and what is said when the answer did not come. The owner (a kind) decides
 // whether its objects ask at all; the sections are the answer's, drawn by the one generic page.
 
 const UNREAD_WORDS: Readonly<Record<InspectionFailure, string>> = {
@@ -33,7 +33,7 @@ export type CertificateSectionsInput = {
 };
 
 export function useCertificateSections({ pluginID, record, enabled, primaryKey, build, unread }: CertificateSectionsInput): readonly OverviewSection[] {
-  const { read, retry } = useInspection({ pluginID, record, enabled });
+  const { read, retry } = useInspectionRead({ pluginID, record, enabled });
   // The viewer is open for one incarnation of the object: an object made again under its name is another object, and the viewer of the one before does not come back for it.
   const [opened, setOpened] = useState<string>();
   const inspection = read.kind === 'ready' ? read.value : undefined;

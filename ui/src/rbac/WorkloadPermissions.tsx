@@ -57,7 +57,10 @@ function WorkloadScopeControls({ pluginID, connectionID, ownNamespace, namespace
   const listed = directoryConnection !== undefined && !directory.failure && directory.state.kind === 'loaded' ? directory.rows : noNames;
   const directoryFailed = directoryConnection !== undefined && (directory.failure !== undefined
     || !['loaded', 'empty', 'loading', 'connecting'].includes(directory.state.kind));
-  const pending = !unavailable && (namespaceBounds === undefined || (directoryConnection !== undefined && !directoryFailed && !directory.complete));
+  // A directory that answered without saying it is the whole list (a partial or unknown enumeration) is not one to call a name missing by, and is not on its way either: it is the names that are known.
+  const directoryPartial = directoryConnection !== undefined && !directoryFailed && !directory.complete && !directory.refreshing
+    && (directory.state.kind === 'loaded' || directory.state.kind === 'empty');
+  const pending = !unavailable && (namespaceBounds === undefined || (directoryConnection !== undefined && !directoryFailed && !directoryPartial && !directory.complete));
   const complete = (namespaceBounds !== undefined && namespaceBounds !== null)
     || (directoryConnection !== undefined && !directoryFailed && directory.complete);
   const options = useMemo(() => {
@@ -80,7 +83,7 @@ function WorkloadScopeControls({ pluginID, connectionID, ownNamespace, namespace
     return options.sort((a, b) => namespaceOrder.compare(a.id, b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }, [namespaceBounds, ownNamespace, listed, chosen, complete]);
   const { label, icon, words } = NAMESPACE_SCOPE;
-  const note = unavailable || directoryFailed ? 'Namespace directory unavailable. Showing only known namespaces.'
+  const note = unavailable || directoryFailed || directoryPartial ? 'Namespace directory unavailable. Showing only known namespaces.'
     : pending ? 'Loading available namespaces…' : undefined;
   const picker: ScopePickerModel = {
     title: label, icon, placeholder: words.search, empty: words.empty, options, note,
@@ -199,6 +202,7 @@ function Scoped({ pluginID, record, target, subject, version, ownNamespace }: Pr
     const held = heldFocus.current;
     if (!node || !held || held.isConnected) return;
     const { activeElement, body } = node.ownerDocument;
+    heldFocus.current = null;
     if (!activeElement || activeElement === body) node.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true });
   }, [shownResources?.snapshotKey, shownURLs?.snapshotKey]);
   const compact = showResources && showURLs && resourceView ? !resourceView.nextCursor && resourceView.rows.length < resourceView.urlCount ? 'resources' : 'urls' : undefined;

@@ -42,7 +42,7 @@ function containerColumns(kind: ContainerKind, ports: boolean, resources: boolea
   let columns = columnsOfContainers.get(id);
   if (columns === undefined) {
     columns = [
-      { id: 'name', header: 'Name', fit: 'flex', lead: 22, text: (row) => row.name, cell: (row) => <ContainerNameCell row={row} /> },
+      { id: 'name', header: 'Name', fit: 'id', lead: 22, text: (row) => row.name, cell: (row) => <ContainerNameCell row={row} /> },
       { id: 'image', header: 'Image', fit: 'flex', text: (row) => [{ text: row.image ?? '', font: 'mono' }], keepEnd: (row) => row.imageTail, cell: (row) => <ImageCell row={row} /> },
       ...(ports
         ? [{ id: 'ports', header: 'Ports', fit: 'flex' as const, text: (row: ContainerRow) => [{ text: row.ports ?? '', font: 'mono' as const }], cell: (row: ContainerRow) => <Run text={row.ports} name="No ports" mono /> }]
@@ -50,7 +50,7 @@ function containerColumns(kind: ContainerKind, ports: boolean, resources: boolea
       ...(resources ? [{ id: 'resources', header: 'Resources', fit: 'flex' as const, text: (row: ContainerRow) => row.resources ?? '', cell: (row: ContainerRow) => <Run text={row.resources} name="No resources" /> }] : []),
       ...(status
         ? [
-          { id: 'state', header: 'State', fit: 'fixed' as const, width: 144, cell: (row: ContainerRow) => <CellView cell={stateCell(row.state, 'No state')} /> },
+          { id: 'state', header: 'State', fit: 'fixed' as const, width: 116, cell: (row: ContainerRow) => <CellView cell={stateCell(row.state, 'No state')} /> },
           ...(kind === 'regular' ? [{ id: 'ready', header: 'Ready', fit: 'fixed' as const, width: 56, cell: (row: ContainerRow) => <ReadyCell ready={row.ready} /> }] : []),
           {
             id: 'restarts',
@@ -74,6 +74,7 @@ function containersSection(id: string, title: string, priority: number, kind: Co
     id,
     kind: 'table',
     title,
+    count: rows.length,
     priority,
     columns: containerColumns(kind, rows.some((row) => row.ports !== undefined), rows.some((row) => row.resources !== undefined), status),
     rows,

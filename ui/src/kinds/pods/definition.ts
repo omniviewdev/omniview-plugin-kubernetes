@@ -102,8 +102,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     column('status', 'Status', 'fixed', 157, 'left', 'text'),
     column('restarts', 'Restarts', 'fixed', 72, 'right', 'number'),
     column('age', 'Age', 'fixed', 59, 'left', 'time'),
-    // The mock's Pod printer shows Ready, Status, Restarts and Age (plan 1a §1.3); the rest wait in the Columns chooser.
-    column('node', 'Node', 'fixed', 180, 'left', 'text', { defaultHidden: true }),
+    column('node', 'Node', 'fixed', 180, 'left', 'text'),
     column('ip', 'IP', 'fixed', 144, 'left', 'text', { defaultHidden: true }),
     column('containers', 'Containers', 'flex', 128, 'left', 'text', { defaultHidden: true }),
     column('controlledBy', 'Controlled By', 'flex', 136, 'left', 'text', { defaultHidden: true }),

@@ -2,16 +2,14 @@ import { Button, Chip, EmptyState, ErrorBody, FileButton, Notice, SearchField } 
 import { ErrorTypes, parseAppError, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { CertificateSheet } from '../../certs/CertificateSheet';
-import type { Source } from '../../certs/model';
-import { useInspection } from '../../certs/useInspection';
+import { InspectedSheet } from '../../certs/InspectedSheet';
 import { secretReader } from '../../podspec/reveal';
 import { bytesText } from '../fields';
 
 import { bytesOfBase64, readsAsText, textOf } from './bytes';
 import { bytesContent, textContent, type Content } from './content';
 import styles from './data.module.css';
-import { detect } from './detect';
+import { detect, type PemBlock } from './detect';
 import {
   addKey,
   beginDraft,
@@ -60,14 +58,25 @@ type Outcome =
   | { readonly kind: 'failed'; readonly failure: Failure }
   | { readonly kind: 'unread'; readonly why: string };
 
-/** What a key that the backend read holds, in the words of the control that opens it: a certificate when it holds one, else a request, a public key or the details of a private key. Nothing for a key that holds none of these. */
-function inspectLabel(source: Source | undefined): string | undefined {
-  const kinds = new Set(source?.bundle.blocks.map(({ kind }) => kind));
-  if (kinds.has('certificate')) {
+/**
+ * What a key that reads as PEM is opened as, in the words of the control that opens it, from what the page holds: the armour of the value when the record holds it (a ConfigMap's), else the name of the key (a Secret's record holds no value). The
+ * viewer says what the key holds when it is opened; the control only offers it.
+ */
+function launchLabel(key: string, blocks: readonly PemBlock[]): string {
+  const labels = blocks.map(({ label }) => label);
+  if (labels.includes('CERTIFICATE')) {
     return 'View certificate';
   }
 
-  return kinds.has('request') ? 'View certificate request' : kinds.has('publicKey') ? 'View public key' : kinds.has('privateKey') ? 'View key details' : undefined;
+  if (labels.some((label) => label.endsWith('CERTIFICATE REQUEST'))) {
+    return 'View certificate request';
+  }
+
+  if (labels.includes('PUBLIC KEY')) {
+    return 'View public key';
+  }
+
+  return blocks.some(({ private: isPrivate }) => isPrivate) || /(?:^|[._-])key$/iu.test(key) ? 'View key details' : 'View certificate';
 }
 
 const withId = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => new Set(set).add(id);
@@ -116,10 +125,12 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const [saving, setSaving] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
   const [filter, setFilter] = useState('');
-  // The backend describes the keys of the object that hold certificates, requests or keys: asked only for an object that has a key that reads as PEM, from its name or from the value the record holds, and asked again as the object changes. What a key holds is
-  // never read by this page: a Secret's record holds no value.
-  const pem = useMemo(() => data?.entries.some((entry) => detect(entry.key, storedContent(entry.stored)).type === 'pem') ?? false, [data]);
-  const inspection = useInspection({ pluginID, record, enabled: pem });
+  // A key that reads as PEM, from its name or from the value the record holds, can be opened in the viewer. That is known here and asks the backend for nothing: the viewer reads what the keys hold (`InspectedSheet`) while a person has it open, and lets go
+  // of the read when it closes. What a key holds is never read by this page: a Secret's record holds no value.
+  const pemKeys = useMemo(
+    () => new Map((data?.entries ?? []).flatMap((entry) => { const found = detect(entry.key, storedContent(entry.stored)); return found.type === 'pem' ? [[entry.key, launchLabel(entry.key, found.blocks)] as const] : []; })),
+    [data],
+  );
   const [viewing, setViewing] = useState<string>();
   // What is out when the tab goes: a read or a save that has not come back is cancelled, and delivers nothing to a tab that is gone.
   const lifetime = useRef(new AbortController());
@@ -341,11 +352,10 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
   const changed = itemsOf(draft).length;
   const shown = filter === '' ? rows : rows.filter((row) => (row.item?.key ?? row.entry?.key ?? '').toLowerCase().includes(filter.toLowerCase()));
-  const sources = inspection.read.kind === 'ready' ? inspection.read.value.sources : undefined;
-  /** The control that opens a key in the viewer: for a key the cluster holds as the person sees it (the sheet says what the cluster holds, never an unsaved edit), when the backend found something in it. */
+  /** The control that opens a key in the viewer: for a key that reads as PEM and that the cluster holds as the person sees it (the sheet says what the cluster holds, never an unsaved edit). */
   const inspectOf = (row: Row): Inspect | undefined => {
     const key = row.entry?.key;
-    const label = key === undefined || (row.item !== undefined && isChanged(row.item)) ? undefined : inspectLabel(sources?.find((source) => source.key === key));
+    const label = key === undefined || (row.item !== undefined && isChanged(row.item)) ? undefined : pemKeys.get(key);
     return key === undefined || label === undefined ? undefined : { label, open: () => { setViewing(key); } };
   };
   const target = { instance, object: { kind: spec.noun, namespace: reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value ?? '', name: reference.address.id } };
@@ -360,7 +370,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
           {data.immutable ? <Chip size="small" tone="info" icon="lock" tip="Cannot change">Immutable</Chip> : null}
         </div>
         <div className={styles.tools}>
-          {entries.length >= FILTER_FROM ? <SearchField label="Filter keys" size="standard" value={filter} onValueChange={setFilter} /> : null}
+          {entries.length >= FILTER_FROM ? <SearchField data-page-entry label="Filter keys" size="standard" value={filter} onValueChange={setFilter} /> : null}
           <Button icon="plus" variant="secondary" disabledReason={locked} onClick={() => {
             const added = addKey(begin());
             store.write(added.draft);
@@ -418,7 +428,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
           <Button variant="primary" icon="git-compare" disabledReason={replaced ? 'Object replaced' : undefined} onClick={() => { setReviewing(true); }}>Review changes</Button>
         </div>
       ) : null}
-      {viewing !== undefined ? <CertificateSheet read={inspection.read} retry={inspection.retry} sourceKey={viewing} object={reference.address.id} onClose={() => { setViewing(undefined); }} /> : null}
+      {viewing !== undefined ? <InspectedSheet pluginID={pluginID} record={record} sourceKey={viewing} object={reference.address.id} onClose={() => { setViewing(undefined); }} /> : null}
       {reviewing && draft !== undefined ? (
         <ReviewSheet
           noun={spec.noun}

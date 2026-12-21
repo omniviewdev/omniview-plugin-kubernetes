@@ -1,9 +1,10 @@
-// What the backend says a Namespace holds (`kubernetes.namespace-summary.v1`, `pkg/plugin/resource/editor_namespace_summary.go`): the counts of objects by kind, the workloads that are not running as they should, how much of each ResourceQuota is used and what the
-// LimitRanges bound. Every number and every verdict is the backend's: the page reads no list of Pods or of anything else and derives nothing from other objects; this file only checks the shape of what it was told, so that an answer of another shape is a failed read
-// and never a page of zeros.
+// What the backend says a Namespace holds (`pkg/plugin/resource/editor_namespace_summary.go`): in the summary (`kubernetes.namespace-summary.v1`) the counts of objects by kind and the workloads that are not running as they should, and in the quotas and limit ranges
+// (`kubernetes.namespace-limits.v1`) how much of each ResourceQuota is used and what the LimitRanges bound. Every number and every verdict is the backend's: the page reads no list of Pods or of anything else and derives nothing from other objects; this file only
+// checks the shape of what it was told, so that an answer of another shape is a failed read and never a page of zeros.
 
-/** The action's id, as the backend declares it. */
+/** The ids of the two reads of what a Namespace holds, as the backend declares them: the summary, which the host keeps current as the Namespace's objects change, and the quotas and limit ranges, which nothing follows. */
 export const NAMESPACE_SUMMARY_ACTION = 'kubernetes.namespace-summary.v1';
+export const NAMESPACE_LIMITS_ACTION = 'kubernetes.namespace-limits.v1';
 
 /** How a part was read: `forbidden` when the user may not read it, `unavailable` when the read failed. Neither is a count of none. */
 export type PartState = 'ok' | 'forbidden' | 'unavailable';
@@ -71,6 +72,11 @@ export type NamespaceSummary = {
   readonly namespace: string;
   readonly counts: readonly KindCount[];
   readonly workloads: WorkloadHealth;
+};
+
+/** What the Namespace's ResourceQuotas and LimitRanges say: a read of their own, so that a change of the objects the summary follows does not read them again. */
+export type NamespaceLimits = {
+  readonly namespace: string;
   readonly quotas: { readonly state: PartState; readonly items: readonly Quota[] };
   readonly limitRanges: { readonly state: PartState; readonly items: readonly LimitRange[] };
 };
@@ -164,13 +170,27 @@ function limitRange(value: unknown): LimitRange {
   return isObject(value) ? { name: textOf(value.name), limits: listOf(value.limits, limit) } : invalid();
 }
 
-/** The summary the backend answered, or a `TypeError` for an answer of any other shape. */
-export function decodeNamespaceSummary(value: unknown): NamespaceSummary {
-  if (!isObject(value) || !isObject(value.workloads) || !isObject(value.quotas) || !isObject(value.limitRanges)) {
+/** The quotas and limit ranges the backend answered, or a `TypeError` for an answer of any other shape. */
+export function decodeNamespaceLimits(value: unknown): NamespaceLimits {
+  if (!isObject(value) || !isObject(value.quotas) || !isObject(value.limitRanges)) {
     return invalid();
   }
 
-  const { workloads, quotas, limitRanges } = value;
+  const { quotas, limitRanges } = value;
+  return {
+    namespace: textOf(value.namespace),
+    quotas: { state: stateOf(quotas.state), items: listOf(quotas.items, quota) },
+    limitRanges: { state: stateOf(limitRanges.state), items: listOf(limitRanges.items, limitRange) },
+  };
+}
+
+/** The summary the backend answered, or a `TypeError` for an answer of any other shape. */
+export function decodeNamespaceSummary(value: unknown): NamespaceSummary {
+  if (!isObject(value) || !isObject(value.workloads)) {
+    return invalid();
+  }
+
+  const { workloads } = value;
   return {
     namespace: textOf(value.namespace),
     counts: listOf(value.counts, kindCount),
@@ -181,7 +201,5 @@ export function decodeNamespaceSummary(value: unknown): NamespaceSummary {
       omitted: countOf(workloads.omitted),
       failing: listOf(workloads.failing, failingWorkload),
     },
-    quotas: { state: stateOf(quotas.state), items: listOf(quotas.items, quota) },
-    limitRanges: { state: stateOf(limitRanges.state), items: listOf(limitRanges.items, limitRange) },
   };
 }

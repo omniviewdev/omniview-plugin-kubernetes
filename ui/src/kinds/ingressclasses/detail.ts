@@ -6,7 +6,7 @@ import { bodyOf, isObject, text, type Json } from '../object';
 
 import { ingressClassRow } from './row';
 
-// The page of one IngressClass: the controller that serves it, whether it is the cluster's default, and the object its parameters name. Which Ingresses use it is not on the object: the history says it (`../../network/`, `Used by`).
+// The page of one IngressClass: the controller that serves it, whether it is the cluster's default, and the object its parameters name. Which Ingresses use it is not on the object: the host's Relationships section says it, under "Used by" (the `uses` edges the plugin declares from `spec.ingressClassName`).
 
 const NOTHING: Json = {};
 

@@ -97,10 +97,9 @@ describe('the mounts of a container', () => {
   it('say the kind of volume after the name of the path, and nothing of a directory that only leads on', () => {
     const { container } = draw({ volumeMounts: [{ name: 'config', mountPath: '/etc/app', readOnly: true }, { name: 'scratch', mountPath: '/tmp' }] });
     const config = rowOf(container, '/etc/app');
-    expect(config.querySelector('[data-ov-part="label"]')?.compareDocumentPosition(config.querySelector('[data-ov-part="type"]') as Element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(within(config.querySelector('[data-ov-part="type"]') as HTMLElement).getByText('ConfigMap')).toBeInTheDocument();
-    expect(within(rowOf(container, '/tmp').querySelector('[data-ov-part="type"]') as HTMLElement).getByText('EmptyDir')).toBeInTheDocument();
-    expect(container.querySelector('[data-ov-structural="true"] [data-ov-part="type"]')).toBeNull();
+    expect(cellOf(config, 'source')).toHaveTextContent('ConfigMap');
+    expect(cellOf(rowOf(container, '/tmp'), 'source')).toHaveTextContent('EmptyDir');
+    expect(container.querySelector('[data-ov-structural="true"] [data-mount]')).toBeNull();
   });
 
   it('say what each is of and whether it can be written at the end of the line, each in a column of its own that is one track for the whole tree', () => {

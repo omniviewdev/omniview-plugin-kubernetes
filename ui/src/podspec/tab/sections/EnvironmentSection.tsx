@@ -278,7 +278,7 @@ export function EnvironmentSection({
       {...(model.count === 0 ? {} : { count: model.count })}
       actions={
         <>
-          <SearchField size="row" label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
+          <SearchField data-page-entry size="row" label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
           {listed.length > 1 ? (
             <QuickFilters
               compact

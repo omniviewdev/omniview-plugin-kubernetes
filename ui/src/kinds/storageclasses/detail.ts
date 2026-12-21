@@ -7,7 +7,7 @@ import { storageClassRow } from './row';
 
 // The page of one StorageClass: who provisions its volumes, what becomes of them when their claim goes, when they bind, whether a claim may grow, and whether it is the default class of the cluster (the
 // annotation `storageclass.kubernetes.io/is-default-class`, or its beta spelling), said either way: a class that is not the default says so. The parameters are the provisioner's own and are shown as it wrote them, one row each; the claims and
-// volumes that use the class are the Used by card (`../../related/`), from the host's history.
+// volumes that use the class are not on the object: the host's Relationships section says them, under "Used by" (the `uses` edges the plugin declares from a claim's and a volume's `storageClassName`).
 
 const NOTHING: Json = {};
 

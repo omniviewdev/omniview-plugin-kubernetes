@@ -15,6 +15,7 @@ const rowKey = (row: ConnectionRow): string => row.key;
 const TABLE_MAX_HEIGHT = 420;
 
 type ConnectionsProps = {
+  readonly pageEntry?: boolean;
   readonly title: string;
   /** Every connection the card holds, in the order it lists them. */
   readonly rows: readonly ConnectionRow[];
@@ -31,14 +32,14 @@ type ConnectionsProps = {
 };
 
 /** A card of connections: their rows in the compact table, and the way to all of them. A card that holds none says so, in a line, as the kit has no such part. */
-export function ConnectionsSection({ title, rows, limit, to, columns, menu, collapse, actions }: ConnectionsProps) {
+export function ConnectionsSection({ pageEntry, title, rows, limit, to, columns, menu, collapse, actions }: ConnectionsProps) {
   return (
     <SectionCard title={title} count={rows.length} collapse={collapse === undefined ? { defaultOpen: true } : { open: !collapse.collapsed, onOpenChange: (open) => { collapse.onChange(!open); } }} actions={actions} pad={rows.length === 0}>
       {rows.length === 0 ? (
         <Text>No connections</Text>
       ) : (
         <>
-          <DataTable<ConnectionRow> label={title} rows={rows.slice(0, limit)} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />
+          <DataTable<ConnectionRow> data-page-entry={pageEntry} label={title} rows={rows.slice(0, limit)} getRowKey={rowKey} columns={columns} lines={2} rowMenu={menu} maxHeight={TABLE_MAX_HEIGHT} />
           {rows.length > limit ? (
             <Stack pad={8}>
               <Link to={to}>

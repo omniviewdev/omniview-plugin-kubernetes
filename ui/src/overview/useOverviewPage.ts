@@ -133,7 +133,12 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const nodeCount = nodeCountOf(inputs.nodes);
   const placement = connectionID === undefined ? undefined : clusterPlacement(connectionID, clusterOverviewFacts(connection.chosen?.labels ?? {}, { snapshot, transportAvailable, supported, isLoading, error }, nodeCount));
   const refresh = async (): Promise<void> => {
-    await Promise.all([...reads.map(({ view, observation }) => (observation.problem?.retry ?? view.refresh)()), settled(async () => metadata.refresh())]);
+    // Every read is asked, and the refresh is over when the last has answered. A read whose request the host could not take rejects (`KindView.refresh`), and the page says that the refresh did not finish.
+    const answers = await Promise.allSettled([...reads.map(({ view, observation }) => (observation.problem?.retry ?? view.refresh)()), settled(async () => metadata.refresh())]);
+    const refused = answers.find((answer) => answer.status === 'rejected');
+    if (refused !== undefined) {
+      throw refused.reason;
+    }
   };
   // The facts are refreshing while a refresh runs on facts that are on screen; the first observation of a connection is not a refresh of anything.
   const refreshing = reads.some(({ view }) => view.refreshing) || (snapshot?.refreshing === true && Object.keys(snapshot.entries).length > 0);

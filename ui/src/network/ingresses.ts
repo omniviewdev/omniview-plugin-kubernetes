@@ -9,9 +9,12 @@ import type { OverviewList, OverviewListRow } from '../kinds/detail/overview';
 import { USES, type User } from '../related/usedBy';
 import { useUsedBy, type UsedByRead } from '../related/useUsedBy';
 
-// The Ingresses that use an object, from the host's history of the connection: the Ingresses that route to a Service (an edge the plugin declares from each backend an Ingress names, `routes to`) and the Ingresses that name an IngressClass. The plugin reads the
-// neighbourhood of the object upwards along `uses`, one step, and lists what is there; it reads no list of Ingresses and derives nothing from one. Where the window has no history, or the host does not follow Ingresses, the section is a row that says what it
-// cannot tell, or is not drawn at all when there is no history to tell it with. Pure sections, and the hook that reads and follows.
+// The Ingresses that route to a Service, from the host's history of the connection (an edge the plugin declares from each backend an Ingress names, `routes to`). The plugin reads the neighbourhood of the Service upwards along `uses`, one step, and lists what is
+// there; it reads no list of Ingresses and derives nothing from one. Where the window has no history, or the host does not follow Ingresses, the section is a row that says what it cannot tell, or is not drawn at all when there is no history to tell it with. Pure
+// sections, and the hook that reads and follows.
+//
+// WHY A CARD, WHEN THE HOST DRAWS A RELATIONSHIPS SECTION. The section reads the neighbourhood both ways in one walk that keeps 250 nodes, nearest first and, at the same distance, what the Service reaches before what reaches it. A Service that selects about that
+// many Pods can lose every Ingress there. This read goes up only, so its 250 nodes are the Ingresses. The card goes when the host's walk reserves room for incoming edges.
 
 /** The type of an Ingress in the connection's catalog. */
 export const INGRESS_TYPE = 'k8s:networking.k8s.io/ingresses';
@@ -26,7 +29,7 @@ export type IngressWords = {
   readonly noneDetail: string;
   /** What the object is called in the row of an Ingress that uses it: `this Service`. */
   readonly relation: string;
-  /** Where the Ingresses are looked for, for the rows that say what could not be read: `in shop`, `in the connection`. */
+  /** Where the Ingresses are looked for, for the rows that say what could not be read: `in shop`. */
   readonly where: string;
 };
 
@@ -43,19 +46,18 @@ const sentence = (ways: readonly string[]): string | undefined => {
   return said === '' ? undefined : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
 };
 
-function rowOf(user: User, words: IngressWords, namespaced: boolean): OverviewListRow {
-  // What the Ingress does with the object, in its plugin's words (`Routes to this Service`), and for a cluster-scoped object where the Ingress lives.
+function rowOf(user: User, words: IngressWords): OverviewListRow {
+  // What the Ingress does with the object, in its plugin's words (`Routes to this Service`).
   const ways = sentence(user.uses);
-  const detail = namespaced ? (ways === undefined ? undefined : `${ways} ${words.relation}`) : user.namespace === '' ? undefined : user.namespace;
   return {
     id: user.id,
     title: { kind: 'ref', ref: { kind: 'Ingress', name: user.name, ...(user.namespace === '' ? {} : { namespace: user.namespace }) }, text: user.name },
-    ...(detail === undefined ? {} : { detail }),
+    ...(ways === undefined ? {} : { detail: `${ways} ${words.relation}` }),
   };
 }
 
-/** The list of the Ingresses, or nothing when the page has no history to draw it from. `namespaced` is whether the object lives in a namespace (a Service) or not (an IngressClass). */
-export function ingressesSection(state: IngressesState, words: IngressWords, namespaced: boolean, retry: () => void): OverviewList | undefined {
+/** The list of the Ingresses, or nothing when the page has no history to draw it from. */
+export function ingressesSection(state: IngressesState, words: IngressWords, retry: () => void): OverviewList | undefined {
   if (state.kind === 'absent') {
     return undefined;
   }
@@ -89,7 +91,7 @@ export function ingressesSection(state: IngressesState, words: IngressWords, nam
       : { ...base, count: null, rows: [say('incomplete', 'Nothing found so far', unobserved ? `Part of the connection was not observed, so an Ingress may use this.` : 'The answer was cut, so an Ingress may use this.')] };
   }
 
-  const rows = users.map((user) => rowOf(user, words, namespaced));
+  const rows = users.map((user) => rowOf(user, words));
   if (!whole) {
     rows.push(say('incomplete', unobserved ? 'More may use this' : 'More use this', unobserved ? 'Part of the connection was not observed, so this list may be incomplete.' : 'The answer was cut at the history\u2019s bound.'));
   }

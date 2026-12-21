@@ -181,6 +181,7 @@ func (p *kubernetesProvider) startNativeConnection(ctx context.Context, connecti
 	}
 	if previousSnapshot != nil {
 		previousSnapshot.workloadRBAC.retire()
+		previousSnapshot.retireFacts()
 		p.retireNativeSchemas(previousSnapshot.schemas)
 	}
 	defer func() {
@@ -244,9 +245,17 @@ func (p *kubernetesProvider) retireNativeCatalog(connectionID string, client *cl
 	}
 	if snapshot != nil {
 		snapshot.workloadRBAC.retire()
+		snapshot.retireFacts()
 		p.retireNativeSchemas(snapshot.schemas)
 	}
 	return true
+}
+
+// retireFacts drops what the facts of the catalog's kinds remembered of the connection's objects: the connection stopped, or is starting again. Nothing is shared with another connection, whose catalog made its own.
+func (s *nativeCatalogSnapshot) retireFacts() {
+	for _, binding := range s.bindings {
+		binding.Facts.Retire()
+	}
 }
 
 // nativeNameDimension selects the objects of a read by name, within the namespaces it covers. It is a query dimension of every native kind and never an identity
@@ -427,6 +436,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 		if request.Action == namespaceSummaryAction {
 			return p.namespaceSummaryAction(ctx, client, binding, request)
+		}
+		if request.Action == namespaceLimitsAction {
+			return p.namespaceLimitsAction(ctx, client, binding, request)
 		}
 		if request.Action == workloadRBACAction {
 			return p.workloadRBACAction(ctx, client, binding, request)

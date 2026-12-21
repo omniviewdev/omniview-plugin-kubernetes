@@ -5,7 +5,7 @@ import { saveContent } from '../kinds/data/files';
 
 import { CertificateSheet } from './CertificateSheet';
 import { inspectionOf } from './testing';
-import type { InspectionRead } from './useInspection';
+import type { InspectionRead } from './useInspectionRead';
 
 vi.mock('../kinds/data/files', () => ({ saveContent: vi.fn(), savingFiles: () => ({ ok: true }) }));
 

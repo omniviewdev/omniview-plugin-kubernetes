@@ -1,6 +1,6 @@
 import { Chip, FormActions, KeyValue, MissingValue, Sheet, Stack, Text, type KeyValueRow } from '@omniviewdev/kit';
 import { extensionRootOf } from '@omniviewdev/runtime/ui/v2';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { notInEffect, useConnectionSettings } from '../../connectionSettings';
 import type { KindSessionInput, KindSessions } from '../definition';
@@ -29,20 +29,15 @@ export function useNodeShell({ name, panel, settings, route: { page, connection 
   const changed = asking !== undefined && (asking.page !== page || asking.name !== name || asking.connection !== connection ||
     (record !== undefined && (asking.addressKey !== record.addressKey || asking.incarnation !== record.record.reference.incarnation)));
   const confirmReason = changed ? 'The Node changed. Cancel and confirm again.' : reason;
-  const opener = useRef<Element | null>(null);
   const ask = () => {
     if (reason !== undefined || record === undefined) return;
 
-    // The button that was pressed (a Mac browser does not focus it). The host's page moves the focus to its tab when the dialog goes, so the focus is given back after that.
-    opener.current = ((window.event?.target ?? document.activeElement) as Element | null)?.closest('button') ?? null;
+    // Safari does not focus clicked buttons. Give Sheet the actual opener to restore if focus is lost.
+    const target = window.event?.target;
+    if (target instanceof Element) target.closest('button')?.focus({ preventScroll: true });
     setAsking({ page, name, connection, addressKey: record.addressKey, incarnation: record.record.reference.incarnation });
   };
-  const cancel = () => {
-    setAsking(undefined);
-    setTimeout(() => {
-      (opener.current as HTMLElement | null)?.focus();
-    }, 0);
-  };
+  const cancel = () => { setAsking(undefined); };
   const open = () => {
     setAsking(undefined);
     // A replaced Node or retired witness must not inherit consent.

@@ -19,7 +19,7 @@ import { overviewModel, type Inputs, type OverviewModel } from './model';
 // are not here (no metrics are served to the UI, and the plugin has no Events kind), and the page says nothing of them.
 
 /** A kind's read that is whole and holds three objects, none failing. Each case says what differs. */
-const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, said: undefined, problem: undefined, failing: [], ...over });
+const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, problem: undefined, failing: [], ...over });
 
 const failingOf = (name: string, word: string, role: Severity, over: Partial<Failing> = {}): Failing => ({ name, namespace: 'shop', word, role, extra: undefined, ...over });
 
@@ -186,6 +186,46 @@ describe('Needs attention: one row for the objects of a kind that fail in one wa
 
     expect(model({ deployments: gone, jobs: loading }).attention).toBeUndefined();
   });
+
+  // Objects that were seen to fail are not the objects that fail when the set is not whole: the early first page (256 of 5,025 Pods), a partial or unknown enumeration, and a read that failed after its rows were held leave objects that were not seen.
+  // The rows say at least that many (`3+`), and the badge, which has no way to say it, says nothing.
+  describe('of a kind whose set is not whole', () => {
+    const crashing = [failingOf('a', 'CrashLoopBackOff', 'error'), failingOf('b', 'CrashLoopBackOff', 'error'), failingOf('c', 'Error', 'error')];
+
+    it('says at least how many fail, and has no badge', () => {
+      const pods = observation(podDefinition, { complete: false, loaded: 256, failing: crashing });
+
+      const { attention } = model({ pods });
+
+      expect(attention?.rows.map((row) => row.title)).toEqual(['2+ Pods in CrashLoopBackOff', '1+ Pods with an error']);
+      expect(attention?.count).toBeUndefined();
+    });
+
+    it('says the same of a read that failed after the set was held: what failed in the rows of the last good read is at least that many', () => {
+      const pods = observation(podDefinition, { problem: problem('The cluster did not answer.'), failing: [failingOf('a', 'CrashLoopBackOff', 'error')] });
+
+      const { attention } = model({ pods });
+
+      expect(attention?.rows[0]?.title).toBe('1+ Pods in CrashLoopBackOff');
+      expect(attention?.count).toBeUndefined();
+    });
+
+    it('has no badge while another kind that is read is not whole either: it may fail too, and the badge cannot say at least', () => {
+      const pods = observation(podDefinition, { failing: [failingOf('a', 'CrashLoopBackOff', 'error')] });
+      const jobs = observation(jobDefinition, { loaded: 0, complete: false });
+
+      expect(model({ pods, jobs }).attention?.rows.map((row) => row.title)).toEqual(['1 Pod in CrashLoopBackOff']);
+      expect(model({ pods, jobs }).attention?.count).toBeUndefined();
+      expect(model({ pods }).attention?.count).toBe(1);
+    });
+
+    it('does not wait on a kind the person may not list: it has no objects to count, and its row says so', () => {
+      const pods = observation(podDefinition, { failing: [failingOf('a', 'CrashLoopBackOff', 'error')] });
+      const nodes = observation(nodeDefinition, { loaded: 0, complete: false, problem: denied(nodeDefinition) });
+
+      expect(model({ pods, nodes }).attention?.count).toBe(1);
+    });
+  });
 });
 
 describe('Needs attention: a kind that cannot be listed', () => {
@@ -214,8 +254,9 @@ describe('Needs attention: a kind that cannot be listed', () => {
   it('keeps the objects it has read beside a read that failed after them: both are said', () => {
     const pods = observation(podDefinition, { complete: false, problem: problem('Lost the cluster.'), failing: [failingOf('a', 'Error', 'error')] });
 
-    expect(titles({ pods })).toEqual(['1 Pod with an error', 'Pods can\'t be listed']);
-    expect(model({ pods }).attention?.count).toBe(1);
+    // What failed in the rows of the last good read is at least that many, and the badge, which cannot say it, says none.
+    expect(titles({ pods })).toEqual(['1+ Pods with an error', 'Pods can\'t be listed']);
+    expect(model({ pods }).attention?.count).toBeUndefined();
   });
 
   it('is no count when no object fails: the rows say what they say, and no zero is made up', () => {
@@ -361,15 +402,8 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
       expect(total(observation(podDefinition, { loaded: 0 }))).toEqual({ kind: 'text', text: '0' });
     });
 
-    it('is the number the first page says while the set is not complete: exact, or `~N` for an estimate', () => {
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'exact', value: '5025' } }))).toEqual({ kind: 'text', text: '5,025' });
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'estimate', value: '1200' } }))).toEqual({ kind: 'text', text: '~1,200' });
-    });
-
-    it('is `N+` for a first set that says nothing of the rest: at least the objects that are here', () => {
+    it('is `N+` while only the early first page is held, which says nothing of the rest: at least the objects that are here, never an exact number', () => {
       expect(total(observation(podDefinition, { loaded: 256, complete: false }))).toEqual({ kind: 'text', text: '256+' });
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'unknown' } }))).toEqual({ kind: 'text', text: '256+' });
-      expect(total(observation(podDefinition, { loaded: 256, complete: false, said: { kind: 'exact', value: '007' } }))).toEqual({ kind: 'text', text: '256+' });
     });
 
     it('is a dash that says it is not loaded yet while nothing is here, and never a zero', () => {
@@ -484,9 +518,9 @@ describe('Cluster: what the cluster is', () => {
     });
 
     it('says how many of the objects that are here are ready when the set is not complete, never the ready ones of the total', () => {
-      const nodes = observation(nodeDefinition, { loaded: 256, complete: false, said: { kind: 'estimate', value: '300' } });
+      const nodes = observation(nodeDefinition, { loaded: 256, complete: false });
 
-      expect(row('nodes', { nodes, nodesReady: 250 })?.value).toEqual({ kind: 'link', text: '~300 · 250 of the first 256 ready', to: { page: 'nodes' } });
+      expect(row('nodes', { nodes, nodesReady: 250 })?.value).toEqual({ kind: 'link', text: '256+ · 250 of the first 256 ready', to: { page: 'nodes' } });
     });
 
     // A read that failed after the set was held leaves the rows of the last good read: the row says what it last held and that it could not be refreshed, and is never drawn as current.
@@ -524,9 +558,8 @@ describe('Cluster: what the cluster is', () => {
       expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 12 }) })?.value).toEqual({ kind: 'link', text: '12', to: { page: 'namespaces' } });
     });
 
-    it('says `N+` for a first set that says nothing of the rest, and `~N` for an estimate', () => {
+    it('says `N+` while only the early first page is held, which says nothing of the rest', () => {
       expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 256, complete: false }) })?.value).toMatchObject({ text: '256+' });
-      expect(row('namespaces', { namespaces: observation(namespaceDefinition, { loaded: 256, complete: false, said: { kind: 'estimate', value: '900' } }) })?.value).toMatchObject({ text: '~900' });
     });
 
     it('says what it last held and that it could not be refreshed when the read failed after the set was held: `8 · could not be refreshed`', () => {

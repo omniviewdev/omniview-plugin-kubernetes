@@ -14,8 +14,7 @@ import { podDetail } from '../data/object';
 import { podOverview } from './model';
 import { MASK, podView } from './view';
 
-// What the host is handed for a Pod: the header's state, facts and commands, and the Overview's sections, each with the placement, priority and count the design gives it
-// (design 17 K59: the Details card, then the containers, the volumes and the conditions in the main column; the labels and the annotations in the aside).
+// The Pod header and the full-width Overview, with metadata after operational details.
 
 afterEach(cleanup);
 
@@ -177,13 +176,12 @@ describe('the Overview', () => {
         .filter((candidate) => kinds.includes(candidate.kind))
         .sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50))
         .map((candidate) => candidate.id);
-    expect(inOrder(['kv', 'table'])).toEqual(['details', 'containers', 'init-containers', 'volumes', 'conditions']);
-    expect(inOrder(['tags'])).toEqual(['labels', 'annotations']);
+    expect(inOrder(['kv', 'table', 'tags'])).toEqual(['details', 'containers', 'init-containers', 'volumes', 'conditions', 'labels', 'annotations']);
   });
 
-  it('puts the labels and annotations in the aside, and the Details card, the containers, the volumes and the conditions in the main column', () => {
-    expect(tagsOf(view, 'labels').placement).toBe('aside');
-    expect(tagsOf(view, 'annotations').placement).toBe('aside');
+  it('keeps the full width for operational tables by placing metadata in the main column', () => {
+    expect(tagsOf(view, 'labels').placement).toBeUndefined();
+    expect(tagsOf(view, 'annotations').placement).toBeUndefined();
     expect(detailsOf(view).placement).toBeUndefined();
     for (const id of ['containers', 'init-containers', 'volumes', 'conditions']) {
       expect(tableOf(view, id).placement, id).toBeUndefined();

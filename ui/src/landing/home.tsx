@@ -103,7 +103,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
         {rows.length === 0 || !answered ? null : (
           <>
             {filing === undefined ? null : <span role="status" className={styles.said}>{organize.said}</span>}
-            <ConnectionsSection title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} collapse={organize.collapse.connections} />
+            <ConnectionsSection pageEntry title="Connections" rows={listed} limit={HOME_LIMIT} to={{ page: CONNECTIONS_PAGE }} columns={columns} menu={menu} collapse={organize.collapse.connections} />
             {folders.map((folder) => (
               <ConnectionsSection key={folder.id} title={folder.name} rows={rows.filter((row) => row.folders.includes(folder.id))} limit={FOLDER_LIMIT} to={{ page: CONNECTIONS_PAGE, params: folderParams(folder.id) }} columns={columns} menu={menu} collapse={organize.collapse.folder(folder)} actions={<ItemMenu menu={organize.folderMenu} kind="folder" item={folder} />} />
             ))}
