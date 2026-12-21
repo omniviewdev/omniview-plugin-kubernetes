@@ -66,11 +66,23 @@ func partsOf(t *testing.T, summary map[string]any, key string) map[string]any {
 }
 
 func TestNamespaceSummaryCountsFromMetadataAndIsHonestAboutWhatItDidNotRead(t *testing.T) {
-	pages := 0
+	pages, podPages := 0, 0
 	replies := metadataReplies{
-		// The server says how many remain after the page: the count is whole.
+		// The server's estimate of what remains is an estimate: it is never added. The count is the objects of the pages, and it is whole when the pages end.
 		"pods": func(metav1.ListOptions) (*metav1.PartialObjectMetadataList, error) {
+			podPages++
+			if podPages == 1 {
+				return &metav1.PartialObjectMetadataList{Items: metaItems("a", "b"), ListMeta: metav1.ListMeta{Continue: "more", RemainingItemCount: ptr.To(int64(40))}}, nil
+			}
+			return &metav1.PartialObjectMetadataList{Items: metaItems("c")}, nil
+		},
+		// An estimate with no continuation is still the end of the pages: the count is what they held.
+		"statefulsets": func(metav1.ListOptions) (*metav1.PartialObjectMetadataList, error) {
 			return &metav1.PartialObjectMetadataList{Items: metaItems("a", "b"), ListMeta: metav1.ListMeta{RemainingItemCount: ptr.To(int64(40))}}, nil
+		},
+		// Pages that hold no object and never end are a count of none that is not whole: a floor, which is not a zero.
+		"cronjobs": func(metav1.ListOptions) (*metav1.PartialObjectMetadataList, error) {
+			return &metav1.PartialObjectMetadataList{ListMeta: metav1.ListMeta{Continue: "forever"}}, nil
 		},
 		// The server cannot say: the pages are followed.
 		"configmaps": func(metav1.ListOptions) (*metav1.PartialObjectMetadataList, error) {
@@ -103,8 +115,15 @@ func TestNamespaceSummaryCountsFromMetadataAndIsHonestAboutWhatItDidNotRead(t *t
 		count := entry.(map[string]any)
 		got[count["kind"].(string)] = count
 	}
-	require.EqualValues(t, 42, got["Pod"]["count"])
+	require.EqualValues(t, 3, got["Pod"]["count"], "the pages are counted, and the estimate of what remains is not")
 	require.Equal(t, false, got["Pod"]["atLeast"])
+	require.Equal(t, 2, podPages)
+	require.EqualValues(t, 2, got["StatefulSet"]["count"])
+	require.Equal(t, false, got["StatefulSet"]["atLeast"])
+	require.EqualValues(t, 0, got["CronJob"]["count"])
+	require.Equal(t, true, got["CronJob"]["atLeast"], "a count of none that the pages did not end is at least none")
+	require.NotContains(t, summary, "quotas", "what the quotas say is another read")
+	require.NotContains(t, summary, "limitRanges")
 	require.EqualValues(t, 4, got["ConfigMap"]["count"], "the second page is counted")
 	require.Equal(t, 2, pages)
 	require.EqualValues(t, namespaceCountPages, got["Service"]["count"])
@@ -188,11 +207,17 @@ func TestNamespaceSummaryOneRefusedPartLosesNoOther(t *testing.T) {
 	require.NoError(t, err)
 	// A workload kind the user may not list means the others were read and this one was not: the part says so, and the page does not call the namespace healthy.
 	require.Equal(t, "forbidden", partsOf(t, summary, "workloads")["state"])
-	require.Equal(t, "forbidden", partsOf(t, summary, "limitRanges")["state"])
-	require.Empty(t, partsOf(t, summary, "limitRanges")["items"])
-	quotas := partsOf(t, summary, "quotas")
+	require.NotEmpty(t, summary["counts"], "what the counts say is not lost with it")
+
+	limits, err := namespaceLimits(t.Context(), kube, summaryNamespace, nil)
+	require.NoError(t, err)
+	require.Equal(t, "forbidden", partsOf(t, limits, "limitRanges")["state"])
+	require.Empty(t, partsOf(t, limits, "limitRanges")["items"])
+	quotas := partsOf(t, limits, "quotas")
 	require.Equal(t, "ok", quotas["state"])
 	require.Len(t, quotas["items"], 1)
+	require.NotContains(t, limits, "counts")
+	require.NotContains(t, limits, "workloads")
 }
 
 func TestNamespaceSummaryQuotasCarryWhatIsUsedOfWhatIsAllowed(t *testing.T) {
@@ -216,7 +241,7 @@ func TestNamespaceSummaryQuotasCarryWhatIsUsedOfWhatIsAllowed(t *testing.T) {
 			DefaultRequest: corev1.ResourceList{"cpu": resource.MustParse("100m")},
 		}, {Type: corev1.LimitTypePersistentVolumeClaim, Min: corev1.ResourceList{"storage": resource.MustParse("1Gi")}}}},
 	}
-	summary, err := namespaceSummary(t.Context(), fake.NewSimpleClientset(summaryNamespaceObject(), quota, limits), newSummaryMetadata(nil), summaryNamespace, nil)
+	summary, err := namespaceLimits(t.Context(), fake.NewSimpleClientset(summaryNamespaceObject(), quota, limits), summaryNamespace, nil)
 	require.NoError(t, err)
 
 	item := partsOf(t, summary, "quotas")["items"].([]any)[0].(map[string]any)
@@ -249,17 +274,26 @@ func TestNamespaceSummaryQuotasCarryWhatIsUsedOfWhatIsAllowed(t *testing.T) {
 	require.Equal(t, map[string]any{"storage": "1Gi"}, ranges["limits"].([]any)[1].(map[string]any)["min"])
 }
 
-func TestNamespaceSummaryIsForTheNamespaceThePersonWasShown(t *testing.T) {
+func TestNamespaceReadsAreForTheNamespaceThePersonWasShown(t *testing.T) {
 	kube := fake.NewSimpleClientset(summaryNamespaceObject())
-	_, err := namespaceSummary(t.Context(), kube, newSummaryMetadata(nil), summaryNamespace, ptr.To("another"))
-	require.ErrorContains(t, err, "Namespace changed")
+	reads := map[string]func(ctx context.Context, name string, incarnation *string) error{
+		"the summary": func(ctx context.Context, name string, incarnation *string) error {
+			_, err := namespaceSummary(ctx, kube, newSummaryMetadata(nil), name, incarnation)
+			return err
+		},
+		"the quotas and limit ranges": func(ctx context.Context, name string, incarnation *string) error {
+			_, err := namespaceLimits(ctx, kube, name, incarnation)
+			return err
+		},
+	}
+	for name, read := range reads {
+		require.ErrorContains(t, read(t.Context(), summaryNamespace, ptr.To("another")), "Namespace changed", name)
 
-	// A Namespace that is gone is not read at all.
-	_, err = namespaceSummary(t.Context(), kube, newSummaryMetadata(nil), "gone", nil)
-	require.True(t, apierrors.IsNotFound(err))
+		// A Namespace that is gone is not read at all.
+		require.True(t, apierrors.IsNotFound(read(t.Context(), "gone", nil)), name)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = namespaceSummary(ctx, kube, newSummaryMetadata(nil), summaryNamespace, nil)
-	require.ErrorIs(t, err, context.Canceled)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.ErrorIs(t, read(ctx, summaryNamespace, nil), context.Canceled, name)
+	}
 }

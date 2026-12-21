@@ -1,18 +1,20 @@
 import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { inspectionOf, wireOf } from '../../certs/testing';
+import { dataState, fakeBindings, inspectionOf, wireOf, type FakeBindings } from '../../certs/testing';
 import { hostRecord } from '../testing';
 
 import { useConfigMapSections } from './sections';
 
-vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), useBinding: vi.fn() }));
 
-// A ConfigMap that holds a CA bundle says what the certificates are, and one that holds none is not read: its record holds every value, so the page can tell, and the backend is asked only when there is something to say.
+// A ConfigMap that holds a CA bundle says what the certificates are, and one that holds none is not read: its record holds every value, so the page can tell, and the backend is asked (a `read` binding of the action that follows its object) only when there is
+// something to say.
 
-const call = vi.mocked(runtime.callAction);
+const useBinding = vi.mocked(runtime.useBinding);
+let fake: FakeBindings;
 
 const first = inspectionOf('config-bundle').sources[0]?.bundle.blocks[0];
 const PEM = first?.kind === 'certificate' ? first.pem : '';
@@ -23,20 +25,22 @@ const configMap = (data: Record<string, string>) => {
 };
 
 beforeEach(() => {
-  call.mockReset();
+  fake = fakeBindings();
+  useBinding.mockReset();
+  useBinding.mockImplementation(fake.use as never);
 });
 
 afterEach(cleanup);
 
 const mount = (data: Record<string, string>) => renderHook(() => useConfigMapSections({ history: undefined, pluginID: 'kubernetes', record: configMap(data), target: undefined }));
 
-it('asks for a ConfigMap that holds a certificate, and says for each key how many and in what state', async () => {
+it('asks for a ConfigMap that holds a certificate, and says for each key how many and in what state', () => {
   expect(PEM).toContain('BEGIN CERTIFICATE');
-  call.mockResolvedValue(jsonToValue(wireOf('config-bundle')));
+  fake.serve('read', { data: jsonToValue(wireOf('config-bundle') as never), state: dataState('ready') });
   const { result } = mount({ 'ca.crt': PEM, 'note.txt': 'hello' });
-  expect(call).toHaveBeenCalledTimes(1);
-  expect(call.mock.calls[0]?.[0].request).toMatchObject({ action: 'kubernetes.data-inspect.v1' });
-  await act(async () => Promise.resolve());
+  const asked = fake.asked.map(({ binding }) => binding);
+  expect(asked[0]).toMatchObject({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: { connection: 'kind-test' }, reference: { incarnation: 'u1' } }, params: jsonToValue({}) });
+  expect(asked.every((binding) => binding.source === 'read')).toBe(true);
   expect(result.current.map(({ id }) => id)).toEqual(['certificates']);
   expect(result.current[0]).toMatchObject({ kind: 'card', title: 'Certificates', action: { label: 'View certificates' } });
 });
@@ -47,6 +51,6 @@ it.each([
   ['a public key and a request, which are no certificate', { 'key.pem': '-----BEGIN PUBLIC KEY-----\nAA==\n-----END PUBLIC KEY-----\n' }],
 ])('does not read a ConfigMap with %s', (_what, data) => {
   const { result } = mount(data);
-  expect(call).not.toHaveBeenCalled();
+  expect(fake.asked).toEqual([]);
   expect(result.current).toEqual([]);
 });

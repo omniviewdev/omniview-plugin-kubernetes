@@ -56,6 +56,9 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 			binding.Actions = descriptors
 		}
 		binding.Actions = append(binding.Actions, editorActionDescriptors(binding)...)
+		if binding.Descriptor.Type == namespaceType {
+			followNamespaceSummary(binding.Actions, bindings)
+		}
 		served := nativeServedScope(binding.API.Namespaced, watchScope)
 		if len(binding.Actions) != 0 {
 			binding.Descriptor.Capabilities = append(binding.Descriptor.Capabilities, resourcev2.Capability{Operation: resourcev2.OperationAction, Scope: served})

@@ -19,6 +19,7 @@ import type { useDetailEditor } from './editor/useDetailEditor';
 import type { KindOverview, ObjectRef, OverviewSection } from './overview';
 import { deletedTitle } from './text';
 import { useKindObject, type KindObjectView } from './useKindObject';
+import { useRefreshes } from './useRefreshes';
 import { detailView, objectTabContent } from './view';
 
 // The page of one object's data hook, for every kind (the contribution contract's `usePage` of a detail page): which connection it reads, the object and the state it is in, and the scope it sits in. The
@@ -192,12 +193,15 @@ export function useKindDetailPage(
   const placement = object && placeExtensions?.(object, capabilities);
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
   const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
+  // The person's Refresh reads the object's collection, and it is heard by the sections whose reads nothing follows, so that they are read again with it.
+  const { onRefresh, refresh } = useRefreshes(view.refresh);
   const added = (kind.detail.useSections ?? noSections)({
     history: context.history,
     pluginID: plugin,
     shown: record,
     record: readable ? view.readableRecord : undefined,
     target: readable ? view.readableTarget : undefined,
+    onRefresh,
   });
   const shown = overview !== undefined && added.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added] } : overview;
   const ordinary =
@@ -216,7 +220,7 @@ export function useKindDetailPage(
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
     view: ordinary && placement ? { ...ordinary, ...placement } : ordinary,
     refreshing: view.refreshing,
-    refresh: view.refresh,
+    refresh,
   };
   const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.

@@ -518,17 +518,32 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     const overview = mount({}, WITH).result.current.source.view?.tabs.overview;
     expect(overview?.kind === 'overview' && overview.sections.map(({ id }) => id)).toEqual(['access']);
-    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target });
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target, onRefresh: expect.any(Function) });
+  });
+
+  it('lets the hook hear the person\'s Refresh, before the object is read again: a read that nothing follows is read again with it, and nothing hears it once it has let go', async () => {
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    const { source } = mount({}, WITH).result.current;
+    const order: string[] = [];
+    refresh.mockImplementationOnce(async () => { order.push('object'); });
+    const stop = useSections.mock.lastCall?.[0].onRefresh?.(() => { order.push('section'); });
+    await source.refresh();
+    expect(order).toEqual(['section', 'object']);
+
+    stop?.();
+    await source.refresh();
+    expect(order).toEqual(['section', 'object']);
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it('gives the hook no record until the page can name the object\'s version, and still runs it', () => {
     useKindObject.mockReturnValue(view({ readableRecord: undefined, readableTarget: undefined }));
     mount({}, WITH);
-    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined });
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined, onRefresh: expect.any(Function) });
     cleanup();
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     mount({ params: { namespace: 'checkout', name: 'cart-api', connection: 'kind-a' } }, WITH);
-    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined });
+    expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: undefined, target: undefined, onRefresh: expect.any(Function) });
   });
 
   it('adds nothing for a kind that has none', () => {
