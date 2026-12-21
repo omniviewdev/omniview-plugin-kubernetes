@@ -1,4 +1,3 @@
-import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 import stylistic from "@stylistic/eslint-plugin";
 import reactHooks from "eslint-plugin-react-hooks";
@@ -15,16 +14,7 @@ import { viewGuardScope } from "./scripts/eslint/view-guard-scope.mjs";
 export default tseslint.config(
   { ignores: ["dist/**", "node_modules/**", "src/**/*.js"] },
 
-  // Base configs
-  eslint.configs.recommended,
-  {
-    files: ["**/*.{ts,tsx}"],
-    extends: [...tseslint.configs.recommended],
-  },
-  {
-    files: ["src/**/*.{ts,tsx}"],
-    extends: [...tseslint.configs.recommendedTypeChecked],
-  },
+  // Oxlint owns the JS and TypeScript checks except no-octal.
   {
     ...reactHooks.configs.flat["recommended-latest"],
     files: ["src/**/*.{ts,tsx}"],
@@ -37,10 +27,7 @@ export default tseslint.config(
     files: ["src/**/*.{ts,tsx}"],
     languageOptions: {
       globals: { ...globals.browser },
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
+      parser: tseslint.parser,
     },
     plugins: {
       "@eslint-react": reactWithPropAllowance,
@@ -54,15 +41,7 @@ export default tseslint.config(
       "import-x/resolver": { typescript: true },
     },
     rules: {
-      // --- TypeScript ---
-      "@typescript-eslint/no-unused-vars": [
-        "warn",
-        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
-      ],
-      "@typescript-eslint/no-explicit-any": "warn",
-      "@typescript-eslint/no-floating-promises": "error",
-      "@typescript-eslint/no-misused-promises": "error",
-      "@typescript-eslint/await-thenable": "error",
+      "no-octal": "error",
 
       // --- React ---
       // Explicit equivalents of react/recommended, not a broader React preset.
@@ -119,24 +98,8 @@ export default tseslint.config(
       // --- Accessibility ---
       // The kit's `Status` takes a `role` prop that is a design role (`progress`, `error`), not an ARIA role: check DOM elements only.
       "jsx-a11y-x/aria-role": ["error", { ignoreNonDOM: true }],
-
-      // --- General quality ---
-      "no-console": ["warn", { allow: ["warn", "error"] }],
-      eqeqeq: ["error", "always", { null: "ignore" }],
-      "no-var": "error",
-      "prefer-const": "warn", // autofix
     },
   },
 
   viewGuards(viewGuardScope),
-
-  // Relax type-checked rules for config and test files
-  {
-    files: ["*.config.{js,mjs,ts}", "vite.config.ts"],
-    ...tseslint.configs.disableTypeChecked,
-  },
-  {
-    files: ["src/**/*.test.{ts,tsx}", "src/test-setup.ts"],
-    ...tseslint.configs.disableTypeChecked,
-  }
 );

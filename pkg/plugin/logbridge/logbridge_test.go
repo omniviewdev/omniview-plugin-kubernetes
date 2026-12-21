@@ -2,6 +2,7 @@ package logbridge
 
 import (
 	"errors"
+	"flag"
 	"log"
 	"testing"
 
@@ -58,6 +59,30 @@ func TestKlogErrorKeepsGoTypeNotText(t *testing.T) {
 		require.NotContains(t, v, "payments-db-0")
 	}
 	require.NotContains(t, recs[0].Message, "payments-db-0")
+}
+
+func TestContextualKlogHonorsLiveVerbosityAndExcludesBodies(t *testing.T) {
+	t.Cleanup(klog.CaptureState().Restore)
+	fs := flag.NewFlagSet("client", flag.ContinueOnError)
+	klog.InitFlags(fs)
+	sink := installSDKLogger(t, logging.LevelDebug)
+	logger := klog.FromContext(t.Context()).WithName("client")
+
+	require.NoError(t, fs.Set("v", "0"))
+	logger.V(1).Info("disabled")
+	require.NoError(t, fs.Set("v", "6"))
+	logger.V(6).Info("request completed")
+	logger.V(7).Info("above configured level")
+	require.NoError(t, fs.Set("v", "9"))
+	// client-go checks Enabled before formatting the payload.
+	require.False(t, logger.V(8).Enabled())
+	logger.V(9).Info("Response Body", "body", "private payload")
+	require.NoError(t, fs.Set("v", "0"))
+	logger.V(6).Info("disabled again")
+
+	records := sink.Records()
+	require.Len(t, records, 1)
+	require.Equal(t, "request completed", records[0].Message)
 }
 
 func TestKlogNamedLoggerAndValues(t *testing.T) {
