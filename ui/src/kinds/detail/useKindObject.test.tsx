@@ -472,7 +472,25 @@ describe('the original record that may establish a placement or resource operati
     expect(result.current.readableRecord).toBeUndefined();
   });
 
-  it('waits for the host to take the Refresh before a `loading` is the page\'s own: a request that is not taken yet is no correlation', async () => {
+  it('does not take a reset for the page\'s own Refresh when the host answered the Refresh without reading (it throttles a read of the same upstream): nothing was seen to leave `ready` for it', async () => {
+    const wanted = deployment('cart-api');
+    wanted.route.connection = 'kind-a';
+    wanted.record.reference.address.authority = 'local:a';
+    const baseline: Answer = { object: wanted, live: true, generation: 3 };
+    answer(baseline);
+    const { result, rerender } = render();
+    await act(async () => { await result.current.refresh(); });
+    expect(refreshObject).toHaveBeenCalledTimes(1);
+    expect(result.current.readableRecord).toBe(wanted);
+
+    // A reset the page did not ask for, on the same delivery.
+    answer({ ...baseline, read: 'loading' });
+    rerender({});
+    expect(result.current.readableRecord).toBeUndefined();
+    expect(result.current.currentRecord).toBeUndefined();
+  });
+
+  it('takes the `loading` seen after the Refresh was asked for the page\'s own, whether or not the host has answered the Refresh yet', async () => {
     const wanted = deployment('cart-api');
     wanted.route.connection = 'kind-a';
     wanted.record.reference.address.authority = 'local:a';
@@ -485,7 +503,7 @@ describe('the original record that may establish a placement or resource operati
 
     answer({ ...baseline, read: 'loading' });
     rerender({});
-    expect(result.current.readableRecord).toBeUndefined();
+    expect(result.current.readableRecord).toBe(wanted);
 
     await act(async () => { taken.resolve(undefined); await asked; });
     expect(result.current.readableRecord).toBe(wanted);
@@ -526,9 +544,13 @@ describe('the original record that may establish a placement or resource operati
 
     answer(baseline);
     rerender({});
-    await result.current.refresh();
+    // The host tells `loading` while it reads, and answers the Refresh when it has: the page's own is what it saw leave `ready` after it asked.
+    const taken = Promise.withResolvers<undefined>();
+    refreshObject.mockReturnValueOnce(taken.promise);
+    const asked = result.current.refresh();
     answer({ ...baseline, read: 'loading' });
     rerender({});
+    await act(async () => { taken.resolve(undefined); await asked; });
     expect(result.current.readableRecord).toBe(wanted);
     // A live outlet or a launch waits for the host to vouch for the object again.
     expect(result.current.currentRecord).toBeUndefined();
@@ -820,16 +842,83 @@ describe('a denial anywhere in the admission chain withdraws the object', () => 
     expect(result.current.withdrawn).toBe(true);
     expect(result.current.state.kind).toBe('denied');
 
-    // The chain recovers, and the binding has said nothing new: the object waits for a delivery.
-    answer(baseline);
-    rerender({});
-    expect(result.current.record).toBeUndefined();
-    expect(result.current.withdrawn).toBe(true);
-
+    // The chain recovers with a delivery of the binding that follows: nothing more is asked of the host.
     answer({ ...baseline, generation: 4 });
     rerender({});
     expect(result.current.record).toBe(wanted);
     expect(result.current.withdrawn).toBe(false);
+    expect(refreshObject).not.toHaveBeenCalled();
+  });
+
+  // The binding stays `ready` at the same delivery beside a refusal of the catalog or of the target, and an equal answer may deliver nothing: the withdrawal ends on the host's word, which the page asks for when the chain recovers.
+  describe('when the catalog or the target recovers and the binding delivers nothing new', () => {
+    const FORBIDDEN_REPLY = { type: 'omniview:resource/forbidden', title: 'x', status: 403, detail: 'no access', code: 'FORBIDDEN' };
+    const wantedRecord = () => {
+      const wanted = deployment('cart-api');
+      wanted.route.connection = 'kind-a';
+      wanted.record.reference.address.authority = 'local:a';
+      return wanted;
+    };
+    const refused = (where: 'catalog' | 'target'): Partial<Answer> => (where === 'catalog' ? { catalogError: FORBIDDEN_REPLY, catalogKept: true } : { targetError: FORBIDDEN_REPLY });
+
+    it.each(['catalog', 'target'] as const)('reads the object again when the %s recovers, and draws it when that read is taken', async (where) => {
+      const wanted = wantedRecord();
+      const baseline: Answer = { object: wanted, live: true, generation: 3 };
+      answer(baseline);
+      const { result, rerender } = render();
+      answer({ ...baseline, ...refused(where) });
+      rerender({});
+      expect(result.current.record).toBeUndefined();
+      expect(refreshObject).not.toHaveBeenCalled();
+
+      answer(baseline);
+      await act(async () => { rerender({}); });
+      expect(refreshObject).toHaveBeenCalledTimes(1);
+      expect(result.current.record).toBe(wanted);
+      expect(result.current.withdrawn).toBe(false);
+    });
+
+    it.each(['catalog', 'target'] as const)('keeps the object withdrawn, and says why, when the read after the %s recovered is rejected, and reads again when the person retries', async (where) => {
+      const wanted = wantedRecord();
+      const baseline: Answer = { object: wanted, live: true, generation: 3 };
+      answer(baseline);
+      const { result, rerender } = render();
+      answer({ ...baseline, ...refused(where) });
+      rerender({});
+
+      refreshObject.mockRejectedValueOnce(new Error('rejected'));
+      answer(baseline);
+      await act(async () => { rerender({}); });
+      expect(result.current.record).toBeUndefined();
+      expect(result.current.withdrawn).toBe(true);
+      expect(result.current.state.kind).toBe('failed');
+
+      await act(async () => { await result.current.retry(); });
+      expect(refreshObject).toHaveBeenCalledTimes(2);
+      expect(result.current.record).toBe(wanted);
+      expect(result.current.state.kind).toBe('loaded');
+    });
+
+    it('does not take the read that began before a second refusal for the end of that refusal', async () => {
+      const wanted = wantedRecord();
+      const baseline: Answer = { object: wanted, live: true, generation: 3 };
+      answer(baseline);
+      const { result, rerender } = render();
+      answer({ ...baseline, ...refused('catalog') });
+      rerender({});
+
+      const taken = Promise.withResolvers<undefined>();
+      refreshObject.mockReturnValueOnce(taken.promise);
+      answer(baseline);
+      await act(async () => { rerender({}); });
+      expect(refreshObject).toHaveBeenCalledTimes(1);
+
+      answer({ ...baseline, ...refused('target') });
+      rerender({});
+      await act(async () => { taken.resolve(undefined); await taken.promise; });
+      expect(result.current.record).toBeUndefined();
+      expect(result.current.withdrawn).toBe(true);
+    });
   });
 
   it('says it is withdrawn for a denial, an object that is gone and one made again, and not for a failure that is only a failed read', () => {

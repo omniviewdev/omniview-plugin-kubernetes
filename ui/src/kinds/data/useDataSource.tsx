@@ -25,18 +25,18 @@ export function dataSourceOf(spec: DataSpec): typeof useDetailEditor {
     const key = JSON.stringify([plugin, route.page, route.connection, namespace, name]);
     const store = useDraftStore(key);
     const unsaved = useSyncExternalStore(store.subscribe, store.dirty);
-    const { readableRecord: readable, readableTarget: target, refreshing, failure, withdrawn } = view;
+    const { readableRecord: readable, readableTarget: target, refreshing, failure, withdrawn, deleted } = view;
     const data = useMemo(() => (readable === undefined ? undefined : spec.dataOf(readable)), [readable]);
-    // What a person revealed of a Secret is in its draft (`base` and `value`), and the draft is held above the tab. It does not outlive what the host vouched for: when the host takes the object back (a denial, an object that is gone) it is
-    // retired, and so is the draft of another incarnation than the object now read (an object made again under its name), which is not drawn over for the one commit before this effect runs. A read that fails or is on its way again retires nothing.
+    // What a person revealed of a Secret is in its draft (`base` and `value`), and the draft is held above the tab. It does not outlive what the host vouched for: when the host takes the object back (a denial) or says it is gone (a complete
+    // read without it) it is retired, and so is the draft of another incarnation than the object now read (an object made again under its name), which is not drawn over for the one commit before this effect runs. A read that fails or is on its way again retires nothing.
     const incarnation = readable?.record.reference.incarnation;
     const held = store.read();
     const replaced = held !== undefined && incarnation !== undefined && held.incarnation !== incarnation;
     useEffect(() => {
-      if (withdrawn || replaced) {
+      if (withdrawn || deleted || replaced) {
         store.write(undefined);
       }
-    }, [withdrawn, replaced, store]);
+    }, [withdrawn, deleted, replaced, store]);
     const presented = source.view;
     if (presented === undefined) {
       return { source, unsaved };

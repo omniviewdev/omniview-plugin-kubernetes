@@ -1,6 +1,6 @@
 import type { ResourceDeleteTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf, useBinding, useConnectionReadiness, useResolvedResourceTarget, useResourceTypes, type DataState, type HostRecord, type QueryScope, type ResolvedResourceTarget, type ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useFreshAnswer } from '../../graphRefresh';
 import type { KindDetail } from '../definition';
@@ -42,7 +42,7 @@ export type KindObjectView = {
   readonly deleteGeneration?: string | undefined;
   /** The page has shown this object and its source has since said it is gone: it was deleted while its page was open. False for an object the page never had, which is not found, and while the read is anything but a complete snapshot without it. */
   readonly deleted: boolean;
-  /** The host took the object back (a denial of the read, of the catalog or of the target), and has not delivered since: nothing of it is held, and a draft made of it is not to be kept. */
+  /** The host took the object back (a denial of the read, of the catalog or of the target), and has not answered since: nothing of it is held, and a draft made of it is not to be kept. An object that is gone is `deleted`, which is a complete read without it. */
   readonly withdrawn: boolean;
   /** The host keeps the object current: the binding is ready and says it is followed. */
   readonly live: boolean;
@@ -107,11 +107,18 @@ export function useKindObjectSource(kind: { readonly type: string; readonly deta
 
 const NO_RECORDS: readonly HostRecord[] = [];
 
-/** A refusal anywhere in the chain that admitted the read is a denial of the object, whatever the binding still says: the runtime keeps the last catalog and target beside the error of a read again. */
-function refusedState(state: DataState, ...errors: readonly unknown[]): DataState {
-  const refused = errors.find((error) => authorityIssue(error) !== undefined);
-  return refused === undefined ? state : { ...state, phase: 'denied', error: { code: authorityIssue(refused) === 'sign-in' ? 'UNAUTHORIZED' : 'FORBIDDEN', message: '' } };
-}
+/**
+ * What a refusal of the catalog or of the target took back (a denial of the chain that admitted the read, whatever the binding still says: the runtime keeps the last catalog and target beside the error of a read again, and the binding
+ * stays `ready` on the delivery it had). It ends on a delivery of the binding that follows, or, when the chain recovers and the binding says nothing new (an equal answer may deliver nothing), on the host's answer to the read the page then asks
+ * of it. The latch is of one latch object, not a number: an answer to a read that began under an earlier refusal ends nothing of a later one.
+ */
+type ChainLatch = {
+  readonly binding: string;
+  /** The delivery the binding was at when the chain was refused. */
+  readonly generation: number;
+  /** `refused`: the chain still is. `recovered`: it is not, and the page asks the host to read the object again. `failed`: the host rejected that read, which the page says and the person can retry. */
+  readonly step: 'refused' | 'recovered' | 'failed';
+};
 
 /**
  * One object of a connection, read through the runtime's fenced hooks only: the catalog, the resolved target of that one object, then the binding of the object. The host says the object is not there (`empty`) when
@@ -123,7 +130,27 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const connected = readiness.phase === 'connected';
   // The runtime keeps a binding's data through a denial, an object that is gone and an object made again, so what the host took back is drawn again only by a delivery that follows it.
   const bindingKey = binding === undefined ? '' : JSON.stringify(binding);
-  const { answer, state: bound, withdrawn } = useFreshAnswer(bindingKey, object.data, refusedState(object.state, resourceTypes.error, target.error), object.generation);
+  const { answer: delivered, state: freshState, withdrawn: bindingWithdrawn } = useFreshAnswer(bindingKey, object.data, object.state, object.generation);
+  const chainRefused = authorityIssue(resourceTypes.error) !== undefined || authorityIssue(target.error) !== undefined;
+  const [chain, setChain] = useState<ChainLatch | undefined>(undefined);
+  const latch = chain?.binding === bindingKey ? chain : undefined;
+  if (chainRefused) {
+    if (latch === undefined || latch.step !== 'refused') {
+      setChain({ binding: bindingKey, generation: object.generation, step: 'refused' });
+    }
+  } else if (latch !== undefined) {
+    if (object.state.phase === 'ready' && object.generation > latch.generation) {
+      setChain(undefined);
+    } else if (latch.step === 'refused') {
+      setChain({ ...latch, step: 'recovered' });
+    }
+  } else if (chain !== undefined) {
+    setChain(undefined);
+  }
+
+  const withdrawn = bindingWithdrawn || latch !== undefined;
+  const answer = latch === undefined ? delivered : undefined;
+  const bound: DataState = latch !== undefined && freshState.phase === 'ready' ? { ...freshState, phase: 'loading' } : freshState;
   const records = answer ?? NO_RECORDS;
   const record = useMemo(() => (connected ? records.find((host) => isTheObject(host, inNamespace, namespace, name)) : undefined), [connected, records, inNamespace, namespace, name]);
   // What the page has shown: an object that leaves its source view after it was on this page was deleted, and one that never was there was never found. The memory is of this object alone: a route that moves to another starts it again.
@@ -141,7 +168,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     catalog: { loaded: resourceTypes.data !== undefined, offersType: served !== undefined, error: resourceTypes.error },
     target: { error: target.error },
     // An object that is gone is no failure: it is `empty`, or `deleted` once the page has shown it. The refusal of the catalog or of the target is already in `bound`, whatever the runtime kept beside it.
-    read: { failure: bound.phase === 'not-found' ? undefined : stateFailure(bound) },
+    read: { failure: latch?.step === 'failed' ? { kind: 'failed' } : bound.phase === 'not-found' ? undefined : stateFailure(bound) },
     rows: record === undefined ? 0 : 1,
     complete,
   });
@@ -153,6 +180,25 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
   const catalogFailed = resourceTypes.error !== null && resourceTypes.error !== undefined;
   const targetFailed = target.error !== null && target.error !== undefined;
 
+  // The chain has recovered and the binding has said nothing new: the host is asked to read the object again, and its answer to that ends the withdrawal. A read it rejects leaves it, with the failure said.
+  const readAgain = useCallback(async (asked: ChainLatch) => {
+    try {
+      await refetchObject();
+    } catch {
+      setChain((held) => (held === asked ? { ...asked, step: 'failed' } : held));
+      return;
+    }
+
+    setChain((held) => (held === asked ? undefined : held));
+  }, [refetchObject]);
+  const asking = useRef<ChainLatch | undefined>(undefined);
+  useEffect(() => {
+    if (latch?.step === 'recovered' && asking.current !== latch) {
+      asking.current = latch;
+      void readAgain(latch);
+    }
+  }, [latch, readAgain]);
+
   const retry = useCallback(
     async () => settled(async () => {
       if (!connected) {
@@ -163,27 +209,33 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
         return refetchCatalog();
       }
 
-      return targetFailed ? refetchTarget() : refetchObject();
+      if (targetFailed) {
+        return refetchTarget();
+      }
+
+      return latch?.step === 'failed' ? readAgain(latch) : refetchObject();
     }),
-    [connected, catalogFailed, targetFailed, retryConnection, refetchCatalog, refetchTarget, refetchObject],
+    [connected, catalogFailed, targetFailed, latch, retryConnection, refetchCatalog, refetchTarget, refetchObject, readAgain],
   );
   // The page's own Refresh asks the host to read the object again, which the host tells as `loading` over the record it holds. A `loading` the page did not ask for is a reset or a resynchronisation, which the state alone cannot tell
   // from it, so only the one the page asked for (on the delivery it asked at) leaves the record readable: the answer it keeps is the one the host last vouched for.
-  // The mark is of one binding, on one delivery, and only of a Refresh that the host took (`refresh()` resolves then): one it rejected or throttled leaves nothing armed, and a `loading` that comes with no such Refresh waits for a delivery.
-  const [rereading, setRereading] = useState<{ readonly binding: string; readonly generation: number; readonly taken: boolean; readonly loading: boolean } | undefined>(undefined);
+  // The mark is of one binding, on one delivery, and of a Refresh asked while the binding was `ready`. What correlates a `loading` with it is that the binding was seen to leave `ready` after the request: a resolved `refresh()` is no proof
+  // of a read (the host answers a Refresh it throttled, and reads nothing). A Refresh that the host rejects, or that resolves with the binding not seen to leave `ready`, leaves nothing armed, and a `loading` that comes later, like one
+  // that comes with no Refresh, waits for a delivery.
+  const [rereading, setRereading] = useState<{ readonly binding: string; readonly generation: number; readonly loading: boolean } | undefined>(undefined);
   if (rereading !== undefined) {
     if (rereading.binding !== bindingKey || rereading.generation !== object.generation || (rereading.loading && bound.phase !== 'loading')) {
       setRereading(undefined);
-    } else if (rereading.taken && !rereading.loading && bound.phase === 'loading') {
+    } else if (!rereading.loading && bound.phase === 'loading') {
       setRereading({ ...rereading, loading: true });
     }
   }
 
-  const quiet = rereading !== undefined && rereading.taken && rereading.binding === bindingKey && rereading.generation === object.generation && bound.phase === 'loading' && record !== undefined;
+  const quiet = rereading !== undefined && rereading.loading && rereading.binding === bindingKey && rereading.generation === object.generation && bound.phase === 'loading' && record !== undefined;
   const generation = object.generation;
+  const phase = bound.phase;
   const refresh = useCallback(async () => settled(async () => {
-    const mark = { binding: bindingKey, generation, taken: false, loading: false };
-    setRereading(mark);
+    setRereading(phase === 'ready' ? { binding: bindingKey, generation, loading: false } : undefined);
     try {
       await refetchObject();
     } catch (error: unknown) {
@@ -191,8 +243,8 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
       throw error;
     }
 
-    setRereading((held) => (held === undefined || held.binding !== bindingKey || held.generation !== generation ? held : { ...held, taken: true }));
-  }), [refetchObject, generation, bindingKey]);
+    setRereading((held) => (held === undefined || held.binding !== bindingKey || held.generation !== generation ? held : held.loading ? held : undefined));
+  }), [refetchObject, generation, bindingKey, phase]);
   // The host reads the object again behind the one that is shown.
   const refreshing = complete && record !== undefined && bound.phase === 'loading';
   // The acquisition is the resolved target, with the label of the view the host opened (the records' `targetId`): the id of the resolution is another one, and what the evidence is checked against is the label that the host delivered.

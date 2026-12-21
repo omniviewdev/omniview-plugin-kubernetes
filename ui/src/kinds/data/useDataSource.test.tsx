@@ -126,6 +126,21 @@ describe('dataSourceOf', () => {
     expect(result.current.unsaved).toBe(false);
   });
 
+  it('retires the draft when the host says the object is gone: a deletion is a complete read without it, which is no status that takes an answer back', () => {
+    const hook = dataSourceOf(spec);
+    let view = readable();
+    const { result, rerender } = renderHook(() => hook(source, view, undefined as never, context('settings'), 'kind-a', true));
+    const store = draftOf((result.current as Run).source.view?.tabs.data?.content);
+    store.write(withDraft('uid-settings'));
+    rerender();
+    expect(result.current.unsaved).toBe(true);
+
+    view = readable({ readableRecord: undefined, readableTarget: undefined, deleted: true });
+    rerender();
+    expect(store.read()).toBeUndefined();
+    expect(result.current.unsaved).toBe(false);
+  });
+
   it('retires the draft of another incarnation before it is drawn: an object made again under its name is not the one the draft was made for', () => {
     const hook = dataSourceOf(spec);
     let view = readable();

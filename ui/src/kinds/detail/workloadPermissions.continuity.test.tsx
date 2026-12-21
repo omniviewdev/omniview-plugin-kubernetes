@@ -61,6 +61,8 @@ function DeploymentDetail() {
 }
 
 const settle = async () => undefined;
+// The host's answer to the object's Refresh: the test holds it open while the host tells `loading`.
+let objectRefresh: () => Promise<undefined> = settle;
 const source = { owner: 'sessions', key: 'audience:digest' };
 let delivery = 0;
 
@@ -71,7 +73,7 @@ function publishWorkload({ fetching = false, denied = false, sameDelivery = fals
   const told = {
     data: [record],
     state: { phase, freshness: denied ? 'stale' : 'live', coverage: 'complete', source, ...(denied ? { error: { code: 'FORBIDDEN', message: 'Access refused' } } : {}) },
-    generation: delivery, refresh: settle,
+    generation: delivery, refresh: async () => objectRefresh(),
   };
   const idle = { data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown', source }, generation: 0, refresh: settle };
   // The object's collection is the one whose scope names the object; any other binding is not open.
@@ -148,9 +150,13 @@ it('keeps the mounted Permissions frame through background reads and replaces it
     };
 
     // The person's Refresh asks the host to read the object again, and the host tells `loading` over the record it holds.
-    await act(async () => { await page_.refresh?.(); });
+    const answered = Promise.withResolvers<undefined>();
+    objectRefresh = async () => answered.promise;
+    const asked = page_.refresh?.();
     publishWorkload({ fetching: true, sameDelivery: true });
     mounted.rerender(<DeploymentDetail />);
+    await act(async () => { answered.resolve(undefined); await asked; });
+    objectRefresh = settle;
     expect(resources.isConnected, 'a Refresh must not unmount the admitted Permissions matrix').toBe(true);
     expectPreviousFrame();
     expect(call).toHaveBeenCalledTimes(3);
