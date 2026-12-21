@@ -169,6 +169,28 @@ describe('the list rules', () => {
     expect(node.read(limited(['/spec/containers'], { metadata: { name: 'x' } }))).toBeUndefined();
   });
 
+  it('finds Controlled by, QoS class and Pod IP from the fields the columns read, and withholds them with their inputs', () => {
+    const [controlledBy, qos, ip] = ['controlled-by', 'qos', 'ip'].map((id) => list.filters.fields.find((field) => field.id === id)!);
+    const owned = row({
+      metadata: { name: 'x', ownerReferences: [{ kind: 'ReplicaSet', name: 'cart-api-86bf766589', controller: true }] },
+      status: { phase: 'Running', qosClass: 'Burstable', podIPs: [{ ip: '10.244.0.7' }] },
+    });
+    expect([controlledBy, qos, ip].map((field) => (field as { read: (r: typeof owned) => unknown }).read(owned)))
+      .toEqual(['ReplicaSet/cart-api-86bf766589', 'Burstable', '10.244.0.7']);
+    expect(qos).toMatchObject({ kind: 'choice', options: [{ value: 'Guaranteed' }, { value: 'Burstable' }, { value: 'BestEffort' }] });
+    const read = (field: typeof ip, target: typeof owned) => (field as { read: (r: typeof owned) => unknown }).read(target);
+    expect(read(controlledBy!, bare)).toBeUndefined();
+    expect(read(controlledBy!, limited(['/metadata/ownerReferences/0/controller']))).toBeNull();
+    expect(read(qos!, limited(['/status/qosClass']))).toBeNull();
+    expect(read(ip!, limited(['/status/podIPs/0/ip']))).toBeNull();
+    expect(read(ip!, limited(['/spec/containers']))).toBeUndefined();
+  });
+
+  it('answers Status by its column name and keeps State and Phase as search words', () => {
+    expect(state).toMatchObject({ id: 'state', label: 'Status', aliases: ['State', 'Phase'] });
+    expect(podDefinition.columns.find((column) => column.id === 'status')?.label).toBe(state.label);
+  });
+
   it('does not use State when an overriding printer input is withheld', () => {
     expect(state.read(limited(['/metadata/deletionTimestamp']))).toBeNull();
     expect(state.read(limited(['/spec/initContainers/0/restartPolicy']))).toBeNull();
@@ -226,9 +248,9 @@ describe('metadata filters', () => {
   const keySnapshot = (keys: { readonly names: Iterable<string>; readonly complete: boolean } | null) =>
     keys === null ? null : { names: Array.from(keys.names).sort(), complete: keys.complete };
 
-  it('recommends State, Node, Labels and Annotations in that order', () => {
+  it('pins only the frequent fields, Status then Node, and leaves Labels and Annotations to Add condition', () => {
     expect(filters.primary).toBe('state');
-    expect(filters.pinned).toEqual(['state', 'node', 'labels', 'annotations']);
+    expect(filters.pinned).toEqual(['state', 'node']);
   });
 
   it('gives each recommended facet a distinct glyph, tone and description', () => {
@@ -244,9 +266,9 @@ describe('metadata filters', () => {
       tones.add(field.visual.tone);
       descriptions.add(field.description ?? '');
     }
-    expect(icons.size).toBe(4);
-    expect(tones.size).toBe(4);
-    expect(descriptions.size).toBe(4);
+    expect(icons.size).toBe(2);
+    expect(tones.size).toBe(2);
+    expect(descriptions.size).toBe(2);
   });
 
   it('finds observed keys in complete object and model records and returns exact label text', () => {

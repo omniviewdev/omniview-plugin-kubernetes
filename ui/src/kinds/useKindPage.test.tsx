@@ -400,8 +400,11 @@ describe('podsPage: what it contributes', () => {
     expect(definition).not.toHaveProperty('quickFilters');
     expect(definition.filters.primary).toBe('state');
     expect(definition.filters.fields.map(({ id, label }) => [id, label])).toEqual([
-      ['state', 'State'],
+      ['state', 'Status'],
       ['node', 'Node'],
+      ['controlled-by', 'Controlled by'],
+      ['qos', 'QoS class'],
+      ['ip', 'Pod IP'],
       ['labels', 'Labels'],
       ['annotations', 'Annotations'],
     ]);

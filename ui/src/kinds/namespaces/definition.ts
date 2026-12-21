@@ -22,7 +22,8 @@ const filters = resourceFilters(
   [
     {
       id: 'state',
-      label: 'State',
+      label: 'Status',
+      aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
       description: 'Match the displayed namespace state, including namespaces marked for deletion.',
       kind: 'choice',
