@@ -291,7 +291,7 @@ func actionBaselineRBACFixture(t testing.TB, pageSize int) (rbacConsumer, resour
 		},
 	}
 	discovery := []*metav1.APIResourceList{{GroupVersion: actionBaselineRBACGroup + "/v1", APIResources: apis}}
-	consumer := newRBACConsumerWithDiscovery(t, metav1.Verbs{"get"}, discovery, role)
+	consumer := newRBACConsumerWithTargets(t, metav1.Verbs{"get"}, nil, discovery, role)
 	request := consumer.request(t, "roles", role.Name, role.Namespace)
 	request.Input = editorTestValue(t, map[string]any{
 		"resourceVersion": role.ResourceVersion, "mode": "all", "group": actionBaselineRBACGroup, "pageSize": pageSize,

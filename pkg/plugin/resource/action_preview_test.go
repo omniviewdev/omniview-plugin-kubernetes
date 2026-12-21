@@ -363,8 +363,10 @@ func TestKubernetesPreviewThroughGRPC(t *testing.T) {
 		}
 		return resourcev2.ResourceReference{Address: address, Incarnation: new("web-uid")}
 	}
+	scaleRequest := discoveredStreamRequest(t, ctx, client, route, reference("k8s:apps/deployments", "web", "checkout"), "scale")
 	scale := func(name string, replicas int) resourcev2.ActionRequest {
-		request := discoveredStreamRequest(t, ctx, client, route, reference("k8s:apps/deployments", name, "checkout"), "scale")
+		request := scaleRequest
+		request.Reference.Address.ID = name
 		request.Input = editorTestValue(t, map[string]any{"replicas": replicas})
 		return request
 	}
@@ -581,6 +583,7 @@ func TestKubernetesPreviewIsNotOfferedWhenTheServerMayIgnoreADryRun(t *testing.T
 				Incarnation: new("web-uid"),
 			}
 
+			var deploymentActions []sdkaction.Descriptor
 			for _, typ := range catalog.Types {
 				if !slices.ContainsFunc(typ.Capabilities, func(capability resourcev2.Capability) bool {
 					return capability.Operation == resourcev2.OperationAction
@@ -589,12 +592,18 @@ func TestKubernetesPreviewIsNotOfferedWhenTheServerMayIgnoreADryRun(t *testing.T
 				}
 				actions, err := client.GetActions(ctx, route, typ.Type)
 				require.NoError(t, err)
+				if typ.Type == reference.Address.Type {
+					deploymentActions = actions
+				}
 				for _, action := range actions {
 					require.Empty(t, action.Preview, "%s %s declares a preview for a connection that is not offered one", typ.Type, action.ID)
 				}
 			}
-			request := discoveredStreamRequest(t, ctx, client, route, reference, "scale")
-			request.Input = editorTestValue(t, map[string]any{"replicas": 5})
+			scale := discoveredAction(t, deploymentActions, "scale")
+			request := resourcev2.ActionRequest{
+				Route: route, Reference: reference, Action: scale.ID, ExpectedDescriptor: &scale,
+				Input: editorTestValue(t, map[string]any{"replicas": 5}),
+			}
 
 			_, err := client.PreviewAction(ctx, request)
 			require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
@@ -606,8 +615,7 @@ func TestKubernetesPreviewIsNotOfferedWhenTheServerMayIgnoreADryRun(t *testing.T
 			require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err), "a descriptor that declares what this connection does not is a descriptor that changed")
 			require.Empty(t, api.requests(), "no request reached the cluster: not a read, and not a dry run")
 
-			request = discoveredStreamRequest(t, ctx, client, route, reference, "scale")
-			request.Input = editorTestValue(t, map[string]any{"replicas": 5})
+			request.ExpectedDescriptor = &scale
 			_, err = client.Action(ctx, request)
 			require.NoError(t, err, "the action is still there: only its preview is not offered")
 			require.Equal(t, 1, api.writes())
