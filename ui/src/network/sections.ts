@@ -1,10 +1,11 @@
 import type { DetailFact, DetailValue, OverviewCard, OverviewList, OverviewListRow } from '../kinds/detail/overview';
 
-import type { EndpointCounts, SelectedPods } from './read';
+import type { EndpointCounts } from './read';
+import { SHOWN_PODS, type SelectedPods } from './selectedPods';
 import type { NetworkRead } from './useNetworkRead';
 
-// The sections of the Overview of a Service and of a NetworkPolicy that are about other objects, as plain data: the Pods the object's selector finds, and the readiness of a Service's endpoints. Pure: the hook gives them what the backend answered (`read.ts`) and
-// draws what they return. Each says what it cannot say in words and never as a zero: a read on its way, one that failed, and a part the credential may not list are each a row that says so, and a count is drawn only for an answer.
+// The sections of the Overview of a Service and of a NetworkPolicy that are about other objects, as plain data: the Pods the object's selector finds (the graph's answer, `selectedPods.ts`), and the readiness of a Service's endpoints (the backend's, `read.ts`). Pure: the
+// hooks give them what was answered and draw what they return. Each says what it cannot say in words and never as a zero: a read on its way, one that failed, and a part the credential may not list are each a row that says so, and a count is drawn only for an answer.
 
 /** The words of the objects a section is about, for the rows that say what could not be read. */
 export type NetworkWords = {
@@ -26,14 +27,11 @@ const refusal = (state: 'forbidden' | 'failed', cannotTell: string, listed: stri
     ? { title: `Can't tell ${cannotTell}`, detail: `This connection may not list ${listed} in ${namespace}.` }
     : { title: `Couldn't read ${cannotTell}`, detail: 'The cluster did not answer. It is asked again when something changes, or press Retry.' };
 
-/** How many Pods and endpoints are said in full before the rest are counted. */
-export const SHOWN_PODS = 50;
-
-const podWord = ({ phase, ready }: { readonly phase: string; readonly ready: boolean }): string => (phase === 'Terminating' ? 'Terminating' : ready ? 'Ready' : phase === 'Running' ? 'Not ready' : phase);
+const podWord = ({ phase, ready }: { readonly phase: string; readonly ready: boolean | undefined }): string => (phase === 'Terminating' ? 'Terminating' : ready === true ? 'Ready' : ready === false && phase === 'Running' ? 'Not ready' : phase === '' ? 'Unknown' : phase);
 
 /**
- * The list of the Pods a selector finds: one row for each (a link to the Pod, its phase and containers, and whether it is ready), counted in the heading with the number the backend counted, which may be over the rows it lists. The title is the person's
- * word for the relation (`Selected Pods`).
+ * The list of the Pods a selector finds: one row for each (a link to the Pod, its phase, and whether it is ready), counted in the heading with the number the host counted, which may be over the rows it lists. The title is the person's word for the relation
+ * (`Selected Pods`). A count the host says is a lower bound is no count in the heading, and an answer the host does not keep current says so in a row of its own.
  */
 export function selectedPodsSection(id: string, title: string, read: NetworkRead<SelectedPods | undefined>, words: NetworkWords, retry: () => void): OverviewList {
   const base = { kind: 'list', id, title, ...PLACE.pods } as const;
@@ -51,21 +49,23 @@ export function selectedPodsSection(id: string, title: string, read: NetworkRead
     return { ...base, count: null, rows: [say(pods.state, said, detail)], ...(pods.state === 'failed' ? { action: { label: 'Retry', onSelect: retry } } : {}) };
   }
 
-  if (pods.total === 0) {
-    return { ...base, count: 0, rows: [say('empty', `No Pod in ${words.namespace} matches`, `The selector finds no Pod.`)] };
+  const snapshot = pods.followed ? [] : [say('snapshot', 'Not kept current', 'Live updates are unavailable. This is a snapshot.')];
+  if (pods.total === 0 && !pods.truncated) {
+    return { ...base, count: 0, rows: [say('empty', `No Pod in ${words.namespace} matches`, `The selector finds no Pod.`), ...snapshot] };
   }
 
   const rows: OverviewListRow[] = pods.items.map((pod) => ({
     id: pod.name,
     title: { kind: 'ref', ref: { kind: 'Pod', name: pod.name, namespace: words.namespace }, text: pod.name },
-    detail: `${pod.phase} \u00b7 ${pod.containers} ready`,
+    ...(pod.phase === '' ? {} : { detail: pod.phase }),
     meta: text(podWord(pod)),
   }));
   if (pods.total > pods.items.length) {
-    rows.push(say('more', `${(pods.total - pods.items.length).toLocaleString('en-US')} more${pods.truncated ? ' (at least)' : ''}`, `The first ${pods.items.length} are listed, in name order.`));
+    rows.push(say('more', `${(pods.total - pods.items.length).toLocaleString('en-US')} more${pods.truncated ? ' (at least)' : ''}`, `The first ${SHOWN_PODS.toLocaleString('en-US')} are listed, in name order.`));
   }
 
-  return { ...base, count: pods.truncated ? null : pods.total, rows };
+  const summary = pods.ready === undefined ? [] : [say('ready', `${pods.ready.toLocaleString('en-US')} of ${pods.total.toLocaleString('en-US')}${pods.truncated ? '+' : ''} ready`, 'The Pods that pass their readiness check take traffic.')];
+  return { ...base, count: pods.truncated ? null : pods.total, rows: [...summary, ...rows, ...snapshot] };
 }
 
 const fact = (id: string, label: string, value: string, tip?: string): DetailFact => ({ id, label, value: { kind: 'text', text: value, ...(tip === undefined ? {} : { tip }) } });

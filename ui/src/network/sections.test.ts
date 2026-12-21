@@ -2,50 +2,65 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { OverviewCard, OverviewList } from '../kinds/detail/overview';
 
-import type { EndpointCounts, SelectedPods } from './read';
-import { endpointsSection, selectedPodsSection, SHOWN_PODS } from './sections';
+import type { EndpointCounts } from './read';
+import { endpointsSection, selectedPodsSection } from './sections';
+import { SHOWN_PODS, type SelectedPods } from './selectedPods';
 import type { NetworkRead } from './useNetworkRead';
 
-// What the sections about other objects say as the backend answers: a state is a row of words and never a zero, a count is drawn only for an answer, and a list that is cut says how many more there are.
+// What the sections about other objects say as the host and the backend answer: a state is a row of words and never a zero, a count is drawn only for an answer, and a list that is cut says how many more there are.
 
 const words = { namespace: 'shop', subject: 'Service' };
 const retry = vi.fn();
 const ready = <T>(value: T): NetworkRead<T> => ({ kind: 'ready', value });
-const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, items: [{ name: 'a', phase: 'Running', ready: true, containers: '1/1' }, { name: 'b', phase: 'Running', ready: false, containers: '0/1' }], ...over });
+const pods = (over: Partial<Extract<SelectedPods, { state: 'ok' }>> = {}): SelectedPods => ({ state: 'ok', total: 2, ready: 1, truncated: false, followed: true, items: [{ name: 'a', phase: 'Running', ready: true }, { name: 'b', phase: 'Running', ready: false }], ...over });
 const list = (read: NetworkRead<SelectedPods | undefined>): OverviewList => selectedPodsSection('pods', 'Selected Pods', read, words, retry);
 const texts = (section: OverviewList) => section.rows.map((row) => (row.title.kind === 'text' ? row.title.text : row.title.kind === 'ref' ? row.title.text : '?'));
 
 describe('the Pods a selector finds', () => {
-  it('are a row for each, a link to the Pod with its phase and containers, and whether it is ready, counted in the heading', () => {
+  it('are how many are ready, then a row for each, a link to the Pod with its phase, and whether it is ready, counted in the heading', () => {
     const section = list(ready(pods()));
     expect(section.count).toBe(2);
-    expect(section.rows).toEqual([
-      { id: 'a', title: { kind: 'ref', ref: { kind: 'Pod', name: 'a', namespace: 'shop' }, text: 'a' }, detail: 'Running \u00b7 1/1 ready', meta: { kind: 'text', text: 'Ready' } },
-      { id: 'b', title: { kind: 'ref', ref: { kind: 'Pod', name: 'b', namespace: 'shop' }, text: 'b' }, detail: 'Running \u00b7 0/1 ready', meta: { kind: 'text', text: 'Not ready' } },
+    expect(texts(section)).toEqual(['1 of 2 ready', 'a', 'b']);
+    expect(section.rows.slice(1)).toEqual([
+      { id: 'a', title: { kind: 'ref', ref: { kind: 'Pod', name: 'a', namespace: 'shop' }, text: 'a' }, detail: 'Running', meta: { kind: 'text', text: 'Ready' } },
+      { id: 'b', title: { kind: 'ref', ref: { kind: 'Pod', name: 'b', namespace: 'shop' }, text: 'b' }, detail: 'Running', meta: { kind: 'text', text: 'Not ready' } },
     ]);
   });
 
-  it('say a terminating Pod and a Pod that is not running by their phase, not as ready or not ready', () => {
-    const section = list(ready(pods({ items: [{ name: 'a', phase: 'Terminating', ready: true, containers: '1/1' }, { name: 'b', phase: 'Pending', ready: false, containers: '0/1' }, { name: 'c', phase: 'Failed', ready: false, containers: '0/1' }] })));
-    expect(section.rows.map((row) => row.meta)).toEqual([{ kind: 'text', text: 'Terminating' }, { kind: 'text', text: 'Pending' }, { kind: 'text', text: 'Failed' }]);
+  it('say a terminating Pod and a Pod that is not running by their phase, and one that reports no container status by its phase too', () => {
+    const section = list(ready(pods({ ready: undefined, items: [{ name: 'a', phase: 'Terminating', ready: true }, { name: 'b', phase: 'Pending', ready: false }, { name: 'c', phase: 'Failed', ready: undefined }, { name: 'd', phase: '', ready: undefined }] })));
+    expect(section.rows.map((row) => row.meta)).toEqual([{ kind: 'text', text: 'Terminating' }, { kind: 'text', text: 'Pending' }, { kind: 'text', text: 'Failed' }, { kind: 'text', text: 'Unknown' }]);
+    expect(texts(section)).not.toContain('1 of 2 ready');
   });
 
   it('count all of them when the rows are the first of more, and say how many are not listed', () => {
     const section = list(ready(pods({ total: SHOWN_PODS + 20, ready: 3 })));
     expect(section.count).toBe(SHOWN_PODS + 20);
-    expect(section.rows.at(-1)).toMatchObject({ id: 'more', title: { text: '68 more' } });
+    expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '68 more' } });
   });
 
-  it('have no count when the backend cut its own read: the number is of what it read, not of the cluster', () => {
-    const section = list(ready(pods({ total: 1000, truncated: true })));
+  it('have no count when the host says its count is a lower bound: the number is of what it reached, not of the cluster', () => {
+    const section = list(ready(pods({ total: 1000, ready: undefined, truncated: true })));
     expect(section.count).toBeNull();
-    expect(section.rows.at(-1)).toMatchObject({ title: { text: '998 more (at least)' } });
+    expect(section.rows.find((row) => row.id === 'more')).toMatchObject({ title: { text: '998 more (at least)' } });
+  });
+
+  it('say that the answer is a snapshot when the host does not keep it current', () => {
+    const section = list(ready(pods({ followed: false })));
+    expect(texts(section).at(-1)).toBe('Not kept current');
+    expect(texts(list(ready(pods())))).not.toContain('Not kept current');
   });
 
   it('are the words for a selector that finds none, with a count of zero that the answer made', () => {
     const section = list(ready(pods({ total: 0, ready: 0, items: [] })));
     expect(section.count).toBe(0);
     expect(texts(section)).toEqual(['No Pod in shop matches']);
+  });
+
+  it('are no zero when the host says that none was found but that it did not look at everything', () => {
+    const section = list(ready(pods({ total: 0, ready: undefined, items: [], truncated: true })));
+    expect(section.count).toBeNull();
+    expect(texts(section)).not.toContain('No Pod in shop matches');
   });
 
   it('say that the object has no selector', () => {
@@ -68,13 +83,11 @@ describe('the Pods a selector finds', () => {
     expect(section.action).toBeUndefined();
   });
 
-  it('offer Retry for a read that failed, whether the call or the cluster did', () => {
-    for (const read of [{ kind: 'failed' } as const, ready<SelectedPods>({ state: 'failed' })]) {
-      const section = list(read);
-      expect(texts(section)).toEqual(["Couldn't read which Pods"]);
-      section.action?.onSelect();
-    }
-    expect(retry).toHaveBeenCalledTimes(2);
+  it('offer Retry for a read that failed', () => {
+    const section = list({ kind: 'failed' });
+    expect(texts(section)).toEqual(["Couldn't read which Pods"]);
+    section.action?.onSelect();
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });
 
