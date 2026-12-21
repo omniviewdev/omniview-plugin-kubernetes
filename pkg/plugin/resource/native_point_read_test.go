@@ -273,7 +273,7 @@ func TestPointFollowWhoseWatchIsRefusedServesItsSnapshotThenTheDenial(t *testing
 			require.Len(t, emitter.ends, 1)
 			require.Zero(t, emitter.changes)
 			require.Zero(t, emitter.resets)
-			require.Equal(t, []string{"watch", "get"}, verbs(backend), "the watch is asked for once, before the object is read; nothing is listed")
+			require.Equal(t, []string{"get", "watch"}, verbs(backend), "the object is read, then the watch from its revision is asked for once; nothing is listed")
 			require.Equal(t, 1, refused)
 		})
 	}

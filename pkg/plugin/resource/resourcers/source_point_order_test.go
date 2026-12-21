@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
@@ -18,18 +20,24 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 )
 
-// The order of a point read: its WATCH starts at the newest revision before its GET, so the watch can replay what the GET already answered. These
-// tests drive the API server by hand: each WATCH is a watcher the test feeds, and each GET waits for the test's answer, so every interleaving
-// below is the one the test names, with no timing.
+// The order of a point read is the API server's own: a GET, then a WATCH from the revision it answered; or, when the object is absent, a WATCH
+// from now and a second GET. These tests drive the API server by hand: each WATCH is a watcher the test feeds, and each GET waits for the test's
+// answer, so every interleaving below is the one the test names, with no timing.
 
 // pointServer answers the point read's WATCHes and GETs of Pods as the test says.
 type pointServer struct {
-	// watches gets the watcher of each WATCH, in order; a denial in deny answers the WATCH instead.
-	watches chan *watch.FakeWatcher
+	// watches gets each WATCH, in order; a denial in deny answers the WATCH instead.
+	watches chan servedWatch
 	gets    chan pointGet
 	mu      sync.Mutex
 	deny    []error
 	asked   atomic.Int32
+}
+
+// servedWatch is a WATCH the server answered, and the revision it was asked to start from.
+type servedWatch struct {
+	*watch.FakeWatcher
+	revision string
 }
 
 type pointGet struct {
@@ -44,9 +52,9 @@ type pointAnswer struct {
 
 func servePoint(t *testing.T, cs *clients.ClientSet) *pointServer {
 	t.Helper()
-	server := &pointServer{watches: make(chan *watch.FakeWatcher, 16), gets: make(chan pointGet, 16)}
+	server := &pointServer{watches: make(chan servedWatch, 16), gets: make(chan pointGet, 16)}
 	native := cs.DynamicClient.(*fakedynamic.FakeDynamicClient)
-	native.PrependWatchReactor(testGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
+	native.PrependWatchReactor(testGVR.Resource, func(action k8stesting.Action) (bool, watch.Interface, error) {
 		server.asked.Add(1)
 		server.mu.Lock()
 		if len(server.deny) != 0 {
@@ -57,7 +65,7 @@ func servePoint(t *testing.T, cs *clients.ClientSet) *pointServer {
 		}
 		server.mu.Unlock()
 		watcher := watch.NewFake()
-		server.watches <- watcher
+		server.watches <- servedWatch{FakeWatcher: watcher, revision: action.(k8stesting.WatchAction).GetWatchRestrictions().ResourceVersion}
 		return true, watcher, nil
 	})
 	native.PrependReactor("get", testGVR.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -76,25 +84,25 @@ func (s *pointServer) refuseWatches(errs ...error) {
 	s.deny = append(s.deny, errs...)
 }
 
-func (s *pointServer) nextWatch(t *testing.T) *watch.FakeWatcher {
+func (s *pointServer) nextWatch(t *testing.T) servedWatch {
 	t.Helper()
 	select {
 	case watcher := <-s.watches:
 		return watcher
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for the WATCH")
-		return nil
+		return servedWatch{}
 	}
 }
 
-func (s *pointServer) nextGet(t *testing.T) pointGet {
+// answerGet answers the next GET.
+func (s *pointServer) answerGet(t *testing.T, object runtime.Object, err error) {
 	t.Helper()
 	select {
 	case get := <-s.gets:
-		return get
+		get.answer <- pointAnswer{object: object, err: err}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for the GET")
-		return pointGet{}
 	}
 }
 
@@ -103,6 +111,11 @@ func cartAPI(uid, revision string) *unstructured.Unstructured {
 }
 
 func notFound() error { return apierrors.NewNotFound(testGVR.GroupResource(), "cart-api") }
+
+// gone is what a watch says when the revision it started from is no longer kept.
+func gone() *metav1.Status {
+	return &metav1.Status{Status: metav1.StatusFailure, Code: http.StatusGone, Reason: metav1.StatusReasonExpired, Message: "too old resource version"}
+}
 
 // startPoint runs the point follow of checkout/cart-api; its snapshot arrives on the returned source's emitter and its end on the channel.
 func startPoint(t *testing.T, cs *clients.ClientSet) (*sourceTestEmitter, <-chan error, context.CancelFunc) {
@@ -140,133 +153,131 @@ func snapshotOf(t *testing.T, emitter *sourceTestEmitter) []resource.SourceObser
 	}
 }
 
-func revisionOf(change resource.SourceChange) string {
-	return *change.Observation.Record.SourceRevision
+// nextChange is the source's next event, which holds one change.
+func nextChange(t *testing.T, emitter *sourceTestEmitter) resource.SourceChange {
+	t.Helper()
+	event := nextSourceTestEvent(t, emitter)
+	require.Len(t, event.changes, 1)
+	return event.changes[0]
 }
 
-func TestPointFollowDropsWhatItsWatchReplaysOfAnObjectItsGetAnswered(t *testing.T) {
+// A found object is watched from the revision its GET answered: the server sends what happened after it, whatever happened between the two.
+func TestPointFollowWatchesFromTheRevisionItsGetAnswered(t *testing.T) {
 	cs := newFakeClientSet(defaultGVRListKinds())
 	server := servePoint(t, cs)
 	emitter, _, _ := startPoint(t, cs)
 
-	// Modified between the start of the watch and the GET: the watch holds 11 then 12, the GET answers 12.
+	server.answerGet(t, cartAPI("uid-1", "7"), nil)
 	watcher := server.nextWatch(t)
-	watcher.Add(cartAPI("uid-1", "11"))
-	watcher.Modify(cartAPI("uid-1", "12"))
-	server.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-1", "12")}
-
+	require.Equal(t, "7", watcher.revision)
 	snapshot := snapshotOf(t, emitter)
 	require.Len(t, snapshot, 1)
-	require.Equal(t, "12", *snapshot[0].Record.SourceRevision)
-	watcher.Modify(cartAPI("uid-1", "13"))
-	event := nextSourceTestEvent(t, emitter)
-	require.Len(t, event.changes, 1)
-	require.Equal(t, "13", revisionOf(event.changes[0]), "the object never goes back to 11, nor is 12 told twice")
+	require.Equal(t, "7", *snapshot[0].Record.SourceRevision)
+
+	watcher.Modify(cartAPI("uid-1", "8"))
+	require.Equal(t, "8", *nextChange(t, emitter).Observation.Record.SourceRevision)
 }
 
-func TestPointFollowDropsADeletionItsGetAlreadyAnswered(t *testing.T) {
-	cs := newFakeClientSet(defaultGVRListKinds())
-	server := servePoint(t, cs)
-	emitter, _, _ := startPoint(t, cs)
-
-	// Deleted between the start of the watch and the GET, which answers 404.
-	watcher := server.nextWatch(t)
-	watcher.Add(cartAPI("uid-1", "11"))
-	watcher.Delete(cartAPI("uid-1", "12"))
-	server.nextGet(t).answer <- pointAnswer{err: notFound()}
-
-	require.Empty(t, snapshotOf(t, emitter))
-	watcher.Add(cartAPI("uid-2", "13"))
-	event := nextSourceTestEvent(t, emitter)
-	require.Len(t, event.changes, 1)
-	require.Equal(t, resource.SourceChangeUpsert, event.changes[0].Kind, "the deleted object never comes back, and its removal is not told of a page that never had it")
-	require.Equal(t, "uid-2", *event.changes[0].Observation.Record.Reference.Incarnation)
-}
-
-func TestPointFollowDropsADeletionAndRecreationItsGetAlreadyAnswered(t *testing.T) {
-	cs := newFakeClientSet(defaultGVRListKinds())
-	server := servePoint(t, cs)
-	emitter, _, _ := startPoint(t, cs)
-
-	// Deleted and made again between the start of the watch and the GET, which answers the new incarnation.
-	watcher := server.nextWatch(t)
-	watcher.Add(cartAPI("uid-1", "11"))
-	watcher.Delete(cartAPI("uid-1", "12"))
-	watcher.Add(cartAPI("uid-2", "13"))
-	server.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-2", "13")}
-
-	snapshot := snapshotOf(t, emitter)
-	require.Len(t, snapshot, 1)
-	require.Equal(t, "uid-2", *snapshot[0].Record.Reference.Incarnation)
-	watcher.Modify(cartAPI("uid-2", "14"))
-	event := nextSourceTestEvent(t, emitter)
-	require.Len(t, event.changes, 1)
-	require.Equal(t, "14", revisionOf(event.changes[0]), "the old incarnation is not told, nor its removal")
-}
-
-func TestPointFollowWhoseGetFoundNothingFollowsTheObjectsCreation(t *testing.T) {
-	cs := newFakeClientSet(defaultGVRListKinds())
-	server := servePoint(t, cs)
-	emitter, _, _ := startPoint(t, cs)
-
-	watcher := server.nextWatch(t)
-	server.nextGet(t).answer <- pointAnswer{err: notFound()}
-	require.Empty(t, snapshotOf(t, emitter))
-	watcher.Add(cartAPI("uid-1", "5"))
-	event := nextSourceTestEvent(t, emitter)
-	require.Len(t, event.changes, 1)
-	require.Equal(t, resource.SourceChangeUpsert, event.changes[0].Kind)
-	require.Equal(t, "uid-1", *event.changes[0].Observation.Record.Reference.Incarnation)
-}
-
-// A follow that joins one already running reads the object itself (its GET) and starts from that answer, not from what the running follow's
-// cache still holds, and drops what that cache is told later of what its GET already answered.
-func TestPointFollowThatJoinsStartsFromItsOwnGet(t *testing.T) {
-	t.Run("gone", func(t *testing.T) {
+// An absent object is watched from now and read again once the watch is open.
+func TestPointFollowOfAnAbsentObjectWatchesThenReadsAgain(t *testing.T) {
+	t.Run("found by the second read", func(t *testing.T) {
 		cs := newFakeClientSet(defaultGVRListKinds())
 		server := servePoint(t, cs)
-		first, _, _ := startPoint(t, cs)
-		watcher := server.nextWatch(t)
-		server.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-1", "1")}
-		require.Len(t, snapshotOf(t, first), 1)
+		emitter, _, _ := startPoint(t, cs)
 
-		// Deleted; the running watch is not told yet.
-		second, _, _ := startPoint(t, cs)
-		server.nextGet(t).answer <- pointAnswer{err: notFound()}
-		require.Empty(t, snapshotOf(t, second), "the joining follow's own GET says the object is gone")
-
-		watcher.Delete(cartAPI("uid-1", "2"))
-		require.Equal(t, resource.SourceChangeRemove, nextSourceTestEvent(t, first).changes[0].Kind)
-		watcher.Add(cartAPI("uid-2", "3"))
-		require.Equal(t, "uid-2", *nextSourceTestEvent(t, first).changes[0].Observation.Record.Reference.Incarnation)
-		event := nextSourceTestEvent(t, second)
-		require.Len(t, event.changes, 1)
-		require.Equal(t, resource.SourceChangeUpsert, event.changes[0].Kind, "no removal of an object the joining page never had")
-		require.Equal(t, "uid-2", *event.changes[0].Observation.Record.Reference.Incarnation)
-	})
-	t.Run("newer", func(t *testing.T) {
-		cs := newFakeClientSet(defaultGVRListKinds())
-		server := servePoint(t, cs)
-		first, _, _ := startPoint(t, cs)
-		watcher := server.nextWatch(t)
-		server.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-1", "1")}
-		require.Len(t, snapshotOf(t, first), 1)
-
-		// Modified; the running watch is not told yet.
-		second, _, _ := startPoint(t, cs)
-		server.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-1", "2")}
-		snapshot := snapshotOf(t, second)
+		server.answerGet(t, nil, notFound())
+		fromNow := server.nextWatch(t)
+		require.Empty(t, fromNow.revision)
+		server.answerGet(t, cartAPI("uid-1", "5"), nil)
+		fromRevision := server.nextWatch(t)
+		require.Equal(t, "5", fromRevision.revision)
+		require.True(t, fromNow.IsStopped(), "the watch from now is closed once the object is found")
+		snapshot := snapshotOf(t, emitter)
 		require.Len(t, snapshot, 1)
-		require.Equal(t, "2", *snapshot[0].Record.SourceRevision)
-
-		watcher.Modify(cartAPI("uid-1", "2"))
-		require.Equal(t, "2", revisionOf(nextSourceTestEvent(t, first).changes[0]))
-		watcher.Modify(cartAPI("uid-1", "3"))
-		require.Equal(t, "3", revisionOf(nextSourceTestEvent(t, first).changes[0]))
-		event := nextSourceTestEvent(t, second)
-		require.Len(t, event.changes, 1)
-		require.Equal(t, "3", revisionOf(event.changes[0]), "revision 2 is the joining follow's snapshot, not a change")
+		require.Equal(t, "uid-1", *snapshot[0].Record.Reference.Incarnation)
 	})
+	t.Run("absent twice, then created", func(t *testing.T) {
+		cs := newFakeClientSet(defaultGVRListKinds())
+		server := servePoint(t, cs)
+		emitter, _, _ := startPoint(t, cs)
+
+		server.answerGet(t, nil, notFound())
+		fromNow := server.nextWatch(t)
+		server.answerGet(t, nil, notFound())
+		require.Empty(t, snapshotOf(t, emitter), "a complete, empty snapshot")
+		fromNow.Add(cartAPI("uid-1", "3"))
+		change := nextChange(t, emitter)
+		require.Equal(t, resource.SourceChangeUpsert, change.Kind)
+		require.Equal(t, "uid-1", *change.Observation.Record.Reference.Incarnation)
+	})
+}
+
+// A watch that loses its place (410 Gone) reads the object again and goes on from what that read found: here a replacement.
+func TestPointFollowReadsAgainWhenItsWatchLosesItsPlace(t *testing.T) {
+	cs := newFakeClientSet(defaultGVRListKinds())
+	server := servePoint(t, cs)
+	emitter, _, _ := startPoint(t, cs)
+	server.answerGet(t, cartAPI("uid-1", "7"), nil)
+	first := server.nextWatch(t)
+	require.Len(t, snapshotOf(t, emitter), 1)
+
+	first.Error(gone())
+	server.answerGet(t, cartAPI("uid-2", "9"), nil)
+	require.Equal(t, "9", server.nextWatch(t).revision)
+	change := nextChange(t, emitter)
+	require.Equal(t, resource.SourceChangeUpsert, change.Kind)
+	require.Equal(t, "uid-2", *change.Observation.Record.Reference.Incarnation, "the object was replaced while the watch was lost")
+}
+
+// What a recovery finds is the state of every lease: an object gone while the watch was lost is removed from every page that holds it.
+func TestPointFollowRecoveryToGoneReachesEveryLease(t *testing.T) {
+	cs := newFakeClientSet(defaultGVRListKinds())
+	server := servePoint(t, cs)
+	first, _, _ := startPoint(t, cs)
+	server.answerGet(t, cartAPI("uid-1", "7"), nil)
+	watcher := server.nextWatch(t)
+	require.Len(t, snapshotOf(t, first), 1)
+	second, _, _ := startPoint(t, cs)
+	server.answerGet(t, cartAPI("uid-1", "7"), nil)
+	require.Len(t, snapshotOf(t, second), 1)
+
+	watcher.Error(gone())
+	server.answerGet(t, nil, notFound())
+	server.nextWatch(t)
+	server.answerGet(t, nil, notFound())
+	for _, emitter := range []*sourceTestEmitter{first, second} {
+		change := nextChange(t, emitter)
+		require.Equal(t, resource.SourceChangeRemove, change.Kind)
+		require.Equal(t, "uid-1", *change.Reference.Incarnation)
+	}
+}
+
+// A follow that joins is shown the shared state, not what its own GET answered, which only says that it may read: an object its GET found and
+// the running watch never saw (it was created and deleted while that watch was lost) never reaches it, and stays nowhere.
+func TestPointFollowThatJoinsIsShownTheSharedState(t *testing.T) {
+	cs := newFakeClientSet(defaultGVRListKinds())
+	server := servePoint(t, cs)
+	first, _, _ := startPoint(t, cs)
+	server.answerGet(t, nil, notFound())
+	fromNow := server.nextWatch(t)
+	server.answerGet(t, nil, notFound())
+	require.Empty(t, snapshotOf(t, first))
+
+	second, _, _ := startPoint(t, cs)
+	server.answerGet(t, cartAPI("uid-1", "5"), nil)
+	require.Empty(t, snapshotOf(t, second), "the joining follow is shown what the informer holds")
+
+	// The watch ends before it tells the creation; the recovery finds the object gone again.
+	fromNow.Stop()
+	server.answerGet(t, nil, notFound())
+	again := server.nextWatch(t)
+	server.answerGet(t, nil, notFound())
+	again.Add(cartAPI("uid-2", "9"))
+	for _, emitter := range []*sourceTestEmitter{first, second} {
+		change := nextChange(t, emitter)
+		require.Equal(t, resource.SourceChangeUpsert, change.Kind, "no removal of an object the page never had")
+		require.Equal(t, "uid-2", *change.Observation.Record.Reference.Incarnation)
+	}
 }
 
 // A point follow and a follow of the collection of that name read differently (GET and WATCH, LIST and WATCH) and recover differently: they never
@@ -282,41 +293,46 @@ func TestPointAndCollectionFollowsOfOneNameDoNotShareAnInformer(t *testing.T) {
 	require.Equal(t, []string{"metadata.name=cart-api", "metadata.name=cart-api"}, watches, "one watch each")
 }
 
-// A refusal while the follow recovers (its watch ended and it reads the object again) ends the follow with the denial, once: it does not retry,
-// live in name and stale in fact.
+// A refusal while the follow recovers ends the follow with the denial, once: it does not retry, live in name and stale in fact.
 func TestPointFollowEndsWithTheDenialOfItsRecovery(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		refuse  func(*pointServer)
-		recover func(*testing.T, *pointServer)
-	}{
-		{"watch refused", func(s *pointServer) { s.refuseWatches(forbidden(testGVR, "cart-api")) }, func(t *testing.T, s *pointServer) {
-			s.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-1", "1")}
-		}},
-		{"get refused", func(*pointServer) {}, func(t *testing.T, s *pointServer) {
-			s.nextWatch(t)
-			s.nextGet(t).answer <- pointAnswer{err: forbidden(testGVR, "cart-api")}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cs := newFakeClientSet(defaultGVRListKinds())
-			server := servePoint(t, cs)
-			emitter, ended, _ := startPoint(t, cs)
-			watcher := server.nextWatch(t)
-			server.nextGet(t).answer <- pointAnswer{object: cartAPI("uid-1", "1")}
-			require.Len(t, snapshotOf(t, emitter), 1)
+	t.Run("watch refused", func(t *testing.T) {
+		cs := newFakeClientSet(defaultGVRListKinds())
+		server := servePoint(t, cs)
+		emitter, ended, _ := startPoint(t, cs)
+		server.answerGet(t, cartAPI("uid-1", "1"), nil)
+		watcher := server.nextWatch(t)
+		require.Len(t, snapshotOf(t, emitter), 1)
 
-			tc.refuse(server)
-			watcher.Stop()
-			tc.recover(t, server)
-			select {
-			case err := <-ended:
-				require.Equal(t, "FORBIDDEN", resource.ErrorCode(err), "%v", err)
-			case <-time.After(10 * time.Second):
-				t.Fatal("the follow did not end with the denial")
-			}
-			require.Equal(t, int32(2), server.asked.Load(), "the first watch and the recovery's, and no retry")
-		})
+		// The watch ends at once, so the object is read again; the watch from that read is refused.
+		server.refuseWatches(forbidden(testGVR, "cart-api"))
+		watcher.Stop()
+		server.answerGet(t, cartAPI("uid-1", "1"), nil)
+		requireDenied(t, ended)
+		require.Equal(t, int32(2), server.asked.Load(), "the first watch and the refused one, and no retry")
+	})
+	t.Run("get refused", func(t *testing.T) {
+		cs := newFakeClientSet(defaultGVRListKinds())
+		server := servePoint(t, cs)
+		emitter, ended, _ := startPoint(t, cs)
+		server.answerGet(t, cartAPI("uid-1", "1"), nil)
+		watcher := server.nextWatch(t)
+		require.Len(t, snapshotOf(t, emitter), 1)
+
+		// The watch loses its place; the read again is refused.
+		watcher.Error(gone())
+		server.answerGet(t, nil, forbidden(testGVR, "cart-api"))
+		requireDenied(t, ended)
+		require.Equal(t, int32(1), server.asked.Load(), "no watch after the refused read")
+	})
+}
+
+func requireDenied(t *testing.T, ended <-chan error) {
+	t.Helper()
+	select {
+	case err := <-ended:
+		require.Equal(t, "FORBIDDEN", resource.ErrorCode(err), "%v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the follow did not end with the denial")
 	}
 }
 

@@ -202,42 +202,6 @@ func TestPointFollowSeesItsObjectDeletedAndMadeAgainUnderANewIncarnation(t *test
 	require.Equal(t, "cart-api-uid-2", *event.changes[0].Observation.Record.Reference.Incarnation)
 }
 
-// A watch that ends with no revision to resume from is not opened again from nothing, which would miss what happened in between: the object is
-// read again (a watch, then a GET), so a deletion made while no watch was open still reaches the page.
-func TestPointFollowReadsItsObjectAgainWhenItsWatchEndsWithNoRevision(t *testing.T) {
-	cs, traffic := podsClient(t, checkoutPods()...)
-	native := cs.DynamicClient.(*fakedynamic.FakeDynamicClient)
-	first := watch.NewFake()
-	var watches atomic.Int32
-	native.PrependWatchReactor(testGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
-		if watches.Add(1) == 1 {
-			return true, first, nil
-		}
-		return false, nil, nil
-	})
-	opened := openSourceRequest(t, newBaseResourcer(), cs, pointRequest("checkout", "cart-api"))
-	require.Equal(t, []string{"checkout/cart-api"}, opened.names())
-
-	// The first watch says what a watch from no revision says: the object as it is (an ADDED, which moves no revision forward), here a change made
-	// after the GET.
-	first.Add(withRevision(newTestPod("cart-api", "checkout"), "cart-api-uid", "2"))
-	event := nextSourceTestEvent(t, opened.emitter)
-	require.Equal(t, "2", *event.changes[0].Observation.Record.SourceRevision)
-	// Deleted while the first watch is closing: no watch sees it.
-	require.NoError(t, cs.DynamicClient.Resource(testGVR).Namespace("checkout").Delete(context.Background(), "cart-api", metav1.DeleteOptions{}))
-	first.Stop()
-
-	event = nextSourceTestEvent(t, opened.emitter)
-	require.Len(t, event.changes, 1)
-	require.Equal(t, resource.SourceChangeRemove, event.changes[0].Kind)
-	require.Equal(t, "cart-api-uid", *event.changes[0].Reference.Incarnation)
-	traffic.awaitWatches(t, 1)
-	lists, narrowed := traffic.asked()
-	require.Empty(t, lists, "the object was read again by name, not listed")
-	require.Equal(t, []string{"metadata.name=cart-api"}, narrowed)
-	require.Equal(t, []string{"checkout/cart-api", "checkout/cart-api"}, traffic.got())
-}
-
 func TestPointFollowOfAClusterScopedObject(t *testing.T) {
 	nodes := []*unstructured.Unstructured{withRevision(newTestNode("worker-1"), "worker-1-uid", "1"), withRevision(newTestNode("worker-2"), "worker-2-uid", "1")}
 	cs := newFakeClientSet(map[schema.GroupVersionResource]string{testNodesGVR: "NodeList"}, nodes[0], nodes[1])

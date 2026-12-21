@@ -30,14 +30,14 @@ func pointPod(name string) *unstructured.Unstructured {
 	return pod
 }
 
-// stoppedWatch is a watcher that says when it was stopped.
-type stoppedWatch struct {
+// signalledWatch is a watcher that says when it was stopped.
+type signalledWatch struct {
 	*watch.FakeWatcher
 	once    sync.Once
 	stopped chan struct{}
 }
 
-func (w *stoppedWatch) Stop() {
+func (w *signalledWatch) Stop() {
 	w.FakeWatcher.Stop()
 	w.once.Do(func() { close(w.stopped) })
 }
@@ -99,7 +99,7 @@ func TestPointAcquisitionsThatStartTogetherOpenOneWatch(t *testing.T) {
 // A read that ends after its informer stopped hands its watch to nothing: the watch is stopped.
 func TestPointListAfterReleaseStopsItsWatch(t *testing.T) {
 	native := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{podsGVR: "PodList"}, pointPod("cart-api"))
-	watcher := &stoppedWatch{FakeWatcher: watch.NewFake(), stopped: make(chan struct{})}
+	watcher := &signalledWatch{FakeWatcher: watch.NewFake(), stopped: make(chan struct{})}
 	native.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) { return true, watcher, nil })
 	key := informerKey{namespace: "checkout", name: "cart-api", resource: podsGVR, point: true}
 	selector, err := NameSelector("cart-api")
