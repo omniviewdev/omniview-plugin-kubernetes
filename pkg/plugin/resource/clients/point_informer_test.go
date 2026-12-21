@@ -99,13 +99,20 @@ func TestPointAcquisitionsThatStartTogetherOpenOneWatch(t *testing.T) {
 // A read that ends after its informer stopped hands its watch to nothing: the watch is stopped.
 func TestPointListAfterReleaseStopsItsWatch(t *testing.T) {
 	native := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{podsGVR: "PodList"}, pointPod("cart-api"))
-	watcher := &signalledWatch{FakeWatcher: watch.NewFake(), stopped: make(chan struct{})}
-	native.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) { return true, watcher, nil })
+	// The read of a recovery is the server's initial events; the informer is released while the server answers it.
+	end := pointPod("cart-api")
+	end.SetAnnotations(map[string]string{metav1.InitialEventsAnnotationKey: "true"})
+	watcher := &signalledWatch{FakeWatcher: watch.NewFakeWithChanSize(1, false), stopped: make(chan struct{})}
+	watcher.Action(watch.Bookmark, end)
+	var lw *pointListWatch
+	native.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+		lw.release()
+		return true, watcher, nil
+	})
 	key := informerKey{namespace: "checkout", name: "cart-api", resource: podsGVR, point: true}
 	selector, err := NameSelector("cart-api")
 	require.NoError(t, err)
-	_, lw := newPointInformer(native, key, selector, nil, nil, trace.SpanContext{})
-	lw.release()
+	_, lw = newPointInformer(native, key, selector, nil, nil, trace.SpanContext{})
 	_, err = lw.ListWithContext(context.Background(), metav1.ListOptions{})
 	require.True(t, errors.Is(err, errPointReleased), "%v", err)
 	select {

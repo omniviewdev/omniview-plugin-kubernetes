@@ -122,7 +122,7 @@ func serveFieldSelectors(t testing.TB, client *clients.ClientSet, gvr schema.Gro
 		case traffic.established <- struct{}{}:
 		default:
 		}
-		return true, watch.Filter(upstream, func(event watch.Event) (watch.Event, bool) {
+		filtered := watch.Filter(upstream, func(event watch.Event) (watch.Event, bool) {
 			object, ok := event.Object.(metav1.Object)
 			if !ok || !matches(selector, object) {
 				return event, false
@@ -131,7 +131,56 @@ func serveFieldSelectors(t testing.TB, client *clients.ClientSet, gvr schema.Gro
 			traffic.streamed++
 			traffic.mu.Unlock()
 			return event, true
-		}), nil
+		})
+		options := action.(k8stesting.WatchActionImpl).ListOptions
+		if options.SendInitialEvents == nil || !*options.SendInitialEvents {
+			return true, filtered, nil
+		}
+		// The server's initial events: the objects the watch selects, then the bookmark that ends them.
+		everything, err := native.Tracker().List(gvr, schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: kind}, action.GetNamespace())
+		if err != nil {
+			filtered.Stop()
+			return true, nil, err
+		}
+		initial := []watch.Event{}
+		for i := range everything.(*unstructured.UnstructuredList).Items {
+			if object := &everything.(*unstructured.UnstructuredList).Items[i]; matches(selector, object) {
+				initial = append(initial, watch.Event{Type: watch.Added, Object: object.DeepCopy()})
+			}
+		}
+		end := &unstructured.Unstructured{Object: map[string]any{"apiVersion": gvr.GroupVersion().String(), "kind": kind}}
+		end.SetResourceVersion("1")
+		end.SetAnnotations(map[string]string{metav1.InitialEventsAnnotationKey: "true"})
+		initial = append(initial, watch.Event{Type: watch.Bookmark, Object: end})
+		events := make(chan watch.Event)
+		proxy := watch.NewProxyWatcher(events)
+		go func() {
+			defer filtered.Stop()
+			send := func(event watch.Event) bool {
+				select {
+				case events <- event:
+					return true
+				case <-proxy.StopChan():
+					return false
+				}
+			}
+			for _, event := range initial {
+				if !send(event) {
+					return
+				}
+			}
+			for {
+				select {
+				case event, ok := <-filtered.ResultChan():
+					if !ok || !send(event) {
+						return
+					}
+				case <-proxy.StopChan():
+					return
+				}
+			}
+		}()
+		return true, proxy, nil
 	})
 	return traffic
 }
