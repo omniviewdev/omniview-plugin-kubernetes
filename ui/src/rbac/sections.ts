@@ -1,6 +1,7 @@
 import type { DetailValue, OverviewCard, OverviewList, OverviewListRow, OverviewSection, SectionAction } from '../kinds/detail/overview';
 
-import type { Access, AccountBinding, BoundBinding, CoverageIssue, RbacObject, RoleBindings, Subject } from './accessRead';
+import type { Access, AccountBinding, CoverageIssue, RbacObject, Subject } from './accessRead';
+import type { BoundBinding, RoleBindings } from './boundTo';
 import type { BackendRead, ReadFailure } from './useBackendRead';
 
 // The Overview cards that say who is bound to what: "Access" on a ServiceAccount (the bindings that name it and the role each grants) and "Bound to" on a Role or a ClusterRole (the subjects of the bindings that grant it). Pure: the page's hook gives
@@ -165,7 +166,7 @@ function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly
   for (const binding of bindings) {
     const meta = refOf(binding);
     const place = scopeWords(binding);
-    if (binding.subjectCount === 0) {
+    if (binding.subjects.length === 0 && !binding.cut) {
       rows.push({ id: `${binding.kind}/${qualified(binding)}`, title: { kind: 'text', text: 'No subjects' }, detail: place, meta });
     }
 
@@ -174,10 +175,10 @@ function boundRows(bindings: readonly BoundBinding[]): { readonly rows: readonly
       rows.push({ id: `${binding.kind}/${qualified(binding)}/${subject.kind}/${subject.namespace}/${subject.name}`, title: subjectTitle(subject, binding), detail: place, meta });
     }
 
-    if (binding.subjectCount > binding.subjects.length) {
+    // The host records a prefix of a binding's subjects, and says no more: a binding that may name more is said to, and is no whole list.
+    if (binding.cut) {
       whole = false;
-      const more = binding.subjectCount - binding.subjects.length;
-      rows.push({ id: `${binding.kind}/${qualified(binding)}/more`, title: { kind: 'text', text: `${group(more)} more ${more === 1 ? 'subject' : 'subjects'}` }, detail: place, meta });
+      rows.push({ id: `${binding.kind}/${qualified(binding)}/more`, title: { kind: 'text', text: binding.subjects.length === 0 ? 'Subjects are not recorded' : 'More subjects may not be listed' }, detail: place, meta });
     }
   }
 
@@ -200,11 +201,11 @@ export function boundSection(read: BackendRead<RoleBindings>, { live, expanded, 
   }
 
   const { rows, whole: untruncated } = boundRows(value.bindings);
-  const whole = untruncated && value.issues.length === 0;
+  const whole = untruncated && value.whole;
   const refreshFailed = read.kind === 'failed' ? [say('refresh', "Couldn't read it again", failureWords(read.failure, 'bindings').detail)] : [];
-  const extra = [...notes(value.issues, live && !value.watchIncomplete), ...refreshFailed];
+  const extra = [...(value.whole ? [] : [say('incomplete', 'Some bindings could not be read', 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster.')]), ...notes([], live), ...refreshFailed];
   if (rows.length === 0) {
-    return stated(ID, TITLE, PRIORITY, say('none', whole ? 'No binding grants this role' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding names it.' : issueNote(value.issues)), read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined);
+    return stated(ID, TITLE, PRIORITY, say('none', whole ? 'No binding grants this role' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding names it.' : 'The host did not read every RoleBinding and ClusterRoleBinding of the cluster.'), read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined);
   }
 
   const shown = expanded ? rows : rows.slice(0, SHOWN);

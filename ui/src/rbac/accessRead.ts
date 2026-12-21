@@ -1,11 +1,8 @@
-import { callAction, jsonToValue, valueToJSON, type AccessRoute, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
-
 import { callPermissionAction, object } from './read';
 import type { BackendReader } from './useBackendRead';
 
-// What the backend says of who is bound to what, for the Overview cards: the bindings that name a ServiceAccount, with the role of each, and the bindings that grant a Role or a ClusterRole, with the subjects of each. Both are the backend's
-// own reads of the cluster's RBAC under the viewer's credentials, and both carry the revision of the RBAC watches they cover (`./useBackendRead.ts`). Nothing here reads a list of objects in the browser, and a field of an answer that is not what the
-// contract says is a failed read, never a guess.
+// What the backend says of who is bound to what, for the Overview card of a ServiceAccount: the bindings that name it, with the role of each. It is the backend's own read of the cluster's RBAC under the viewer's credentials, and it carries the revision of the RBAC watches it
+// covers (`./useBackendRead.ts`). The bindings that grant a Role or a ClusterRole are the graph's to say (`./boundTo.ts`). Nothing here reads a list of objects in the browser, and a field of an answer that is not what the contract says is a failed read, never a guess.
 
 /** An RBAC object the answer names. A cluster-scoped one has an empty namespace. */
 export type RbacObject = { readonly kind: string; readonly namespace: string; readonly name: string };
@@ -28,19 +25,8 @@ export type Access = {
 /** A subject of a binding, as the API names it. A User or a Group has no namespace. */
 export type Subject = { readonly kind: string; readonly namespace: string; readonly name: string };
 
-export type BoundBinding = RbacObject & { readonly subjects: readonly Subject[]; readonly subjectCount: number };
-
-export type RoleBindings = {
-  readonly role: RbacObject;
-  readonly bindings: readonly BoundBinding[];
-  readonly issues: readonly CoverageIssue[];
-  readonly watchRevision: string;
-  readonly watchIncomplete: boolean;
-};
-
 const rbacObject = (value: unknown): value is RbacObject => object(value) && typeof value.kind === 'string' && typeof value.namespace === 'string' && typeof value.name === 'string';
 const issue = (value: unknown): value is CoverageIssue => rbacObject(value) && 'reason' in value && typeof value.reason === 'string';
-const subject = (value: unknown): value is Subject => rbacObject(value);
 const revision = (value: unknown): value is string => typeof value === 'string' && /^[^:\s]+:(?:0|[1-9]\d*)$/u.test(value);
 
 function invalid(what: string): never {
@@ -70,25 +56,4 @@ export const readAccess: BackendReader<Access> = async (route, reference, versio
     return { id, binding, role, via };
   });
   return { account: { namespace: result.serviceAccount.namespace, name: result.serviceAccount.name }, bindings, issues: result.issues, watchRevision: result.watchRevision, watchIncomplete: result.watchIncomplete };
-};
-
-/** The bindings that grant a Role or a ClusterRole, with their subjects, from the backend's `kubernetes.rbac-role-bindings.v1`. */
-export const readRoleBindings: BackendReader<RoleBindings> = async (route: AccessRoute, reference: ResourceReference, version: string, signal: AbortSignal) => {
-  const result: unknown = valueToJSON(await callAction({ pluginID: 'kubernetes', signal, request: { route, reference, action: 'kubernetes.rbac-role-bindings.v1', input: jsonToValue({ resourceVersion: version }) } }));
-  if (!object(result) || !rbacObject(result.role) || !revision(result.watchRevision) || typeof result.watchIncomplete !== 'boolean' || !Array.isArray(result.bindings) || !Array.isArray(result.issues) || !result.issues.every(issue)) {
-    return invalid('role bindings');
-  }
-
-  const bindings = result.bindings.map((entry: unknown): BoundBinding => {
-    if (!rbacObject(entry)) {
-      return invalid('role bindings');
-    }
-
-    if (!('subjects' in entry) || !Array.isArray(entry.subjects) || !entry.subjects.every(subject) || !('subjectCount' in entry) || typeof entry.subjectCount !== 'number' || !Number.isSafeInteger(entry.subjectCount) || entry.subjectCount < entry.subjects.length) {
-      return invalid('role bindings');
-    }
-
-    return { kind: entry.kind, namespace: entry.namespace, name: entry.name, subjects: entry.subjects, subjectCount: entry.subjectCount };
-  });
-  return { role: result.role, bindings, issues: result.issues, watchRevision: result.watchRevision, watchIncomplete: result.watchIncomplete };
 };

@@ -1,0 +1,132 @@
+import * as runtime from '@omniviewdev/runtime/ui/v2';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { hostRecord } from '../kinds/testing';
+
+import { roleBindingsOf, useBoundTo } from './boundTo';
+
+vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), useBinding: vi.fn() }));
+
+// Who a role is bound to, as the host's graph says it: the request (one step up `uses`, with the `subjects` fact of the bindings), the subjects the plugin records, and each state the host can be in. The host is the test's.
+
+type Answer = runtime.GraphAnswers['neighbourhood'];
+const RB = 'k8s:rbac.authorization.k8s.io/rolebindings';
+const CRB = 'k8s:rbac.authorization.k8s.io/clusterrolebindings';
+const node = (type: string, id: string, depth: number, namespace?: string, attributes?: Record<string, unknown>) => ({
+  resource: { pluginID: 'kubernetes', route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'a', type, scope: namespace === undefined ? [] : [{ dimension: 'namespace', value: namespace }], id } }, addressKey: `${type}/${id}` },
+  depth,
+  state: 'live',
+  unresolved: false,
+  ...(attributes === undefined ? {} : { attributes }),
+});
+const answer = (nodes: readonly unknown[], over: Partial<Answer> = {}): Answer => ({ nodes: [node('k8s:rbac.authorization.k8s.io/roles', 'read', 0, 'team'), ...nodes], edges: [], coverage: { partial: false, unobserved: [], unobservedTotal: 0 }, truncation: { truncated: false, causes: [] }, ...over }) as unknown as Answer;
+const live = { phase: 'ready', freshness: 'live', coverage: 'complete', source: { owner: 'graph', key: 'k' } } as runtime.DataState;
+
+describe('the bindings the host says grant a role', () => {
+  it('are the RoleBindings and ClusterRoleBindings one step up, by scope and name, with their subjects as the plugin records them', () => {
+    const { bindings, whole } = roleBindingsOf(answer([
+      node(CRB, 'everyone', -1, undefined, { subjects: ['Group//system:authenticated'] }),
+      node(RB, 'b', -1, 'team', { subjects: ['ServiceAccount/ci/runner', 'User//ada', 'Group//devs'] }),
+      node(RB, 'a', -1, 'team', { subjects: [] }),
+      node('k8s:/pods', 'not-a-binding', 1),
+    ]), live);
+
+    expect(whole).toBe(true);
+    expect(bindings.map((binding) => [binding.kind, binding.namespace, binding.name])).toEqual([['ClusterRoleBinding', '', 'everyone'], ['RoleBinding', 'team', 'a'], ['RoleBinding', 'team', 'b']]);
+    expect(bindings[2]?.subjects).toEqual([{ kind: 'ServiceAccount', namespace: 'ci', name: 'runner' }, { kind: 'User', namespace: '', name: 'ada' }, { kind: 'Group', namespace: '', name: 'devs' }]);
+    expect(bindings.map((binding) => binding.cut)).toEqual([false, false, false]);
+  });
+
+  it('keep a name that holds a slash whole', () => {
+    const { bindings } = roleBindingsOf(answer([node(RB, 'a', -1, 'team', { subjects: ['User//oidc:team/ada'] })]), live);
+
+    expect(bindings[0]?.subjects).toEqual([{ kind: 'User', namespace: '', name: 'oidc:team/ada' }]);
+  });
+
+  it('may name more subjects than the fact holds when the fact is as long as the plugin writes it, and when it names none at all', () => {
+    const sixtyFour = Array.from({ length: 64 }, (_, index) => `User//u${String(index)}`);
+    const heavy = Array.from({ length: 9 }, (_, index) => `User//${'x'.repeat(90)}${String(index)}`);
+    const { bindings } = roleBindingsOf(answer([
+      node(RB, 'full', -1, 'team', { subjects: sixtyFour }),
+      node(RB, 'bytes', -1, 'team', { subjects: heavy }),
+      node(RB, 'none', -1, 'team', {}),
+      node(RB, 'short', -1, 'team', { subjects: ['User//ada'] }),
+    ]), live);
+
+    expect(Object.fromEntries(bindings.map((binding) => [binding.name, binding.cut]))).toEqual({ full: true, bytes: true, none: true, short: false });
+  });
+
+  it('are not the whole of what the host reads when its coverage is partial or its walk was cut', () => {
+    expect(roleBindingsOf(answer([]), { coverage: 'partial' }).whole).toBe(false);
+    expect(roleBindingsOf(answer([], { truncation: { truncated: true, causes: ['nodes'] } }), live).whole).toBe(false);
+  });
+});
+
+describe('the bindings of a role, read through the graph', () => {
+  const binding = vi.mocked(runtime.useBinding);
+  const refresh = vi.fn(async () => undefined);
+  const role = hostRecord({ apiVersion: 'rbac.authorization.k8s.io/v1', kind: 'Role', metadata: { name: 'read', namespace: 'team', uid: 'u1' } }, 'row:read', 'k8s:rbac.authorization.k8s.io/roles');
+  const held = (data: Answer | undefined, state: Partial<runtime.DataState>) => binding.mockReturnValue({ data, state: { ...live, ...state }, refresh } as never);
+
+  beforeEach(() => {
+    binding.mockReset();
+    refresh.mockClear();
+    held(undefined, { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+  });
+  afterEach(cleanup);
+
+  it('asks one step up `uses`, with the subjects of the bindings, and nothing else; nothing before the page holds the object', () => {
+    renderHook(() => useBoundTo('kubernetes', role));
+    expect(binding).toHaveBeenLastCalledWith(expect.objectContaining({
+      source: 'graph',
+      read: 'neighbourhood',
+      request: expect.objectContaining({ target: { pluginID: 'kubernetes', route: role.route, reference: role.record.reference }, up: 1, down: 0, relationships: ['uses'], attributes: ['subjects'] }),
+    }));
+
+    renderHook(() => useBoundTo('kubernetes', undefined));
+    expect(binding).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('is loading until the host answers, and keeps the answer it holds while the host reads again', () => {
+    const { result } = renderHook(() => useBoundTo('kubernetes', role));
+    expect(result.current.read).toEqual({ kind: 'loading' });
+
+    held(answer([node(RB, 'a', -1, 'team', { subjects: ['User//ada'] })]), { phase: 'loading', freshness: 'stale', coverage: 'unknown' });
+    const again = renderHook(() => useBoundTo('kubernetes', role));
+    expect(again.result.current.read).toMatchObject({ kind: 'ready', value: { bindings: [{ name: 'a' }] } });
+  });
+
+  it('says whether the host keeps the answer current', () => {
+    held(answer([]), {});
+    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.live).toBe(true);
+
+    held(answer([]), { freshness: 'stale' });
+    expect(renderHook(() => useBoundTo('kubernetes', role)).result.current.live).toBe(false);
+  });
+
+  it.each([
+    ['denied', 'denied'],
+    ['failed', 'failed'],
+    ['unavailable', 'failed'],
+    ['not-found', 'removed'],
+    ['replaced', 'changed'],
+  ] as const)('says a binding that is %s as %s, never as no binding', (phase, failure) => {
+    held(undefined, { phase, freshness: 'stale', coverage: 'unknown' });
+    const { result } = renderHook(() => useBoundTo('kubernetes', role));
+
+    expect(result.current.read).toEqual({ kind: 'failed', failure });
+  });
+
+  it('asks the host again on Retry', async () => {
+    held(undefined, { phase: 'failed', freshness: 'stale', coverage: 'unknown' });
+    const { result } = renderHook(() => useBoundTo('kubernetes', role));
+
+    await act(async () => {
+      result.current.retry();
+      await Promise.resolve();
+    });
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});

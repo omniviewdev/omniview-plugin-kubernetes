@@ -104,7 +104,7 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		result = append(result, dataInspectDescriptors(binding)...)
 	case rbacRoleType, rbacClusterRoleType:
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
-			result = append(result, rbacPermissionsDescriptor(), roleBindingsDescriptor())
+			result = append(result, rbacPermissionsDescriptor())
 		}
 	case namespaceType:
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {

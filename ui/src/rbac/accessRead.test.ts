@@ -1,7 +1,7 @@
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { readAccess, readRoleBindings } from './accessRead';
+import { readAccess } from './accessRead';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<typeof runtime>()), callAction: vi.fn() }));
 
@@ -60,39 +60,3 @@ describe('the bindings that name a ServiceAccount', () => {
   });
 });
 
-describe('the bindings that grant a role', () => {
-  const answer = (over: Record<string, unknown> = {}) => ({
-    role: object('ClusterRole', 'view'),
-    bindings: [{ ...object('RoleBinding', 'local', 'team'), subjects: [{ ...object('User', 'ada'), apiGroup: 'rbac.authorization.k8s.io' }], subjectCount: 1 }],
-    issues: [],
-    watchRevision: '3:7',
-    watchIncomplete: true,
-    ...over,
-  });
-
-  it('asks the role bindings action with the version of the role and nothing else', async () => {
-    call.mockResolvedValue(encoded(answer()));
-    await readRoleBindings(route, reference, '9', signal);
-    expect(call.mock.calls[0]?.[0].request).toMatchObject({ route, reference, action: 'kubernetes.rbac-role-bindings.v1' });
-    expect(runtime.valueToJSON(call.mock.calls[0]?.[0].request.input as runtime.Value)).toEqual({ resourceVersion: '9' });
-  });
-
-  it('reads each binding with its subjects and how many it names', async () => {
-    call.mockResolvedValue(encoded(answer()));
-    const read = await readRoleBindings(route, reference, '9', signal);
-    expect(read.role).toEqual(object('ClusterRole', 'view'));
-    expect(read.bindings).toEqual([{ ...object('RoleBinding', 'local', 'team'), subjects: [{ ...object('User', 'ada'), apiGroup: 'rbac.authorization.k8s.io' }], subjectCount: 1 }]);
-    expect(read.watchIncomplete).toBe(true);
-  });
-
-  it.each([
-    ['a binding that names fewer subjects than it lists', { bindings: [{ ...object('RoleBinding', 'b', 'n'), subjects: [object('User', 'a'), object('User', 'b')], subjectCount: 1 }] }],
-    ['a binding without subjects', { bindings: [object('RoleBinding', 'b', 'n')] }],
-    ['a subject that is not named', { bindings: [{ ...object('RoleBinding', 'b', 'n'), subjects: [{ kind: 'User' }], subjectCount: 1 }] }],
-    ['no revision', { watchRevision: '' }],
-    ['no role', { role: undefined }],
-  ])('is a failed read for an answer with %s', async (_, over) => {
-    call.mockResolvedValue(encoded(answer(over)));
-    await expect(readRoleBindings(route, reference, '9', signal)).rejects.toThrow(TypeError);
-  });
-});

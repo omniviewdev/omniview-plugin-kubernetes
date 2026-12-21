@@ -13,7 +13,8 @@ import { panelOf } from './forward.testing';
 // Workload pages place port choices in overflow. A Service uses one primary button. These tests exercise the header of each owning page.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, useConnections: vi.fn() };
+  // The page's graph binding (the Pods a Service selects) is the host's: here it holds nothing.
+  return { ...actual, useConnections: vi.fn(), useBinding: vi.fn(() => ({ data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown', source: { owner: 'graph', key: 'k' } }, refresh: async () => undefined })) };
 });
 vi.mock('../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
 vi.mock('../extensions/capabilities', () => ({ useCapabilities: vi.fn(), useRowCapabilities: vi.fn() }));

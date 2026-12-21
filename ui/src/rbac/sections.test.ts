@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { OverviewList, OverviewSection } from '../kinds/detail/overview';
 
-import type { Access, AccountBinding, BoundBinding, RbacObject, RoleBindings } from './accessRead';
+import type { Access, AccountBinding, RbacObject } from './accessRead';
+import type { BoundBinding, RoleBindings } from './boundTo';
 import { accessSection, boundSection, issueWords, SHOWN, type SectionState } from './sections';
 import type { BackendRead } from './useBackendRead';
 
@@ -99,8 +100,8 @@ describe('the Access card of a ServiceAccount', () => {
 });
 
 describe('the Bound to card of a role', () => {
-  const bound = (binding: RbacObject, subjects: BoundBinding['subjects'], subjectCount = subjects.length): BoundBinding => ({ ...binding, subjects, subjectCount });
-  const answer = (bindings: readonly BoundBinding[], over: Partial<RoleBindings> = {}): RoleBindings => ({ role: obj('Role', 'read', 'team'), bindings, issues: [], watchRevision: '1:1', watchIncomplete: false, ...over });
+  const bound = (binding: RbacObject, subjects: BoundBinding['subjects'], cut = false): BoundBinding => ({ kind: binding.kind as BoundBinding['kind'], namespace: binding.namespace, name: binding.name, subjects, cut });
+  const answer = (bindings: readonly BoundBinding[], over: Partial<RoleBindings> = {}): RoleBindings => ({ bindings, whole: true, ...over });
 
   it('lists a row for each subject of each binding: a ServiceAccount is a link, a User and a Group are names, and the binding is a link at the end', () => {
     const section = list(
@@ -114,15 +115,26 @@ describe('the Bound to card of a role', () => {
     expect(section.rows[0]?.detail).toBe('Namespace team');
   });
 
-  it('says a binding with no subjects has none, and that a binding names more subjects than the answer holds', () => {
-    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'empty', 'team'), []), bound(obj('RoleBinding', 'crowd', 'team'), [obj('User', 'a')], 40)])), state()));
-    expect(section.rows.map(title)).toEqual(['No subjects', 'User a', '39 more subjects']);
+  it('says a binding with no subjects has none, and that a binding may name more subjects than the host recorded', () => {
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'empty', 'team'), []), bound(obj('RoleBinding', 'crowd', 'team'), [obj('User', 'a')], true), bound(obj('RoleBinding', 'unrecorded', 'team'), [], true)])), state()));
+    expect(section.rows.map(title)).toEqual(['No subjects', 'User a', 'More subjects may not be listed', 'Subjects are not recorded']);
     expect(section.count).toBeNull();
+  });
+
+  it('says that the host did not read everything when its answer is not whole, and draws no count for it', () => {
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'one', 'team'), [obj('User', 'a')])], { whole: false })), state()));
+    expect(section.count).toBeNull();
+    expect(section.rows.at(-1)).toMatchObject({ id: 'incomplete' });
+  });
+
+  it('says that the answer is a snapshot when the host does not keep it current', () => {
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'one', 'team'), [obj('User', 'a')])])), state({ live: false })));
+    expect(section.rows.at(-1)).toMatchObject({ id: 'snapshot' });
   });
 
   it('says that nothing grants the role only of a whole answer', () => {
     expect(words(boundSection(ready(answer([])), state()))).toEqual(['No binding grants this role']);
-    expect(words(boundSection(ready(answer([], { issues: [{ ...obj('ClusterRoleBinding', ''), reason: 'unavailable' }] })), state()))).toEqual(['No binding found']);
+    expect(words(boundSection(ready(answer([], { whole: false })), state()))).toEqual(['No binding found']);
   });
 
   it('is a clusterwide binding\'s subject said as cluster-wide', () => {
