@@ -4,7 +4,6 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fakeBindings } from '../../certs/testing';
 import type { KindObjectView } from '../detail/useKindObject';
 
 import { configMapData } from './entries';
@@ -13,11 +12,7 @@ import type { DataSpec } from './spec';
 import { dataSourceOf } from './useDataSource';
 
 // The page's source hook for a kind with a Data tab: what it adds to the page's view (the tab, its content and its count), what it says when the object cannot be read, and that it is one hook for each kind.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), useBinding: vi.fn() }));
-// The tab names what the backend says of its keys through `useBinding`. These tests are not about that (`DataTab.certificate.test.tsx` is), so every such read is on its way.
-beforeEach(() => {
-  vi.mocked(runtime.useBinding).mockImplementation(fakeBindings().use as never);
-});
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
 vi.mock('@omniviewdev/kit', async (importOriginal) => {
   const { SourceStandIn, DiffStandIn } = await import('./testing');
   return { ...(await importOriginal<typeof kit>()), CodeEditor: SourceStandIn, DiffEditor: DiffStandIn };

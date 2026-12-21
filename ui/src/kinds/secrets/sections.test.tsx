@@ -19,7 +19,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({ ...(await original<
 const useBinding = vi.mocked(runtime.useBinding);
 let fake: FakeBindings;
 
-const FACTS = { certSubject: 'shop.example.com', certIssuer: 'Acme Root CA', certNotBefore: Date.UTC(2026, 2, 1), certNotAfter: Date.UTC(2125, 0, 1), certChainLength: 2, certKeyMatch: 'matches' } as const;
+const FACTS = { certSubject: 'shop.example.com', certIssuer: 'Acme Root CA', certNotBefore: Date.UTC(2026, 2, 1), certNotAfter: Date.UTC(2125, 0, 1), certChainLength: 2, certKeyMatch: true } as const;
 
 const secret = (type: string | undefined, uid = 'u1', version = '1', facts?: HostRecord['facts']): HostRecord => {
   const record = hostRecord({ apiVersion: 'v1', kind: 'Secret', ...(type === undefined ? {} : { type }), metadata: { name: 'web', namespace: 'shop', uid, resourceVersion: version }, data: { 'tls.crt': 'x' } }, `row:web:${uid}`, 'k8s:/secrets');
@@ -80,7 +80,7 @@ describe('which Secrets are asked about, and how', () => {
     fake.serve('read', { data: jsonToValue(wireOf(golden) as never), state: dataState('ready') });
     const record = secret(type);
     const { result } = mount(record);
-    expect(reads()[0]?.binding).toEqual({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: record.route, reference: record.record.reference } });
+    expect(reads()[0]?.binding).toEqual({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: record.route, reference: record.record.reference }, params: jsonToValue({}) });
     expect(objects()).toEqual([]);
     expect(sectionIds(result.current)).toEqual(ids);
   });
@@ -115,16 +115,17 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
     expect(rowOf(sections, 'certificate', 'issued-to')).toMatchObject({ kind: 'text', text: 'shop.example.com' });
     expect(rowOf(sections, 'certificate', 'issued-by')).toMatchObject({ kind: 'text', text: 'Acme Root CA' });
     expect(rowOf(sections, 'certificate', 'status')).toMatchObject({ kind: 'status', word: 'Valid' });
-    expect(rowOf(sections, 'certificate', 'chain')).toMatchObject({ kind: 'text', text: '2 certificates in tls.crt' });
+    expect(rowOf(sections, 'certificate', 'chain')).toMatchObject({ kind: 'text', text: '2 certificates from the leaf' });
     expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', word: 'Matches', role: 'healthy' });
   });
 
   it.each([
-    ['mismatch', 'Does not match', 'error'],
-    ['unchecked', 'Not checked', 'attention'],
-  ])('says a private key that is %s in words, and never calls it a match', (keyMatch, word, role) => {
-    fake.serve('object', { data: tls({ ...FACTS, certKeyMatch: keyMatch }), state: dataState('ready') });
-    expect(rowOf(mount(tls({ ...FACTS, certKeyMatch: keyMatch })).result.current, 'certificate', 'key')).toMatchObject({ kind: 'status', word, role });
+    [false, 'Does not match', 'error'],
+    [undefined, 'Not checked', 'attention'],
+  ])('says a private key that is %s in words, and never calls it a match: a key the plugin could not check is not checked, whatever the reason', (keyMatch, word, role) => {
+    const facts = { ...FACTS, certKeyMatch: keyMatch } as unknown as HostRecord['facts'];
+    fake.serve('object', { data: tls(facts), state: dataState('ready') });
+    expect(rowOf(mount(tls(facts)).result.current, 'certificate', 'key')).toMatchObject({ kind: 'status', word, role });
   });
 
   it('changes with the facts the host tells when the certificate is rotated, and draws nothing of what it was: no read is made for it', () => {
@@ -132,7 +133,7 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
     const { result, rerender } = mount(tls());
     expect(rowOf(result.current, 'certificate', 'issued-to')).toMatchObject({ text: 'shop.example.com' });
 
-    const rotated = { ...FACTS, certSubject: 'shop.example.org', certIssuer: 'Acme Issuing CA', certChainLength: 1, certKeyMatch: 'mismatch' } as const;
+    const rotated = { ...FACTS, certSubject: 'shop.example.org', certIssuer: 'Acme Issuing CA', certChainLength: 1, certKeyMatch: false } as const;
     fake.serve('object', { data: tls(rotated), state: dataState('ready') });
     rerender({ record: tls(rotated) });
     expect(find(result.current, 'certificate')).toMatchObject({ title: 'Certificate' });
@@ -142,13 +143,15 @@ describe('the certificate of a TLS Secret, from the facts of its record', () => 
     expect(reads()).toEqual([]);
   });
 
-  it('is one certificate, with no chain row, and no key row for a Secret that holds none', () => {
-    const facts = { ...FACTS, certChainLength: 1, certKeyMatch: undefined } as unknown as HostRecord['facts'];
-    fake.serve('object', { data: tls(facts), state: dataState('ready') });
-    const sections = mount(tls(facts)).result.current;
-    expect(find(sections, 'certificate')).toMatchObject({ title: 'Certificate' });
-    expect(rowOf(sections, 'certificate', 'chain')).toBeUndefined();
-    expect(rowOf(sections, 'certificate', 'key')).toBeUndefined();
+  it('is one certificate, with no chain row, when the chain is one or was not said, and says the key is not checked when the Secret holds none to compare', () => {
+    for (const chain of [1, undefined]) {
+      const facts = { ...FACTS, certChainLength: chain, certKeyMatch: undefined } as unknown as HostRecord['facts'];
+      fake.serve('object', { data: tls(facts), state: dataState('ready') });
+      const sections = mount(tls(facts)).result.current;
+      expect(find(sections, 'certificate')).toMatchObject({ title: 'Certificate' });
+      expect(rowOf(sections, 'certificate', 'chain')).toBeUndefined();
+      expect(rowOf(sections, 'certificate', 'key')).toMatchObject({ kind: 'status', word: 'Not checked' });
+    }
   });
 
   it.each([

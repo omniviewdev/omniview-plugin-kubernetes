@@ -3,8 +3,6 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fakeBindings } from '../../certs/testing';
-
 import { DataTab } from './DataTab';
 import { configMapData } from './entries';
 import { configMapRecord } from './records';
@@ -14,11 +12,7 @@ import { createDraftStore, type DraftStore } from './store';
 // The Data tab of a ConfigMap as a person meets it: every key a card with its type and size, its value drawn in the colours of its type, a draft that starts with the first edit and is written through the plugin's
 // `kubernetes.data-update.v1` against the version and the values the person saw, and what the page says when the cluster has moved under it or may not be written. The kit's Monaco surfaces are stood in by plain controls that
 // drive the same props: the kit tests the editors.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), useBinding: vi.fn() }));
-// The tab names what the backend says of its keys through `useBinding`. These tests are not about that (`DataTab.certificate.test.tsx` is), so every such read is on its way.
-beforeEach(() => {
-  vi.mocked(runtime.useBinding).mockImplementation(fakeBindings().use as never);
-});
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn() }));
 vi.mock('@omniviewdev/kit', async (importOriginal) => {
   // A mock factory runs while the imports of this file are still being bound, so the stand-ins cannot be imported statically.
   const { SourceStandIn, DiffStandIn } = await import('./testing');

@@ -1,7 +1,7 @@
-import { useBinding, valueToJSON, type DataState, type HostRecord, type ReadBinding, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useMemo } from 'react';
+import { jsonToValue, useBinding, valueToJSON, type BindingResult, type DataState, type HostRecord, type ReadBinding, type Value } from '@omniviewdev/runtime/ui/v2';
+import { useCallback, useEffect, useMemo } from 'react';
 
-import { decodeNamespaceSummary, NAMESPACE_SUMMARY_ACTION, type NamespaceSummary } from './summary';
+import { decodeNamespaceLimits, decodeNamespaceSummary, NAMESPACE_LIMITS_ACTION, NAMESPACE_SUMMARY_ACTION, type NamespaceLimits, type NamespaceSummary } from './summary';
 
 /** How an answer stands to the cluster: whether the host keeps it current as the objects of the Namespace change, when it last confirmed it, and whether it is all of what the read names. */
 export type SummaryStanding = {
@@ -13,35 +13,45 @@ export type SummaryStanding = {
   readonly exhaustive: boolean;
 };
 
-/** What the read of what a Namespace holds is: on its way, refused to the person, failed, or answered. */
+/** What the read of a Namespace's quotas and limit ranges is, which is a read of its own: on its way, refused to the person, failed, or answered. */
+export type LimitsRead =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'denied' }
+  | { readonly kind: 'failed' }
+  | { readonly kind: 'ready'; readonly limits: NamespaceLimits };
+
+/** What the read of what a Namespace holds is: on its way, refused to the person, failed, or answered. The quotas and the limit ranges are told by a read of their own, so that the summary can be answered without them and they are not read again with it. */
 export type SummaryRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'denied' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ready'; readonly summary: NamespaceSummary; readonly standing: SummaryStanding };
+  | { readonly kind: 'ready'; readonly summary: NamespaceSummary; readonly standing: SummaryStanding; readonly limits: LimitsRead };
 
 const LOADING = { kind: 'loading' } as const satisfies SummaryRead;
 const DENIED = { kind: 'denied' } as const satisfies SummaryRead;
 const FAILED = { kind: 'failed' } as const satisfies SummaryRead;
 
-/** The summary an answer holds, or none for an answer of any other shape than the backend gives: nothing of it reaches a section. */
-function decoded(data: Value | undefined): NamespaceSummary | undefined {
+/** Both actions take no input, and their schemas say an object: the input is the empty one. The host sends the null value for a read that names none, which those schemas refuse. */
+const NO_INPUT = jsonToValue({});
+
+/** What an answer decodes to, or none for an answer of any other shape than the backend gives: nothing of it reaches a section. */
+function decoded<T>(data: Value | undefined, decode: (json: unknown) => T): T | undefined {
   if (data === undefined) {
     return undefined;
   }
 
   try {
-    return decodeNamespaceSummary(valueToJSON(data));
+    return decode(valueToJSON(data));
   } catch {
     return undefined;
   }
 }
 
 /**
- * What the host's state of the read says of the answer it holds. An answer is drawn only while the state says it is ready: a failed run leaves the host holding the last answer, but a count that the cluster no longer confirms is not drawn as a count,
- * so a failure is the failure's words and Retry. A denial is the person's own refusal; an object that is gone or that another has replaced is no object to count in, and says it failed.
+ * What the host's state of the summary says of the answer it holds. An answer is drawn only while the state says it is ready: a failed run leaves the host holding the last answer, but a count that the cluster no longer confirms is not drawn as a
+ * count, so a failure is the failure's words and Retry. A denial is the person's own refusal; an object that is gone or that another has replaced is no object to count in, and says it failed.
  */
-function readOf(summary: NamespaceSummary | undefined, { phase, freshness, coverage, truncated, asOf }: DataState): SummaryRead {
+function readOf(summary: NamespaceSummary | undefined, { phase, freshness, coverage, truncated, asOf }: DataState, limits: LimitsRead): SummaryRead {
   switch (phase) {
     case 'idle':
     case 'loading':
@@ -52,7 +62,7 @@ function readOf(summary: NamespaceSummary | undefined, { phase, freshness, cover
       }
 
       const confirmed = asOf === undefined ? Number.NaN : Date.parse(asOf);
-      return { kind: 'ready', summary, standing: { following: freshness === 'live', asOf: Number.isNaN(confirmed) ? undefined : confirmed, exhaustive: coverage === 'complete' && truncated === undefined } };
+      return { kind: 'ready', summary, standing: { following: freshness === 'live', asOf: Number.isNaN(confirmed) ? undefined : confirmed, exhaustive: coverage === 'complete' && truncated === undefined }, limits };
     }
     case 'denied':
       return DENIED;
@@ -64,26 +74,56 @@ function readOf(summary: NamespaceSummary | undefined, { phase, freshness, cover
   }
 }
 
-/**
- * Reads what a Namespace holds from the plugin's backend (`kubernetes.namespace-summary.v1`) through a `read` binding. The action declares what it follows: the kinds it counts, in this Namespace, at most once in 2 s, so the host runs it again
- * when an object of one of them is added, changed or removed there, and tells the new answer. Nothing here asks again, and no timer does: the quotas and the limit ranges are not followed, so they are read when the page opens and when a person asks
- * (`retry`, or the page's Refresh), and the answer says so (`SummaryStanding`). An answer that says what the last said is not told again, so nothing that is drawn is drawn again for it. `record` is the page's own record of the Namespace: nothing is
- * read until the page has it.
- */
-export function useNamespaceSummary(plugin: string, record: HostRecord | undefined): { readonly read: SummaryRead; readonly retry: () => void } {
+/** The same for the quotas and the limit ranges. Whether they are followed does not matter: nothing follows them. */
+function limitsOf(limits: NamespaceLimits | undefined, { phase }: DataState): LimitsRead {
+  switch (phase) {
+    case 'idle':
+    case 'loading':
+      return { kind: 'loading' };
+    case 'ready':
+      return limits === undefined ? { kind: 'failed' } : { kind: 'ready', limits };
+    case 'denied':
+      return { kind: 'denied' };
+    case 'failed':
+    case 'unavailable':
+    case 'not-found':
+    case 'replaced':
+      return { kind: 'failed' };
+  }
+}
+
+/** A read of one action for the object of the record, named only once the page holds the record. */
+function useRead(plugin: string, action: string, record: HostRecord | undefined): BindingResult<Value | undefined> {
   const route = record?.route;
   const reference = record?.record.reference;
   const binding = useMemo<ReadBinding | undefined>(
-    () => (route === undefined || reference === undefined ? undefined : { source: 'read', plugin, action: NAMESPACE_SUMMARY_ACTION, target: { route, reference } }),
-    [plugin, route, reference],
+    () => (route === undefined || reference === undefined ? undefined : { source: 'read', plugin, action, target: { route, reference }, params: NO_INPUT }),
+    [plugin, action, route, reference],
   );
-  const { data, state, refresh } = useBinding(binding);
-  const summary = useMemo(() => decoded(data), [data]);
+  return useBinding(binding);
+}
+
+/**
+ * Reads what a Namespace holds from the plugin's backend through two `read` bindings. The summary (`kubernetes.namespace-summary.v1`: the counts and the workloads) declares what it follows: the kinds it counts, in this Namespace, at most once in 2 s, so
+ * the host runs it again when an object of one of them is added, changed or removed there, and tells the new answer. The quotas and the limit ranges (`kubernetes.namespace-limits.v1`) are a read of their own that nothing follows: they are read when
+ * the page opens and when a person asks, and a change in the Namespace does not read them again. Nothing here asks again, and no timer does: `retry`, and the page's Refresh (`onRefresh`), ask the host to read both again (at most once in 5 s
+ * for each). An answer that says what the last said is not told again, so nothing that is drawn is drawn again for it. `record` is the page's own record of the Namespace: nothing is read until the page has it.
+ */
+export function useNamespaceSummary(plugin: string, record: HostRecord | undefined, onRefresh?: (listener: () => void) => () => void): { readonly read: SummaryRead; readonly retry: () => void } {
+  const summaryResult = useRead(plugin, NAMESPACE_SUMMARY_ACTION, record);
+  const limitsResult = useRead(plugin, NAMESPACE_LIMITS_ACTION, record);
+  const summary = useMemo(() => decoded(summaryResult.data, decodeNamespaceSummary), [summaryResult.data]);
+  const limits = useMemo(() => decoded(limitsResult.data, decodeNamespaceLimits), [limitsResult.data]);
+  const limitsRead = useMemo(() => limitsOf(limits, limitsResult.state), [limits, limitsResult.state]);
   // Whether the read names anything, not which object names it: a new revision of the Namespace's own record is a new binding of the same value, and is no new answer.
-  const named = binding !== undefined;
-  const read = useMemo(() => (named ? readOf(summary, state) : LOADING), [named, summary, state]);
+  const named = record !== undefined;
+  const read = useMemo(() => (named ? readOf(summary, summaryResult.state, limitsRead) : LOADING), [named, summary, summaryResult.state, limitsRead]);
+  const refreshSummary = summaryResult.refresh;
+  const refreshLimits = limitsResult.refresh;
   const retry = useCallback(() => {
-    refresh().catch(() => undefined);
-  }, [refresh]);
+    // One refusal (the host reads an upstream again at most once in 5 s) is no reason to leave the other unread, and is no failure of the page.
+    Promise.allSettled([refreshSummary(), refreshLimits()]).catch(() => undefined);
+  }, [refreshSummary, refreshLimits]);
+  useEffect(() => onRefresh?.(retry), [onRefresh, retry]);
   return { read, retry };
 }

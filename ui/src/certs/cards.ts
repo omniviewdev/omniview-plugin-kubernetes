@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { card, listOf, textFact, type DetailFact, type OverviewCard, type OverviewListRow, type OverviewSection } from '../kinds/detail/overview';
 
 import { chainEntries, keyWords, nameTitle } from './describe';
-import type { CertificateFacts, KeyMatch } from './facts';
+import type { CertificateFacts } from './facts';
 import { alternativeNames } from './general';
 import type { Block, Certificate, Inspection, PullSecret, Registry, Source, TokenClaims } from './model';
 import { instantWords, validityLine, validityOf, VALIDITY_ROLES, VALIDITY_WORDS, worstState, type ValidityState } from './validity';
@@ -121,11 +121,12 @@ export function certificateSection(inspection: Inspection, now: number, viewer: 
 const TLS_CERTIFICATE = 'tls.crt';
 const TLS_PRIVATE_KEY = 'tls.key';
 
-const KEY_WORDS: Readonly<Record<KeyMatch, { readonly word: string; readonly role: 'healthy' | 'attention' | 'error'; readonly tip: string }>> = {
+const KEY_WORDS = {
   matches: { word: 'Matches', role: 'healthy', tip: `${TLS_PRIVATE_KEY} holds the private key of this certificate.` },
-  unchecked: { word: 'Not checked', role: 'attention', tip: `${TLS_PRIVATE_KEY} is protected by a passphrase: whose key it is cannot be told.` },
-  mismatch: { word: 'Does not match', role: 'error', tip: `${TLS_PRIVATE_KEY} is not the private key of this certificate.` },
-};
+  differs: { word: 'Does not match', role: 'error', tip: `${TLS_PRIVATE_KEY} is not the private key of this certificate.` },
+  // The plugin says nothing of why it could not tell (no key, a passphrase, a key it could not read), and neither does the card.
+  unchecked: { word: 'Not checked', role: 'attention', tip: 'Whether the private key belongs to this certificate could not be checked.' },
+} as const;
 
 /**
  * The certificate of a TLS Secret as its record's facts say it (`facts.ts`): who it was issued to and by, whether it is valid and until when, how many certificates the key holds, and whether the private key belongs to it. The names it is valid for and
@@ -142,17 +143,18 @@ export function certificateFactsSection(certificate: CertificateFacts | undefine
   }
 
   const validity = validityOf(certificate.notBefore, certificate.notAfter, now);
-  const key = certificate.keyMatch === undefined ? undefined : KEY_WORDS[certificate.keyMatch];
+  const key = KEY_WORDS[certificate.keyMatch === undefined ? 'unchecked' : certificate.keyMatch ? 'matches' : 'differs'];
+  const chain = certificate.chainLength ?? 1;
   return card(
     'certificate',
-    certificate.chainLength > 1 ? 'Certificate chain' : 'Certificate',
+    chain > 1 ? 'Certificate chain' : 'Certificate',
     [
       textFact('issued-to', 'Issued to', certificate.subject),
       textFact('issued-by', 'Issued by', certificate.issuer),
       stateFact('status', 'Status', validity.state, validityLine(validity, certificate.notBefore, now)),
       textFact('expires', 'Valid until', instantWords(certificate.notAfter)),
-      certificate.chainLength > 1 ? textFact('chain', 'Chain', `${plural(certificate.chainLength, 'certificate')} in ${TLS_CERTIFICATE}`) : undefined,
-      key === undefined ? undefined : { id: 'key', label: 'Private key', value: { kind: 'status', word: key.word, role: key.role, tip: key.tip } },
+      chain > 1 ? textFact('chain', 'Chain', `${plural(chain, 'certificate')} from the leaf`) : undefined,
+      { id: 'key', label: 'Private key', value: { kind: 'status', word: key.word, role: key.role, tip: key.tip } },
     ],
     { columns: 2, placement: 'main', priority: 15, action: { label: 'View certificate', onSelect: viewer.open }, layer: viewer.layer },
   );

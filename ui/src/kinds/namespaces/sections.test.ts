@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OverviewCard, OverviewList, OverviewTable, OverviewSection } from '../detail/overview';
 
 import { namespaceSections, pluralOf } from './sections';
-import type { FailingWorkload, KindCount, NamespaceSummary } from './summary';
-import type { SummaryRead, SummaryStanding } from './useNamespaceSummary';
+import type { FailingWorkload, KindCount, NamespaceLimits, NamespaceSummary } from './summary';
+import type { LimitsRead, SummaryRead, SummaryStanding } from './useNamespaceSummary';
 
 // What the page of a Namespace says of what it holds: the contents by kind, the workloads that need a look, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and is never a zero.
 
@@ -17,16 +17,17 @@ function summary(over: Partial<NamespaceSummary> = {}): NamespaceSummary {
     namespace: 'shop',
     counts: [count('Pod', 12), count('Deployment', 0), count('Service', 3)],
     workloads: { state: 'ok', evaluated: 4, truncated: false, omitted: 0, failing: [] },
-    quotas: { state: 'ok', items: [] },
-    limitRanges: { state: 'ok', items: [] },
     ...over,
   };
 }
 
+const NO_LIMITS: NamespaceLimits = { namespace: 'shop', quotas: { state: 'ok', items: [] }, limitRanges: { state: 'ok', items: [] } };
+const readLimits = (over: Partial<NamespaceLimits> = {}): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over } });
+
 const retry = vi.fn();
 const sections = (read: SummaryRead): readonly OverviewSection[] => namespaceSections({ read, namespace: 'shop', retry });
 const FOLLOWED: SummaryStanding = { following: true, asOf: Date.UTC(2026, 11, 20, 10), exhaustive: true };
-const ready = (over: Partial<NamespaceSummary> = {}, standing: SummaryStanding = FOLLOWED): readonly OverviewSection[] => sections({ kind: 'ready', summary: summary(over), standing });
+const ready = (over: Partial<NamespaceSummary> = {}, standing: SummaryStanding = FOLLOWED, limits: LimitsRead = readLimits()): readonly OverviewSection[] => sections({ kind: 'ready', summary: summary(over), standing, limits });
 const byId = <T extends OverviewSection>(list: readonly OverviewSection[], id: string): T | undefined => list.find((section): section is T => section.id === id);
 const textOf = (cell: { readonly kind: string; readonly text?: string } | undefined): string | undefined => (cell?.kind === 'text' ? cell.text : undefined);
 
@@ -68,8 +69,15 @@ describe('the contents', () => {
     expect(rows({ ...FOLLOWED, exhaustive: false })).toEqual(['12+', '3+']);
   });
 
-  it('says that a Namespace holds nothing when every kind was read and none has an object', () => {
+  it('says that a Namespace holds nothing when every kind was read to its end and none has an object', () => {
     expect(byId<OverviewList>(ready({ counts: [count('Pod', 0), count('Service', 0)] }), 'contents')).toMatchObject({ kind: 'list', rows: [{ id: 'empty', title: { text: 'Nothing in it' } }] });
+  });
+
+  it('keeps a kind whose count is only a floor as a row even at none, and does not say that the Namespace holds nothing for it: pages that held no object and did not end say nothing of there being none', () => {
+    const list = ready({ counts: [count('Pod', 0), count('CronJob', 0, { atLeast: true })] });
+    expect(byId<OverviewCard>(list, 'contents')?.rows.map((row) => [row.label, textOf(row.value)])).toEqual([['CronJobs', '0+']]);
+    expect(byId<OverviewList>(ready({ counts: [count('Pod', 0)] }, { ...FOLLOWED, exhaustive: false }), 'contents')).toMatchObject({ kind: 'list', rows: [{ id: 'unconfirmed' }] });
+    expect(byId<OverviewList>(ready({ counts: [count('Pod', 0)] }, { ...FOLLOWED, exhaustive: false }), 'contents')?.rows[0]?.id).not.toBe('empty');
   });
 
   it('pluralizes the kinds the backend counts as the registry does', () => {
@@ -95,6 +103,14 @@ describe('the workloads that need a look', () => {
     expect(attention({ evaluated: 0 })).toBeUndefined();
   });
 
+  it('says no all-clear from a read that is not whole, and does not count what it names: what it found is not how many there are', () => {
+    const partial = { ...FOLLOWED, exhaustive: false };
+    expect(byId(ready({}, partial), 'attention')).toBeUndefined();
+    const named = byId<OverviewList>(ready({ workloads: { state: 'ok', evaluated: 4, truncated: false, omitted: 0, failing: [failing('api')] } }, partial), 'attention');
+    expect(named?.count).toBeNull();
+    expect(named?.rows.map((row) => row.id)).toEqual(['k8s:apps/deployments/api']);
+  });
+
   it('is never an all-clear for kinds it did not read, and has no count: what it found is not how many there are', () => {
     for (const state of ['forbidden', 'unavailable'] as const) {
       const list = attention({ state, failing: [failing('api')] });
@@ -116,7 +132,7 @@ describe('the workloads that need a look', () => {
 });
 
 describe('the quotas', () => {
-  const quotas = (items: NamespaceSummary['quotas']['items']) => ready({ quotas: { state: 'ok', items } }).filter((section): section is OverviewTable => section.kind === 'table' && section.id.startsWith('quota:'));
+  const quotas = (items: NamespaceLimits['quotas']['items']) => ready({}, FOLLOWED, readLimits({ quotas: { state: 'ok', items } })).filter((section): section is OverviewTable => section.kind === 'table' && section.id.startsWith('quota:'));
 
   it('is a table for each quota, a row for each resource, with what is used as a meter of its fraction and the figures in words', () => {
     const [table, ...rest] = quotas([{ name: 'compute', scopes: ['NotTerminating'], resources: [{ name: 'pods', hard: '10', used: '4', ratio: 0.4 }, { name: 'requests.memory', hard: '1Gi', used: '512Mi', ratio: 0.5 }, { name: 'requests.cpu', hard: '2', used: '1900m', ratio: 0.95 }, { name: 'limits.cpu', hard: '1', used: '1', ratio: 1 }] }]);
@@ -139,17 +155,17 @@ describe('the quotas', () => {
 
   it('says that the quotas were not read, in words, when the person may not list them or the read failed', () => {
     for (const [state, title] of [['forbidden', "Can't read the resource quotas"], ['unavailable', "Couldn't read the resource quotas"]] as const) {
-      expect(ready({ quotas: { state, items: [] } }).find((section) => section.id === 'quotas')).toMatchObject({ kind: 'list', count: null, rows: [{ title: { text: title } }] });
+      expect(ready({}, FOLLOWED, readLimits({ quotas: { state, items: [] } })).find((section) => section.id === 'quotas')).toMatchObject({ kind: 'list', count: null, rows: [{ title: { text: title } }] });
     }
   });
 });
 
 describe('the limit ranges', () => {
   it('is one table with a row for each resource a limit bounds, in the units of the page, and a dash where a limit says nothing', () => {
-    const table = byId<OverviewTable>(ready({ limitRanges: { state: 'ok', items: [{ name: 'defaults', limits: [
+    const table = byId<OverviewTable>(ready({}, FOLLOWED, readLimits({ limitRanges: { state: 'ok', items: [{ name: 'defaults', limits: [
       { type: 'Container', max: { cpu: '1', memory: '512Mi' }, default: { cpu: '200m' }, maxLimitRequestRatio: { cpu: '4' } },
       { type: 'PersistentVolumeClaim', min: { storage: '1Gi' } },
-    ] }] } }), 'limitranges');
+    ] }] } })), 'limitranges');
     expect(table).toMatchObject({ title: 'Limit ranges' });
     expect(table?.columns.map((column) => column.id)).toEqual(['range', 'type', 'resource', 'min', 'max', 'default', 'defaultRequest', 'ratio']);
     expect(table?.rows.map((row) => [row.id, textOf(row.cells.type), textOf(row.cells.resource), textOf(row.cells.min), textOf(row.cells.max), textOf(row.cells.default), textOf(row.cells.ratio)])).toEqual([
@@ -160,13 +176,38 @@ describe('the limit ranges', () => {
   });
 
   it('has no Ratio column for limits that put no ratio between a limit and a request', () => {
-    const table = byId<OverviewTable>(ready({ limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] } }), 'limitranges');
+    const table = byId<OverviewTable>(ready({}, FOLLOWED, readLimits({ limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] } })), 'limitranges');
     expect(table?.columns.map((column) => column.id)).toEqual(['range', 'type', 'resource', 'min', 'max', 'default', 'defaultRequest']);
   });
 
   it('draws nothing for a Namespace with none, and says that they were not read when they were not', () => {
     expect(byId(ready(), 'limitranges')).toBeUndefined();
-    expect(byId<OverviewList>(ready({ limitRanges: { state: 'forbidden', items: [] } }), 'limitranges')).toMatchObject({ kind: 'list', count: null, rows: [{ title: { text: "Can't read the limit ranges" } }] });
+    expect(byId<OverviewList>(ready({}, FOLLOWED, readLimits({ limitRanges: { state: 'forbidden', items: [] } })), 'limitranges')).toMatchObject({ kind: 'list', count: null, rows: [{ title: { text: "Can't read the limit ranges" } }] });
+  });
+});
+
+describe('the quotas and limit ranges, which are a read of their own', () => {
+  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention' && section.id !== 'freshness');
+
+  it('draws the rest of the page while they are on its way, and nothing of them', () => {
+    expect(limitsOf({ kind: 'loading' })).toEqual([]);
+    expect(byId(ready({}, FOLLOWED, { kind: 'loading' }), 'contents')).toBeDefined();
+  });
+
+  it('says that the person may not read them, once, without a Retry that cannot help, and the rest of the page is still drawn', () => {
+    const [section, ...rest] = limitsOf({ kind: 'denied' });
+    expect(rest).toEqual([]);
+    expect(section).toMatchObject({ kind: 'list', id: 'quotas', title: 'Quotas and limit ranges', count: null, rows: [{ id: 'denied' }] });
+    expect(section).not.toHaveProperty('action');
+    expect(byId(ready({}, FOLLOWED, { kind: 'denied' }), 'contents')).toBeDefined();
+  });
+
+  it('says that the read failed, with Retry, which asks again, and is never a page of no quotas', () => {
+    const [section, ...rest] = limitsOf({ kind: 'failed' }) as [OverviewList];
+    expect(rest).toEqual([]);
+    expect(section.rows).toMatchObject([{ id: 'failed' }]);
+    section.action?.onSelect();
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -205,10 +246,13 @@ describe('what is kept current', () => {
 });
 
 it('draws the sections in the order of the design: the contents, what needs attention, the quotas, the limit ranges and what was kept current', () => {
-  const list = ready({
-    workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] },
-    quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
-    limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
-  });
+  const list = ready(
+    { workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] } },
+    FOLLOWED,
+    readLimits({
+      quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
+      limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
+    }),
+  );
   expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18], ['freshness', 19]]);
 });

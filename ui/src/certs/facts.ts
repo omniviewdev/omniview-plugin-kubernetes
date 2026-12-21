@@ -7,9 +7,6 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 /** The names of the facts, as the reader's projection names them: a record is told the facts that its reader's projection names, and no others. */
 export const CERTIFICATE_FACTS = ['certSubject', 'certIssuer', 'certNotBefore', 'certNotAfter', 'certChainLength', 'certKeyMatch'] as const;
 
-/** Whether the private key belongs to the leaf certificate: it does, it does not, or a passphrase protects it and that cannot be told. */
-export type KeyMatch = 'matches' | 'mismatch' | 'unchecked';
-
 export type CertificateFacts = {
   /** Who the leaf certificate was issued to and by: a common name, else an organization, else the whole name. */
   readonly subject: string;
@@ -17,10 +14,10 @@ export type CertificateFacts = {
   /** Instants, as milliseconds since the epoch: what they mean now is for the page's clock (`validity.ts`). */
   readonly notBefore: number;
   readonly notAfter: number;
-  /** How many certificates the key holds. */
-  readonly chainLength: number;
-  /** Absent when the Secret holds no private key to compare. */
-  readonly keyMatch: KeyMatch | undefined;
+  /** How many certificates make up the chain from the leaf, by the names each gives its issuer. Absent when the plugin did not say it: the chain is not clear. */
+  readonly chainLength: number | undefined;
+  /** Whether `tls.key` belongs to the leaf. Absent when the plugin could not say, and it does not say why: there is no key, a passphrase protects it, or it cannot be read. */
+  readonly keyMatch: boolean | undefined;
 };
 
 /**
@@ -34,13 +31,18 @@ export function certificateFactsOf(facts: HostRecord['facts']): CertificateFacts
   const notAfter = facts?.certNotAfter;
   const chainLength = facts?.certChainLength;
   const keyMatch = facts?.certKeyMatch;
-  if (typeof subject !== 'string' || typeof issuer !== 'string' || typeof notBefore !== 'number' || typeof notAfter !== 'number' || typeof chainLength !== 'number') {
+  if (typeof subject !== 'string' || typeof issuer !== 'string' || typeof notBefore !== 'number' || typeof notAfter !== 'number') {
     return undefined;
   }
 
-  if (!Number.isFinite(notBefore) || !Number.isFinite(notAfter) || !Number.isInteger(chainLength) || chainLength < 1) {
+  if (!Number.isFinite(notBefore) || !Number.isFinite(notAfter)) {
     return undefined;
   }
 
-  return { subject, issuer, notBefore, notAfter, chainLength, keyMatch: keyMatch === 'matches' || keyMatch === 'mismatch' || keyMatch === 'unchecked' ? keyMatch : undefined };
+  // A chain that is said must be a whole number of certificates; one that is not said is one the plugin found unclear.
+  if (chainLength !== undefined && (typeof chainLength !== 'number' || !Number.isInteger(chainLength) || chainLength < 1)) {
+    return undefined;
+  }
+
+  return { subject, issuer, notBefore, notAfter, chainLength, keyMatch: typeof keyMatch === 'boolean' ? keyMatch : undefined };
 }

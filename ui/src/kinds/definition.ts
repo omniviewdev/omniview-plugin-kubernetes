@@ -157,6 +157,11 @@ export type KindSectionsInput = {
   readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;
   readonly target: ResolvedResourceTarget | undefined;
+  /**
+   * Subscribes `listener` to the person's Refresh of the page, which it calls each time Refresh is pressed, and returns what unsubscribes it. A section whose read nothing follows asks the host to read it again with the object: the page's Refresh
+   * reads the object's collection, and a read of the backend that nothing follows would stay as it was read.
+   */
+  readonly onRefresh?: ((listener: () => void) => () => void) | undefined;
 };
 
 export type DetailTabContribution = {

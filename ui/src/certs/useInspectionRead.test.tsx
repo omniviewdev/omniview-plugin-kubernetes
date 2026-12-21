@@ -39,10 +39,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('what is asked', () => {
-  it('is one read of the action for the object of the record, with no input, and the plugin of the page', () => {
+  it('is one read of the action for the object of the record, with an empty object as its input (the action takes none, and its schema wants an object), and the plugin of the page', () => {
     const held = record();
     mount({ record: held, enabled: true });
-    expect(fake.asked[0]?.binding).toEqual({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: held.route, reference: held.record.reference } });
+    expect(fake.asked[0]?.binding).toEqual({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: held.route, reference: held.record.reference }, params: jsonToValue({}) });
   });
 
   it.each([
@@ -94,14 +94,28 @@ describe('what each state says', () => {
     expect(mount({ record: record(), enabled: true }).result.current.read).toEqual({ kind: 'failed', why });
   });
 
-  it('a failed run keeps the answer the host still holds: what was drawn stays drawn, as it does for an object that took a moment longer to read again', () => {
-    fake.serve('read', { data: served('tls-pair'), state: dataState('failed', { freshness: 'stale', coverage: 'unknown', error: { code: 'PROVIDER_ERROR', message: 'x' } }) });
-    expect(mount({ record: record(), enabled: true }).result.current.read).toEqual({ kind: 'ready', value: inspectionOf('tls-pair') });
+  it.each([
+    ['PROVIDER_ERROR', 'failed'],
+    ['FORBIDDEN', 'refused'],
+    ['CONFLICT', 'changed'],
+  ] as const)('a failed run (%s) is a failure, though the host still holds the last answer: a certificate that the cluster no longer confirms is not drawn as the one that is there', (code, why) => {
+    fake.serve('read', { data: served('tls-pair'), state: dataState('failed', { freshness: 'stale', coverage: 'unknown', error: { code, message: 'x' } }) });
+    expect(mount({ record: record(), enabled: true }).result.current.read).toEqual({ kind: 'failed', why });
   });
 
-  it.each([['denied'], ['replaced'], ['not-found']] as const)('%s does not keep what was read: the answer is not the answer for this person or this object', (phase) => {
+  it.each([['denied'], ['unavailable'], ['replaced'], ['not-found']] as const)('%s does not keep what was read: the answer is not the answer for this person or this object', (phase) => {
     fake.serve('read', { data: served('tls-pair'), state: dataState(phase, { freshness: 'stale', coverage: 'unknown' }) });
     expect(mount({ record: record(), enabled: true }).result.current.read.kind).toBe('failed');
+  });
+
+  it('is told of a Secret that was made again under its name by the host, which answers `replaced`, and draws none of the one before', () => {
+    fake.serve('read', { data: served('tls-pair'), state: dataState('ready') });
+    const { result, rerender } = mount({ record: record('uid-1'), enabled: true });
+    expect(result.current.read.kind).toBe('ready');
+
+    fake.serve('read', { data: served('tls-pair'), state: dataState('replaced', { freshness: 'stale', coverage: 'unknown' }) });
+    rerender({ record: record('uid-2'), enabled: true });
+    expect(result.current.read).toEqual({ kind: 'failed', why: 'changed' });
   });
 });
 

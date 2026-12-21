@@ -10,8 +10,8 @@ import { configMapRecord, secretRecord } from './records';
 import type { DataSpec } from './spec';
 import { createDraftStore } from './store';
 
-// What a key that holds a certificate, a request or a key can be opened in: the Data tab asks the backend what the keys hold once, when a key reads as PEM (a `read` binding of the action that follows its object), and a key it found something in has a control
-// that opens the viewer, of the sort has none, and the tab asks nothing of an object that has no such key. The viewer itself is tested on its own (`certs/CertificateSheet.test.tsx`).
+// What a key that holds a certificate, a request or a key can be opened in: a key that reads as PEM, from its name or from the value the record holds, has a control that opens the viewer, and the tab asks the backend for nothing. The viewer asks
+// (a `read` binding of the action that follows its object) only while it is open, and lets go when it closes. A key that is no PEM has no control. The viewer itself is tested on its own (`certs/CertificateSheet.test.tsx`).
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), callAction: vi.fn(), useBinding: vi.fn() }));
 
@@ -56,14 +56,14 @@ const card = (key: string): HTMLElement => {
 describe('a Secret whose keys the backend read', () => {
   const tls = () => secretRecord({ sizes: { 'tls.crt': 1209, 'tls.key': 119, note: 4 }, type: 'kubernetes.io/tls', name: 'web-tls' });
 
-  it('names one read, for the object the page shows and with no input, and opens a key that holds a certificate in the viewer, from the card of that key', async () => {
+  it('names no read until the viewer is opened, and then one, for the object the page shows and with an empty object as its input', async () => {
     open(SECRET, tls());
     const control = await within(card('tls.crt')).findByRole('button', { name: 'View certificate' });
-    expect(inspections()).toHaveLength(1);
-    expect(inspections()[0]).toMatchObject({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: { connection: 'kind-a' }, reference: { incarnation: 'uid-credentials' } } });
-    expect(inspections()[0]).not.toHaveProperty('params');
+    expect(inspections()).toHaveLength(0);
 
     fireEvent.click(control);
+    expect(inspections()).toHaveLength(1);
+    expect(inspections()[0]).toMatchObject({ source: 'read', plugin: 'kubernetes', action: 'kubernetes.data-inspect.v1', target: { route: { connection: 'kind-a' }, reference: { incarnation: 'uid-credentials' } }, params: runtime.jsonToValue({}) });
     const sheet = screen.getByRole('dialog', { name: 'Certificate' });
     expect(within(sheet).getByText('tls.crt in web-tls')).toBeInTheDocument();
     expect(within(sheet).getAllByText('pair.example.com', { selector: 'span[data-ov-prose]' }).length).toBeGreaterThan(0);
@@ -83,12 +83,17 @@ describe('a Secret whose keys the backend read', () => {
     expect(within(card('note')).queryByRole('button', { name: /^View / })).toBeNull();
   });
 
-  it('closes the viewer and leaves the tab as it was', async () => {
-    open(SECRET, tls());
+  it('closes the viewer and leaves the tab as it was, and the read is let go of with it: the tab names none after the viewer is gone', async () => {
+    const view = open(SECRET, tls());
     fireEvent.click(await within(card('tls.crt')).findByRole('button', { name: 'View certificate' }));
+    expect(inspections()).toHaveLength(1);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('list', { name: 'Keys' })).toBeInTheDocument();
+
+    fake.asked.length = 0;
+    view.rerender(<DataTab pluginID="kubernetes" spec={SECRET} record={tls()} store={createDraftStore()} />);
+    expect(fake.asked).toEqual([]);
   });
 
   it('shows the new certificate in the open viewer when the host tells a new answer for the same read, and names no other read for it', async () => {
@@ -116,13 +121,15 @@ describe('an object that has no key that reads as PEM', () => {
 });
 
 describe('when the backend cannot say', () => {
-  it('leaves the tab as it is: no control, and nothing that says it failed over the keys', async () => {
+  it('leaves the tab as it is, and the viewer says so when it is opened: the cluster refused the read', async () => {
     fake.serve('read', { data: undefined, state: dataState('denied', { freshness: 'stale', coverage: 'unknown' }) });
     open(SECRET, secretRecord({ sizes: { 'tls.crt': 1209 }, type: 'kubernetes.io/tls', name: 'web-tls' }));
     await act(async () => Promise.resolve());
-    expect(inspections()).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: /^View / })).toBeNull();
+    expect(inspections()).toHaveLength(0);
     expect(screen.getByRole('list', { name: 'Keys' })).toBeInTheDocument();
+
+    fireEvent.click(within(card('tls.crt')).getByRole('button', { name: 'View certificate' }));
+    expect(within(screen.getByRole('dialog')).getByText('The cluster refused the read')).toBeInTheDocument();
   });
 });
 
